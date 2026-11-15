@@ -319,10 +319,8 @@ describe("MoreMenu recent variant", () => {
     fireEvent.click(
       within(menuEl()).getByRole("menuitem", { name: "Download file" }),
     );
-    // No rename field anymore: the dialog shows the file name read-only
-    // and the 1-file count instead.
-    expect(screen.getByText("My Song - Artist")).toBeTruthy();
-    expect(screen.getByText("1 file")).toBeTruthy();
+    // The dialog's name field is pre-filled with the track name.
+    expect(screen.getByRole("textbox")).toHaveValue("My Song - Artist");
   });
 
   it("opens PlaylistsSubmenu on Add to playlist", () => {
@@ -825,10 +823,8 @@ describe("MoreMenu WAI-ARIA roles + keyboard navigation (P2-08)", () => {
 
     await user.keyboard(" ");
 
-    // No rename field anymore: the dialog shows the file name read-only
-    // and the 1-file count instead.
-    expect(screen.getByText("My Song - Artist")).toBeTruthy();
-    expect(screen.getByText("1 file")).toBeTruthy();
+    // The dialog's name field is pre-filled with the track name.
+    expect(screen.getByRole("textbox")).toHaveValue("My Song - Artist");
   });
 
   it("does not hijack arrow keys while typing in the playlists search input", () => {

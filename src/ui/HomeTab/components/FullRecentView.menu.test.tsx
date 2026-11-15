@@ -221,10 +221,11 @@ describe("FullRecentView menu delete flow", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Download file" }));
 
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
-    // No rename field anymore: the dialog shows the file name read-only
-    // and the 1-file count instead.
-    expect(screen.getByText("Alpha - Artist")).toBeTruthy();
-    expect(screen.getByText("1 file")).toBeTruthy();
+    // The dialog's name field is pre-filled with the track name. Scoped by
+    // its label because the view itself also renders a search textbox.
+    expect(screen.getByRole("textbox", { name: "File name" })).toHaveValue(
+      "Alpha - Artist",
+    );
   });
 
   it("deleting a track removes it from the visible list (local removal)", async () => {

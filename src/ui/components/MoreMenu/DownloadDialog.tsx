@@ -6,11 +6,11 @@ import type { DownloadProgressState } from "../../../utils/fileDownload";
 interface DownloadDialogProps {
   show: boolean;
   isDownloadingFile: boolean;
-  /** Display name of the single file (read-only now: the rename field
-   * was removed — confirming a download shows the FILE COUNT instead).
-   * The name is still the pre-filled default (`title - artist`) that
-   * `executeDownload` saves under; it is just no longer editable here. */
+  /** Controlled file name; pre-filled with `title - artist` when the
+   * dialog opens and editable until the download starts. It is what
+   * `executeDownload` saves under. */
   downloadFileName: string;
+  setDownloadFileName: (name: string) => void;
   onClose: () => void;
   onConfirm: () => void;
   t: import("i18next").TFunction;
@@ -26,6 +26,7 @@ export function DownloadDialog({
   show,
   isDownloadingFile,
   downloadFileName,
+  setDownloadFileName,
   onClose,
   onConfirm,
   t,
@@ -35,12 +36,13 @@ export function DownloadDialog({
   onPauseDownload,
   onResumeDownload,
 }: DownloadDialogProps) {
-  // Focus the dialog itself when it opens (the rename input this used to
-  // focus is gone), and remember the invoker so focus returns on
-  // close/unmount (APG dialog-modal). Deliberately ONE effect with hooks
-  // above the early return: the invoker snapshot must be taken BEFORE
-  // focus moves into the dialog.
+  // Focus the file-name input when it opens (it is the primary action
+  // surface), and remember the invoker so focus returns on close/unmount
+  // (APG dialog-modal). Deliberately ONE effect with hooks above the early
+  // return: the invoker snapshot must be taken BEFORE focus moves into the
+  // dialog.
   const dialogRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!show) return;
@@ -48,9 +50,12 @@ export function DownloadDialog({
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
-    // Focus Cancel first (ConfirmDialog pattern); the dialog itself is
-    // the fallback when no Cancel is rendered (downloading state).
-    if (cancelRef.current) {
+    // The input is disabled while a download runs, so fall back to Cancel
+    // (ConfirmDialog pattern) and finally to the dialog itself.
+    const input = nameInputRef.current;
+    if (input && !input.disabled) {
+      input.focus();
+    } else if (cancelRef.current) {
       cancelRef.current.focus();
     } else {
       dialogRef.current?.focus();
@@ -67,24 +72,25 @@ export function DownloadDialog({
     };
   }, [show]);
 
-  // Escape cancels the dialog (same guard as X/Cancel: ignored while a
-  // download is in flight). Window CAPTURE: as the innermost overlay the
-  // dialog must swallow the press before the document (menu) and window
-  // (drawer) listeners run — including while busy, so no layer behind a modal
-  // reacts to Esc (APG dialog-modal). Capture on window also fires for events
-  // dispatched on window itself, so existing window-target tests stay valid.
+  // Escape closes the dialog (it no longer cancels the transfer: the
+  // download keeps running in the background, same as the X button and a
+  // backdrop click). Window CAPTURE: as the innermost overlay the dialog
+  // must swallow the press before the document (menu) and window (drawer)
+  // listeners run, so no layer behind a modal reacts to Esc (APG
+  // dialog-modal). Capture on window also fires for events dispatched on
+  // window itself, so existing window-target tests stay valid.
   useEffect(() => {
     if (!show) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
-      if (!isDownloadingFile) onClose();
+      onClose();
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [show, onClose, isDownloadingFile]);
+  }, [show, onClose]);
 
   if (!show) return null;
 
@@ -93,7 +99,7 @@ export function DownloadDialog({
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
       role="presentation"
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isDownloadingFile) onClose();
+        if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
@@ -114,27 +120,37 @@ export function DownloadDialog({
           <button
             aria-label={t("common.close")}
             onClick={() => {
-              if (!isDownloadingFile) onClose();
+              onClose();
             }}
-            disabled={isDownloadingFile}
-            className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors disabled:opacity-50"
+            className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* No rename field anymore: a single-file download shows the
-            file name (read-only) and the file count — 1 file — instead. */}
-        <div className="flex flex-col gap-1">
-          <p
-            className="text-sm font-medium text-gray-900 dark:text-white truncate"
-            title={downloadFileName}
+        {/* The rename field is the primary surface: the name is
+            pre-filled (`title - artist`) and editable until the download
+            starts, when it turns read-only so the on-disk name cannot
+            drift from the one already in flight. */}
+        <div className="flex flex-col gap-2">
+          <label
+            htmlFor="download-file-name"
+            className="text-sm font-medium text-gray-700 dark:text-gray-300"
           >
-            {downloadFileName}
-          </p>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            {t("menu.download_panel_files", { count: 1 })}
-          </p>
+            {t("menu.file_name")}
+          </label>
+          <input
+            id="download-file-name"
+            ref={nameInputRef}
+            type="text"
+            value={downloadFileName}
+            onChange={(e) => {
+              setDownloadFileName(e.target.value);
+            }}
+            disabled={isDownloadingFile}
+            spellCheck={false}
+            className="w-full bg-gray-100 dark:bg-[#25262a] hover:bg-gray-200/70 dark:hover:bg-[#2c2d32] focus:bg-gray-200 dark:focus:bg-[#2c2d32] text-gray-900 dark:text-white text-sm rounded-xl px-4 py-3 outline-none transition-all duration-300 placeholder:text-gray-400 dark:placeholder:text-gray-500 disabled:opacity-60"
+          />
         </div>
 
         {isDownloadingFile && downloadProgress && (
@@ -203,6 +219,14 @@ export function DownloadDialog({
                     ? t("menu.download_resume")
                     : t("menu.download_pause")}
                 </span>
+              </button>
+              <button
+                onClick={() => {
+                  onClose();
+                }}
+                className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+              >
+                {t("menu.download_close")}
               </button>
               <button
                 onClick={() => {

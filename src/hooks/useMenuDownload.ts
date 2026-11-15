@@ -98,6 +98,14 @@ export function useMenuDownload(t: TFunction) {
   ) => {
     e.stopPropagation();
     if (!track) return;
+    // Reopening the dialog while a download is in flight must NOT reset
+    // the in-flight state (name, progress, paused): the dialog is the
+    // progress surface for the CURRENT transfer, so only re-show it.
+    if (isDownloadingRef.current) {
+      setShowDownloadDialog(true);
+      setIsOpen(false);
+      return;
+    }
     setDownloadTrack(track);
     setDownloadFileName(
       `${track.title} - ${track.artist || t("common.unknown")}`,

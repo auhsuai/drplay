@@ -123,6 +123,7 @@ export function MoreMenu({
     showDownloadDialog,
     setShowDownloadDialog,
     downloadFileName,
+    setDownloadFileName,
     downloadMessage,
     setDownloadMessage,
     downloadMessageKind,
@@ -316,6 +317,7 @@ export function MoreMenu({
           show={showDownloadDialog}
           isDownloadingFile={isDownloadingFile}
           downloadFileName={downloadFileName}
+          setDownloadFileName={setDownloadFileName}
           onClose={() => {
             setShowDownloadDialog(false);
           }}

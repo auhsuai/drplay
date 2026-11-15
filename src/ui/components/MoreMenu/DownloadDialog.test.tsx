@@ -12,6 +12,7 @@ function baseProps(over: Partial<Parameters<typeof DownloadDialog>[0]> = {}) {
     show: true,
     isDownloadingFile: false,
     downloadFileName: "song.mp3",
+    setDownloadFileName: vi.fn(),
     onClose: vi.fn(),
     onConfirm: vi.fn(),
     t,
@@ -31,13 +32,21 @@ describe("DownloadDialog Escape-to-cancel (slice A)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("Esc while downloading is ignored (same guard as X/Cancel buttons)", () => {
+  it("Esc while downloading closes the dialog but does not cancel the transfer", () => {
     const onClose = vi.fn();
+    const onCancelDownload = vi.fn();
     render(
-      <DownloadDialog {...baseProps({ onClose, isDownloadingFile: true })} />,
+      <DownloadDialog
+        {...baseProps({
+          onClose,
+          onCancelDownload,
+          isDownloadingFile: true,
+        })}
+      />,
     );
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onCancelDownload).not.toHaveBeenCalled();
   });
 
   it("Esc while hidden is a no-op (no listener when show is false)", () => {
@@ -78,24 +87,39 @@ describe("DownloadDialog dialog semantics + focus (P2-09b-5/-6/-7)", () => {
     expect(dialog.getAttribute("aria-labelledby")).toBe("download-title");
   });
 
-  // No rename field anymore: the dialog shows the file name read-only
-  // and the file count (1 file) instead of an editable name.
-  it("shows the file name as read-only text with the 1-file count, and no textbox", () => {
+  // The name field is editable again: it is pre-filled with the file name
+  // and remains the single source for the on-disk base name.
+  it("shows the file name in an editable textbox and no file count", () => {
     render(<DownloadDialog {...baseProps()} />);
 
-    expect(screen.getByText("song.mp3")).toBeInTheDocument();
-    // Identity t stub: the plural key itself, resolved by i18next at
-    // runtime to "1 file" / "1 tệp".
-    expect(screen.getByText("menu.download_panel_files")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).toBeNull();
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveValue("song.mp3");
+    expect(screen.queryByText("menu.download_panel_files")).toBeNull();
   });
 
-  it("focuses the Cancel button on open (safe default, not the confirm action)", () => {
+  it("typing in the name field calls setDownloadFileName with the new value", () => {
+    const setDownloadFileName = vi.fn();
+    render(<DownloadDialog {...baseProps({ setDownloadFileName })} />);
+
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "my song" },
+    });
+
+    expect(setDownloadFileName).toHaveBeenCalledWith("my song");
+  });
+
+  it("disables Confirm when the name is whitespace-only", () => {
+    render(<DownloadDialog {...baseProps({ downloadFileName: "   " })} />);
+
+    expect(
+      screen.getByRole("button", { name: "menu.confirm_download" }),
+    ).toBeDisabled();
+  });
+
+  it("focuses the file name field on open (not the confirm action)", () => {
     render(<DownloadDialog {...baseProps()} />);
 
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "menu.cancel" }),
-    );
+    expect(document.activeElement).toBe(screen.getByRole("textbox"));
   });
 
   it("returns focus to the invoker when it closes", () => {
@@ -237,5 +261,55 @@ describe("DownloadDialog progress (streaming download)", () => {
     render(<DownloadDialog {...baseProps()} />);
 
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("keeps the name visible but read-only while downloading", () => {
+    render(<DownloadDialog {...progressProps()} />);
+
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveValue("song.mp3");
+    expect(input).toBeDisabled();
+  });
+
+  it("X stays enabled while downloading and closes without cancelling", () => {
+    const onClose = vi.fn();
+    const onCancelDownload = vi.fn();
+    render(
+      <DownloadDialog {...progressProps({ onClose, onCancelDownload })} />,
+    );
+
+    const closeButton = screen.getByRole("button", { name: "common.close" });
+    expect(closeButton).not.toBeDisabled();
+    fireEvent.click(closeButton);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onCancelDownload).not.toHaveBeenCalled();
+  });
+
+  it("Close button while downloading closes without cancelling", () => {
+    const onClose = vi.fn();
+    const onCancelDownload = vi.fn();
+    render(
+      <DownloadDialog {...progressProps({ onClose, onCancelDownload })} />,
+    );
+
+    fireEvent.click(screen.getByText("menu.download_close"));
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onCancelDownload).not.toHaveBeenCalled();
+  });
+
+  it("backdrop click while downloading closes without cancelling", () => {
+    const onClose = vi.fn();
+    const onCancelDownload = vi.fn();
+    render(
+      <DownloadDialog {...progressProps({ onClose, onCancelDownload })} />,
+    );
+
+    const backdrop = screen.getByRole("presentation");
+    fireEvent.click(backdrop);
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onCancelDownload).not.toHaveBeenCalled();
   });
 });

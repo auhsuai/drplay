@@ -539,10 +539,8 @@ describe("SongCard context menu closes after Download file (forceOpen path)", ()
     fireEvent.click(screen.getByRole("menuitem", { name: "menu.download" }));
 
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
-    // No rename field anymore: the dialog shows the file name read-only
-    // and the 1-file count instead.
-    expect(screen.getByText("My Song - common.unknown")).toBeTruthy();
-    expect(screen.getByText("menu.download_panel_files")).toBeTruthy();
+    // The dialog's name field is pre-filled with the track name.
+    expect(screen.getByRole("textbox")).toHaveValue("My Song - common.unknown");
   });
 });
 
