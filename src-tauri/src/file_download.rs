@@ -92,6 +92,20 @@ const PROGRESS_PERCENT_STEP: u64 = 1;
 /// Drive API origin for `files/{id}?alt=media`.
 const DRIVE_FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 
+/// Longest slice of a server error body quoted into an error message. A
+/// Drive error body is a short JSON object; 500 characters is enough for the
+/// reason plus its message, and small enough that a log line stays readable.
+const MAX_ERROR_DETAIL_CHARS: usize = 500;
+
+/// A run of this many credential characters is treated as an opaque secret
+/// (a bearer token or API key) instead of prose, and replaced by
+/// [`REDACTED`]. Real Drive error messages are camelCase reasons whose
+/// longest runs are well under this length, so prose is never mangled.
+const MIN_SECRET_RUN_CHARS: usize = 40;
+
+/// What a redacted credential becomes in a message.
+const REDACTED: &str = "[redacted]";
+
 // ---------------------------------------------------------------------------
 // Wire types
 // ---------------------------------------------------------------------------
@@ -156,22 +170,6 @@ pub enum FileDownloadProgress {
     },
 }
 
-impl FileDownloadProgress {
-    pub fn percent(&self) -> Option<u8> {
-        match self {
-            Self::Downloading {
-                downloaded,
-                total: Some(total),
-                ..
-            } if *total > 0 => {
-                let pct = (*downloaded as u128 * 100) / (*total as u128);
-                Some(pct.min(100) as u8)
-            }
-            _ => None,
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -180,14 +178,23 @@ impl FileDownloadProgress {
 ///
 /// `code()` is a stable snake_case slug: the frontend branches on the prefix
 /// before the first `": "` to pick a localised message, so changing a slug
-/// is a breaking change for the UI. `Display` never embeds a token, a full
-/// URL, or a checksum.
+/// is a breaking change for the UI. `Display` never embeds our token, a
+/// signed download URL, or a checksum. [`FileDownloadError::HttpStatus`] may
+/// quote the *server's own* error body for context; that quote is truncated
+/// and credential-redacted by [`sanitize_error_detail`] before it can reach
+/// a log line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileDownloadError {
     /// Transport-level failure (DNS, TLS, connection reset, stream cut).
     Network { detail: String },
     /// The server answered, but not with a usable status.
-    HttpStatus { status: u16 },
+    ///
+    /// `detail` is the (already truncated) body of the server's own error
+    /// response, when the transport managed to read one — a Drive 403 says
+    /// *why* it refused, and that reason is the only actionable part of the
+    /// failure for the user. It is never required: a redirect with no
+    /// `Location` header, for instance, has no body to quote.
+    HttpStatus { status: u16, detail: Option<String> },
     /// 404/410: the file is gone from Drive (deleted or trashed).
     FileMissing { status: u16 },
     /// 403 that is not a rate limit: the account may not download this file.
@@ -276,7 +283,22 @@ impl std::fmt::Display for FileDownloadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Network { detail } => write!(f, "a network error occurred: {detail}"),
-            Self::HttpStatus { status } => write!(f, "the server answered with HTTP {status}"),
+            // Keep the `the server answered with HTTP {status}` prefix byte
+            // for byte: the frontend classifies on the text before the first
+            // `:`, and existing tests pin this exact sentence. The server's
+            // own reason is appended, never prepended, so the slug prefix and
+            // that first `:` are unmoved no matter what the body contains.
+            Self::HttpStatus { status, detail } => {
+                write!(f, "the server answered with HTTP {status}")?;
+                let reason = detail
+                    .as_deref()
+                    .map(sanitize_error_detail)
+                    .unwrap_or_default();
+                if !reason.is_empty() {
+                    write!(f, " — {reason}")?;
+                }
+                Ok(())
+            }
             Self::FileMissing { status } => {
                 write!(
                     f,
@@ -299,10 +321,9 @@ impl std::fmt::Display for FileDownloadError {
             ),
             Self::Cancelled => write!(f, "the download was cancelled"),
             Self::AlreadyInProgress => write!(f, "a download with this id is already running"),
-            Self::AlreadyExists { detail } => write!(
-                f,
-                "a file already exists at the destination: {detail}"
-            ),
+            Self::AlreadyExists { detail } => {
+                write!(f, "a file already exists at the destination: {detail}")
+            }
             Self::InvalidPath { detail } => write!(f, "the destination path is unusable: {detail}"),
             Self::InsufficientSpace { needed, available } => write!(
                 f,
@@ -331,6 +352,68 @@ impl std::error::Error for FileDownloadError {}
 /// The command error string: a stable code prefix, then user-safe prose.
 pub fn download_error_message(error: &FileDownloadError) -> String {
     format!("{}: {error}", error.code())
+}
+
+/// `true` for characters that appear in credentials but rarely in 40+ char
+/// prose runs (base64url, JWT, API-key alphabets plus their punctuation).
+fn is_credential_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~' | '+' | '/' | '=')
+}
+
+/// Make a server-supplied error body safe to embed in a one-line message.
+///
+/// The body comes from Google, not from us, so it cannot carry *our*
+/// credentials. It can still echo a signed URL or a token a proxy or a debug
+/// build put in its response, and this string ends up in logs, so:
+///
+/// 1. every control character (including `\n` / `\r`) becomes a space and
+///    whitespace runs collapse, so the message stays one log line;
+/// 2. any run of [`MIN_SECRET_RUN_CHARS`] or more credential characters is
+///    replaced by [`REDACTED`] — prose has no such run, a token always does;
+/// 3. the result is cut to [`MAX_ERROR_DETAIL_CHARS`] characters (chars, not
+///    bytes, so a multi-byte character is never split).
+fn sanitize_error_detail(raw: &str) -> String {
+    let mut spaced = String::with_capacity(raw.len());
+    let mut last_was_space = true;
+    for ch in raw.chars() {
+        if ch.is_control() || ch.is_whitespace() {
+            if !last_was_space {
+                spaced.push(' ');
+            }
+            last_was_space = true;
+        } else {
+            spaced.push(ch);
+            last_was_space = false;
+        }
+    }
+    let trimmed = spaced.trim();
+
+    let mut redacted = String::with_capacity(trimmed.len());
+    let mut run_start = 0usize;
+    let mut run_len = 0usize;
+    for (idx, ch) in trimmed.char_indices() {
+        if is_credential_char(ch) {
+            if run_len == 0 {
+                run_start = idx;
+            }
+            run_len += 1;
+            continue;
+        }
+        if run_len >= MIN_SECRET_RUN_CHARS {
+            redacted.push_str(REDACTED);
+        } else if run_len > 0 {
+            redacted.push_str(&trimmed[run_start..idx]);
+        }
+        run_len = 0;
+        redacted.push(ch);
+    }
+    if run_len >= MIN_SECRET_RUN_CHARS {
+        redacted.push_str(REDACTED);
+    } else if run_len > 0 {
+        redacted.push_str(&trimmed[run_start..]);
+    }
+
+    redacted.chars().take(MAX_ERROR_DETAIL_CHARS).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -390,13 +473,6 @@ pub fn decide_resume(
         }
         _ => ResumeAction::Restart,
     }
-}
-
-/// Parse the start offset out of `Content-Range: bytes 123-456/789`.
-pub fn parse_content_range_start(header: &str) -> Option<u64> {
-    let rest = header.strip_prefix("bytes ")?;
-    let (start, _) = rest.split_once('-')?;
-    start.trim().parse().ok()
 }
 
 /// Parse a `Retry-After` header value (numeric seconds only; HTTP-dates are
@@ -602,7 +678,6 @@ pub struct FetchedFile {
     pub total: Option<u64>,
     pub etag: Option<String>,
     pub last_modified: Option<String>,
-    pub accept_ranges: bool,
     pub content_range_start: Option<u64>,
     /// `true` when the body names a Drive usage-limit reason (or the
     /// status is 429): the failure is a rate limit, not a permission error.
@@ -732,8 +807,11 @@ impl FileTransport for HttpFileTransport {
                         .and_then(|v| v.to_str().ok())
                         .map(|s| s.to_string())
                     else {
+                        // A redirect with no `Location` header: the body was
+                        // never read, so there is no server reason to quote.
                         return Err(FileDownloadError::HttpStatus {
                             status: status.as_u16(),
+                            detail: None,
                         });
                     };
                     let base = url::Url::parse(&url).map_err(|_| FileDownloadError::Network {
@@ -783,10 +861,6 @@ async fn response_to_fetched(response: reqwest::Response) -> FetchedFile {
         .get(reqwest::header::LAST_MODIFIED)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let accept_ranges = headers
-        .get(reqwest::header::ACCEPT_RANGES)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.trim() != "none");
     let (total, content_range_start) = match headers
         .get(reqwest::header::CONTENT_RANGE)
         .and_then(|v| v.to_str().ok())
@@ -822,7 +896,6 @@ async fn response_to_fetched(response: reqwest::Response) -> FetchedFile {
             total,
             etag,
             last_modified,
-            accept_ranges,
             content_range_start,
             rate_limited: false,
             retry_after_secs: None,
@@ -834,10 +907,15 @@ async fn response_to_fetched(response: reqwest::Response) -> FetchedFile {
     // Non-2xx: read the (small) error body for the rate-limit reason, then
     // truncate — a Drive error body is JSON, never a file body.
     let body = response.text().await.unwrap_or_default();
-    let mut detail: String = body.chars().take(500).collect();
-    if detail.is_empty() {
-        detail = format!("HTTP {status}");
-    }
+    // `None` when the body was empty: `Display` already spells out the status,
+    // so quoting a synthetic "HTTP 403" here would only repeat it. The cut is
+    // applied again in `sanitize_error_detail` because that is the boundary
+    // where the text becomes a message, and this field is also read directly.
+    let error_detail = if body.trim().is_empty() {
+        None
+    } else {
+        Some(body.chars().take(MAX_ERROR_DETAIL_CHARS).collect())
+    };
     let rate_limited = status == 429
         || body.contains("rateLimitExceeded")
         || body.contains("userRateLimitExceeded");
@@ -850,11 +928,10 @@ async fn response_to_fetched(response: reqwest::Response) -> FetchedFile {
         total,
         etag,
         last_modified,
-        accept_ranges,
         content_range_start,
         rate_limited,
         retry_after_secs,
-        error_detail: Some(detail),
+        error_detail,
         stream: None,
     }
 }
@@ -1031,10 +1108,7 @@ pub async fn download_file(
             }
             _ => {
                 return Err(FileDownloadError::AlreadyExists {
-                    detail: format!(
-                        "\"{}\" already exists",
-                        dest.to_string_lossy()
-                    ),
+                    detail: format!("\"{}\" already exists", dest.to_string_lossy()),
                 });
             }
         }
@@ -1180,10 +1254,16 @@ pub async fn download_file(
                 }
                 return Err(FileDownloadError::HttpStatus {
                     status: fetched.status,
+                    detail: fetched.error_detail.clone(),
                 });
             }
             200 | 206 | 416 => {}
-            other => return Err(FileDownloadError::HttpStatus { status: other }),
+            other => {
+                return Err(FileDownloadError::HttpStatus {
+                    status: other,
+                    detail: fetched.error_detail.clone(),
+                })
+            }
         }
 
         // The server's own total wins over the metadata estimate for
@@ -1218,6 +1298,7 @@ pub async fn download_file(
                         }
                         return Err(FileDownloadError::HttpStatus {
                             status: fetched.status,
+                            detail: fetched.error_detail.clone(),
                         });
                     }
                 }
@@ -1245,7 +1326,10 @@ pub async fn download_file(
                 if fetched.status == 416 {
                     // 416 with nothing resumable: the server has no bytes
                     // for us at all. Retrying the same request loops; fail.
-                    return Err(FileDownloadError::HttpStatus { status: 416 });
+                    return Err(FileDownloadError::HttpStatus {
+                        status: 416,
+                        detail: fetched.error_detail.clone(),
+                    });
                 }
             }
             ResumeAction::VerifyAndPublish => {
@@ -1262,6 +1346,7 @@ pub async fn download_file(
         let Some(stream) = fetched.stream else {
             return Err(FileDownloadError::HttpStatus {
                 status: fetched.status,
+                detail: fetched.error_detail.clone(),
             });
         };
 
@@ -1731,6 +1816,9 @@ mod tests {
         content_range_start: Option<u64>,
         total: Option<u64>,
         fail_after_chunks: Option<usize>,
+        /// The server's own error body, as `response_to_fetched` would have
+        /// read it for a non-2xx status.
+        error_detail: Option<String>,
         calls: Arc<AtomicUsize>,
     }
 
@@ -1742,6 +1830,21 @@ mod tests {
                 status: 200,
                 content_range_start: None,
                 fail_after_chunks: None,
+                error_detail: None,
+                calls: Arc::new(AtomicUsize::new(0)),
+            })
+        }
+
+        /// A transport that answers `status` with a server error body and no
+        /// stream, like the real one does for any non-200/206.
+        fn failing(status: u16, error_detail: &str) -> Arc<Self> {
+            Arc::new(Self {
+                total: None,
+                body: Vec::new(),
+                status,
+                content_range_start: None,
+                fail_after_chunks: None,
+                error_detail: Some(error_detail.to_string()),
                 calls: Arc::new(AtomicUsize::new(0)),
             })
         }
@@ -1758,6 +1861,7 @@ mod tests {
             let total = self.total;
             let start = self.content_range_start;
             let fail_after = self.fail_after_chunks;
+            let error_detail = self.error_detail.clone();
             // A ranged request against a 200-only stub simulates a server
             // that ignores Range: the stub answers 200 with the whole body.
             let effective_status = if req.range_start.is_some() && status == 200 {
@@ -1791,11 +1895,10 @@ mod tests {
                     total,
                     etag: Some("\"etag-1\"".to_string()),
                     last_modified: None,
-                    accept_ranges: true,
                     content_range_start: start,
                     rate_limited: false,
                     retry_after_secs: None,
-                    error_detail: None,
+                    error_detail,
                     stream: if effective_status == 200 || effective_status == 206 {
                         Some(stream)
                     } else {
@@ -1858,13 +1961,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn content_range_parsing() {
-        assert_eq!(parse_content_range_start("bytes 123-456/789"), Some(123));
-        assert_eq!(parse_content_range_start("bytes 0-0/1"), Some(0));
-        assert_eq!(parse_content_range_start("bytes */789"), None);
-        assert_eq!(parse_content_range_start("garbage"), None);
-    }
+    // NOTE: the old `content_range_parsing` test covered the standalone
+    // `parse_content_range_start` helper, which was dead code (nothing called
+    // it — the real parse runs inline in `response_to_fetched`). The helper is
+    // gone, so the parse itself is no longer unit-tested; only
+    // `decide_resume` (its only consumer) is. Re-extracting the inline parse
+    // is a separate task.
 
     #[test]
     fn backoff_is_bounded_and_retry_after_wins() {
@@ -1884,6 +1986,201 @@ mod tests {
             (32_000..=33_000).contains(&late),
             "backoff caps at 32 s + jitter: {late}"
         );
+    }
+
+    // --- HttpStatus detail (the server's own reason) ------------------------
+
+    /// The frontend picks a localised message from the text *before the first
+    /// `:`* (`classifyDownloadError` in `src/utils/fileDownload.ts`), so the
+    /// slug must survive any detail — including a detail that contains `:`.
+    fn frontend_code_of(message: &str) -> &str {
+        message.split(':').next().unwrap_or_default().trim()
+    }
+
+    #[test]
+    fn http_status_detail_is_appended_after_the_unchanged_prefix() {
+        let err = FileDownloadError::HttpStatus {
+            status: 403,
+            detail: Some("The user does not have sufficient permissions".to_string()),
+        };
+        let display = err.to_string();
+        assert!(
+            display.starts_with("the server answered with HTTP 403"),
+            "the fixed prefix must not move: {display}"
+        );
+        assert!(
+            display.contains("The user does not have sufficient permissions"),
+            "the server's own reason must reach the message: {display}"
+        );
+        assert_eq!(
+            download_error_message(&err),
+            format!("http_status: {display}"),
+            "the command string is always `<slug>: <display>`"
+        );
+    }
+
+    #[test]
+    fn http_status_without_detail_keeps_the_old_message_exactly() {
+        let err = FileDownloadError::HttpStatus {
+            status: 500,
+            detail: None,
+        };
+        assert_eq!(
+            err.to_string(),
+            "the server answered with HTTP 500",
+            "no detail must not add a separator, a stray dash or `None`"
+        );
+        assert_eq!(
+            download_error_message(&err),
+            "http_status: the server answered with HTTP 500"
+        );
+        // An empty body is the same case as no body: `response_to_fetched`
+        // stores `None`, but a transport is free to hand back `Some("")`.
+        let empty = FileDownloadError::HttpStatus {
+            status: 500,
+            detail: Some(String::new()),
+        };
+        assert_eq!(empty.to_string(), "the server answered with HTTP 500");
+        let blank = FileDownloadError::HttpStatus {
+            status: 500,
+            detail: Some("   \n\t ".to_string()),
+        };
+        assert_eq!(
+            blank.to_string(),
+            "the server answered with HTTP 500",
+            "whitespace-only detail must not leave a dangling separator"
+        );
+    }
+
+    #[test]
+    fn http_status_code_slug_is_unchanged_with_and_without_detail() {
+        for detail in [None, Some("rate limited: try later".to_string())] {
+            let err = FileDownloadError::HttpStatus {
+                status: 503,
+                detail,
+            };
+            assert_eq!(err.code(), "http_status");
+            assert!(err.is_retryable(), "5xx stays retryable");
+        }
+    }
+
+    #[test]
+    fn http_status_frontend_classification_survives_a_colon_in_the_detail() {
+        // A real Drive body is JSON and full of `:` characters.
+        let err = FileDownloadError::HttpStatus {
+            status: 403,
+            detail: Some(r#"{"error":{"code":403,"message":"forbidden"}}"#.to_string()),
+        };
+        let message = download_error_message(&err);
+        assert_eq!(
+            frontend_code_of(&message),
+            "http_status",
+            "the first `:` still ends the slug: {message}"
+        );
+        // And the same holds for the plain URL/prose shape of the body.
+        let prose = download_error_message(&FileDownloadError::HttpStatus {
+            status: 404,
+            detail: Some("notFound: File not found: abc123".to_string()),
+        });
+        assert_eq!(frontend_code_of(&prose), "http_status", "{prose}");
+    }
+
+    #[test]
+    fn http_status_detail_is_flattened_to_one_line() {
+        let err = FileDownloadError::HttpStatus {
+            status: 403,
+            detail: Some("line one\r\nline two\n\tline three".to_string()),
+        };
+        let display = err.to_string();
+        assert!(
+            !display.contains('\n') && !display.contains('\r'),
+            "a logged error must stay on one line: {display:?}"
+        );
+        assert!(
+            display.contains("line one line two line three"),
+            "{display:?}"
+        );
+    }
+
+    #[test]
+    fn http_status_detail_is_truncated_and_redacts_credentials() {
+        // A long body is cut so a log line stays readable. The fixture is
+        // spaced prose, not one long run: a 1000-char unbroken run IS
+        // credential-shaped and is redacted (asserted separately below).
+        let long = "word ".repeat(MAX_ERROR_DETAIL_CHARS);
+        assert_eq!(
+            sanitize_error_detail(&long).chars().count(),
+            MAX_ERROR_DETAIL_CHARS
+        );
+
+        // A token-shaped run (no spaces, long) is replaced wholesale.
+        let token = "A1b2C3d4E5".repeat(6);
+        let with_token = format!("access denied for bearer {token} (reason: forbidden)");
+        let cleaned = sanitize_error_detail(&with_token);
+        assert!(
+            !cleaned.contains(&token),
+            "a bearer-shaped run must not survive: {cleaned}"
+        );
+        assert!(cleaned.contains(REDACTED), "{cleaned}");
+        assert!(
+            cleaned.contains("access denied for bearer"),
+            "the prose around a secret must survive: {cleaned}"
+        );
+        assert!(cleaned.ends_with("(reason: forbidden)"), "{cleaned}");
+
+        // Prose is left alone: real Drive reasons are camelCase, no 40-char run.
+        let prose = r#"{"error":{"code":403,"message":"The user does not have sufficient permissions for this file"}}"#;
+        assert_eq!(sanitize_error_detail(prose), prose);
+    }
+
+    /// The whole point of the change: the reason Drive sent must travel from
+    /// the transport's `FetchedFile.error_detail` to the error message the
+    /// frontend shows, instead of being dropped on the floor.
+    #[tokio::test]
+    async fn server_error_body_reaches_the_download_error_message() {
+        let dir = temp_dir("error-detail");
+        let dest = dir.join("song.mp3");
+        // 400 takes the catch-all arm (an unmapped status) with no retry.
+        let reason = r#"{"error":{"code":400,"message":"Invalid Value: bad file id"}}"#;
+        let transport = StubTransport::failing(400, reason);
+        let control = Arc::new(DownloadControl::new());
+        let err = download_file(
+            &*transport,
+            &FixedToken,
+            &req(&dest),
+            &control,
+            &mut no_progress,
+        )
+        .await
+        .expect_err("a 400 must fail the download");
+        let message = download_error_message(&err);
+        assert!(
+            message.starts_with("http_status: the server answered with HTTP 400"),
+            "the slug prefix is unchanged: {message}"
+        );
+        assert!(
+            message.contains("Invalid Value: bad file id"),
+            "Drive's own reason must reach the UI: {message}"
+        );
+        // 5xx reaches the same variant after the retries run out.
+        let transport = StubTransport::failing(503, "backendError: try again");
+        let control = Arc::new(DownloadControl::new());
+        let err = download_file(
+            &*transport,
+            &FixedToken,
+            &req(&dest),
+            &control,
+            &mut no_progress,
+        )
+        .await
+        .expect_err("a 503 must fail the download");
+        let message = download_error_message(&err);
+        assert_eq!(err.code(), "http_status");
+        assert!(
+            message.contains("backendError"),
+            "the retry-exhausted 5xx must keep the server reason too: {message}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1922,15 +2219,21 @@ mod tests {
 
     #[test]
     fn progress_never_fabricates_a_percentage() {
-        let known = FileDownloadProgress::Downloading {
-            download_id: "d".into(),
-            downloaded: 25,
-            total: Some(100),
-            percent: None,
-            speed_bytes_per_sec: None,
-            paused: false,
-        };
-        assert_eq!(known.percent(), Some(25));
+        // `percent_of` is the single source of truth for the percentage that
+        // goes on the wire (the old `FileDownloadProgress::percent()` was a
+        // second, dead copy of it and has been removed).
+        assert_eq!(ProgressThrottle::percent_of(25, Some(100)), Some(25));
+        assert_eq!(ProgressThrottle::percent_of(25, None), None);
+        assert_eq!(
+            ProgressThrottle::percent_of(25, Some(0)),
+            None,
+            "a zero total is an unknown total, never a division by zero"
+        );
+        assert_eq!(
+            ProgressThrottle::percent_of(500, Some(100)),
+            Some(100),
+            "an over-running download is clamped, never 500%"
+        );
         let unknown = FileDownloadProgress::Downloading {
             download_id: "d".into(),
             downloaded: 25,
@@ -1939,7 +2242,6 @@ mod tests {
             speed_bytes_per_sec: None,
             paused: false,
         };
-        assert_eq!(unknown.percent(), None);
         let json = serde_json::to_string(&unknown).unwrap();
         assert_eq!(
             json, r#"{"stage":"downloading","downloadId":"d","downloaded":25,"paused":false}"#,
@@ -1987,9 +2289,21 @@ mod tests {
         let last = seen
             .iter()
             .rev()
-            .find(|p| matches!(p, FileDownloadProgress::Downloading { .. }))
+            .find_map(|p| match p {
+                FileDownloadProgress::Downloading {
+                    downloaded,
+                    total,
+                    percent,
+                    ..
+                } => Some((*downloaded, *total, *percent)),
+                FileDownloadProgress::Verifying { .. } => None,
+            })
             .unwrap();
-        assert_eq!(last.percent(), Some(100));
+        assert_eq!(
+            last,
+            (body.len() as u64, Some(body.len() as u64), Some(100)),
+            "the final download report must carry 100%"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2128,6 +2442,7 @@ mod tests {
             content_range_start: None,
             total: Some(40),
             fail_after_chunks: Some(2),
+            error_detail: None,
             calls: Arc::new(AtomicUsize::new(0)),
         });
         let control = Arc::new(DownloadControl::new());
@@ -2150,6 +2465,7 @@ mod tests {
             content_range_start: Some(8),
             total: Some(40),
             fail_after_chunks: None,
+            error_detail: None,
             calls: Arc::new(AtomicUsize::new(0)),
         });
         let out = download_file(&*transport, &FixedToken, &r, &control, &mut no_progress)
@@ -2213,7 +2529,6 @@ mod tests {
                         total: Some(64),
                         etag: Some("\"etag-1\"".to_string()),
                         last_modified: None,
-                        accept_ranges: true,
                         content_range_start: None,
                         rate_limited: false,
                         retry_after_secs: None,
