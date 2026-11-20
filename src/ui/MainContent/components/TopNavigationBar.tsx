@@ -85,7 +85,19 @@ export function TopNavigationBar({
   // Wheel + drag horizontal scroll — shared with the picker breadcrumb
   // (useHorizontalScroll). Disabled while the selection bar replaces the
   // breadcrumb (no container to attach to).
-  const breadcrumbRef = useHorizontalScroll(!isSelectionMode);
+  // Key from the current path: a primitive so its identity is stable across
+  // unrelated rerenders (React compares it with Object.is, so a fresh array
+  // literal would re-fire the effect on every render and fight the user's
+  // drag). It carries the full ancestry plus the current name, not just the
+  // depth: entering a subfolder grows the history, Back shrinks it, and a
+  // lateral jump (e.g. /A/Music → /B/Music) keeps the depth and name but
+  // changes the ids — all three move the key.
+  const breadcrumbScrollToEndKey = `${folderHistory
+    .map((folder) => folder.id)
+    .join("/")}|${currentFolderName}`;
+  const breadcrumbRef = useHorizontalScroll(!isSelectionMode, {
+    scrollToEndKey: breadcrumbScrollToEndKey,
+  });
 
   // Why: the breadcrumb stores the raw root-folder label (MY_DRIVE_TAB) from
   // the Drive state; translate it for display so the breadcrumb matches the
@@ -142,7 +154,7 @@ export function TopNavigationBar({
 
           <div
             ref={breadcrumbRef}
-            className="flex items-center overflow-x-auto whitespace-nowrap hide-scrollbar flex-1 min-w-0"
+            className="flex items-center overflow-x-auto whitespace-nowrap hide-scrollbar flex-1 min-w-0 cursor-grab active:cursor-grabbing"
           >
             {folderHistory.map((folder, index) => (
               <div key={folder.id} className="flex items-center shrink-0">
@@ -151,7 +163,7 @@ export function TopNavigationBar({
                   onClick={() => {
                     onBreadcrumbClick(folder.id, folder.name, index);
                   }}
-                  className="text-gray-500 dark:text-gray-400 hover:text-brand-text transition-colors truncate max-w-[150px]"
+                  className="cursor-pointer text-gray-500 dark:text-gray-400 hover:text-brand-text transition-colors truncate max-w-[150px]"
                   title={displayFolderName(folder.name)}
                 >
                   {displayFolderName(folder.name)}

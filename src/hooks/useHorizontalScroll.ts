@@ -4,6 +4,16 @@ import { captureError } from "../utils/errorLog";
 const HORIZONTAL_SCROLL_MODULE = "useHorizontalScroll";
 const DRAG_THRESHOLD_PX = 5;
 
+export interface HorizontalScrollOptions {
+  // Auto-scroll to the trailing edge whenever this value changes identity
+  // (compared with Object.is, exactly like React's own dependency check).
+  // The breadcrumbs pass their current path here: entering a subfolder and
+  // going back both change it, so the deepest crumb stays visible at the
+  // right edge. Optional — call sites that only need wheel + drag keep the
+  // single-argument signature.
+  scrollToEndKey?: unknown;
+}
+
 // Shared wheel + pointer-drag horizontal scrolling for an overflow-x-auto
 // container whose scrollbar is hidden (App.css hides every scrollbar). Single
 // source of truth for the breadcrumbs (TopNavigationBar + FolderBreadcrumb):
@@ -13,13 +23,27 @@ const DRAG_THRESHOLD_PX = 5;
 //   be ignored, hence a native non-passive listener.
 export function useHorizontalScroll<T extends HTMLElement = HTMLDivElement>(
   enabled = true,
+  options: HorizontalScrollOptions = {},
 ) {
   const ref = useRef<T | null>(null);
+  const { scrollToEndKey } = options;
   const dragStartRef = useRef<{
     startX: number;
     startScrollLeft: number;
   } | null>(null);
   const isDraggingRef = useRef(false);
+
+  // Auto-scroll to the trailing edge on mount and whenever the caller's key
+  // changes. Assigning scrollWidth (instead of scrollWidth - clientWidth) lets
+  // the browser clamp to the real maximum. Its own effect (not combined with
+  // the listener one) so a key change never re-binds the wheel/pointer
+  // handlers mid-gesture.
+  useEffect(() => {
+    if (!enabled) return;
+    const el = ref.current;
+    if (!el) return;
+    el.scrollLeft = el.scrollWidth;
+  }, [enabled, scrollToEndKey]);
 
   useEffect(() => {
     if (!enabled) return;

@@ -3,13 +3,17 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import type React from "react";
 import { TopNavigationBar } from "./TopNavigationBar";
+import { useHorizontalScroll } from "../../../hooks/useHorizontalScroll";
 
 // react-i18next has no initialized instance in the node test env (i18n.ts
 // touches localStorage at import time), so we stub useTranslation to return
-// the defaultValue passed to t().
+// the defaultValue passed to t(). Only a string defaultValue is returned —
+// an options object (interpolation, e.g. t("drive.items_selected", {count}))
+// falls back to the key so React never receives an object as a child.
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
-    t: (_key: string, defaultValue?: string) => defaultValue ?? _key,
+    t: (_key: string, defaultValue?: unknown) =>
+      typeof defaultValue === "string" ? defaultValue : _key,
   }),
 }));
 
@@ -63,6 +67,47 @@ const LONG_HISTORY = Array.from({ length: 25 }, (_, i) => ({
 
 const getBreadcrumb = () =>
   document.querySelector(".hide-scrollbar") as HTMLDivElement;
+
+// jsdom has no layout: scrollWidth is a constant 0 from Element-impl, so the
+// "scroll to the end" assertions stub the accessor for the duration of a test
+// and restore the original descriptor afterwards.
+const SCROLL_WIDTH_PX = 640;
+const originalScrollWidth = Object.getOwnPropertyDescriptor(
+  Element.prototype,
+  "scrollWidth",
+);
+
+function stubScrollWidth(px: number) {
+  Object.defineProperty(Element.prototype, "scrollWidth", {
+    configurable: true,
+    get: () => px,
+  });
+}
+
+function restoreScrollWidth() {
+  if (originalScrollWidth) {
+    Object.defineProperty(
+      Element.prototype,
+      "scrollWidth",
+      originalScrollWidth,
+    );
+  }
+}
+
+// Hook-level harness: the auto-scroll effect is shared by both breadcrumbs, so
+// the `enabled = false` / "key unchanged" rules are asserted on the hook itself
+// (the components cannot express them: FolderBreadcrumb has no enabled flag and
+// TopNavigationBar unmounts its scroller in selection mode).
+function HookHarness({
+  enabled = true,
+  scrollToEndKey,
+}: {
+  enabled?: boolean;
+  scrollToEndKey?: unknown;
+}) {
+  const ref = useHorizontalScroll(enabled, { scrollToEndKey });
+  return <div ref={ref} className="hide-scrollbar" />;
+}
 
 describe("TopNavigationBar breadcrumb horizontal scroll (wheel + drag)", () => {
   afterEach(() => {
@@ -197,5 +242,274 @@ describe("TopNavigationBar breadcrumb horizontal scroll (wheel + drag)", () => {
     expect(el.scrollLeft).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "Folder A" }));
     expect(onBreadcrumbClick).toHaveBeenCalledWith("f1", "Folder A", 0);
+  });
+});
+
+describe("TopNavigationBar breadcrumb grab cursor", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("selection mode → container breadcrumb không render, không có cursor-grab", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          isSelectionMode: true,
+          selectedCount: 2,
+          folderHistory: LONG_HISTORY,
+          currentFolderName: "current",
+        })}
+      />,
+    );
+    expect(document.querySelector(".hide-scrollbar")).toBeNull();
+    expect(screen.queryByText("current")).toBeNull();
+  });
+
+  it("container cuộn có cursor-grab + active:cursor-grabbing", () => {
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: LONG_HISTORY,
+          currentFolderName: "current",
+        })}
+      />,
+    );
+    const el = getBreadcrumb();
+    expect(el.className).toContain("cursor-grab");
+    expect(el.className).toContain("active:cursor-grabbing");
+  });
+
+  it("không ghi đè cursor của nút crumb (nút vẫn bấm được)", () => {
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: [{ id: "f1", name: "Folder A" }],
+          currentFolderName: "current",
+        })}
+      />,
+    );
+    const crumb = screen.getByRole("button", { name: "Folder A" });
+    expect(crumb.className).not.toContain("cursor-grab");
+    expect(crumb.className).not.toContain("cursor-grabbing");
+  });
+});
+
+describe("TopNavigationBar breadcrumb auto-scroll to end on folder change", () => {
+  afterEach(() => {
+    cleanup();
+    restoreScrollWidth();
+  });
+
+  it("mount lần đầu với lịch sử dài → cuộn về cuối (scrollLeft = scrollWidth)", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: LONG_HISTORY,
+          currentFolderName: "current",
+        })}
+      />,
+    );
+    expect(getBreadcrumb().scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("đi vào folder mới (history dài thêm) → cuộn về cuối", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const { rerender } = render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: LONG_HISTORY.slice(0, 3),
+          currentFolderName: "Folder 3",
+        })}
+      />,
+    );
+    const el = getBreadcrumb();
+    el.scrollLeft = 0;
+
+    rerender(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: LONG_HISTORY.slice(0, 4),
+          currentFolderName: "Folder 4",
+        })}
+      />,
+    );
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("back ra folder cha (history ngắn lại, tên đổi) → cuộn về cuối", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const { rerender } = render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: LONG_HISTORY.slice(0, 4),
+          currentFolderName: "Folder 4",
+        })}
+      />,
+    );
+    const el = getBreadcrumb();
+    el.scrollLeft = 0;
+
+    rerender(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: LONG_HISTORY.slice(0, 3),
+          currentFolderName: "Folder 3",
+        })}
+      />,
+    );
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("path không đổi (rerender y hệt) → KHÔNG can thiệp scrollLeft", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const history = LONG_HISTORY.slice(0, 3);
+    const { rerender } = render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: history,
+          currentFolderName: "Folder 3",
+        })}
+      />,
+    );
+    const el = getBreadcrumb();
+    el.scrollLeft = 42;
+
+    rerender(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: history,
+          currentFolderName: "Folder 3",
+        })}
+      />,
+    );
+    expect(el.scrollLeft).toBe(42);
+  });
+
+  it("nhảy ngang: cùng độ sâu + cùng tên folder, khác tổ tiên → vẫn cuộn về cuối", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const { rerender } = render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: [{ id: "a", name: "Music" }],
+          currentFolderName: "Music",
+        })}
+      />,
+    );
+    const el = getBreadcrumb();
+    el.scrollLeft = 0;
+
+    // /A/Music → /B/Music: same history length, same current name, different
+    // ancestry. A length|name key is blind to this; the ids are not.
+    rerender(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: [{ id: "b", name: "Music" }],
+          currentFolderName: "Music",
+        })}
+      />,
+    );
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("drag đang chạy mà path không đổi → auto-scroll không phá drag", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const history = LONG_HISTORY.slice(0, 3);
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: history,
+          currentFolderName: "Folder 3",
+        })}
+      />,
+    );
+    const el = getBreadcrumb();
+    el.setPointerCapture = vi.fn();
+    el.scrollLeft = 0;
+    fireEvent.pointerDown(el, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(el, { clientX: 40, pointerId: 1 });
+    expect(el.scrollLeft).toBe(60);
+    fireEvent.pointerMove(el, { clientX: 30, pointerId: 1 });
+    expect(el.scrollLeft).toBe(70);
+  });
+});
+
+describe("useHorizontalScroll scrollToEndKey (hook contract)", () => {
+  afterEach(() => {
+    cleanup();
+    restoreScrollWidth();
+  });
+
+  it("gọi useHorizontalScroll() không truyền gì vẫn chạy y hệt (options optional)", () => {
+    function ZeroArgHarness() {
+      const ref = useHorizontalScroll();
+      return <div ref={ref} className="hide-scrollbar" />;
+    }
+    render(<ZeroArgHarness />);
+    const el = getBreadcrumb();
+    el.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: 65, deltaX: 0, cancelable: true }),
+    );
+    expect(el.scrollLeft).toBe(65);
+  });
+
+  it("options là optional — gọi useHorizontalScroll(enabled) vẫn chạy", () => {
+    render(<HookHarness enabled={true} />);
+    const el = getBreadcrumb();
+    el.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: 55, deltaX: 0, cancelable: true }),
+    );
+    expect(el.scrollLeft).toBe(55);
+  });
+
+  it("key đổi → cuộn về cuối; key giữ nguyên → không đụng scrollLeft", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const { rerender } = render(<HookHarness scrollToEndKey="a" />);
+    const el = getBreadcrumb();
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+
+    el.scrollLeft = 10;
+    rerender(<HookHarness scrollToEndKey="a" />);
+    expect(el.scrollLeft).toBe(10);
+
+    rerender(<HookHarness scrollToEndKey="b" />);
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("key so sánh bằng Object.is (object identity, không phải deep-equal)", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const first = [{ id: "a" }];
+    const { rerender } = render(<HookHarness scrollToEndKey={first} />);
+    const el = getBreadcrumb();
+    el.scrollLeft = 7;
+
+    // Same content, different identity → Object.is false → effect runs.
+    rerender(<HookHarness scrollToEndKey={[{ id: "a" }]} />);
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("enabled = false → KHÔNG cuộn, KHÔNG gắn listener", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    render(<HookHarness enabled={false} scrollToEndKey="a" />);
+    const el = getBreadcrumb();
+    expect(el.scrollLeft).toBe(0);
+
+    el.dispatchEvent(
+      new WheelEvent("wheel", { deltaY: 30, deltaX: 0, cancelable: true }),
+    );
+    expect(el.scrollLeft).toBe(0);
+  });
+
+  it("enabled = false → key đổi cũng không cuộn", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const { rerender } = render(
+      <HookHarness enabled={false} scrollToEndKey="a" />,
+    );
+    const el = getBreadcrumb();
+    expect(el.scrollLeft).toBe(0);
+
+    rerender(<HookHarness enabled={false} scrollToEndKey="b" />);
+    expect(el.scrollLeft).toBe(0);
   });
 });

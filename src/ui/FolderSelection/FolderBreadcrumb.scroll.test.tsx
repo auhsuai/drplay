@@ -32,6 +32,32 @@ function renderBreadcrumb(
 const getScroller = () =>
   document.querySelector(".hide-scrollbar") as HTMLDivElement;
 
+// jsdom has no layout: scrollWidth is a constant 0 from Element-impl, so the
+// "scroll to the end" assertions stub the accessor for the duration of a test
+// and restore the original descriptor afterwards.
+const SCROLL_WIDTH_PX = 640;
+const originalScrollWidth = Object.getOwnPropertyDescriptor(
+  Element.prototype,
+  "scrollWidth",
+);
+
+function stubScrollWidth(px: number) {
+  Object.defineProperty(Element.prototype, "scrollWidth", {
+    configurable: true,
+    get: () => px,
+  });
+}
+
+function restoreScrollWidth() {
+  if (originalScrollWidth) {
+    Object.defineProperty(
+      Element.prototype,
+      "scrollWidth",
+      originalScrollWidth,
+    );
+  }
+}
+
 describe("FolderBreadcrumb horizontal scroll (wheel + drag, P2-10-2)", () => {
   afterEach(() => {
     cleanup();
@@ -145,5 +171,156 @@ describe("FolderBreadcrumb crumbs are native buttons (P2-10-7)", () => {
     expect(el.scrollLeft).toBe(0);
     fireEvent.click(screen.getByRole("button", { name: "Folder A" }));
     expect(onBreadcrumbClick).toHaveBeenCalledWith(0);
+  });
+});
+
+describe("FolderBreadcrumb grab cursor", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("container cuộn có cursor-grab + active:cursor-grabbing", () => {
+    renderBreadcrumb();
+    const el = getScroller();
+    expect(el.className).toContain("cursor-grab");
+    expect(el.className).toContain("active:cursor-grabbing");
+  });
+
+  it("không ghi đè cursor của nút crumb (nút vẫn bấm được)", () => {
+    renderBreadcrumb({ folderHistory: [{ id: "f1", name: "Folder A" }] });
+    const crumb = screen.getByRole("button", { name: "Folder A" });
+    expect(crumb.className).not.toContain("cursor-grab");
+    expect(crumb.className).not.toContain("cursor-grabbing");
+  });
+});
+
+describe("FolderBreadcrumb auto-scroll to end on folder change", () => {
+  afterEach(() => {
+    cleanup();
+    restoreScrollWidth();
+  });
+
+  it("mount lần đầu với lịch sử dài → cuộn về cuối (scrollLeft = scrollWidth)", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    renderBreadcrumb();
+    expect(getScroller().scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("đi vào folder mới (history dài thêm) → cuộn về cuối", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const { rerender } = renderBreadcrumb({
+      folderHistory: LONG_HISTORY.slice(0, 3),
+      currentFolderName: "Folder 3",
+    });
+    const el = getScroller();
+    el.scrollLeft = 0;
+
+    rerender(
+      <FolderBreadcrumb
+        folderHistory={LONG_HISTORY.slice(0, 4)}
+        currentFolderName="Folder 4"
+        onBreadcrumbClick={vi.fn()}
+      />,
+    );
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("back ra folder cha (history ngắn lại, tên đổi) → cuộn về cuối", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const { rerender } = renderBreadcrumb({
+      folderHistory: LONG_HISTORY.slice(0, 4),
+      currentFolderName: "Folder 4",
+    });
+    const el = getScroller();
+    el.scrollLeft = 0;
+
+    rerender(
+      <FolderBreadcrumb
+        folderHistory={LONG_HISTORY.slice(0, 3)}
+        currentFolderName="Folder 3"
+        onBreadcrumbClick={vi.fn()}
+      />,
+    );
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("click crumb đổi path qua callback → cuộn về cuối, onClick vẫn đúng index", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const onBreadcrumbClick = vi.fn();
+    const { rerender } = renderBreadcrumb({
+      folderHistory: LONG_HISTORY.slice(0, 4),
+      currentFolderName: "Folder 4",
+      onBreadcrumbClick,
+    });
+    const el = getScroller();
+    el.scrollLeft = 0;
+
+    fireEvent.click(screen.getByRole("button", { name: "Folder 0" }));
+    expect(onBreadcrumbClick).toHaveBeenCalledWith(0);
+
+    rerender(
+      <FolderBreadcrumb
+        folderHistory={[]}
+        currentFolderName="Folder 0"
+        onBreadcrumbClick={onBreadcrumbClick}
+      />,
+    );
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("path không đổi (rerender y hệt) → KHÔNG can thiệp scrollLeft", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const history = LONG_HISTORY.slice(0, 3);
+    const { rerender } = renderBreadcrumb({
+      folderHistory: history,
+      currentFolderName: "Folder 3",
+    });
+    const el = getScroller();
+    el.scrollLeft = 42;
+
+    rerender(
+      <FolderBreadcrumb
+        folderHistory={history}
+        currentFolderName="Folder 3"
+        onBreadcrumbClick={vi.fn()}
+      />,
+    );
+    expect(el.scrollLeft).toBe(42);
+  });
+
+  it("nhảy ngang: cùng độ sâu + cùng tên folder, khác tổ tiên → vẫn cuộn về cuối", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    const { rerender } = renderBreadcrumb({
+      folderHistory: [{ id: "a", name: "Music" }],
+      currentFolderName: "Music",
+    });
+    const el = getScroller();
+    el.scrollLeft = 0;
+
+    // /A/Music → /B/Music: same depth, same label, different ancestry.
+    rerender(
+      <FolderBreadcrumb
+        folderHistory={[{ id: "b", name: "Music" }]}
+        currentFolderName="Music"
+        onBreadcrumbClick={vi.fn()}
+      />,
+    );
+    expect(el.scrollLeft).toBe(SCROLL_WIDTH_PX);
+  });
+
+  it("drag đang chạy mà path không đổi → auto-scroll không phá drag", () => {
+    stubScrollWidth(SCROLL_WIDTH_PX);
+    renderBreadcrumb({
+      folderHistory: LONG_HISTORY.slice(0, 3),
+      currentFolderName: "Folder 3",
+    });
+    const el = getScroller();
+    el.setPointerCapture = vi.fn();
+    el.scrollLeft = 0;
+    fireEvent.pointerDown(el, { clientX: 100, pointerId: 1 });
+    fireEvent.pointerMove(el, { clientX: 40, pointerId: 1 });
+    expect(el.scrollLeft).toBe(60);
+    fireEvent.pointerMove(el, { clientX: 30, pointerId: 1 });
+    expect(el.scrollLeft).toBe(70);
   });
 });
