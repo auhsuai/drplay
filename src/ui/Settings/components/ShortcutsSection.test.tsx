@@ -607,6 +607,24 @@ describe("ShortcutsSection - the section disclosure", () => {
     ).toBeNull();
   });
 
+  it("styles a group heading with the shipped Settings row tokens, not a new tier", () => {
+    render(<ShortcutsSection />);
+    fireEvent.click(screen.getByTestId("shortcuts-section-toggle"));
+
+    const toggle = screen.getByTestId("shortcut-group-toggle-transport");
+    // The row language every other Settings row uses: a 48px tinted tile, a
+    // 24px brand icon, a text-base font-semibold label. A bespoke uppercase
+    // micro-label would be a visual tier this app does not have.
+    expect(toggle.querySelector(".w-12.h-12.rounded-xl")).not.toBeNull();
+    expect(toggle.querySelector(".w-6.h-6")).not.toBeNull();
+    expect(within(toggle).getByText("Transport").className).toContain(
+      "text-base",
+    );
+    expect(within(toggle).getByText("Transport").className).toContain(
+      "font-semibold",
+    );
+  });
+
   it("abandons an in-flight recording when a group is collapsed", () => {
     renderSection();
     fireEvent.click(

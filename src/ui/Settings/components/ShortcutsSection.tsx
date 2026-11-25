@@ -333,6 +333,8 @@ function ShortcutRow({
   return (
     <div
       data-testid={`shortcut-row-${command.id}`}
+      // Indented by the group row's tile + gap (48+16) so a command's label
+      // lines up under the group label, not under the group's icon.
       className="flex items-center justify-between gap-4 py-2 pl-16"
     >
       <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
@@ -709,11 +711,10 @@ export function ShortcutsSection(): React.JSX.Element {
               const isGroupOpen = openGroups.has(groupKey);
               return (
                 <div key={groupKey} data-testid={`shortcut-group-${groupKey}`}>
-                  {/* A second disclosure, nested inside the section's: the
-                      section toggle decides whether this feature costs one row
-                      or forty, and this one decides which of the forty are on
-                      screen. Both are real buttons with aria-expanded, so the
-                      chevron and the accessibility state describe one control. */}
+                  {/* Same row language as every other Settings row: a 48px
+                      tinted tile holding a 24px icon, and a `text-base
+                      font-semibold` label. No bespoke typography here - a
+                      group heading is a row, not a new visual tier. */}
                   <button
                     type="button"
                     data-testid={`shortcut-group-toggle-${groupKey}`}
@@ -722,19 +723,21 @@ export function ShortcutsSection(): React.JSX.Element {
                     onClick={() => {
                       toggleGroup(groupKey);
                     }}
-                    className="w-full flex items-center gap-2 pt-3 pb-1 pl-16 text-left rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
+                    className="w-full flex items-center gap-4 pt-2 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
                   >
-                    <GroupIcon
-                      aria-hidden="true"
-                      className="w-3.5 h-3.5 shrink-0 text-brand-text"
-                    />
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-brand-text flex-1 min-w-0 truncate">
+                    <span className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
+                      <GroupIcon
+                        aria-hidden="true"
+                        className="w-6 h-6 text-brand-text"
+                      />
+                    </span>
+                    <span className="text-base font-semibold text-gray-900 dark:text-gray-100 flex-1 min-w-0 truncate">
                       {t(`shortcuts.group.${groupKey}`)}
                     </span>
                     <ChevronDown
                       aria-hidden="true"
                       data-testid={`shortcut-group-chevron-${groupKey}`}
-                      className={`w-4 h-4 shrink-0 mr-4 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
+                      className={`w-5 h-5 shrink-0 mr-1 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
                         isGroupOpen ? "rotate-180" : ""
                       }`}
                     />
