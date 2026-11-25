@@ -605,6 +605,22 @@
     }
   },
   "song": "{{count}} songs",
+  "skip_segments": {
+    "prompt": {
+      "key": "Enter",
+      "undo": "Undo",
+      "skip": "Skip this segment",
+      "fallback": "Skip segment"
+    },
+    "category": {
+      "intro": "Intro",
+      "outro": "Outro",
+      "recap": "Recap",
+      "sponsor": "Sponsor",
+      "preview": "Preview",
+      "other": "Other"
+    }
+  },
   "shortcuts": {
     "section_title": "Keyboard shortcuts",
     "press_keys": "Press keys…",

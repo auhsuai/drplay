@@ -7,6 +7,11 @@ import { SeekRail } from "./components/SeekRail";
 import { clamp } from "./components/seekMath";
 import { usePipSeekDrag } from "./components/usePipSeekDrag";
 import { useSeekHover } from "./components/useSeekHover";
+import {
+  skipPromptNow,
+  undoLastSkip,
+} from "../hooks/player/usePlayerSkipSegments";
+import { useSkipSegmentsStore } from "../store/skipSegmentsStore";
 
 /** Half the seek thumb's width. Mirrored from SeekBar (the shared rail's
  *  w-3 thumb is centered on its `left`), so the PiP thumb clamps identically
@@ -87,6 +92,13 @@ export function PipSeekBar({
   // Latest duration for the drag math: the window listeners outlive the render
   // closure, so a mid-drag duration change must re-scale the drag.
   const durationRef = useRef(0);
+  // Skip segments arrive through the shared store, not the `pip-state` payload:
+  // the enforcer hook runs in the MAIN window and resolves them once, so the
+  // PiP view must not re-derive (or re-fetch) its own copy. Per-field selectors
+  // keep an unrelated store write from re-rendering this view.
+  const segments = useSkipSegmentsStore((state) => state.segments);
+  const activePrompt = useSkipSegmentsStore((state) => state.activePrompt);
+  const lastSkipped = useSkipSegmentsStore((state) => state.lastSkipped);
 
   const setFillWidth = (percent: number): void => {
     if (!progressFillRef.current) return;
@@ -223,6 +235,11 @@ export function PipSeekBar({
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
         variant="default"
+        segments={segments}
+        activePrompt={activePrompt}
+        onSkipPrompt={skipPromptNow}
+        onUndoSkip={undoLastSkip}
+        canUndo={lastSkipped !== null}
       />
       {showClocks && (
         <span className="text-xs text-gray-500 min-w-[52px] tabular-nums">

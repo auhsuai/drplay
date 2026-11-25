@@ -8,6 +8,11 @@ import { SeekRail } from "./SeekRail";
 import { clamp } from "./seekMath";
 import { useSeekDrag } from "./useSeekDrag";
 import { useSeekHover } from "./useSeekHover";
+import {
+  skipPromptNow,
+  undoLastSkip,
+} from "../../hooks/player/usePlayerSkipSegments";
+import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
 
 /** Half the seek thumb's width. The thumb is w-3 (12px) in SeekRail and is
  *  centered on its `left` position (-translate-x-1/2), so the whole thumb
@@ -46,6 +51,15 @@ export function SeekBar({
   const progressBarRef = useRef<HTMLDivElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const bufferPreviewRef = useRef<HTMLDivElement>(null);
+  // Skip segments are READ-ONLY here: the rail paints what the enforcer hook
+  // resolved, and the two actions below are the only writes this component can
+  // cause (through the store, never directly). Per-field selectors keep a tick
+  // that changed nothing (the common case, ~5/s) from re-rendering the bar:
+  // zustand compares the selected slice by reference, and the store reuses the
+  // same array/object when nothing changed.
+  const segments = useSkipSegmentsStore((state) => state.segments);
+  const activePrompt = useSkipSegmentsStore((state) => state.activePrompt);
+  const lastSkipped = useSkipSegmentsStore((state) => state.lastSkipped);
   // Mirror of the playhead the blue fill is CURRENTLY showing. It is written
   // wherever the fill width is written (throttled timeupdate, drag, restore),
   // so the hover preview always starts exactly where the fill ends — the raw
@@ -319,6 +333,11 @@ export function SeekBar({
         onPointerMove={handlePointerMove}
         onPointerLeave={handlePointerLeave}
         variant={variant}
+        segments={segments}
+        activePrompt={activePrompt}
+        onSkipPrompt={skipPromptNow}
+        onUndoSkip={undoLastSkip}
+        canUndo={lastSkipped !== null}
       />
       <span
         className={`text-xs text-gray-500 min-w-[52px] tabular-nums${

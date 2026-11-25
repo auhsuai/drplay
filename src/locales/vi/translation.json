@@ -608,6 +608,22 @@
     }
   },
   "song": "{{count}} bài hát",
+  "skip_segments": {
+    "prompt": {
+      "key": "Enter",
+      "undo": "Hoàn tác",
+      "skip": "Bỏ qua đoạn này",
+      "fallback": "Bỏ qua đoạn"
+    },
+    "category": {
+      "intro": "Mở đầu",
+      "outro": "Kết thúc",
+      "recap": "Tóm tắt",
+      "sponsor": "Quảng cáo",
+      "preview": "Xem trước",
+      "other": "Khác"
+    }
+  },
   "shortcuts": {
     "section_title": "Phím tắt",
     "press_keys": "Bấm tổ hợp phím…",
