@@ -625,6 +625,32 @@ describe("ShortcutsSection - the section disclosure", () => {
     );
   });
 
+  it("indents each level with identical type, so a group is not a sibling of the section", () => {
+    render(<ShortcutsSection />);
+    fireEvent.click(screen.getByTestId("shortcuts-section-toggle"));
+    fireEvent.click(screen.getByTestId("shortcut-group-toggle-transport"));
+
+    const sectionToggle = screen.getByTestId("shortcuts-section-toggle");
+    const sectionLabel = within(sectionToggle).getByText("Keyboard shortcuts");
+    const groupToggle = screen.getByTestId("shortcut-group-toggle-transport");
+    const groupLabel = within(groupToggle).getByText("Transport");
+    const commandRow = rowOf(PLAYER_PLAY_PAUSE);
+
+    // Position carries the hierarchy - NOT typography. Every level keeps the
+    // same 48px tile, 24px icon, text-base font-semibold label, so a group can
+    // never read as a smaller, different kind of row than its parent.
+    expect(sectionLabel.className).toContain("text-base");
+    expect(groupLabel.className).toContain("text-base");
+    expect(groupLabel.className).toContain("font-semibold");
+    expect(groupToggle.querySelector(".w-12.h-12.rounded-xl")).not.toBeNull();
+    expect(groupToggle.querySelector(".w-6.h-6")).not.toBeNull();
+
+    // ...and each level sits further in than its parent.
+    expect(groupToggle.className).toContain("pl-8");
+    expect(sectionToggle.className).not.toContain("pl-8");
+    expect(commandRow.className).toContain("pl-24");
+  });
+
   it("abandons an in-flight recording when a group is collapsed", () => {
     renderSection();
     fireEvent.click(

@@ -333,9 +333,10 @@ function ShortcutRow({
   return (
     <div
       data-testid={`shortcut-row-${command.id}`}
-      // Indented by the group row's tile + gap (48+16) so a command's label
-      // lines up under the group label, not under the group's icon.
-      className="flex items-center justify-between gap-4 py-2 pl-16"
+      // pl-24 = the group row's pl-8 + 48px tile + 16px gap, so a command's
+      // label lines up under the GROUP label: three visible depths, position
+      // only - every row keeps the same type size and weight.
+      className="flex items-center justify-between gap-4 py-2 pl-24"
     >
       <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
         {label}
@@ -699,10 +700,11 @@ export function ShortcutsSection(): React.JSX.Element {
               const isGroupOpen = openGroups.has(groupKey);
               return (
                 <div key={groupKey} data-testid={`shortcut-group-${groupKey}`}>
-                  {/* Same row language as every other Settings row: a 48px
-                      tinted tile holding a 24px icon, and a `text-base
-                      font-semibold` label. No bespoke typography here - a
-                      group heading is a row, not a new visual tier. */}
+                  {/* Indented one step against the section row, which is how
+                      this app (and any hierarchy) says "this is a child". Same
+                      row tokens and the same sizes as every Settings row - only
+                      the position moves, so a group cannot read as a sibling of
+                      the section itself. */}
                   <button
                     type="button"
                     data-testid={`shortcut-group-toggle-${groupKey}`}
@@ -711,7 +713,7 @@ export function ShortcutsSection(): React.JSX.Element {
                     onClick={() => {
                       toggleGroup(groupKey);
                     }}
-                    className="w-full flex items-center gap-4 pt-2 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
+                    className="w-full flex items-center gap-4 pl-8 pr-4 pt-2 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
                   >
                     <span className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                       <GroupIcon
