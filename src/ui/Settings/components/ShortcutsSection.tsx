@@ -333,16 +333,21 @@ function ShortcutRow({
   return (
     <div
       data-testid={`shortcut-row-${command.id}`}
-      // pl-24 = the group row's pl-8 + 48px tile + 16px gap, so a command's
-      // label lines up under the GROUP label: three visible depths, position
-      // only - every row keeps the same type size and weight.
-      className="flex items-center justify-between gap-4 py-2 pl-24"
+      // Three visible depths by position alone - section flush, group pl-8,
+      // command pl-16 - so no level reads as a sibling of its parent while the
+      // label still has room for the chord controls on one line.
+      className="flex items-center justify-between gap-4 py-2 pl-16"
     >
-      <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+      {/* min-w-0 + truncate: without them a long command label refuses to
+          shrink and pushes the controls, and the row cannot ellipsize. */}
+      <p className="text-sm font-medium text-gray-900 dark:text-gray-100 min-w-0 truncate">
         {label}
       </p>
 
-      <div className="flex items-center justify-end gap-2 shrink-0 flex-wrap">
+      {/* NO flex-wrap: chords belong on ONE line beside their label. Wrapping
+          turned a three-slot row into a vertical stack of buttons with the
+          label collapsed to nothing. */}
+      <div className="flex items-center justify-end gap-2 shrink-0">
         {/* The placeholder describes "no chord yet"; while the user is
             recording the first one it would contradict the live recorder. */}
         {bindings.length === 0 && !addingHere ? (

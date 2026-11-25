@@ -17,6 +17,7 @@ import { ErrorLogSection } from "./components/ErrorLogSection";
 import { CacheManagerModal } from "./components/CacheManagerModal";
 import { FallbackEngineSection } from "./components/FallbackEngineSection";
 import { ShortcutsSection } from "./components/ShortcutsSection";
+import { SkipSegmentsSection } from "./components/SkipSegmentsSection";
 
 import type { ThemeType } from "../../hooks/useTheme";
 import { truncatePathMiddle } from "../../utils/truncatePath";
@@ -250,6 +251,12 @@ export function SettingsTab({
                 <div className="w-11 h-6 bg-gray-200 dark:bg-[#2A2A2A] peer-focus-visible:ring-2 peer-focus-visible:ring-brand-primary/40 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-primary"></div>
               </label>
             </div>
+
+            {/* Playback-behaviour preference: it sits with the other one-row
+                preferences (above the shortcuts list, which owns the bulk of
+                the block) so the collapsed page reads as a list of options
+                followed by one long table. */}
+            <SkipSegmentsSection />
 
             <ShortcutsSection />
           </div>

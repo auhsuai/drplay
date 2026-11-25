@@ -648,7 +648,21 @@ describe("ShortcutsSection - the section disclosure", () => {
     // ...and each level sits further in than its parent.
     expect(groupToggle.className).toContain("pl-8");
     expect(sectionToggle.className).not.toContain("pl-8");
-    expect(commandRow.className).toContain("pl-24");
+    expect(commandRow.className).toContain("pl-16");
+  });
+
+  it("keeps a row's chords on one line beside the label", () => {
+    renderSection();
+
+    const row = rowOf(PLAYER_QUEUE_TOGGLE);
+    // Two slots on this command: they must share the controls' line, never
+    // stack. A wrapping control cluster collapsed the label and turned the row
+    // into a vertical button stack.
+    const controls = row.lastElementChild as HTMLElement;
+    expect(controls.className).not.toContain("flex-wrap");
+    // 2 chord cells + 2 remove buttons + the add button, all on one line.
+    expect(within(row).getAllByRole("button")).toHaveLength(5);
+    expect(within(row).getByText("Toggle queue")).toBeTruthy();
   });
 
   it("abandons an in-flight recording when a group is collapsed", () => {
