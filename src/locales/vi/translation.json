@@ -603,5 +603,53 @@
       "fallback_engine": "Trình phát dự phòng mpv.exe"
     }
   },
-  "song": "{{count}} bài hát"
+  "song": "{{count}} bài hát",
+  "shortcuts": {
+    "section_title": "Phím tắt",
+    "press_keys": "Bấm tổ hợp phím…",
+    "not_set": "Chưa đặt",
+    "add_slot": "Thêm tổ hợp",
+    "remove_slot": "Xoá tổ hợp này",
+    "locked": "Ứng dụng khoá",
+    "cell_label": "{{command}}, tổ hợp {{index}}",
+    "reset_all": "Đặt lại tất cả",
+    "reset_all_title": "Đặt lại tất cả phím tắt?",
+    "reset_all_body": "Mọi lệnh trở về phím tắt mặc định.",
+    "reset_all_done": "Đã đặt lại phím tắt.",
+    "saved_not_persisted": "Đã áp dụng cho phiên này nhưng không ghi được xuống đĩa.",
+    "rejected": {
+      "reserved": "Tổ hợp này do ứng dụng giữ.",
+      "conflict": "Đã dùng cho {{command}}.",
+      "locked": "Không thể đổi tổ hợp này.",
+      "cannot_remove_last": "Mỗi lệnh cần ít nhất một tổ hợp.",
+      "too_many_keys": "Tối đa 3 phím.",
+      "too_many_slots": "Tối đa 3 tổ hợp mỗi lệnh.",
+      "invalid_shape": "Tổ hợp không dùng được.",
+      "invalid_slot": "Tổ hợp không tồn tại.",
+      "duplicate": "Tổ hợp này đã có trên lệnh.",
+      "unknown_command": "Lệnh không xác định."
+    },
+    "reserved": {
+      "app_reload": "Tải lại ứng dụng là phím tắt có sẵn.",
+      "devtools": "Công cụ nhà phát triển là phím tắt có sẵn.",
+      "view_source": "Xem mã nguồn là phím tắt có sẵn.",
+      "overlay_close": "Đóng bằng Escape là phím tắt có sẵn.",
+      "focus_traversal": "Phím Tab di chuyển giữa các điều khiển.",
+      "search_focus": "Mở tìm kiếm là phím tắt có sẵn.",
+      "search_scope": "Đổi phạm vi tìm kiếm là phím tắt có sẵn.",
+      "navigate_back": "Lùi lại một thư mục là phím tắt có sẵn.",
+      "debug_panel": "Bảng gỡ lỗi là phím tắt có sẵn."
+    },
+    "group": {
+      "transport": "Phát nhạc",
+      "seek": "Tua",
+      "tracks": "Luồng phát",
+      "volume": "Âm lượng",
+      "speed": "Tốc độ",
+      "delay": "Độ trễ",
+      "video": "Hình ảnh",
+      "queue": "Hàng đợi",
+      "pip": "Hình trong hình"
+    }
+  }
 }

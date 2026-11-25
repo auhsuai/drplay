@@ -40,6 +40,7 @@ import { usePipController } from "./hooks/usePipController";
 import { useAppPlayerBindings } from "./hooks/useAppPlayerBindings";
 import { useNowPlayingShortcuts } from "./ui/NowPlaying/hooks/useNowPlayingShortcuts";
 import { usePlayerCommands } from "./player/usePlayerCommands";
+import { hydrateOverrides } from "./player/commands/shortcuts/activeOverrides";
 import { useFullscreenChrome } from "./player/useFullscreenChrome";
 import { useAutoHideCursor } from "./player/useAutoHideCursor";
 import {
@@ -457,6 +458,12 @@ function App() {
   // because a missing host degrades to mpv's own window, never to a failed boot.
   useEffect(() => {
     void ensureVideoHostAcquired();
+    // One-shot hydrate of the stored chord overrides: the keydown resolver is a
+    // plain module function that reads the snapshot synchronously, so it must be
+    // populated before the first chord arrives, not on first Settings visit.
+    // Idempotent and StrictMode-safe (a flag is set before the read), therefore
+    // safe to call unconditionally on mount.
+    hydrateOverrides();
   }, []);
 
   useEffect(() => {

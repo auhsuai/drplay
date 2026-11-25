@@ -600,5 +600,53 @@
       "fallback_engine": "mpv.exe fallback engine"
     }
   },
-  "song": "{{count}} songs"
+  "song": "{{count}} songs",
+  "shortcuts": {
+    "section_title": "Keyboard shortcuts",
+    "press_keys": "Press keys…",
+    "not_set": "Not set",
+    "add_slot": "Add another shortcut",
+    "remove_slot": "Remove this shortcut",
+    "locked": "Locked by the app",
+    "cell_label": "{{command}}, shortcut {{index}}",
+    "reset_all": "Reset all",
+    "reset_all_title": "Reset all shortcuts?",
+    "reset_all_body": "Every command goes back to its default shortcut.",
+    "reset_all_done": "Shortcuts reset.",
+    "saved_not_persisted": "Saved for this session, but it could not be written to disk.",
+    "rejected": {
+      "reserved": "That key is reserved by the app.",
+      "conflict": "Already used by {{command}}.",
+      "locked": "This shortcut cannot be changed.",
+      "cannot_remove_last": "A command needs at least one shortcut.",
+      "too_many_keys": "At most 3 keys.",
+      "too_many_slots": "At most 3 shortcuts per command.",
+      "invalid_shape": "That is not a usable shortcut.",
+      "invalid_slot": "That shortcut does not exist.",
+      "duplicate": "That shortcut is already on this command.",
+      "unknown_command": "Unknown command."
+    },
+    "reserved": {
+      "app_reload": "Reloading the app is a built-in shortcut.",
+      "devtools": "Developer tools are a built-in shortcut.",
+      "view_source": "Viewing source is a built-in shortcut.",
+      "overlay_close": "Closing with Escape is a built-in shortcut.",
+      "focus_traversal": "Tab moves focus between controls.",
+      "search_focus": "Opening search is a built-in shortcut.",
+      "search_scope": "Switching search scope is a built-in shortcut.",
+      "navigate_back": "Going back a folder is a built-in shortcut.",
+      "debug_panel": "The debug panel is a built-in shortcut."
+    },
+    "group": {
+      "transport": "Transport",
+      "seek": "Seek",
+      "tracks": "Tracks",
+      "volume": "Volume",
+      "speed": "Speed",
+      "delay": "Delay",
+      "video": "Video",
+      "queue": "Queue",
+      "pip": "Picture in picture"
+    }
+  }
 }
