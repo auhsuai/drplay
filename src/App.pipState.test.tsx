@@ -28,6 +28,11 @@ import {
   setVideoPresentationStatus,
 } from "./lib/videoHost";
 import { usePlayerStore } from "./store/playerStore";
+import {
+  __resetSkipSegmentsStoreForTest,
+  useSkipSegmentsStore,
+} from "./store/skipSegmentsStore";
+import type { ActiveSkipSegment } from "./utils/skipSegments/types";
 
 const RETARGET_TO_MAIN = "video_surface_retarget_to_main_cmd";
 const RETARGET_TO_PIP = "video_surface_retarget_to_pip_cmd";
@@ -1468,5 +1473,193 @@ describe("pip-action volume announcements", () => {
       volume: 0.5,
       muted: false,
     });
+  });
+});
+
+/**
+ * Skip segments across the PiP boundary (P7).
+ *
+ * The PiP window cannot read the skip store (separate webview, no `usePlayer`),
+ * so `publishPipState` must FLATTEN the store into the payload, and the two new
+ * actions must run the ONE pair of writers that owns skip state. This block uses
+ * the real store (only `useAudio`/`usePlayer` are mocked here) so the assertions
+ * describe what the PiP window would actually receive.
+ */
+describe("publishPipState + skip actions (P7)", () => {
+  const SEGMENT_LIMIT = 100;
+
+  function segment(index: number): ActiveSkipSegment {
+    return {
+      id: `seg-${String(index)}`,
+      scope: { kind: "file", trackId: "video-1" },
+      start: index * 2,
+      end: index * 2 + 1,
+      category: "sponsor",
+      enabled: true,
+      createdAt: 0,
+      updatedAt: 0,
+      source: "file",
+    };
+  }
+
+  beforeEach(() => {
+    mocks.emitTo.mockClear();
+    mocks.retryCurrentTrack.mockClear();
+    mocks.audio.seek.mockClear();
+    mocks.listenHandlers.clear();
+    mocks.commandContext.value = null;
+    mocks.player.value = {
+      isDownloading: false,
+      isPlaying: true,
+      currentTrack: {
+        id: "video-1",
+        title: "Video",
+        artist: "Artist",
+        streamUrl: "stream",
+        originalName: "movie.mkv",
+      },
+    };
+    mocks.audio.getBufferedImpl = () => bufferedRanges([]);
+    __resetSkipSegmentsStoreForTest();
+  });
+
+  afterEach(() => {
+    cleanup();
+    __resetSkipSegmentsStoreForTest();
+  });
+
+  it("publishes segments as PLAIN {id,start,end,category} objects", async () => {
+    useSkipSegmentsStore.getState().setResolved("video-1", [segment(1)]);
+
+    await activatePip();
+
+    const payload = lastStatePayload();
+    expect(payload.skipSegments).toEqual([
+      { id: "seg-1", start: 2, end: 3, category: "sponsor" },
+    ]);
+    // The wire must not carry storage bookkeeping: `scope` holds a discriminated
+    // union the PiP document has no way to interpret, and the timestamps exist
+    // only for sync.
+    for (const entry of payload.skipSegments ?? []) {
+      expect(Object.keys(entry).sort()).toEqual([
+        "category",
+        "end",
+        "id",
+        "start",
+      ]);
+    }
+    expect(payload.skipPrompt).toBeNull();
+    expect(payload.canUndoSkip).toBe(false);
+  });
+
+  it("publishes the prompt and canUndoSkip from the store", async () => {
+    const resolved = segment(1);
+    useSkipSegmentsStore.getState().setResolved("video-1", [resolved]);
+    useSkipSegmentsStore.getState().setPrompt(resolved);
+    useSkipSegmentsStore.getState().setLastSkipped({
+      segment: resolved,
+      at: 1,
+    });
+
+    await activatePip();
+
+    const payload = lastStatePayload();
+    expect(payload.skipPrompt).toEqual({
+      id: "seg-1",
+      start: 2,
+      end: 3,
+      category: "sponsor",
+      label: undefined,
+    });
+    expect(payload.canUndoSkip).toBe(true);
+  });
+
+  it("caps the published list so a pathological library cannot bloat every publish", async () => {
+    useSkipSegmentsStore.getState().setResolved(
+      "video-1",
+      Array.from({ length: SEGMENT_LIMIT + 25 }, (_, index) => segment(index)),
+    );
+
+    await activatePip();
+
+    // 125 stored, 100 on the wire. The warn-once is not asserted here: this
+    // harness runs the REAL errorLog module (it is not mocked in this file), so
+    // there is no spy to read it from. The cap is the part that matters for the
+    // wire; the reporting path is exercised by this test (it runs) and covered
+    // by the truncation branch's own logging.
+    expect(lastStatePayload().skipSegments).toHaveLength(SEGMENT_LIMIT);
+  });
+
+  it("runs skipPromptNow and republishes with the prompt cleared", async () => {
+    const resolved = segment(5);
+    useSkipSegmentsStore.getState().setResolved("video-1", [resolved]);
+    useSkipSegmentsStore.getState().setPrompt(resolved);
+
+    await activatePip();
+    const before = lastStatePayload();
+    expect(before.skipPrompt).not.toBeNull();
+
+    const handler = mocks.listenHandlers.get(PIP_EVENTS.action);
+    if (handler === undefined) throw new Error("expected a pip-action handler");
+    await act(async () => {
+      handler({ payload: { action: "skipSegment" } });
+      await Promise.resolve();
+    });
+
+    // The ONE writer of skip state ran: engine seek to the segment END
+    // (segment(5) spans [10, 11); jumping to its start would not skip it).
+    expect(mocks.audio.seek).toHaveBeenCalledWith(11);
+    await waitFor(() => {
+      const payload = lastStatePayload();
+      expect(payload.skipPrompt).toBeNull();
+      expect(payload.canUndoSkip).toBe(true);
+    });
+  });
+
+  it("runs undoLastSkip: back to the segment start, undo no longer offered", async () => {
+    const resolved = segment(5);
+    useSkipSegmentsStore.getState().setResolved("video-1", [resolved]);
+    useSkipSegmentsStore.getState().setLastSkipped({
+      segment: resolved,
+      at: 1,
+    });
+
+    await activatePip();
+
+    const handler = mocks.listenHandlers.get(PIP_EVENTS.action);
+    if (handler === undefined) throw new Error("expected a pip-action handler");
+    await act(async () => {
+      handler({ payload: { action: "undoSkip" } });
+      await Promise.resolve();
+    });
+
+    // Undo goes back to the segment START (10), the opposite end from skip.
+    expect(mocks.audio.seek).toHaveBeenCalledWith(10);
+    await waitFor(() => {
+      expect(lastStatePayload().canUndoSkip).toBe(false);
+    });
+  });
+
+  it("ignores both skip actions while PiP is not active", async () => {
+    const resolved = segment(5);
+    useSkipSegmentsStore.getState().setResolved("video-1", [resolved]);
+    useSkipSegmentsStore.getState().setPrompt(resolved);
+
+    render(<App />);
+    await waitFor(() => {
+      expect(mocks.commandContext.value).not.toBeNull();
+    });
+    const handler = mocks.listenHandlers.get(PIP_EVENTS.action);
+    if (handler === undefined) throw new Error("expected a pip-action handler");
+
+    await act(async () => {
+      handler({ payload: { action: "skipSegment" } });
+      handler({ payload: { action: "undoSkip" } });
+      await Promise.resolve();
+    });
+
+    // A stale PiP window must not move the playhead.
+    expect(mocks.audio.seek).not.toHaveBeenCalled();
+    expect(useSkipSegmentsStore.getState().activePrompt).toBe(resolved);
   });
 });

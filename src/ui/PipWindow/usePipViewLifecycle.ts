@@ -60,6 +60,53 @@ function isPipToggleChord(event: KeyboardEvent): boolean {
   return bindings.some((binding) => matchesBinding(event, binding));
 }
 
+/**
+ * Whether a manual-mode skip prompt is currently on offer in THIS window.
+ *
+ * Module-scope on purpose. The capture-phase blocker below is registered inside
+ * an effect that depends on `revealControls`; making the prompt a React
+ * dependency would re-register that listener on every `pip-state` publish
+ * (~4/s), and a key pressed in the gap between teardown and re-registration
+ * would reach the app. A plain module boolean is read at EVENT time, so it needs
+ * no dependency and can never be stale between renders. The bridge is its only
+ * writer (`setPipSkipPromptPresent`) because that is where the payload arrives.
+ */
+let pipSkipPromptPresent = false;
+
+/** Written by `usePipWindowBridge` on every `pip-state` arrival. */
+export function setPipSkipPromptPresent(present: boolean): void {
+  pipSkipPromptPresent = present;
+}
+
+/**
+ * `Enter` with no modifier, i.e. exactly the key the skip prompt advertises
+ * (`skip_segments.prompt.key`). Shift+Enter and the modifier variants are NOT
+ * this key: they keep the blanket block, so a stray chord cannot trigger a skip.
+ */
+function isPipSkipEnterKey(event: KeyboardEvent): boolean {
+  return (
+    event.key === "Enter" &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  );
+}
+
+/**
+ * The capture blocker's second exception, as ONE pure predicate.
+ *
+ * Exported because the decision is the whole contract of the exception and it is
+ * otherwise only reachable through the ordering of two window listeners on the
+ * same target (where `preventDefault` is invisible: our own bubble-phase handler
+ * cancels the event either way). Testing the predicate pins both halves — the
+ * key shape AND the "only while a prompt is on offer" gate — without asserting
+ * on that ordering.
+ */
+export function shouldPassPipSkipEnterKey(event: KeyboardEvent): boolean {
+  return pipSkipPromptPresent && isPipSkipEnterKey(event);
+}
+
 export interface PipChromeAutoHide {
   /** Attach to the view's root element: the idle countdown refuses to hide the
    *  chrome while keyboard focus is inside it. Owned here so the callbacks
@@ -157,11 +204,20 @@ export function usePipChromeAutoHide(): PipChromeAutoHide {
   // untouched here. WHICH chord that is comes from the registry, so a rebound
   // toggle keeps its exception and every other chord — including modifier
   // variants of the toggle — is swallowed without an action.
+  //
+  // `Enter` is the ONE other exception, and only while a prompt is on offer.
+  // The PiP window has no prompt of its own: the main window publishes one, and
+  // Enter is swallowed here like every other key. It must pass through ONLY
+  // while a prompt is actually being offered, otherwise a stray Enter would do
+  // nothing (at best) or reach a surface that should stay inert. The flag is
+  // read at event time from module scope, so this listener keeps a stable
+  // identity and is never re-registered by incoming state.
   useEffect(() => {
     const blockPipShortcuts = (event: KeyboardEvent): void => {
       // Reveal first: blocking a key must not also cost the user the chrome.
       revealControls();
       if (isPipToggleChord(event)) return;
+      if (shouldPassPipSkipEnterKey(event)) return;
       // Composing events are blocked too: this document has no text input, so
       // cancelling them cannot break a composition, and letting them through
       // would leave one path by which a shortcut could reach the app.

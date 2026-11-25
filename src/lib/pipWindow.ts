@@ -21,6 +21,8 @@ export type {
   PipActionEvent,
   PipActionName,
   PipOwner,
+  PipSkipPrompt,
+  PipSkipSegment,
   PipStatePayload,
   PipWindowOptions,
 } from "./pipWindow/shared";

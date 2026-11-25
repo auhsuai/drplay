@@ -1,12 +1,79 @@
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
+import type { PipSkipPrompt, PipSkipSegment } from "../lib/pipWindow";
+import {
+  SKIP_CATEGORIES,
+  type ActiveSkipSegment,
+  type SkipCategory,
+} from "../utils/skipSegments/types";
 import { VideoSurface } from "./NowPlaying/components/VideoSurface";
 import { PipControls } from "./PipWindow/PipControls";
 import { safeTime, safeVolume } from "./PipWindow/pipWindowSizing";
 import {
+  setPipSkipPromptPresent,
   usePipAspectLock,
   usePipChromeAutoHide,
   usePipWindowBridge,
 } from "./PipWindow/usePipViewLifecycle";
+
+/**
+ * Narrow a wire string back to the `SkipCategory` union WITHOUT a cast: the
+ * PiP window only ever receives a category that main already validated, but a
+ * stale/newer publisher could still send something unknown, and an unknown
+ * category would index `SKIP_CATEGORY_STYLE` with `undefined` (a crash during
+ * render). Landing on "other" keeps the band paintable with the neutral colour.
+ */
+function toSkipCategory(value: string): SkipCategory {
+  return SKIP_CATEGORIES.find((category) => category === value) ?? "other";
+}
+
+/**
+ * Rebuild the `ActiveSkipSegment` shape `SeekRail` paints, from the flattened
+ * wire payload.
+ *
+ * WHY placeholder fields are acceptable: the rail reads ONLY `id`, `start`,
+ * `end`, `category` and `label` — it converts them to percentages and picks a
+ * colour class. `scope`/`enabled`/timestamps are persistence bookkeeping that
+ * never reaches a rendered pixel, and the PiP window has no persistence to
+ * consult anyway. `source: "file"` is the same kind of placeholder: it exists so
+ * the type is satisfied, and nothing in this window branches on it. Sending
+ * those fields over IPC would be wire weight with no consumer.
+ */
+function toRailSegment(segment: PipSkipSegment): ActiveSkipSegment {
+  return {
+    id: segment.id,
+    scope: { kind: "file", trackId: "" },
+    start: segment.start,
+    end: segment.end,
+    category: toSkipCategory(segment.category),
+    enabled: true,
+    createdAt: 0,
+    updatedAt: 0,
+    source: "file",
+  };
+}
+
+function toRailSegments(
+  segments: readonly PipSkipSegment[] | undefined,
+): ActiveSkipSegment[] | undefined {
+  if (segments === undefined) return undefined;
+  return segments.map(toRailSegment);
+}
+
+function toRailPrompt(
+  prompt: PipSkipPrompt | null | undefined,
+): ActiveSkipSegment | null {
+  if (prompt === null || prompt === undefined) return null;
+  return {
+    ...toRailSegment({
+      id: prompt.id,
+      start: prompt.start,
+      end: prompt.end,
+      category: prompt.category,
+    }),
+    label: prompt.label,
+  };
+}
 
 export function PipWindowView() {
   const { t } = useTranslation();
@@ -92,6 +159,52 @@ export function PipWindowView() {
   const handleToggleMute = (): void => {
     toggleMute();
     sendAction("toggleMute");
+  };
+
+  // The capture-phase blocker in `usePipChromeAutoHide` swallows every key, so
+  // Enter has to be exempted for the prompt to be usable by keyboard — and that
+  // exemption is keyed on this module flag. Written from an effect (not during
+  // render) so a publish that never commits cannot leave a stale "present".
+  const skipPromptPresent =
+    state.skipPrompt !== null && state.skipPrompt !== undefined;
+  useEffect(() => {
+    setPipSkipPromptPresent(skipPromptPresent);
+    // Nothing may outlive the window: an unmount must clear the flag, or a
+    // re-opened PiP window would start with Enter already let through.
+    return () => {
+      setPipSkipPromptPresent(false);
+    };
+  }, [skipPromptPresent]);
+
+  // Enter is the key the pill advertises (`skip_segments.prompt.key`), and the
+  // main window publishes it as the same command. Bubble phase, like the Ctrl+P
+  // handler, because the capture blocker above must see the event first (it
+  // lets this one through only while a prompt exists). `event.repeat` is
+  // ignored: holding Enter would otherwise skip, get a fresh prompt and skip
+  // again in a loop.
+  useEffect(() => {
+    const handleSkipKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Enter" || event.repeat) return;
+      if (!skipPromptPresent) return;
+      event.preventDefault();
+      sendAction("skipSegment");
+    };
+    window.addEventListener("keydown", handleSkipKey);
+    return () => {
+      window.removeEventListener("keydown", handleSkipKey);
+    };
+  }, [skipPromptPresent, sendAction]);
+
+  const skipRail = {
+    segments: toRailSegments(state.skipSegments),
+    activePrompt: toRailPrompt(state.skipPrompt),
+    onSkipPrompt: () => {
+      sendAction("skipSegment");
+    },
+    onUndoSkip: () => {
+      sendAction("undoSkip");
+    },
+    canUndo: state.canUndoSkip === true,
   };
 
   return (
@@ -183,6 +296,7 @@ export function PipWindowView() {
         }}
         timeline={{ currentTime, duration, buffered }}
         volume={{ value: volume, isMuted }}
+        skip={skipRail}
         onAction={sendAction}
         onSeek={handleSeek}
         onVolumeChange={handleVolumeChange}

@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { BufferedRangePayload, PipActionName } from "../../lib/pipWindow";
+import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
 import { PipSeekBar } from "../PipSeekBar";
 import { PipTimeDisplay } from "../PipTimeDisplay";
 import { PipVolumeSlider } from "../PipVolumeSlider";
@@ -39,12 +40,29 @@ export interface PipControlsVolume {
   isMuted: boolean;
 }
 
+/**
+ * Skip-segment data for the rail, forwarded verbatim to `PipSeekBar`.
+ *
+ * Grouped (like media/timeline/volume) because all five values come from the
+ * same `pip-state` payload and must reach both rail instances (the full row and
+ * the compact row) — a flat spread would duplicate five props per call site.
+ * Optional: the chrome still renders for callers with no skip data.
+ */
+export interface PipControlsSkip {
+  segments: readonly ActiveSkipSegment[] | undefined;
+  activePrompt: ActiveSkipSegment | null | undefined;
+  onSkipPrompt: () => void;
+  onUndoSkip: () => void;
+  canUndo: boolean;
+}
+
 export interface PipControlsProps {
   compact: boolean;
   controlsVisible: boolean;
   media: PipControlsMedia;
   timeline: PipControlsTimeline;
   volume: PipControlsVolume;
+  skip?: PipControlsSkip | undefined;
   /** Emits a `pip-action` to main; kept as one callback so the payload contract
    *  (always `{ action, payload }`, even when undefined) lives in one place. */
   onAction: (action: PipActionName, payload?: unknown) => void;
@@ -73,6 +91,7 @@ export function PipControls({
   media,
   timeline,
   volume,
+  skip,
   onAction,
   onSeek,
   onVolumeChange,
@@ -114,6 +133,19 @@ export function PipControls({
   // can no longer accept a seek — the previous native <input> used exactly this
   // gate, and PipSeekBar feeds it straight into SeekRail's `duration > 0` gate.
   const seekDisabled = duration <= 0 || hasEnded || hasError;
+
+  // One object for BOTH rail instances (full row + compact row): the two are
+  // the same rail in two layouts, so their skip wiring must never diverge.
+  // Built with explicit `undefined` rather than omitted keys, which is legal
+  // because `PipSeekBar`'s optional props accept `undefined` — and it keeps the
+  // spread stable instead of switching object shapes per render.
+  const skipRailProps = {
+    segments: skip?.segments,
+    activePrompt: skip?.activePrompt,
+    onSkipPrompt: skip?.onSkipPrompt,
+    onUndoSkip: skip?.onUndoSkip,
+    canUndo: skip?.canUndo === true,
+  };
 
   return (
     <div
@@ -274,6 +306,7 @@ export function PipControls({
             disabled={seekDisabled}
             onSeek={onSeek}
             showClocks={false}
+            {...skipRailProps}
           />
         )}
 
@@ -296,6 +329,7 @@ export function PipControls({
               onSeek={onSeek}
               showClocks={false}
               className="flex-1 min-w-0"
+              {...skipRailProps}
             />
           )}
 

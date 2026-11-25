@@ -33,7 +33,11 @@ export type PipActionName =
   | "retry"
   | "return"
   /** Hand the video back and disappear WITHOUT bringing the app forward. */
-  | "closePip";
+  | "closePip"
+  /** Jump over the segment the manual-mode prompt is offering. */
+  | "skipSegment"
+  /** Put the playhead back at the start of the last skip. */
+  | "undoSkip";
 
 export interface PipWindowOptions {
   width?: number;
@@ -57,6 +61,41 @@ export interface PipActionEvent {
 export interface BufferedRangePayload {
   start: number;
   end: number;
+}
+
+/**
+ * A skip segment, flattened for IPC: no `scope`, no `createdAt`/`updatedAt`, no
+ * tombstone — the PiP window only PAINTS a band and OFFERS a prompt, it never
+ * resolves which segments apply to a track.
+ *
+ * Why flatten at all (same reason as `BufferedRangePayload` above): the store's
+ * `ActiveSkipSegment` is a persistence row plus a `scope` discriminated union.
+ * Shipping the row verbatim would put fields on the wire that the PiP document
+ * has no way to interpret, and would tie the IPC contract to the storage shape —
+ * a later schema change would then silently reshape every publish. The PiP
+ * window needs four numbers/strings to draw, so that is what crosses.
+ */
+export interface PipSkipSegment {
+  id: string;
+  start: number;
+  end: number;
+  /** `SkipCategory`, kept as a plain string across the wire. */
+  category: string;
+}
+
+/**
+ * The manual-mode prompt as the PiP window needs it.
+ *
+ * Same flattening as `PipSkipSegment`, plus `label` (the user's free-text
+ * override of the category name, `undefined` when absent).
+ */
+export interface PipSkipPrompt {
+  id: string;
+  start: number;
+  end: number;
+  /** `SkipCategory`, kept as a plain string across the wire. */
+  category: string;
+  label?: string | undefined;
 }
 
 export interface PipStatePayload {
@@ -87,6 +126,19 @@ export interface PipStatePayload {
    * that happen to share both.
    */
   trackId?: string | null;
+  /**
+   * Segments of the current track, empty when none apply. Optional so every
+   * partial publish stays valid under `exactOptionalPropertyTypes`; the PiP
+   * view treats a missing field as "no bands", exactly like `[]`.
+   */
+  skipSegments?: PipSkipSegment[];
+  /** The manual-mode prompt at the current position, or `null`. */
+  skipPrompt?: PipSkipPrompt | null;
+  /**
+   * Whether an undo is currently on offer (drives the pill's undo control).
+   * Optional for the same reason as the fields above.
+   */
+  canUndoSkip?: boolean;
 }
 
 export function describeError(error: unknown): string {

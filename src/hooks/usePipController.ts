@@ -22,12 +22,16 @@ import {
   type BufferedRangePayload,
   type PipActionEvent,
   type PipHandoffResult,
+  type PipSkipPrompt,
+  type PipSkipSegment,
   type PipStatePayload,
 } from "../lib/pipWindow";
 import { AudioController } from "../lib/AudioController";
 import { isForeignTrackEvent } from "../lib/audioNativeEvents";
 import { emitPlayerUi } from "../player/playerUiBus";
 import { usePlayerStore } from "../store/playerStore";
+import { useSkipSegmentsStore } from "../store/skipSegmentsStore";
+import { skipPromptNow, undoLastSkip } from "./player/usePlayerSkipSegments";
 import { commitIsPlaying } from "../store/playbackCommit";
 import { retryCurrentTrack } from "../utils/playerError";
 import { captureError } from "../utils/errorLog";
@@ -41,6 +45,19 @@ import type { Track } from "../types";
 const PIP_STATE_POLL_MS = 250;
 /** Liveness check for the PiP window while it is supposed to be active. */
 const PIP_WINDOW_POLL_MS = 1_000;
+/**
+ * Upper bound on the segments carried by ONE `pip-state` publish.
+ *
+ * The publisher runs ~4/s, and each publish is a structured clone across the
+ * IPC boundary. A real track has a handful of segments, but nothing in the
+ * storage layer forbids a pathological library (an importer, a sync merge) from
+ * attaching hundreds — every one of those would then be re-cloned four times a
+ * second for a rail that is a few hundred pixels wide. The cap keeps the wire
+ * cost bounded; a truncated list is reported once per track (see
+ * `readPipSkipState`), because silently dropping bands would look like a
+ * rendering bug.
+ */
+const PIP_MAX_SKIP_SEGMENTS = 100;
 
 function safePlaybackTime(value: number): number {
   return Number.isFinite(value) && value > 0 ? value : 0;
@@ -145,6 +162,70 @@ function readPipBuffered(audio: AudioController): BufferedRangePayload[] {
   }
 }
 
+/**
+ * Flatten the skip store's current snapshot for the IPC boundary.
+ *
+ * WHY flattened (see `PipSkipSegment`): the PiP document cannot read the store,
+ * cannot resolve `scope`, and has no use for sync timestamps — it paints bands
+ * and offers one prompt. Only `{id,start,end,category}` (+ the optional label on
+ * the prompt) cross.
+ *
+ * Degrades to an empty shape — never throws — because a store read failure must
+ * not take the WHOLE publish down: title/time/volume/seek would all go stale and
+ * the PiP window would look frozen.
+ *
+ * `truncatedTotal` is `null` unless the list exceeded `PIP_MAX_SKIP_SEGMENTS`, in
+ * which case it carries the ORIGINAL length so the caller can report it once.
+ */
+function readPipSkipState(): {
+  skipSegments: PipSkipSegment[];
+  skipPrompt: PipSkipPrompt | null;
+  canUndoSkip: boolean;
+  truncatedTotal: number | null;
+} {
+  const empty = {
+    skipSegments: [] as PipSkipSegment[],
+    skipPrompt: null as PipSkipPrompt | null,
+    canUndoSkip: false,
+    truncatedTotal: null as number | null,
+  };
+  try {
+    const snapshot = useSkipSegmentsStore.getState();
+    const all = snapshot.segments;
+    const truncated = all.length > PIP_MAX_SKIP_SEGMENTS;
+    // `slice` on the untruncated path would still allocate a copy per publish
+    // (~4/s); the map below already builds a new array, so only slice when the
+    // cap actually bites.
+    const kept = truncated ? all.slice(0, PIP_MAX_SKIP_SEGMENTS) : all;
+    const skipSegments: PipSkipSegment[] = kept.map((segment) => ({
+      id: segment.id,
+      start: segment.start,
+      end: segment.end,
+      category: segment.category,
+    }));
+    const prompt = snapshot.activePrompt;
+    return {
+      skipSegments,
+      skipPrompt:
+        prompt === null
+          ? null
+          : {
+              id: prompt.id,
+              start: prompt.start,
+              end: prompt.end,
+              category: prompt.category,
+              label: prompt.label,
+            },
+      // The undo affordance is offered exactly when the store remembers a skip.
+      canUndoSkip: snapshot.lastSkipped !== null,
+      truncatedTotal: truncated ? all.length : null,
+    };
+  } catch (error) {
+    logPipError("pip-state-skip-failed", error, "warn");
+    return empty;
+  }
+}
+
 export interface PipControllerDeps {
   /** `usePlayer().currentTrack` — payload `title`/`hasTrack`, khoá reset `pipStateTrackId`. */
   currentTrack: Track | null;
@@ -218,6 +299,14 @@ export function usePipController(deps: PipControllerDeps): PipController {
    */
   const [presentationStatus, setPresentationStatus] =
     useState<VideoPresentationStatus>("healthy");
+  /**
+   * Identity+length of the last segment list reported as truncated, so the ~4/s
+   * publisher logs that fact once per oversized list instead of on every tick.
+   * Keyed by TRACK so a new load reports its own truncation without any
+   * render-time reset (writing a ref during render is not allowed, and an
+   * effect-based reset would race the publisher's first tick).
+   */
+  const lastSkipTruncationReportedRef = useRef<string | null>(null);
   const [pipStateTrackId, setPipStateTrackId] = useState(currentTrack?.id);
   const [pipStateLoadNonce, setPipStateLoadNonce] = useState(loadNonce);
   if (pipStateTrackId !== currentTrack?.id || pipStateLoadNonce !== loadNonce) {
@@ -286,6 +375,30 @@ export function usePipController(deps: PipControllerDeps): PipController {
 
   const publishPipState = useCallback(() => {
     const audio = AudioController.getInstance();
+    // Skip state is READ here, at publish time, exactly like
+    // `audio.getCurrentTime()` — deliberately NOT captured as a render
+    // dependency. Subscribing this callback to the store would recreate the
+    // publisher on every segment edit, prompt tick and skip, and the 250ms
+    // interval effect (`[isPipActive, publishPipState]`) would then tear down
+    // and restart its timer at UI frequency. Reading the snapshot keeps ONE
+    // stable publisher while still delivering the freshest value.
+    const skip = readPipSkipState();
+    if (skip.truncatedTotal !== null) {
+      // Keyed by track + load + length: the publisher runs ~4/s, so logging
+      // every tick would drown the error log in one message, while a NEW load
+      // (or a different oversized list) still gets its own report.
+      const reportKey = `${currentTrack?.id ?? ""}|${String(loadNonce)}|${String(skip.truncatedTotal)}`;
+      if (lastSkipTruncationReportedRef.current !== reportKey) {
+        lastSkipTruncationReportedRef.current = reportKey;
+        logPipError(
+          "pip-state-skip-truncated",
+          new Error(
+            `${String(skip.truncatedTotal)} segments, publishing ${String(PIP_MAX_SKIP_SEGMENTS)}`,
+          ),
+          "warn",
+        );
+      }
+    }
     const payload: PipStatePayload = {
       title: currentTrack?.title ?? "",
       isPlaying,
@@ -301,6 +414,9 @@ export function usePipController(deps: PipControllerDeps): PipController {
       buffered: readPipBuffered(audio),
       isDownloading,
       trackId: currentTrack?.id ?? null,
+      skipSegments: skip.skipSegments,
+      skipPrompt: skip.skipPrompt,
+      canUndoSkip: skip.canUndoSkip,
     };
     try {
       void emitTo(PIP_WINDOW_LABEL, PIP_EVENTS.state, payload).catch(
@@ -319,6 +435,9 @@ export function usePipController(deps: PipControllerDeps): PipController {
     hasError,
     hasEnded,
     isDownloading,
+    // Only used for the truncation report's key. Cheap to depend on: a new
+    // load already re-creates this callback through `currentTrack`.
+    loadNonce,
   ]);
 
   const publishPipStateRef = useRef<() => void>(() => {});
@@ -870,6 +989,15 @@ export function usePipController(deps: PipControllerDeps): PipController {
             break;
           case "closePip":
             closePipToBackgroundRef.current();
+            break;
+          case "skipSegment":
+            // The ONLY writer of skip state (engine seek + prompt/lastSkipped
+            // bookkeeping lives there), so the PiP window cannot drift from the
+            // fullscreen pill. Already inside the isPipActiveRef gate above.
+            skipPromptNow();
+            break;
+          case "undoSkip":
+            undoLastSkip();
             break;
           default:
             logPipError("pip-action-unknown", action, "warn");

@@ -7,11 +7,7 @@ import { SeekRail } from "./components/SeekRail";
 import { clamp } from "./components/seekMath";
 import { usePipSeekDrag } from "./components/usePipSeekDrag";
 import { useSeekHover } from "./components/useSeekHover";
-import {
-  skipPromptNow,
-  undoLastSkip,
-} from "../hooks/player/usePlayerSkipSegments";
-import { useSkipSegmentsStore } from "../store/skipSegmentsStore";
+import type { ActiveSkipSegment } from "../utils/skipSegments/types";
 
 /** Half the seek thumb's width. Mirrored from SeekBar (the shared rail's
  *  w-3 thumb is centered on its `left`), so the PiP thumb clamps identically
@@ -51,6 +47,21 @@ export interface PipSeekBarProps {
    *  read-out, exactly like the PlayerBar's "top" rail. */
   showClocks?: boolean;
   className?: string;
+  /**
+   * Skip segments and the manual-mode prompt, as PUBLISHED DATA.
+   *
+   * They are props — not store reads — because this component also renders in
+   * the PiP document, which is a separate webview: it never mounts `usePlayer`,
+   * so its skip store is permanently empty. The window that DOES own the store
+   * (main) publishes them in `pip-state`, and the PiP view passes them down.
+   * Optional so a caller that only wants a plain seek rail still compiles.
+   */
+  segments?: readonly ActiveSkipSegment[] | undefined;
+  activePrompt?: ActiveSkipSegment | null | undefined;
+  onSkipPrompt?: (() => void) | undefined;
+  onUndoSkip?: (() => void) | undefined;
+  /** Whether an undo is currently offered (main publishes `canUndoSkip`). */
+  canUndo?: boolean | undefined;
 }
 
 /**
@@ -71,6 +82,11 @@ export function PipSeekBar({
   onSeek,
   showClocks = true,
   className = "",
+  segments,
+  activePrompt,
+  onSkipPrompt,
+  onUndoSkip,
+  canUndo = false,
 }: PipSeekBarProps) {
   // High-frequency DOM handles: every sync/drag tick writes through these
   // instead of React state, so the 4/s publisher never re-renders the view.
@@ -92,13 +108,6 @@ export function PipSeekBar({
   // Latest duration for the drag math: the window listeners outlive the render
   // closure, so a mid-drag duration change must re-scale the drag.
   const durationRef = useRef(0);
-  // Skip segments arrive through the shared store, not the `pip-state` payload:
-  // the enforcer hook runs in the MAIN window and resolves them once, so the
-  // PiP view must not re-derive (or re-fetch) its own copy. Per-field selectors
-  // keep an unrelated store write from re-rendering this view.
-  const segments = useSkipSegmentsStore((state) => state.segments);
-  const activePrompt = useSkipSegmentsStore((state) => state.activePrompt);
-  const lastSkipped = useSkipSegmentsStore((state) => state.lastSkipped);
 
   const setFillWidth = (percent: number): void => {
     if (!progressFillRef.current) return;
@@ -237,9 +246,9 @@ export function PipSeekBar({
         variant="default"
         segments={segments}
         activePrompt={activePrompt}
-        onSkipPrompt={skipPromptNow}
-        onUndoSkip={undoLastSkip}
-        canUndo={lastSkipped !== null}
+        onSkipPrompt={onSkipPrompt}
+        onUndoSkip={onUndoSkip}
+        canUndo={canUndo}
       />
       {showClocks && (
         <span className="text-xs text-gray-500 min-w-[52px] tabular-nums">
