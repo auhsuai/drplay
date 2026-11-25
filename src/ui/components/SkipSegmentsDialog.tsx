@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
-import { Clock, Pencil, Plus, SkipForward, Trash2 } from "lucide-react";
+import { Clock, Pencil, Plus, Trash2 } from "lucide-react";
 import { db } from "../../db/db";
 import { AudioController } from "../../lib/AudioController";
 import { onPlayerUi } from "../../player/playerUiBus";
@@ -705,33 +705,44 @@ export function SkipSegmentsDialog(): React.JSX.Element | null {
               </div>
             </div>
 
-            <div className="flex items-center gap-4">
-              <button
-                type="button"
-                data-testid="skip-segments-use-current-start"
-                disabled={isBusy}
-                onClick={() => {
-                  handleUseCurrent("start");
-                }}
-                className={SECONDARY_BUTTON_CLASS}
-              >
-                <Clock className="w-4 h-4" />
-                {t("skip_segments.dialog.use_current")} (
-                {formatTimeInput(audio.getCurrentTime())})
-              </button>
-              <button
-                type="button"
-                data-testid="skip-segments-use-current-end"
-                disabled={isBusy}
-                onClick={() => {
-                  handleUseCurrent("end");
-                }}
-                className={SECONDARY_BUTTON_CLASS}
-              >
-                <Clock className="w-4 h-4" />
-                {t("skip_segments.dialog.use_current")} (
-                {formatTimeInput(audio.getCurrentTime())})
-              </button>
+            {/* One column per time field, so each "Use current" sits under ITS
+                input. A single flex row of two buttons let them size to their
+                own label text, which is wider than the field above. */}
+            <div className="flex items-start gap-4">
+              <div className="flex-1 min-w-0">
+                <button
+                  type="button"
+                  data-testid="skip-segments-use-current-start"
+                  disabled={isBusy}
+                  onClick={() => {
+                    handleUseCurrent("start");
+                  }}
+                  className={`${SECONDARY_BUTTON_CLASS} px-0 text-left text-xs`}
+                >
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
+                    {t("skip_segments.dialog.use_current")} (
+                    {formatTimeInput(audio.getCurrentTime())})
+                  </span>
+                </button>
+              </div>
+              <div className="flex-1 min-w-0">
+                <button
+                  type="button"
+                  data-testid="skip-segments-use-current-end"
+                  disabled={isBusy}
+                  onClick={() => {
+                    handleUseCurrent("end");
+                  }}
+                  className={`${SECONDARY_BUTTON_CLASS} px-0 text-left text-xs`}
+                >
+                  <Clock className="w-4 h-4 shrink-0" />
+                  <span className="truncate">
+                    {t("skip_segments.dialog.use_current")} (
+                    {formatTimeInput(audio.getCurrentTime())})
+                  </span>
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-4">
@@ -776,7 +787,6 @@ export function SkipSegmentsDialog(): React.JSX.Element | null {
             disabled={isBusy}
             className={PRIMARY_BUTTON_CLASS}
           >
-            <SkipForward className="w-4 h-4" />
             {t("skip_segments.dialog.save")}
           </button>
         </div>

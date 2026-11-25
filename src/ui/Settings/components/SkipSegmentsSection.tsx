@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronDown, SkipForward } from "lucide-react";
+import { ChevronDown, Gauge, SkipForward, Tags } from "lucide-react";
 import i18next from "i18next";
 import { useTranslation } from "react-i18next";
 import { OptionDropdown } from "../../components/OptionDropdown";
@@ -35,7 +35,6 @@ const SECTION_TOGGLE_TESTID = "skip-segments-section-toggle";
 const SECTION_CHEVRON_TESTID = "skip-segments-section-chevron";
 const SECTION_PANEL_TESTID = "skip-segments-section-panel";
 const MODE_TESTID = "skip-segments-mode";
-const MODE_HINT_TESTID = "skip-segments-mode-hint";
 const CATEGORY_GRID_TESTID = "skip-segments-category-grid";
 
 /** Per-category test id, so a cell is addressable without guessing its order. */
@@ -72,7 +71,13 @@ const DOT_CLASS = "w-3 h-3 rounded-full shrink-0";
  * mockup's optical alignment, which keeps the dots under the label's cap
  * height rather than its tile).
  */
-const CATEGORY_GRID_CLASS = "grid grid-cols-3 pl-[58px] max-w-[660px]";
+/**
+ * 2 rows x 3 columns. Indented to the LABEL edge of the child row above it
+ * (pl-8 + 48px tile + 16px gap = pl-24), so the category names sit under the
+ * "Skip these categories" text rather than under its icon - the same
+ * relationship the shortcuts panel has between a group label and its commands.
+ */
+const CATEGORY_GRID_CLASS = "grid grid-cols-3 pl-24 max-w-[620px]";
 
 /** One cell: dot + name + switch, with breathing room before the hairline. */
 const CATEGORY_CELL_CLASS = "flex items-center gap-2 min-w-0 py-1.5 pr-[18px]";
@@ -96,13 +101,26 @@ const SECTION_TILE_CLASS =
   "w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0";
 const SECTION_LABEL_CLASS =
   "text-base font-semibold text-gray-900 dark:text-gray-100 truncate";
+/**
+ * Same trailing geometry as the shortcuts panel: a 20px glyph in a 24px box
+ * (`p-0.5`), so the arrow keeps its size and still shares one optical column
+ * with the controls of the rows below it.
+ */
 const SECTION_CHEVRON_CLASS =
-  "w-5 h-5 shrink-0 text-gray-400 group-hover:text-brand-text transition-transform duration-200";
+  "w-5 h-5 shrink-0 p-0.5 text-gray-400 group-hover:text-brand-text transition-transform duration-200";
 
-/** Row label / hint tiers already shipped in this panel family. */
-const PANEL_LABEL_CLASS =
-  "text-sm font-medium text-gray-900 dark:text-gray-100";
-const PANEL_HINT_CLASS = "text-sm text-gray-500 dark:text-gray-400";
+/**
+ * Panel child rows. EXACTLY the shape `ShortcutsSection` gives its group rows:
+ * pl-8, a 48px tinted tile, a 24px brand icon, then the label. A child of this
+ * panel is the same KIND of row as a group of the shortcuts panel, so it must
+ * not differ in indent, tile size or icon size.
+ */
+const CHILD_TILE_CLASS =
+  "w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0";
+const CHILD_ICON_CLASS = "w-6 h-6 text-brand-text";
+const CHILD_ROW_CLASS = "flex items-center gap-4 pl-8";
+const SECTION_CHILD_LABEL_CLASS =
+  "text-base font-medium text-gray-900 dark:text-gray-100 min-w-0 truncate";
 
 /**
  * Category labels come from `SKIP_CATEGORY_LABEL_KEYS`, typed as plain strings
@@ -142,10 +160,6 @@ export function SkipSegmentsSection(): React.JSX.Element {
 
   const autoLabel = t("skip_segments.settings.mode_auto");
   const manualLabel = t("skip_segments.settings.mode_manual");
-  const modeHint =
-    mode === "auto"
-      ? t("skip_segments.settings.mode_hint_auto")
-      : t("skip_segments.settings.mode_hint_manual");
 
   return (
     <div data-testid={SECTION_ID} className="flex flex-col gap-2">
@@ -184,21 +198,30 @@ export function SkipSegmentsSection(): React.JSX.Element {
       <div
         id={SECTION_PANEL_ID}
         data-testid={SECTION_PANEL_TESTID}
-        className="flex flex-col gap-2"
+        // Same tree guide as `ShortcutsSection`: a hairline under the CENTRE of
+        // the section's 48px tile brackets the panel rows to the section, so
+        // both collapsible sections in Settings read as one family.
+        className={`flex flex-col gap-2${
+          isSectionOpen
+            ? " ml-6 border-l border-gray-200 pl-2 dark:border-[#2f3036]"
+            : ""
+        }`}
       >
         {isSectionOpen ? (
           <>
-            {/* Mode row: the dropdown sits at the right edge like every other
-                Settings row control, and the hint explains what the CURRENT
-                mode actually does — a static description would leave the user
-                to infer the difference. */}
-            <div className="flex items-start justify-between gap-4">
-              <div className="min-w-0">
-                <p className={PANEL_LABEL_CLASS}>
+            {/* Mode row. No hint line: the dropdown's own options ("Automatic"
+                / "Ask me") already name the behaviour, and a second sentence
+                under the label was the only place in Settings where a control
+                carried a paragraph.
+                Only the INNER group takes the row indent; the outer flex is a
+                plain justify-between, or the label would be indented twice. */}
+            <div className="flex items-center justify-between gap-4">
+              <div className={`${CHILD_ROW_CLASS} min-w-0`}>
+                <span className={CHILD_TILE_CLASS}>
+                  <Gauge aria-hidden="true" className={CHILD_ICON_CLASS} />
+                </span>
+                <p className={SECTION_CHILD_LABEL_CLASS}>
                   {t("skip_segments.settings.mode")}
-                </p>
-                <p data-testid={MODE_HINT_TESTID} className={PANEL_HINT_CLASS}>
-                  {modeHint}
                 </p>
               </div>
               <div data-testid={MODE_TESTID} className="shrink-0">
@@ -217,12 +240,12 @@ export function SkipSegmentsSection(): React.JSX.Element {
             </div>
 
             <div className="flex flex-col gap-2 pt-4">
-              <div>
-                <p className={PANEL_LABEL_CLASS}>
+              <div className={CHILD_ROW_CLASS}>
+                <span className={CHILD_TILE_CLASS}>
+                  <Tags aria-hidden="true" className={CHILD_ICON_CLASS} />
+                </span>
+                <p className={SECTION_CHILD_LABEL_CLASS}>
                   {t("skip_segments.settings.categories")}
-                </p>
-                <p className={PANEL_HINT_CLASS}>
-                  {t("skip_segments.settings.categories_hint")}
                 </p>
               </div>
 
@@ -250,7 +273,7 @@ export function SkipSegmentsSection(): React.JSX.Element {
                       />
                       <span
                         data-testid={categoryNameTestId(category)}
-                        className={`${PANEL_LABEL_CLASS} flex-1 min-w-0 truncate`}
+                        className={`${SECTION_CHILD_LABEL_CLASS} flex-1 min-w-0 truncate`}
                       >
                         {label}
                       </span>

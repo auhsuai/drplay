@@ -1,4 +1,4 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import {
   act,
   cleanup,
@@ -634,40 +634,83 @@ describe("ShortcutsSection - the section disclosure", () => {
     const sectionLabel = within(sectionToggle).getByText("Keyboard shortcuts");
     const groupToggle = screen.getByTestId("shortcut-group-toggle-transport");
     const groupLabel = within(groupToggle).getByText("Transport");
-    const commandRow = rowOf(PLAYER_PLAY_PAUSE);
+    const commandLabel = within(rowOf(PLAYER_PLAY_PAUSE)).getByText(
+      "Play / Pause",
+    );
 
     // Position carries the hierarchy - NOT typography. Every level keeps the
-    // same 48px tile, 24px icon, text-base font-semibold label, so a group can
-    // never read as a smaller, different kind of row than its parent.
+    // same 48px tile, 24px icon and text-base label, so a group can never read
+    // as a smaller, different kind of row than its parent.
     expect(sectionLabel.className).toContain("text-base");
     expect(groupLabel.className).toContain("text-base");
-    expect(groupLabel.className).toContain("font-semibold");
-    expect(groupToggle.querySelector(".w-12.h-12.rounded-xl")).not.toBeNull();
-    expect(groupToggle.querySelector(".w-6.h-6")).not.toBeNull();
+    expect(commandLabel.className).toContain("text-base");
 
     // ...and each level sits further in than its parent.
     expect(groupToggle.className).toContain("pl-8");
     expect(sectionToggle.className).not.toContain("pl-8");
-    expect(commandRow.className).toContain("pl-16");
+    expect(
+      screen.getByTestId("shortcut-group-panel-transport").className,
+    ).toContain("pl-10");
+  });
+
+  it("draws a tree guide down the children's left edge", () => {
+    render(<ShortcutsSection />);
+    fireEvent.click(screen.getByTestId("shortcuts-section-toggle"));
+    const panel = screen.getByTestId("shortcut-group-panel-transport");
+
+    // Collapsed, no guide.
+    expect(panel.className).not.toContain("border-l");
+
+    fireEvent.click(screen.getByTestId("shortcut-group-toggle-transport"));
+
+    // Open, one hairline brackets the sibling command rows to their group.
+    expect(
+      screen.getByTestId("shortcut-group-panel-transport").className,
+    ).toContain("border-l");
+  });
+
+  it("brackets the group rows to the section with the same guide", () => {
+    render(<ShortcutsSection />);
+    const sectionPanel = screen.getByTestId("shortcuts-section-panel");
+
+    // Closed: no guide, and no group rows to bracket.
+    expect(sectionPanel.className).not.toContain("border-l");
+
+    fireEvent.click(screen.getByTestId("shortcuts-section-toggle"));
+
+    // Open: one hairline down the section panel too, so the nine groups read as
+    // children of "Keyboard shortcuts" rather than as its siblings.
+    expect(screen.getByTestId("shortcuts-section-panel").className).toContain(
+      "border-l",
+    );
+    expect(screen.getByTestId("shortcuts-section-panel").className).toContain(
+      "ml-6",
+    );
   });
 
   it("aligns every level's trailing control to one right edge", () => {
     renderSection();
-    const sectionToggle = screen.getByTestId("shortcuts-section-toggle");
-    const groupToggle = screen.getByTestId("shortcut-group-toggle-transport");
+    const sectionChevron = screen.getByTestId("shortcuts-section-chevron");
+    const groupChevron = screen.getByTestId("shortcut-group-chevron-transport");
 
-    // The section chevron, the group chevron and a row's + must not each invent
-    // their own right gutter: an icon button carries p-1 (4px), so the rows
-    // that end in a bare chevron compensate with the same 4px. Three different
-    // right edges made the column look ragged.
-    expect(sectionToggle.className).toContain("pr-1");
-    expect(groupToggle.className).toContain("pr-1");
+    // ONE 24px box for the whole column, but the chevron keeps its 20px glyph
+    // (`p-0.5`) while the 16px + fills its box with `p-1`. Equalising the box
+    // aligns the optical centres; shrinking the glyph would have "fixed" the
+    // column by making the control visibly smaller.
+    for (const chevron of [sectionChevron, groupChevron]) {
+      const cls = chevron.getAttribute("class") ?? "";
+      expect(cls).toContain("w-5");
+      expect(cls).toContain("h-5");
+      expect(cls).toContain("p-0.5");
+    }
+    expect(
+      screen.getByTestId("shortcuts-section-toggle").getAttribute("class"),
+    ).not.toContain("pr-");
 
     const addButton = within(rowOf(PLAYER_NEXT)).getByRole("button", {
       name: en.shortcuts.add_slot,
     });
-    expect(addButton.className).toContain("p-1");
-    expect(addButton.className).toContain("rounded-full");
+    expect(addButton.getAttribute("class")).toContain("p-1");
   });
 
   it("keeps a row's chords on one line beside the label", () => {

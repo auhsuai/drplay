@@ -117,7 +117,7 @@ function openModeMenu(): void {
 
 // Category labels go through the i18next SINGLETON (the label map is typed as
 // plain strings, so it cannot use the typed hook), so the real instance must
-// know the shipped resources — exactly like SkipSegmentsDialog.test.tsx.
+// know the shipped resources â€” exactly like SkipSegmentsDialog.test.tsx.
 beforeAll(async () => {
   await i18next.init({
     lng: "en",
@@ -135,7 +135,7 @@ afterEach(() => {
   cleanup();
 });
 
-describe("SkipSegmentsSection — disclosure", () => {
+describe("SkipSegmentsSection â€” disclosure", () => {
   it("starts collapsed: no mode row, no category grid, aria-expanded=false", () => {
     render(<SkipSegmentsSection />);
 
@@ -205,17 +205,16 @@ describe("SkipSegmentsSection — disclosure", () => {
   });
 });
 
-describe("SkipSegmentsSection — mode", () => {
-  it("shows the stored mode and its matching hint", () => {
+describe("SkipSegmentsSection â€” mode", () => {
+  it("shows the stored mode", () => {
     renderOpen();
 
     expect(
       within(screen.getByTestId(MODE_ROW)).getByText(copy.mode_auto),
     ).toBeTruthy();
-    expect(screen.getByTestId(MODE_HINT).textContent).toBe(copy.mode_hint_auto);
   });
 
-  it("switching to manual writes the store, persists it, and changes the hint", () => {
+  it("switching to manual writes the store and persists it", () => {
     renderOpen();
 
     openModeMenu();
@@ -225,9 +224,9 @@ describe("SkipSegmentsSection — mode", () => {
     // assertion that proves the control is wired and not just relabelled.
     expect(store().mode).toBe("manual");
     expect(localStorage.getItem(SKIP_MODE_STORAGE_KEY)).toBe("manual");
-    expect(screen.getByTestId(MODE_HINT).textContent).toBe(
-      copy.mode_hint_manual,
-    );
+    expect(
+      within(screen.getByTestId(MODE_ROW)).getByText(copy.mode_manual),
+    ).toBeTruthy();
   });
 
   it("falls back to the stored manual mode on a later mount", () => {
@@ -237,13 +236,43 @@ describe("SkipSegmentsSection — mode", () => {
     expect(
       within(screen.getByTestId(MODE_ROW)).getByText(copy.mode_manual),
     ).toBeTruthy();
-    expect(screen.getByTestId(MODE_HINT).textContent).toBe(
-      copy.mode_hint_manual,
-    );
+  });
+
+  it("gives each child row the same tile-and-icon treatment as a shortcut group", () => {
+    renderOpen();
+
+    // A child of this section and a group of the shortcuts section are the same
+    // KIND of row, so they must not differ in structure: 48px tinted tile,
+    // 24px brand icon, text-base label, pl-8 indent.
+    for (const label of [copy.mode, copy.categories]) {
+      const row = screen.getByText(label).parentElement as HTMLElement;
+      expect(row.className).toContain("pl-8");
+      expect(row.querySelector(".w-12.h-12.rounded-xl")).not.toBeNull();
+      expect(row.querySelector(".w-6.h-6")).not.toBeNull();
+      expect(screen.getByText(label).className).toContain("text-base");
+    }
+  });
+
+  it("indents the category grid to the label edge above it", () => {
+    renderOpen();
+
+    // pl-8 + 48px tile + 16px gap = pl-24: the category names line up under
+    // "Skip these categories", not under its icon.
+    expect(screen.getByTestId(GRID).className).toContain("pl-24");
+  });
+
+  it("carries no description line under the control", () => {
+    renderOpen();
+
+    // The dropdown's own option labels name the behaviour; a second sentence
+    // was the only paragraph in Settings attached to a control.
+    expect(screen.queryByTestId(MODE_HINT)).toBeNull();
+    expect(screen.queryByText(copy.mode_hint_auto)).toBeNull();
+    expect(screen.queryByText(copy.mode_hint_manual)).toBeNull();
   });
 });
 
-describe("SkipSegmentsSection — categories", () => {
+describe("SkipSegmentsSection â€” categories", () => {
   it("renders each category with its colour dot and its resolved label", () => {
     renderOpen();
 

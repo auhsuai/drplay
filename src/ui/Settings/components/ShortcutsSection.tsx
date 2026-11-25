@@ -84,12 +84,29 @@ const CHORD_CELL_CLASS =
 const CHORD_CELL_RECORDING_CLASS = "ring-2 ring-brand-primary";
 
 /**
+ * Trailing icon geometry, shared by the chevrons AND the icon buttons so the
+ * whole right column shares ONE 24px box:
+ * - icon buttons: 16px glyph + `p-1` (4px each side) = 24px
+ * - chevrons:     20px glyph + `p-0.5` (2px each side) = 24px
+ *
+ * Same box, so both optical centres sit 12px from the right edge. Earlier the
+ * chevron was a bare 20px glyph while the buttons were 24px: the right EDGES
+ * matched but the centres sat 2px apart, which read as a misaligned column.
+ * Shrinking the chevron to 16px "fixed" the column by making the control
+ * visibly smaller - wrong trade, so the glyph keeps its size and only the box
+ * is equalised.
+ */
+const CHEVRON_ICON_SIZE_CLASS = "w-5 h-5";
+const CHEVRON_BOX_CLASS = "p-0.5";
+const ICON_SIZE_CLASS = "w-4 h-4";
+const ICON_BOX_CLASS = "p-1";
+
+/**
  * Icon-button language copied from `BulkDeleteConfirmModal`'s close button, so
  * the ✕/＋ affordances read as the same control family as every other dismiss
  * button in the app.
  */
-const ICON_BUTTON_CLASS =
-  "text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors";
+const ICON_BUTTON_CLASS = `text-gray-400 hover:text-gray-900 dark:hover:text-white ${ICON_BOX_CLASS} rounded-full transition-colors`;
 
 /**
  * Remove is destructive, so it is tinted red on hover AND at rest: a row can
@@ -97,8 +114,7 @@ const ICON_BUTTON_CLASS =
  * neutral grey made "add another" and "remove this one" read as the same
  * control. Red is the app's existing destructive tone (`MENU_ITEM_DELETE_CLASS`).
  */
-const ICON_BUTTON_REMOVE_CLASS =
-  "text-red-500 hover:text-red-600 dark:text-red-400 dark:hover:text-red-300 p-1 rounded-full transition-colors";
+const ICON_BUTTON_REMOVE_CLASS = `text-red-500 hover:text-red-600 dark:text-red-400 dark:hover:text-red-300 ${ICON_BOX_CLASS} rounded-full transition-colors`;
 
 /**
  * Hairline between slot groups. Same token the settings category grid uses
@@ -333,14 +349,15 @@ function ShortcutRow({
   return (
     <div
       data-testid={`shortcut-row-${command.id}`}
-      // Three visible depths by position alone - section flush, group pl-8,
-      // command pl-16 - so no level reads as a sibling of its parent while the
-      // label still has room for the chord controls on one line.
-      className="flex items-center justify-between gap-4 py-2 pl-16"
+      // No left padding of its own: the group panel already indents it and owns
+      // the tree guide hairline, so adding a row indent here would double it.
+      className="flex items-center justify-between gap-4 py-2"
     >
       {/* min-w-0 + truncate: without them a long command label refuses to
-          shrink and pushes the controls, and the row cannot ellipsize. */}
-      <p className="text-sm font-medium text-gray-900 dark:text-gray-100 min-w-0 truncate">
+          shrink and pushes the controls, and the row cannot ellipsize.
+          Same text-base size as the group row: hierarchy is carried by the
+          indent, not by shrinking the type. Only the weight steps down. */}
+      <p className="text-base font-medium text-gray-900 dark:text-gray-100 min-w-0 truncate">
         {label}
       </p>
 
@@ -426,7 +443,7 @@ function ShortcutRow({
                   }}
                   className={ICON_BUTTON_REMOVE_CLASS}
                 >
-                  <X aria-hidden="true" className="w-4 h-4" />
+                  <X aria-hidden="true" className={ICON_SIZE_CLASS} />
                 </button>
               ) : null}
             </span>
@@ -456,7 +473,7 @@ function ShortcutRow({
             {addingHere ? (
               t("shortcuts.press_keys")
             ) : (
-              <Plus aria-hidden="true" className="w-4 h-4" />
+              <Plus aria-hidden="true" className={ICON_SIZE_CLASS} />
             )}
           </button>
         ) : null}
@@ -661,7 +678,7 @@ export function ShortcutsSection(): React.JSX.Element {
             stopRecording();
             setIsSectionOpen((previous) => !previous);
           }}
-          className="flex flex-1 items-center justify-between gap-4 pr-1 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group min-w-0"
+          className="flex flex-1 items-center justify-between gap-4 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group min-w-0"
         >
           <span className="flex items-center gap-4 min-w-0">
             <span className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
@@ -677,7 +694,10 @@ export function ShortcutsSection(): React.JSX.Element {
           <ChevronDown
             aria-hidden="true"
             data-testid="shortcuts-section-chevron"
-            className={`w-5 h-5 shrink-0 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
+            // Same box as the ✕/＋ icon buttons: a 16px glyph inside p-1. The
+            // old 20px bare glyph aligned its right EDGE but not its optical
+            // centre, so the arrow read as sitting in a different column.
+            className={`${CHEVRON_ICON_SIZE_CLASS} shrink-0 ${CHEVRON_BOX_CLASS} text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
               isSectionOpen ? "rotate-180" : ""
             }`}
           />
@@ -697,7 +717,16 @@ export function ShortcutsSection(): React.JSX.Element {
       <div
         id="shortcuts-section-panel"
         data-testid="shortcuts-section-panel"
-        className="flex flex-col gap-2"
+        // Same tree guide as the group panels, one level up: a hairline under the
+        // CENTRE of the section's 48px tile (24px) brackets the nine group rows
+        // to the section itself. Geometry, so the two guides line up: this
+        // border lands at 24+1+8=33px and each group tile starts there too, so
+        // the child guide (ml-[56px]) falls exactly under each group's centre.
+        className={`flex flex-col gap-2${
+          isSectionOpen
+            ? " ml-6 border-l border-gray-200 pl-2 dark:border-[#2f3036]"
+            : ""
+        }`}
       >
         {isSectionOpen
           ? SHORTCUT_GROUP_KEYS.map((groupKey) => {
@@ -718,7 +747,7 @@ export function ShortcutsSection(): React.JSX.Element {
                     onClick={() => {
                       toggleGroup(groupKey);
                     }}
-                    className="w-full flex items-center gap-4 pl-8 pr-1 pt-2 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
+                    className="w-full flex items-center gap-4 pl-8 pt-2 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
                   >
                     <span className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                       <GroupIcon
@@ -732,7 +761,9 @@ export function ShortcutsSection(): React.JSX.Element {
                     <ChevronDown
                       aria-hidden="true"
                       data-testid={`shortcut-group-chevron-${groupKey}`}
-                      className={`w-5 h-5 shrink-0 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
+                      // Same 20px glyph in a 24px box as the section
+                      // chevron above (see CHEVRON_ICON_SIZE_CLASS).
+                      className={`${CHEVRON_ICON_SIZE_CLASS} shrink-0 ${CHEVRON_BOX_CLASS} text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
                         isGroupOpen ? "rotate-180" : ""
                       }`}
                     />
@@ -740,6 +771,18 @@ export function ShortcutsSection(): React.JSX.Element {
                   <div
                     id={`shortcut-group-panel-${groupKey}`}
                     data-testid={`shortcut-group-panel-${groupKey}`}
+                    // Tree guide: a single hairline running down the left of the
+                    // children, so a run of sibling command rows is visually
+                    // bracketed to the group above instead of floating as a
+                    // loose list. It sits under the CENTRE of the group's 48px
+                    // tile (pl-8 + 24 = 56px), and the children's pl-10 lands
+                    // their labels on the group label's own x. Same hairline
+                    // token the slot dividers use.
+                    className={
+                      isGroupOpen
+                        ? "ml-[56px] border-l border-gray-200 dark:border-[#2f3036] pl-10"
+                        : undefined
+                    }
                   >
                     {isGroupOpen
                       ? SHORTCUT_GROUP_COMMAND_IDS[groupKey].map(
