@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ChevronDown,
   Clock,
   FastForward,
   Gauge,
@@ -89,6 +90,21 @@ const CHORD_CELL_RECORDING_CLASS = "ring-2 ring-brand-primary";
  */
 const ICON_BUTTON_CLASS =
   "text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors";
+
+/**
+ * Remove is destructive, so it is tinted red on hover AND at rest: a row can
+ * hold up to three slots and the add/remove icons sit side by side, so the
+ * neutral grey made "add another" and "remove this one" read as the same
+ * control. Red is the app's existing destructive tone (`MENU_ITEM_DELETE_CLASS`).
+ */
+const ICON_BUTTON_REMOVE_CLASS =
+  "text-red-500 hover:text-red-600 dark:text-red-400 dark:hover:text-red-300 p-1 rounded-full transition-colors";
+
+/**
+ * Hairline between slot groups. Same token the settings category grid uses
+ * (`#2f3036` on dark), so the two separated grids read as one family.
+ */
+const SLOT_DIVIDER_CLASS = "w-px h-6 shrink-0 bg-gray-200 dark:bg-[#2f3036]";
 
 /**
  * Fixed group order. Commands are grouped by ID (not by module) so the screen
@@ -346,6 +362,15 @@ function ShortcutRow({
               key={`slot-${String(slotIndex)}`}
               className="flex items-center gap-1"
             >
+              {/* Divider BEFORE every slot except the first: each chord + its ✕
+                  is one visual group, so the eye pairs them instead of reading
+                  across the whole row. */}
+              {slotIndex > 0 ? (
+                <span
+                  aria-hidden="true"
+                  className={`${SLOT_DIVIDER_CLASS} mx-1`}
+                />
+              ) : null}
               {locked ? (
                 // A locked default is NOT a control: it renders as a static cell
                 // so there is nothing to click and nothing to focus.
@@ -391,7 +416,7 @@ function ShortcutRow({
                   onClick={() => {
                     onRemove(command.id, slotIndex);
                   }}
-                  className={ICON_BUTTON_CLASS}
+                  className={ICON_BUTTON_REMOVE_CLASS}
                 >
                   <X aria-hidden="true" className="w-4 h-4" />
                 </button>
@@ -442,6 +467,23 @@ export function ShortcutsSection(): React.JSX.Element {
   const [, setTick] = useState(0);
   const [recording, setRecording] = useState<Recording | null>(null);
   const [isResetOpen, setIsResetOpen] = useState(false);
+  /**
+   * Which groups the user has opened. Collapsed by default: nine groups holding
+   * 40 commands made the Settings page several screens tall, so the section
+   * would have buried every row below it. A Set (not an array) makes the
+   * toggle a pure add/delete with no duplicate handling.
+   */
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<ShortcutGroupKey>>(
+    () => new Set<ShortcutGroupKey>(),
+  );
+  const toggleGroup = useCallback((group: ShortcutGroupKey) => {
+    setOpenGroups((previous) => {
+      const next = new Set(previous);
+      if (next.has(group)) next.delete(group);
+      else next.add(group);
+      return next;
+    });
+  }, []);
   const recordingCellRef = useRef<HTMLButtonElement | null>(null);
   const inactivityTimerRef = useRef<number | null>(null);
 
@@ -609,30 +651,57 @@ export function ShortcutsSection(): React.JSX.Element {
 
       {SHORTCUT_GROUP_KEYS.map((groupKey) => {
         const GroupIcon = GROUP_ICONS[groupKey];
+        const isOpen = openGroups.has(groupKey);
         return (
           <div key={groupKey} data-testid={`shortcut-group-${groupKey}`}>
-            <div className="flex items-center gap-4 pt-4 pb-2">
+            {/* Collapsed by default. The heading is the toggle (a disclosure
+                button, not a <details>) so the chevron, the aria-expanded state
+                and the row click all describe the same control. */}
+            <button
+              type="button"
+              data-testid={`shortcut-group-toggle-${groupKey}`}
+              aria-expanded={isOpen}
+              aria-controls={`shortcut-group-panel-${groupKey}`}
+              onClick={() => {
+                toggleGroup(groupKey);
+              }}
+              className="w-full flex items-center gap-4 pt-4 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
+            >
               <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                 <GroupIcon
                   aria-hidden="true"
                   className="w-6 h-6 text-brand-text"
                 />
               </div>
-              <p className="text-base font-semibold text-gray-900 dark:text-gray-100">
+              <p className="text-base font-semibold text-gray-900 dark:text-gray-100 flex-1 min-w-0">
                 {t(`shortcuts.group.${groupKey}`)}
               </p>
-            </div>
-            {SHORTCUT_GROUP_COMMAND_IDS[groupKey].map((commandId) => (
-              <ShortcutRow
-                key={commandId}
-                command={commandById(commandId)}
-                overrides={overrides}
-                recording={recording}
-                recordingCellRef={recordingCellRef}
-                onStartRecording={startRecording}
-                onRemove={handleRemove}
+              <ChevronDown
+                aria-hidden="true"
+                className={`w-5 h-5 shrink-0 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
+                  isOpen ? "rotate-180" : ""
+                }`}
               />
-            ))}
+            </button>
+            <div
+              id={`shortcut-group-panel-${groupKey}`}
+              data-testid={`shortcut-group-panel-${groupKey}`}
+              hidden={!isOpen}
+            >
+              {isOpen
+                ? SHORTCUT_GROUP_COMMAND_IDS[groupKey].map((commandId) => (
+                    <ShortcutRow
+                      key={commandId}
+                      command={commandById(commandId)}
+                      overrides={overrides}
+                      recording={recording}
+                      recordingCellRef={recordingCellRef}
+                      onStartRecording={startRecording}
+                      onRemove={handleRemove}
+                    />
+                  ))
+                : null}
+            </div>
           </div>
         );
       })}

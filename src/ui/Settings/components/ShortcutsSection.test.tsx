@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import {
   act,
   cleanup,
@@ -48,7 +48,7 @@ vi.mock("react-i18next", () => {
 
 // storage is the persistence boundary: mocking it keeps hydrate/commit
 // deterministic (no real Storage) and lets the tests assert "was this edit
-// written at all?" — the exact question a rejected chord must answer "no" to.
+// written at all?" â€” the exact question a rejected chord must answer "no" to.
 const { readMock, writeMock } = vi.hoisted(() => ({
   readMock: vi.fn<() => Record<string, readonly { key: string }[]>>(() => ({})),
   writeMock: vi.fn<(next: unknown) => boolean>(() => true),
@@ -73,7 +73,7 @@ vi.mock("../../../utils/simpleToast", () => ({
 // captureError writes to IndexedDB, which this environment has no database for.
 vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { ShortcutsSection } from "./ShortcutsSection";
+import { SHORTCUT_GROUP_KEYS, ShortcutsSection } from "./ShortcutsSection";
 import {
   MAX_BINDING_SLOTS,
   resetAll,
@@ -99,6 +99,25 @@ function rowOf(id: string): HTMLElement {
   return screen.getByTestId(`shortcut-row-${id}`);
 }
 
+/**
+ * Renders the section with EVERY group opened.
+ *
+ * The section ships collapsed (nine groups make the Settings page several
+ * screens tall otherwise), so a bare render shows no rows at all. Every
+ * pre-existing assertion here is about row behaviour, not about the drawer, so
+ * they open everything first; the drawer's own behaviour has dedicated tests
+ * further down.
+ */
+function renderSection(): ReturnType<typeof render> {
+  const result = render(<ShortcutsSection />);
+  for (const toggle of screen.getAllByTestId(/^shortcut-group-toggle-/)) {
+    if (toggle.getAttribute("aria-expanded") === "false") {
+      fireEvent.click(toggle);
+    }
+  }
+  return result;
+}
+
 function removeButtonsOf(id: string): HTMLElement[] {
   return within(rowOf(id)).queryAllByRole("button", {
     name: en.shortcuts.remove_slot,
@@ -109,7 +128,7 @@ function recordingStatus(): string {
   return screen.getByTestId("shortcut-recording-status").textContent ?? "";
 }
 
-describe("ShortcutsSection — groups", () => {
+describe("ShortcutsSection â€” groups", () => {
   beforeEach(() => {
     readMock.mockReturnValue({});
     __resetOverridesForTest();
@@ -120,7 +139,7 @@ describe("ShortcutsSection — groups", () => {
   });
 
   it("lists every player command exactly once across the groups", () => {
-    render(<ShortcutsSection />);
+    renderSection();
 
     const allIds = Object.values(PLAYER_COMMAND_IDS);
     const rows = screen.getAllByTestId(/^shortcut-row-/).map((row) => {
@@ -136,7 +155,7 @@ describe("ShortcutsSection — groups", () => {
   });
 
   it("renders the group headings in the fixed order", () => {
-    render(<ShortcutsSection />);
+    renderSection();
 
     for (const groupKey of Object.keys(en.shortcuts.group)) {
       expect(screen.getByTestId(`shortcut-group-${groupKey}`)).toBeTruthy();
@@ -144,7 +163,7 @@ describe("ShortcutsSection — groups", () => {
   });
 });
 
-describe("ShortcutsSection — per-slot state", () => {
+describe("ShortcutsSection â€” per-slot state", () => {
   beforeEach(() => {
     readMock.mockReturnValue({});
     __resetOverridesForTest();
@@ -155,14 +174,14 @@ describe("ShortcutsSection — per-slot state", () => {
   });
 
   it("renders a single-slot command without a remove button", () => {
-    render(<ShortcutsSection />);
+    renderSection();
 
     expect(within(rowOf(PLAYER_PLAY_PAUSE)).getByText("Space")).toBeTruthy();
     expect(removeButtonsOf(PLAYER_PLAY_PAUSE)).toHaveLength(0);
   });
 
   it("offers a remove button on each slot of a two-slot command", () => {
-    render(<ShortcutsSection />);
+    renderSection();
 
     const row = rowOf(PLAYER_QUEUE_TOGGLE);
     expect(within(row).getByText("F8")).toBeTruthy();
@@ -171,7 +190,7 @@ describe("ShortcutsSection — per-slot state", () => {
   });
 
   it("drops the remove button once a removal leaves a single slot", () => {
-    render(<ShortcutsSection />);
+    renderSection();
     expect(removeButtonsOf(PLAYER_QUEUE_TOGGLE)).toHaveLength(2);
 
     const [firstRemove] = removeButtonsOf(PLAYER_QUEUE_TOGGLE);
@@ -180,7 +199,7 @@ describe("ShortcutsSection — per-slot state", () => {
     fireEvent.click(firstRemove);
 
     // The remaining slot is the one that survived, and it is now the only way
-    // in — so the ✕ must be gone on re-render.
+    // in â€” so the âœ• must be gone on re-render.
     expect(within(rowOf(PLAYER_QUEUE_TOGGLE)).getByText("Ctrl+Q")).toBeTruthy();
     expect(within(rowOf(PLAYER_QUEUE_TOGGLE)).queryByText("F8")).toBeNull();
     expect(removeButtonsOf(PLAYER_QUEUE_TOGGLE)).toHaveLength(0);
@@ -188,7 +207,7 @@ describe("ShortcutsSection — per-slot state", () => {
   });
 
   it("renders an unbound command as 'Not set' with only an add button", () => {
-    render(<ShortcutsSection />);
+    renderSection();
 
     const row = rowOf(PLAYER_PLAYMODE_CYCLE);
     expect(within(row).getByText(en.shortcuts.not_set)).toBeTruthy();
@@ -202,7 +221,7 @@ describe("ShortcutsSection — per-slot state", () => {
   });
 
   it("keeps a system-locked default read-only while still allowing an appended slot", () => {
-    render(<ShortcutsSection />);
+    renderSection();
 
     const row = rowOf(PLAYER_PIP_TOGGLE);
     expect(within(row).getByText("Ctrl+P")).toBeTruthy();
@@ -235,7 +254,7 @@ describe("ShortcutsSection — per-slot state", () => {
         [PLAYER_PLAYMODE_CYCLE]: [{ key: "F7" }, { key: "F9" }, { key: "F10" }],
       });
     });
-    render(<ShortcutsSection />);
+    renderSection();
 
     const row = rowOf(PLAYER_PLAYMODE_CYCLE);
     expect(
@@ -248,7 +267,7 @@ describe("ShortcutsSection — per-slot state", () => {
   });
 });
 
-describe("ShortcutsSection — recording", () => {
+describe("ShortcutsSection â€” recording", () => {
   beforeEach(() => {
     readMock.mockReturnValue({});
     __resetOverridesForTest();
@@ -262,7 +281,7 @@ describe("ShortcutsSection — recording", () => {
   });
 
   it("binds the recorded chord and persists it", () => {
-    render(<ShortcutsSection />);
+    renderSection();
     const cell = within(rowOf(PLAYER_PLAY_PAUSE)).getByRole("button", {
       name: "Play / Pause, shortcut 1",
     });
@@ -280,7 +299,7 @@ describe("ShortcutsSection — recording", () => {
   });
 
   it("cancels on Escape without committing anything", () => {
-    render(<ShortcutsSection />);
+    renderSection();
     fireEvent.click(
       within(rowOf(PLAYER_PLAY_PAUSE)).getByRole("button", {
         name: "Play / Pause, shortcut 1",
@@ -289,7 +308,7 @@ describe("ShortcutsSection — recording", () => {
     expect(recordingStatus()).toBe(en.shortcuts.press_keys);
 
     // Escape is a RESERVED chord (it closes overlays), so it can never become a
-    // binding. It cancels the recording instead — and must not commit.
+    // binding. It cancels the recording instead â€” and must not commit.
     fireEvent.keyDown(window, { key: "Escape" });
 
     expect(recordingStatus()).toBe("");
@@ -298,7 +317,7 @@ describe("ShortcutsSection — recording", () => {
   });
 
   it("refuses another reserved chord and names the built-in it collides with", () => {
-    render(<ShortcutsSection />);
+    renderSection();
     fireEvent.click(
       within(rowOf(PLAYER_MUTE)).getByRole("button", {
         name: "Mute, shortcut 1",
@@ -316,7 +335,7 @@ describe("ShortcutsSection — recording", () => {
   });
 
   it("rejects a chord another command owns and keeps the previous chord", () => {
-    render(<ShortcutsSection />);
+    renderSection();
     fireEvent.click(
       within(rowOf(PLAYER_MUTE)).getByRole("button", {
         name: "Mute, shortcut 1",
@@ -335,7 +354,7 @@ describe("ShortcutsSection — recording", () => {
   });
 
   it("abandons the recording when the section unmounts", () => {
-    const { unmount } = render(<ShortcutsSection />);
+    const { unmount } = renderSection();
     fireEvent.click(
       within(rowOf(PLAYER_PLAY_PAUSE)).getByRole("button", {
         name: "Play / Pause, shortcut 1",
@@ -351,7 +370,7 @@ describe("ShortcutsSection — recording", () => {
   });
 
   it("cancels when the user clicks away from the recorder", () => {
-    render(<ShortcutsSection />);
+    renderSection();
     fireEvent.click(
       within(rowOf(PLAYER_PLAY_PAUSE)).getByRole("button", {
         name: "Play / Pause, shortcut 1",
@@ -368,7 +387,7 @@ describe("ShortcutsSection — recording", () => {
   it("cancels a recorder the user walked away from", () => {
     vi.useFakeTimers();
     try {
-      render(<ShortcutsSection />);
+      renderSection();
       fireEvent.click(
         within(rowOf(PLAYER_PLAY_PAUSE)).getByRole("button", {
           name: "Play / Pause, shortcut 1",
@@ -399,7 +418,7 @@ describe("ShortcutsSection — recording", () => {
   });
 });
 
-describe("ShortcutsSection — reset all", () => {
+describe("ShortcutsSection â€” reset all", () => {
   beforeEach(() => {
     readMock.mockReturnValue({});
     __resetOverridesForTest();
@@ -418,7 +437,7 @@ describe("ShortcutsSection — reset all", () => {
     });
     // The seed write is setup, not the behaviour under test.
     writeMock.mockClear();
-    render(<ShortcutsSection />);
+    renderSection();
     expect(within(rowOf(PLAYER_PLAY_PAUSE)).getByText("Ctrl+K")).toBeTruthy();
 
     fireEvent.click(
@@ -445,7 +464,7 @@ describe("ShortcutsSection — reset all", () => {
     });
     // The seed write is setup, not the behaviour under test.
     writeMock.mockClear();
-    render(<ShortcutsSection />);
+    renderSection();
 
     fireEvent.click(
       screen.getByRole("button", { name: en.shortcuts.reset_all }),
@@ -461,7 +480,7 @@ describe("ShortcutsSection — reset all", () => {
   });
 });
 
-describe("ShortcutsSection — no-op edit of an unowned chord", () => {
+describe("ShortcutsSection â€” no-op edit of an unowned chord", () => {
   beforeEach(() => {
     readMock.mockReturnValue({});
     __resetOverridesForTest();
@@ -474,7 +493,7 @@ describe("ShortcutsSection — no-op edit of an unowned chord", () => {
   });
 
   it("adds the first chord to an unbound command through the add cell", () => {
-    render(<ShortcutsSection />);
+    renderSection();
     const row = rowOf(PLAYER_PLAYMODE_CYCLE);
 
     fireEvent.click(
@@ -493,7 +512,7 @@ describe("ShortcutsSection — no-op edit of an unowned chord", () => {
 
   it("keeps the new chord on screen when the write fails", () => {
     writeMock.mockReturnValue(false);
-    render(<ShortcutsSection />);
+    renderSection();
 
     fireEvent.click(
       within(rowOf(PLAYER_NEXT)).getByRole("button", {
@@ -508,5 +527,81 @@ describe("ShortcutsSection — no-op edit of an unowned chord", () => {
     // The session genuinely uses it, so hiding it would be a lie.
     expect(within(rowOf(PLAYER_NEXT)).getByText("F9")).toBeTruthy();
     expect(getOverrides()[PLAYER_NEXT]).toEqual([{ key: "F9" }]);
+  });
+});
+
+describe("ShortcutsSection — collapsible groups", () => {
+  beforeEach(() => {
+    readMock.mockReturnValue({});
+    __resetOverridesForTest();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("starts with every group collapsed, so the page stays short", () => {
+    render(<ShortcutsSection />);
+
+    for (const groupKey of SHORTCUT_GROUP_KEYS) {
+      expect(
+        screen
+          .getByTestId(`shortcut-group-toggle-${groupKey}`)
+          .getAttribute("aria-expanded"),
+      ).toBe("false");
+    }
+    // Collapsed means no row is reachable at all.
+    expect(screen.queryAllByTestId(/^shortcut-row-/)).toHaveLength(0);
+  });
+
+  it("reveals a group's rows when its heading is activated, and hides them again", () => {
+    render(<ShortcutsSection />);
+    const toggle = screen.getByTestId("shortcut-group-toggle-transport");
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(rowOf(PLAYER_PLAY_PAUSE)).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      screen.queryByTestId(`shortcut-row-${PLAYER_PLAY_PAUSE}`),
+    ).toBeNull();
+  });
+
+  it("opens the group that was clicked without disturbing the others", () => {
+    render(<ShortcutsSection />);
+
+    fireEvent.click(screen.getByTestId("shortcut-group-toggle-queue"));
+
+    expect(
+      screen
+        .getByTestId("shortcut-group-toggle-queue")
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByTestId("shortcut-group-toggle-pip")
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(rowOf(PLAYER_QUEUE_TOGGLE)).toBeTruthy();
+    expect(
+      screen.queryByTestId(`shortcut-row-${PLAYER_PIP_TOGGLE}`),
+    ).toBeNull();
+  });
+
+  it("unmounts a collapsed group's rows instead of only hiding them", () => {
+    render(<ShortcutsSection />);
+    // Collapsed groups render no rows at all, so a 40-command page costs
+    // nothing until the user asks for a group.
+    expect(screen.queryAllByTestId(/^shortcut-row-/)).toHaveLength(0);
+
+    fireEvent.click(screen.getByTestId("shortcut-group-toggle-transport"));
+    expect(rowOf(PLAYER_PLAY_PAUSE)).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("shortcut-group-toggle-transport"));
+    expect(
+      screen.queryByTestId(`shortcut-row-${PLAYER_PLAY_PAUSE}`),
+    ).toBeNull();
   });
 });
