@@ -29,6 +29,14 @@ vi.mock("@tauri-apps/plugin-dialog", () => dialogMock);
 const errorLogMock = vi.hoisted(() => ({ captureError: vi.fn() }));
 vi.mock("../utils/errorLog", () => errorLogMock);
 
+// The skip-segments row only forwards to the player-UI bus (same seam as
+// media-info), so the bus is spied rather than the mpv facade.
+const busMock = vi.hoisted(() => ({ emitPlayerUi: vi.fn() }));
+vi.mock("./playerUiBus", () => ({
+  emitPlayerUi: busMock.emitPlayerUi,
+  onPlayerUi: () => () => undefined,
+}));
+
 const audioEngineMock = vi.hoisted(() => ({ isMuted: vi.fn(() => false) }));
 vi.mock("../lib/AudioController", () => ({
   AudioController: { getInstance: () => audioEngineMock },
@@ -204,6 +212,7 @@ beforeEach(() => {
   toastMock.showSuccessToast.mockReset();
   dialogMock.open.mockReset();
   errorLogMock.captureError.mockReset();
+  busMock.emitPlayerUi.mockReset();
   audioEngineMock.isMuted.mockReset();
   audioEngineMock.isMuted.mockReturnValue(false);
   mockBackend({});
@@ -1207,5 +1216,45 @@ describe("runMenuEntry — ab loop / add subtitle / repeat / queue", () => {
     await expect(
       runMenuEntry("menu:does-not-exist", ctx, snapshot()),
     ).rejects.toThrow(/unknown menu entry/i);
+  });
+});
+
+describe("skip segments menu entry", () => {
+  it("the playback submenu carries the row right after the A-B loop group", () => {
+    const entries = buildContextMenuModel("playback", snapshot());
+
+    expect(item(entries, MENU_IDS.skipSegments).label).toBe(
+      en.skip_segments.menu_open,
+    );
+    const order = ids(entries);
+    expect(order.indexOf(MENU_IDS.skipSegments)).toBe(
+      order.indexOf(MENU_IDS.clearAb) + 2,
+    );
+  });
+
+  it("dispatches the playing track's FILE scope onto the player-UI bus", async () => {
+    usePlayerStore.setState({
+      currentTrack: track("playing-1", "Now Playing"),
+    });
+
+    await runMenuEntry(MENU_IDS.skipSegments, makeCtx(), snapshot());
+
+    expect(busMock.emitPlayerUi).toHaveBeenCalledWith("skip-segments", {
+      scope: { kind: "file", trackId: "playing-1" },
+    });
+  });
+
+  it("is a logged no-op without a current track", async () => {
+    usePlayerStore.setState({ currentTrack: null });
+
+    await runMenuEntry(MENU_IDS.skipSegments, makeCtx(), snapshot());
+
+    expect(busMock.emitPlayerUi).not.toHaveBeenCalled();
+    expect(errorLogMock.captureError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        message: "skip-segments-menu-without-current-track",
+      }),
+    );
   });
 });

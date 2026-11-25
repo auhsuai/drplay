@@ -609,6 +609,7 @@
   },
   "song": "{{count}} bài hát",
   "skip_segments": {
+    "menu_open": "Đoạn bỏ qua…",
     "prompt": {
       "key": "Enter",
       "undo": "Hoàn tác",
@@ -622,6 +623,36 @@
       "sponsor": "Quảng cáo",
       "preview": "Xem trước",
       "other": "Khác"
+    },
+    "dialog": {
+      "title": "Đoạn bỏ qua",
+      "scope_file": "Áp dụng cho {{name}}",
+      "scope_folder": "Áp dụng cho {{name}} và thư mục con",
+      "empty": "Chưa có đoạn nào.",
+      "add": "Thêm đoạn",
+      "edit": "Sửa đoạn",
+      "start": "Bắt đầu",
+      "end": "Kết thúc",
+      "category": "Loại",
+      "label": "Nhãn (không bắt buộc)",
+      "use_current": "Lấy mốc hiện tại",
+      "save": "Lưu",
+      "cancel": "Huỷ",
+      "delete_title": "Xoá đoạn này?",
+      "delete_body": "Đoạn này sẽ bị xoá trên mọi thiết bị.",
+      "saved": "Đã lưu đoạn.",
+      "enabled": "Bật"
+    },
+    "error": {
+      "invalid_time": "Nhập thời gian dạng 1:23.",
+      "non_finite": "Nhập thời gian hợp lệ.",
+      "negative_start": "Điểm bắt đầu không thể trước 0:00.",
+      "end_not_after_start": "Điểm kết thúc phải sau điểm bắt đầu.",
+      "too_short": "Đoạn quá ngắn để có tác dụng.",
+      "overlap": "Khoảng này chồng lên một đoạn khác.",
+      "beyond_duration": "Khoảng này vượt quá cuối bài.",
+      "no_account": "Hãy đăng nhập lại để lưu đoạn.",
+      "persistence": "Không lưu được đoạn. Hãy thử lại."
     }
   },
   "shortcuts": {

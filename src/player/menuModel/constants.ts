@@ -30,6 +30,7 @@ export const MENU_IDS = {
   clearAb: "menu:ab:clear",
   repeat: "menu:repeat",
   pip: "menu:pip",
+  skipSegments: "menu:skip-segments",
 } as const;
 
 export const MENU_PREFIXES = {

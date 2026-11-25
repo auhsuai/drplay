@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useClickOutside } from "../../hooks/useClickOutside";
 
@@ -11,6 +12,12 @@ const DEFAULT_MENU_CLASS =
 export interface OptionDropdownOption {
   value: string;
   label: string;
+  /**
+   * Optional decoration rendered left of the label in BOTH the trigger and the
+   * menu row — used by the segment editor to show each category's colour dot.
+   * Additive: every existing caller omits it and renders exactly as before.
+   */
+  leading?: ReactNode;
 }
 
 export interface OptionDropdownProps {
@@ -89,8 +96,11 @@ export function OptionDropdown({
         }}
         className={triggerClassName}
       >
-        <span className="truncate group-hover:text-brand-text transition-colors">
-          {currentOption?.label ?? value}
+        <span className="flex items-center gap-2 min-w-0">
+          {currentOption?.leading}
+          <span className="truncate group-hover:text-brand-text transition-colors">
+            {currentOption?.label ?? value}
+          </span>
         </span>
         <ChevronDown
           className={`w-4 h-4 text-gray-500 group-hover:text-brand-text transition-transform duration-300 ${isOpen ? "rotate-180" : ""}`}
@@ -109,9 +119,10 @@ export function OptionDropdown({
               className="w-full text-left px-3 py-2 text-sm flex items-center justify-between rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors group"
             >
               <span
-                className={`truncate ${value === option.value ? "text-brand-text font-semibold" : "text-gray-700 dark:text-gray-200 group-hover:text-gray-900 dark:group-hover:text-white transition-colors"}`}
+                className={`flex items-center gap-2 min-w-0 truncate ${value === option.value ? "text-brand-text font-semibold" : "text-gray-700 dark:text-gray-200 group-hover:text-gray-900 dark:group-hover:text-white transition-colors"}`}
               >
-                {option.label}
+                {option.leading}
+                <span className="truncate">{option.label}</span>
               </span>
               {value === option.value && (
                 <Check className="w-4 h-4 text-brand-text" />

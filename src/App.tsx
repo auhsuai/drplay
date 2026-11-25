@@ -54,6 +54,7 @@ import { VideoMenu } from "./ui/components/MoreMenu/VideoMenu";
 import { onPlayerUi } from "./player/playerUiBus";
 import type { PlayerCommandContext } from "./player/commands";
 import { MediaInfoDialog } from "./ui/NowPlaying/components/MediaInfoDialog";
+import { SkipSegmentsDialog } from "./ui/components/SkipSegmentsDialog";
 import { AudioController } from "./lib/AudioController";
 import { ensureVideoHostAcquired } from "./lib/videoHost";
 import { classifyMediaKind, MEDIA_KIND_VIDEO } from "./utils/mediaKind";
@@ -681,6 +682,14 @@ function App() {
         open={isMediaInfoOpen}
         onClose={handleCloseMediaInfo}
       />
+
+      {/* Skip-segments editor. It has no props: it subscribes to the SAME
+          player-UI bus App uses and owns its open state, so the three menu
+          entry points only emit `skip-segments` with a scope and nothing has to
+          be threaded through MoreMenu. Rendered unconditionally (it returns
+          null while closed), which keeps its bus subscription alive for the
+          whole session instead of being re-created per open. */}
+      <SkipSegmentsDialog />
     </div>
   );
 }

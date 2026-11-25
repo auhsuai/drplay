@@ -21,6 +21,9 @@ import {
   setVideoTrack,
 } from "../../lib/mpvControl";
 import { describeError } from "../../lib/mpvProtocol";
+import { emitPlayerUi } from "../playerUiBus";
+import { usePlayerStore } from "../../store/playerStore";
+import { captureError } from "../../utils/errorLog";
 import { showSuccessToast } from "../../utils/simpleToast";
 import {
   PLAYER_COMMAND_IDS,
@@ -39,6 +42,9 @@ import {
 import type { VideoMenuSnapshot } from "./snapshot";
 
 const AUDIO_DEVICE_NAME_CONTEXT = "audio device name";
+
+/** Log attribution for the one entry that only forwards to the player-UI bus. */
+const DISPATCH_SOURCE = "menuModel/dispatch";
 
 const SUBTITLE_FILE_EXTENSIONS: readonly string[] = [
   "srt",
@@ -328,6 +334,25 @@ export async function runMenuEntry(
   }
   if (id === MENU_IDS.clearAb) {
     await clearAbLoop();
+    return;
+  }
+  if (id === MENU_IDS.skipSegments) {
+    // The editor is a React surface; the bus is the only channel from this
+    // module to it (same seam `PLAYER_MEDIA_INFO` uses). No current track means
+    // there is nothing to scope the editor to, so the row is a no-op instead of
+    // opening an empty dialog on an unknown file.
+    const currentTrack = usePlayerStore.getState().currentTrack;
+    if (currentTrack === null) {
+      void captureError({
+        level: "warn",
+        source: DISPATCH_SOURCE,
+        message: "skip-segments-menu-without-current-track",
+      });
+      return;
+    }
+    emitPlayerUi("skip-segments", {
+      scope: { kind: "file", trackId: currentTrack.id },
+    });
     return;
   }
   if (id === MENU_IDS.addSubtitle) {

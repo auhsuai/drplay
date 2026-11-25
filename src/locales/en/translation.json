@@ -606,6 +606,7 @@
   },
   "song": "{{count}} songs",
   "skip_segments": {
+    "menu_open": "Skip segments…",
     "prompt": {
       "key": "Enter",
       "undo": "Undo",
@@ -619,6 +620,36 @@
       "sponsor": "Sponsor",
       "preview": "Preview",
       "other": "Other"
+    },
+    "dialog": {
+      "title": "Skip segments",
+      "scope_file": "Applies to {{name}}",
+      "scope_folder": "Applies to {{name}} and its subfolders",
+      "empty": "No segments yet.",
+      "add": "Add segment",
+      "edit": "Edit segment",
+      "start": "Start",
+      "end": "End",
+      "category": "Category",
+      "label": "Label (optional)",
+      "use_current": "Use current position",
+      "save": "Save",
+      "cancel": "Cancel",
+      "delete_title": "Delete this segment?",
+      "delete_body": "It will be removed on every device.",
+      "saved": "Segment saved.",
+      "enabled": "Enabled"
+    },
+    "error": {
+      "invalid_time": "Enter a time like 1:23.",
+      "non_finite": "Enter a valid time.",
+      "negative_start": "The start cannot be before 0:00.",
+      "end_not_after_start": "The end must be after the start.",
+      "too_short": "The segment is too short to be useful.",
+      "overlap": "This range overlaps another segment.",
+      "beyond_duration": "This range goes past the end of the track.",
+      "no_account": "Sign in again to save segments.",
+      "persistence": "Could not save the segment. Try again."
     }
   },
   "shortcuts": {

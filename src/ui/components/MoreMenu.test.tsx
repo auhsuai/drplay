@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   showSuccessToast: vi.fn(),
   getPlaylists: vi.fn(),
   addTrackToPlaylist: vi.fn(),
+  emitPlayerUi: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => {
@@ -91,6 +92,12 @@ vi.mock("../../utils/errorLog", () => ({ captureError: mocks.captureError }));
 vi.mock("../../utils/simpleToast", () => ({
   showErrorToast: mocks.showErrorToast,
   showSuccessToast: mocks.showSuccessToast,
+}));
+// The Skip segments rows open the editor through the player-UI bus instead of
+// a prop, so the spy is the assertion point for "which scope was requested".
+vi.mock("../../player/playerUiBus", () => ({
+  emitPlayerUi: mocks.emitPlayerUi,
+  onPlayerUi: () => () => undefined,
 }));
 vi.mock("../../utils/playlists", () => ({
   getPlaylists: mocks.getPlaylists,
@@ -484,7 +491,7 @@ describe("MoreMenu sidebarPlaylist variant", () => {
 });
 
 describe("MoreMenu default variant regression (file list)", () => {
-  it("keeps the original 6 items (Select Multiple / Add to Queue / Move to / Delete / Download / Add to playlist)", () => {
+  it("keeps the original 6 items (Select Multiple / Add to Queue / Move to / Delete / Download / Add to playlist) plus Skip segments", () => {
     render(
       <MoreMenu track={makeTrack()} driveItem={makeDriveItem()} token="tok" />,
     );
@@ -496,6 +503,7 @@ describe("MoreMenu default variant regression (file list)", () => {
       "Download file",
       "Move to…",
       "Select multiple items",
+      "Skip segments…",
     ]);
   });
 
@@ -516,7 +524,47 @@ describe("MoreMenu default variant regression (file list)", () => {
       "Download file",
       "Move to…",
       "Select multiple items",
+      "Skip segments…",
     ]);
+  });
+});
+
+describe("MoreMenu Skip segments entry point", () => {
+  function skipRow(): HTMLElement {
+    return within(menuEl()).getByRole("menuitem", { name: "Skip segments…" });
+  }
+
+  it("requests the FILE scope of the clicked drive row", () => {
+    render(
+      <MoreMenu track={makeTrack()} driveItem={makeDriveItem()} token="tok" />,
+    );
+    openTrigger();
+    fireEvent.click(skipRow());
+    expect(mocks.emitPlayerUi).toHaveBeenCalledWith("skip-segments", {
+      scope: { kind: "file", trackId: "track-1" },
+    });
+  });
+
+  it("requests the FOLDER scope for a folder row (inherited by its subtree)", () => {
+    render(
+      <MoreMenu
+        driveItem={makeDriveItem({ id: "folder-9", isFolder: true })}
+        token="tok"
+      />,
+    );
+    openTrigger();
+    fireEvent.click(skipRow());
+    expect(mocks.emitPlayerUi).toHaveBeenCalledWith("skip-segments", {
+      scope: { kind: "folder", folderId: "folder-9" },
+    });
+  });
+
+  it("hides the row when the menu has no drive item (nothing to scope to)", () => {
+    render(<MoreMenu track={makeTrack()} />);
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Skip segments…" }),
+    ).toBeNull();
   });
 });
 
@@ -554,6 +602,7 @@ describe("MoreMenu playerbar variant regression", () => {
       "Add to playlist",
       "Download file",
       "Show file location",
+      "Skip segments…",
     ]);
     expect(
       within(menuEl()).queryByRole("menuitem", { name: "Delete" }),
@@ -562,6 +611,25 @@ describe("MoreMenu playerbar variant regression", () => {
       within(menuEl()).queryByRole("menuitem", {
         name: "Select multiple items",
       }),
+    ).toBeNull();
+  });
+
+  it("requests the PLAYING track's file scope from the playerbar row", () => {
+    render(<MoreMenu isPlayerBarMode track={makeTrack()} />);
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", { name: "Skip segments…" }),
+    );
+    expect(mocks.emitPlayerUi).toHaveBeenCalledWith("skip-segments", {
+      scope: { kind: "file", trackId: "track-1" },
+    });
+  });
+
+  it("hides Skip segments when the bar has no track", () => {
+    render(<MoreMenu isPlayerBarMode />);
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Skip segments…" }),
     ).toBeNull();
   });
 

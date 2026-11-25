@@ -1,5 +1,6 @@
-import { Download, List, MapPin } from "lucide-react";
+import { Download, List, MapPin, SkipForward } from "lucide-react";
 import type { Track } from "../../../types";
+import { emitPlayerUi } from "../../../player/playerUiBus";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { MoreMenuItem } from "./MoreMenuItem";
 
@@ -56,6 +57,22 @@ export function PlayerBarMenuItems({
             icon={MapPin}
             label={t("menu.navigate")}
             onClick={handleNavigateClick}
+            className={MENU_ITEM_BASE_CLASS}
+          />
+
+          {/* Editor for the PLAYING track's own segments. Emitted on the bus
+              instead of raised through a prop: the dialog is mounted once in
+              App, so no menu caller needs to know it exists. */}
+          <MoreMenuItem
+            icon={SkipForward}
+            label={t("skip_segments.menu_open")}
+            onClick={(e) => {
+              e.stopPropagation();
+              emitPlayerUi("skip-segments", {
+                scope: { kind: "file", trackId: track.id },
+              });
+              setIsOpen(false);
+            }}
             className={MENU_ITEM_BASE_CLASS}
           />
         </>

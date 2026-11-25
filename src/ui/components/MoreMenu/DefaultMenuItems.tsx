@@ -4,10 +4,12 @@ import {
   FolderOutput,
   ListPlus,
   LoaderCircle,
+  SkipForward,
   Trash2,
 } from "lucide-react";
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
+import { emitPlayerUi } from "../../../player/playerUiBus";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { MoreMenuItem } from "./MoreMenuItem";
 
@@ -116,6 +118,25 @@ export function DefaultMenuItems({
                 setIsOpen(false);
                 onClose?.();
               }
+            }}
+            className={MENU_ITEM_BASE_CLASS}
+          />
+          {/* One row, two scopes: a folder row edits the folder subtree (and
+              every file inside it inherits), a file row edits just that file.
+              The dialog resolves the display name from the store, so only the
+              ids travel on the bus. */}
+          <MoreMenuItem
+            icon={SkipForward}
+            label={t("skip_segments.menu_open")}
+            onClick={(e) => {
+              e.stopPropagation();
+              emitPlayerUi("skip-segments", {
+                scope: driveItem.isFolder
+                  ? { kind: "folder", folderId: driveItem.id }
+                  : { kind: "file", trackId: driveItem.id },
+              });
+              setIsOpen(false);
+              onClose?.();
             }}
             className={MENU_ITEM_BASE_CLASS}
           />

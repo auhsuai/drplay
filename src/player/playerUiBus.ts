@@ -1,4 +1,5 @@
 import { captureError } from "../utils/errorLog";
+import type { SkipSegmentScope } from "../utils/skipSegments/types";
 
 /**
  * Tiny event bus for player-UI effects that the keyboard command registry
@@ -20,10 +21,16 @@ export interface PlayerUiVolumePayload {
   muted: boolean;
 }
 
+export interface PlayerUiSkipSegmentsPayload {
+  /** Which segment list the editor must open: one file, or one folder subtree. */
+  scope: SkipSegmentScope;
+}
+
 export type PlayerUiEvent =
   | { kind: "media-info" }
   | { kind: "toast"; payload: PlayerUiToastPayload }
-  | { kind: "volume-changed"; volume: number; muted: boolean };
+  | { kind: "volume-changed"; volume: number; muted: boolean }
+  | { kind: "skip-segments"; payload: PlayerUiSkipSegmentsPayload };
 
 export type PlayerUiEventKind = PlayerUiEvent["kind"];
 
@@ -33,7 +40,8 @@ const handlers = new Set<PlayerUiHandler>();
 
 function toEvent(
   kind: PlayerUiEventKind,
-  payload: PlayerUiToastPayload | PlayerUiVolumePayload | undefined,
+  payload?:
+    PlayerUiToastPayload | PlayerUiVolumePayload | PlayerUiSkipSegmentsPayload,
 ): PlayerUiEvent {
   if (kind === "media-info") return { kind: "media-info" };
   if (payload === undefined) {
@@ -44,6 +52,12 @@ function toEvent(
       throw new Error("emitPlayerUi: toast payload must carry a message");
     }
     return { kind: "toast", payload };
+  }
+  if (kind === "skip-segments") {
+    if (!("scope" in payload)) {
+      throw new Error("emitPlayerUi: skip-segments payload must carry a scope");
+    }
+    return { kind: "skip-segments", payload };
   }
   if (!("volume" in payload)) {
     throw new Error("emitPlayerUi: volume payload must carry a volume");
@@ -65,8 +79,13 @@ export function emitPlayerUi(
   payload: PlayerUiVolumePayload,
 ): void;
 export function emitPlayerUi(
+  kind: "skip-segments",
+  payload: PlayerUiSkipSegmentsPayload,
+): void;
+export function emitPlayerUi(
   kind: PlayerUiEventKind,
-  payload?: PlayerUiToastPayload | PlayerUiVolumePayload,
+  payload?:
+    PlayerUiToastPayload | PlayerUiVolumePayload | PlayerUiSkipSegmentsPayload,
 ): void {
   const event = toEvent(kind, payload);
 

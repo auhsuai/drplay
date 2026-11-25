@@ -63,5 +63,13 @@ export function playbackSubmenuChildren(
       label: i18next.t("player.menu.clear_ab"),
       enabled: s.abLoop.a !== null || s.abLoop.b !== null,
     }),
+    SEPARATOR_ENTRY,
+    // Editor entry for the PLAYING track. The scope is resolved by the
+    // dispatcher (it reads the store), so this row stays a pure leaf and the
+    // menu never has to know whether a track is loaded.
+    menuItem({
+      id: MENU_IDS.skipSegments,
+      label: i18next.t("skip_segments.menu_open"),
+    }),
   ];
 }
