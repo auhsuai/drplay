@@ -12,6 +12,10 @@ import {
   type PipStatePayload,
 } from "../../lib/pipWindow";
 import { VIDEO_HOST_OWNER_CHANGED_EVENT } from "../NowPlaying/components/VideoSurface";
+import { PLAYER_COMMAND_IDS } from "../../player/commands/ids";
+import { matchesBinding } from "../../player/commands/shortcuts/binding";
+import { getOverrides } from "../../player/commands/shortcuts/activeOverrides";
+import { resolveBindings } from "../../player/commands/shortcuts/override";
 import { logPipViewFailure } from "./pipWindowLog";
 import { applyPipAspect } from "./pipWindowSizing";
 
@@ -30,6 +34,30 @@ const CLOSE_FALLBACK_MS = 4_000;
 
 interface PipOwnerEvent {
   owner?: PipOwner;
+}
+
+/**
+ * Does this keydown activate the PiP toggle (the "return" chord inside PiP)?
+ *
+ * Read from the registry at EVENT time, not from a render value: the keydown
+ * listeners below must keep a stable identity (they are re-registered only when
+ * `revealControls` changes, and `pip-state` arrives several times a second), so
+ * the override snapshot must not become a dependency. `getOverrides` is a
+ * plain module function, so reading it inside the callback sees the freshest
+ * snapshot without touching React.
+ *
+ * Resolving the bindings instead of hard-coding Ctrl+P is what makes a rebind
+ * reach this window at all. The command is `systemLocked`, so its Ctrl+P
+ * default is ALWAYS in the resolved list — a user cannot remove it and lock
+ * themselves out of the only keyboard exit from the floating window — and an
+ * ADDED chord is carried in that same list, so it works here for free.
+ */
+function isPipToggleChord(event: KeyboardEvent): boolean {
+  const bindings = resolveBindings(
+    PLAYER_COMMAND_IDS.PLAYER_PIP_TOGGLE,
+    getOverrides(),
+  );
+  return bindings.some((binding) => matchesBinding(event, binding));
 }
 
 export interface PipChromeAutoHide {
@@ -124,21 +152,16 @@ export function usePipChromeAutoHide(): PipChromeAutoHide {
   // future shortcut handler — receives the event already default-prevented and
   // stops acting on it.
   //
-  // Ctrl+P is the ONE exception: the toggle listener in the window bridge turns
-  // it into the "return" action, so it is deliberately left untouched here.
-  // Every other chord, including modifier variants of Ctrl+P, is swallowed and
-  // no action is emitted.
+  // The PiP toggle is the ONE exception: the toggle listener in the window
+  // bridge turns it into the "return" action, so it is deliberately left
+  // untouched here. WHICH chord that is comes from the registry, so a rebound
+  // toggle keeps its exception and every other chord — including modifier
+  // variants of the toggle — is swallowed without an action.
   useEffect(() => {
     const blockPipShortcuts = (event: KeyboardEvent): void => {
       // Reveal first: blocking a key must not also cost the user the chrome.
       revealControls();
-      const isReturnToggle =
-        event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === "p";
-      if (isReturnToggle) return;
+      if (isPipToggleChord(event)) return;
       // Composing events are blocked too: this document has no text input, so
       // cancelling them cannot break a composition, and letting them through
       // would leave one path by which a shortcut could reach the app.
@@ -271,12 +294,14 @@ export function usePipWindowBridge(): PipWindowBridge {
     // must be the symmetric reverse — bring the app forward and reopen Now
     // Playing (the `return` action, which is exactly what `returnFromPip` does).
     // The X button stays the separate "close to background" affordance; keeping
-    // them distinct is what makes Ctrl+P a toggle instead of a second close.
+    // them distinct is what makes the toggle a toggle instead of a second close.
+    //
+    // The chord comes from the registry, so a rebound toggle (or an added
+    // slot) returns from PiP too. Ctrl+P is always among the resolved bindings
+    // because `PLAYER_PIP_TOGGLE` is `systemLocked` — the user can append a
+    // chord but never remove the default, so this window always has a way out.
     const handlePipToggleKey = (event: KeyboardEvent): void => {
-      if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
-        return;
-      }
-      if (event.key.toLowerCase() !== "p") return;
+      if (!isPipToggleChord(event)) return;
       event.preventDefault();
       sendAction("return");
     };
