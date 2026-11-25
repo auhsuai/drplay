@@ -676,18 +676,6 @@ export function ShortcutsSection(): React.JSX.Element {
             }`}
           />
         </button>
-        {isSectionOpen ? (
-          <button
-            type="button"
-            onClick={() => {
-              stopRecording();
-              setIsResetOpen(true);
-            }}
-            className={`${PRIMARY_BUTTON_CLASS} shrink-0`}
-          >
-            {t("shortcuts.reset_all")}
-          </button>
-        ) : null}
       </div>
 
       {/* WCAG 4.1.3: the recorder is a mode, and a mode must be announced. */}
@@ -766,6 +754,25 @@ export function ShortcutsSection(): React.JSX.Element {
               );
             })
           : null}
+        {/* Action row: Angular Material puts panel actions at the BOTTOM of the
+            expanded panel (`<mat-action-row>`), visible only when open. Keeping
+            "Reset all" beside the chevron gave two competing right-edge
+            affordances in one row, and NN/G treats the chevron as a STATE
+            indicator rather than a peer of an action button. */}
+        {isSectionOpen ? (
+          <div className="flex items-center justify-end pt-4 pb-2">
+            <button
+              type="button"
+              onClick={() => {
+                stopRecording();
+                setIsResetOpen(true);
+              }}
+              className={PRIMARY_BUTTON_CLASS}
+            >
+              {t("shortcuts.reset_all")}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       <ConfirmDialog

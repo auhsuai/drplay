@@ -649,6 +649,20 @@ describe("ShortcutsSection - the section disclosure", () => {
     ).toBeTruthy();
   });
 
+  it("keeps the reset action out of the heading row, below the panel", () => {
+    render(<ShortcutsSection />);
+    const toggle = screen.getByTestId("shortcuts-section-toggle");
+    fireEvent.click(toggle);
+
+    const reset = screen.getByRole("button", { name: en.shortcuts.reset_all });
+    const heading = screen.getByTestId("shortcuts-section-toggle");
+    // The chevron is a state indicator, not a peer of an action button: an
+    // action in the same row competes with it for the right edge. Material's
+    // expansion panel keeps actions in a row at the bottom of the panel.
+    expect(heading.contains(reset)).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("abandons an in-flight recording when the section is closed", () => {
     renderSection();
     fireEvent.click(
