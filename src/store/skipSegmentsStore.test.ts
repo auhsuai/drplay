@@ -54,7 +54,6 @@ describe("skipSegmentsStore — per-track state", () => {
     expect(state().segments).toEqual([]);
     expect(state().loadedTrackId).toBeNull();
     expect(state().activePrompt).toBeNull();
-    expect(state().lastSkipped).toBeNull();
   });
 
   it("setResolved publishes the resolved segments for the current track", () => {
@@ -70,7 +69,6 @@ describe("skipSegmentsStore — per-track state", () => {
     state().markSkipped("seg-1");
     state().suppress("seg-2");
     state().setPrompt(segment({ id: "seg-3" }));
-    state().setLastSkipped({ segment: segment(), at: 123 });
     state().setMode("manual");
     state().setCategoryEnabled("sponsor", false);
 
@@ -82,7 +80,6 @@ describe("skipSegmentsStore — per-track state", () => {
     expect(next.skippedIds).toEqual([]);
     expect(next.suppressedIds).toEqual([]);
     expect(next.activePrompt).toBeNull();
-    expect(next.lastSkipped).toBeNull();
     // Preferences are global: a new track must not silently reset them.
     expect(next.mode).toBe("manual");
     expect(next.enabledCategories).not.toContain("sponsor");
@@ -113,6 +110,14 @@ describe("skipSegmentsStore — per-track state", () => {
     state().suppress("seg-1");
 
     expect(state().suppressedIds).toEqual(["seg-1"]);
+  });
+
+  it("has no undo state: the ✕ dismiss replaced it", () => {
+    // Guard against re-adding "undo the last skip" — the feature was removed
+    // deliberately, and the ✕ dismiss covers the same need without per-skip
+    // state. A `lastSkipped` key reappearing here means it came back.
+    expect("lastSkipped" in state()).toBe(false);
+    expect("setLastSkipped" in state()).toBe(false);
   });
 
   it("setPrompt(null) clears the prompt", () => {
@@ -152,6 +157,55 @@ describe("skipSegmentsStore — per-track state", () => {
     // holding it would observe the mutation it never subscribed to.
     expect(before.segments).toEqual([]);
     expect(before.loadedTrackId).toBeNull();
+  });
+});
+
+describe("skipSegmentsStore — playback readiness", () => {
+  it("starts with no real playback", () => {
+    expect(state().hasRealPlayback).toBe(false);
+  });
+
+  it("markRealPlayback records the engine's proof for this load", () => {
+    state().markRealPlayback();
+
+    expect(state().hasRealPlayback).toBe(true);
+  });
+
+  it("markRealPlayback is idempotent (no new state object on a repeat push)", () => {
+    state().markRealPlayback();
+    const before = useSkipSegmentsStore.getState();
+
+    state().markRealPlayback();
+
+    // The rails subscribe per-field: a duplicate write would re-render them for
+    // a value that did not change.
+    expect(useSkipSegmentsStore.getState()).toBe(before);
+  });
+
+  it("setResolved does NOT count as real playback (a library read is not audio)", () => {
+    state().resetForTrack("track-1");
+    state().setResolved("track-1", [segment()]);
+
+    expect(state().hasRealPlayback).toBe(false);
+  });
+
+  it("resetForTrack clears real playback for the new load", () => {
+    state().resetForTrack("track-1");
+    state().markRealPlayback();
+    expect(state().hasRealPlayback).toBe(true);
+
+    state().resetForTrack("track-2");
+
+    expect(state().hasRealPlayback).toBe(false);
+  });
+
+  it("clear() clears real playback (no track, no audio)", () => {
+    state().resetForTrack("track-1");
+    state().markRealPlayback();
+
+    state().clear();
+
+    expect(state().hasRealPlayback).toBe(false);
   });
 });
 

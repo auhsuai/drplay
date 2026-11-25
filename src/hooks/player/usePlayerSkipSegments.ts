@@ -11,9 +11,9 @@
  * 2. DECIDE — on every `timeupdate`, either jump (auto mode) or offer the prompt
  *    (manual mode). The decision itself lives in `logic.ts`; this file only
  *    performs the side effects.
- * 3. ACT — `skipPromptNow` (Enter / the pill) and `undoLastSkip` (the Undo
- *    affordance) are plain module functions, callable from a keyboard command
- *    or a DOM event handler that has no React context.
+ * 3. ACT — `skipPromptNow` (Enter / the pill) and `dismissPrompt` (its ✕) are
+ *    plain module functions, callable from a keyboard command or a DOM event
+ *    handler that has no React context.
  *
  * The `timeupdate` handler is a hot path (~5/s): it reads the configuration from
  * refs (written by a single store subscription) and allocates nothing beyond
@@ -109,6 +109,21 @@ function categoryLabel(category: SkipCategory): string {
 }
 
 /**
+ * Dismiss the offered prompt WITHOUT skipping (the pill's ✕).
+ *
+ * Records a suppression, exactly like a dismissal must: the user said "not this
+ * one", so the range must not be offered again for this load. Distinct from
+ * skipping, which also seeks and marks the segment consumed.
+ */
+export function dismissPrompt(): void {
+  const state = useSkipSegmentsStore.getState();
+  const prompt = state.activePrompt;
+  if (prompt === null) return;
+  state.suppress(prompt.id);
+  state.setPrompt(null);
+}
+
+/**
  * Skip the segment the manual-mode prompt is offering (M2).
  *
  * Module-level so BOTH the Enter command and the pill's click handler can call
@@ -125,26 +140,6 @@ export function skipPromptNow(): void {
   // Marked as skipped for the same reason auto mode does: one jump per segment
   // per load (A2), so returning into the range does not skip it again.
   state.markSkipped(prompt.id);
-  state.setLastSkipped({ segment: prompt, at: Date.now() });
-  state.setPrompt(null);
-}
-
-/**
- * Undo the last automatic skip (C1): go back to the segment start and stop the
- * feature from touching that segment until the next track load.
- *
- * Suppression (not "skipped") is the right marker: the user asked to be at the
- * start, so auto mode must not immediately jump again, while manual mode should
- * still be able to offer the prompt.
- */
-export function undoLastSkip(): void {
-  const state = useSkipSegmentsStore.getState();
-  const last = state.lastSkipped;
-  if (last === null) return;
-
-  AudioController.getInstance().seek(last.segment.start);
-  state.suppress(last.segment.id);
-  state.setLastSkipped(null);
   state.setPrompt(null);
 }
 
@@ -263,10 +258,28 @@ export function usePlayerSkipSegments(): void {
   }, [audio, trackId, parentId]);
 
   /**
-   * The decision hook. One engine subscription for the lifetime of the mount,
-   * reading the live configuration through refs (see above).
+   * The decision hook. One engine subscription per event for the lifetime of
+   * the mount, reading the live configuration through refs (see above).
+   *
+   * Readiness gate: `timeupdate` has TWO sources on the engine side — mpv's
+   * real `time-pos` push, and the `TimeInterpolator` 250ms synthetic tick that
+   * extrapolates from the last real position (so it can run on a load that has
+   * produced no audio, and it keeps counting through a load that is not even
+   * playing). The event itself cannot tell the two apart, so the hook uses the
+   * engine's own proof instead: `first-audio`, emitted once per load from the
+   * REAL push path only and re-armed on every load. Until it arrives, a
+   * `timeupdate` describes an assumption, not playback, and every action is
+   * skipped.
    */
   useEffect(() => {
+    const unsubscribeFirstAudio = audio.on("first-audio", (payload) => {
+      const currentTrackId = usePlayerStore.getState().currentTrack?.id ?? null;
+      // Same identity guard as the tick below: a late `first-audio` from the
+      // load we are replacing must not vouch for THIS load's readiness.
+      if (isForeignTrackEvent(payload, currentTrackId)) return;
+      useSkipSegmentsStore.getState().markRealPlayback();
+    });
+
     const unsubscribe = audio.on("timeupdate", (payload) => {
       const player = usePlayerStore.getState();
       const currentTrackId = player.currentTrack?.id ?? null;
@@ -276,6 +289,21 @@ export function usePlayerSkipSegments(): void {
 
       const { currentTime, duration } = payload;
       const state = useSkipSegmentsStore.getState();
+
+      // Readiness gate (see the effect's doc comment): nothing is acted on
+      // before the engine has produced real audio for THIS load.
+      //
+      // `previousTimeRef`/`firstTickRef` are deliberately NOT advanced here.
+      // They describe "where the last MEANINGFUL tick left off", and a tick
+      // that decided nothing is not one: advancing `previousTimeRef` would make
+      // the first genuine tick look like a small natural step from a position
+      // that never played (re-arming A4's natural-entry test against a playhead
+      // that was never real), and clearing `firstTickRef` would drop the
+      // first-tick bypass that lets a track resuming straight into an intro be
+      // skipped. Leaving both untouched is what makes the first real tick behave
+      // exactly like a load start.
+      if (!state.hasRealPlayback) return;
+
       const isFirstTick = firstTickRef.current;
 
       if (modeRef.current === "auto") {
@@ -298,7 +326,6 @@ export function usePlayerSkipSegments(): void {
         if (decision !== null) {
           audio.seek(decision.target);
           state.markSkipped(decision.segment.id);
-          state.setLastSkipped({ segment: decision.segment, at: Date.now() });
           // ONE toast per skip: the tick repeats ~5/s while the playhead is in
           // the range, so a per-tick toast would be a burst.
           emitPlayerUi("toast", {
@@ -309,14 +336,27 @@ export function usePlayerSkipSegments(): void {
           });
         }
       } else {
-        // Manual mode never seeks; it only decides which segment to OFFER. The
-        // store compares by id, so an unchanged prompt is not a state write.
-        state.setPrompt(
-          resolvePromptSegment(segmentsRef.current, currentTime, {
+        // Manual mode never seeks; it only decides which segment to OFFER.
+        //
+        // No "already skipped" filter here: entering the range ALWAYS offers the
+        // pill, including after seeking out and back in. Turning it off is the
+        // user's explicit choice (the pill's dismiss button records a
+        // suppression), so only `suppressedIds` keeps a prompt away - an
+        // automatic "you already skipped this" rule silently swallowed the
+        // affordance the user asked for.
+        const candidate = resolvePromptSegment(
+          segmentsRef.current,
+          currentTime,
+          {
             suppressedIds: state.suppressedIds,
             isFirstTick,
-          }),
+            // "This load has real audio", not "playing right now": M4 requires
+            // the prompt (and Enter) to keep working while paused.
+            isPlayable: state.hasRealPlayback,
+          },
         );
+        // The store compares by id, so an unchanged prompt is not a state write.
+        state.setPrompt(candidate);
       }
 
       previousTimeRef.current = currentTime;
@@ -325,6 +365,7 @@ export function usePlayerSkipSegments(): void {
 
     return () => {
       unsubscribe();
+      unsubscribeFirstAudio();
     };
   }, [audio]);
 }

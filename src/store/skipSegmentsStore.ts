@@ -4,8 +4,8 @@
  * TWO lifetimes share this store, and conflating them is what the split
  * prevents:
  * - PER-TRACK, reset on every load: the resolved segments, which ones already
- *   fired (A2) or were undone (C1), the manual-mode prompt and the last skip the
- *   Undo button refers to. `resetForTrack` clears exactly these.
+ *   fired (A2) or were dismissed (C1), and the manual-mode prompt.
+ *   `resetForTrack` clears exactly these.
  * - GLOBAL PREFERENCES, kept forever: auto/manual mode and the category
  *   allowlist. They are NOT account-scoped on purpose. They describe how this
  *   installation should react to segments, exactly like the tray preference
@@ -58,12 +58,6 @@ function isSkipMode(value: unknown): value is SkipMode {
   );
 }
 
-/** Which segment the Undo affordance refers to, and when it was skipped. */
-export interface LastSkipped {
-  segment: ActiveSkipSegment;
-  at: number;
-}
-
 interface SkipSegmentsState {
   /** Segments resolved for the CURRENT track (already clamped to duration). */
   segments: ActiveSkipSegment[];
@@ -73,14 +67,24 @@ interface SkipSegmentsState {
   enabledCategories: SkipCategory[];
   /** Auto-skipped since this track load (A2: at most one jump per segment). */
   skippedIds: string[];
-  /** Segments the user undid/dismissed since this track load (C1). */
+  /** Segments the user dismissed since this track load (C1). */
   suppressedIds: string[];
   /** Segment the manual-mode prompt is offering right now. */
   activePrompt: ActiveSkipSegment | null;
-  /** Last automatic skip, kept for the Undo toast. */
-  lastSkipped: LastSkipped | null;
+  // "Undo the last skip" is deliberately absent: the prompt's ✕ dismiss already
+  // covers the same need without keeping per-skip state alive.
   /** Track the per-track fields belong to; null = nothing loaded. */
   loadedTrackId: string | null;
+  /** The engine has produced real audio for the CURRENT load. Cleared on every
+   *  track change; set by the player hook on the engine's `first-audio` event.
+   *
+   *  WHY it is a separate flag from `isPlaying`: the player store's `isPlaying`
+   *  is a projection of `play`/`pause` pushes, which can arrive before a single
+   *  byte of THIS load has been decoded (and after a seek ack). `first-audio` is
+   *  the engine's own proof that real audio flowed, and it is re-armed per load
+   *  — so this flag is the only thing that can distinguish "playing" from
+   *  "actually playable". */
+  hasRealPlayback: boolean;
 
   /** Publish the resolution of `trackId` (also marks it as the loaded track). */
   setResolved: (
@@ -93,7 +97,7 @@ interface SkipSegmentsState {
   clear: () => void;
   /** Record that a segment was auto-skipped this load (idempotent, A2). */
   markSkipped: (id: string) => void;
-  /** Record that the user undid a segment this load (idempotent, C1). */
+  /** Record that the user dismissed a segment this load (idempotent, C1). */
   suppress: (id: string) => void;
   /** Show/clear the manual-mode prompt. */
   setPrompt: (segment: ActiveSkipSegment | null) => void;
@@ -101,8 +105,8 @@ interface SkipSegmentsState {
   setMode: (mode: SkipMode) => void;
   /** Enable/disable one category and persist the allowlist. */
   setCategoryEnabled: (category: SkipCategory, enabled: boolean) => void;
-  /** Remember/forget the skip the Undo affordance refers to. */
-  setLastSkipped: (value: LastSkipped | null) => void;
+  /** Set when the engine reports real audio for this load (`first-audio`). */
+  markRealPlayback: () => void;
   /** Read the persisted preferences once per session. */
   hydratePreferences: () => void;
 }
@@ -205,12 +209,14 @@ export const useSkipSegmentsStore = create<SkipSegmentsState>((set, get) => ({
   skippedIds: [],
   suppressedIds: [],
   activePrompt: null,
-  lastSkipped: null,
   loadedTrackId: null,
+  hasRealPlayback: false,
 
   setResolved: (trackId, segments) => {
     // Copy: the caller's array may be reused/mutated by a resolver cache, and a
     // subscriber must never observe it change underneath the last snapshot.
+    // Deliberately does NOT touch `hasRealPlayback`: resolving segments is a
+    // library read, not evidence that this load has played a single byte.
     set({ loadedTrackId: trackId, segments: [...segments] });
   },
 
@@ -221,7 +227,9 @@ export const useSkipSegmentsStore = create<SkipSegmentsState>((set, get) => ({
       skippedIds: [],
       suppressedIds: [],
       activePrompt: null,
-      lastSkipped: null,
+      // A new load has produced no audio yet; the engine re-arms its own
+      // `first-audio` per load for the same reason.
+      hasRealPlayback: false,
     });
   },
 
@@ -232,7 +240,7 @@ export const useSkipSegmentsStore = create<SkipSegmentsState>((set, get) => ({
       skippedIds: [],
       suppressedIds: [],
       activePrompt: null,
-      lastSkipped: null,
+      hasRealPlayback: false,
     });
   },
 
@@ -289,8 +297,12 @@ export const useSkipSegmentsStore = create<SkipSegmentsState>((set, get) => ({
     set({ enabledCategories: next });
   },
 
-  setLastSkipped: (value) => {
-    set({ lastSkipped: value });
+  markRealPlayback: () => {
+    // Hot path: `first-audio` is emitted once per load, but a guard keeps a
+    // duplicate push (or a StrictMode double-mount race) from writing a new
+    // state object and re-rendering every rail for nothing.
+    if (get().hasRealPlayback) return;
+    set({ hasRealPlayback: true });
   },
 
   hydratePreferences: () => {
@@ -332,7 +344,7 @@ export function __resetSkipSegmentsStoreForTest(): void {
     skippedIds: [],
     suppressedIds: [],
     activePrompt: null,
-    lastSkipped: null,
     loadedTrackId: null,
+    hasRealPlayback: false,
   });
 }

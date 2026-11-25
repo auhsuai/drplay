@@ -435,9 +435,19 @@ export function decideAutoSkip(
  * Manual mode's prompt selector: the segment the user should be offered right
  * now, or null.
  *
- * Same half-open containment and same suppression list as auto mode, but no
- * playback guards — manual mode is a suggestion the user answers, so it may
- * appear while paused or after a deliberate seek.
+ * Same half-open containment and same suppression list as auto mode, plus the
+ * same "playback is real" gate.
+ *
+ * WHY `isPlayable` exists: auto mode has always refused to act unless the
+ * player is advancing (rule A1 in `decideAutoSkip`). Manual mode had no such
+ * guard, so it offered a skip on the strength of a playhead that may only be a
+ * synthetic interpolation of a load that never produced audio. That asymmetry
+ * is what let the pill appear — and be clicked — with nothing playing.
+ *
+ * Why the flag is "playable" and not "playing": manual mode must keep offering
+ * its prompt while PAUSED (M4: Enter works while paused). "Playing right now"
+ * would erase that contract, so callers pass "this load has real audio" — once
+ * true it stays true for the load, and pause no longer matters.
  *
  * `options.isFirstTick` is accepted and deliberately UNUSED for now: the caller
  * already gates edge detection on its own first-tick flag before asking for a
@@ -449,8 +459,16 @@ export function decideAutoSkip(
 export function resolvePromptSegment(
   segments: readonly ActiveSkipSegment[],
   time: number,
-  options: { suppressedIds: readonly string[]; isFirstTick: boolean },
+  options: {
+    suppressedIds: readonly string[];
+    isFirstTick: boolean;
+    /** Playback is running. Manual mode may still offer a prompt while paused
+     *  (M4), so callers pass "has real playback started" here rather than
+     *  "is playing right now" — see the doc comment. */
+    isPlayable: boolean;
+  },
 ): ActiveSkipSegment | null {
+  if (!options.isPlayable) return null;
   const segment = findSegmentAt(segments, time);
   if (segment === null) return null;
   if (options.suppressedIds.includes(segment.id)) return null;

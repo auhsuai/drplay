@@ -754,6 +754,7 @@ describe("resolvePromptSegment", () => {
       resolvePromptSegment([segment], 15, {
         suppressedIds: [],
         isFirstTick: false,
+        isPlayable: true,
       }),
     ).toBe(segment);
   });
@@ -764,6 +765,7 @@ describe("resolvePromptSegment", () => {
       resolvePromptSegment([segment], 15, {
         suppressedIds: [segment.id],
         isFirstTick: false,
+        isPlayable: true,
       }),
     ).toBeNull();
   });
@@ -774,6 +776,7 @@ describe("resolvePromptSegment", () => {
       resolvePromptSegment([segment], 20, {
         suppressedIds: [],
         isFirstTick: false,
+        isPlayable: true,
       }),
     ).toBeNull();
   });
@@ -784,8 +787,33 @@ describe("resolvePromptSegment", () => {
       resolvePromptSegment([segment], 15, {
         suppressedIds: [],
         isFirstTick: true,
+        isPlayable: true,
       }),
     ).toBe(segment);
+  });
+
+  it("returns null inside a segment when playback is not yet playable (A1 symmetry)", () => {
+    // The playhead may be inside the range only as an interpolation of a load
+    // that produced no audio; the pill must not be offered on that basis.
+    const segment = makeActive({ start: 10, end: 20 });
+    expect(
+      resolvePromptSegment([segment], 15, {
+        suppressedIds: [],
+        isFirstTick: false,
+        isPlayable: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("lets suppression win over playability (no prompt for a dismissed range)", () => {
+    const segment = makeActive({ start: 10, end: 20 });
+    expect(
+      resolvePromptSegment([segment], 15, {
+        suppressedIds: [segment.id],
+        isFirstTick: false,
+        isPlayable: true,
+      }),
+    ).toBeNull();
   });
 });
 

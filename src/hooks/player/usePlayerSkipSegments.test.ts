@@ -10,8 +10,8 @@ import {
   useSkipSegmentsStore,
 } from "../../store/skipSegmentsStore";
 import {
+  dismissPrompt,
   skipPromptNow,
-  undoLastSkip,
   usePlayerSkipSegments,
 } from "./usePlayerSkipSegments";
 import { resolveSegmentsForTrack } from "../../utils/skipSegments/repository";
@@ -117,7 +117,17 @@ function deferred<T>() {
   return { promise, settle };
 }
 
-async function mountAndLoad(active: ActiveSkipSegment[] = []) {
+/**
+ * Mount the hook and load a track.
+ *
+ * `ready` defaults to true because most tests describe a track that HAS started
+ * playing: without `first-audio` the hook is gated shut (that is the bug fix),
+ * so a test that wants the gate open has to say the engine produced audio.
+ */
+async function mountAndLoad(
+  active: ActiveSkipSegment[] = [],
+  { ready = true }: { ready?: boolean } = {},
+) {
   resolveWith(active);
   const view = renderHook(() => {
     usePlayerSkipSegments();
@@ -128,7 +138,15 @@ async function mountAndLoad(active: ActiveSkipSegment[] = []) {
   await waitFor(() => {
     expect(store().loadedTrackId).toBe(TRACK_ID);
   });
+  if (ready) emitFirstAudio();
   return view;
+}
+
+/** The engine's proof that real audio flowed for the current load. */
+function emitFirstAudio(trackId = TRACK_ID) {
+  act(() => {
+    audioMock.emit("first-audio", { trackId });
+  });
 }
 
 /** One `timeupdate` push, wrapped in act because it commits store state. */
@@ -263,7 +281,6 @@ describe("usePlayerSkipSegments - AUTO mode", () => {
     tick(10.2);
     expect(audioMock.seek).toHaveBeenCalledWith(20);
     expect(store().skippedIds).toEqual(["seg-1"]);
-    expect(store().lastSkipped?.segment.id).toBe("seg-1");
     // ONE toast for the skip: a toast per tick would be a burst.
     expect(toastMock).toHaveBeenCalledTimes(1);
 
@@ -282,7 +299,7 @@ describe("usePlayerSkipSegments - AUTO mode", () => {
     expect(audioMock.seek).not.toHaveBeenCalled();
   });
 
-  it("does not skip a segment the user undid (C1)", async () => {
+  it("does not skip a segment the user dismissed (C1)", async () => {
     await mountAndLoad([segment()]);
     store().suppress("seg-1");
 
@@ -367,6 +384,60 @@ describe("usePlayerSkipSegments - MANUAL mode", () => {
     expect(audioMock.seek).not.toHaveBeenCalled();
   });
 
+  it("offers the prompt again every time the playhead re-enters a skipped range", async () => {
+    await mountAndLoad([segment()]);
+    tick(10.2);
+    act(() => {
+      skipPromptNow();
+    });
+    expect(store().skippedIds).toEqual(["seg-1"]);
+    expect(store().activePrompt).toBeNull();
+
+    // Leaving the range and coming back must offer it again: "already skipped"
+    // is NOT a reason to hide the affordance. Only an explicit dismissal
+    // suppresses a segment for this load.
+    tick(25);
+    expect(store().activePrompt).toBeNull();
+    tick(12);
+    expect(store().activePrompt?.id).toBe("seg-1");
+
+    // A second full cycle behaves the same - there is no one-shot rule.
+    tick(25);
+    tick(11);
+    expect(store().activePrompt?.id).toBe("seg-1");
+  });
+
+  it("dismissPrompt hides the pill and suppresses the segment for this load", async () => {
+    await mountAndLoad([segment()]);
+    tick(10.2);
+    expect(store().activePrompt?.id).toBe("seg-1");
+
+    act(() => {
+      dismissPrompt();
+    });
+
+    // No seek: dismissing is not skipping.
+    expect(audioMock.seek).not.toHaveBeenCalled();
+    expect(store().activePrompt).toBeNull();
+    expect(store().suppressedIds).toEqual(["seg-1"]);
+    expect(store().skippedIds).toEqual([]);
+
+    // Suppressed means suppressed: leaving and re-entering stays quiet.
+    tick(25);
+    tick(12);
+    expect(store().activePrompt).toBeNull();
+  });
+
+  it("dismissPrompt is a no-op without a prompt", async () => {
+    await mountAndLoad([segment()]);
+
+    act(() => {
+      dismissPrompt();
+    });
+
+    expect(store().suppressedIds).toEqual([]);
+  });
+
   it("skipPromptNow still works while paused (M4)", async () => {
     await mountAndLoad([segment()]);
     tick(10.2);
@@ -380,29 +451,98 @@ describe("usePlayerSkipSegments - MANUAL mode", () => {
   });
 });
 
-describe("usePlayerSkipSegments - undo", () => {
-  it("seeks back to the segment start and suppresses it (C1)", async () => {
-    await mountAndLoad([segment()]);
+describe("usePlayerSkipSegments - readiness gate", () => {
+  beforeEach(() => {
+    store().setMode("manual");
+  });
+
+  it("offers no prompt before the engine reports real audio", async () => {
+    await mountAndLoad([segment()], { ready: false });
+
     tick(10.2);
 
-    act(() => {
-      undoLastSkip();
-    });
+    expect(store().hasRealPlayback).toBe(false);
+    expect(store().activePrompt).toBeNull();
+    expect(audioMock.seek).not.toHaveBeenCalled();
+  });
 
-    expect(audioMock.seek).toHaveBeenLastCalledWith(10);
-    expect(store().suppressedIds).toEqual(["seg-1"]);
-    expect(store().lastSkipped).toBeNull();
+  it("offers the prompt once the engine reports real audio", async () => {
+    await mountAndLoad([segment()], { ready: false });
+    tick(10.2);
+    expect(store().activePrompt).toBeNull();
+
+    emitFirstAudio();
+    // The very next tick sees the flag; no second tick of latency.
+    tick(10.4);
+
+    expect(store().hasRealPlayback).toBe(true);
+    expect(store().activePrompt?.id).toBe("seg-1");
+  });
+
+  it("ignores a first-audio tagged with ANOTHER track", async () => {
+    await mountAndLoad([segment()], { ready: false });
+
+    emitFirstAudio("other-track");
+    tick(10.2);
+
+    expect(store().hasRealPlayback).toBe(false);
     expect(store().activePrompt).toBeNull();
   });
 
-  it("is a no-op when nothing was skipped", async () => {
-    await mountAndLoad([segment()]);
+  it("does not auto-skip before real audio, and does after", async () => {
+    store().setMode("auto");
+    await mountAndLoad([segment()], { ready: false });
 
+    tick(10.2);
+    expect(audioMock.seek).not.toHaveBeenCalled();
+    expect(toastMock).not.toHaveBeenCalled();
+    expect(store().skippedIds).toEqual([]);
+
+    emitFirstAudio();
+    tick(10.4);
+
+    expect(audioMock.seek).toHaveBeenCalledWith(20);
+    expect(toastMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats the first tick after readiness as a load start (gated ticks do not count)", async () => {
+    // The gated tick jumps far ahead. If it advanced `previousTimeRef`, the
+    // first real tick would look like a deliberate backwards seek (A4) and the
+    // skip would be suppressed. The gate leaves the tick state alone, so the
+    // real tick still bypasses the natural-entry test as a first tick does.
+    store().setMode("auto");
+    await mountAndLoad([segment()], { ready: false });
+    tick(45);
+
+    emitFirstAudio();
+    tick(15);
+
+    expect(audioMock.seek).toHaveBeenCalledWith(20);
+  });
+
+  it("clears readiness on a track change", async () => {
+    await mountAndLoad([segment()], { ready: false });
+    emitFirstAudio();
+    expect(store().hasRealPlayback).toBe(true);
+
+    resolveWith([]);
     act(() => {
-      undoLastSkip();
+      usePlayerStore.setState({ currentTrack: makeTrack({ id: "track-2" }) });
+    });
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe("track-2");
     });
 
-    expect(audioMock.seek).not.toHaveBeenCalled();
+    expect(store().hasRealPlayback).toBe(false);
+  });
+
+  it("removes the first-audio listener on unmount", async () => {
+    const view = await mountAndLoad([segment()], { ready: false });
+    expect(audioMock.listenerCount("first-audio")).toBe(1);
+
+    view.unmount();
+
+    expect(audioMock.listenerCount("first-audio")).toBe(0);
   });
 });
 
