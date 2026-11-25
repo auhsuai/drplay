@@ -651,6 +651,25 @@ describe("ShortcutsSection - the section disclosure", () => {
     expect(commandRow.className).toContain("pl-16");
   });
 
+  it("aligns every level's trailing control to one right edge", () => {
+    renderSection();
+    const sectionToggle = screen.getByTestId("shortcuts-section-toggle");
+    const groupToggle = screen.getByTestId("shortcut-group-toggle-transport");
+
+    // The section chevron, the group chevron and a row's + must not each invent
+    // their own right gutter: an icon button carries p-1 (4px), so the rows
+    // that end in a bare chevron compensate with the same 4px. Three different
+    // right edges made the column look ragged.
+    expect(sectionToggle.className).toContain("pr-1");
+    expect(groupToggle.className).toContain("pr-1");
+
+    const addButton = within(rowOf(PLAYER_NEXT)).getByRole("button", {
+      name: en.shortcuts.add_slot,
+    });
+    expect(addButton.className).toContain("p-1");
+    expect(addButton.className).toContain("rounded-full");
+  });
+
   it("keeps a row's chords on one line beside the label", () => {
     renderSection();
 

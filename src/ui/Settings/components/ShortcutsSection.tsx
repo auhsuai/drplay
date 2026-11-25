@@ -661,7 +661,7 @@ export function ShortcutsSection(): React.JSX.Element {
             stopRecording();
             setIsSectionOpen((previous) => !previous);
           }}
-          className="flex flex-1 items-center justify-between gap-4 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group min-w-0"
+          className="flex flex-1 items-center justify-between gap-4 pr-1 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group min-w-0"
         >
           <span className="flex items-center gap-4 min-w-0">
             <span className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
@@ -718,7 +718,7 @@ export function ShortcutsSection(): React.JSX.Element {
                     onClick={() => {
                       toggleGroup(groupKey);
                     }}
-                    className="w-full flex items-center gap-4 pl-8 pr-4 pt-2 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
+                    className="w-full flex items-center gap-4 pl-8 pr-1 pt-2 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
                   >
                     <span className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                       <GroupIcon
@@ -732,7 +732,7 @@ export function ShortcutsSection(): React.JSX.Element {
                     <ChevronDown
                       aria-hidden="true"
                       data-testid={`shortcut-group-chevron-${groupKey}`}
-                      className={`w-5 h-5 shrink-0 mr-1 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
+                      className={`w-5 h-5 shrink-0 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
                         isGroupOpen ? "rotate-180" : ""
                       }`}
                     />
