@@ -100,20 +100,19 @@ function rowOf(id: string): HTMLElement {
 }
 
 /**
- * Renders the section with EVERY group opened.
+ * Renders the section with its panel OPEN.
  *
- * The section ships collapsed (nine groups make the Settings page several
- * screens tall otherwise), so a bare render shows no rows at all. Every
- * pre-existing assertion here is about row behaviour, not about the drawer, so
- * they open everything first; the drawer's own behaviour has dedicated tests
- * further down.
+ * The section ships collapsed (nine groups holding forty commands made the
+ * Settings page several screens tall), so a bare render shows a single row.
+ * Every pre-existing assertion here is about row behaviour, not about the
+ * disclosure, so they open it first; the disclosure's own behaviour has
+ * dedicated tests further down.
  */
 function renderSection(): ReturnType<typeof render> {
   const result = render(<ShortcutsSection />);
-  for (const toggle of screen.getAllByTestId(/^shortcut-group-toggle-/)) {
-    if (toggle.getAttribute("aria-expanded") === "false") {
-      fireEvent.click(toggle);
-    }
+  const toggle = screen.getByTestId("shortcuts-section-toggle");
+  if (toggle.getAttribute("aria-expanded") === "false") {
+    fireEvent.click(toggle);
   }
   return result;
 }
@@ -529,37 +528,47 @@ describe("ShortcutsSection â€” no-op edit of an unowned chord", () => {
     expect(getOverrides()[PLAYER_NEXT]).toEqual([{ key: "F9" }]);
   });
 });
-
-describe("ShortcutsSection — collapsible groups", () => {
+describe("ShortcutsSection - the section disclosure", () => {
   beforeEach(() => {
     readMock.mockReturnValue({});
     __resetOverridesForTest();
+    writeMock.mockClear();
+    showErrorToast.mockClear();
   });
 
   afterEach(() => {
     cleanup();
   });
 
-  it("starts with every group collapsed, so the page stays short", () => {
+  it("starts collapsed, so the closed section is a single row", () => {
     render(<ShortcutsSection />);
 
-    for (const groupKey of SHORTCUT_GROUP_KEYS) {
-      expect(
-        screen
-          .getByTestId(`shortcut-group-toggle-${groupKey}`)
-          .getAttribute("aria-expanded"),
-      ).toBe("false");
-    }
-    // Collapsed means no row is reachable at all.
+    expect(
+      screen
+        .getByTestId("shortcuts-section-toggle")
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    // No rows and no group headings while closed - the whole page cost of this
+    // feature is one 80px row.
     expect(screen.queryAllByTestId(/^shortcut-row-/)).toHaveLength(0);
+    expect(screen.queryAllByTestId(/^shortcut-group-heading-/)).toHaveLength(0);
+    // Reset is only meaningful when the list is visible.
+    expect(
+      screen.queryByRole("button", { name: en.shortcuts.reset_all }),
+    ).toBeNull();
   });
 
-  it("reveals a group's rows when its heading is activated, and hides them again", () => {
+  it("reveals every group when opened, and hides them again", () => {
     render(<ShortcutsSection />);
-    const toggle = screen.getByTestId("shortcut-group-toggle-transport");
+    const toggle = screen.getByTestId("shortcuts-section-toggle");
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    for (const groupKey of SHORTCUT_GROUP_KEYS) {
+      expect(
+        screen.getByTestId(`shortcut-group-heading-${groupKey}`),
+      ).toBeTruthy();
+    }
     expect(rowOf(PLAYER_PLAY_PAUSE)).toBeTruthy();
 
     fireEvent.click(toggle);
@@ -569,39 +578,28 @@ describe("ShortcutsSection — collapsible groups", () => {
     ).toBeNull();
   });
 
-  it("opens the group that was clicked without disturbing the others", () => {
+  it("shows the reset action only while the panel is open", () => {
     render(<ShortcutsSection />);
+    fireEvent.click(screen.getByTestId("shortcuts-section-toggle"));
 
-    fireEvent.click(screen.getByTestId("shortcut-group-toggle-queue"));
-
     expect(
-      screen
-        .getByTestId("shortcut-group-toggle-queue")
-        .getAttribute("aria-expanded"),
-    ).toBe("true");
-    expect(
-      screen
-        .getByTestId("shortcut-group-toggle-pip")
-        .getAttribute("aria-expanded"),
-    ).toBe("false");
-    expect(rowOf(PLAYER_QUEUE_TOGGLE)).toBeTruthy();
-    expect(
-      screen.queryByTestId(`shortcut-row-${PLAYER_PIP_TOGGLE}`),
-    ).toBeNull();
+      screen.getByRole("button", { name: en.shortcuts.reset_all }),
+    ).toBeTruthy();
   });
 
-  it("unmounts a collapsed group's rows instead of only hiding them", () => {
-    render(<ShortcutsSection />);
-    // Collapsed groups render no rows at all, so a 40-command page costs
-    // nothing until the user asks for a group.
-    expect(screen.queryAllByTestId(/^shortcut-row-/)).toHaveLength(0);
+  it("abandons an in-flight recording when the section is closed", () => {
+    renderSection();
+    fireEvent.click(
+      within(rowOf(PLAYER_NEXT)).getByRole("button", {
+        name: "Next track, shortcut 1",
+      }),
+    );
+    expect(recordingStatus()).toBe(en.shortcuts.press_keys);
 
-    fireEvent.click(screen.getByTestId("shortcut-group-toggle-transport"));
-    expect(rowOf(PLAYER_PLAY_PAUSE)).toBeTruthy();
+    fireEvent.click(screen.getByTestId("shortcuts-section-toggle"));
 
-    fireEvent.click(screen.getByTestId("shortcut-group-toggle-transport"));
-    expect(
-      screen.queryByTestId(`shortcut-row-${PLAYER_PLAY_PAUSE}`),
-    ).toBeNull();
+    // Collapsing must not leave a recorder listening to the window.
+    fireEvent.keyDown(window, { key: "F9" });
+    expect(writeMock).not.toHaveBeenCalled();
   });
 });

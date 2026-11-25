@@ -468,22 +468,12 @@ export function ShortcutsSection(): React.JSX.Element {
   const [recording, setRecording] = useState<Recording | null>(null);
   const [isResetOpen, setIsResetOpen] = useState(false);
   /**
-   * Which groups the user has opened. Collapsed by default: nine groups holding
-   * 40 commands made the Settings page several screens tall, so the section
-   * would have buried every row below it. A Set (not an array) makes the
-   * toggle a pure add/delete with no duplicate handling.
+   * The section is ONE disclosure, collapsed by default. Per-group disclosures
+   * were tried first and did not shorten the page: the nine headings were
+   * themselves nine 48px rows. With a single toggle the closed section is one
+   * row, and the group names become compact labels inside the panel.
    */
-  const [openGroups, setOpenGroups] = useState<ReadonlySet<ShortcutGroupKey>>(
-    () => new Set<ShortcutGroupKey>(),
-  );
-  const toggleGroup = useCallback((group: ShortcutGroupKey) => {
-    setOpenGroups((previous) => {
-      const next = new Set(previous);
-      if (next.has(group)) next.delete(group);
-      else next.add(group);
-      return next;
-    });
-  }, []);
+  const [isSectionOpen, setIsSectionOpen] = useState(false);
   const recordingCellRef = useRef<HTMLButtonElement | null>(null);
   const inactivityTimerRef = useRef<number | null>(null);
 
@@ -618,25 +608,57 @@ export function ShortcutsSection(): React.JSX.Element {
 
   return (
     <div data-testid="shortcuts-section" className="flex flex-col gap-2">
-      <div className="flex items-center justify-between pt-4 pb-6 gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
-            <Keyboard aria-hidden="true" className="w-6 h-6 text-brand-text" />
-          </div>
-          <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100">
-            {t("shortcuts.section_title")}
-          </h3>
-        </div>
+      {/* ONE disclosure for the whole section. Nine per-group headings were
+          themselves nine 48px rows, so collapsing the groups barely shortened
+          the page; a single closed row is 80px total, and the group names
+          become compact labels inside the panel instead of controls.
+
+          The chevron is right-aligned (justify-between over a flexible button)
+          rather than hugging the title: every other Settings row puts its
+          control at the right edge, so this reads as the same column. */}
+      <div className="flex items-center gap-4 pt-4 pb-6">
         <button
           type="button"
+          data-testid="shortcuts-section-toggle"
+          aria-expanded={isSectionOpen}
+          aria-controls="shortcuts-section-panel"
           onClick={() => {
             stopRecording();
-            setIsResetOpen(true);
+            setIsSectionOpen((previous) => !previous);
           }}
-          className={PRIMARY_BUTTON_CLASS}
+          className="flex flex-1 items-center justify-between gap-4 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group min-w-0"
         >
-          {t("shortcuts.reset_all")}
+          <span className="flex items-center gap-4 min-w-0">
+            <span className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
+              <Keyboard
+                aria-hidden="true"
+                className="w-6 h-6 text-brand-text"
+              />
+            </span>
+            <h3 className="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
+              {t("shortcuts.section_title")}
+            </h3>
+          </span>
+          <ChevronDown
+            aria-hidden="true"
+            data-testid="shortcuts-section-chevron"
+            className={`w-5 h-5 shrink-0 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
+              isSectionOpen ? "rotate-180" : ""
+            }`}
+          />
         </button>
+        {isSectionOpen ? (
+          <button
+            type="button"
+            onClick={() => {
+              stopRecording();
+              setIsResetOpen(true);
+            }}
+            className={`${PRIMARY_BUTTON_CLASS} shrink-0`}
+          >
+            {t("shortcuts.reset_all")}
+          </button>
+        ) : null}
       </div>
 
       {/* WCAG 4.1.3: the recorder is a mode, and a mode must be announced. */}
@@ -649,47 +671,27 @@ export function ShortcutsSection(): React.JSX.Element {
         {recording === null ? "" : t("shortcuts.press_keys")}
       </div>
 
-      {SHORTCUT_GROUP_KEYS.map((groupKey) => {
-        const GroupIcon = GROUP_ICONS[groupKey];
-        const isOpen = openGroups.has(groupKey);
-        return (
-          <div key={groupKey} data-testid={`shortcut-group-${groupKey}`}>
-            {/* Collapsed by default. The heading is the toggle (a disclosure
-                button, not a <details>) so the chevron, the aria-expanded state
-                and the row click all describe the same control. */}
-            <button
-              type="button"
-              data-testid={`shortcut-group-toggle-${groupKey}`}
-              aria-expanded={isOpen}
-              aria-controls={`shortcut-group-panel-${groupKey}`}
-              onClick={() => {
-                toggleGroup(groupKey);
-              }}
-              className="w-full flex items-center gap-4 pt-4 pb-2 text-left rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
-            >
-              <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
-                <GroupIcon
-                  aria-hidden="true"
-                  className="w-6 h-6 text-brand-text"
-                />
-              </div>
-              <p className="text-base font-semibold text-gray-900 dark:text-gray-100 flex-1 min-w-0">
-                {t(`shortcuts.group.${groupKey}`)}
-              </p>
-              <ChevronDown
-                aria-hidden="true"
-                className={`w-5 h-5 shrink-0 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
-                  isOpen ? "rotate-180" : ""
-                }`}
-              />
-            </button>
-            <div
-              id={`shortcut-group-panel-${groupKey}`}
-              data-testid={`shortcut-group-panel-${groupKey}`}
-              hidden={!isOpen}
-            >
-              {isOpen
-                ? SHORTCUT_GROUP_COMMAND_IDS[groupKey].map((commandId) => (
+      <div
+        id="shortcuts-section-panel"
+        data-testid="shortcuts-section-panel"
+        className="flex flex-col gap-2"
+      >
+        {isSectionOpen
+          ? SHORTCUT_GROUP_KEYS.map((groupKey) => {
+              const GroupIcon = GROUP_ICONS[groupKey];
+              return (
+                <div key={groupKey} data-testid={`shortcut-group-${groupKey}`}>
+                  {/* A label, not a control: the section owns the only
+                      disclosure now, so a group cannot be collapsed on its
+                      own - that would be a second, competing affordance. */}
+                  <p
+                    data-testid={`shortcut-group-heading-${groupKey}`}
+                    className="flex items-center gap-2 pt-3 pb-1 pl-16 text-[11px] font-bold uppercase tracking-wider text-brand-text"
+                  >
+                    <GroupIcon aria-hidden="true" className="w-3.5 h-3.5" />
+                    {t(`shortcuts.group.${groupKey}`)}
+                  </p>
+                  {SHORTCUT_GROUP_COMMAND_IDS[groupKey].map((commandId) => (
                     <ShortcutRow
                       key={commandId}
                       command={commandById(commandId)}
@@ -699,12 +701,12 @@ export function ShortcutsSection(): React.JSX.Element {
                       onStartRecording={startRecording}
                       onRemove={handleRemove}
                     />
-                  ))
-                : null}
-            </div>
-          </div>
-        );
-      })}
+                  ))}
+                </div>
+              );
+            })
+          : null}
+      </div>
 
       <ConfirmDialog
         isOpen={isResetOpen}
