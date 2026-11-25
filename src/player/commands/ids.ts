@@ -1,5 +1,6 @@
 import type { AudioController } from "../../lib/AudioController";
 import type { PlayMode, Track } from "../../types";
+import type { KeyBinding } from "./shortcuts/binding";
 
 export const PLAYER_COMMAND_IDS = {
   PLAYER_PLAY_PAUSE: "PLAYER_PLAY_PAUSE",
@@ -95,4 +96,26 @@ export interface PlayerCommand {
   preventDefault?: boolean;
   /** Held-key auto-repeat: only seek/volume/speed/delay/zoom opt in. */
   repeatable?: boolean;
+  /**
+   * The command's default chords as DATA, in the same order they are displayed.
+   * Empty/absent = the command has no keyboard binding and is reachable only
+   * from a menu.
+   *
+   * WHY data and not just `match`: `match` cannot be edited by the user, so the
+   * settings screen needs a comparable, portable form. When the user has no
+   * override the `match` predicate still runs (behaviour is unchanged); once an
+   * override exists the resolved bindings are matched INSTEAD, which is what
+   * makes a rebind actually take effect.
+   *
+   * A multi-chord command lists every chord it accepts (`formatBindings` joins
+   * them with " / ").
+   */
+  defaultBindings?: readonly KeyBinding[] | undefined;
+  /**
+   * The default binding is also honoured by a code path that does NOT go
+   * through this registry (a hard-coded listener elsewhere), so the settings
+   * screen may never edit or remove it — only append. See PLAYER_PIP_TOGGLE:
+   * the floating PiP window listens for Ctrl+P itself.
+   */
+  systemLocked?: boolean | undefined;
 }

@@ -21,12 +21,19 @@ function adjustVolume(ctx: PlayerCommandContext, direction: 1 | -1): void {
   });
 }
 
+/**
+ * Volume commands. Up/down accept TWO chords each — the bare arrow and
+ * Ctrl+arrow — in that display order ("\u2191 / Ctrl+\u2191"). Only `ctrl` is
+ * recorded: the matcher also accepts Meta through `commandModifier`, but a
+ * Meta chord is not representable in `KeyBinding` and the app leaves it unbound.
+ */
 export const VOLUME_COMMANDS: readonly PlayerCommand[] = [
   {
     id: PLAYER_COMMAND_IDS.PLAYER_MUTE,
     labelKey: "player.command.mute",
     shortcut: "M",
     preventDefault: false,
+    defaultBindings: [{ key: "m" }],
     match: (e) => noModifiers(e) && e.key.toLowerCase() === "m",
     run: (ctx) => {
       ctx.audio.toggleMute();
@@ -42,6 +49,9 @@ export const VOLUME_COMMANDS: readonly PlayerCommand[] = [
     shortcut: "\u2191 / Ctrl+\u2191",
     preventDefault: true,
     repeatable: true,
+    // Two accepted chords, in display order: bare arrow first, then the
+    // modified form. `ctrl` only — the matcher's Meta half is unrepresentable.
+    defaultBindings: [{ key: "ArrowUp" }, { key: "ArrowUp", ctrl: true }],
     match: (e) =>
       (noModifiers(e) || commandModifier(e)) &&
       !e.shiftKey &&
@@ -56,6 +66,7 @@ export const VOLUME_COMMANDS: readonly PlayerCommand[] = [
     shortcut: "\u2193 / Ctrl+\u2193",
     preventDefault: true,
     repeatable: true,
+    defaultBindings: [{ key: "ArrowDown" }, { key: "ArrowDown", ctrl: true }],
     match: (e) =>
       (noModifiers(e) || commandModifier(e)) &&
       !e.shiftKey &&
