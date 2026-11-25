@@ -4,7 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { t } from "i18next";
 import { db } from "../db/db";
 import { wipeFileRowsForUser } from "../db/fileRows";
-import { getAppConfig, saveAppConfig } from "../utils/driveApi";
+import { getAppConfig } from "../utils/driveApi";
+import { updateAppConfig } from "../utils/appConfigDoc";
+import type { AppConfigDoc } from "../utils/appConfigDoc";
 import { getValidToken } from "../utils/apiClient";
 import { CLEAR_LOCAL_CACHE_CMD } from "../utils/cache";
 import {
@@ -31,15 +33,36 @@ import {
 } from "../utils/storageKeys";
 import { classifyError } from "./useDriveShared";
 
-// The exact document written to Drive. Kept so a failed cloud write can be
-// retried later with the SAME payload/timestamp (never a freshly stamped one,
-// which would silently supersede a newer remote config).
+// The exact root-folder part of the shared config document. Kept so a failed
+// cloud write can be retried later with the SAME payload/timestamp (never a
+// freshly stamped one, which would silently supersede a newer remote config).
+//
+// This is a PART of `drplay_config.json`, not the whole document: the write
+// path merges it onto whatever is on Drive (see appConfigDoc.ts) so the
+// segment document and any future key survive a root-folder change.
 interface PendingRootConfig {
   rootFolderId: string;
   rootFolderName: string;
   rootFolders: RootFolder[];
   updatedAt: number;
 }
+
+/**
+ * Merge the root-folder keys of a commit onto the current document.
+ *
+ * Only these four keys are replaced: everything else in the document belongs
+ * to another feature (or a future build) and is preserved by the spread.
+ */
+const applyRootFolders = (
+  current: AppConfigDoc,
+  pending: PendingRootConfig,
+): AppConfigDoc => ({
+  ...current,
+  rootFolderId: pending.rootFolderId,
+  rootFolderName: pending.rootFolderName,
+  rootFolders: pending.rootFolders,
+  updatedAt: pending.updatedAt,
+});
 
 export const useDriveRootSelector = () => {
   const {
@@ -164,16 +187,21 @@ export const useDriveRootSelector = () => {
         const freshToken = await getValidToken();
         if (freshToken) {
           try {
-            const saved = await saveAppConfig(freshToken, payload);
-            if (!saved) {
+            // Read-merge-write: only the root-folder keys are replaced, so the
+            // segment document (and any other feature's key) survives. A failed
+            // READ makes updateAppConfig refuse the write — the local commit
+            // stands and the payload stays retryable.
+            const saved = await updateAppConfig(freshToken, (current) =>
+              applyRootFolders(current, payload),
+            );
+            if (!saved.ok) {
               // Local roots ARE applied (the user can work); only the cloud
               // write is unconfirmed, so the OTHER origin may still read the
               // previous document. Say so instead of implying success.
               void captureError({
                 level: "warn",
                 source: "useDrive",
-                message:
-                  "save-config-unsaved: app config was not persisted to Drive",
+                message: `save-config-unsaved: app config was not persisted to Drive (${saved.reason})`,
               });
               setConfigError(null);
               setConfigSync("unsaved");
@@ -286,15 +314,18 @@ export const useDriveRootSelector = () => {
         }
       }
       // missing, or found-but-not-newer: our payload is still the latest
-      // intent. saveAppConfig serialises through withSaveConfigLock.
-      const saved = await saveAppConfig(freshToken, pending);
-      if (saved) {
+      // intent. Merged, never written whole: the retry of a root-folder commit
+      // must not delete the segment document that landed in the meantime.
+      const saved = await updateAppConfig(freshToken, (current) =>
+        applyRootFolders(current, pending),
+      );
+      if (saved.ok) {
         pendingConfigRef.current = null;
         setConfigSync("saved");
       } else {
         setConfigSync("unsaved");
       }
-      return saved;
+      return saved.ok;
     } catch (e: unknown) {
       void captureError({
         level: "error",

@@ -33,6 +33,7 @@ import { useTheme } from "./hooks/useTheme";
 
 import { useServiceWorker } from "./hooks/useServiceWorker";
 import { useAppGlobalEvents } from "./hooks/useAppGlobalEvents";
+import { useSkipSegmentsSync } from "./hooks/useSkipSegmentsSync";
 import { useDriveStore } from "./store/driveStore";
 import { usePlayerStore } from "./store/playerStore";
 import { useLocateFile } from "./hooks/useLocateFile";
@@ -126,6 +127,12 @@ function App() {
   // Initialize service worker; pass the access token so the SW learns it on
   // login/refresh/logout (it keeps its own in-memory copy, see useServiceWorker).
   useServiceWorker(accessToken);
+
+  // Keep the skip-segment document inside the shared `drplay_config.json` in
+  // sync with Drive. Mounted once, here, so it lives for the whole signed-in
+  // session: the local store stays authoritative and this only makes the
+  // changes of one device reach the others.
+  useSkipSegmentsSync(accessToken);
 
   // Global window events (Focus, blur, contextmenu, auth-logout). handleLogout
   // is async; errors are handled internally by useAuth (each step is wrapped),

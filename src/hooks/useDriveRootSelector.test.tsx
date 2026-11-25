@@ -146,7 +146,13 @@ describe("commitRootFolders - single root", () => {
       rootFolders: [{ id: "root-A", name: "Music" }],
       updatedAt: expect.any(Number),
     };
-    expect(mockedSaveAppConfig).toHaveBeenCalledWith("tok", savedConfig);
+    // P3: the document is written by appConfigDoc.updateAppConfig, which
+    // forwards its (absent) signal as the third argument.
+    expect(mockedSaveAppConfig).toHaveBeenCalledWith(
+      "tok",
+      savedConfig,
+      undefined,
+    );
   });
 });
 
@@ -178,7 +184,11 @@ describe("commitRootFolders - multiple roots", () => {
       rootFolders: roots,
       updatedAt: expect.any(Number),
     };
-    expect(mockedSaveAppConfig).toHaveBeenCalledWith("tok", savedConfig);
+    expect(mockedSaveAppConfig).toHaveBeenCalledWith(
+      "tok",
+      savedConfig,
+      undefined,
+    );
   });
 
   it("accepts exactly 5 roots", async () => {
@@ -427,7 +437,11 @@ describe("handleSelectRootFolder - legacy single-root wrapper", () => {
       rootFolders: [{ id: "root-Z", name: MY_DRIVE_TAB }],
       updatedAt: expect.any(Number),
     };
-    expect(mockedSaveAppConfig).toHaveBeenCalledWith("tok", savedConfig);
+    expect(mockedSaveAppConfig).toHaveBeenCalledWith(
+      "tok",
+      savedConfig,
+      undefined,
+    );
   });
 });
 
@@ -535,6 +549,7 @@ describe("commitRootFolders cloud write truthfulness", () => {
     expect(mockedSaveAppConfig).toHaveBeenCalledWith(
       "tok",
       expect.objectContaining({ rootFolderId: "root-A" }),
+      undefined,
     );
   });
 
@@ -547,6 +562,89 @@ describe("commitRootFolders cloud write truthfulness", () => {
 
     expect(useDriveStore.getState().configSync).toBe("saved");
     expect(mockedShowErrorToast).not.toHaveBeenCalled();
+  });
+});
+
+// P3 regression: `drplay_config.json` is ONE document shared by the root-folder
+// feature and the skip-segment feature. Before this phase the hook wrote its
+// own object as the WHOLE document, so committing a root folder deleted every
+// stored segment on Drive (they "came back" only from the other device's copy,
+// or never). The write must now be a read-merge-write.
+describe("commitRootFolders preserves other features' config keys (P3 merge-write)", () => {
+  const SEGMENT_DOC = {
+    v: 1,
+    updatedAt: 1_700_000_000_000,
+    segments: [
+      {
+        id: "seg-1",
+        scope: { kind: "file", trackId: "track-1" },
+        start: 0,
+        end: 12,
+        category: "intro",
+        enabled: true,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+  };
+
+  it("keeps the existing skipSegments document when committing root folders", async () => {
+    mockedGetAppConfig.mockResolvedValue(
+      foundConfig({ skipSegments: SEGMENT_DOC, updatedAt: 5 }),
+    );
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    await act(async () => {
+      await result.current.commitRootFolders([{ id: "root-A", name: "Music" }]);
+    });
+
+    expect(mockedSaveAppConfig).toHaveBeenCalledTimes(1);
+    const saved = mockedSaveAppConfig.mock.calls[0]?.[1] as
+      Record<string, unknown> | undefined;
+    // The segment document must survive the root-folder commit verbatim.
+    expect(saved?.skipSegments).toEqual(SEGMENT_DOC);
+    // …while the root-folder keys are the ones this commit owns.
+    expect(saved).toMatchObject({
+      rootFolderId: "root-A",
+      rootFolderName: "Music",
+      rootFolders: [{ id: "root-A", name: "Music" }],
+    });
+  });
+
+  it("keeps an UNKNOWN future key when committing root folders", async () => {
+    mockedGetAppConfig.mockResolvedValue(
+      foundConfig({ futureField: { nested: [1, 2] } }),
+    );
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    await act(async () => {
+      await result.current.commitRootFolders([{ id: "root-A", name: "Music" }]);
+    });
+
+    const saved = mockedSaveAppConfig.mock.calls[0]?.[1] as
+      Record<string, unknown> | undefined;
+    expect(saved?.futureField).toEqual({ nested: [1, 2] });
+  });
+
+  it("does NOT write when the config read failed (unknown remote state)", async () => {
+    // Writing on an unknown remote state is how a root commit clobbers the
+    // other device's segments: the local commit stands, the cloud write waits.
+    mockedGetAppConfig.mockResolvedValue({
+      status: "failed",
+      reason: "network",
+    });
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    await act(async () => {
+      await result.current.commitRootFolders([{ id: "root-A", name: "Music" }]);
+    });
+
+    expect(mockedSaveAppConfig).not.toHaveBeenCalled();
+    expect(useDriveStore.getState().configSync).toBe("unsaved");
+    expect(useDriveStore.getState().appRootFolder).toBe("root-A");
+    expect(mockedShowErrorToast).toHaveBeenCalledWith(
+      "folder_selection.roots_commit_failed",
+    );
   });
 });
 
@@ -586,6 +684,8 @@ describe("retryConfigSync", () => {
     const { hook, payload } = await commitWithFailedCloud();
     mockedGetAppConfig.mockResolvedValue({ status: "missing" });
     mockedSaveAppConfig.mockResolvedValue(true);
+    // Count only the retry's own reads (the failed commit read once itself).
+    mockedGetAppConfig.mockClear();
 
     let retried: boolean | undefined;
     await act(async () => {
@@ -593,7 +693,11 @@ describe("retryConfigSync", () => {
     });
 
     expect(retried).toBe(true);
-    expect(mockedGetAppConfig).toHaveBeenCalledTimes(1);
+    // Two reads: the retry's own "is the remote newer?" guard, then the merge
+    // read inside updateAppConfig. The guard MUST stay — it is what refuses to
+    // clobber a newer document — and the merge read is what preserves the other
+    // feature's keys.
+    expect(mockedGetAppConfig).toHaveBeenCalledTimes(2);
     expect(mockedSaveAppConfig).toHaveBeenCalledTimes(1);
     expect(payload).toMatchObject({
       rootFolderId: "root-A",
@@ -601,8 +705,12 @@ describe("retryConfigSync", () => {
       rootFolders: [{ id: "root-A", name: "Music" }],
     });
     expect(typeof payload.updatedAt).toBe("number");
-    // Byte-for-byte the same document: no freshly stamped updatedAt.
-    expect(mockedSaveAppConfig).toHaveBeenCalledWith("tok", payload);
+    // The same intent, not a freshly stamped one: the retry reuses the pending
+    // updatedAt (a newer value could supersede a newer remote config).
+    const retriedDoc = mockedSaveAppConfig.mock.calls[0]?.[1] as
+      Record<string, unknown> | undefined;
+    expect(retriedDoc).toEqual(payload);
+    expect(mockedSaveAppConfig).toHaveBeenCalledWith("tok", payload, undefined);
     expect(useDriveStore.getState().configSync).toBe("saved");
   });
 
