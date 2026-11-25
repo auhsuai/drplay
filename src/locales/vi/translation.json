@@ -454,6 +454,7 @@
     "system_mode": "Theo hệ thống",
     "minimize_to_tray": "Thu nhỏ xuống khay hệ thống",
     "metadata_fetch": "Lấy thông tin bài hát",
+    "skip_segments": "Đoạn bỏ qua",
     "data_management": "Quản lý dữ liệu",
     "trash": "Thùng rác",
     "clear_cache": "Xóa dữ liệu ứng dụng",
@@ -610,6 +611,15 @@
   "song": "{{count}} bài hát",
   "skip_segments": {
     "menu_open": "Đoạn bỏ qua…",
+    "settings": {
+      "mode": "Chế độ",
+      "mode_auto": "Tự động",
+      "mode_manual": "Hỏi tôi",
+      "mode_hint_auto": "Đoạn được bỏ qua ngay khi phát tới.",
+      "mode_hint_manual": "Hiện nút nhắc; bấm Enter hoặc bấm nút để bỏ qua.",
+      "categories": "Bỏ qua các loại này",
+      "categories_hint": "Tắt một loại vẫn giữ vạch màu trên thanh tua."
+    },
     "prompt": {
       "key": "Enter",
       "undo": "Hoàn tác",

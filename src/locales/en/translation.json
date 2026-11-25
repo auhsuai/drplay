@@ -454,6 +454,7 @@
     "system_mode": "System",
     "minimize_to_tray": "Minimize to system tray",
     "metadata_fetch": "Fetch song information",
+    "skip_segments": "Skip segments",
     "data_management": "Data Management",
     "trash": "Trash",
     "clear_cache": "Clear app data",
@@ -607,6 +608,15 @@
   "song": "{{count}} songs",
   "skip_segments": {
     "menu_open": "Skip segments…",
+    "settings": {
+      "mode": "Mode",
+      "mode_auto": "Automatic",
+      "mode_manual": "Ask me",
+      "mode_hint_auto": "Segments are skipped the moment playback enters them.",
+      "mode_hint_manual": "A prompt appears; press Enter or click it to skip.",
+      "categories": "Skip these categories",
+      "categories_hint": "Turning a category off keeps its markers on the seek bar."
+    },
     "prompt": {
       "key": "Enter",
       "undo": "Undo",
