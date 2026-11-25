@@ -474,6 +474,15 @@ export function ShortcutsSection(): React.JSX.Element {
    * row, and the group names become compact labels inside the panel.
    */
   const [isSectionOpen, setIsSectionOpen] = useState(false);
+  /**
+   * Which groups the user has opened INSIDE the panel. Two levels on purpose:
+   * the section toggle keeps the closed page at one row, and the per-group
+   * toggles keep a forty-command list navigable once it is open. A Set makes
+   * the group toggle a pure add/delete with no duplicate handling.
+   */
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<ShortcutGroupKey>>(
+    () => new Set<ShortcutGroupKey>(),
+  );
   const recordingCellRef = useRef<HTMLButtonElement | null>(null);
   const inactivityTimerRef = useRef<number | null>(null);
 
@@ -493,6 +502,24 @@ export function ShortcutsSection(): React.JSX.Element {
     clearInactivityTimer();
     setRecording(null);
   }, [clearInactivityTimer]);
+
+  /**
+   * Group toggle. It cancels an in-flight recording first: collapsing the group
+   * that owns the recording cell would otherwise leave a window listener
+   * capturing keys for a cell that is no longer on screen.
+   */
+  const toggleGroup = useCallback(
+    (group: ShortcutGroupKey) => {
+      stopRecording();
+      setOpenGroups((previous) => {
+        const next = new Set(previous);
+        if (next.has(group)) next.delete(group);
+        else next.add(group);
+        return next;
+      });
+    },
+    [stopRecording],
+  );
 
   const startRecording = useCallback(
     (target: Recording) => {
@@ -679,29 +706,59 @@ export function ShortcutsSection(): React.JSX.Element {
         {isSectionOpen
           ? SHORTCUT_GROUP_KEYS.map((groupKey) => {
               const GroupIcon = GROUP_ICONS[groupKey];
+              const isGroupOpen = openGroups.has(groupKey);
               return (
                 <div key={groupKey} data-testid={`shortcut-group-${groupKey}`}>
-                  {/* A label, not a control: the section owns the only
-                      disclosure now, so a group cannot be collapsed on its
-                      own - that would be a second, competing affordance. */}
-                  <p
-                    data-testid={`shortcut-group-heading-${groupKey}`}
-                    className="flex items-center gap-2 pt-3 pb-1 pl-16 text-[11px] font-bold uppercase tracking-wider text-brand-text"
+                  {/* A second disclosure, nested inside the section's: the
+                      section toggle decides whether this feature costs one row
+                      or forty, and this one decides which of the forty are on
+                      screen. Both are real buttons with aria-expanded, so the
+                      chevron and the accessibility state describe one control. */}
+                  <button
+                    type="button"
+                    data-testid={`shortcut-group-toggle-${groupKey}`}
+                    aria-expanded={isGroupOpen}
+                    aria-controls={`shortcut-group-panel-${groupKey}`}
+                    onClick={() => {
+                      toggleGroup(groupKey);
+                    }}
+                    className="w-full flex items-center gap-2 pt-3 pb-1 pl-16 text-left rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 group"
                   >
-                    <GroupIcon aria-hidden="true" className="w-3.5 h-3.5" />
-                    {t(`shortcuts.group.${groupKey}`)}
-                  </p>
-                  {SHORTCUT_GROUP_COMMAND_IDS[groupKey].map((commandId) => (
-                    <ShortcutRow
-                      key={commandId}
-                      command={commandById(commandId)}
-                      overrides={overrides}
-                      recording={recording}
-                      recordingCellRef={recordingCellRef}
-                      onStartRecording={startRecording}
-                      onRemove={handleRemove}
+                    <GroupIcon
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 shrink-0 text-brand-text"
                     />
-                  ))}
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-brand-text flex-1 min-w-0 truncate">
+                      {t(`shortcuts.group.${groupKey}`)}
+                    </span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      data-testid={`shortcut-group-chevron-${groupKey}`}
+                      className={`w-4 h-4 shrink-0 mr-4 text-gray-400 group-hover:text-brand-text transition-transform duration-200 ${
+                        isGroupOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+                  <div
+                    id={`shortcut-group-panel-${groupKey}`}
+                    data-testid={`shortcut-group-panel-${groupKey}`}
+                  >
+                    {isGroupOpen
+                      ? SHORTCUT_GROUP_COMMAND_IDS[groupKey].map(
+                          (commandId) => (
+                            <ShortcutRow
+                              key={commandId}
+                              command={commandById(commandId)}
+                              overrides={overrides}
+                              recording={recording}
+                              recordingCellRef={recordingCellRef}
+                              onStartRecording={startRecording}
+                              onRemove={handleRemove}
+                            />
+                          ),
+                        )
+                      : null}
+                  </div>
                 </div>
               );
             })

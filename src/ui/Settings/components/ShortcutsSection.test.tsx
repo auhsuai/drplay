@@ -100,19 +100,24 @@ function rowOf(id: string): HTMLElement {
 }
 
 /**
- * Renders the section with its panel OPEN.
+ * Renders the section fully expanded: the section panel AND every group.
  *
- * The section ships collapsed (nine groups holding forty commands made the
- * Settings page several screens tall), so a bare render shows a single row.
- * Every pre-existing assertion here is about row behaviour, not about the
- * disclosure, so they open it first; the disclosure's own behaviour has
- * dedicated tests further down.
+ * Two levels ship collapsed (the section toggle keeps the closed page at one
+ * row; the group toggles keep forty commands navigable once it is open), so a
+ * bare render shows nothing. Every pre-existing assertion here is about row
+ * behaviour, so they open everything first; the two disclosures have their own
+ * dedicated tests.
  */
 function renderSection(): ReturnType<typeof render> {
   const result = render(<ShortcutsSection />);
-  const toggle = screen.getByTestId("shortcuts-section-toggle");
-  if (toggle.getAttribute("aria-expanded") === "false") {
-    fireEvent.click(toggle);
+  const sectionToggle = screen.getByTestId("shortcuts-section-toggle");
+  if (sectionToggle.getAttribute("aria-expanded") === "false") {
+    fireEvent.click(sectionToggle);
+  }
+  for (const groupToggle of screen.getAllByTestId(/^shortcut-group-toggle-/)) {
+    if (groupToggle.getAttribute("aria-expanded") === "false") {
+      fireEvent.click(groupToggle);
+    }
   }
   return result;
 }
@@ -548,34 +553,73 @@ describe("ShortcutsSection - the section disclosure", () => {
         .getByTestId("shortcuts-section-toggle")
         .getAttribute("aria-expanded"),
     ).toBe("false");
-    // No rows and no group headings while closed - the whole page cost of this
+    // No rows and no group toggles while closed - the whole page cost of this
     // feature is one 80px row.
     expect(screen.queryAllByTestId(/^shortcut-row-/)).toHaveLength(0);
-    expect(screen.queryAllByTestId(/^shortcut-group-heading-/)).toHaveLength(0);
+    expect(screen.queryAllByTestId(/^shortcut-group-toggle-/)).toHaveLength(0);
     // Reset is only meaningful when the list is visible.
     expect(
       screen.queryByRole("button", { name: en.shortcuts.reset_all }),
     ).toBeNull();
   });
 
-  it("reveals every group when opened, and hides them again", () => {
+  it("reveals every group heading when opened, but no rows yet", () => {
     render(<ShortcutsSection />);
     const toggle = screen.getByTestId("shortcuts-section-toggle");
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    // Opening the section shows the nine group toggles - still no rows, because
+    // each group is its own collapsed disclosure.
     for (const groupKey of SHORTCUT_GROUP_KEYS) {
       expect(
-        screen.getByTestId(`shortcut-group-heading-${groupKey}`),
-      ).toBeTruthy();
+        screen
+          .getByTestId(`shortcut-group-toggle-${groupKey}`)
+          .getAttribute("aria-expanded"),
+      ).toBe("false");
     }
-    expect(rowOf(PLAYER_PLAY_PAUSE)).toBeTruthy();
+    expect(screen.queryAllByTestId(/^shortcut-row-/)).toHaveLength(0);
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("shortcut-group-toggle-transport")).toBeNull();
+  });
+
+  it("opens one group without touching the others", () => {
+    render(<ShortcutsSection />);
+    fireEvent.click(screen.getByTestId("shortcuts-section-toggle"));
+
+    fireEvent.click(screen.getByTestId("shortcut-group-toggle-transport"));
+
     expect(
-      screen.queryByTestId(`shortcut-row-${PLAYER_PLAY_PAUSE}`),
+      screen
+        .getByTestId("shortcut-group-toggle-transport")
+        .getAttribute("aria-expanded"),
+    ).toBe("true");
+    expect(
+      screen
+        .getByTestId("shortcut-group-toggle-queue")
+        .getAttribute("aria-expanded"),
+    ).toBe("false");
+    expect(rowOf(PLAYER_PLAY_PAUSE)).toBeTruthy();
+    expect(
+      screen.queryByTestId(`shortcut-row-${PLAYER_QUEUE_TOGGLE}`),
     ).toBeNull();
+  });
+
+  it("abandons an in-flight recording when a group is collapsed", () => {
+    renderSection();
+    fireEvent.click(
+      within(rowOf(PLAYER_NEXT)).getByRole("button", {
+        name: "Next track, shortcut 1",
+      }),
+    );
+    expect(recordingStatus()).toBe(en.shortcuts.press_keys);
+
+    fireEvent.click(screen.getByTestId("shortcut-group-toggle-transport"));
+
+    fireEvent.keyDown(window, { key: "F9" });
+    expect(writeMock).not.toHaveBeenCalled();
   });
 
   it("shows the reset action only while the panel is open", () => {
