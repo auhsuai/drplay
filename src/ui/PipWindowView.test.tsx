@@ -196,7 +196,6 @@ const BASE_STATE: PipStatePayload = {
   trackId: "video-1",
   skipSegments: [],
   skipPrompt: null,
-  canUndoSkip: false,
 };
 
 /** One segment on the wire, positioned in the middle of BASE_STATE's 120s. */
@@ -256,13 +255,12 @@ async function mountView(): Promise<ReturnType<typeof render>> {
 /** Drive the real `pip-state` listener, exactly as the IPC bridge would. */
 type StateOverride = Omit<
   Partial<PipStatePayload>,
-  "trackId" | "skipSegments" | "skipPrompt" | "canUndoSkip"
+  "trackId" | "skipSegments" | "skipPrompt"
 > & {
   /** Explicit `undefined` is the "field absent" case older publishes have. */
   trackId?: string | null | undefined;
   skipSegments?: PipSkipSegment[] | undefined;
   skipPrompt?: PipSkipPrompt | null | undefined;
-  canUndoSkip?: boolean | undefined;
 };
 
 async function publish(overrides: StateOverride): Promise<void> {
@@ -1013,8 +1011,8 @@ describe("PipWindowView aspect lock", () => {
  * Skip segments inside the PiP window (P7).
  *
  * The window is a separate webview: it never mounts `usePlayer`, so its skip
- * store is permanently empty. Everything it draws — the bands, the manual-mode
- * prompt, the undo affordance — therefore has to travel in `pip-state`, and the
+ * store is permanently empty. Everything it draws — the bands and the
+ * manual-mode prompt — therefore has to travel in `pip-state`, and the
  * only way out is a `pip-action`. These tests pin BOTH directions, because a
  * store read here would pass in jsdom (same document) and be dead in the real
  * PiP webview.
@@ -1068,19 +1066,30 @@ describe("PipWindowView skip segments", () => {
     expect(screen.queryByTestId("skip-prompt")).toBeNull();
   });
 
-  it("shows the undo control only while canUndoSkip is true and sends undoSkip", async () => {
+  it("withholds the pill while canSkip is false, but still draws the band", async () => {
     await mountView();
-    await publish({ currentTime: 65, skipPrompt: PROMPT, canUndoSkip: true });
+    await publish({
+      currentTime: 35,
+      skipSegments: [SEGMENT],
+      skipPrompt: PROMPT,
+      canSkip: false,
+    });
 
-    fireEvent.click(
-      screen.getByRole("button", { name: en.skip_segments.prompt.undo }),
-    );
-    expect(actionCalls()).toEqual(["undoSkip"]);
+    expect(screen.queryByTestId("skip-prompt")).toBeNull();
+    // Bands are geometry, not an affordance: they keep painting.
+    expect(screen.getAllByTestId("skip-marker")).toHaveLength(1);
+  });
 
-    await publish({ currentTime: 65, skipPrompt: PROMPT, canUndoSkip: false });
-    expect(
-      screen.queryByRole("button", { name: en.skip_segments.prompt.undo }),
-    ).toBeNull();
+  it("paints the pill once main reports real playback (canSkip true)", async () => {
+    await mountView();
+    await publish({
+      currentTime: 35,
+      skipSegments: [SEGMENT],
+      skipPrompt: PROMPT,
+      canSkip: true,
+    });
+
+    expect(pill().textContent).toContain("Our sponsor");
   });
 
   it("sends skipSegment once for Enter, and nothing without a prompt", async () => {

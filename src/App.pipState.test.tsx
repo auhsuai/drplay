@@ -1549,17 +1549,15 @@ describe("publishPipState + skip actions (P7)", () => {
       ]);
     }
     expect(payload.skipPrompt).toBeNull();
-    expect(payload.canUndoSkip).toBe(false);
+    // No `first-audio` for this load: the PiP rail must not offer a pressable
+    // skip over a track that has not produced audio yet.
+    expect(payload.canSkip).toBe(false);
   });
 
-  it("publishes the prompt and canUndoSkip from the store", async () => {
+  it("publishes the prompt from the store", async () => {
     const resolved = segment(1);
     useSkipSegmentsStore.getState().setResolved("video-1", [resolved]);
     useSkipSegmentsStore.getState().setPrompt(resolved);
-    useSkipSegmentsStore.getState().setLastSkipped({
-      segment: resolved,
-      at: 1,
-    });
 
     await activatePip();
 
@@ -1571,7 +1569,24 @@ describe("publishPipState + skip actions (P7)", () => {
       category: "sponsor",
       label: undefined,
     });
-    expect(payload.canUndoSkip).toBe(true);
+  });
+
+  it("publishes canSkip only after the engine reports real audio", async () => {
+    useSkipSegmentsStore.getState().setResolved("video-1", [segment(1)]);
+
+    await activatePip();
+    expect(lastStatePayload().canSkip).toBe(false);
+
+    // `first-audio` proof arrives for this load, then a publish picks it up.
+    useSkipSegmentsStore.getState().markRealPlayback();
+    await act(async () => {
+      useSkipSegmentsStore.getState().setPrompt(segment(1));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(lastStatePayload().canSkip).toBe(true);
+    });
   });
 
   it("caps the published list so a pathological library cannot bloat every publish", async () => {
@@ -1612,31 +1627,6 @@ describe("publishPipState + skip actions (P7)", () => {
     await waitFor(() => {
       const payload = lastStatePayload();
       expect(payload.skipPrompt).toBeNull();
-      expect(payload.canUndoSkip).toBe(true);
-    });
-  });
-
-  it("runs undoLastSkip: back to the segment start, undo no longer offered", async () => {
-    const resolved = segment(5);
-    useSkipSegmentsStore.getState().setResolved("video-1", [resolved]);
-    useSkipSegmentsStore.getState().setLastSkipped({
-      segment: resolved,
-      at: 1,
-    });
-
-    await activatePip();
-
-    const handler = mocks.listenHandlers.get(PIP_EVENTS.action);
-    if (handler === undefined) throw new Error("expected a pip-action handler");
-    await act(async () => {
-      handler({ payload: { action: "undoSkip" } });
-      await Promise.resolve();
-    });
-
-    // Undo goes back to the segment START (10), the opposite end from skip.
-    expect(mocks.audio.seek).toHaveBeenCalledWith(10);
-    await waitFor(() => {
-      expect(lastStatePayload().canUndoSkip).toBe(false);
     });
   });
 
@@ -1654,7 +1644,7 @@ describe("publishPipState + skip actions (P7)", () => {
 
     await act(async () => {
       handler({ payload: { action: "skipSegment" } });
-      handler({ payload: { action: "undoSkip" } });
+      handler({ payload: { action: "dismissSkip" } });
       await Promise.resolve();
     });
 

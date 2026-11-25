@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SeekRail } from "./SeekRail";
@@ -148,7 +154,7 @@ describe("SeekRail skip-segment marker layer", () => {
     // the band later.
     categories.forEach((category, index) => {
       const bar = SKIP_CATEGORY_STYLE[category].bar;
-      // The class map is two tokens (light + dark) — both must be present.
+      // The class map is two tokens (light + dark) â€” both must be present.
       for (const token of bar.split(" ")) {
         expect(bands[index]?.className).toContain(token);
       }
@@ -170,7 +176,7 @@ describe("SeekRail skip-segment marker layer", () => {
 
     const band = markers()[0] as HTMLElement;
     expect(band.style.left).toBe("90%");
-    // 400s of a 100s track would be 310% — clamped to the rail's end.
+    // 400s of a 100s track would be 310% â€” clamped to the rail's end.
     expect(band.style.width).toBe("10%");
 
     for (const band of markers()) {
@@ -222,7 +228,7 @@ describe("SeekRail skip-segment marker layer", () => {
 
     expect(layer.compareDocumentPosition(clipper)).toBe(
       // B's implementation-specific "A precedes B" bit: the order is the
-      // contract — bands advertise what is COMING, so a band under the played
+      // contract â€” bands advertise what is COMING, so a band under the played
       // part must be covered by the fill, not drawn over it.
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
@@ -256,9 +262,17 @@ describe("SeekRail manual-mode prompt", () => {
     const pill = screen.getByTestId("skip-prompt");
     expect(pill.style.left).toBe("50%");
     expect(pill.className).toContain("-translate-x-1/2");
-    // The pill must not inherit the tooltip's inertness.
-    expect(pill.className).toContain("pointer-events-auto");
-    expect(pill.className).not.toContain("pointer-events-none");
+    // The CONTAINER is transparent to the pointer: it floats over the bar's own
+    // time read-out, so an auto container swallowed presses meant for it. The
+    // controls inside carry `pointer-events-auto` instead, so the pill's padding
+    // falls through while both buttons stay clickable.
+    expect(pill.className).toContain("pointer-events-none");
+    expect(pill.className).not.toContain("pointer-events-auto");
+
+    const skipButton = within(pill).getByRole("button", {
+      name: en.skip_segments.prompt.skip,
+    });
+    expect(skipButton.className).toContain("pointer-events-auto");
   });
 
   it("shows the category label and the command's key", () => {
@@ -280,7 +294,7 @@ describe("SeekRail manual-mode prompt", () => {
     });
 
     expect(screen.getByText("My sponsor read")).toBeTruthy();
-    // The category is still named — it is what the band's colour means.
+    // The category is still named â€” it is what the band's colour means.
     expect(screen.getByText(en.skip_segments.category.sponsor)).toBeTruthy();
   });
 
@@ -290,7 +304,7 @@ describe("SeekRail manual-mode prompt", () => {
       onSkipPrompt: vi.fn(),
     });
 
-    // The category is shown once — as the primary text, not as a secondary
+    // The category is shown once â€” as the primary text, not as a secondary
     // span beside an empty label.
     expect(screen.getByText(en.skip_segments.category.recap)).toBeTruthy();
   });
@@ -329,6 +343,37 @@ describe("SeekRail manual-mode prompt", () => {
     expect(screen.queryByTestId("skip-prompt")).toBeNull();
   });
 
+  it("hides the prompt while playback readiness withholds it (canPrompt=false)", () => {
+    renderRail({
+      activePrompt: promptSegment,
+      onSkipPrompt: vi.fn(),
+      canPrompt: false,
+    });
+
+    expect(screen.queryByTestId("skip-prompt")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Skip this segment" }),
+    ).toBeNull();
+  });
+
+  it("still paints the prompt when canPrompt is absent (back-compat for other callers)", () => {
+    renderRail({ activePrompt: promptSegment, onSkipPrompt: vi.fn() });
+
+    expect(screen.getByTestId("skip-prompt")).not.toBeNull();
+  });
+
+  it("keeps painting the MARKER bands while canPrompt is false (geometry, not an affordance)", () => {
+    renderRail({
+      segments: [makeSegment({ start: 10, end: 20 })],
+      activePrompt: promptSegment,
+      onSkipPrompt: vi.fn(),
+      canPrompt: false,
+    });
+
+    expect(markers()).toHaveLength(1);
+    expect(screen.queryByTestId("skip-prompt")).toBeNull();
+  });
+
   it("clamps the anchor of a prompt on a segment at the track's end", () => {
     renderRail({
       activePrompt: makeSegment({ start: 95, end: 100 }),
@@ -340,57 +385,6 @@ describe("SeekRail manual-mode prompt", () => {
     );
     expect(left).toBeGreaterThanOrEqual(0);
     expect(left).toBeLessThanOrEqual(100);
-  });
-});
-
-describe("SeekRail undo affordance", () => {
-  const promptSegment = makeSegment({ start: 40, end: 60 });
-
-  it("renders an undo control inside the prompt row when an undo is offered", () => {
-    const onUndoSkip = vi.fn();
-    renderRail({
-      activePrompt: promptSegment,
-      onSkipPrompt: vi.fn(),
-      onUndoSkip,
-      canUndo: true,
-    });
-
-    const undo = screen.getByRole("button", {
-      name: en.skip_segments.prompt.undo,
-    });
-    expect(undo.tagName).toBe("BUTTON");
-    // Same pill row, divided from the skip action.
-    expect(undo.parentElement).toBe(screen.getByTestId("skip-prompt"));
-    expect(undo.className).toContain("border-l");
-    expect(undo.className).toContain("border-white/20");
-
-    fireEvent.click(undo);
-    expect(onUndoSkip).toHaveBeenCalledTimes(1);
-  });
-
-  it("hides the undo control when no undo is offered", () => {
-    renderRail({
-      activePrompt: promptSegment,
-      onSkipPrompt: vi.fn(),
-      onUndoSkip: vi.fn(),
-      canUndo: false,
-    });
-
-    expect(
-      screen.queryByRole("button", { name: en.skip_segments.prompt.undo }),
-    ).toBeNull();
-  });
-
-  it("hides the undo control when the consumer does not wire onUndoSkip", () => {
-    renderRail({
-      activePrompt: promptSegment,
-      onSkipPrompt: vi.fn(),
-      canUndo: true,
-    });
-
-    expect(
-      screen.queryByRole("button", { name: en.skip_segments.prompt.undo }),
-    ).toBeNull();
   });
 });
 
@@ -406,5 +400,102 @@ describe("SeekRail category label keys", () => {
       )[category];
       expect(resolved).toBeTruthy();
     }
+  });
+});
+describe("SeekRail prompt dismiss", () => {
+  it("renders no dismiss control when the consumer does not wire one", () => {
+    renderRail({
+      duration: 100,
+      segments: [makeSegment({ start: 10, end: 20 })],
+      activePrompt: makeSegment({ start: 10, end: 20 }),
+      onSkipPrompt: vi.fn(),
+      canPrompt: true,
+    });
+
+    expect(screen.getByTestId("skip-prompt")).toBeTruthy();
+    expect(screen.queryByTestId("skip-prompt-dismiss")).toBeNull();
+  });
+
+  it("puts a dismiss control to the right of the skip action and fires it", () => {
+    const onDismissPrompt = vi.fn();
+    renderRail({
+      duration: 100,
+      segments: [makeSegment({ start: 10, end: 20 })],
+      activePrompt: makeSegment({ start: 10, end: 20 }),
+      onSkipPrompt: vi.fn(),
+      onDismissPrompt,
+      canPrompt: true,
+    });
+
+    const pill = screen.getByTestId("skip-prompt");
+    const skipButton = within(pill).getByRole("button", {
+      name: en.skip_segments.prompt.skip,
+    });
+    const dismissButton = screen.getByTestId("skip-prompt-dismiss");
+
+    // Reading order: the primary affordance first, dismissal after it.
+    expect(
+      skipButton.compareDocumentPosition(dismissButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    fireEvent.click(dismissButton);
+    expect(onDismissPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders exactly the skip and dismiss controls, with no undo affordance", () => {
+    // Guard against the removed "undo the last skip" control coming back: the
+    // prompt row was widened to hold it once, so the row's shape is pinned here
+    // and the label it used no longer ships.
+    renderRail({
+      duration: 100,
+      segments: [makeSegment({ start: 10, end: 20 })],
+      activePrompt: makeSegment({ start: 10, end: 20 }),
+      onSkipPrompt: vi.fn(),
+      onDismissPrompt: vi.fn(),
+      canPrompt: true,
+    });
+
+    const pill = screen.getByTestId("skip-prompt");
+    // Two controls, and only two: the primary skip action and the ✕ dismiss.
+    expect(within(pill).getAllByRole("button")).toHaveLength(2);
+    expect(
+      within(pill).getByRole("button", {
+        name: en.skip_segments.prompt.skip,
+      }),
+    ).toBeTruthy();
+    expect(
+      within(pill).getByRole("button", {
+        name: en.skip_segments.prompt.dismiss,
+      }),
+    ).toBe(screen.getByTestId("skip-prompt-dismiss"));
+    // The removed control's label must not survive in the shipped copy either:
+    // a leftover key is how the affordance would get re-added unnoticed.
+    expect(en.skip_segments.prompt).not.toHaveProperty("undo");
+  });
+});
+
+describe("SeekRail hover tooltip vs skip prompt", () => {
+  it("stands the hover tooltip down while the prompt is offered", () => {
+    const onSkipPrompt = vi.fn();
+    renderRail({
+      duration: 100,
+      segments: [makeSegment({ start: 10, end: 20 })],
+      activePrompt: makeSegment({ start: 10, end: 20 }),
+      onSkipPrompt,
+      isHovering: true,
+    });
+
+    // Both anchor to `bottom-full` above the rail, so showing them together
+    // stacked the time read-out behind (and partly occluded by) the pill.
+    expect(screen.getByTestId("skip-prompt")).toBeTruthy();
+    expect(screen.queryByTestId("seek-tooltip")).toBeNull();
+  });
+
+  it("still shows the hover tooltip when no prompt is offered", () => {
+    renderRail({ duration: 100, isHovering: true });
+
+    expect(screen.getByTestId("seek-tooltip")).toBeTruthy();
+    expect(screen.queryByTestId("skip-prompt")).toBeNull();
   });
 });

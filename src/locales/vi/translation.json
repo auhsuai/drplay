@@ -270,7 +270,7 @@
       "skip_segment": "Bỏ qua đoạn"
     },
     "skip_segment": {
-      "skipped": "Đã bỏ qua {{category}} — bạn có thể hoàn tác trong trình phát."
+      "skipped": "Đã bỏ qua {{category}}."
     },
     "menu": {
       "audio": "Âm thanh",
@@ -622,8 +622,8 @@
     },
     "prompt": {
       "key": "Enter",
-      "undo": "Hoàn tác",
       "skip": "Bỏ qua đoạn này",
+      "dismiss": "Bỏ qua thông báo",
       "fallback": "Bỏ qua đoạn"
     },
     "category": {

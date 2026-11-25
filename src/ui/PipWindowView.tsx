@@ -201,10 +201,12 @@ export function PipWindowView() {
     onSkipPrompt: () => {
       sendAction("skipSegment");
     },
-    onUndoSkip: () => {
-      sendAction("undoSkip");
+    onDismissPrompt: () => {
+      sendAction("dismissSkip");
     },
-    canUndo: state.canUndoSkip === true,
+    // Read as "not explicitly false" so an older/partial publish — which
+    // carries no `canSkip` — keeps painting instead of silently losing the pill.
+    canPrompt: state.canSkip !== false,
   };
 
   return (

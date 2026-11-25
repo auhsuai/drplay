@@ -9,8 +9,8 @@ import { clamp } from "./seekMath";
 import { useSeekDrag } from "./useSeekDrag";
 import { useSeekHover } from "./useSeekHover";
 import {
+  dismissPrompt,
   skipPromptNow,
-  undoLastSkip,
 } from "../../hooks/player/usePlayerSkipSegments";
 import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
 
@@ -59,7 +59,12 @@ export function SeekBar({
   // same array/object when nothing changed.
   const segments = useSkipSegmentsStore((state) => state.segments);
   const activePrompt = useSkipSegmentsStore((state) => state.activePrompt);
-  const lastSkipped = useSkipSegmentsStore((state) => state.lastSkipped);
+  // The pill is an affordance, not information: it must not be painted before
+  // the engine has produced real audio for this load (the reported bug was a
+  // clickable skip over a track that had not started).
+  const hasRealPlayback = useSkipSegmentsStore(
+    (state) => state.hasRealPlayback,
+  );
   // Mirror of the playhead the blue fill is CURRENTLY showing. It is written
   // wherever the fill width is written (throttled timeupdate, drag, restore),
   // so the hover preview always starts exactly where the fill ends — the raw
@@ -336,8 +341,8 @@ export function SeekBar({
         segments={segments}
         activePrompt={activePrompt}
         onSkipPrompt={skipPromptNow}
-        onUndoSkip={undoLastSkip}
-        canUndo={lastSkipped !== null}
+        onDismissPrompt={dismissPrompt}
+        canPrompt={hasRealPlayback}
       />
       <span
         className={`text-xs text-gray-500 min-w-[52px] tabular-nums${

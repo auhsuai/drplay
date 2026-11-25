@@ -36,8 +36,8 @@ export type PipActionName =
   | "closePip"
   /** Jump over the segment the manual-mode prompt is offering. */
   | "skipSegment"
-  /** Put the playhead back at the start of the last skip. */
-  | "undoSkip";
+  /** Dismiss the offered prompt without skipping. */
+  | "dismissSkip";
 
 export interface PipWindowOptions {
   width?: number;
@@ -135,10 +135,16 @@ export interface PipStatePayload {
   /** The manual-mode prompt at the current position, or `null`. */
   skipPrompt?: PipSkipPrompt | null;
   /**
-   * Whether an undo is currently on offer (drives the pill's undo control).
-   * Optional for the same reason as the fields above.
+   * Whether the skip pill may be painted at all — the engine has produced real
+   * audio for the current load (store: `hasRealPlayback`).
+   *
+   * WHY the payload carries it: the PiP document has no player store, so the
+   * readiness fact exists ONLY in the main window. Without it the PiP rail
+   * would keep offering a pressable skip over a track that has not started —
+   * the same bug this gate fixes in the main window. Optional, and a missing
+   * value means "allowed", so an older/partial publish stays paintable.
    */
-  canUndoSkip?: boolean;
+  canSkip?: boolean;
 }
 
 export function describeError(error: unknown): string {

@@ -31,7 +31,7 @@ import { isForeignTrackEvent } from "../lib/audioNativeEvents";
 import { emitPlayerUi } from "../player/playerUiBus";
 import { usePlayerStore } from "../store/playerStore";
 import { useSkipSegmentsStore } from "../store/skipSegmentsStore";
-import { skipPromptNow, undoLastSkip } from "./player/usePlayerSkipSegments";
+import { dismissPrompt, skipPromptNow } from "./player/usePlayerSkipSegments";
 import { commitIsPlaying } from "../store/playbackCommit";
 import { retryCurrentTrack } from "../utils/playerError";
 import { captureError } from "../utils/errorLog";
@@ -180,13 +180,15 @@ function readPipBuffered(audio: AudioController): BufferedRangePayload[] {
 function readPipSkipState(): {
   skipSegments: PipSkipSegment[];
   skipPrompt: PipSkipPrompt | null;
-  canUndoSkip: boolean;
+  canSkip: boolean;
   truncatedTotal: number | null;
 } {
   const empty = {
     skipSegments: [] as PipSkipSegment[],
     skipPrompt: null as PipSkipPrompt | null,
-    canUndoSkip: false,
+    // A store read failure must not turn the pill ON: "unknown" degrades to the
+    // same answer as "no real playback yet", which is the safe side.
+    canSkip: false,
     truncatedTotal: null as number | null,
   };
   try {
@@ -216,8 +218,8 @@ function readPipSkipState(): {
               category: prompt.category,
               label: prompt.label,
             },
-      // The undo affordance is offered exactly when the store remembers a skip.
-      canUndoSkip: snapshot.lastSkipped !== null,
+      // The pill is an affordance: withhold it until this load has real audio.
+      canSkip: snapshot.hasRealPlayback,
       truncatedTotal: truncated ? all.length : null,
     };
   } catch (error) {
@@ -416,7 +418,7 @@ export function usePipController(deps: PipControllerDeps): PipController {
       trackId: currentTrack?.id ?? null,
       skipSegments: skip.skipSegments,
       skipPrompt: skip.skipPrompt,
-      canUndoSkip: skip.canUndoSkip,
+      canSkip: skip.canSkip,
     };
     try {
       void emitTo(PIP_WINDOW_LABEL, PIP_EVENTS.state, payload).catch(
@@ -991,13 +993,13 @@ export function usePipController(deps: PipControllerDeps): PipController {
             closePipToBackgroundRef.current();
             break;
           case "skipSegment":
-            // The ONLY writer of skip state (engine seek + prompt/lastSkipped
-            // bookkeeping lives there), so the PiP window cannot drift from the
-            // fullscreen pill. Already inside the isPipActiveRef gate above.
+            // The ONLY writer of skip state (engine seek + prompt bookkeeping
+            // lives there), so the PiP window cannot drift from the fullscreen
+            // pill. Already inside the isPipActiveRef gate above.
             skipPromptNow();
             break;
-          case "undoSkip":
-            undoLastSkip();
+          case "dismissSkip":
+            dismissPrompt();
             break;
           default:
             logPipError("pip-action-unknown", action, "warn");

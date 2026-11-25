@@ -45,15 +45,18 @@ export interface PipControlsVolume {
  *
  * Grouped (like media/timeline/volume) because all five values come from the
  * same `pip-state` payload and must reach both rail instances (the full row and
- * the compact row) — a flat spread would duplicate five props per call site.
+ * the compact row) â€” a flat spread would duplicate five props per call site.
  * Optional: the chrome still renders for callers with no skip data.
  */
 export interface PipControlsSkip {
   segments: readonly ActiveSkipSegment[] | undefined;
   activePrompt: ActiveSkipSegment | null | undefined;
+  onDismissPrompt: () => void;
   onSkipPrompt: () => void;
-  onUndoSkip: () => void;
-  canUndo: boolean;
+  /** Whether the engine has produced real audio for this load (payload
+   *  `canSkip`). `undefined` = "not published", which the rail treats as
+   *  allowed — the same optionality rule the other skip fields follow. */
+  canPrompt: boolean | undefined;
 }
 
 export interface PipControlsProps {
@@ -115,7 +118,7 @@ export function PipControls({
 
   // The centre button mirrors TransportControls': the download/buffering
   // window shows a spinner (the engine is waiting), an error turns it into the
-  // retry affordance, and a download in flight disables it — exactly the gates
+  // retry affordance, and a download in flight disables it â€” exactly the gates
   // the fullscreen transport applies.
   const transportDisabled = !hasTrack || isDownloading;
   const transportClass = `w-11 h-11 shrink-0 flex items-center justify-center text-white rounded-full transition-all duration-200 shadow-md active:scale-90 ${
@@ -130,21 +133,21 @@ export function PipControls({
       : t("player.play");
 
   // The rail is non-seekable when there is no position to seek to or the media
-  // can no longer accept a seek — the previous native <input> used exactly this
+  // can no longer accept a seek â€” the previous native <input> used exactly this
   // gate, and PipSeekBar feeds it straight into SeekRail's `duration > 0` gate.
   const seekDisabled = duration <= 0 || hasEnded || hasError;
 
   // One object for BOTH rail instances (full row + compact row): the two are
   // the same rail in two layouts, so their skip wiring must never diverge.
   // Built with explicit `undefined` rather than omitted keys, which is legal
-  // because `PipSeekBar`'s optional props accept `undefined` — and it keeps the
+  // because `PipSeekBar`'s optional props accept `undefined` â€” and it keeps the
   // spread stable instead of switching object shapes per render.
   const skipRailProps = {
     segments: skip?.segments,
     activePrompt: skip?.activePrompt,
+    onDismissPrompt: skip?.onDismissPrompt,
     onSkipPrompt: skip?.onSkipPrompt,
-    onUndoSkip: skip?.onUndoSkip,
-    canUndo: skip?.canUndo === true,
+    canPrompt: skip?.canPrompt,
   };
 
   return (
@@ -170,7 +173,7 @@ export function PipControls({
           control a viewer reaches for, and a corner of a video window is the
           least likely place to look for it. Deliberately ABOVE the scrim and
           BELOW the bars: the top and bottom bars come later in DOM order, so they keep
-          painting — and receiving clicks — above this overlay. The wrapper
+          painting â€” and receiving clicks â€” above this overlay. The wrapper
           is pointer-events-none so the empty area around the buttons still
           passes drags through; only the group itself takes input. Living
           inside `pip-controls` is what makes it auto-hide with the chrome. */}
@@ -295,7 +298,7 @@ export function PipControls({
         {!compact && (
           /* The full-screen seek bar, verbatim: same rail, same hover
              tooltip, same buffer segments. Its clocks are OFF because the
-             row below owns the single `current / total` read-out — the
+             row below owns the single `current / total` read-out â€” the
              fullscreen bar splits the same job between VideoTimeDisplay and
              the (hidden) clock spans, so two read-outs here would be one
              too many. */

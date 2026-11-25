@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { SkipForward, Undo2 } from "lucide-react";
+import { SkipForward, X } from "lucide-react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import {
   SKIP_CATEGORY_LABEL_KEYS,
@@ -14,24 +14,32 @@ const RAIL_END_PCT = 100;
 
 /**
  * The rail's tooltip class string, reused VERBATIM for the skip prompt: the
- * feature must not introduce a second floating label style. The only addition
- * is `pointer-events-auto` — the tooltip is passive (`pointer-events-none`) but
- * the prompt is a real control.
+ * feature must not introduce a second floating label style. Deviations, each
+ * one deliberate:
+ * - `text-sm` and `py-2` instead of the tooltip's `text-xs`/`py-1`: the tooltip
+ *   is a transient read-out, whereas this is a button whose label has to be
+ *   legible at a glance;
+ * - `z-20` keeps it above the bar's own read-outs it can overlap;
+ * - `pointer-events-none` on the CONTAINER, with `pointer-events-auto` only on
+ *   the two buttons. The pill sits where the bar paints its time read-out, so an
+ *   auto container swallowed presses meant for it; with none on the wrapper a
+ *   press on the padding falls through to whatever is behind, while both
+ *   controls stay clickable.
  */
 const PROMPT_CLASSES =
-  "absolute bottom-full mb-2 left-0 -translate-x-1/2 z-10 px-2 py-1 rounded bg-gray-800 text-white text-xs whitespace-nowrap shadow pointer-events-auto";
+  "absolute bottom-full mb-4 left-0 -translate-x-1/2 z-20 px-2.5 py-2 rounded-lg bg-gray-800 text-white text-sm whitespace-nowrap shadow-lg pointer-events-none";
 
 /** `hover:bg-*` / `focus-visible:outline-none` are the app's existing button language. */
 const PROMPT_BUTTON_CLASSES =
-  "flex items-center gap-1.5 rounded hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60";
+  "flex items-center gap-1.5 rounded px-1 -mx-1 hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 pointer-events-auto";
 
 /** The keycap: a muted chip on the prompt's own dark surface. */
 const PROMPT_KEY_CLASSES =
-  "rounded bg-white/20 px-1 text-[10px] font-semibold leading-4";
+  "rounded bg-white/20 px-1.5 py-0.5 text-[11px] font-semibold leading-4";
 
-/** The undo control's divider + spacing, per the mockup's prompt row. */
-const PROMPT_UNDO_CLASSES =
-  "flex items-center gap-1 border-l border-white/20 pl-2 ml-0.5";
+/** The secondary control's divider + spacing, per the mockup's prompt row. */
+const PROMPT_SECONDARY_CLASSES =
+  "flex items-center gap-1 border-l border-white/20 pl-2 ml-0.5 pointer-events-auto";
 
 /** One band, already reduced to rail percentages. */
 interface MarkerBand {
@@ -94,10 +102,20 @@ export interface SeekRailProps {
   /** Called when the user activates the prompt. Without it the rail stays a
    *  pure display — the prompt is not rendered at all. */
   onSkipPrompt?: (() => void) | undefined;
-  /** Called to undo the last skip. */
-  onUndoSkip?: (() => void) | undefined;
-  /** Whether an undo is currently offered (store: `lastSkipped !== null`). */
-  canUndo?: boolean | undefined;
+  /** Called to dismiss the prompt without skipping. */
+  onDismissPrompt?: (() => void) | undefined;
+  /**
+   * Whether the prompt may be painted at all — the engine has produced real
+   * audio for the current load. `false` hides it; `undefined` (the default for
+   * every caller that does not know about playback) keeps the legacy
+   * behaviour, so this stays an opt-in gate rather than a new requirement.
+   *
+   * WHY the bands are NOT gated with it: the markers are static geometry of the
+   * track, whereas the pill is an AFFORDANCE — a button the user can press to
+   * move the playhead. Advertising a pressable skip before anything can play
+   * was the reported bug.
+   */
+  canPrompt?: boolean | undefined;
 }
 
 export function SeekRail({
@@ -118,8 +136,8 @@ export function SeekRail({
   segments,
   activePrompt,
   onSkipPrompt,
-  onUndoSkip,
-  canUndo = false,
+  onDismissPrompt,
+  canPrompt,
 }: SeekRailProps) {
   const { t } = useTranslation();
 
@@ -154,8 +172,13 @@ export function SeekRail({
   // The prompt is anchored on the MIDDLE of its band (not its start) so the
   // pill sits over the range it is offering, and clamped to the rail so a
   // segment at either edge cannot push a half-pill out of view.
+  //
+  // `canPrompt !== false` is written as a negation so an ABSENT prop (every
+  // caller that knows nothing about playback readiness) keeps painting: the
+  // gate only ever withholds, it never becomes a requirement.
   const prompt =
     seekable &&
+    canPrompt !== false &&
     onSkipPrompt !== undefined &&
     activePrompt !== null &&
     activePrompt !== undefined
@@ -186,9 +209,6 @@ export function SeekRail({
   const customLabel = prompt?.label?.trim();
   const hasCustomLabel = customLabel !== undefined && customLabel.length > 0;
   const promptLabel = hasCustomLabel ? customLabel : promptCategory;
-  // Narrow to the callback itself (not a boolean) so the JSX below can call it
-  // without a second, provably-dead undefined check.
-  const undoAction = canUndo && onUndoSkip !== undefined ? onUndoSkip : null;
 
   return (
     <div
@@ -297,9 +317,9 @@ export function SeekRail({
         // The manual-mode prompt. The pill reuses the tooltip's class string
         // verbatim (one floating-label style in the app) with two additions:
         // `pointer-events-auto` because this one is clickable, and the flex row
-        // that holds the skip action plus the optional undo. The row is a
-        // container rather than the button itself: a button cannot nest the
-        // undo button, and the two actions are genuinely separate.
+        // that holds the skip action plus its secondary dismiss control. The row
+        // is a container rather than the button itself: a button cannot nest the
+        // dismiss button, and the two actions are genuinely separate.
         <div
           data-testid="skip-prompt"
           style={{ left: `${String(promptCentrePct)}%` }}
@@ -320,7 +340,7 @@ export function SeekRail({
             aria-label={t("skip_segments.prompt.skip")}
             className={PROMPT_BUTTON_CLASSES}
           >
-            <SkipForward className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <SkipForward className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span className="max-w-[14rem] truncate">{promptLabel}</span>
             {hasCustomLabel && (
               // The picked category stays readable next to the user's own text —
@@ -331,20 +351,27 @@ export function SeekRail({
               {t("skip_segments.prompt.key")}
             </span>
           </button>
-          {undoAction !== null && (
+          {onDismissPrompt !== undefined && (
+            // Dismiss without skipping. Sits to the RIGHT of the skip action so
+            // the primary affordance keeps the reading position, and records a
+            // suppression so the range is not offered again this load.
             <button
               type="button"
-              onClick={undoAction}
-              aria-label={t("skip_segments.prompt.undo")}
-              className={`${PROMPT_UNDO_CLASSES} rounded hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60`}
+              data-testid="skip-prompt-dismiss"
+              onClick={onDismissPrompt}
+              aria-label={t("skip_segments.prompt.dismiss")}
+              className={`${PROMPT_SECONDARY_CLASSES} rounded hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60`}
             >
-              <Undo2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span>{t("skip_segments.prompt.undo")}</span>
+              <X aria-hidden="true" className="w-4 h-4 shrink-0" />
             </button>
           )}
         </div>
       )}
-      {isHovering && duration > 0 && (
+      {/* Hover tooltip. Hidden while the skip prompt is offered: both anchor to
+          `bottom-full` above the rail, so showing them together stacked the
+          time read-out behind - and partly occluded by - the pill. The pill
+          already carries the position's meaning, and the clocks are visible. */}
+      {isHovering && duration > 0 && prompt === null && (
         <div
           ref={tooltipRef}
           data-testid="seek-tooltip"

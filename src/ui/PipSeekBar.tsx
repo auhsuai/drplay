@@ -23,7 +23,7 @@ const THUMB_HALF_PX = 6;
  * The PiP window never has a media element, so there is no real `TimeRanges`
  * to pass: this thin view is the ONLY adapter, keeping `bufferedRange.ts` (the
  * single source of segment geometry) engine-agnostic. Out-of-range indexes
- * return 0 — same defensive shape as the engine's own wrapper — so a stale
+ * return 0 â€” same defensive shape as the engine's own wrapper â€” so a stale
  * index can never paint a NaN segment.
  */
 export function toTimeRanges(
@@ -50,7 +50,7 @@ export interface PipSeekBarProps {
   /**
    * Skip segments and the manual-mode prompt, as PUBLISHED DATA.
    *
-   * They are props — not store reads — because this component also renders in
+   * They are props â€” not store reads â€” because this component also renders in
    * the PiP document, which is a separate webview: it never mounts `usePlayer`,
    * so its skip store is permanently empty. The window that DOES own the store
    * (main) publishes them in `pip-state`, and the PiP view passes them down.
@@ -59,9 +59,18 @@ export interface PipSeekBarProps {
   segments?: readonly ActiveSkipSegment[] | undefined;
   activePrompt?: ActiveSkipSegment | null | undefined;
   onSkipPrompt?: (() => void) | undefined;
-  onUndoSkip?: (() => void) | undefined;
-  /** Whether an undo is currently offered (main publishes `canUndoSkip`). */
-  canUndo?: boolean | undefined;
+  /** Dismiss the prompt without skipping (PiP sends `dismissSkip`). */
+  onDismissPrompt?: (() => void) | undefined;
+  /**
+   * Whether the prompt may be painted â€” the engine has produced real audio for
+   * the current load, published by main as `canSkip`.
+   *
+   * A prop for the same reason as everything else on this rail: this document
+   * is a separate webview with no player store, so it cannot read
+   * `hasRealPlayback` itself. `undefined` keeps the legacy "paint it" behaviour
+   * for callers that publish nothing.
+   */
+  canPrompt?: boolean | undefined;
 }
 
 /**
@@ -69,7 +78,7 @@ export interface PipSeekBarProps {
  *
  * Presentational by contract: it owns no playback state and imports no engine.
  * Everything it draws comes from the `pip-state` payload, and the only way out
- * is `onSeek` — the window's `sendAction("seek", …)`. The rail, hover
+ * is `onSeek` â€” the window's `sendAction("seek", â€¦)`. The rail, hover
  * behaviour and buffer geometry are the SHARED components
  * (`SeekRail` / `useSeekHover` / `bufferedRange`), not a copy: the full-screen,
  * PlayerBar and PiP bars must remain one design with one source of truth.
@@ -85,8 +94,8 @@ export function PipSeekBar({
   segments,
   activePrompt,
   onSkipPrompt,
-  onUndoSkip,
-  canUndo = false,
+  onDismissPrompt,
+  canPrompt,
 }: PipSeekBarProps) {
   // High-frequency DOM handles: every sync/drag tick writes through these
   // instead of React state, so the 4/s publisher never re-renders the view.
@@ -102,7 +111,7 @@ export function PipSeekBar({
   // preview always starts exactly where the fill ends.
   const playheadRef = useRef(0);
   // Shared with usePipSeekDrag (closure-safe guard) and this file's prop-sync
-  // effect: while a drag is live, incoming pip-state must not move the fill —
+  // effect: while a drag is live, incoming pip-state must not move the fill â€”
   // the seek round-trip means the payload can still carry the OLD position.
   const isDraggingRef = useRef(false);
   // Latest duration for the drag math: the window listeners outlive the render
@@ -144,7 +153,7 @@ export function PipSeekBar({
     );
   };
 
-  // Single write-point for the drag draft: playhead → fill → clock, the same
+  // Single write-point for the drag draft: playhead â†’ fill â†’ clock, the same
   // order SeekBar documents, so aria-valuetext (read from playheadRef inside
   // setFillWidth) always matches the width being written.
   const applyDraftTime = (time: number): void => {
@@ -190,7 +199,7 @@ export function PipSeekBar({
   // the pre-drag position and would fight the user's finger.
   //
   // `buffered` is a fresh array per publish (the main window flattens TimeRanges
-  // every tick), so this effect runs on every state patch — which is exactly
+  // every tick), so this effect runs on every state patch â€” which is exactly
   // the cadence the buffer segments need. Writing through refs keeps it off the
   // React render path.
   useEffect(() => {
@@ -221,7 +230,7 @@ export function PipSeekBar({
 
   // SeekRail gates every interactive affordance on `duration > 0` (cursor,
   // hover grow, thumb, tooltip). A finished/failed track still HAS a duration,
-  // so the rail must be told "not seekable" — 0 — while the duration CLOCK and
+  // so the rail must be told "not seekable" â€” 0 â€” while the duration CLOCK and
   // the fill keep using the real value. This is why the rail gets a separate
   // prop instead of the component lying to itself everywhere.
   const railDuration = disabled ? 0 : duration;
@@ -247,8 +256,8 @@ export function PipSeekBar({
         segments={segments}
         activePrompt={activePrompt}
         onSkipPrompt={onSkipPrompt}
-        onUndoSkip={onUndoSkip}
-        canUndo={canUndo}
+        onDismissPrompt={onDismissPrompt}
+        canPrompt={canPrompt}
       />
       {showClocks && (
         <span className="text-xs text-gray-500 min-w-[52px] tabular-nums">

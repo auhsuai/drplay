@@ -270,7 +270,7 @@
       "skip_segment": "Skip segment"
     },
     "skip_segment": {
-      "skipped": "Skipped {{category}} — you can undo it in the player."
+      "skipped": "Skipped {{category}}."
     },
     "menu": {
       "audio": "Audio",
@@ -619,7 +619,7 @@
     },
     "prompt": {
       "key": "Enter",
-      "undo": "Undo",
+      "dismiss": "Dismiss",
       "skip": "Skip this segment",
       "fallback": "Skip segment"
     },
