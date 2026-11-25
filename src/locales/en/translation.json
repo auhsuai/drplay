@@ -266,7 +266,11 @@
       "ab_loop_cleared": "A-B loop cleared",
       "audio_delay_down": "Audio delay down",
       "audio_delay_up": "Audio delay up",
-      "audio_delay_reset": "Reset audio delay"
+      "audio_delay_reset": "Reset audio delay",
+      "skip_segment": "Skip segment"
+    },
+    "skip_segment": {
+      "skipped": "Skipped {{category}} — you can undo it in the player."
     },
     "menu": {
       "audio": "Audio",

@@ -166,6 +166,13 @@ export const SHORTCUT_GROUP_COMMAND_IDS: Readonly<
     PLAYER_COMMAND_IDS.PLAYER_QUEUE_TOGGLE,
     PLAYER_COMMAND_IDS.PLAYER_PLAYMODE_CYCLE,
     PLAYER_COMMAND_IDS.PLAYER_SHUFFLE,
+    // Skip-segment sits with the queue group because that group is where the
+    // PLAYBACK-adjustment chords live (queue visibility, play mode, shuffle):
+    // a skip command changes what the player does with the current track, not
+    // what it plays next, so it does not belong in transport/seek either. A
+    // group of its own would add a heading and an icon for a single,
+    // context-only chord, which reads as more important than it is.
+    PLAYER_COMMAND_IDS.PLAYER_SKIP_SEGMENT,
   ],
   pip: [PLAYER_COMMAND_IDS.PLAYER_PIP_TOGGLE],
 };

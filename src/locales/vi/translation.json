@@ -266,7 +266,11 @@
       "ab_loop_cleared": "Đã xóa lặp A-B",
       "audio_delay_down": "Giảm độ trễ âm thanh",
       "audio_delay_up": "Tăng độ trễ âm thanh",
-      "audio_delay_reset": "Đặt lại độ trễ âm thanh"
+      "audio_delay_reset": "Đặt lại độ trễ âm thanh",
+      "skip_segment": "Bỏ qua đoạn"
+    },
+    "skip_segment": {
+      "skipped": "Đã bỏ qua {{category}} — bạn có thể hoàn tác trong trình phát."
     },
     "menu": {
       "audio": "Âm thanh",

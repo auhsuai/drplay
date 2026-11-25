@@ -18,6 +18,7 @@ import { usePlayerTrackPlayback } from "./player/usePlayerTrackPlayback";
 import { usePlayerSession } from "./player/usePlayerSession";
 import { usePlayerQueue } from "./player/usePlayerQueue";
 import { usePlayerPlaybackPolicy } from "./player/usePlayerPlaybackPolicy";
+import { usePlayerSkipSegments } from "./player/usePlayerSkipSegments";
 import type { QueueDriveItem } from "./player/usePlayerQueue";
 import type { TabKey } from "../utils/driveConstants";
 
@@ -142,6 +143,12 @@ export const usePlayer = (accessToken: string | null) => {
   // these engine events. Auto-advance calls the same handleNextTrack App wires
   // into the PlayerBar onNextTrack prop.
   usePlayerPlaybackPolicy({ onNextTrack: handleNextTrack });
+
+  // Skip segments (intro/outro/sponsor/...): loading, the per-tick auto-skip
+  // decision and the manual-mode prompt state. Mounted here, next to the
+  // playback policy, so segments work with no player UI mounted at all —
+  // PlayerBar, NowPlaying and PiP only READ the store this hook maintains.
+  usePlayerSkipSegments();
 
   usePlayerLifecycle({
     isPlaying,

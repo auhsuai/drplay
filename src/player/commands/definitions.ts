@@ -7,6 +7,7 @@ import { DELAY_COMMANDS } from "./definitions/delays";
 import { VIDEO_COMMANDS } from "./definitions/video";
 import { QUEUE_COMMANDS } from "./definitions/queue";
 import { PIP_COMMANDS } from "./definitions/pip";
+import { SKIP_COMMANDS } from "./definitions/skip";
 
 export { VOLUME_STEP } from "./definitions/volume";
 export { VIDEO_ZOOM_STEP } from "./definitions/video";
@@ -20,4 +21,5 @@ export const COMMAND_DEFINITIONS: readonly PlayerCommand[] = [
   ...VIDEO_COMMANDS,
   ...QUEUE_COMMANDS,
   ...PIP_COMMANDS,
+  ...SKIP_COMMANDS,
 ];
