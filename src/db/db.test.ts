@@ -203,6 +203,128 @@ describe("schema v10 migration", () => {
   });
 });
 
+// Schema v13 add: the skip-segment table. A v12 database (the shape shipped
+// right before the feature) must gain the store without anyone touching it in
+// an upgrade, and the compound indexes must actually be usable — otherwise
+// every per-track resolve silently degrades to a table scan.
+describe("schema v13 migration", () => {
+  const V12_STORES = {
+    filesV2:
+      "[userEmail+id], id, parentId, name, isFolder, [userEmail+parentId]",
+    syncState: "key",
+    errorLogs: "id, ts",
+    kv: "key",
+    playlists: "id, userEmail",
+    recentTracksV2: "[userEmail+id], createdAt, [userEmail+createdAt]",
+    playCountsV2: "[userEmail+id], [userEmail+count]",
+    folderVisitsV2: "[userEmail+id], [userEmail+count]",
+    favoritesV2: "[userEmail+id], createdAt",
+    metadataCache: "key",
+  };
+
+  class LegacyV12Database extends Dexie {
+    constructor() {
+      super(DB_NAME);
+      this.version(12).stores(V12_STORES);
+    }
+  }
+
+  beforeEach(async () => {
+    await Dexie.delete(DB_NAME);
+  });
+
+  afterEach(async () => {
+    await Dexie.delete(DB_NAME);
+  });
+
+  it("adds skipSegments without disturbing existing rows", async () => {
+    const legacy = new LegacyV12Database();
+    await legacy.open();
+    await legacy
+      .table("filesV2")
+      .bulkPut(
+        LEGACY_ROWS.map((row) => ({ ...row, userEmail: "a@example.com" })),
+      );
+    await legacy.table("kv").put({ key: "drplay_buffer_seconds", value: 42 });
+    legacy.close();
+
+    const upgraded = new DriveDatabase();
+    await upgraded.open();
+    const tableNames = upgraded.tables.map((t) => t.name);
+
+    expect(tableNames).toContain("skipSegments");
+    expect(await upgraded.files.count()).toBe(LEGACY_ROWS.length);
+    expect(await upgraded.kv.get("drplay_buffer_seconds")).toMatchObject({
+      value: 42,
+    });
+    expect(await upgraded.skipSegments.count()).toBe(0);
+    upgraded.close();
+  });
+
+  it("serves per-track, per-folder and per-user-uptime queries via its indexes", async () => {
+    const upgraded = new DriveDatabase();
+    await upgraded.open();
+    const base = {
+      category: "intro",
+      enabled: true,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await upgraded.skipSegments.bulkPut([
+      {
+        ...base,
+        id: "s1",
+        userEmail: "a@example.com",
+        scopeKind: "file",
+        trackId: "track-1",
+        start: 0,
+        end: 10,
+      },
+      {
+        ...base,
+        id: "s2",
+        userEmail: "a@example.com",
+        scopeKind: "folder",
+        folderId: "folder-1",
+        start: 20,
+        end: 30,
+        updatedAt: 5,
+      },
+      {
+        ...base,
+        id: "s3",
+        userEmail: "b@example.com",
+        scopeKind: "file",
+        trackId: "track-1",
+        start: 40,
+        end: 50,
+      },
+    ]);
+
+    const byTrack = await upgraded.skipSegments
+      .where("[userEmail+trackId]")
+      .equals(["a@example.com", "track-1"])
+      .toArray();
+    expect(byTrack.map((row) => row.id)).toEqual(["s1"]);
+
+    const byFolder = await upgraded.skipSegments
+      .where("[userEmail+folderId]")
+      .equals(["a@example.com", "folder-1"])
+      .toArray();
+    expect(byFolder.map((row) => row.id)).toEqual(["s2"]);
+
+    // The incremental-pull index covers the account's whole row set, so a sync
+    // cursor can filter on updatedAt without a table scan. Infinity as the
+    // upper bound is the documented way to express "no limit".
+    const all = await upgraded.skipSegments
+      .where("[userEmail+updatedAt]")
+      .between(["a@example.com", -Infinity], ["a@example.com", Infinity])
+      .toArray();
+    expect(all.map((row) => row.id).sort()).toEqual(["s1", "s2"]);
+    upgraded.close();
+  });
+});
+
 // Schema v12 drop: v10 copied the legacy `files` rows into filesV2 and rebound
 // db.files to filesV2, so the raw-id table is dead weight — a full duplicate of
 // every account's mirror that no wipe path (logout / root change) can reach.

@@ -1,0 +1,458 @@
+/**
+ * Pure decision logic for the "skip segments" feature.
+ *
+ * Everything here is a pure function over plain data: no React, no Dexie, no
+ * player handle, no clock. That is deliberate — the whole feature's brain
+ * (which segment is under the playhead, may we jump, where to, which segment
+ * wins between a file and its folder) is testable in milliseconds and cannot be
+ * broken by a change in persistence or transport in a later phase.
+ *
+ * Two interval conventions hold for the entire module:
+ * - Ranges are HALF-OPEN `[start, end)`. Touching endpoints never overlap, so
+ *   "intro ends at 10, recap starts at 10" is expressible without a gap or a
+ *   double-covered instant.
+ * - Times are SECONDS, rounded to millisecond precision wherever a value
+ *   crosses the user boundary (typed input, drag handles) so float noise from
+ *   the UI cannot turn "exactly 0.5s long" into "too short".
+ */
+
+import type { ActiveSkipSegment, SkipCategory, SkipSegment } from "./types";
+import { SKIP_CATEGORY_ORDER } from "./types";
+
+/**
+ * Shortest segment worth storing or auto-skipping. Below this, the seek itself
+ * (and the audible glitch around it) costs more than the content it skips.
+ */
+export const MIN_SEGMENT_SECONDS = 0.5;
+
+/**
+ * Largest forward playhead delta that still counts as NATURAL playback
+ * progression between two ticks. A `timeupdate` tick is ~250ms, so 2s leaves
+ * ample slack for a stalled event loop or a throttled background tab, while
+ * still being far shorter than a purposeful seek.
+ */
+export const AUTO_SKIP_MAX_JUMP_SECONDS = 2;
+
+/** Milliseconds in a second: the precision every boundary value is snapped to. */
+export const MILLISECONDS_PER_SECOND = 1000;
+
+/**
+ * Float tolerance for "the end is at the duration". Media durations arrive with
+ * accumulated float error, so an exact `<=` comparison rejects ranges that are
+ * legitimately at the end of the track.
+ */
+export const DURATION_TOLERANCE_SECONDS = 0.001;
+
+/**
+ * Never auto-seek to a point this close to the track end. Seeking there would
+ * race the player's own `ended` transition and can leave the UI on a track that
+ * already finished; letting `ended` handle it is both simpler and correct.
+ */
+export const END_GUARD_SECONDS = 0.05;
+
+function roundToMilliseconds(value: number): number {
+  return Math.round(value * MILLISECONDS_PER_SECOND) / MILLISECONDS_PER_SECOND;
+}
+
+/** Round to millisecond precision and order the pair so start <= end. */
+export function normalizeSegmentRange(
+  start: number,
+  end: number,
+): { start: number; end: number } {
+  const roundedStart = roundToMilliseconds(start);
+  const roundedEnd = roundToMilliseconds(end);
+  return {
+    start: Math.min(roundedStart, roundedEnd),
+    end: Math.max(roundedStart, roundedEnd),
+  };
+}
+
+export type SegmentValidationReason =
+  | "non-finite"
+  | "negative-start"
+  | "end-not-after-start"
+  | "too-short"
+  | "overlap"
+  | "beyond-duration";
+
+export type SegmentValidation =
+  { ok: true } | { ok: false; reason: SegmentValidationReason };
+
+/**
+ * Overlap test shared by validation and folder/file resolution.
+ *
+ * Half-open `[start, end)` intersection: `candidate.start < segment.end &&
+ * segment.start < candidate.end`. So `[10,20)` and `[20,30)` do NOT overlap,
+ * while `[10,20)` and `[19.999,30)` do.
+ *
+ * Tombstoned rows (`deleted === true`) are ignored: a row the user deleted must
+ * not keep blocking the range it used to occupy. `ignoreId` skips exactly one
+ * segment, which is how editing an existing row re-validates without colliding
+ * with itself.
+ */
+export function hasOverlap(
+  segments: readonly SkipSegment[],
+  candidate: { start: number; end: number },
+  ignoreId?: string,
+): boolean {
+  return segments.some((segment) => {
+    if (segment.deleted === true) return false;
+    if (ignoreId !== undefined && segment.id === ignoreId) return false;
+    return candidate.start < segment.end && segment.start < candidate.end;
+  });
+}
+
+/**
+ * Validate a candidate range against the track and the segments already stored
+ * for it, returning a typed reason instead of throwing.
+ *
+ * Rules run in a fixed order so the UI can show the FIRST thing the user has to
+ * fix, and so a range that fails several rules reports a stable reason:
+ * non-finite bounds → negative start → end not after start → shorter than
+ * `MIN_SEGMENT_SECONDS` → past the track duration → overlapping an existing
+ * segment.
+ *
+ * Overlap uses half-open `[start, end)` intervals, so a candidate that merely
+ * TOUCHES an existing boundary (`end === other.start`) is valid; only real
+ * intersection is rejected. Disabled and tombstoned rows differ here: disabled
+ * rows still block (they are real rows the user may re-enable), tombstones do
+ * not (they are deleted).
+ *
+ * `duration` is optional because the player may not know it yet; when it is
+ * missing, non-finite or non-positive, the duration rule is skipped rather than
+ * failing the candidate.
+ */
+export function validateSegmentCandidate(
+  candidate: { start: number; end: number },
+  existing: readonly SkipSegment[],
+  duration?: number,
+): SegmentValidation {
+  const { start, end } = candidate;
+
+  if (!Number.isFinite(start) || !Number.isFinite(end)) {
+    return { ok: false, reason: "non-finite" };
+  }
+  if (start < 0) {
+    return { ok: false, reason: "negative-start" };
+  }
+  if (end <= start) {
+    return { ok: false, reason: "end-not-after-start" };
+  }
+  if (end - start < MIN_SEGMENT_SECONDS) {
+    return { ok: false, reason: "too-short" };
+  }
+  if (
+    duration !== undefined &&
+    Number.isFinite(duration) &&
+    duration > 0 &&
+    end > duration + DURATION_TOLERANCE_SECONDS
+  ) {
+    return { ok: false, reason: "beyond-duration" };
+  }
+  if (hasOverlap(existing, candidate)) {
+    return { ok: false, reason: "overlap" };
+  }
+  return { ok: true };
+}
+
+/**
+ * Rank a category by its canonical position, so sorting and tie-breaking are
+ * one order everywhere. An unknown value (a row from a newer build, or a
+ * corrupted field) sorts last instead of first: unknown-but-harmless data
+ * should not jump ahead of categories the UI knows how to render.
+ */
+function categoryRank(category: SkipCategory): number {
+  const rank = SKIP_CATEGORY_ORDER.indexOf(category);
+  return rank === -1 ? SKIP_CATEGORY_ORDER.length : rank;
+}
+
+/**
+ * Total order for segments: start, then end, then canonical category order,
+ * then id.
+ *
+ * A total order matters more than it looks: this list drives both the seek-rail
+ * markers and the "first match wins" lookup in `findSegmentAt`, so two equal
+ * rows must not swap places between renders or between machines. `id` is the
+ * final discriminator precisely because it is unique.
+ */
+function compareSegments(a: SkipSegment, b: SkipSegment): number {
+  if (a.start !== b.start) return a.start - b.start;
+  if (a.end !== b.end) return a.end - b.end;
+  const byCategory = categoryRank(a.category) - categoryRank(b.category);
+  if (byCategory !== 0) return byCategory;
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? -1 : 1;
+}
+
+/**
+ * Sorted copy of `segments` in the module's total order. Never mutates the
+ * input, so a React prop array or a Dexie result can be passed straight in.
+ */
+export function sortSegments(segments: readonly SkipSegment[]): SkipSegment[] {
+  return [...segments].sort(compareSegments);
+}
+
+/**
+ * Merge the segments of ONE file with the segments inherited from its folders
+ * into the list the player and the UI should act on.
+ *
+ * Folder segments apply to the whole folder subtree and are resolved by the
+ * caller: this function just receives the already-collected live folder rows
+ * (direct parent plus ancestors) and the file's own rows. A file segment always
+ * wins any overlap — the user who marked a range for this one track has stated
+ * something more specific than whoever marked the folder, and honouring the
+ * folder instead would make per-file editing appear to do nothing.
+ *
+ * A folder segment that overlaps any file segment is dropped WHOLE rather than
+ * trimmed: a partially inherited range would silently change its start or end
+ * and no longer match what the user drew on the folder.
+ *
+ * Output is in `sortSegments` order. Tombstoned rows are the caller's
+ * responsibility — pass live rows.
+ */
+export function resolveActiveSegments(
+  fileSegments: readonly SkipSegment[],
+  folderSegments: readonly SkipSegment[],
+): ActiveSkipSegment[] {
+  const merged: ActiveSkipSegment[] = fileSegments.map((segment) => ({
+    ...segment,
+    source: "file",
+  }));
+
+  for (const segment of folderSegments) {
+    if (hasOverlap(fileSegments, segment)) continue;
+    merged.push({ ...segment, source: "folder" });
+  }
+
+  return merged.sort(compareSegments);
+}
+
+/**
+ * Resolve file segments + a NEAREST-FIRST list of folder levels into the
+ * segments active for one track.
+ *
+ * Precedence: a segment at a nearer level wins any overlap against a farther
+ * level (file > direct parent > grandparent > ... > root).
+ * A1: an overlap is decided on ALL rows including DISABLED ones — a disabled
+ * segment still occupies its range and blocks its ancestors — while the output
+ * contains only enabled rows.
+ *
+ * WHY disabled rows block: switching a segment off is the user stating "there is
+ * nothing to skip here", which is different from never having marked the range.
+ * If the disabled row did not block, a coarser segment authored on an ancestor
+ * folder would silently take its place and start skipping content the user
+ * explicitly turned off. The row therefore occupies its range but is not
+ * emitted, so neither the seek rail nor the auto-skip sees it.
+ *
+ * Nesting order is the whole point of this function versus `resolveActiveSegments`:
+ * a folder segment must lose to EVERY nearer level, not only to the file's own
+ * rows, otherwise a broad rule on the library root would override a precise one
+ * on the series folder.
+ *
+ * A segment that loses (overlaps a nearer range) is dropped WHOLE rather than
+ * trimmed, for the same reason as in `resolveActiveSegments`: a partially
+ * inherited range would no longer match what its author drew, and its remaining
+ * edges would appear out of nowhere.
+ *
+ * Folders are walked nearest-first over `sortSegments`-ordered levels so the tie
+ * between two segments of the SAME level is deterministic, and the output is
+ * returned in `sortSegments` order. Tombstoned rows never block and never
+ * render. Pure: no clock, no I/O.
+ */
+export function resolveLayeredSegments(
+  fileSegments: readonly SkipSegment[],
+  folderLevelsNearestFirst: readonly (readonly SkipSegment[])[],
+): ActiveSkipSegment[] {
+  // Live rows only: a tombstone must not keep claiming a range, otherwise a
+  // deleted folder segment would permanently shadow the file's own one.
+  const liveFileSegments = fileSegments.filter(
+    (segment) => segment.deleted !== true,
+  );
+
+  // Ranges already claimed by something nearer. Seeded with the file's ranges
+  // because the file outranks every folder level.
+  const blockers: SkipSegment[] = [...liveFileSegments];
+  const merged: ActiveSkipSegment[] = liveFileSegments
+    .filter((segment) => segment.enabled)
+    .map((segment) => ({ ...segment, source: "file" }));
+
+  for (const level of folderLevelsNearestFirst) {
+    for (const segment of sortSegments(level)) {
+      if (segment.deleted === true) continue;
+      if (hasOverlap(blockers, segment)) continue;
+      blockers.push(segment);
+      // A disabled nearer row just claimed the range (A1) and is not emitted.
+      if (!segment.enabled) continue;
+      merged.push({ ...segment, source: "folder" });
+    }
+  }
+
+  return merged.sort(compareSegments);
+}
+
+/**
+ * The segment covering `time`, or null.
+ *
+ * Half-open containment: `start <= time < end`. The instant a segment ends is
+ * already outside it, which is what makes back-to-back segments resolve to
+ * exactly one segment per instant.
+ *
+ * Returns the FIRST match in list order — callers pass a sorted list
+ * (`resolveActiveSegments`), so an (invalid) overlapping pair still resolves
+ * deterministically. Non-finite times return null: a media clock mid-load
+ * reports NaN, and NaN must never be treated as "inside".
+ */
+export function findSegmentAt(
+  segments: readonly ActiveSkipSegment[],
+  time: number,
+): ActiveSkipSegment | null {
+  if (!Number.isFinite(time)) return null;
+  for (const segment of segments) {
+    if (segment.start <= time && time < segment.end) return segment;
+  }
+  return null;
+}
+
+/**
+ * Fit a segment into a (possibly newly known) track duration.
+ *
+ * Metadata can arrive late, change (a re-encode, a different stream), or be
+ * missing on a folder segment authored against a longer file. Clamping keeps
+ * the stored row usable without rewriting it: the markers stay inside the rail
+ * instead of painting past the end.
+ *
+ * Returns the SAME object when there is nothing to do (unusable duration, or
+ * clamping would empty the range) so callers can use identity to skip work; the
+ * caller filters emptied ranges out.
+ */
+export function clampSegmentToDuration(
+  segment: SkipSegment,
+  duration: number,
+): SkipSegment {
+  if (!Number.isFinite(duration) || duration <= 0) return segment;
+
+  const start = Math.min(Math.max(segment.start, 0), duration);
+  const end = Math.min(Math.max(segment.end, 0), duration);
+  if (end <= start) return segment;
+
+  if (start === segment.start && end === segment.end) return segment;
+  return { ...segment, start, end };
+}
+
+export type SkipCandidateInput = {
+  /** Playhead this tick, in seconds. */
+  time: number;
+  /** Playhead at the previous tick, in seconds. */
+  previousTime: number;
+  /** Track duration, in seconds. */
+  duration: number;
+  /** Whether the player is actually advancing. */
+  isPlaying: boolean;
+  /** True for the first tick after a track load (see A3). */
+  isFirstTick: boolean;
+  /** Segments already auto-skipped since this track load. */
+  skippedIds: readonly string[];
+  /** Segments the user undid/dismissed. */
+  suppressedIds: readonly string[];
+  /** Categories the user currently allows. */
+  enabledCategories: readonly SkipCategory[];
+};
+
+export type SkipDecision = { segment: ActiveSkipSegment; target: number };
+
+/**
+ * Decide whether the playhead should be auto-skipped right now, and where to.
+ *
+ * The guards are cheap-to-expensive in the order the caller's state can
+ * invalidate them, and every one of them is load-bearing:
+ *
+ * - Not playing → no jump. Seeking while paused (or while scrubbing) fights the
+ *   user's own drag and can bounce the playhead out of the segment they are
+ *   inspecting.
+ * - Unknown duration → no jump. Provenance of "near the end" is meaningless.
+ * - Already skipped this load → no jump. Auto-skip happens at most ONCE per
+ *   track load, otherwise a user who deliberately seeks back into an intro has
+ *   their seek undone forever.
+ * - Suppressed → no jump. The user pressed Undo.
+ * - Category disabled → no jump.
+ *
+ * A3 (never skip to the very end): if `segment.end` is within
+ * `END_GUARD_SECONDS` of the duration, return null and let the player's own
+ * `ended` transition finish the track. Seeking there races that transition and
+ * can leave the UI showing a finished track as current.
+ *
+ * A4 (only skip a NATURAL entry): the skip fires on the tick where the playhead
+ * has just crossed into the segment during normal playback. `isFirstTick`
+ * covers the resume/start case — loading a track straight into an intro must
+ * still skip, and there is no previous playhead to compare. Otherwise the
+ * forward delta must be non-negative and at most
+ * `AUTO_SKIP_MAX_JUMP_SECONDS`. A backward seek, a large forward seek, or an
+ * unknown previous playhead all mean "the user chose to be here": they are
+ * inspecting or resuming deliberately, so no jump. DO NOT "simplify" this to a
+ * plain containment check — that version snatches the playhead away every time
+ * someone scrubs into an intro to look at it.
+ *
+ * Remaining time shorter than `MIN_SEGMENT_SECONDS` is not worth a seek.
+ *
+ * Returns `{ segment, target: segment.end }`; the caller performs the seek and
+ * records `segment.id` in `skippedIds`.
+ */
+export function decideAutoSkip(
+  segments: readonly ActiveSkipSegment[],
+  input: SkipCandidateInput,
+): SkipDecision | null {
+  // Boolean-typed, so a negated check is equivalent to `!== true` and is what
+  // the repo's lint config requires.
+  if (!input.isPlaying) return null;
+  if (!Number.isFinite(input.duration) || input.duration <= 0) return null;
+  if (!Number.isFinite(input.time)) return null;
+
+  const segment = findSegmentAt(segments, input.time);
+  if (segment === null) return null;
+
+  if (input.skippedIds.includes(segment.id)) return null;
+  if (input.suppressedIds.includes(segment.id)) return null;
+  if (!input.enabledCategories.includes(segment.category)) return null;
+
+  // A3: leave the last moments of the track to `ended`.
+  if (segment.end >= input.duration - END_GUARD_SECONDS) return null;
+
+  // A4: a jump must still be worth making.
+  if (segment.end - input.time < MIN_SEGMENT_SECONDS) return null;
+
+  const delta = input.time - input.previousTime;
+  const enteredNaturally =
+    Number.isFinite(delta) && delta >= 0 && delta <= AUTO_SKIP_MAX_JUMP_SECONDS;
+  // `isFirstTick` bypasses the natural-entry test entirely: after a track load
+  // there is no meaningful previous playhead, and resuming INSIDE an intro must
+  // still skip.
+  if (!input.isFirstTick && !enteredNaturally) return null;
+
+  return { segment, target: segment.end };
+}
+
+/**
+ * Manual mode's prompt selector: the segment the user should be offered right
+ * now, or null.
+ *
+ * Same half-open containment and same suppression list as auto mode, but no
+ * playback guards — manual mode is a suggestion the user answers, so it may
+ * appear while paused or after a deliberate seek.
+ *
+ * `options.isFirstTick` is accepted and deliberately UNUSED for now: the caller
+ * already gates edge detection on its own first-tick flag before asking for a
+ * prompt, so this function only needs "is there a segment here". It stays in the
+ * signature because a later phase adds prompt edge-detection (show the prompt
+ * once per entry instead of on every tick), and changing the parameter list then
+ * would ripple through every caller for no behavioural reason today.
+ */
+export function resolvePromptSegment(
+  segments: readonly ActiveSkipSegment[],
+  time: number,
+  options: { suppressedIds: readonly string[]; isFirstTick: boolean },
+): ActiveSkipSegment | null {
+  const segment = findSegmentAt(segments, time);
+  if (segment === null) return null;
+  if (options.suppressedIds.includes(segment.id)) return null;
+  return segment;
+}

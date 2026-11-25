@@ -69,6 +69,42 @@ export interface MetadataCacheRow {
 }
 
 /**
+ * One stored skip segment (intro / outro / sponsor / ...) for one account.
+ *
+ * FLAT on purpose: Dexie builds an index from a real property path, so a
+ * discriminated union like `{ scope: { kind, trackId | folderId } }` cannot be
+ * indexed at all — the key would have to be `scope.trackId` on some rows and
+ * `scope.folderId` on others, and a compound index over a missing path is not
+ * usable. Flattening to `scopeKind` + the two optional id columns keeps
+ * "every segment of this track" and "every segment of this folder" ordinary
+ * indexed queries instead of full-table scans. `utils/skipSegments/repository`
+ * owns the mapping back to the domain `SkipSegment` (whose `scope` is a union).
+ *
+ * `category` is a plain `string` here, NOT the `SkipCategory` union: `db.ts` is
+ * the lower layer and must not import from `utils/skipSegments` (that module
+ * imports `db`, so the reverse edge would be a cycle). The repository validates
+ * the value against `SKIP_CATEGORIES` when it rebuilds the domain object.
+ */
+export interface SkipSegmentRow {
+  id: string;
+  userEmail: string;
+  scopeKind: "file" | "folder";
+  /** Set iff `scopeKind === "file"`. */
+  trackId?: string | undefined;
+  /** Set iff `scopeKind === "folder"`. */
+  folderId?: string | undefined;
+  start: number;
+  end: number;
+  category: string;
+  label?: string | undefined;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+  /** Sync tombstone: the row is kept so Drive sync can delete it remotely. */
+  deleted?: boolean | undefined;
+}
+
+/**
  * Local IndexedDB mirror of the signed-in user's Drive data (file list,
  * favorites, play history, play counts, folder visits, error logs, app
  * config). The UI reads from here so browsing is instant, while Drive stays
@@ -94,6 +130,7 @@ export class DriveDatabase extends Dexie {
   playCounts!: Table<PlayCountRow, [string, string]>;
   folderVisits!: Table<FolderVisitRow, [string, string]>;
   metadataCache!: Table<MetadataCacheRow, string>;
+  skipSegments!: Table<SkipSegmentRow, string>;
   // Compound-key tables that replaced the raw-id versions (schema v7).
   recentTracksV2!: Table<RecentTrackRow, [string, string]>;
   playCountsV2!: Table<PlayCountRow, [string, string]>;
@@ -310,6 +347,24 @@ export class DriveDatabase extends Dexie {
     // version is the Dexie-documented pattern (same as v8 and v11).
     this.version(12).stores({
       files: null,
+    });
+
+    // Version 13 adds the skip-segment table (intro/outro/sponsor markers).
+    //
+    // The three compound indexes each back exactly one read path, so no query
+    // in this feature ever scans the table:
+    // - [userEmail+trackId]  → "segments of THIS file for THIS account", the
+    //   per-track read the player makes on every track load.
+    // - [userEmail+folderId] → "segments attached to this folder", resolved
+    //   once per ancestor level of the playing file's chain.
+    // - [userEmail+updatedAt]→ the sync phase's incremental pull: it asks for
+    //   rows changed since its last cursor instead of diffing every row.
+    // The primary key stays the raw uuid `id` (not [userEmail+id]) because a
+    // segment id is generated locally and is globally unique; keeping it
+    // single-column is also what lets Drive sync address a row by id alone.
+    this.version(13).stores({
+      skipSegments:
+        "id, [userEmail+trackId], [userEmail+folderId], [userEmail+updatedAt]",
     });
 
     // Bind the public table names to the new compound-key tables so app code
