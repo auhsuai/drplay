@@ -1,4 +1,4 @@
-// Downloads the PINNED mpv Windows build (x86_64) from zhongfly/mpv-winbuild
+// Downloads the NEWEST mpv Windows build (x86_64) from zhongfly/mpv-winbuild
 // into src-tauri/bin/.
 //
 // MODES (production is libmpv-only):
@@ -6,27 +6,43 @@
 //   node scripts/fetch-mpv.mjs --libmpv-only    explicit alias of the default
 //   node scripts/fetch-mpv.mjs --with-sidecar   libmpv + mpv.exe sidecar (dev/integration)
 //   node scripts/fetch-mpv.mjs --sidecar        same as --with-sidecar
-//   append --force to re-download the artifacts selected by the mode
+//   append --force to refresh the artifacts selected by the mode to the newest
+//   upstream build
 //
 // Production bundles only libmpv-2.dll (`bundle.resources` in tauri.conf.json).
 // The MSI no longer ships mpv.exe because `bundle.externalBin` is empty; users
 // install the external mpv player on demand from Settings. The sidecar exe is
-// therefore a DEVELOPMENT/integration artifact only: its pin below is dev-only,
-// and the default (production) path never resolves, downloads, verifies or
-// touches it. Idempotence is per-mode: libmpv mode is satisfied by a valid
-// libmpv-2.dll alone, regardless of whether the sidecar exists.
+// therefore a DEVELOPMENT/integration artifact only: it is never shipped, and
+// the default (production) path never resolves, downloads, verifies or touches
+// it. Idempotence is per-mode: libmpv mode is satisfied by a valid libmpv-2.dll
+// alone, regardless of whether the sidecar exists.
 //
-// The release tag, both archive SHA-256 values, the asset name patterns, the
-// extracted-size floors and the 7-Zip helper hash are pinned together in the
-// METADATA block below, so the same commit stages the same bytes on every
-// machine and a version bump is a single-block edit. zhongfly prunes old
-// releases, so when the pinned tag is gone the script falls back to `latest`
-// with a loud warning instead of failing the build.
+// The release is resolved fresh on every run from the upstream `latest` channel:
+// nothing is pinned in this file, so a build never fails just because upstream
+// pruned or renamed a release. zhongfly/mpv-winbuild drops old releases
+// continuously, and a committed tag therefore bought no reproducibility anyway -
+// it decayed into a permanent 404 that forced a `latest` fallback (and its
+// warning) on every single run while the shipped DLL was already whatever
+// `latest` happened to be.
+//
+// The bytes are still verified, just against the source of truth for the
+// download rather than a hash copied into this repo: GitHub publishes a
+// per-asset `digest` (`sha256:<hex>`) in the release API response, and the
+// archive must match it exactly, in addition to the size floors and the
+// asset-name patterns below. A release asset without a digest is refused
+// outright - an archive we cannot verify is never installed.
+//
+// The deliberate trade: builds are no longer byte-for-byte reproducible, and a
+// future upstream build can change behaviour under us. That is the owner's
+// explicit choice - shipping the current mpv beats a build that breaks whenever
+// upstream tidies its release list. MPV_TAG exists to pin a single run when
+// reproducing an old report or when a new mpv misbehaves; it is an escape
+// hatch, not a policy.
 //
 // Mirror support: set MPV_RELEASES_URL to a GitHub-compatible releases API base
-// (for example a DrPlay-controlled mirror repo). Asset names and pinned hashes
-// still apply; this only changes where metadata and archives are fetched from.
-// Production defaults stay pinned to the upstream release below.
+// (for example a DrPlay-controlled mirror repo). Asset names, digest
+// verification and the size floors still apply; this only changes where metadata
+// and archives are fetched from.
 //
 // Requires: Node >= 18, Windows.
 import { spawnSync } from "node:child_process";
@@ -44,36 +60,44 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // ---------------------------------------------------------------------------
-// METADATA — bump a release by editing THIS BLOCK ONLY.
+// METADATA — upstream release channel + asset sanity checks.
 // ---------------------------------------------------------------------------
-const MPV_WINBUILD_TAG = "2026-10-18-fffe7a23a8";
+// `latest` is the only supported channel. Upstream prunes releases, so any
+// pinned tag eventually 404s and turns every build into a warning-then-fallback;
+// tracking `latest` removes that failure mode instead of relabelling it.
+const RELEASE_CHANNEL = "latest";
 const MPV_WINBUILD_RELEASES_URL =
   (process.env.MPV_RELEASES_URL || "").trim() ||
   "https://api.github.com/repos/zhongfly/mpv-winbuild/releases";
 
-// SHA-256 of mpv-x86_64-20261018-git-fffe7a23a8.7z (33,611,100 bytes).
-// Verified against the upstream release digest and the extracted mpv.exe
-// (mpv v0.41.0-1206-gfffe7a23a8, built Oct 18 2026). DEV ONLY — the production
-// path never downloads this archive.
-const MPV_ASSET_SHA256 =
-  "53eabe4d795021d1760e93567084da0c1eea22b624b1c9a43cbc39409a35b93b";
+// Asset-name patterns narrow "some .7z in the release" to the exact artifact
+// family we want; the size floors below catch an archive that extracted to a
+// stub. Both are cheap structural checks that survive a version bump, unlike a
+// hash of a specific build.
 const MPV_ASSET_PATTERN = /^mpv-x86_64-\d{8}-git-[0-9a-f]+\.7z$/;
 const MIN_MPV_EXE_BYTES = 100 * 1024 * 1024;
 
-// SHA-256 of mpv-dev-x86_64-20261018-git-fffe7a23a8.7z (32,820,724 bytes),
-// which carries libmpv-2.dll (121,942,016 bytes). Production artifact.
-const LIBMPV_ASSET_SHA256 =
-  "0cfad5691390aad3efd90f1714102b29b88ee623c6143d98485dee20a91aab50";
 const LIBMPV_ASSET_PATTERN = /^mpv-dev-x86_64-\d{8}-git-[0-9a-f]+\.7z$/;
 const MIN_LIBMPV_DLL_BYTES = 80 * 1024 * 1024;
 
-// 7-Zip standalone console extractor used to unpack both archives. It is a
-// rolling download (no per-version URL), so it is pinned by SHA-256 and size
-// here and verified before first execution. Measured 2026-10-29 from
-// https://www.7-zip.org/a/7zr.exe -> "7-Zip (r) 26.04 (x86)". If 7-zip.org
-// publishes a new r-build this mismatch makes the script fail loudly instead of
-// executing an unverified binary: re-download, re-measure, update both values.
-const SEVENZIP_URL = "https://www.7-zip.org/a/7zr.exe";
+// 7-Zip standalone console extractor used to unpack both archives. The same
+// release bytes are published on two hosts: the versioned GitHub release asset
+// (ip7z/7zip is Igor Pavlov's own org) and the rolling www.7-zip.org/a/7zr.exe
+// URL. The GitHub asset is tried first because www.7-zip.org intermittently
+// fails DNS resolution from GitHub-hosted runners (`curl: (6) Could not resolve
+// host`), and that failure used to abort the build here - before the mpv
+// release was even looked up - so every re-run looked like a random flake.
+// Both hosts must reproduce the SAME pin below: a mismatch is never silently
+// absorbed, because a republished or tampered file has exactly that signature,
+// and falling through quietly would hide it. Measured 2026-10-29 ->
+// "7-Zip (r) 26.04 (x86)". When 7-Zip publishes a new r-build, re-download,
+// re-measure and update SEVENZIP_SHA256 + SEVENZIP_BYTES (and the release tag),
+// so the script fails loudly instead of executing an unverified binary.
+const SEVENZIP_RELEASE_TAG = "26.04";
+const SEVENZIP_URLS = [
+  `https://github.com/ip7z/7zip/releases/download/${SEVENZIP_RELEASE_TAG}/7zr.exe`,
+  "https://www.7-zip.org/a/7zr.exe",
+];
 const SEVENZIP_SHA256 =
   "256feca8e274e5da655e2a284fabafd9f554365eb164862089dacd4e8276d282";
 const SEVENZIP_BYTES = 602624;
@@ -101,20 +125,16 @@ const ARTIFACTS = {
     label: "libmpv DLL",
     path: join(repoRoot, LIBMPV_DLL_RELPATH),
     pattern: LIBMPV_ASSET_PATTERN,
-    sha256: LIBMPV_ASSET_SHA256,
     minBytes: MIN_LIBMPV_DLL_BYTES,
     member: "libmpv-2.dll",
-    digestRequired: "always",
   },
   sidecar: {
     key: "sidecar",
     label: "mpv sidecar",
     path: join(repoRoot, SIDECAR_RELPATH),
     pattern: MPV_ASSET_PATTERN,
-    sha256: MPV_ASSET_SHA256,
     minBytes: MIN_MPV_EXE_BYTES,
     member: "mpv.exe",
-    digestRequired: "fallback-only",
   },
 };
 
@@ -136,7 +156,11 @@ function sha256Of(filePath) {
   return createHash("sha256").update(readFileSync(filePath)).digest("hex");
 }
 
-function curl(url, outFile, timeoutSecs) {
+// Single spawn of curl.exe. Returns null on success, or a short human-readable
+// reason on failure (spawn error / non-zero exit incl. stderr). Callers that
+// must abort wrap it in curl(); callers that want to try another source use the
+// reason to build a diagnostic instead of dying on the first miss.
+function tryCurl(url, outFile, timeoutSecs) {
   const result = spawnSync(
     "curl.exe",
     [
@@ -162,9 +186,28 @@ function curl(url, outFile, timeoutSecs) {
     ],
     { timeout: (timeoutSecs + CURL_RETRIES * 2) * 1000 },
   );
-  if (result.error) fail("download", `${url}: ${result.error.message}`);
+  // Deliberately never echo the argument list: it may carry GITHUB_TOKEN.
+  if (result.error) return result.error.message;
   if (result.status !== 0)
-    fail("download", `${url}: curl exited ${result.status}: ${result.stderr}`);
+    return `curl exited ${result.status}: ${result.stderr}`;
+  return null;
+}
+
+function curl(url, outFile, timeoutSecs) {
+  const error = tryCurl(url, outFile, timeoutSecs);
+  if (error) fail("download", `${url}: ${error}`);
+}
+
+// curl repeats its stderr once per --retry attempt, so a single failure can be a
+// dozen physical lines saying the same thing. The per-source 7zr diagnostics are
+// meant to be scanned in a CI log one source per line, so identical lines are
+// collapsed (order kept, nothing dropped); curl() itself keeps the raw message.
+function oneLine(message) {
+  const lines = message
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  return [...new Set(lines)].join(" ");
 }
 
 function downloadVerified(asset) {
@@ -178,7 +221,10 @@ function downloadVerified(asset) {
     );
   }
   const sha = sha256Of(archivePath);
-  if (asset.digest && asset.digest !== `sha256:${sha}`) {
+  // findAsset() refuses a release asset without a digest, so this comparison is
+  // the normal path rather than an optional extra. Comparing the full
+  // `sha256:<hex>` string also rejects a digest of any other algorithm.
+  if (asset.digest !== `sha256:${sha}`) {
     fail(
       "download",
       `${asset.name}: GitHub asset digest ${asset.digest} does not match downloaded content sha256:${sha} (url ${asset.browser_download_url})`,
@@ -230,32 +276,57 @@ function fetchRelease(url) {
   return JSON.parse(readFileSync(tmp, "utf8"));
 }
 
-// Resolves the pinned tag, falling back to `latest` (loud warning) when the pin
-// has been pruned upstream. The fallback still requires a GitHub asset digest.
+// Resolves the upstream release to install from. The default channel is
+// `latest`, resolved fresh on every run so the script can never depend on a tag
+// that upstream may have pruned. MPV_TAG narrows this to one specific release
+// for a single run (reproducing an old bug report, or backing out of a new mpv
+// that broke playback).
+//
+// A manually requested tag that upstream no longer serves is a dead end, not a
+// reason to fail a build: the caller wanted a specific build that no longer
+// exists, and the newest build is still a valid thing to ship, so we warn
+// loudly and continue on `latest`. Only a failed `latest` lookup is fatal.
 function resolveRelease() {
-  const requestedTag = process.env.MPV_TAG?.trim() || MPV_WINBUILD_TAG;
+  const requested = process.env.MPV_TAG?.trim() || RELEASE_CHANNEL;
+  const isChannel = requested === RELEASE_CHANNEL;
+
   let release = fetchRelease(
-    `${MPV_WINBUILD_RELEASES_URL}/tags/${requestedTag}`,
+    isChannel
+      ? `${MPV_WINBUILD_RELEASES_URL}/latest`
+      : `${MPV_WINBUILD_RELEASES_URL}/tags/${requested}`,
   );
+
   let fellBackToLatest = false;
-  if (!release) {
+  if (!release && !isChannel) {
+    console.warn(
+      `[fetch-mpv] WARNING: requested tag ${requested} is gone from upstream (pruned).`,
+    );
+    console.warn(
+      "[fetch-mpv] WARNING: falling back to the newest upstream build; unset MPV_TAG to track the latest channel, " +
+        "or pass a tag that still exists to pin this run.",
+    );
     fellBackToLatest = true;
     release = fetchRelease(`${MPV_WINBUILD_RELEASES_URL}/latest`);
-    if (!release)
-      fail("release lookup", "latest release lookup returned 404/410");
   }
-  if (!release.tag_name || !Array.isArray(release.assets)) {
+
+  if (!release) {
     fail(
       "release lookup",
-      `unexpected GitHub API response (tag ${release.tag_name ?? "unknown"})`,
+      `no release returned by ${isChannel ? `${MPV_WINBUILD_RELEASES_URL}/latest` : `${MPV_WINBUILD_RELEASES_URL}/tags/${requested}`} (404/410)` +
+        (fellBackToLatest
+          ? ` and the fallback ${MPV_WINBUILD_RELEASES_URL}/latest also returned 404/410`
+          : ""),
+    );
+  }
+  if (typeof release.tag_name !== "string" || !Array.isArray(release.assets)) {
+    fail(
+      "release lookup",
+      `unexpected GitHub API response (tag ${release.tag_name ?? "unknown"}, releases url ${MPV_WINBUILD_RELEASES_URL})`,
     );
   }
   if (fellBackToLatest) {
     console.warn(
-      `[fetch-mpv] WARNING: pinned tag ${requestedTag} no longer exists upstream (pruned).`,
-    );
-    console.warn(
-      `[fetch-mpv] WARNING: falling back to latest ${release.tag_name}; re-pin MPV_WINBUILD_TAG + the asset SHA-256 values to keep builds reproducible.`,
+      `[fetch-mpv] WARNING: resolved ${release.tag_name} from the latest channel instead.`,
     );
   }
   return release;
@@ -271,13 +342,16 @@ function findAsset(release, artifact) {
       `no ${artifact.pattern} asset in release ${release.tag_name} (releases url ${MPV_WINBUILD_RELEASES_URL})`,
     );
   }
-  const needsDigest =
-    artifact.digestRequired === "always" ||
-    release.tag_name !== MPV_WINBUILD_TAG;
-  if (needsDigest && !asset.digest) {
+  // The digest is the only thing that proves the archive is the bytes GitHub
+  // describes, and it is the sole substitute for the old committed hash. There
+  // is no safe default when it is missing, so refuse loudly: a release that
+  // cannot be verified is a release we do not ship.
+  if (!asset.digest) {
     fail(
       "download",
-      `release ${release.tag_name} has no asset digest for ${asset.name}; refusing unverified archive (url ${asset.browser_download_url})`,
+      `release ${release.tag_name} publishes ${asset.name} without an asset digest; ` +
+        `refusing to install an unverified archive (url ${asset.browser_download_url}). ` +
+        "Wait for the next upstream release or point MPV_RELEASES_URL at a mirror that publishes digests.",
     );
   }
   return asset;
@@ -285,38 +359,85 @@ function findAsset(release, artifact) {
 
 // Downloads the pinned 7-Zip console extractor and verifies it before any
 // execution. Cached in a temp tools dir across runs, re-verified on every use.
+// The cache is trusted only on an exact size AND sha match, so no code path can
+// hand back an unverified binary; anything else is deleted and re-downloaded.
 function ensureSevenZip() {
   mkdirSync(TOOLS_DIR, { recursive: true });
   const sevenZipPath = join(TOOLS_DIR, "7zr.exe");
-  if (
-    existsSync(sevenZipPath) &&
-    statSync(sevenZipPath).size === SEVENZIP_BYTES
-  ) {
-    const cachedSha = sha256Of(sevenZipPath);
-    if (cachedSha === SEVENZIP_SHA256) return sevenZipPath;
-    rmSync(sevenZipPath, { force: true });
-  } else if (existsSync(sevenZipPath)) {
-    rmSync(sevenZipPath, { force: true });
-  }
-  curl(SEVENZIP_URL, sevenZipPath, HTTP_TIMEOUT_SECS);
-  const bytes = statSync(sevenZipPath).size;
-  if (bytes !== SEVENZIP_BYTES) {
-    fail(
-      "7zr verify",
-      `${SEVENZIP_URL}: size mismatch got ${bytes} bytes, expected ${SEVENZIP_BYTES}`,
+  if (existsSync(sevenZipPath)) {
+    const cachedBytes = statSync(sevenZipPath).size;
+    const cachedSha =
+      cachedBytes === SEVENZIP_BYTES ? sha256Of(sevenZipPath) : null;
+    if (cachedBytes === SEVENZIP_BYTES && cachedSha === SEVENZIP_SHA256) {
+      console.log(
+        `[fetch-mpv] 7zr cached and verified: sha256 ${cachedSha} (${cachedBytes} bytes)`,
+      );
+      return sevenZipPath;
+    }
+    console.warn(
+      `[fetch-mpv] WARNING: cached 7zr at ${sevenZipPath} does not match the pin ` +
+        `(got ${cachedBytes} bytes${cachedSha ? `, sha256 ${cachedSha}` : ""}, ` +
+        `expected ${SEVENZIP_BYTES} bytes / sha256 ${SEVENZIP_SHA256}); deleting it`,
     );
+    rmSync(sevenZipPath, { force: true });
   }
-  const sha = sha256Of(sevenZipPath);
-  if (sha !== SEVENZIP_SHA256) {
-    fail(
-      "7zr verify",
-      `${SEVENZIP_URL}: sha256 mismatch got ${sha}, expected ${SEVENZIP_SHA256}. ` +
-        "7-zip.org may have published a new build; re-measure and update " +
-        "SEVENZIP_SHA256 + SEVENZIP_BYTES in the METADATA block.",
+
+  const attempts = [];
+  for (const url of SEVENZIP_URLS) {
+    // A failed `curl -o` can leave a partial file behind, and a stale file must
+    // never be mistaken for the verified download below.
+    rmSync(sevenZipPath, { force: true });
+
+    const downloadError = tryCurl(url, sevenZipPath, HTTP_TIMEOUT_SECS);
+    if (downloadError) {
+      const reason = oneLine(downloadError);
+      attempts.push(`${url} -> ${reason}`);
+      console.warn(
+        `[fetch-mpv] WARNING: 7zr download from ${url} failed (${reason}); trying next source`,
+      );
+      continue;
+    }
+
+    const bytes = statSync(sevenZipPath).size;
+    if (bytes !== SEVENZIP_BYTES) {
+      attempts.push(
+        `${url} -> size mismatch: got ${bytes} bytes, expected ${SEVENZIP_BYTES}`,
+      );
+      console.warn(
+        `[fetch-mpv] WARNING: 7zr from ${url} has ${bytes} bytes, expected ${SEVENZIP_BYTES}; trying next source`,
+      );
+      continue;
+    }
+
+    const sha = sha256Of(sevenZipPath);
+    if (sha !== SEVENZIP_SHA256) {
+      // Supply-chain signal, not a transient failure: this host served bytes
+      // that do not match the pin. Warn loudly even if the next source works,
+      // so a republished or tampered asset is visible in the build log.
+      attempts.push(
+        `${url} -> sha256 mismatch: got ${sha}, expected ${SEVENZIP_SHA256}`,
+      );
+      console.warn(
+        `[fetch-mpv] WARNING: 7zr from ${url} has sha256 ${sha}, expected ${SEVENZIP_SHA256}. ` +
+          "This is a supply-chain signal (republished or tampered asset), not a retryable error; trying next source",
+      );
+      continue;
+    }
+
+    console.log(
+      `[fetch-mpv] 7zr verified from ${url}: sha256 ${sha} (${bytes} bytes)`,
     );
+    return sevenZipPath;
   }
-  console.log(`[fetch-mpv] 7zr verified: sha256 ${sha} (${bytes} bytes)`);
-  return sevenZipPath;
+
+  fail(
+    "7zr download",
+    `no source served the pinned 7zr.exe (${SEVENZIP_BYTES} bytes, sha256 ${SEVENZIP_SHA256}).\n` +
+      `  attempts:\n${attempts.map((attempt) => `    - ${attempt}`).join("\n")}\n` +
+      "  If 7-Zip published a new r-build, re-download 7zr.exe, re-measure its " +
+      "size + sha256 and update SEVENZIP_SHA256 + SEVENZIP_BYTES (and " +
+      "SEVENZIP_RELEASE_TAG for the GitHub asset) in the METADATA block.",
+  );
 }
 
 function extractMember(sevenZipPath, archivePath, member, outDir) {
@@ -348,13 +469,9 @@ function installArtifact(artifact, release, sevenZipPath) {
   );
 
   const { archivePath, sha } = downloadVerified(asset);
-  if (release.tag_name === MPV_WINBUILD_TAG && sha !== artifact.sha256) {
-    fail(
-      "download",
-      `SHA-256 mismatch for ${asset.name}: got ${sha}, expected ${artifact.sha256} (tag ${release.tag_name}, url ${asset.browser_download_url})`,
-    );
-  }
-  console.log(`[fetch-mpv] ${artifact.label} archive verified: sha256 ${sha}`);
+  console.log(
+    `[fetch-mpv] ${artifact.label} archive verified against GitHub asset digest: sha256:${sha} (${asset.name}, tag ${release.tag_name})`,
+  );
 
   const extractedPath = extractMember(
     sevenZipPath,
@@ -366,13 +483,18 @@ function installArtifact(artifact, release, sevenZipPath) {
   if (extractedBytes < artifact.minBytes) {
     fail(
       "extract",
-      `${artifact.member} suspiciously small (${extractedBytes} bytes, expected at least ${artifact.minBytes})`,
+      `${artifact.member} suspiciously small (${extractedBytes} bytes, expected at least ${artifact.minBytes}, tag ${release.tag_name})`,
     );
   }
   mkdirSync(dirname(artifact.path), { recursive: true });
   copyFileSync(extractedPath, artifact.path);
+  // Nothing is pinned in this repo any more, so this line is the entire audit
+  // trail: it records which upstream build shipped, from which archive, and the
+  // digest it was verified against. Quote it in bug reports.
   console.log(
-    `[fetch-mpv] ${artifact.label}: ${artifact.path} (${Math.round(statSync(artifact.path).size / 1048576)}MB)`,
+    `[fetch-mpv] ${artifact.label}: installed ${artifact.path} ` +
+      `(${Math.round(statSync(artifact.path).size / 1048576)}MB) from ${asset.name} ` +
+      `tag ${release.tag_name} verified sha256:${sha}`,
   );
 }
 
@@ -423,7 +545,7 @@ function main() {
     if (bytes < artifact.minBytes) {
       fail(
         "verify",
-        `${artifact.label} present at ${artifact.path} but only ${bytes} bytes (expected at least ${artifact.minBytes}); delete it or run --force to re-download`,
+        `${artifact.label} present at ${artifact.path} but only ${bytes} bytes (expected at least ${artifact.minBytes}); delete it or run --force to refresh it to the newest upstream build`,
       );
     }
     console.log(
@@ -433,7 +555,7 @@ function main() {
 
   if (pending.length === 0) {
     console.log(
-      `[fetch-mpv] ${modeLabel} up to date (use --force to re-download)`,
+      `[fetch-mpv] ${modeLabel} up to date (--force refreshes to the newest upstream build)`,
     );
     return;
   }
