@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   within,
 } from "@testing-library/react";
-import { useRef } from "react";
+import { createRef, useRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SeekRail } from "./SeekRail";
 import type { SeekRailProps } from "./SeekRail";
+import { useSeekHover } from "./useSeekHover";
+import { SeekLabelHostContext } from "./seekLabelPlacement";
 import {
   SKIP_CATEGORY_LABEL_KEYS,
   SKIP_CATEGORY_STYLE,
@@ -97,6 +100,56 @@ function renderRail(overrides: Partial<SeekRailProps> = {}) {
         onPointerEnter={noop}
         onPointerMove={noop}
         onPointerLeave={noop}
+        {...overrides}
+      />
+    );
+  }
+  return render(<Harness />);
+}
+
+/**
+ * Render the rail with the REAL hover machine attached.
+ *
+ * The plain `renderRail` harness stubs the pointer handlers (the rail is a
+ * presentational shell), so nothing ever writes the tooltip's text or position.
+ * The clipping fix is precisely about where that write lands, so these tests
+ * need `useSeekHover` — the hook that owns the per-pointermove writes — wired to
+ * the same refs the rail renders into.
+ */
+function renderHoverableRail(
+  overrides: Partial<SeekRailProps> = {},
+): ReturnType<typeof render> {
+  function Harness() {
+    const progressBarRef = useRef<HTMLDivElement>(null);
+    const bufferFillRef = useRef<HTMLDivElement>(null);
+    const progressFillRef = useRef<HTMLDivElement>(null);
+    const thumbRef = useRef<HTMLDivElement>(null);
+    const tooltipRef = useRef<HTMLDivElement>(null);
+    const bufferPreviewRef = useRef<HTMLDivElement>(null);
+    const playheadRef = useRef(0);
+    const duration = overrides.duration ?? DURATION;
+    const hover = useSeekHover({
+      progressBarRef,
+      tooltipRef,
+      bufferPreviewRef,
+      playheadRef,
+      duration,
+    });
+    return (
+      <SeekRail
+        progressBarRef={progressBarRef}
+        bufferFillRef={bufferFillRef}
+        progressFillRef={progressFillRef}
+        thumbRef={thumbRef}
+        tooltipRef={tooltipRef}
+        bufferPreviewRef={bufferPreviewRef}
+        isHovering={hover.isHovering}
+        isDragging={false}
+        duration={duration}
+        onPointerDown={() => undefined}
+        onPointerEnter={hover.handlePointerEnter}
+        onPointerMove={hover.handlePointerMove}
+        onPointerLeave={hover.handlePointerLeave}
         {...overrides}
       />
     );
@@ -258,10 +311,14 @@ describe("SeekRail manual-mode prompt", () => {
     expect(button.tagName).toBe("BUTTON");
     expect(button.getAttribute("type")).toBe("button");
 
-    // Centre of [40,60] on a 100s track = 50%.
+    // Centre of [40,60] on a 100s track = 50% of the rail. jsdom has no layout,
+    // so the rail measures 0×0 and the anchor collapses to the label's half
+    // width; what survives without layout is the centring transform and the
+    // pointer contract (the real position is pinned in the portalled-label
+    // suite, which stubs the rail's rect).
     const pill = screen.getByTestId("skip-prompt");
-    expect(pill.style.left).toBe("50%");
     expect(pill.className).toContain("-translate-x-1/2");
+    expect(Number.isFinite(Number.parseFloat(pill.style.left))).toBe(true);
     // The CONTAINER is transparent to the pointer: it floats over the bar's own
     // time read-out, so an auto container swallowed presses meant for it. The
     // controls inside carry `pointer-events-auto` instead, so the pill's padding
@@ -380,11 +437,16 @@ describe("SeekRail manual-mode prompt", () => {
       onSkipPrompt: vi.fn(),
     });
 
+    // The anchor is a VIEWPORT pixel now that the pill is portalled (see
+    // "floating labels escape the shell's clippers" for the full contract).
+    // jsdom has no layout, so the rail measures 0×0 and the clamped anchor can
+    // only be the label's half-width — the point here is that it is finite and
+    // never negative, i.e. a band at the track's end cannot push it off screen.
     const left = Number.parseFloat(
       screen.getByTestId("skip-prompt").style.left,
     );
+    expect(Number.isFinite(left)).toBe(true);
     expect(left).toBeGreaterThanOrEqual(0);
-    expect(left).toBeLessThanOrEqual(100);
   });
 });
 
@@ -486,8 +548,8 @@ describe("SeekRail hover tooltip vs skip prompt", () => {
       isHovering: true,
     });
 
-    // Both anchor to `bottom-full` above the rail, so showing them together
-    // stacked the time read-out behind (and partly occluded by) the pill.
+    // Both anchor above the rail, so showing them together stacked the time
+    // read-out behind (and partly occluded by) the pill.
     expect(screen.getByTestId("skip-prompt")).toBeTruthy();
     expect(screen.queryByTestId("seek-tooltip")).toBeNull();
   });
@@ -496,6 +558,189 @@ describe("SeekRail hover tooltip vs skip prompt", () => {
     renderRail({ duration: 100, isHovering: true });
 
     expect(screen.getByTestId("seek-tooltip")).toBeTruthy();
+    expect(screen.queryByTestId("skip-prompt")).toBeNull();
+  });
+});
+
+describe("SeekRail floating labels escape the shell's clippers", () => {
+  /**
+   * The bug this pins: both labels used to be `absolute bottom-full` children of
+   * the rail, and every ancestor the shell offers clips (App root, shell grid,
+   * `#content-area`, the content row — all `overflow-hidden`). In a windowed app
+   * that cut the label off, and at 0% / 100% of an edge-to-edge rail it removed
+   * half of it. A `position: fixed` label portalled out of the rail cannot be
+   * clipped by ancestor overflow at all; the assertions below are the guarantee
+   * that both properties (out-of-tree + viewport clamping) actually hold.
+   */
+  const VIEWPORT_WIDTH = 1024;
+  /** Half the fallback label width — the overhang of a centred box. */
+  const HALF_LABEL = 22;
+
+  /** A rail far from the window's left edge, so rail-space and viewport-space differ. */
+  function mockRailRect(): HTMLElement {
+    const rail = screen.getByRole("slider");
+    const rect = {
+      left: 300,
+      right: 500,
+      top: 600,
+      bottom: 604,
+      width: 200,
+      height: 4,
+      x: 300,
+      y: 600,
+      toJSON: () => undefined,
+    } as DOMRect;
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(rect);
+    return rail;
+  }
+
+  /** The rail's rect but pinned to the window's edges, as the "top" variant is. */
+  function mockEdgeToEdgeRailRect(): HTMLElement {
+    const rail = screen.getByRole("slider");
+    const rect = {
+      left: 0,
+      right: VIEWPORT_WIDTH,
+      top: 600,
+      bottom: 604,
+      width: VIEWPORT_WIDTH,
+      height: 4,
+      x: 0,
+      y: 600,
+      toJSON: () => undefined,
+    } as DOMRect;
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(rect);
+    return rail;
+  }
+
+  function hoverAt(rail: HTMLElement, clientX: number) {
+    act(() => {
+      fireEvent.pointerEnter(rail, { clientX, pointerId: 1 });
+    });
+    act(() => {
+      fireEvent.pointerMove(rail, { clientX, pointerId: 1 });
+    });
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("renders the tooltip OUTSIDE the rail, in the document body", () => {
+    const { container } = renderRail({
+      duration: 100,
+      isHovering: true,
+    });
+    const rail = screen.getByRole("slider");
+    const tooltip = screen.getByTestId("seek-tooltip");
+
+    // The whole point: an ancestor of the rail can no longer clip it, because it
+    // is not below the rail any more.
+    expect(rail.contains(tooltip)).toBe(false);
+    expect(container.contains(tooltip)).toBe(false);
+    expect(document.body.contains(tooltip)).toBe(true);
+  });
+
+  it("renders the skip prompt OUTSIDE the rail too (the same clipping ancestors)", () => {
+    renderRail({
+      duration: 100,
+      activePrompt: makeSegment({ start: 40, end: 60 }),
+      onSkipPrompt: vi.fn(),
+    });
+    const rail = screen.getByRole("slider");
+    const pill = screen.getByTestId("skip-prompt");
+
+    expect(rail.contains(pill)).toBe(false);
+    expect(document.body.contains(pill)).toBe(true);
+    // A portalled pill no longer needs to stop the rail's pointerdown — it is
+    // not a descendant, so the rail's own gesture handlers never see the press.
+    const buttons = within(pill).getAllByRole("button");
+    expect(buttons.length).toBeGreaterThan(0);
+    for (const button of buttons) {
+      expect(button.className).toContain("pointer-events-auto");
+    }
+  });
+
+  it("positions the tooltip in VIEWPORT coordinates, not rail-relative ones", () => {
+    renderHoverableRail({ duration: 100 });
+    const rail = mockRailRect();
+
+    hoverAt(rail, 400); // rail 300..500 -> its 50% mark
+
+    const tooltip = screen.getByTestId("seek-tooltip");
+    // Rail-relative would be 100px; the fixed label lives in the viewport, so
+    // the anchor must include the rail's own left offset.
+    expect(Number.parseFloat(tooltip.style.left)).toBe(400);
+    // And it hangs ABOVE the rail: the rail's top edge is 600px from the top, so
+    // the label's bottom edge is that far from the bottom plus the gap.
+    expect(Number.parseFloat(tooltip.style.bottom)).toBe(
+      window.innerHeight - 600 + 8,
+    );
+  });
+
+  it.each([
+    ["0%", 0],
+    ["100%", VIEWPORT_WIDTH],
+  ])(
+    "keeps the tooltip fully on screen at the edge-to-edge rail's %s",
+    (_label, clientX) => {
+      renderHoverableRail({ duration: 100 });
+      const rail = mockEdgeToEdgeRailRect();
+
+      hoverAt(rail, clientX);
+
+      const left = Number.parseFloat(
+        screen.getByTestId("seek-tooltip").style.left,
+      );
+      // The old rail-space clamp allowed exactly 0 and `width` here, i.e. half a
+      // label outside the window at either end.
+      expect(left).toBeGreaterThanOrEqual(HALF_LABEL);
+      expect(left).toBeLessThanOrEqual(VIEWPORT_WIDTH - HALF_LABEL);
+    },
+  );
+
+  it("keeps the skip prompt fully on screen for a band at the track's end", () => {
+    renderHoverableRail({
+      duration: 100,
+      activePrompt: makeSegment({ start: 95, end: 100 }),
+      onSkipPrompt: vi.fn(),
+    });
+    mockEdgeToEdgeRailRect();
+
+    const left = Number.parseFloat(
+      screen.getByTestId("skip-prompt").style.left,
+    );
+    expect(left).toBeGreaterThanOrEqual(HALF_LABEL);
+    expect(left).toBeLessThanOrEqual(VIEWPORT_WIDTH - HALF_LABEL);
+  });
+
+  it("paints NOTHING when the rail's owner is hidden (collapsed PlayerBar)", () => {
+    // The PlayerBar collapses to `h-0 … inert` while Now Playing is open. An
+    // in-tree label used to inherit that invisibility; a portal escapes the
+    // subtree, so it would float over the overlay instead — invisible behind the
+    // opaque panel yet still focusable. The host context is what withholds it.
+    render(
+      <SeekLabelHostContext.Provider value={{ element: null, enabled: false }}>
+        <SeekRail
+          progressBarRef={createRef<HTMLDivElement>()}
+          bufferFillRef={createRef<HTMLDivElement>()}
+          progressFillRef={createRef<HTMLDivElement>()}
+          thumbRef={createRef<HTMLDivElement>()}
+          tooltipRef={createRef<HTMLDivElement>()}
+          bufferPreviewRef={createRef<HTMLDivElement>()}
+          isHovering
+          isDragging={false}
+          duration={100}
+          activePrompt={makeSegment({ start: 40, end: 60 })}
+          onSkipPrompt={vi.fn()}
+          onPointerDown={() => undefined}
+          onPointerEnter={() => undefined}
+          onPointerMove={() => undefined}
+          onPointerLeave={() => undefined}
+        />
+      </SeekLabelHostContext.Provider>,
+    );
+
+    expect(screen.queryByTestId("seek-tooltip")).toBeNull();
     expect(screen.queryByTestId("skip-prompt")).toBeNull();
   });
 });

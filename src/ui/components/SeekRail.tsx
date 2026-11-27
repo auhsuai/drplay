@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
+import { createPortal } from "react-dom";
 import { SkipForward, X } from "lucide-react";
+import { useRef } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import {
   SKIP_CATEGORY_LABEL_KEYS,
@@ -7,27 +9,38 @@ import {
 } from "../../utils/skipSegments/types";
 import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
 import { clamp } from "./seekMath";
+import { SEEK_PROMPT_GAP_PX, useSeekLabelHost } from "./seekLabelPlacement";
+import { useSeekLabelPlacement } from "./useSeekLabelPlacement";
 
 /** The rail's own extent, in percent — every band is clamped into it. */
 const RAIL_START_PCT = 0;
 const RAIL_END_PCT = 100;
 
 /**
- * The rail's tooltip class string, reused VERBATIM for the skip prompt: the
- * feature must not introduce a second floating label style. Deviations, each
- * one deliberate:
+ * The rail's floating-label class string, shared VERBATIM by the hover tooltip
+ * and the skip prompt: the feature must not introduce a second label style.
+ * Both are portalled out of the rail and positioned in VIEWPORT coordinates by
+ * `seekLabelPlacement`, which is why the base carries `fixed` (not
+ * `absolute bottom-full`): the shell clips every ancestor a label could cross,
+ * so an in-tree absolute node is cut off in a windowed app.
+ *
+ * Deviations inside the prompt, each one deliberate:
  * - `text-sm` and `py-2` instead of the tooltip's `text-xs`/`py-1`: the tooltip
  *   is a transient read-out, whereas this is a button whose label has to be
  *   legible at a glance;
- * - `z-20` keeps it above the bar's own read-outs it can overlap;
+ * - `z-20` keeps it above the bar's own read-outs it can overlap (the same layer
+ *   as the tooltip, and still below the `z-[9999]` modal family);
  * - `pointer-events-none` on the CONTAINER, with `pointer-events-auto` only on
  *   the two buttons. The pill sits where the bar paints its time read-out, so an
  *   auto container swallowed presses meant for it; with none on the wrapper a
  *   press on the padding falls through to whatever is behind, while both
  *   controls stay clickable.
  */
-const PROMPT_CLASSES =
-  "absolute bottom-full mb-4 left-0 -translate-x-1/2 z-20 px-2.5 py-2 rounded-lg bg-gray-800 text-white text-sm whitespace-nowrap shadow-lg pointer-events-none";
+const LABEL_BASE_CLASSES =
+  "fixed left-0 bottom-0 -translate-x-1/2 z-20 px-2 py-1 rounded bg-gray-800 text-white text-xs whitespace-nowrap shadow pointer-events-none select-none";
+
+/** The prompt's own additions on top of the shared label base. */
+const PROMPT_CLASSES = "px-2.5 py-2 rounded-lg text-sm shadow-lg";
 
 /** `hover:bg-*` / `focus-visible:outline-none` are the app's existing button language. */
 const PROMPT_BUTTON_CLASSES =
@@ -140,6 +153,10 @@ export function SeekRail({
   canPrompt,
 }: SeekRailProps) {
   const { t } = useTranslation();
+  const labelHost = useSeekLabelHost();
+  // The prompt is the only label that outlives a pointer move, so it owns its
+  // placement (the tooltip's is written by `useSeekHover`'s hot path).
+  const promptRef = useRef<HTMLDivElement>(null);
 
   // No known duration = nothing to seek: keep the rail in its idle look
   // (default cursor, no hover grow, no thumb) instead of advertising an
@@ -170,8 +187,8 @@ export function SeekRail({
   const bands = seekable ? buildMarkerBands(segments ?? [], duration) : [];
 
   // The prompt is anchored on the MIDDLE of its band (not its start) so the
-  // pill sits over the range it is offering, and clamped to the rail so a
-  // segment at either edge cannot push a half-pill out of view.
+  // pill sits over the range it is offering, and clamped to the WINDOW so a
+  // segment at either edge cannot push a half-pill off screen.
   //
   // `canPrompt !== false` is written as a negation so an ABSENT prop (every
   // caller that knows nothing about playback readiness) keeps painting: the
@@ -209,6 +226,16 @@ export function SeekRail({
   const customLabel = prompt?.label?.trim();
   const hasCustomLabel = customLabel !== undefined && customLabel.length > 0;
   const promptLabel = hasCustomLabel ? customLabel : promptCategory;
+
+  // The pill is portalled for the same reason as the tooltip, so it has to be
+  // re-anchored whenever the rail moves — see the hook's rationale.
+  useSeekLabelPlacement({
+    railRef: progressBarRef,
+    labelRef: promptRef,
+    paintPercent: promptCentrePct,
+    gapPx: SEEK_PROMPT_GAP_PX,
+    active: labelHost.enabled && prompt !== null,
+  });
 
   return (
     <div
@@ -313,73 +340,93 @@ export function SeekRail({
             : "opacity-0 scale-75"
         }`}
       ></div>
-      {prompt !== null && onSkipPrompt !== undefined && (
-        // The manual-mode prompt. The pill reuses the tooltip's class string
-        // verbatim (one floating-label style in the app) with two additions:
-        // `pointer-events-auto` because this one is clickable, and the flex row
-        // that holds the skip action plus its secondary dismiss control. The row
-        // is a container rather than the button itself: a button cannot nest the
-        // dismiss button, and the two actions are genuinely separate.
-        <div
-          data-testid="skip-prompt"
-          style={{ left: `${String(promptCentrePct)}%` }}
-          className={`${PROMPT_CLASSES} flex items-center gap-1.5`}
-          // The pill floats ABOVE the rail but is a DOM descendant of it, so a
-          // press would also start the rail's seek drag and jump the playhead to
-          // the pointer before the click lands. Stop the press here: the rail's
-          // gesture belongs to the track, not to a control drawn over it.
-          onPointerDown={(event) => {
-            event.stopPropagation();
-          }}
-        >
-          <button
-            type="button"
-            // The command's own key is shown here, so the action is discoverable
-            // without opening the shortcut list.
-            onClick={onSkipPrompt}
-            aria-label={t("skip_segments.prompt.skip")}
-            className={PROMPT_BUTTON_CLASSES}
+      {/* The manual-mode prompt. It shares LABEL_BASE_CLASSES with the tooltip
+          (one floating-label style in the app) and adds the flex row that holds
+          the skip action plus its secondary dismiss control. The row is a
+          container rather than the button itself: a button cannot nest the
+          dismiss button, and the two actions are genuinely separate.
+          Portalled for the SAME reason as the tooltip — a pill clipped by the
+          shell in a small window is the same bug, and at a band near either end
+          of the rail it is the more visible one (the reported screenshot shows
+          it with its left side cut off). No `onPointerDown` stopPropagation is
+          needed any more: the pill is no longer a DOM descendant of the rail, so
+          a press on it cannot start the rail's seek drag in the first place. */}
+      {labelHost.enabled &&
+        prompt !== null &&
+        onSkipPrompt !== undefined &&
+        createPortal(
+          <div
+            ref={promptRef}
+            data-testid="skip-prompt"
+            className={`${LABEL_BASE_CLASSES} ${PROMPT_CLASSES} flex items-center gap-1.5`}
           >
-            <SkipForward className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="max-w-[14rem] truncate">{promptLabel}</span>
-            {hasCustomLabel && (
-              // The picked category stays readable next to the user's own text —
-              // it is what the band's colour means.
-              <span className="text-white/60">{promptCategory}</span>
-            )}
-            <span className={PROMPT_KEY_CLASSES}>
-              {t("skip_segments.prompt.key")}
-            </span>
-          </button>
-          {onDismissPrompt !== undefined && (
-            // Dismiss without skipping. Sits to the RIGHT of the skip action so
-            // the primary affordance keeps the reading position, and records a
-            // suppression so the range is not offered again this load.
             <button
               type="button"
-              data-testid="skip-prompt-dismiss"
-              onClick={onDismissPrompt}
-              aria-label={t("skip_segments.prompt.dismiss")}
-              className={`${PROMPT_SECONDARY_CLASSES} rounded hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60`}
+              // The command's own key is shown here, so the action is discoverable
+              // without opening the shortcut list.
+              onClick={onSkipPrompt}
+              aria-label={t("skip_segments.prompt.skip")}
+              className={PROMPT_BUTTON_CLASSES}
             >
-              <X aria-hidden="true" className="w-4 h-4 shrink-0" />
+              <SkipForward className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span className="max-w-[14rem] truncate">{promptLabel}</span>
+              {hasCustomLabel && (
+                // The picked category stays readable next to the user's own text —
+                // it is what the band's colour means.
+                <span className="text-white/60">{promptCategory}</span>
+              )}
+              <span className={PROMPT_KEY_CLASSES}>
+                {t("skip_segments.prompt.key")}
+              </span>
             </button>
-          )}
-        </div>
-      )}
-      {/* Hover tooltip. Hidden while the skip prompt is offered: both anchor to
-          `bottom-full` above the rail, so showing them together stacked the
-          time read-out behind - and partly occluded by - the pill. The pill
-          already carries the position's meaning, and the clocks are visible. */}
-      {isHovering && duration > 0 && prompt === null && (
-        <div
-          ref={tooltipRef}
-          data-testid="seek-tooltip"
-          className="absolute bottom-full mb-2 left-0 -translate-x-1/2 z-10 px-2 py-1 rounded bg-gray-800 text-white text-xs whitespace-nowrap tabular-nums shadow pointer-events-none select-none"
-        >
-          0:00
-        </div>
-      )}
+            {onDismissPrompt !== undefined && (
+              // Dismiss without skipping. Sits to the RIGHT of the skip action so
+              // the primary affordance keeps the reading position, and records a
+              // suppression so the range is not offered again this load.
+              <button
+                type="button"
+                data-testid="skip-prompt-dismiss"
+                onClick={onDismissPrompt}
+                aria-label={t("skip_segments.prompt.dismiss")}
+                className={`${PROMPT_SECONDARY_CLASSES} rounded hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60`}
+              >
+                <X aria-hidden="true" className="w-4 h-4 shrink-0" />
+              </button>
+            )}
+          </div>,
+          labelHost.element,
+        )}
+      {/* Hover tooltip. Portalled out of the rail and positioned in VIEWPORT
+          coordinates: it must hang ABOVE the rail, and every ancestor between
+          the rail and the body clips (the App root, the shell grid,
+          `#content-area`, the content row and, while Now Playing is open, the
+          collapsed PlayerBar wrapper are all `overflow-hidden` — load-bearing
+          for the queue drawer/sidebar/modal blur). An in-tree `absolute
+          bottom-full` node is therefore cut off in a windowed app, which is the
+          reported bug; a `position: fixed` node cannot be clipped by ancestor
+          overflow at all. `useSeekHover` owns the text AND the position writes
+          (per pointermove, DOM-direct — this component only supplies the node).
+          Hidden while the skip prompt is offered: both anchor above the rail,
+          and the pill already carries the position's meaning. */}
+      {labelHost.enabled &&
+        isHovering &&
+        duration > 0 &&
+        prompt === null &&
+        createPortal(
+          <div
+            ref={tooltipRef}
+            data-testid="seek-tooltip"
+            // `fixed` (not `absolute`) is the whole point: it escapes the
+            // ancestor clippers. `z-20` sits above the bar's own chrome (the
+            // PlayerBar is `z-10`, its sticky rows `z-20`) and below the
+            // `z-[9999]` family every modal/overlay uses, so a dialog still
+            // covers the tooltip instead of the reverse.
+            className={`${LABEL_BASE_CLASSES} tabular-nums`}
+          >
+            0:00
+          </div>,
+          labelHost.element,
+        )}
     </div>
   );
 }

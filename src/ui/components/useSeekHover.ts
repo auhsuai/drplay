@@ -2,12 +2,11 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { formatTime } from "../../utils/formatTime";
 import { BUFFER_HEAD_PAD_PCT } from "../../utils/bufferedRange";
-import { clamp, clamp01 } from "./seekMath";
-
-// jsdom reports offsetWidth 0 (no layout); this fallback approximates the
-// rendered tooltip width so the edge clamp behaves identically in tests and
-// browsers.
-const SEEK_TOOLTIP_FALLBACK_WIDTH_PX = 44;
+import { clamp01 } from "./seekMath";
+import {
+  SEEK_TOOLTIP_GAP_PX,
+  placeFixedLabelAboveRail,
+} from "./seekLabelPlacement";
 
 export interface UseSeekHoverOptions {
   progressBarRef: RefObject<HTMLDivElement | null>;
@@ -51,19 +50,20 @@ export function useSeekHover({
 
       if (tooltipRef.current) {
         tooltipRef.current.textContent = formatTime(percent * duration);
-        // Center the tooltip on the pointer but keep its edges inside the bar:
-        // the anchor is clamped to [halfWidth, width - halfWidth] of the
-        // tooltip's own measured width (-translate-x-1/2 centers it on it).
-        const halfWidth =
-          (tooltipRef.current.offsetWidth || SEEK_TOOLTIP_FALLBACK_WIDTH_PX) /
-          2;
-        tooltipRef.current.style.left = `${String(
-          clamp(
-            percent * bounds.width,
-            halfWidth,
-            Math.max(halfWidth, bounds.width - halfWidth),
-          ),
-        )}px`;
+        // The tooltip is portalled to `document.body` and positioned in VIEWPORT
+        // coordinates (see seekLabelPlacement): clamping against the rail's own
+        // width — which is what the bug was — cannot keep a centred label
+        // inside the window once the rail is pinned to the window edge. The
+        // shared placement helper clamps against `window.innerWidth` using the
+        // tooltip's own measured width, so a long chapter title is contained
+        // too, and a `position: fixed` node is not clipped by the ancestor
+        // `overflow-hidden` chain the shell needs.
+        placeFixedLabelAboveRail({
+          bounds,
+          label: tooltipRef.current,
+          paintPercent: percent * 100,
+          gapPx: SEEK_TOOLTIP_GAP_PX,
+        });
       }
 
       if (bufferPreviewRef.current) {

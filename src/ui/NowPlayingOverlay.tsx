@@ -1,5 +1,12 @@
-import { useInsertionEffect, useLayoutEffect, useRef } from "react";
+import {
+  useCallback,
+  useInsertionEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { NowPlayingView } from "./NowPlaying/NowPlayingView";
+import { SeekLabelHostContext } from "./components/seekLabelPlacement";
 import type { PlayMode, Track } from "../types";
 import type { MenuSection } from "../player/menuModel";
 import type { VideoMenuAnchor } from "../player/useVideoMenu";
@@ -55,6 +62,21 @@ export function NowPlayingOverlay({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const animRef = useRef<Animation | null>(null);
   const didMountRef = useRef(false);
+
+  // Rail labels (hover tooltip, skip prompt) portal into this overlay, not into
+  // `document.body`. WHY: the overlay is a `z-[9999]` layer painting OVER the
+  // body, so a body-level label would be hidden behind it — while INSIDE the
+  // overlay the label still has to escape its own `overflow-hidden` /
+  // `overflow-y-auto` content wrappers, which a `position: fixed` portal
+  // achieves without leaving this stacking context. Held as STATE, not a ref:
+  // the host element only exists after the first commit, and a ref read during
+  // render would stay permanently `null` (the labels would fall back to the
+  // body and be buried).
+  const [labelHost, setLabelHost] = useState<HTMLDivElement | null>(null);
+  const attachShell = useCallback((element: HTMLDivElement | null) => {
+    shellRef.current = element;
+    setLabelHost(element);
+  }, []);
 
   // WAAPI on purpose: the CSS `transition-[translate]` entering transition
   // proved unreliable in WebView2 — the class flip and the first paint could
@@ -163,33 +185,37 @@ export function NowPlayingOverlay({
     // Web Animations API is unavailable or reduced motion is requested). No
     // CSS transition classes: the slide is driven by the WAAPI effect above.
     <div
-      ref={shellRef}
+      ref={attachShell}
       aria-hidden={!isOpen}
       inert={!isOpen}
       className={`drplay-host-clear fixed inset-0 z-[9999] bg-white dark:bg-[#121212] flex flex-col ${
         isOpen ? "translate-y-0" : "translate-y-full pointer-events-none"
       }`}
     >
-      <NowPlayingView
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-        onTogglePlay={onTogglePlay}
-        onNextTrack={onNextTrack}
-        onPrevTrack={onPrevTrack}
-        playMode={playMode}
-        onTogglePlayMode={onTogglePlayMode}
-        onBack={onBack}
-        isOpen={isOpen}
-        token={token}
-        isShellLocked={isShellLocked}
-        isFullscreen={isFullscreen}
-        onToggleFullscreen={onToggleFullscreen}
-        onOpenPlayerMenu={onOpenPlayerMenu}
-        onOpenVideoMenuAt={onOpenVideoMenuAt}
-        chromeVisible={chromeVisible}
-        onRevealChrome={onRevealChrome}
-        isPipActive={isPipActive}
-      />
+      <SeekLabelHostContext.Provider
+        value={{ element: labelHost, enabled: isOpen }}
+      >
+        <NowPlayingView
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          onTogglePlay={onTogglePlay}
+          onNextTrack={onNextTrack}
+          onPrevTrack={onPrevTrack}
+          playMode={playMode}
+          onTogglePlayMode={onTogglePlayMode}
+          onBack={onBack}
+          isOpen={isOpen}
+          token={token}
+          isShellLocked={isShellLocked}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={onToggleFullscreen}
+          onOpenPlayerMenu={onOpenPlayerMenu}
+          onOpenVideoMenuAt={onOpenVideoMenuAt}
+          chromeVisible={chromeVisible}
+          onRevealChrome={onRevealChrome}
+          isPipActive={isPipActive}
+        />
+      </SeekLabelHostContext.Provider>
     </div>
   );
 }

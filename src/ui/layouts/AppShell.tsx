@@ -6,6 +6,7 @@ import type { Track, TabKey, UserProfile } from "../../types";
 import { Sidebar } from "../Sidebar/Sidebar";
 import { PlayerBar } from "../PlayerBar/PlayerBar";
 import { QueuePanel } from "../PlayerBar/QueuePanel";
+import { SeekLabelHostContext } from "../components/seekLabelPlacement";
 
 /**
  * Single source of truth for "a full-screen modal covers the shell".
@@ -155,21 +156,32 @@ export function AppShell({
         inert={isNowPlayingOpen}
         className={`transition-all duration-700 ease-in-out col-span-2 ${isNowPlayingOpen ? "h-0 overflow-hidden pointer-events-none opacity-0" : ""}`}
       >
-        <PlayerBar
-          currentTrack={currentTrack}
-          loadNonce={loadNonce}
-          isPlaying={isPlaying}
-          onTogglePlay={onTogglePlay}
-          onNextTrack={onNextTrack}
-          onPrevTrack={onPrevTrack}
-          isDownloading={isDownloading}
-          playMode={playMode}
-          onTogglePlayMode={onTogglePlayMode}
-          onSelectTrack={onSelectTrack}
-          onExpandNowPlaying={onExpandNowPlaying}
-          isQueueOpen={isQueueOpen}
-          onToggleQueue={onToggleQueue}
-        />
+        {/* Rail labels (the seek tooltip and the skip prompt) are portalled, so
+            they do NOT inherit this wrapper's `h-0`/`inert` collapse while Now
+            Playing is open. The portal target stays the body — the shell clips
+            every rail ancestor, so anything inside it would be cut off again —
+            but paint permission comes from here: with the bar collapsed, the
+            labels must not be rendered at all rather than floating on top of
+            the Now Playing overlay, invisible yet still tabbable. */}
+        <SeekLabelHostContext.Provider
+          value={{ element: null, enabled: !isNowPlayingOpen }}
+        >
+          <PlayerBar
+            currentTrack={currentTrack}
+            loadNonce={loadNonce}
+            isPlaying={isPlaying}
+            onTogglePlay={onTogglePlay}
+            onNextTrack={onNextTrack}
+            onPrevTrack={onPrevTrack}
+            isDownloading={isDownloading}
+            playMode={playMode}
+            onTogglePlayMode={onTogglePlayMode}
+            onSelectTrack={onSelectTrack}
+            onExpandNowPlaying={onExpandNowPlaying}
+            isQueueOpen={isQueueOpen}
+            onToggleQueue={onToggleQueue}
+          />
+        </SeekLabelHostContext.Provider>
       </div>
     </div>
   );

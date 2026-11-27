@@ -1126,22 +1126,33 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     expect(screen.queryByTestId("seek-tooltip")).toBeNull();
   });
 
-  it("clamps the tooltip inward so it never overflows the bar edges", () => {
+  it("clamps the tooltip to the VIEWPORT so it can never be cut off at a window edge", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 0, duration: 240 });
     });
     const bar = mockBarRect();
+    // Half the tooltip's fallback width — the centred box overhangs its anchor
+    // by this much on each side, so the anchor may never come closer than this
+    // to either window edge.
+    const halfWidth = 22;
 
     hoverAt(bar, 0); // raw anchor at the far-left edge -> clamped inward
     const tooltip = screen.getByTestId("seek-tooltip");
-    expect(Number.parseFloat(tooltip.style.left)).toBeGreaterThan(0);
+    expect(Number.parseFloat(tooltip.style.left)).toBeGreaterThanOrEqual(
+      halfWidth,
+    );
     expect(tooltip.textContent).toBe("0:00");
 
     act(() => {
       fireEvent.pointerMove(bar, { clientX: BAR_WIDTH, pointerId: 1 });
     });
-    expect(Number.parseFloat(tooltip.style.left)).toBeLessThan(BAR_WIDTH);
+    // The guarantee is now the WINDOW's edges, not the bar's: a bar that spans
+    // the window has its 100% anchor exactly on the window edge, so the label
+    // is allowed to sit at the bar's end as long as it stays on screen.
+    expect(Number.parseFloat(tooltip.style.left)).toBeLessThanOrEqual(
+      window.innerWidth - halfWidth,
+    );
     expect(tooltip.textContent).toBe("4:00");
   });
 
