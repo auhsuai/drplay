@@ -15,6 +15,7 @@
  * exists to prevent.
  */
 
+import { SKIP_CATEGORIES } from "../skipSegments/types";
 import type { SkipCategory } from "../skipSegments/types";
 
 /**
@@ -55,6 +56,20 @@ export interface ChapterInput {
  * to make, and so a stale string is impossible.
  */
 export type ChapterKind = Exclude<SkipCategory, "other">;
+
+/**
+ * The same union as a RUNTIME list, for the two places that have to narrow a
+ * plain string back to a `ChapterKind`: the IPC boundary (the PiP window
+ * receives `kind` as a wire string and must reject an unknown value instead of
+ * indexing `SKIP_CATEGORY_STYLE` with it) and any future picker.
+ *
+ * Derived from `SKIP_CATEGORIES` rather than written out again, so a category
+ * added or removed upstream can never drift from this list — the type above
+ * already guarantees the compile-time half.
+ */
+export const CHAPTER_KINDS: readonly ChapterKind[] = SKIP_CATEGORIES.filter(
+  (category): category is ChapterKind => category !== "other",
+);
 
 /**
  * The verdict for one chapter.

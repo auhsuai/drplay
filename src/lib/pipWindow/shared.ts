@@ -84,6 +84,40 @@ export interface PipSkipSegment {
 }
 
 /**
+ * One CHAPTER of the playing file, flattened for IPC.
+ *
+ * Why this shape (and why `kind` is nullable):
+ * - `start`/`end` are the band's geometry, `title` is the hover read-out's text,
+ *   `kind` names the colour. Those are the only three facts the PiP rail uses.
+ * - Classification evidence (`score`, `reason`) and the track `duration` stay in
+ *   the main window: the PiP document has no classifier to re-run and nothing to
+ *   compare a position against, so shipping them would be wire weight with no
+ *   consumer (same reasoning as `PipSkipSegment`).
+ * - `kind: null` is PUBLISHED, unlike the initial "classified-only" design. The
+ *   tooltip is a positional read-out ("what is at 04:23"), not a skip
+ *   affordance, so a main-content chapter must still be NAMED there — the same
+ *   split the main window already makes (paint from `kind`, name from any
+ *   chapter). Sending two arrays instead would let the painted bands and the
+ *   named chapters drift apart at exactly the moment that matters (a hover over
+ *   a band), which is why `ClassifiedChapter` is one list too.
+ *
+ * A `null` kind therefore means "name it, never paint it" — the PiP rail keeps
+ * making that decision from the value, because it paints and reads out from the
+ * SAME array.
+ */
+export interface PipChapter {
+  /** Seconds from the start of the track. */
+  start: number;
+  /** Seconds; EXCLUSIVE upper bound. */
+  end: number;
+  /** `ChapterKind`, kept as a plain string across the wire; `null` = main
+   *  content or unsure: named in the tooltip, never painted as a band. */
+  kind: string | null;
+  /** The title shown in the hover read-out. */
+  title: string;
+}
+
+/**
  * The manual-mode prompt as the PiP window needs it.
  *
  * Same flattening as `PipSkipSegment`, plus `label` (the user's free-text
@@ -134,6 +168,17 @@ export interface PipStatePayload {
   skipSegments?: PipSkipSegment[];
   /** The manual-mode prompt at the current position, or `null`. */
   skipPrompt?: PipSkipPrompt | null;
+  /**
+   * Chapters of the current track, in container order, empty when the file has
+   * none. Optional so every partial publish stays valid under
+   * `exactOptionalPropertyTypes`; the PiP view treats a missing field as "no
+   * chapters", exactly like `[]`.
+   *
+   * WHY the payload carries them at all: the PiP document mounts no player, so
+   * its skip store is permanently empty — chapter metadata exists ONLY in the
+   * main window and has no other way into that window's rail.
+   */
+  chapters?: PipChapter[];
   /**
    * Whether the skip pill may be painted at all — the engine has produced real
    * audio for the current load (store: `hasRealPlayback`).

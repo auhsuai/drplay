@@ -33,6 +33,7 @@ import {
   useSkipSegmentsStore,
 } from "./store/skipSegmentsStore";
 import type { ActiveSkipSegment } from "./utils/skipSegments/types";
+import type { ClassifiedChapter } from "./utils/chapters/types";
 
 const RETARGET_TO_MAIN = "video_surface_retarget_to_main_cmd";
 const RETARGET_TO_PIP = "video_surface_retarget_to_pip_cmd";
@@ -1651,5 +1652,168 @@ describe("publishPipState + skip actions (P7)", () => {
     // A stale PiP window must not move the playhead.
     expect(mocks.audio.seek).not.toHaveBeenCalled();
     expect(useSkipSegmentsStore.getState().activePrompt).toBe(resolved);
+  });
+});
+
+/**
+ * Chapters across the PiP boundary (the last gap in the chapter feature).
+ *
+ * `PipSeekBar` already paints chapter bands and names them in its hover
+ * read-out, but the PiP document is a separate webview whose copy of the skip
+ * store is permanently empty — so the ONLY way those bands can appear is the
+ * `pip-state` payload. These tests pin the publisher half: what crosses, how
+ * often an array identity is allocated, and what happens when a pathological
+ * file carries more chapters than the wire should.
+ */
+describe("publishPipState — chapters", () => {
+  const CHAPTER_LIMIT = 500;
+
+  /** One classified chapter, in the shape the store holds. */
+  function chapter(
+    overrides: Partial<ClassifiedChapter> = {},
+  ): ClassifiedChapter {
+    return {
+      title: "Chapter",
+      start: 0,
+      end: 10,
+      duration: 120,
+      kind: "intro",
+      score: 8,
+      reason: "exact:en:intro",
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    mocks.emitTo.mockClear();
+    mocks.listenHandlers.clear();
+    mocks.commandContext.value = null;
+    mocks.player.value = {
+      isDownloading: false,
+      isPlaying: true,
+      currentTrack: fakeVideo("video-1"),
+    };
+    mocks.audio.getBufferedImpl = () => bufferedRanges([]);
+    // The real store is used here (`usePlayer` is the only mocked player seam),
+    // so each test starts from a clean per-track slate.
+    __resetSkipSegmentsStoreForTest();
+  });
+
+  afterEach(() => {
+    cleanup();
+    __resetSkipSegmentsStoreForTest();
+  });
+
+  it("publishes every chapter as PLAIN {start,end,kind,title} — main content included", async () => {
+    useSkipSegmentsStore.getState().setResolved("video-1", []);
+    useSkipSegmentsStore.getState().setChapters("video-1", [
+      chapter({ title: "Opening", start: 0, end: 90, kind: "intro" }),
+      // `kind: null` is main content: it paints no band, but the hover read-out
+      // still has to name the position (see the PipWindowView tooltip tests).
+      chapter({ title: "Parte A", start: 90, end: 600, kind: null }),
+    ]);
+
+    await activatePip();
+
+    const payload = lastStatePayload();
+    expect(payload.chapters).toEqual([
+      { start: 0, end: 90, kind: "intro", title: "Opening" },
+      { start: 90, end: 600, kind: null, title: "Parte A" },
+    ]);
+    // Classification evidence (`score`/`reason`) and the track `duration` are
+    // main-window facts: the PiP document has no classifier to re-run and no
+    // track to compare against, so they must not ride the wire.
+    for (const entry of payload.chapters ?? []) {
+      expect(Object.keys(entry).sort()).toEqual([
+        "end",
+        "kind",
+        "start",
+        "title",
+      ]);
+    }
+  });
+
+  it("publishes chapters: [] when the file has none", async () => {
+    useSkipSegmentsStore.getState().setResolved("video-1", []);
+
+    await activatePip();
+
+    expect(lastStatePayload().chapters).toEqual([]);
+  });
+
+  it("reuses the SAME array identity while the store list is unchanged", async () => {
+    useSkipSegmentsStore.getState().setResolved("video-1", []);
+    useSkipSegmentsStore
+      .getState()
+      .setChapters("video-1", [
+        chapter({ title: "Opening", start: 0, end: 90, kind: "intro" }),
+      ]);
+
+    await activatePip();
+    const first = lastStatePayload().chapters;
+    expect(first).toHaveLength(1);
+    const publishesBefore = statePayloads().length;
+    // ...and a BURST of further publishes must not allocate a new array: the
+    // payload itself is a fresh object every tick, so the array is the only
+    // thing the PiP view can compare to skip work.
+    await waitFor(() => {
+      expect(statePayloads().length).toBeGreaterThan(publishesBefore + 1);
+    });
+    const second = lastStatePayload().chapters;
+
+    expect(second).toBe(first);
+  });
+
+  it("rebuilds the array when the store publishes a new chapter list", async () => {
+    useSkipSegmentsStore.getState().setResolved("video-1", []);
+    useSkipSegmentsStore
+      .getState()
+      .setChapters("video-1", [
+        chapter({ title: "Opening", start: 0, end: 90, kind: "intro" }),
+      ]);
+
+    await activatePip();
+    const first = lastStatePayload().chapters;
+
+    // A late read landing mid-track writes a NEW list: the identity must move,
+    // otherwise the rail would keep painting the old bands forever.
+    useSkipSegmentsStore
+      .getState()
+      .setChapters("video-1", [
+        chapter({ title: "Opening", start: 0, end: 90, kind: "intro" }),
+        chapter({ title: "Sponsor", start: 300, end: 330, kind: "sponsor" }),
+      ]);
+    await waitFor(() => {
+      expect(lastStatePayload().chapters).toHaveLength(2);
+    });
+
+    expect(lastStatePayload().chapters).not.toBe(first);
+  });
+
+  it("keeps the OPENING when a file has more chapters than the wire allows", async () => {
+    useSkipSegmentsStore.getState().setResolved("video-1", []);
+    // `start: index` makes the retained prefix identifiable: chapter N starts
+    // at N seconds, so a kept PREFIX must end at CHAPTER_LIMIT - 1.
+    useSkipSegmentsStore.getState().setChapters(
+      "video-1",
+      Array.from({ length: CHAPTER_LIMIT + 25 }, (_, index) =>
+        chapter({
+          title: `Chapter ${String(index)}`,
+          start: index,
+          end: index + 1,
+          kind: index % 2 === 0 ? "intro" : null,
+        }),
+      ),
+    );
+
+    await activatePip();
+
+    const published = lastStatePayload().chapters ?? [];
+    expect(published).toHaveLength(CHAPTER_LIMIT);
+    // Truncated from the END, never from the head: the opening of the file
+    // (where intros/previously-on segments live) is the part a viewer must
+    // never lose, and the tooltip still works for the published range.
+    expect(published[0]?.start).toBe(0);
+    expect(published[published.length - 1]?.start).toBe(CHAPTER_LIMIT - 1);
   });
 });

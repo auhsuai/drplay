@@ -20,6 +20,7 @@ export type {
   BufferedRangePayload,
   PipActionEvent,
   PipActionName,
+  PipChapter,
   PipOwner,
   PipSkipPrompt,
   PipSkipSegment,

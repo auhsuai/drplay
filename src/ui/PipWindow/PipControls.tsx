@@ -11,6 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { BufferedRangePayload, PipActionName } from "../../lib/pipWindow";
 import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
+import type { ClassifiedChapter } from "../../utils/chapters/types";
 import { PipSeekBar } from "../PipSeekBar";
 import { PipTimeDisplay } from "../PipTimeDisplay";
 import { PipVolumeSlider } from "../PipVolumeSlider";
@@ -57,6 +58,9 @@ export interface PipControlsSkip {
    *  `canSkip`). `undefined` = "not published", which the rail treats as
    *  allowed — the same optionality rule the other skip fields follow. */
   canPrompt: boolean | undefined;
+  /** Chapters of the file, rebuilt from the payload. `undefined` = "not
+   *  published" → no bands, no titles (the same degradation the segments use). */
+  chapters: readonly ClassifiedChapter[] | undefined;
 }
 
 export interface PipControlsProps {
@@ -144,6 +148,7 @@ export function PipControls({
   // spread stable instead of switching object shapes per render.
   const skipRailProps = {
     segments: skip?.segments,
+    chapters: skip?.chapters,
     activePrompt: skip?.activePrompt,
     onDismissPrompt: skip?.onDismissPrompt,
     onSkipPrompt: skip?.onSkipPrompt,

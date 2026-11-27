@@ -17,7 +17,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LogicalSize } from "@tauri-apps/api/dpi";
 import { PipWindowView } from "./PipWindowView";
 import { PIP_EVENTS, type PipStatePayload } from "../lib/pipWindow";
-import type { PipSkipPrompt, PipSkipSegment } from "../lib/pipWindow/shared";
+import type {
+  PipChapter,
+  PipSkipPrompt,
+  PipSkipSegment,
+} from "../lib/pipWindow/shared";
+import { useSkipSegmentsStore } from "../store/skipSegmentsStore";
+import { SKIP_CATEGORY_STYLE } from "../utils/skipSegments/types";
 import en from "../locales/en/translation.json";
 
 interface CapturedListen {
@@ -255,12 +261,13 @@ async function mountView(): Promise<ReturnType<typeof render>> {
 /** Drive the real `pip-state` listener, exactly as the IPC bridge would. */
 type StateOverride = Omit<
   Partial<PipStatePayload>,
-  "trackId" | "skipSegments" | "skipPrompt"
+  "trackId" | "skipSegments" | "skipPrompt" | "chapters"
 > & {
   /** Explicit `undefined` is the "field absent" case older publishes have. */
   trackId?: string | null | undefined;
   skipSegments?: PipSkipSegment[] | undefined;
   skipPrompt?: PipSkipPrompt | null | undefined;
+  chapters?: PipChapter[] | undefined;
 };
 
 async function publish(overrides: StateOverride): Promise<void> {
@@ -1150,5 +1157,164 @@ describe("PipWindowView skip segments", () => {
     });
 
     expect(screen.getAllByTestId("skip-marker")).toHaveLength(1);
+  });
+});
+
+/**
+ * Chapter metadata inside the PiP window (the last gap in the chapter feature).
+ *
+ * Exactly the same constraint as the skip segments above, and the same failure
+ * mode if it is forgotten: this document never mounts a player, so its skip
+ * store is permanently EMPTY. The chapter bands and the hover read-out must
+ * therefore arrive in `pip-state` and be passed down as props. A store read here
+ * would pass in jsdom (same document) and be dead in the real PiP webview, which
+ * is why the third test below asserts on the store never being touched.
+ */
+describe("PipWindowView chapters", () => {
+  /** No kind = main content: paints nothing, still names the position. */
+  const CHAPTERS: PipChapter[] = [
+    { start: 0, end: 30, kind: "intro", title: "Opening" },
+    { start: 30, end: 90, kind: null, title: "Parte A" },
+    { start: 90, end: 120, kind: "outro", title: "Ending" },
+  ];
+
+  function chapterMarkers(): HTMLElement[] {
+    return screen.queryAllByTestId("chapter-marker");
+  }
+
+  /** Hover at a fraction of the rail and return the tooltip's text. */
+  function hoverAtFraction(fraction: number): string | null {
+    const rail = screen.getByRole("slider");
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      right: 1000,
+      width: 1000,
+      top: 600,
+      bottom: 604,
+      height: 4,
+      x: 0,
+      y: 600,
+      toJSON: () => undefined,
+    });
+    act(() => {
+      fireEvent.pointerEnter(rail, { clientX: fraction * 1000, pointerId: 1 });
+    });
+    act(() => {
+      fireEvent.pointerMove(rail, { clientX: fraction * 1000, pointerId: 1 });
+    });
+    return screen.getByTestId("seek-tooltip").textContent;
+  }
+
+  it("draws one band per CLASSIFIED chapter and none for main content", async () => {
+    await mountView();
+    await publish({ chapters: CHAPTERS });
+
+    // Three chapters, two bands: `kind: null` is "main content or unsure", and
+    // painting `Parte A` as a skip band is the exact bug the classifier exists
+    // to prevent.
+    const markers = chapterMarkers();
+    expect(markers).toHaveLength(2);
+    // Identity is the chapter's start time (a chapter has no id on the wire).
+    expect(markers.map((marker) => marker.dataset["chapterStart"])).toEqual([
+      "chapter-0",
+      "chapter-90",
+    ]);
+
+    // A missing field (older publisher) must read as "no bands", never crash.
+    await publish({ chapters: undefined });
+    expect(chapterMarkers()).toHaveLength(0);
+  });
+
+  it("paints each band with its own category's colour", async () => {
+    await mountView();
+    await publish({ chapters: CHAPTERS });
+
+    const [introBand, outroBand] = chapterMarkers();
+    if (introBand === undefined || outroBand === undefined) {
+      throw new Error("expected both classified chapters to paint");
+    }
+    // The SAME class table the main window uses — the PiP rail must not invent
+    // a second palette for the same data.
+    expect(introBand.className).toContain(SKIP_CATEGORY_STYLE.intro.bar);
+    expect(outroBand.className).toContain(SKIP_CATEGORY_STYLE.outro.bar);
+    // ...and never the neutral "other" fill by accident.
+    expect(introBand.className).not.toContain(SKIP_CATEGORY_STYLE.other.bar);
+  });
+
+  it("reads NO store: chapters seeded in the store never reach the rail", async () => {
+    // The regression that matters. In the real PiP webview this store is always
+    // empty; seeding it here models "the store HAS chapters, the payload does
+    // not" — a correct implementation paints nothing.
+    useSkipSegmentsStore.setState({
+      chapters: [
+        {
+          title: "Store-only chapter",
+          start: 0,
+          end: 120,
+          duration: 120,
+          kind: "sponsor",
+          score: 9,
+          reason: "exact:en:sponsor",
+        },
+      ],
+    });
+    const getStateSpy = vi.spyOn(useSkipSegmentsStore, "getState");
+    try {
+      // Prove the spy is live BEFORE measuring a delta, otherwise the assertion
+      // below would also hold if the spy silently stopped counting.
+      expect(getStateSpy.mock.calls.length).toBe(0);
+      getStateSpy.mockReturnValue(useSkipSegmentsStore.getState());
+      expect(getStateSpy.mock.calls.length).toBe(1);
+      const callsBaseline = getStateSpy.mock.calls.length;
+
+      await mountView();
+      await publish({ chapters: [] });
+
+      expect(chapterMarkers()).toHaveLength(0);
+      // No component in this document may consult the store — not on mount, not
+      // on a publish.
+      expect(getStateSpy.mock.calls.length).toBe(callsBaseline);
+    } finally {
+      getStateSpy.mockRestore();
+      useSkipSegmentsStore.setState({ chapters: [] });
+    }
+  });
+
+  it("shows 'mm:ss - Title' in the hover read-out, including non-ASCII titles", async () => {
+    await mountView();
+    await publish({
+      chapters: [
+        { start: 0, end: 30, kind: "intro", title: "Opening" },
+        // Main content: no band, but the tooltip is a positional read-out and
+        // must still name it.
+        {
+          start: 30,
+          end: 90,
+          kind: null,
+          title: 'Opening 03 — "Hikari E" — オープニング',
+        },
+        { start: 90, end: 120, kind: "outro", title: "Ending" },
+      ],
+    });
+
+    // 50% of a 120s track = 1:00, inside the main-content chapter.
+    expect(hoverAtFraction(0.5)).toBe(
+      '1:00 - Opening 03 — "Hikari E" — オープニング',
+    );
+    // 95% = 1:54, inside the outro band.
+    expect(hoverAtFraction(0.95)).toBe("1:54 - Ending");
+  });
+
+  it("shows the plain time where no chapter covers the position", async () => {
+    await mountView();
+    await publish({
+      chapters: [
+        { start: 0, end: 30, kind: "intro", title: "Opening" },
+        // A gap between 30 and 90 leaves 50% uncovered.
+        { start: 90, end: 120, kind: "outro", title: "Ending" },
+      ],
+    });
+
+    expect(hoverAtFraction(0.5)).toBe("1:00");
   });
 });

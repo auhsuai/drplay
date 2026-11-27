@@ -1,11 +1,17 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import type { PipSkipPrompt, PipSkipSegment } from "../lib/pipWindow";
+import type {
+  PipChapter,
+  PipSkipPrompt,
+  PipSkipSegment,
+} from "../lib/pipWindow";
 import {
   SKIP_CATEGORIES,
   type ActiveSkipSegment,
   type SkipCategory,
 } from "../utils/skipSegments/types";
+import { CHAPTER_KINDS } from "../utils/chapters/types";
+import type { ChapterKind, ClassifiedChapter } from "../utils/chapters/types";
 import { VideoSurface } from "./NowPlaying/components/VideoSurface";
 import { PipControls } from "./PipWindow/PipControls";
 import { safeTime, safeVolume } from "./PipWindow/pipWindowSizing";
@@ -58,6 +64,56 @@ function toRailSegments(
 ): ActiveSkipSegment[] | undefined {
   if (segments === undefined) return undefined;
   return segments.map(toRailSegment);
+}
+
+/**
+ * Narrow a wire `kind` back to the `ChapterKind` union WITHOUT a cast, or
+ * `null` when the chapter is main content (or the string is one this build does
+ * not know).
+ *
+ * An UNKNOWN kind has to become `null`, not a guess: the rail paints from
+ * `SKIP_CATEGORY_STYLE[kind].bar`, so an unrecognised value would index a
+ * missing entry and crash the render — whereas `null` is the safe, meaningful
+ * answer ("name it, never paint it"), which is exactly what an unrecognised
+ * classification deserves.
+ *
+ * `"other"` is excluded by the `ChapterKind` union (a chapter classifier may not
+ * emit the hand-drawn catch-all), so it narrows to `null` here too.
+ */
+function toChapterKind(value: string | null): ChapterKind | null {
+  if (value === null) return null;
+  return CHAPTER_KINDS.find((kind) => kind === value) ?? null;
+}
+
+/**
+ * Rebuild the `ClassifiedChapter` shape the shared rail + hover machine paint
+ * from the flattened wire payload.
+ *
+ * WHY the placeholders are acceptable (same reasoning as `toRailSegment`): the
+ * rail reads ONLY `start`, `end`, `kind` and `title` — it converts times to
+ * percentages, picks a colour class and writes the title into the tooltip.
+ * `duration`/`score`/`reason` are classification inputs and evidence that exist
+ * only in the main window: the PiP document has no classifier to re-run, and
+ * nothing rendered here branches on them. Sending them would be wire weight with
+ * no consumer.
+ */
+function toRailChapter(chapter: PipChapter): ClassifiedChapter {
+  return {
+    title: chapter.title,
+    start: chapter.start,
+    end: chapter.end,
+    duration: 0,
+    kind: toChapterKind(chapter.kind),
+    score: 0,
+    reason: "pip-state",
+  };
+}
+
+function toRailChapters(
+  chapters: readonly PipChapter[] | undefined,
+): ClassifiedChapter[] | undefined {
+  if (chapters === undefined) return undefined;
+  return chapters.map(toRailChapter);
 }
 
 function toRailPrompt(
@@ -133,6 +189,19 @@ export function PipWindowView() {
   // missing field on an older publish degrades to "no buffer drawn" instead of
   // crashing the render.
   const buffered = state.buffered ?? [];
+  // Chapters reach the rail through a memo keyed on the WIRE array. That
+  // identity is meaningful within one document render pass, but it is NOT a
+  // cross-process signal: `pip-state` is structured-cloned, so every publish
+  // arrives as a fresh array even when the chapters are identical. The
+  // publisher's own reuse therefore bounds what leaves main; here the memo only
+  // avoids rebuilding on unrelated local re-renders (hover, drag, volume, the
+  // bridge's own time patch), which is the traffic that actually re-renders
+  // this view between publishes.
+  const wireChapters = state.chapters;
+  const railChapters = useMemo(
+    () => toRailChapters(wireChapters),
+    [wireChapters],
+  );
   const videoActive = hasTrack && isVideo && !hasError && !hasEnded;
   const hostActive = ownerActive && videoActive;
   const displayTitle =
@@ -197,6 +266,7 @@ export function PipWindowView() {
 
   const skipRail = {
     segments: toRailSegments(state.skipSegments),
+    chapters: railChapters,
     activePrompt: toRailPrompt(state.skipPrompt),
     onSkipPrompt: () => {
       sendAction("skipSegment");
