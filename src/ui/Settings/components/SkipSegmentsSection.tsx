@@ -1,9 +1,31 @@
 import { useState } from "react";
-import { ChevronDown, SkipForward, Tags } from "lucide-react";
+import {
+  ChevronDown,
+  FolderSearch,
+  ScanLine,
+  SkipForward,
+  Tags,
+} from "lucide-react";
 import i18next from "i18next";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { OptionDropdown } from "../../components/OptionDropdown";
+import { Skeleton } from "../../components/Skeleton";
+import {
+  PRIMARY_BUTTON_CLASS,
+  SECONDARY_BUTTON_CLASS,
+} from "../../components/folderDialogButtonStyles";
 import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
+import { useDriveStore } from "../../../store/driveStore";
+import { getCurrentUserEmail } from "../../../utils/storageKeys";
+import { ROOT_FOLDER_ID } from "../../../utils/driveConstants";
+import type { FolderScanSummary } from "../../../utils/chapters/folderScan";
+import {
+  buildChapterScopeFolders,
+  readStoredChapterFolderId,
+  writeChapterScopeFolder,
+} from "../../../utils/chapters/folderScanScope";
+import { useChapterFolderScan } from "../useChapterFolderScan";
 import {
   SKIP_ACTION_LABEL_KEYS,
   SKIP_ACTIONS,
@@ -50,6 +72,20 @@ import type {
  * `ShortcutsSection` needed a second level because forty command rows do not fit
  * one panel; six short dropdowns do, so a second disclosure here would create a
  * visual tier this feature does not need.
+ *
+ * ## Why the two folder rows live in THIS panel
+ *
+ * A chapter is read from one FILE, so "which chapters drive the settings below"
+ * needs a folder to be about, and the folder is a property of this feature, not
+ * of the library screen. The rows therefore sit under the categories they
+ * qualify, reuse the panel's own 48px-tile / pl-8 indent (a child row is a child
+ * row), and deliberately add no second dialog: `SkipSegmentsDialog` already
+ * reaches folder scope through the `skip-segments` player-UI bus event, and a
+ * third folder surface would be a second way to say the same thing.
+ *
+ * Nothing in these rows scans on its own. The scan is user-triggered by design —
+ * it costs Drive quota — so the only path to it is the button, and
+ * `useChapterFolderScan` never starts a pass without a press.
  */
 
 const SECTION_ID = "skip-segments-section";
@@ -117,6 +153,42 @@ const CATEGORY_DIVIDER_CLASS =
 
 /** Columns per row in the fixed 2x3 grid; the divider rule keys off this. */
 const GRID_COLUMNS = 3;
+
+/** Folder scope rows and their test ids. */
+const SCOPE_ROW_TESTID = "chapter-scope-row";
+const SCOPE_SELECT_TESTID = "chapter-scope-select";
+const SCOPE_SCAN_TESTID = "chapter-scope-scan";
+const SCOPE_CANCEL_TESTID = "chapter-scope-cancel";
+const SCOPE_PROGRESS_TESTID = "chapter-scope-progress";
+const SCOPE_SUMMARY_TESTID = "chapter-scope-summary";
+
+/**
+ * The narrow dropdown used inside a child row's control slot.
+ *
+ * Same geometry reasoning as `CATEGORY_DROPDOWN_TRIGGER_CLASS`: the row already
+ * spends 48px on a tile plus the label, so a `w-44` trigger would push the label
+ * off. It keeps `OptionDropdown`'s identity (background, radius, hover, focus
+ * ring) and changes width/padding only.
+ */
+const SCOPE_DROPDOWN_TRIGGER_CLASS =
+  "flex items-center gap-2 bg-gray-100 dark:bg-[#1f2024] text-gray-900 dark:text-white text-xs font-medium rounded-lg pl-3 pr-2 py-1.5 hover:bg-gray-200 dark:hover:bg-[#2a2b2f] transition-all duration-200 w-[180px] justify-between focus:outline-none focus:ring-2 focus:ring-brand-primary/40 group";
+
+const SCOPE_DROPDOWN_MENU_CLASS =
+  "absolute right-0 top-full mt-1 w-[220px] bg-white dark:bg-[#2a2b2f] rounded-lg shadow-xl p-1 z-50 flex flex-col transform origin-top-right transition-all animate-in fade-in zoom-in-95 duration-200";
+
+/**
+ * The progress bar: a Track-sized rail with a brand fill, drawn with literal
+ * Tailwind classes so the width can be a style percentage (a dynamic class would
+ * be purged). `role="progressbar"` carries the ARIA value, so a screen reader
+ * gets the numbers even though the visual is a bar.
+ */
+const PROGRESS_TRACK_CLASS =
+  "h-1.5 w-full rounded-full bg-gray-200 dark:bg-[#2a2b2f] overflow-hidden";
+const PROGRESS_FILL_CLASS =
+  "h-full bg-brand-primary transition-all duration-200";
+
+/** Skeleton rows while the first folder list read is in flight. */
+const SCOPE_LOADING_ROWS = 2;
 
 /**
  * The shared dropdown, narrowed to fit a 3-column grid cell.
@@ -204,6 +276,82 @@ function categoryActionAriaLabel(
   return `${categoryName}: ${actionName}`;
 }
 
+/**
+ * Progress as a whole percent, clamped.
+ *
+ * `total` is 0 before the listing lands, and a 0/0 division would paint `NaN%`
+ * — an invalid style value that leaves the bar at its previous width. A bar at 0
+ * is the honest answer for "nothing listed yet".
+ */
+function progressPercent(progress: { done: number; total: number }): number {
+  if (progress.total <= 0) return 0;
+  const ratio = (progress.done / progress.total) * 100;
+  return Math.max(0, Math.min(100, Math.round(ratio)));
+}
+
+/**
+ * The one-line result of a finished scan.
+ *
+ * The four cache counts are only mentioned when non-zero: a folder that was
+ * scanned before legitimately reports "12 already scanned", and padding that
+ * with "0 new, 0 changed, 0 removed" would be noise on the common path. A failed
+ * or cancelled pass always says so, because silence there would read as success.
+ */
+function summaryText(t: TFunction, summary: FolderScanSummary): string {
+  if (summary.listFailed) return t("skip_segments.chapter_scan.list_failed");
+  const parts: string[] = [];
+  if (summary.reused > 0) {
+    parts.push(
+      t("skip_segments.chapter_scan.result_reused", { count: summary.reused }),
+    );
+  }
+  if (summary.fetched > 0) {
+    parts.push(
+      t("skip_segments.chapter_scan.result_fetched", {
+        count: summary.fetched,
+      }),
+    );
+  }
+  if (summary.changed > 0) {
+    parts.push(
+      t("skip_segments.chapter_scan.result_changed", {
+        count: summary.changed,
+      }),
+    );
+  }
+  if (summary.removed > 0) {
+    parts.push(
+      t("skip_segments.chapter_scan.result_removed", {
+        count: summary.removed,
+      }),
+    );
+  }
+  if (summary.failed > 0) {
+    parts.push(
+      t("skip_segments.chapter_scan.result_failed", { count: summary.failed }),
+    );
+  }
+  if (summary.cancelled) parts.push(t("skip_segments.chapter_scan.cancelled"));
+  // An empty folder reaches here with nothing to report: "0 files" is a real
+  // answer and must not render as an empty line.
+  if (parts.length === 0) return t("skip_segments.chapter_scan.result_empty");
+  return parts.join(" · ");
+}
+
+/** Why a scan never produced a summary. */
+function failureText(
+  t: TFunction,
+  reason: "no-account" | "no-token" | "unknown",
+): string {
+  if (reason === "no-account") {
+    return t("skip_segments.chapter_scan.error_no_account");
+  }
+  if (reason === "no-token") {
+    return t("skip_segments.chapter_scan.error_no_token");
+  }
+  return t("skip_segments.chapter_scan.error_unknown");
+}
+
 export function SkipSegmentsSection(): React.JSX.Element {
   const { t } = useTranslation();
   /**
@@ -221,6 +369,52 @@ export function SkipSegmentsSection(): React.JSX.Element {
   const setCategoryAction = useSkipSegmentsStore(
     (state) => state.setCategoryAction,
   );
+
+  /**
+   * The folder candidates come from the SHIPPED stores rather than a new query:
+   * `rootFolders` is what the user configured as their library, and
+   * `currentFolderId/Name` is the folder they were last browsing. Both are
+   * already hydrated, so opening Settings costs no Drive request.
+   */
+  const rootFolders = useDriveStore((state) => state.rootFolders);
+  const isHydrated = useDriveStore((state) => state.isHydrated);
+  const currentFolderId = useDriveStore((state) => state.currentFolderId);
+  const currentFolderName = useDriveStore((state) => state.currentFolderName);
+
+  const scopeFolders = buildChapterScopeFolders(
+    rootFolders,
+    currentFolderId === ROOT_FOLDER_ID
+      ? null
+      : { id: currentFolderId, name: currentFolderName },
+  );
+
+  /**
+   * The selected folder, validated against the candidates of THIS render.
+   *
+   * The stored id is kept raw in state (not pre-validated against a list that is
+   * empty on a cold start) and resolved here, so a stored choice survives the
+   * first render after boot and disappears only when the folder genuinely is not
+   * offered any more.
+   */
+  const [storedScopeId, setStoredScopeId] = useState<string | null>(() =>
+    readStoredChapterFolderId(getCurrentUserEmail()),
+  );
+  const selectedFolderId =
+    storedScopeId !== null &&
+    scopeFolders.some((folder) => folder.id === storedScopeId)
+      ? storedScopeId
+      : null;
+
+  const scan = useChapterFolderScan();
+
+  const chooseFolder = (folderId: string): void => {
+    setStoredScopeId(folderId);
+    writeChapterScopeFolder(getCurrentUserEmail(), folderId);
+    // A new scope invalidates the previous folder's summary: it described a
+    // DIFFERENT folder, and leaving it up would attribute its counts to the new
+    // selection.
+    scan.cancel();
+  };
 
   /**
    * The six options are the same for every category, so they are built once per
@@ -341,6 +535,160 @@ export function SkipSegmentsSection(): React.JSX.Element {
                   </div>
                 );
               })}
+            </div>
+
+            {/* ---- Folder scope --------------------------------------------
+                Chapters are read per FILE, so a folder setting needs a folder
+                to act on. This row pair is the minimum: pick the folder, then
+                press the button. Nothing here scans on its own — the whole
+                feature is on-demand by design (see folderScan's header). */}
+            <div
+              data-testid={SCOPE_ROW_TESTID}
+              className={`${CHILD_ROW_CLASS} justify-between gap-4`}
+            >
+              <span className="flex items-center gap-4 min-w-0">
+                <span className={CHILD_TILE_CLASS}>
+                  <FolderSearch
+                    aria-hidden="true"
+                    className={CHILD_ICON_CLASS}
+                  />
+                </span>
+                <p className={SECTION_CHILD_LABEL_CLASS}>
+                  {t("skip_segments.chapter_scan.folder")}
+                </p>
+              </span>
+
+              <div className="shrink-0">
+                {!isHydrated && scopeFolders.length === 0 ? (
+                  // The roots hydrate after boot, so an empty list at this
+                  // moment is not proof that there is nothing to scan: showing
+                  // "no folders" would be a claim the data has not earned yet.
+                  <div className="flex flex-col gap-1.5 items-end">
+                    {Array.from({ length: SCOPE_LOADING_ROWS }).map(
+                      (_value, index) => (
+                        <Skeleton key={index} className="h-4 w-32 rounded" />
+                      ),
+                    )}
+                  </div>
+                ) : scopeFolders.length === 0 ? (
+                  <p className="text-sm text-gray-500 dark:text-gray-400 max-w-[220px] text-right">
+                    {t("skip_segments.chapter_scan.no_folders")}
+                  </p>
+                ) : (
+                  <div data-testid={SCOPE_SELECT_TESTID}>
+                    <OptionDropdown
+                      ariaLabel={t("skip_segments.chapter_scan.folder")}
+                      value={selectedFolderId ?? ""}
+                      options={[
+                        {
+                          value: "",
+                          label: t("skip_segments.chapter_scan.none"),
+                        },
+                        ...scopeFolders.map((folder) => ({
+                          value: folder.id,
+                          label: folder.name,
+                        })),
+                      ]}
+                      triggerClassName={SCOPE_DROPDOWN_TRIGGER_CLASS}
+                      menuClassName={SCOPE_DROPDOWN_MENU_CLASS}
+                      onChange={chooseFolder}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* The scan row: button + progress + summary. All three live in ONE
+                row so the panel gains a single line, matching the indent-only
+                hierarchy this section already uses. */}
+            <div
+              className={`${CHILD_ROW_CLASS} justify-between gap-4 items-start`}
+            >
+              <span className="flex items-center gap-4 min-w-0">
+                <span className={CHILD_TILE_CLASS}>
+                  <ScanLine aria-hidden="true" className={CHILD_ICON_CLASS} />
+                </span>
+                <p className={SECTION_CHILD_LABEL_CLASS}>
+                  {t("skip_segments.chapter_scan.scan_row")}
+                </p>
+              </span>
+
+              <div className="flex flex-col items-end gap-2 shrink-0 max-w-[260px]">
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid={SCOPE_SCAN_TESTID}
+                    disabled={
+                      selectedFolderId === null ||
+                      scan.state.status === "scanning"
+                    }
+                    onClick={() => {
+                      if (selectedFolderId === null) return;
+                      scan.start(selectedFolderId);
+                    }}
+                    className={`${PRIMARY_BUTTON_CLASS} px-4 py-2 text-xs`}
+                  >
+                    {scan.state.status === "scanning"
+                      ? t("skip_segments.chapter_scan.scanning")
+                      : t("skip_segments.chapter_scan.scan")}
+                  </button>
+                  {scan.state.status === "scanning" ? (
+                    <button
+                      type="button"
+                      data-testid={SCOPE_CANCEL_TESTID}
+                      onClick={scan.cancel}
+                      className={`${SECONDARY_BUTTON_CLASS} px-3 py-2 text-xs`}
+                    >
+                      {t("skip_segments.chapter_scan.cancel")}
+                    </button>
+                  ) : null}
+                </div>
+
+                {scan.state.status === "scanning" ? (
+                  <div
+                    data-testid={SCOPE_PROGRESS_TESTID}
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={scan.state.progress.total}
+                    aria-valuenow={scan.state.progress.done}
+                    aria-label={t("skip_segments.chapter_scan.progress")}
+                    className="w-full flex flex-col gap-1"
+                  >
+                    <div className={PROGRESS_TRACK_CLASS}>
+                      <div
+                        className={PROGRESS_FILL_CLASS}
+                        style={{
+                          width: `${String(progressPercent(scan.state.progress))}%`,
+                        }}
+                      />
+                    </div>
+                    <p className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">
+                      {t("skip_segments.chapter_scan.progress_count", {
+                        count: scan.state.progress.done,
+                        total: scan.state.progress.total,
+                      })}
+                    </p>
+                  </div>
+                ) : null}
+
+                {scan.state.status === "done" ? (
+                  <p
+                    data-testid={SCOPE_SUMMARY_TESTID}
+                    className="text-xs text-gray-500 dark:text-gray-400"
+                  >
+                    {summaryText(t, scan.state.summary)}
+                  </p>
+                ) : null}
+
+                {scan.state.status === "failed" ? (
+                  <p
+                    data-testid={SCOPE_SUMMARY_TESTID}
+                    className="text-xs text-amber-600 dark:text-amber-400"
+                  >
+                    {failureText(t, scan.state.reason)}
+                  </p>
+                ) : null}
+              </div>
             </div>
           </div>
         ) : null}

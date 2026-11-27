@@ -2,7 +2,7 @@ import { driveFetch, FOLDER_MIME } from "./driveApi";
 import type { DriveFileItem, DriveFolderItem } from "./driveApi";
 import { authHeaders, DRIVE_FILES_URL } from "./driveFiles";
 import { PAGINATION_PAGE_SIZE } from "./driveConstants";
-import { getFolderMediaQuery } from "./audioQuery";
+import { getFolderMediaQuery, getFolderVideoQuery } from "./audioQuery";
 
 // Worst-case safety cap: 10 pages = up to 10,000 results per call. Guards
 // against a misbehaving server that keeps issuing nextPageToken forever.
@@ -155,6 +155,36 @@ export async function listFolderAudioFiles(
     "list folder audio files",
     signal,
   );
+}
+
+// List a folder's immediate VIDEO files (getFolderVideoQuery builds that
+// condition), with every page aggregated.
+//
+// Separate from `listFolderAudioFiles` on purpose: that one is the audio|video
+// union with subfolders included, which is the right shape for "add folder to
+// queue" but the WRONG shape for a chapter scan — the scan wants exactly the
+// video files of THIS folder, no subfolders to walk, and no audio file it would
+// have to skip again after paying for the listing.
+//
+// `size` and `modifiedTime` are both in the fields mask because they ARE the
+// cache key the scan checks against: without them every file would look
+// version-less (size 0 / time "") and a re-encode could never invalidate its own
+// row. Both come straight from the listing, so no `Track` field is needed.
+export async function listFolderVideoFiles(
+  token: string,
+  folderId: string,
+  signal?: AbortSignal,
+): Promise<DriveFileItem[]> {
+  const files = await fetchAllPages<DriveFileItem>(
+    token,
+    getFolderVideoQuery(folderId),
+    "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+    "list folder video files",
+    signal,
+  );
+  // The query includes FOLDER_MIME so a folder-shaped row can legitimately come
+  // back; the scan only ever wants files.
+  return files.filter((file) => file.mimeType !== FOLDER_MIME);
 }
 
 // List EVERY immediate child of a folder (files, subfolders, shortcuts) —

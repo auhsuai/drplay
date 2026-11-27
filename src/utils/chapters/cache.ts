@@ -198,6 +198,42 @@ export async function writeCachedChapters(
   }
 }
 
+/**
+ * Delete every cached answer for one file, for the CURRENT account.
+ *
+ * The folder scan is the caller: a file that left the folder can never be asked
+ * for again (no play, no scan reaches that id with THIS folder's listing), so
+ * its rows are unreachable for good and only take space and quota. Scoped by
+ * `[userEmail+trackId]` — the same index `writeCachedChapters` deletes through —
+ * so a second account's rows for the same Drive id are never touched.
+ *
+ * Returns the number of rows removed, which is what the scan reports as
+ * "removed"; 0 is a normal answer (a file that was never read).
+ *
+ * Failures are logged and swallowed: the cache is an optimisation, and a scan
+ * must not fail because a cleanup delete did.
+ */
+export async function deleteCachedChaptersForTrack(
+  trackId: string,
+): Promise<number> {
+  const email = resolveRealUserEmail();
+  if (email === null) return 0;
+
+  try {
+    return await db.chapters
+      .where("[userEmail+trackId]")
+      .equals([email, trackId])
+      .delete();
+  } catch (err: unknown) {
+    void captureError({
+      level: "warn",
+      source: SOURCE,
+      message: `delete-failed: ${classifyError(err)}`,
+    });
+    return 0;
+  }
+}
+
 /** Test-only: drop the chapter cache (schema tests share one fake IndexedDB). */
 export async function clearChapterCacheForTest(): Promise<void> {
   await db.chapters.clear();

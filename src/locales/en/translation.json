@@ -590,9 +590,6 @@
   "cancel": "Cancel",
   "ok": "OK",
   "recent": {
-    "col_last_played": "Last played"
-  },
-  "recent": {
     "col_last_played": "Last played",
     "empty_title": "Nothing played yet",
     "empty_subtitle": "Tracks you play will show up here."
@@ -617,6 +614,34 @@
       "mode_hint_manual": "A prompt appears; press Enter or click it to skip.",
       "categories": "Skip these categories",
       "categories_hint": "Turning a category off keeps its markers on the seek bar."
+    },
+    "chapter_scan": {
+      "folder": "Chapter folder",
+      "none": "No folder",
+      "no_folders": "Pick a library folder first.",
+      "scan_row": "Scan chapters",
+      "scan": "Scan now",
+      "scanning": "Scanning...",
+      "cancel": "Stop",
+      "progress": "Scan progress",
+      "progress_count_one": "{{count}} of {{total}} files",
+      "progress_count_other": "{{count}} of {{total}} files",
+      "result_reused_one": "{{count}} already scanned",
+      "result_reused_other": "{{count}} already scanned",
+      "result_fetched_one": "{{count}} new",
+      "result_fetched_other": "{{count}} new",
+      "result_changed_one": "{{count}} changed",
+      "result_changed_other": "{{count}} changed",
+      "result_removed_one": "{{count}} removed",
+      "result_removed_other": "{{count}} removed",
+      "result_failed_one": "{{count}} failed",
+      "result_failed_other": "{{count}} failed",
+      "result_empty": "Nothing to scan in this folder.",
+      "cancelled": "Stopped",
+      "list_failed": "Couldn't list that folder. Try again.",
+      "error_no_account": "Sign in again to scan chapters.",
+      "error_no_token": "Your session expired. Sign in again to scan.",
+      "error_unknown": "The scan couldn't finish. Try again."
     },
     "action": {
       "off": "Off",

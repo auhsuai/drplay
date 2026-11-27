@@ -570,9 +570,6 @@
     "toggle_order": "Đổi thứ tự"
   },
   "pagination": {
-    "page": "Trang"
-  },
-  "pagination": {
     "page": "Trang",
     "prev": "Trước",
     "next": "Tiếp"
@@ -592,9 +589,6 @@
   "loading": "Đang tải…",
   "cancel": "Hủy",
   "ok": "OK",
-  "recent": {
-    "col_last_played": "Nghe gần đây nhất"
-  },
   "recent": {
     "col_last_played": "Nghe gần đây nhất",
     "empty_title": "Chưa nghe gì cả",
@@ -620,6 +614,34 @@
       "mode_hint_manual": "Hiện nút nhắc; bấm Enter hoặc bấm nút để bỏ qua.",
       "categories": "Bỏ qua các loại này",
       "categories_hint": "Tắt một loại vẫn giữ vạch màu trên thanh tua."
+    },
+    "chapter_scan": {
+      "folder": "Thư mục chương",
+      "none": "Không chọn thư mục",
+      "no_folders": "Hãy chọn thư mục thư viện trước.",
+      "scan_row": "Quét chương",
+      "scan": "Quét ngay",
+      "scanning": "Đang quét...",
+      "cancel": "Dừng",
+      "progress": "Tiến độ quét",
+      "progress_count_one": "{{count}} / {{total}} tệp",
+      "progress_count_other": "{{count}} / {{total}} tệp",
+      "result_reused_one": "{{count}} đã quét trước đó",
+      "result_reused_other": "{{count}} đã quét trước đó",
+      "result_fetched_one": "{{count}} tệp mới",
+      "result_fetched_other": "{{count}} tệp mới",
+      "result_changed_one": "{{count}} tệp đã đổi",
+      "result_changed_other": "{{count}} tệp đã đổi",
+      "result_removed_one": "{{count}} tệp đã xoá",
+      "result_removed_other": "{{count}} tệp đã xoá",
+      "result_failed_one": "{{count}} tệp lỗi",
+      "result_failed_other": "{{count}} tệp lỗi",
+      "result_empty": "Thư mục này không có gì để quét.",
+      "cancelled": "Đã dừng",
+      "list_failed": "Không đọc được thư mục này. Thử lại nhé.",
+      "error_no_account": "Đăng nhập lại để quét chương.",
+      "error_no_token": "Phiên đăng nhập đã hết hạn. Đăng nhập lại để quét.",
+      "error_unknown": "Không quét xong được. Thử lại nhé."
     },
     "action": {
       "off": "Tắt",
