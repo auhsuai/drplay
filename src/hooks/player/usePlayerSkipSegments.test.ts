@@ -19,6 +19,7 @@ import { resolveSegmentsForTrack } from "../../utils/skipSegments/repository";
 import {
   applyChapterPrecedence,
   chapterCandidateId,
+  END_GUARD_SECONDS,
 } from "../../utils/skipSegments/logic";
 
 // The engine is a facade singleton; the hook only uses `on`/`seek`/
@@ -455,6 +456,120 @@ describe("usePlayerSkipSegments - chapters are skip candidates (the reported bug
     tick(currentTime, TRACK_DURATION);
   }
 
+  it("skips BOTH of the user's closing chapters in sequence (Ending then Preview)", async () => {
+    // THE REPORTED CASE, end to end through the real tick: the file's last two
+    // chapters are adjacent, every category is on `auto`, and only the FIRST of
+    // the two was skipped.
+    //
+    // `Ending` 1314.547 → 1385.551 is an outro; `Preview` 1385.551 → 1418.016 is
+    // the preview, ending 0.032s before the 1418.048s track. Two independent
+    // defects conspired:
+    //  A) the end guard REFUSED the preview because it ends within 50ms of the
+    //     duration, so %Preview never skipped at all;
+    //  B) after the Ending skip the tick recorded the OBSERVED pre-seek playhead
+    //     as `previousTime`, so the next tick saw a ~70s "delta" and treated a
+    //     player-initiated jump as a user seek.
+    await mountAndLoad([], { resolution: chapterResolution() });
+    setEveryCategory("auto");
+
+    // 0. Playback is already running just before the ending (inside `Parte B`,
+    //    main content, so there is nothing to act on). This makes the FIRST skip
+    //    a natural entry rather than the first-tick bypass.
+    trackTick(1314.3);
+    expect(audioMock.seek).not.toHaveBeenCalled();
+
+    // 1. Natural playback enters the ending: skip to its end, which is exactly
+    //    where the preview begins.
+    trackTick(1315);
+    expect(audioMock.seek).toHaveBeenLastCalledWith(1385.551);
+    expect(store().skippedIds).toEqual([chapterId(1314.547, "outro")]);
+
+    // 2. The player reports its landing on the next tick. The engine snaps the
+    //    clock to the seek target and force-emits it (mpvAudio's seek-ack path),
+    //    so this tick arrives at exactly 1385.551 — the instant `Ending` ends
+    //    and `Preview` begins (half-open ranges). Without fix B this tick is
+    //    compared against 1315 and refused as a 70s "user seek".
+    trackTick(1385.551);
+
+    // 3. The preview is skipped too, clamped just short of the duration.
+    expect(audioMock.seek).toHaveBeenCalledTimes(2);
+    // Named constants rather than indexing the mock's `any[][]` call log: the
+    // destination is exactly `duration - END_GUARD_SECONDS`, which is what both
+    // bounds below restate.
+    const previewTarget = TRACK_DURATION - END_GUARD_SECONDS;
+    expect(audioMock.seek).toHaveBeenNthCalledWith(2, previewTarget);
+    expect(previewTarget).toBeGreaterThanOrEqual(TRACK_DURATION - 0.05);
+    expect(previewTarget).toBeLessThan(TRACK_DURATION);
+    expect(previewTarget).toBeGreaterThan(1385.551);
+    expect(store().skippedIds).toEqual([
+      chapterId(1314.547, "outro"),
+      chapterId(1385.551, "preview"),
+    ]);
+    expect(store().activePrompt).toBeNull();
+  });
+
+  it("skips THREE contiguous auto chapters in order (the adjacency chain)", async () => {
+    // Bug B's minimal proof: back-to-back segments where each skip lands exactly
+    // on the next one's start. The player reports the seek target on the next
+    // tick; that must count as a natural entry for the NEW segment, not as a
+    // 10s "user seek".
+    await mountAndLoad([], {
+      resolution: resolution([
+        segment({ id: "chain-1", start: 10, end: 20, category: "intro" }),
+        segment({ id: "chain-2", start: 20, end: 30, category: "sponsor" }),
+        segment({ id: "chain-3", start: 30, end: 40, category: "recap" }),
+      ]),
+    });
+    setEveryCategory("auto");
+
+    tick(10.2);
+    expect(audioMock.seek).toHaveBeenLastCalledWith(20);
+    expect(store().skippedIds).toEqual(["chain-1"]);
+
+    tick(20.05);
+    expect(audioMock.seek).toHaveBeenLastCalledWith(30);
+    expect(store().skippedIds).toEqual(["chain-1", "chain-2"]);
+
+    tick(30.05);
+    expect(audioMock.seek).toHaveBeenLastCalledWith(40);
+    expect(store().skippedIds).toEqual(["chain-1", "chain-2", "chain-3"]);
+    expect(audioMock.seek).toHaveBeenCalledTimes(3);
+  });
+
+  it("still refuses after a REAL user seek forward (the seek rule survives)", async () => {
+    // The contrast case for Bug B: a jump that the PLAYER did not perform is
+    // still a deliberate landing. The tick sees a playhead that moved ~70s
+    // without a skip having happened, which is exactly a user scrub.
+    await mountAndLoad([], { resolution: chapterResolution() });
+    setEveryCategory("auto");
+
+    // Watch the track from its opening (nothing to skip there — main content).
+    trackTick(400);
+    expect(audioMock.seek).not.toHaveBeenCalled();
+
+    // The user drags the playhead into the ending. No skip happened on the
+    // previous tick, so `previousTime` is the real 400s playhead and
+    // delta ≈ 915s: not a natural entry, so this tick must refuse.
+    trackTick(1315);
+    expect(audioMock.seek).not.toHaveBeenCalled();
+    expect(store().skippedIds).toEqual([]);
+  });
+
+  it("treats a user seek BACKWARD as a deliberate landing too", async () => {
+    // Same rule, negative delta: scrubbing backwards into a chapter must not be
+    // undone by an auto-skip.
+    await mountAndLoad([], { resolution: chapterResolution() });
+    setEveryCategory("auto");
+
+    trackTick(400);
+    trackTick(200);
+    expect(audioMock.seek).not.toHaveBeenCalled();
+
+    // Backwards into the intro without any skip in between.
+    trackTick(10);
+    expect(audioMock.seek).not.toHaveBeenCalled();
+  });
+
   it("offers a chapter prompt inside a classified chapter with NO user segments", async () => {
     await mountAndLoad([], { resolution: chapterResolution() });
 
@@ -518,16 +633,19 @@ describe("usePlayerSkipSegments - chapters are skip candidates (the reported bug
     expect(store().activePrompt?.id).toBe(chapterId(1385.551, "preview"));
   });
 
-  it("applies the end-of-track guard to a chapter like any other candidate", async () => {
+  it("applies the end clamp to a chapter instead of refusing the skip", async () => {
     await mountAndLoad([], { resolution: chapterResolution() });
     setEveryCategory("auto");
 
-    // `Adelanto` ends 0.032s before the track does, i.e. inside
-    // `END_GUARD_SECONDS`: seeking there would race the player's own `ended`.
+    // `Adelanto` ends 0.032s before the track does, i.e. INSIDE
+    // `END_GUARD_SECONDS`. The guard exists so we never land on the very end
+    // (that races the player's own `ended`), not to keep the preview playing:
+    // the skip still happens, its DESTINATION moves just short of the end.
     trackTick(1390);
 
-    expect(audioMock.seek).not.toHaveBeenCalled();
-    expect(store().skippedIds).toEqual([]);
+    expect(audioMock.seek).toHaveBeenCalledWith(TRACK_DURATION - 0.05);
+    expect(store().skippedIds).toEqual([chapterId(1385.551, "preview")]);
+    expect(store().activePrompt).toBeNull();
   });
 
   it("drops a chapter that lies past the track duration", async () => {
@@ -875,31 +993,60 @@ describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
     return vi.mocked(module.loadChaptersForTrack);
   }
 
-  it("does NOT read chapters before the engine reports real audio", async () => {
+  it("reads the chapters on the LOAD, not on first-audio", async () => {
     const read = await readerMock();
     read.mockClear();
     resolveWith([]);
 
     await mountAndLoad([], { ready: false });
 
-    // Mounted, resolved, playing... and no chapter request yet: the read must
-    // never sit in front of the first byte of the stream.
+    // The reported bug: the video played for several seconds before the bands
+    // appeared, because the read only started at `first-audio` (the first REAL
+    // time-pos push, i.e. after the first decoded frame). It must start with the
+    // load — BEFORE any audio has been confirmed.
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+    expect(store().hasRealPlayback).toBe(false);
+
+    // And `first-audio` must not cause a SECOND read of a settled answer: that
+    // would be a wasted round trip to Drive on every play.
+    emitFirstAudio();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read before a track exists", async () => {
+    const read = await readerMock();
+    read.mockClear();
+
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // No track, so nothing to read and no reason to spend a request.
     expect(read).not.toHaveBeenCalled();
 
-    emitFirstAudio();
-
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack(), isPlaying: true });
+    });
     await waitFor(() => {
       expect(read).toHaveBeenCalledTimes(1);
     });
   });
 
-  it("reads with the track's own identity and the UI locale", async () => {
+  it("reads with the track's own identity, the UI locale and the player duration", async () => {
     const read = await readerMock();
     read.mockClear();
+    audioMock.getDuration.mockReturnValue(1418.048);
     resolveWith([]);
 
     await mountAndLoad([], { ready: false });
-    emitFirstAudio();
 
     await waitFor(() => {
       expect(read).toHaveBeenCalledTimes(1);
@@ -908,8 +1055,80 @@ describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
       expect.objectContaining({
         trackId: TRACK_ID,
         containerHint: undefined,
+        // The player's OWN length, so the Rust reader does not spend two extra
+        // Drive round trips reading the file's Info for a value in hand.
+        trackDuration: 1418.048,
       }),
     );
+  });
+
+  it("sends NO duration when the engine has not reported one yet", async () => {
+    const read = await readerMock();
+    read.mockClear();
+    // 0 is what `getDuration()` reports before mpv pushes the property. It is
+    // not a track length, so it must travel as "unknown" and let the reader fall
+    // back to the file's own Info.
+    audioMock.getDuration.mockReturnValue(0);
+    resolveWith([]);
+
+    await mountAndLoad([], { ready: false });
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({ trackDuration: undefined }),
+    );
+  });
+
+  it("retries ONCE at first-audio when the early read could not ask", async () => {
+    const read = await readerMock();
+    read.mockClear();
+    // "no-port": the proxy was not up when the load-time read ran.
+    read.mockResolvedValue({ status: "skipped", reason: "no-port" });
+    resolveWith([]);
+
+    await mountAndLoad([], { ready: false });
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    // By `first-audio` the proxy is certainly up, so this is the one moment a
+    // second attempt is both cheap and likely to succeed.
+    read.mockResolvedValue({ status: "none", reason: "no_chapters" });
+    emitFirstAudio();
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+
+    // A THIRD first-audio (a re-emit) must not re-arm it: one retry per load.
+    emitFirstAudio();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry at first-audio when the early read already answered", async () => {
+    const read = await readerMock();
+    read.mockClear();
+    read.mockResolvedValue({ status: "none", reason: "no_chapters" });
+    resolveWith([]);
+
+    await mountAndLoad([], { ready: false });
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    emitFirstAudio();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // "This file has no chapters" is a verdict, not a transient failure: asking
+    // again would return the same answer and cost a round trip.
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it("publishes the chapters into the store and re-resolves the segments", async () => {
@@ -927,7 +1146,6 @@ describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
     resolveWith([]);
 
     await mountAndLoad([], { ready: false });
-    emitFirstAudio();
 
     await waitFor(() => {
       expect(store().chapters.map((item) => item.title)).toEqual(["Opening"]);
@@ -942,6 +1160,70 @@ describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
     );
   });
 
+  it("keeps the chapters when a re-resolution started BEFORE the read landed", async () => {
+    // The early read now RACES the DB read, so this ordering is legal and must
+    // not lose the bands: the DB answer was computed against an empty chapter
+    // list, and the chapter answer arrives while it is in flight.
+    const read = await readerMock();
+    const chapter = {
+      title: "Opening",
+      start: 5,
+      end: 95,
+      duration: 300,
+      kind: "intro" as const,
+      score: 10,
+      reason: "exact:en:opening",
+    };
+    read.mockResolvedValue({ status: "chapters", chapters: [chapter] });
+
+    // Every DB read is held open by hand, so the chapter read certainly lands
+    // while one is in flight.
+    const pending: Array<(value: TrackSkipResolution) => void> = [];
+    mockedResolve.mockImplementation(
+      () =>
+        new Promise<TrackSkipResolution>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack(), isPlaying: true });
+    });
+    await waitFor(() => {
+      expect(pending.length).toBeGreaterThanOrEqual(1);
+    });
+
+    // The chapter read lands and republishes into the store.
+    await waitFor(() => {
+      expect(store().chapters.map((item) => item.title)).toEqual(["Opening"]);
+    });
+
+    // Now the STALE DB answer settles: it was computed with no chapters, so
+    // publishing it would wipe `segments` back to the pre-chapter view and
+    // nothing would re-run until the user edited a row.
+    await act(async () => {
+      for (const settle of pending.splice(0)) {
+        settle({
+          active: [],
+          chapterSuppressed: [],
+          fileSegmentCount: 0,
+          folderLevelCount: 0,
+        });
+      }
+      await Promise.resolve();
+    });
+    // The discarded answer triggers the re-take, which must carry the chapters.
+    await waitFor(() => {
+      expect(mockedResolve).toHaveBeenLastCalledWith(
+        expect.objectContaining({ chapters: [chapter] }),
+      );
+    });
+    expect(store().chapters.map((item) => item.title)).toEqual(["Opening"]);
+  });
+
   it("drops a read that lands after the track changed", async () => {
     const read = await readerMock();
     let settle: (value: unknown) => void = () => undefined;
@@ -954,7 +1236,6 @@ describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
     resolveWith([]);
 
     await mountAndLoad([], { ready: false });
-    emitFirstAudio();
 
     // The user skips to the next track while the read is still in flight.
     resolveWith([]);
@@ -1010,6 +1291,114 @@ describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
     read.mockResolvedValue({ status: "none", reason: "no_chapters" });
   });
 });
+
+describe("usePlayerSkipSegments - the prompt gate is NOT the chapter gate", () => {
+  beforeEach(() => {
+    setEveryCategory("ask");
+    audioMock.getDuration.mockReturnValue(1418.048);
+  });
+
+  /**
+   * The guard that must survive any future "the chapters are already loaded, so
+   * why wait?" optimisation.
+   *
+   * Chapters arriving early is a PAINT improvement. Opening the prompt early
+   * would be a behaviour change: a track that has decoded no audio has an
+   * unverified playhead, and offering a skip on it can seek a file that is still
+   * buffering. So this test loads a full chapter list BEFORE `first-audio`, then
+   * ticks inside the intro, and demands silence.
+   */
+  const INTRO_CHAPTER = {
+    title: "Intro",
+    start: 0,
+    end: 26.151,
+    duration: 1418.048,
+    kind: "intro" as const,
+    score: 10,
+    reason: "exact:en:intro",
+  };
+
+  it("offers NO skip before first-audio even though the chapters are loaded", async () => {
+    const module = await import("../../utils/chapters/reader");
+    const read = vi.mocked(module.loadChaptersForTrack);
+    read.mockClear();
+    read.mockResolvedValue({ status: "chapters", chapters: [INTRO_CHAPTER] });
+    resolveWith([]);
+
+    await mountAndLoad([], {
+      ready: false,
+      resolution: chapterResolutionFor([INTRO_CHAPTER]),
+    });
+
+    // The bands really are loaded — this is the whole point of the test.
+    await waitFor(() => {
+      expect(store().chapters.map((item) => item.title)).toEqual(["Intro"]);
+    });
+    expect(store().hasRealPlayback).toBe(false);
+
+    // A tick deep inside the intro, from the engine's synthetic interpolator.
+    tick(5, 1418.048);
+
+    // No prompt, no seek: `first-audio` is what proves the stream is real.
+    expect(store().activePrompt).toBeNull();
+    expect(audioMock.seek).not.toHaveBeenCalled();
+
+    // ...and the very next tick AFTER the engine confirms audio does offer it,
+    // so this test cannot pass by the feature simply being broken.
+    emitFirstAudio();
+    tick(5.4, 1418.048);
+
+    expect(store().activePrompt?.source).toBe("chapter");
+    expect(store().activePrompt?.start).toBe(0);
+  });
+
+  it("does not AUTO-skip before first-audio even though the chapters are loaded", async () => {
+    setEveryCategory("auto");
+    const module = await import("../../utils/chapters/reader");
+    const read = vi.mocked(module.loadChaptersForTrack);
+    read.mockClear();
+    read.mockResolvedValue({ status: "chapters", chapters: [INTRO_CHAPTER] });
+    resolveWith([]);
+
+    await mountAndLoad([], {
+      ready: false,
+      resolution: chapterResolutionFor([INTRO_CHAPTER]),
+    });
+    await waitFor(() => {
+      expect(store().chapters.map((item) => item.title)).toEqual(["Intro"]);
+    });
+
+    tick(5, 1418.048);
+
+    // Auto mode is the more dangerous path: it MOVES the playhead. Loaded
+    // chapters must not be enough to make it act.
+    expect(audioMock.seek).not.toHaveBeenCalled();
+    expect(store().skippedIds).toEqual([]);
+
+    emitFirstAudio();
+    tick(5.4, 1418.048);
+
+    expect(audioMock.seek).toHaveBeenCalledWith(26.151);
+  });
+});
+
+/** A resolution built from classified chapters, using the real precedence. */
+function chapterResolutionFor(
+  chapters: ReadonlyArray<{
+    title: string;
+    start: number;
+    end: number;
+    kind: string | null;
+  }>,
+): TrackSkipResolution {
+  const precedence = applyChapterPrecedence([], chapters, TRACK_ID);
+  return {
+    active: precedence.active,
+    chapterSuppressed: precedence.suppressed,
+    fileSegmentCount: 0,
+    folderLevelCount: 0,
+  };
+}
 
 describe("usePlayerSkipSegments - chapter precedence toast (Part D)", () => {
   /** A resolution whose file segment was dropped by chapter metadata. */

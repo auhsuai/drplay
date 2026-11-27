@@ -53,6 +53,14 @@ export class EngineSession {
    *  loadfile into the dying process. */
   private restartInFlight: Promise<void> | null = null;
   private proxyPort: number | null = null;
+  /** Shared in-flight `stream_proxy_start`, so concurrent callers join it.
+   *
+   * Distinct from `proxyPort`: that holds the RESOLVED port, this holds the
+   * pending start. Both are needed because the port is only assigned once the
+   * invoke resolves, leaving a window in which every caller would otherwise
+   * issue its own start. The chapter reader lives in that window by design (it
+   * begins at load time, next to the player's own `loadTrack`). */
+  private portPromise: Promise<number> | null = null;
   private readonly deps: EngineSessionDeps;
 
   constructor(deps: EngineSessionDeps) {
@@ -106,6 +114,10 @@ export class EngineSession {
     // revive timers/state (RC-1).
     this.engineConnValue = null;
     this.proxyPort = null;
+    // The in-flight start belongs to the teardown too: a caller that joined it
+    // must not keep a reference after the engine is gone (the next play starts a
+    // fresh one).
+    this.portPromise = null;
   }
 
   /** onEngineClosed: mpv died without an end-file — reset lifecycle so the
@@ -215,17 +227,43 @@ export class EngineSession {
   }
 
   public async ensureProxyPort(): Promise<number> {
-    if (this.proxyPort === null) {
-      // Why (D8): a hung stream_proxy_start reply must not hold the playback
-      // attempt open forever. The timeout throws before the assignment, so
-      // proxyPort stays null — the next attempt re-invokes (Rust side is
-      // idempotent) and a late reply can never write a stale port.
-      this.proxyPort = await withStallQueryTimeout(
-        invoke<number>(TAURI_COMMANDS.streamProxyStart),
-        PROXY_START_TIMEOUT_MS,
-      );
+    if (this.proxyPort !== null) return this.proxyPort;
+    // Why the in-flight promise is shared: `proxyPort` is only written AFTER the
+    // await resolves, so two concurrent callers used to both see `null` and both
+    // invoke `stream_proxy_start`. That is what the chapter reader meets now that
+    // it starts at load time instead of at `first-audio` — it races the player's
+    // own `loadTrack`, which is exactly the window this dedupe closes. The Rust
+    // command is idempotent (it returns the started port from a mutex-guarded
+    // slot), so the duplicate was never a correctness bug, but it was a wasted
+    // IPC round trip on every first play and a second lock contention against the
+    // very startup it was trying to join.
+    if (this.portPromise) return this.portPromise;
+    // Why (D8): a hung stream_proxy_start reply must not hold the playback
+    // attempt open forever. The timeout throws before the assignment, so
+    // proxyPort stays null — the next attempt re-invokes (Rust side is
+    // idempotent) and a late reply can never write a stale port.
+    const attempt = withStallQueryTimeout(
+      invoke<number>(TAURI_COMMANDS.streamProxyStart),
+      PROXY_START_TIMEOUT_MS,
+    ).then(
+      (port) => {
+        this.proxyPort = port;
+        return port;
+      },
+      (error: unknown) => {
+        // A failed start is not memoized: the next caller must be allowed to try
+        // again (the comment above describes the same intent for `proxyPort`).
+        throw error;
+      },
+    );
+    this.portPromise = attempt;
+    try {
+      return await attempt;
+    } finally {
+      // Identity check: only this exact attempt owns the memo, so a release (or
+      // a newer attempt after a failed start) is never clobbered here.
+      if (this.portPromise === attempt) this.portPromise = null;
     }
-    return this.proxyPort;
   }
 
   /** True when a tagged event payload cannot drive THIS engine (Fix B3 +

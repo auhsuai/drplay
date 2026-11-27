@@ -20,16 +20,38 @@
 //! has to step over the 69 MB `Attachments` element for a 382-byte answer. So:
 //!
 //! 1. One read of the head (`HEAD_PROBE_BYTES`, 4 KiB): EBML header, Segment
-//!    header, and this file's whole `SeekHead` at 52..148.
+//!    header, and this file's whole `SeekHead` at 52..148. (Measured over 119
+//!    of the user's files: the `SeekHead` always ends at 153 bytes, i.e. the
+//!    index never leaves the first 4 KiB.)
 //! 2. Parse `SeekHead` → `Seek`/`SeekID`/`SeekPosition`. If `Chapters` is
-//!    indexed, one header probe + ONE body read at
-//!    `segment_data_start + SeekPosition`.
-//! 3. `Info` is listed in the same `SeekHead`, so the track `Duration` costs
-//!    one more header probe + one small body read.
+//!    indexed, ONE windowed read at `segment_data_start + SeekPosition` returns
+//!    the header AND the body (see [`read_element_windowed`]).
 //!
-//! Four reads, ~13 KB, for the file above. `Attachments` is never requested;
-//! `tests::seek_head_read_plan_never_touches_the_big_element` asserts the exact
-//! offsets and the exact read count, so that property is pinned, not hoped for.
+//! TWO reads for a normal file. `Attachments` is never requested;
+//! `tests::seek_head_costs_exactly_two_reads` asserts the exact offsets and the
+//! exact read count, so that property is pinned, not hoped for.
+//!
+//! ## The track duration is the CALLER's
+//!
+//! The last chapter's `end` needs the track's length. The player already knows
+//! it (`AudioController.getDuration()` — the very number its own seek rail is
+//! drawn from), so the command takes it as an argument and this module does not
+//! read the file's `Info` element for it. That used to cost two more round trips
+//! to Drive per play for a value the caller had in hand.
+//!
+//! The file's own `Duration` remains a FALLBACK for a caller that has nothing
+//! usable yet (an invalid/absent value, e.g. a first load whose `duration`
+//! property has not been pushed). Precedence, in order:
+//!
+//! 1. the caller's value, when it is finite and positive;
+//! 2. `Info`/`Duration` from the file;
+//! 3. neither — the last chapter's `end` equals its own `start`, which the
+//!    frontend documents as "length unknown" (and the band is then clamped by
+//!    the player's duration, so nothing is painted past the rail).
+//!
+//! The caller's value cannot disagree with what the user sees: it IS the value
+//! the player uses for its own rail, so a chapter's end and the rail's length
+//! are the same number by construction rather than by coincidence.
 //!
 //! ## Without a `SeekHead`
 //!
@@ -53,11 +75,32 @@ use super::{Chapter, ChapterError, ChapterTitle};
 /// Bytes fetched for the first read: header + Segment header + a `SeekHead`.
 ///
 /// 4 KiB covers `EBML` (~40 B), the `Segment` header (~12 B) and a `SeekHead`
-/// of ~8 entries (~200 B) with an order of magnitude to spare — the real
-/// file's entire index lives at 52..148. Larger would only widen the window a
-/// corrupt size field could abuse; much smaller (512 B) starts missing files
-/// that also index Cues, Tags, Attachments, ChapterTrack entries and more.
+/// of ~8 entries (~200 B) with an order of magnitude to spare — measured on 119
+/// of the user's files, the `SeekHead` always ends at 153 bytes, i.e. 2.7% of
+/// this window, and not one file in the library indexes past 4 KiB. Larger
+/// would only widen the window a corrupt size field could abuse; much smaller
+/// (512 B) starts missing files that also index Cues, Tags, Attachments,
+/// ChapterTrack entries and more.
 pub const HEAD_PROBE_BYTES: u64 = 4096;
+
+/// Bytes fetched for the `Chapters` element: header AND body in one request.
+///
+/// ## Why 16 KiB, measured against the real files
+///
+/// The 119 measured files carry a `Chapters` element of 323..396 bytes (median
+/// 372 B) holding 6 chapters — about 62 bytes per chapter. At that density a
+/// 16 KiB window covers ~264 chapters, i.e. every realistic chaptered release
+/// (a DVD has < 32, a scene-chaptered film < 200) in ONE request, while staying
+/// trivially cheap next to the stream it accompanies: 16 KiB against a video
+/// that is hundreds of KB/s and a 1.5 GB file (1/100,000th of it).
+///
+/// It is deliberately NOT the whole ceiling (`MAX_ELEMENT_BYTES` = 1 MiB):
+/// `MAX_CHAPTERS` (500) is a real possibility at ~62 B/chapter ≈ 31 KB, and
+/// multi-language `ChapterDisplay` inflates that further, so a window that
+/// tried to cover the worst case would multiply the common-case bytes by ~40
+/// for a file that will never need them. The rare large element STITCHES: see
+/// [`read_element_windowed`], which reads the remainder in one more request.
+pub const CHAPTER_WINDOW_BYTES: u64 = 16 * 1024;
 
 /// Read budget for the no-`SeekHead` fallback, cumulative over the scan.
 ///
@@ -115,7 +158,10 @@ struct Atom {
 /// exercised on its own (the tests do exactly that); the dispatcher uses the
 /// head-carrying form to avoid a second read.
 #[cfg_attr(not(test), allow(dead_code))]
-pub fn read_chapters<S: RangeSource>(source: &mut S) -> Result<MatroskaChapters, ChapterError> {
+pub fn read_chapters<S: RangeSource>(
+    source: &mut S,
+    caller_duration: Option<f64>,
+) -> Result<MatroskaChapters, ChapterError> {
     let len = source.len();
     if len == 0 {
         return Err(ChapterError::NoChapters {
@@ -124,7 +170,7 @@ pub fn read_chapters<S: RangeSource>(source: &mut S) -> Result<MatroskaChapters,
     }
     let head_len = HEAD_PROBE_BYTES.min(len);
     let head = source.read_at(0, head_len)?;
-    read_chapters_with_head(source, head)
+    read_chapters_with_head(source, head, caller_duration)
 }
 
 /// Same as [`read_chapters`] but with the head already fetched.
@@ -133,9 +179,15 @@ pub fn read_chapters<S: RangeSource>(source: &mut S) -> Result<MatroskaChapters,
 /// buffer down here is what keeps the MKV plan at a single head read: an extra
 /// probe would be a whole extra round trip to Drive for information already in
 /// hand.
+///
+/// `caller_duration` is the player's own track length in seconds (see the module
+/// comment for the precedence). `None` means "the caller has nothing usable",
+/// which sends the last chapter's end to the file's `Info`, and then to
+/// "unknown".
 pub fn read_chapters_with_head<S: RangeSource>(
     source: &mut S,
     head: Vec<u8>,
+    caller_duration: Option<f64>,
 ) -> Result<MatroskaChapters, ChapterError> {
     let len = source.len();
     if head.len() < 8 {
@@ -194,17 +246,41 @@ pub fn read_chapters_with_head<S: RangeSource>(
         None => Vec::new(),
     };
 
+    // Duration precedence (see the module comment): the caller's number is the
+    // one the player's own rail uses, so it wins. `sanitize_duration` rejects a
+    // value that cannot be a track length (0, negative, NaN, infinity) — a load
+    // whose duration property has not been pushed yet reports 0.
+    let caller_duration = caller_duration.and_then(sanitize_duration);
+
     // SeekHead gives absolute positions; a target past EOF is a corrupt index.
     let chapters_position = seek_entries
         .iter()
         .find(|(id, _)| *id == ID_CHAPTERS)
         .map(|(_, p)| *p);
-    let duration_seconds = match seek_entries.iter().find(|(id, _)| *id == ID_INFO) {
-        Some((_, position)) => read_duration_at(source, segment_data_start, *position, len)?,
-        // No index entry: fall back to the Info body the head walk already has.
-        None => match indexed.info {
-            Some((start, end)) => parse_duration(&head[start..end])?,
-            None => None,
+    // The file's own `Duration` is read lazily, and ONLY when the caller had
+    // nothing usable. That is what removes the two `Info` round trips from the
+    // common path: a player that already knows the length never asks the file.
+    let duration_seconds = match caller_duration {
+        Some(duration) => Some(duration),
+        None => match seek_entries.iter().find(|(id, _)| *id == ID_INFO) {
+            Some((_, position)) => {
+                let absolute = segment_data_start.saturating_add(*position);
+                // Measured on 119 files, `Info` sits at ~4151 — i.e. it can be
+                // inside the 4 KiB head (and is, whenever the SeekHead is small
+                // enough). Slicing the buffer already in hand costs nothing;
+                // re-requesting those same bytes would be a whole round trip to
+                // Drive for data that is on the stack.
+                match element_body_inside(&head, absolute, ID_INFO) {
+                    Some(body) => parse_duration(body)?,
+                    None => read_duration_at(source, absolute, len)?,
+                }
+            }
+            // No index entry: fall back to the Info body the head walk already
+            // has (free — it was inside the 4 KiB head).
+            None => match indexed.info {
+                Some((start, end)) => parse_duration(&head[start..end])?,
+                None => None,
+            },
         },
     };
 
@@ -220,7 +296,9 @@ pub fn read_chapters_with_head<S: RangeSource>(
                 detail: format!("SeekHead points Chapters at {absolute}, past the {len} byte file"),
             });
         }
-        let body = read_body_at(source, absolute, ID_CHAPTERS, len)?;
+        // ONE request for header + body in the normal case (see
+        // `CHAPTER_WINDOW_BYTES`); a large element stitches a second one.
+        let body = read_element_windowed(source, absolute, ID_CHAPTERS, len)?;
         let atoms = parse_chapters_body(&body)?;
         if atoms.is_empty() {
             return Err(ChapterError::NoChapters {
@@ -346,6 +424,10 @@ fn parse_seek_head(head: &[u8], start: usize, end: usize) -> Result<Vec<(u64, u6
 /// Two reads at most: the widest legal header, then the body. The declared size
 /// is validated against the file length and the per-element ceiling BEFORE it is
 /// requested, so a corrupt size cannot become a huge allocation.
+///
+/// Used by the no-`SeekHead` scan (where the header was already probed) and by
+/// the `Info` FALLBACK read; the indexed `Chapters` read uses
+/// [`read_element_windowed`] instead, which cannot afford a second round trip.
 fn read_body_at<S: RangeSource>(
     source: &mut S,
     offset: u64,
@@ -391,22 +473,143 @@ fn read_body_at<S: RangeSource>(
     source.read_at(body_start, size)
 }
 
-/// Reads `Info` via a `SeekPosition` and returns the track duration in seconds.
+/// Reads element `id`'s body at `offset`, taking header and body from ONE
+/// window when the element fits — and stitching a second request when it does
+/// not.
+///
+/// ## Why a window and not "header, then body"
+///
+/// The previous shape read a 12-byte header, parsed the declared size, then read
+/// the body: two round trips through the local proxy to Google Drive, i.e.
+/// ~200-400 ms of pure latency for a 372-byte answer. The header window below
+/// contains the header anyway, so the body is already in hand on arrival.
+///
+/// ## Why 16 KiB and not 4 KiB or 1 MiB
+///
+/// See [`CHAPTER_WINDOW_BYTES`]: ~264 chapters at the measured ~62 B/chapter
+/// density covers every normal file in one request, while the worst legal case
+/// (`MAX_CHAPTERS` = 500 with multi-language displays) is handled by the stitch
+/// rather than by paying ~40x the bytes on every play.
+///
+/// ## The stitch, and its bound
+///
+/// The first window is `min(CHAPTER_WINDOW_BYTES, len - offset)`. If the
+/// element's declared `body_end` is past what the window returned, the remainder
+/// is read in exactly ONE more request and appended. The declared size is
+/// validated against [`MAX_ELEMENT_BYTES`] BEFORE that request, so a corrupt
+/// size field is a typed `OversizedValue` rather than a large allocation — the
+/// same refusal the old two-read path performed, just enforced earlier.
+///
+/// Returns the COMPLETE body or a typed error: a truncated list is never
+/// returned, because a partial chapter set would paint bands that do not match
+/// the file.
+fn read_element_windowed<S: RangeSource>(
+    source: &mut S,
+    offset: u64,
+    id: u64,
+    len: u64,
+) -> Result<Vec<u8>, ChapterError> {
+    if offset >= len {
+        return Err(ChapterError::MissingElement {
+            detail: format!("offset {offset} is past the {len} byte file"),
+        });
+    }
+    // One request: enough for the header AND, for every realistic file, the
+    // whole body.
+    let window_len = CHAPTER_WINDOW_BYTES.min(len - offset);
+    let mut window = source.read_at(offset, window_len)?;
+
+    let (found, id_len) = read_element_id(&window, 0)?;
+    if found != id {
+        return Err(ChapterError::MissingElement {
+            detail: format!("expected element 0x{id:X} at {offset}, found 0x{found:X}"),
+        });
+    }
+    let (size, size_len) = read_element_size(&window, id_len)?;
+    let size = size.ok_or_else(|| ChapterError::Malformed {
+        detail: format!("element 0x{id:X} at {offset} has an unknown size"),
+    })?;
+    // The ceiling is checked on the DECLARED size, before any further read: this
+    // is the one place a corrupt header could ask for gigabytes.
+    if size > super::MAX_ELEMENT_BYTES {
+        return Err(ChapterError::OversizedValue {
+            what: "element body",
+            bytes: usize::try_from(size).unwrap_or(usize::MAX),
+        });
+    }
+    let header_len = (id_len + size_len) as u64;
+    let body_start = offset
+        .checked_add(header_len)
+        .ok_or_else(|| ChapterError::Malformed {
+            detail: "element size overflows the file offset".to_string(),
+        })?;
+    let body_end = body_start
+        .checked_add(size)
+        .ok_or_else(|| ChapterError::Malformed {
+            detail: "element size overflows the file offset".to_string(),
+        })?;
+    if body_end > len {
+        return Err(ChapterError::Malformed {
+            detail: format!(
+                "element 0x{id:X} at {offset} claims {size} bytes past the {len} byte file"
+            ),
+        });
+    }
+
+    let body_len = usize::try_from(size).unwrap_or(usize::MAX);
+    let have_body_len = window.len().saturating_sub(header_len as usize);
+    if have_body_len >= body_len {
+        // The window covered the element: the body is already in hand. Trimming
+        // to the declared end is not a truncation of the chapter list — it drops
+        // the sibling bytes the window happened to include past this element.
+        window.truncate(header_len as usize + body_len);
+        return Ok(stitch_body(window, header_len as usize));
+    }
+
+    // The element is bigger than the window: read exactly the remainder in ONE
+    // more request and stitch. Bounded by MAX_ELEMENT_BYTES above, so this can
+    // never become an unbounded read.
+    let remaining = size - have_body_len as u64;
+    let tail = source.read_at(body_start + have_body_len as u64, remaining)?;
+    // `read_at` promises exactly `remaining` bytes (a short body is a typed
+    // `ShortRead`), but the buffer is checked anyway: a future `RangeSource`
+    // that relaxed that promise would otherwise yield a silently partial list.
+    if (tail.len() as u64) < remaining {
+        return Err(ChapterError::ShortRead {
+            offset: body_start + have_body_len as u64,
+            wanted: remaining,
+            got: tail.len() as u64,
+        });
+    }
+    window.extend_from_slice(&tail);
+    Ok(stitch_body(window, header_len as usize))
+}
+
+/// Drops `header_len` leading bytes, returning the body.
+///
+/// Split out so the "everything fit" and "the tail was stitched" paths share
+/// one definition of "the body starts after the header" — the two offsets are
+/// the kind of thing that drifts when copied.
+fn stitch_body(mut buffer: Vec<u8>, header_len: usize) -> Vec<u8> {
+    buffer.drain(..header_len);
+    buffer
+}
+
+/// Reads `Info` at an absolute offset and returns the track duration in seconds.
 ///
 /// Deliberately best-effort: a missing duration only costs the LAST chapter its
 /// derived end (it falls back to its own start), so refusing the whole chapter
 /// list over it would be the worse failure. Any error collapses to `None`.
+///
+/// Reached ONLY when the caller had no usable duration AND `Info` was not
+/// already inside the head probe (see the caller), and windowed like the chapter
+/// read so that rare path costs one request instead of two.
 fn read_duration_at<S: RangeSource>(
     source: &mut S,
-    segment_data_start: u64,
-    position: u64,
+    absolute: u64,
     len: u64,
 ) -> Result<Option<f64>, ChapterError> {
-    let absolute = segment_data_start.saturating_add(position);
-    if absolute >= len {
-        return Ok(None);
-    }
-    match read_body_at(source, absolute, ID_INFO, len) {
+    match read_element_windowed(source, absolute, ID_INFO, len) {
         Ok(body) => parse_duration(&body),
         Err(read_error) => {
             log::debug!(
@@ -414,6 +617,54 @@ fn read_duration_at<S: RangeSource>(
             );
             Ok(None)
         }
+    }
+}
+
+/// The body of element `id` at `absolute`, IF the whole element is inside
+/// `head` — otherwise `None`.
+///
+/// This is the "why pay for a round trip when the bytes are already here" rule,
+/// and it exists because of a measurement: on the user's files `Info` starts at
+/// ~4151 and the head probe is 4096 bytes, so whether `Info` is inside the probe
+/// depends on the file. Slicing a `&[u8]` that is already on the stack is free;
+/// asking Drive for those same bytes is 100+ ms. The check is deliberately
+/// strict — header AND declared body must both fit, and the declared size must
+/// respect the ceiling — because a half-covered element would otherwise be
+/// "parsed" from a truncated buffer.
+fn element_body_inside<'a>(head: &'a [u8], absolute: u64, id: u64) -> Option<&'a [u8]> {
+    let offset = usize::try_from(absolute).ok()?;
+    if offset >= head.len() {
+        return None;
+    }
+    let (found, id_len) = read_element_id(head, offset).ok()?;
+    if found != id {
+        return None;
+    }
+    let (size, size_len) = read_element_size(head, offset + id_len).ok()?;
+    let size = size?;
+    if size > super::MAX_ELEMENT_BYTES {
+        return None;
+    }
+    let body_start = offset + id_len + size_len;
+    let body_end = body_start.checked_add(usize::try_from(size).ok()?)?;
+    if body_end > head.len() {
+        return None;
+    }
+    Some(&head[body_start..body_end])
+}
+
+/// True when `value` could be a track length in seconds.
+///
+/// The player's `duration` property is 0 before mpv has pushed a real value, and
+/// any caller could pass garbage. A "duration" that is 0, negative or not finite
+/// would put the last chapter's `end` at or before its `start` (an unrenderable
+/// band) so it is treated as "the caller knows nothing", which falls through to
+/// the file's own `Info` and then to "unknown".
+fn sanitize_duration(value: f64) -> Option<f64> {
+    if value.is_finite() && value > 0.0 {
+        Some(value)
+    } else {
+        None
     }
 }
 

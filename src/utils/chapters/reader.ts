@@ -211,11 +211,17 @@ export function isFileVerdict(code: string): boolean {
  * network part: what is cached is what the network bought, and the classifier
  * (pure, microseconds, versioned by the app build) runs on every hit instead of
  * being frozen into the row.
+ *
+ * `trackDuration` is the length the PLAYER is using for its own rail. Handing it
+ * to the command is what lets the Rust reader skip the file's `Info` element —
+ * two Drive round trips for a number we already have. Passing `undefined` is
+ * legal and simply defers to the file's own metadata.
  */
 export async function fetchChapterDtos(input: {
   trackId: string;
   fileSize: number;
   containerHint: string | undefined;
+  trackDuration: number | undefined;
 }): Promise<
   | { status: "chapters"; dtos: ChapterDto[] }
   | { status: "none"; reason: ChapterErrorCode }
@@ -239,12 +245,21 @@ export async function fetchChapterDtos(input: {
   try {
     const dtos = await invoke<ChapterDto[]>(READ_CHAPTERS_COMMAND, {
       // camelCase keys: Tauri v2 maps them onto the command's snake_case
-      // parameters (`track_id`, `port`, `file_size`, `container_hint`), the
-      // same convention `start_file_download`'s `downloadId` uses.
+      // parameters (`track_id`, `port`, `file_size`, `container_hint`,
+      // `track_duration`), the same convention `start_file_download`'s
+      // `downloadId` uses.
       trackId: input.trackId,
       port,
       fileSize: input.fileSize,
       containerHint: input.containerHint ?? null,
+      // `null`, not `undefined`: Tauri maps `Option<f64>` from an explicit null
+      // and an omitted key is ambiguous across versions. Null means "the caller
+      // has no usable duration", which the Rust side sends to the file's Info.
+      trackDuration:
+        input.trackDuration !== undefined &&
+        Number.isFinite(input.trackDuration)
+          ? input.trackDuration
+          : null,
     });
     return { status: "chapters", dtos: filterChapterDtos(dtos) };
   } catch (err: unknown) {
@@ -262,7 +277,16 @@ export async function fetchChapterDtos(input: {
  * `cachedAt` is injected instead of read from a clock so the cache layer stays
  * testable without fake timers, exactly like the rest of the skip/chapter code.
  *
- * This is what the player hook calls after `first-audio`. It NEVER rejects.
+ * This is what the player hook calls as soon as the proxy port exists for a
+ * load. It NEVER rejects.
+ *
+ * `trackDuration` is the player's own track length (its `duration` property),
+ * forwarded to the Rust reader so it does not spend two Drive round trips
+ * reading the file's `Info` for a value the caller already has. Note it is NOT
+ * part of the cache key: the cache stores the raw DTOs and a duration change is
+ * not a re-encode. A chapter whose `end` came from a duration that has since
+ * grown is simply clamped by the player's own rail on the next resolution — the
+ * values cannot disagree because the player's duration wins there too.
  */
 export async function loadChaptersForTrack(input: {
   trackId: string;
@@ -271,6 +295,8 @@ export async function loadChaptersForTrack(input: {
   containerHint: string | undefined;
   /** UI language used to choose between the container's title variants. */
   locale: string;
+  /** Length the player is using, in seconds; `undefined` = not known yet. */
+  trackDuration?: number | undefined;
   cachedAt: number;
 }): Promise<ChapterReadResult> {
   const cached = await readCachedChapters({
@@ -291,6 +317,7 @@ export async function loadChaptersForTrack(input: {
     trackId: input.trackId,
     fileSize: input.fileSize ?? 0,
     containerHint: input.containerHint,
+    trackDuration: input.trackDuration,
   });
 
   if (read.status === "chapters") {

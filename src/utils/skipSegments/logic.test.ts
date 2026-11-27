@@ -8,6 +8,7 @@ import type {
 } from "./types";
 import {
   AUTO_SKIP_MAX_JUMP_SECONDS,
+  END_GUARD_SECONDS,
   MIN_SEGMENT_SECONDS,
   applyChapterPrecedence,
   chapterCandidateId,
@@ -686,20 +687,87 @@ describe("decideAutoSkip", () => {
     ).not.toBeNull();
   });
 
-  it("never seeks to or past the very end of the track", () => {
+  it("never SEEKS to or past the very end of the track, but still skips", () => {
     const segment = makeActive({ start: 10, end: 20 });
-    // duration - end = 0.02, inside the 0.05 end guard.
+    // duration - end = 0.02, inside the 0.05 end guard. The guard clamps the
+    // DESTINATION; it does not cancel the skip. Refusing here is what made a
+    // closing-chapter preview unskippable (the reported bug).
     expect(
-      decideAutoSkip([segment], makeInput({ duration: 20.02 })),
+      decideAutoSkip([segment], makeInput({ duration: 20.02 }))?.target,
+    ).toBe(20.02 - END_GUARD_SECONDS);
+    // Exactly 0.05 away: the clamp is a no-op at the boundary, so the segment's
+    // own end is still a legal destination.
+    expect(
+      decideAutoSkip([segment], makeInput({ duration: 20.05 }))?.target,
+    ).toBe(20);
+    // 0.06 away: untouched, same destination.
+    expect(
+      decideAutoSkip([segment], makeInput({ duration: 20.06 }))?.target,
+    ).toBe(20);
+  });
+
+  it("lands strictly before the duration and never at or past it", () => {
+    const segment = makeActive({ start: 10, end: 20 });
+    for (const duration of [20, 20.01, 20.02, 20.05, 20.5]) {
+      const decision = decideAutoSkip([segment], makeInput({ duration }));
+      // A skip from t=10 is always worth making here, so every case must act…
+      expect(decision).not.toBeNull();
+      // …and it must stop short of the end, whatever the epoch.
+      expect(decision?.target).toBeLessThan(duration);
+      expect(decision?.target).toBeGreaterThan(segment.start);
+    }
+  });
+
+  it("skips a chapter that ends EXACTLY at the duration (the reported shape)", () => {
+    // A next-episode preview ends at the last byte of the file. The old guard
+    // returned null for this — the exact case the user hit.
+    const segment = makeActive({ start: 100, end: 200, category: "preview" });
+    const decision = decideAutoSkip(
+      [segment],
+      makeInput({ time: 100.4, previousTime: 100.1, duration: 200 }),
+    );
+
+    expect(decision).not.toBeNull();
+    expect(decision?.target).toBe(200 - END_GUARD_SECONDS);
+    // Within [duration - END_GUARD_SECONDS, duration) and past the start.
+    expect(decision?.target).toBeGreaterThanOrEqual(200 - END_GUARD_SECONDS);
+    expect(decision?.target).toBeLessThan(200);
+    expect(decision?.target).toBeGreaterThan(segment.start);
+  });
+
+  it("refuses when the CLAMPED remainder is not worth a seek", () => {
+    // The worth-it rule must be measured on the clamped target: a segment that
+    // looks long enough from its declared end but leaves < MIN_SEGMENT_SECONDS
+    // once the end guard is applied is still not worth a jump.
+    const segment = makeActive({ start: 10, end: 20 });
+    // Clamped target is 19.75; entering at 19.5 leaves 0.25s.
+    const decision = decideAutoSkip(
+      [segment],
+      makeInput({ time: 19.5, previousTime: 19.3, duration: 19.8 }),
+    );
+
+    expect(decision).toBeNull();
+
+    // Control: the same entry with room to spare (target 19.95) does skip, so
+    // the refusal above came from the clamped remainder, not from a blanket no.
+    expect(
+      decideAutoSkip(
+        [segment],
+        makeInput({ time: 19.2, previousTime: 19, duration: 20 }),
+      )?.target,
+    ).toBe(19.95);
+  });
+
+  it("refuses when the whole clamped window is already behind the playhead", () => {
+    // duration - END_GUARD_SECONDS <= time: there is nothing ahead to skip to,
+    // so the guard plus the worth-it rule still produce "no action".
+    const segment = makeActive({ start: 10, end: 20 });
+    expect(
+      decideAutoSkip(
+        [segment],
+        makeInput({ time: 19.99, previousTime: 19.8, duration: 20 }),
+      ),
     ).toBeNull();
-    // Exactly 0.05 away is still refused (inclusive guard).
-    expect(
-      decideAutoSkip([segment], makeInput({ duration: 20.05 })),
-    ).toBeNull();
-    // 0.06 away is allowed.
-    expect(
-      decideAutoSkip([segment], makeInput({ duration: 20.06 })),
-    ).not.toBeNull();
   });
 
   it("returns null when too little is left to be worth a jump", () => {
@@ -1315,11 +1383,22 @@ describe("chapter candidates obey the SAME guards as user segments", () => {
     expect(decision).toBeNull();
   });
 
-  it("decideAutoSkip applies the end-of-track guard to a chapter", () => {
+  it("decideAutoSkip clamps a chapter that ends at the track end, and still skips it", () => {
     const segments = candidateOf(290, 300);
 
-    // Seeking to the very end races the player's own `ended` transition (A3).
-    expect(decideAutoSkip(segments, makeInput({ time: 295 }))).toBeNull();
+    // The chapter ends AT the duration. The end guard must not cancel the skip
+    // (that refusal is the reported bug) — it only moves the destination just
+    // short of the end, because seeking to the very end races the player's own
+    // `ended` transition (A3).
+    const decision = decideAutoSkip(
+      segments,
+      makeInput({ time: 290.4, previousTime: 290.1 }),
+    );
+
+    expect(decision).not.toBeNull();
+    expect(decision?.target).toBe(300 - END_GUARD_SECONDS);
+    expect(decision?.target).toBeGreaterThan(290);
+    expect(decision?.target).toBeLessThan(300);
   });
 
   it("decideAutoSkip applies the natural-entry rule to a chapter (A4)", () => {

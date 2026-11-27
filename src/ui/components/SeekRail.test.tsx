@@ -1188,6 +1188,125 @@ describe("SeekRail hover tooltip chapter title", () => {
   });
 });
 
+/**
+ * BUG C — the report's "no tooltip in the Preview region".
+ *
+ * Verified against the user's REAL numbers rather than a guess:
+ * `Ending` 1314.547 → 1385.551, `Preview` 1385.551 → 1418.016, track duration
+ * 1418.048. That file has a 0.032s tail AFTER the last chapter ends, which is
+ * the one region where a bare time (no chapter title) is the CORRECT read-out.
+ *
+ * So this suite pins three facts and invents no fix:
+ * 1. the tooltip paints inside `Preview` and names it;
+ * 2. it paints inside `Ending` too, including while a skip prompt is offered
+ *    (that mutual exclusion was the previous "no tooltip at all" bug and is
+ *    already fixed — this is the regression test that keeps it fixed);
+ * 3. the final 32ms legitimately falls back to a bare time, because no chapter
+ *    covers it. That is correct behaviour, not a defect — see the evidence in
+ *    the test itself.
+ */
+describe("BUG C — tooltip over the user's real closing chapters", () => {
+  const USER_DURATION = 1418.048;
+  const ENDING = { title: "Ending 08", start: 1314.547, end: 1385.551 };
+  const PREVIEW = { title: "Adelanto", start: 1385.551, end: 1418.016 };
+  const userChapters: ClassifiedChapter[] = [
+    makeChapter({ ...ENDING, duration: USER_DURATION, kind: "outro" }),
+    makeChapter({ ...PREVIEW, duration: USER_DURATION, kind: "preview" }),
+  ];
+
+  /** Hover at an absolute TIME on the user's track, returning the read-out. */
+  function hoverAtTime(time: number): string | null {
+    const rail = screen.getByRole("slider");
+    // The rect's WIDTH must be the duration exactly: `useSeekHover` resolves the
+    // read-out as `(clientX / width) * duration`, so any other width would shift
+    // the sampled instant off the boundary being asserted.
+    const rect = {
+      left: 0,
+      right: USER_DURATION,
+      width: USER_DURATION,
+      top: 600,
+      bottom: 604,
+      height: 4,
+      x: 0,
+      y: 600,
+      toJSON: () => undefined,
+    } as DOMRect;
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(rect);
+    act(() => {
+      fireEvent.pointerEnter(rail, { clientX: time, pointerId: 1 });
+    });
+    act(() => {
+      fireEvent.pointerMove(rail, { clientX: time, pointerId: 1 });
+    });
+    return screen.getByTestId("seek-tooltip").textContent;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("names Preview across its whole range, including its very first instant", () => {
+    renderHoverableRail({ duration: USER_DURATION, chapters: userChapters });
+
+    // The half-open convention matters here: 1385.551 is Preview's start and
+    // Ending's exclusive end, so the instant resolves to Preview, not Ending.
+    expect(hoverAtTime(1385.551)).toBe("23:05 - Adelanto");
+    expect(hoverAtTime(1400)).toBe("23:20 - Adelanto");
+    // 1418.0 is still inside [1385.551, 1418.016).
+    expect(hoverAtTime(1418)).toBe("23:38 - Adelanto");
+  });
+
+  it("names Ending across its own range", () => {
+    renderHoverableRail({ duration: USER_DURATION, chapters: userChapters });
+
+    expect(hoverAtTime(1314.547)).toBe("21:54 - Ending 08");
+    expect(hoverAtTime(1350)).toBe("22:30 - Ending 08");
+    // The instant Ending ends belongs to Preview.
+    expect(hoverAtTime(1385.55)).toBe("23:05 - Ending 08");
+  });
+
+  it("keeps the read-out while a skip pill is offered over Preview", () => {
+    // The user's configuration (every category on auto) never offers a pill, but
+    // `ask` produces one over this exact region — and that mutual exclusion was
+    // the earlier "no tooltip at all" bug. This pins the fix at the real range.
+    renderHoverableRail({
+      duration: USER_DURATION,
+      chapters: userChapters,
+      activePrompt: makeSegment({
+        id: "chapter:track-1:1385.551:preview",
+        start: PREVIEW.start,
+        end: PREVIEW.end,
+        category: "preview",
+      }),
+      onSkipPrompt: vi.fn(),
+      canPrompt: true,
+    });
+
+    expect(hoverAtTime(1400)).toBe("23:20 - Adelanto");
+    // Both labels are painted, and the pill is lifted clear of the read-out.
+    expect(screen.getByTestId("skip-prompt")).toBeTruthy();
+    const tooltip = screen.getByTestId("seek-tooltip");
+    expect(document.body.contains(tooltip)).toBe(true);
+    expect(
+      Number.parseFloat(screen.getByTestId("skip-prompt").style.bottom),
+    ).toBeGreaterThan(Number.parseFloat(tooltip.style.bottom));
+  });
+
+  it("falls back to the bare time in the 0.032s tail after the last chapter", () => {
+    // THIS is the only position on the user's file where no title appears, and
+    // it is CORRECT: no chapter covers [1418.016, 1418.048). The read-out is a
+    // positional answer ("what is at this instant"), and at an instant no
+    // chapter describes, a bare timestamp is the honest answer — inventing the
+    // previous chapter's title would claim 0.032s of content is `Adelanto`.
+    renderHoverableRail({ duration: USER_DURATION, chapters: userChapters });
+
+    expect(hoverAtTime(1418.02)).toBe("23:38");
+    // The boundary that matters: one millisecond earlier still names Preview, so
+    // the bare time really is confined to the chapter-less tail.
+    expect(hoverAtTime(1418.01)).toBe("23:38 - Adelanto");
+  });
+});
+
 /** The hoverable harness with a chapters prop the caller can swap mid-test. */
 function HarnessWithChapters({
   chapters,

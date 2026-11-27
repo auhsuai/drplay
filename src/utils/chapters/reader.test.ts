@@ -66,6 +66,7 @@ function load(
     fileSize?: number;
     modifiedTime?: string;
     locale?: string;
+    trackDuration?: number | undefined;
   } = {},
 ) {
   return loadChaptersForTrack({
@@ -74,6 +75,7 @@ function load(
     modifiedTime: overrides.modifiedTime ?? MODIFIED,
     containerHint: "mkv",
     locale: overrides.locale ?? "en",
+    trackDuration: overrides.trackDuration,
     cachedAt: 1_700_000_000_000,
   });
 }
@@ -104,7 +106,64 @@ describe("loadChaptersForTrack — cache behaviour", () => {
       port: 45678,
       fileSize: FILE_SIZE,
       containerHint: "mkv",
+      // No duration supplied: null tells the Rust side to read the file's own
+      // Info for the last chapter's end.
+      trackDuration: null,
     });
+  });
+
+  it("forwards the player's duration so the reader can skip the Info round trips", async () => {
+    invokeMock.mockResolvedValue([dto()]);
+
+    await loadChaptersForTrack({
+      trackId: TRACK_ID,
+      fileSize: FILE_SIZE,
+      modifiedTime: MODIFIED,
+      containerHint: "mkv",
+      locale: "en",
+      trackDuration: 1418.048,
+      cachedAt: 1_700_000_000_000,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      READ_CHAPTERS_COMMAND,
+      expect.objectContaining({ trackDuration: 1418.048 }),
+    );
+  });
+
+  it("sends null (not a bogus number) for an unusable caller duration", async () => {
+    invokeMock.mockResolvedValue([dto()]);
+
+    await loadChaptersForTrack({
+      trackId: TRACK_ID,
+      fileSize: FILE_SIZE,
+      modifiedTime: MODIFIED,
+      containerHint: "mkv",
+      locale: "en",
+      // A duration of NaN/Infinity is not a track length. Forwarding it would
+      // make the Rust side compute an `end` from garbage; `null` makes it fall
+      // back to the file's own Info instead.
+      trackDuration: Number.NaN,
+      cachedAt: 1_700_000_000_000,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      READ_CHAPTERS_COMMAND,
+      expect.objectContaining({ trackDuration: null }),
+    );
+  });
+
+  it("does not let a duration change invalidate the cache", async () => {
+    invokeMock.mockResolvedValue([dto()]);
+    await load({ trackDuration: 1000 });
+    invokeMock.mockReset();
+
+    // The duration is not part of the file's identity: chapters do not move when
+    // mpv reports a slightly different length. A refetch here would be a round
+    // trip per play for nothing.
+    await load({ trackDuration: 1200 });
+
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("a cache hit SKIPS the invoke entirely", async () => {

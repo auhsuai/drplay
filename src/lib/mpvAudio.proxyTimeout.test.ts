@@ -157,4 +157,51 @@ describe("MpvAudioController — stream_proxy_start timeout (D8)", () => {
     const loads = mpvCommands().filter((cmd) => cmd[0] === "loadfile");
     expect(loads).toEqual([["loadfile", `${PROXY_URL_PREFIX}A`, "replace"]]);
   });
+
+  /**
+   * The chapter reader starts at LOAD time now, so it calls `getProxyPort()`
+   * while `loadTrack` is calling it too. `proxyPort` is written only AFTER the
+   * invoke resolves, so without a shared in-flight promise both callers would
+   * issue their own `stream_proxy_start` on every first play.
+   *
+   * The Rust command is idempotent, so this was never a correctness bug — it was
+   * a wasted IPC round trip and a second lock contention against the startup the
+   * reader was trying to join. This test is the guard against that returning.
+   */
+  it("concurrent port requests share ONE stream_proxy_start (the chapter read joins the player)", async () => {
+    let resolveStart!: (port: number) => void;
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === "stream_proxy_start") {
+        return new Promise<number>((resolve) => {
+          resolveStart = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    // The player's own load begins (it awaits the port before its loadfile)...
+    const play = ctrl.playTrack(trackA);
+    await flushMicrotasks();
+    // ...and the chapter reader asks for the SAME port while that start is still
+    // in flight, exactly as `usePlayerSkipSegments` does on a track load.
+    const readerPort = ctrl.getProxyPort();
+    await flushMicrotasks();
+
+    const starts = tauriMocks.invoke.mock.calls.filter(
+      (call) => (call as unknown as [string])[0] === "stream_proxy_start",
+    );
+    expect(starts).toHaveLength(1);
+
+    resolveStart(PROXY_PORT);
+    await expect(readerPort).resolves.toBe(PROXY_PORT);
+    await play;
+
+    // And the resolved port is memoized: a third ask costs nothing at all.
+    await expect(ctrl.getProxyPort()).resolves.toBe(PROXY_PORT);
+    expect(
+      tauriMocks.invoke.mock.calls.filter(
+        (call) => (call as unknown as [string])[0] === "stream_proxy_start",
+      ),
+    ).toHaveLength(1);
+  });
 });

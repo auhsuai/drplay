@@ -8,16 +8,28 @@
  * Four responsibilities, kept apart on purpose:
  * 1. LOAD — resolve the segments of the current track whenever the track (or the
  *    stored rows) change, and clamp them into the track's duration.
- * 2. READ CHAPTERS — after `first-audio` only, so the embedded-chapter read never
- *    competes with the first byte of the stream (the same deferral
- *    `usePlayerTrackPlayback` gives Drive metadata). The read re-resolves the
- *    segments because chapter metadata OUTRANKS the user's own rows (Part D).
+ * 2. READ CHAPTERS — as soon as the load has a proxy port, NOT at `first-audio`.
+ *    The read is ~5 KB over a proxy that is already streaming hundreds of KB/s,
+ *    so deferring it past the first decoded frame bought nothing and cost the
+ *    user seconds: the bands arrived long after the picture did. The read
+ *    re-resolves the segments because chapter metadata OUTRANKS the user's own
+ *    rows (Part D).
  * 3. DECIDE — on every `timeupdate`, either jump (a category on `auto`) or offer
  *    the prompt (a category on `ask`). The decision itself lives in `logic.ts`;
  *    this file only performs the side effects.
  * 4. ACT — `skipPromptNow` (Enter / the pill) and `dismissPrompt` (its ✕) are
  *    plain module functions, callable from a keyboard command or a DOM event
  *    handler that has no React context.
+ *
+ * ## Why the read is early but the PROMPT is still late
+ *
+ * These are two different gates and only one of them moved. Reading chapters is
+ * decoration: it paints bands the instant they are known. OFFERING a skip is an
+ * action, and an action on a guess is a bug — `timeupdate` has two sources
+ * (mpv's real push and the interpolator's synthetic tick), so the hook waits for
+ * `first-audio`, the engine's own proof that real audio flowed for THIS load,
+ * exactly as before. Do not "optimise" that gate away: it is what keeps a
+ * half-loaded track from seeking itself.
  *
  * The `timeupdate` handler is a hot path (~5/s): it reads the configuration from
  * refs (written by a single store subscription) and allocates nothing beyond
@@ -63,6 +75,45 @@ const SOURCE = "skipSegments/player";
  * project's player toast only ships two variants — "success" is the neutral one.
  */
 const SKIP_TOAST_VARIANT: PlayerUiToastVariant = "success";
+
+/**
+ * The identity a chapter read needs, taken from the store's track.
+ *
+ * Narrower than `Track` so the read is provably independent of the stream URL,
+ * the queue bookkeeping and anything else a track carries: chapters are a
+ * property of the FILE, and only the file identity and a size for the cache key
+ * are needed.
+ */
+interface ChapterReadTrack {
+  id: string;
+  title: string;
+  originalName?: string | undefined;
+  size?: number | undefined;
+}
+
+/**
+ * Whether one early read produced an answer that is worth re-asking for later.
+ *
+ * `settled` — the read reached a verdict (a real list, or "this file has no
+ * chapters"). Asking again in the same load would return the same thing.
+ * `retry`   — it never got as far as asking (no proxy port yet) or hit a
+ * transient failure. The one place that can still retry is `first-audio`, by
+ * which point the proxy is certainly up.
+ */
+type ChapterReadOutcome = "settled" | "retry";
+
+/**
+ * A duration the player can hand to the chapter reader, or undefined.
+ *
+ * `getDuration()` returns 0 until mpv has pushed a real `duration` property for
+ * the load. Zero, a negative and a non-finite value are all "the caller does not
+ * know yet", which must send the reader to the file's own `Info` rather than
+ * computing the last chapter's `end` from a placeholder — an `end` of 0 would
+ * make the final band vanish.
+ */
+function usableDuration(duration: number): number | undefined {
+  return Number.isFinite(duration) && duration > 0 ? duration : undefined;
+}
 
 /**
  * Bring one resolved segment inside the track's real duration.
@@ -194,8 +245,23 @@ export function usePlayerSkipSegments(): void {
    * precedence without re-reading, and the tick handler needs the suppressed
    * list. The published copy lives in the store for the UI (rail bands + the
    * tooltip title).
+   *
+   * It is also the identity the resolution effect compares against to notice
+   * that a read landed while it was resolving (see `load` below): the early read
+   * now races the DB read by design, so "did my input change under me" has to be
+   * answerable.
    */
   const chaptersRef = useRef<readonly ClassifiedChapter[]>([]);
+  /**
+   * The one retry the early chapter read is allowed, armed only when the load
+   * had no proxy port (or hit a transient failure).
+   *
+   * `first-audio` is the engine's proof that the stream is live, so it is also
+   * the moment the proxy is certainly up — the natural place to re-ask once. It
+   * is deliberately a ref holding a THUNK: the handler that must run it is
+   * created once (deps `[audio]`), while the track it belongs to changes.
+   */
+  const retryChapterReadRef = useRef<(() => void) | null>(null);
   /**
    * Segments already explained by a toast this load.
    *
@@ -237,11 +303,15 @@ export function usePlayerSkipSegments(): void {
    * id covers the (legal) case where the same effect is still current but the
    * store was reset by a concurrent load.
    *
-   * Chapters are passed IN (`chaptersRef`): the read is asynchronous and lands
-   * after `first-audio`, so the first resolution legitimately runs with an empty
-   * chapter list and a later one re-runs with the real one. That ordering is the
-   * point — the user's own segments must work from the first byte, and the
-   * metadata precedence simply tightens the result when the read arrives.
+   * Chapters are passed IN (`chaptersRef`): the read now starts at LOAD time and
+   * races this DB read, so either order is legitimate. Both are handled:
+   * - the read lands first → this resolution already sees the chapters;
+   * - the DB read lands first → it publishes the user's segments (so they work
+   *   from the first byte) and the read's own `SKIP_SEGMENTS_CHANGED_EVENT`
+   *   re-runs this function with the chapters in hand, applying precedence.
+   * The `inputChapters` comparison below closes the remaining gap: a read that
+   * landed WHILE the DB read was in flight would otherwise be reverted by the
+   * stale answer that is about to arrive.
    */
   useEffect(() => {
     const state = useSkipSegmentsStore.getState();
@@ -251,6 +321,8 @@ export function usePlayerSkipSegments(): void {
     previousTimeRef.current = Number.NaN;
     chaptersRef.current = [];
     explainedSuppressedRef.current = new Set();
+    // A retry armed by the PREVIOUS load must never fire for this one.
+    retryChapterReadRef.current = null;
 
     if (trackId === null) {
       state.clear();
@@ -263,12 +335,13 @@ export function usePlayerSkipSegments(): void {
     const isCancelled = () => cancelled;
 
     const load = async () => {
+      const inputChapters = chaptersRef.current;
       let resolution: Awaited<ReturnType<typeof resolveSegmentsForTrack>>;
       try {
         resolution = await resolveSegmentsForTrack({
           trackId,
           parentId,
-          chapters: chaptersRef.current,
+          chapters: inputChapters,
         });
       } catch (err: unknown) {
         // The repository already degrades to an empty resolution; this is the
@@ -287,6 +360,14 @@ export function usePlayerSkipSegments(): void {
       }
       if (isCancelled()) return;
       if (useSkipSegmentsStore.getState().loadedTrackId !== trackId) return;
+      // A chapter read landed while this DB read was in flight. Publishing now
+      // would apply precedence against an EMPTY list and drop the chapter bands
+      // for the rest of the load (nothing would re-run until the next edit), so
+      // this answer is discarded and re-taken with the chapters included.
+      if (chaptersRef.current !== inputChapters) {
+        void load();
+        return;
+      }
 
       const duration = audio.getDuration();
       useSkipSegmentsStore.getState().setResolved(
@@ -334,12 +415,13 @@ export function usePlayerSkipSegments(): void {
    * `timeupdate` describes an assumption, not playback, and every action is
    * skipped.
    *
-   * `first-audio` is ALSO where the chapter read starts, for the same reason it
-   * is where the Drive metadata fetch starts: it is the first moment the stream
-   * stopped needing every byte of bandwidth. Reading chapters before it would
-   * put a ~13 KB Range request in front of the first decoded frame for no
-   * benefit — nothing can be painted until the rail is drawn, and the rail is
-   * only meaningful once the duration and the playhead exist.
+   * `first-audio` is where the PROMPT gate opens. It is no longer where the
+   * chapter read starts (that moved to the load, see the effect below): reading
+   * is decoration, offering a skip is an action. What `first-audio` still does
+   * for chapters is the ONE retry an early read can need — a read attempted
+   * before the proxy port existed, or one that hit a transient Drive failure.
+   * By this event the proxy is certainly up, so the retry is as cheap as the
+   * original.
    */
   useEffect(() => {
     const unsubscribeFirstAudio = audio.on("first-audio", (payload) => {
@@ -350,8 +432,14 @@ export function usePlayerSkipSegments(): void {
       if (isForeignTrackEvent(payload, currentTrackId)) return;
       useSkipSegmentsStore.getState().markRealPlayback();
 
-      if (currentTrack === null) return;
-      void readChaptersOnce(currentTrack);
+      // The early read's single second chance. Armed only when it could not ask
+      // (no port) or was told to retry, so a settled read never costs a second
+      // request to Drive.
+      const retry = retryChapterReadRef.current;
+      if (retry !== null) {
+        retryChapterReadRef.current = null;
+        retry();
+      }
     });
 
     const unsubscribe = audio.on("timeupdate", (payload) => {
@@ -400,6 +488,27 @@ export function usePlayerSkipSegments(): void {
         actions,
       );
 
+      // The playhead this tick leaves behind for the NEXT tick's natural-entry
+      // test (A4). It is the SEEK TARGET when this tick skipped, and the observed
+      // playhead otherwise — the distinction is the whole point.
+      //
+      // A skip moves the player instantly, but `timeupdate` only reports the
+      // position it OBSERVED. Recording that observed (pre-seek) position made
+      // the next tick compute `delta = seekTarget - preSeekTime`, i.e. the length
+      // of the skipped range, and compare it against a 2s natural-entry budget.
+      // Any segment longer than 2s therefore looked like a user scrub, so the
+      // segment that starts exactly where the skipped one ended — the normal
+      // shape of adjacent chapters (Ending → Preview) — was refused. The player
+      // did that jump itself; the honest description of the step is the distance
+      // it actually seeked.
+      //
+      // A genuine user seek is untouched by this: no skip happened on the tick
+      // that observed the dragged position, so `previousTimeRef` still holds the
+      // last real playhead and the next delta is still enormous. That asymmetry
+      // is what keeps deliberate scrubbing respected — do not collapse the two
+      // cases into "always record the observed time".
+      let nextPreviousTime = currentTime;
+
       if (autoSegment !== null) {
         if (state.activePrompt !== null) state.setPrompt(null);
         const decision = decideAutoSkip(segmentsRef.current, {
@@ -415,6 +524,8 @@ export function usePlayerSkipSegments(): void {
 
         if (decision !== null) {
           audio.seek(decision.target);
+          // Written AFTER the seek so the value is the post-seek playhead.
+          nextPreviousTime = decision.target;
           state.markSkipped(decision.segment.id);
           // ONE toast per skip: the tick repeats ~5/s while the playhead is in
           // the range, so a per-tick toast would be a burst.
@@ -444,27 +555,63 @@ export function usePlayerSkipSegments(): void {
         state.setPrompt(candidate);
       }
 
-      previousTimeRef.current = currentTime;
+      // Post-seek playhead when this tick skipped, the observed one otherwise
+      // (see `nextPreviousTime` above).
+      previousTimeRef.current = nextPreviousTime;
       firstTickRef.current = false;
     });
 
-    /**
-     * Read the chapters of `track` once per load and publish them.
-     *
-     * Cache-first (`loadChaptersForTrack`), silent on every failure, and never
-     * awaited by anything the player depends on. A successful read re-resolves
-     * the segments with the new list, because chapter metadata outranks the
-     * user's own rows (Part D) and that decision lives in the resolver.
-     */
-    async function readChaptersOnce(track: {
-      id: string;
-      title: string;
-      originalName?: string | undefined;
-      size?: number | undefined;
-    }): Promise<void> {
-      const current = usePlayerStore.getState().currentTrack;
-      if (current === null || current.id !== track.id) return;
+    return () => {
+      unsubscribe();
+      unsubscribeFirstAudio();
+    };
+  }, [audio]);
 
+  /**
+   * Start the chapter read for a load as early as it can possibly succeed.
+   *
+   * ## Why here and not in `first-audio`
+   *
+   * `first-audio` is emitted from the engine's REAL `time-pos` push, i.e. after
+   * the first decoded frame — so the read had not even begun while the picture
+   * was already on screen, and the bands arrived seconds later. The original
+   * reason for the deferral (do not compete with the first byte of the stream)
+   * does not survive measurement: the read is ~5 KB (head 4096 + one ~372 B
+   * chapter window) against a video stream of hundreds of KB/s, and it is issued
+   * against a proxy the player itself is already streaming through.
+   *
+   * ## What it waits for, and why it cannot fire too early
+   *
+   * The read needs exactly two things: the track's identity (from the store) and
+   * the proxy PORT. `loadChaptersForTrack` resolves the port itself through
+   * `AudioController.getProxyPort()`, which is the SAME `ensureProxyPort` the
+   * player's `loadfile` uses — and that is why this effect cannot outrun it:
+   * - the port is memoized inside `EngineSession`, so this call either joins the
+   *   player's own in-flight start or returns the already-resolved port;
+   * - if the proxy genuinely is not up yet, the reader returns
+   *   `{status: "skipped", reason: "no-port"}` WITHOUT reading anything, and the
+   *   one retry below is armed for `first-audio` — by which time it certainly is.
+   * Nothing here can delay playback: the promise is never awaited by the player,
+   * it holds no lock the engine needs, and the request is a separate httpx
+   * connection the proxy serves on its own tokio task.
+   *
+   * Prefetching the NEXT track is deliberately NOT done. It would need the
+   * resolved next track at load time (the queue, the play mode and the
+   * broken-track filter all still in flux), a second cache key and a second
+   * stale-guard set — a lot of bookkeeping for a read whose whole point is being
+   * cheap on the track the user actually opened. The measured cost of a first
+   * play is now 2 range requests; a prefetch would save those, not the seconds
+   * this task exists to remove.
+   */
+  useEffect(() => {
+    retryChapterReadRef.current = null;
+    if (trackId === null) return;
+
+    let cancelled = false;
+
+    const read = async (
+      track: ChapterReadTrack,
+    ): Promise<ChapterReadOutcome> => {
       let result: Awaited<ReturnType<typeof loadChaptersForTrack>>;
       try {
         result = await loadChaptersForTrack({
@@ -477,6 +624,10 @@ export function usePlayerSkipSegments(): void {
           modifiedTime: undefined,
           containerHint: containerHintForTrack(track),
           locale: i18next.language || "en",
+          // The player's own length, so the Rust reader does not spend two extra
+          // Drive round trips reading the file's `Info` for a value already in
+          // hand. Undefined (mpv has not pushed a duration yet) defers to it.
+          trackDuration: usableDuration(audio.getDuration()),
           cachedAt: Date.now(),
         });
       } catch (err: unknown) {
@@ -487,32 +638,70 @@ export function usePlayerSkipSegments(): void {
           source: SOURCE,
           message: `chapters-failed: ${err instanceof Error ? err.name : "unknown"}`,
         });
-        return;
+        return "settled";
       }
 
-      // Stale guards: the read can outlive the load it belongs to.
-      if (usePlayerStore.getState().currentTrack?.id !== track.id) return;
-      if (useSkipSegmentsStore.getState().loadedTrackId !== track.id) return;
+      // Stale guards: the read can outlive the load it belongs to. A read for
+      // track A must never publish into track B — painting the previous
+      // episode's chapters on the new one is exactly the bug these prevent.
+      // Both are needed: the store's track covers a switch, the loaded id covers
+      // a store reset that is still the same object.
+      if (cancelled) return "settled";
+      if (usePlayerStore.getState().currentTrack?.id !== track.id) {
+        return "settled";
+      }
+      if (useSkipSegmentsStore.getState().loadedTrackId !== track.id) {
+        return "settled";
+      }
 
       if (result.status !== "chapters") {
-        // `none` is a normal answer; `retryable`/`skipped` are already silent
-        // by design (the reader logs nothing for them either).
-        return;
+        // `none` is a normal answer and `retryable`/`skipped` are already silent
+        // by design (the reader logs nothing for them either). Only the two that
+        // never got an ANSWER are worth one more attempt.
+        return result.status === "none" ? "settled" : "retry";
       }
 
-      chaptersRef.current = result.chapters;
-      useSkipSegmentsStore.getState().setChapters(track.id, result.chapters);
+      publishChapters(track.id, result.chapters);
+      return "settled";
+    };
 
+    /** Publish one list and re-resolve so precedence applies. */
+    function publishChapters(
+      forTrackId: string,
+      chapters: readonly ClassifiedChapter[],
+    ): void {
+      chaptersRef.current = chapters;
+      useSkipSegmentsStore.getState().setChapters(forTrackId, chapters);
       // Re-resolve so the metadata precedence applies. An edit is not a load:
       // `skippedIds`/`suppressedIds` are untouched by `setResolved`.
       window.dispatchEvent(new CustomEvent(SKIP_SEGMENTS_CHANGED_EVENT));
     }
 
-    return () => {
-      unsubscribe();
-      unsubscribeFirstAudio();
+    const start = (): void => {
+      const current = usePlayerStore.getState().currentTrack;
+      if (current === null || current.id !== trackId) return;
+      const track: ChapterReadTrack = {
+        id: current.id,
+        title: current.title,
+        originalName: current.originalName,
+        size: current.size,
+      };
+      void read(track).then((outcome) => {
+        // `cancelled` already dropped everything this read would have published;
+        // arming a retry for a dead load would only fire a request for a track
+        // nobody is playing.
+        if (outcome !== "retry" || cancelled) return;
+        retryChapterReadRef.current = start;
+      });
     };
-  }, [audio]);
+
+    start();
+
+    return () => {
+      cancelled = true;
+      retryChapterReadRef.current = null;
+    };
+  }, [audio, trackId]);
 }
 
 /**

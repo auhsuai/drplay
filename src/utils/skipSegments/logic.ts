@@ -679,10 +679,16 @@ export type SkipDecision = { segment: ActiveSkipSegment; target: number };
  * - The category is not on `auto` → no jump. `off` means "do not act", and
  *   `ask` means "offer it", which is the prompt path, not this one.
  *
- * A3 (never skip to the very end): if `segment.end` is within
- * `END_GUARD_SECONDS` of the duration, return null and let the player's own
- * `ended` transition finish the track. Seeking there races that transition and
- * can leave the UI showing a finished track as current.
+ * A3 (never LAND on the very end): the destination is clamped to
+ * `duration - END_GUARD_SECONDS`, because seeking to the very end races the
+ * player's own `ended` transition and can leave the UI showing a finished track
+ * as current. The clamp adjusts the DESTINATION only — it never cancels the
+ * skip. Cancelling it used to be the behaviour, and it made a next-episode
+ * preview (which ends at the end of the file, i.e. always inside the guard)
+ * unskippable: the one chapter a user most wants skipped was the one chapter the
+ * guard obeyed. Clamping is the better reading of the request, too: "skip the
+ * preview" is satisfied by "stop just before the end"; leaving it playing is not
+ * a smaller skip, it is a refusal.
  *
  * A4 (only skip a NATURAL entry): the skip fires on the tick where the playhead
  * has just crossed into the segment during normal playback. `isFirstTick`
@@ -695,10 +701,11 @@ export type SkipDecision = { segment: ActiveSkipSegment; target: number };
  * plain containment check — that version snatches the playhead away every time
  * someone scrubs into an intro to look at it.
  *
- * Remaining time shorter than `MIN_SEGMENT_SECONDS` is not worth a seek.
+ * The remaining time (clamped target minus playhead) shorter than
+ * `MIN_SEGMENT_SECONDS` is not worth a seek.
  *
- * Returns `{ segment, target: segment.end }`; the caller performs the seek and
- * records `segment.id` in `skippedIds`.
+ * Returns `{ segment, target }` where `target` is the clamped destination; the
+ * caller performs the seek and records `segment.id` in `skippedIds`.
  */
 export function decideAutoSkip(
   segments: readonly ActiveSkipSegment[],
@@ -720,11 +727,35 @@ export function decideAutoSkip(
   // asked about intros (and have `other` off entirely).
   if (input.categoryActions[segment.category] !== "auto") return null;
 
-  // A3: leave the last moments of the track to `ended`.
-  if (segment.end >= input.duration - END_GUARD_SECONDS) return null;
+  // A3: never LAND on the last moments of the track, but never refuse the skip
+  // just because its destination is there.
+  //
+  // The guard used to `return null` whenever `segment.end >= duration -
+  // END_GUARD_SECONDS`, which silently made the most common closing chapter —
+  // a next-episode preview, which ends at the end of the file — impossible to
+  // skip. The arithmetic on a real file: a preview ending at 1418.016 with a
+  // 1418.048s duration is 0.032s from the end, i.e. inside the 0.05s window, so
+  // the whole feature stood down exactly where the user had asked it to act.
+  //
+  // Only the DESTINATION is a problem, so only the destination is adjusted: the
+  // target is clamped to `duration - END_GUARD_SECONDS` (strictly short of the
+  // end, so the player's own `ended` transition is never raced) while the skip
+  // itself still happens. That is also the honest reading of the user's intent:
+  // they asked to skip the preview, and "stop just before the end" is precisely
+  // that outcome — refusing leaves the content playing, which is what they
+  // complained about. Nothing is skipped "less", either: the remaining
+  // 0.032s is not content anyone can watch.
+  const target = Math.min(segment.end, input.duration - END_GUARD_SECONDS);
 
   // A4: a jump must still be worth making.
-  if (segment.end - input.time < MIN_SEGMENT_SECONDS) return null;
+  //
+  // Measured on the CLAMPED target, and in this order — the two rules compose:
+  // a segment whose declared end looks far away but whose clamped destination
+  // is under `MIN_SEGMENT_SECONDS` ahead of the playhead is still not worth a
+  // seek (and a playhead already past the clamp is refused for the same reason,
+  // since the remainder is negative). Checking the unclamped `segment.end` here
+  // would let a pointless sub-0.5s hop through.
+  if (target - input.time < MIN_SEGMENT_SECONDS) return null;
 
   const delta = input.time - input.previousTime;
   const enteredNaturally =
@@ -734,7 +765,7 @@ export function decideAutoSkip(
   // still skip.
   if (!input.isFirstTick && !enteredNaturally) return null;
 
-  return { segment, target: segment.end };
+  return { segment, target };
 }
 
 /**

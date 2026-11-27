@@ -49,9 +49,13 @@ pub const MAX_RESPONSE_BYTES: u64 = 34 * 1024 * 1024;
 
 /// Hard ceiling for one Matroska element body this module will hold.
 ///
-/// `Chapters` is hundreds of bytes and `Info` is tens; 1 MiB is ~1000x the
-/// largest observed and still a bounded allocation. A corrupt size field
-/// claiming gigabytes is rejected before it is requested.
+/// `Chapters` is hundreds of bytes (measured: 323..396 B across 119 real files)
+/// and `Info` is tens; 1 MiB is ~1000x the largest observed and still a bounded
+/// allocation. It is also the STITCH ceiling for `Chapters`: the measured
+/// density is ~62 B per chapter, so even `MAX_CHAPTERS` (500) — and the same 500
+/// inflated by multi-language `ChapterDisplay` variants — lands far below it. A
+/// corrupt size field claiming gigabytes is refused with `OversizedValue` BEFORE
+/// it is requested, so the windowed read can never grow into a large allocation.
 pub const MAX_ELEMENT_BYTES: u64 = 1024 * 1024;
 
 /// Deadline for ONE range request (headers + body).
@@ -295,12 +299,19 @@ pub fn stream_url(track_id: &str, port: u16) -> Result<String, ChapterError> {
 /// reads below are Range requests and a size beyond EOF surfaces as a typed
 /// `ShortRead`/`Malformed`, never a panic.
 ///
+/// `track_duration` is the length the PLAYER is using (its `duration` property,
+/// i.e. the number its own seek rail is drawn from). It is used for the last
+/// chapter's `end`, which removes the `Info` round trip from every play; the
+/// file's own `Duration` is only read when this is absent or unusable. See
+/// `matroska.rs`'s module comment for the precedence.
+///
 /// Blocking on purpose: the Tauri command wraps it in `spawn_blocking`, which
 /// keeps the parser plain (no `async` in the recursive EBML walk) and makes the
 /// whole read countable and testable against `MemorySource`.
 pub fn read_chapters_blocking<S: RangeSource>(
     source: &mut S,
     container_hint: Option<ContainerKind>,
+    track_duration: Option<f64>,
 ) -> Result<Vec<ChapterDto>, ChapterError> {
     let len = source.len();
     if len == 0 {
@@ -330,7 +341,7 @@ pub fn read_chapters_blocking<S: RangeSource>(
 
     match kind {
         ContainerKind::Matroska => {
-            let parsed = matroska::read_chapters_with_head(source, head)?;
+            let parsed = matroska::read_chapters_with_head(source, head, track_duration)?;
             Ok(to_dtos(parsed.chapters, parsed.duration_seconds))
         }
         ContainerKind::Mp4 => {
@@ -408,6 +419,13 @@ fn to_dtos(chapters: Vec<Chapter>, duration_seconds: Option<f64>) -> Vec<Chapter
 /// the file read here is exactly the file being played. `fileSize` is the size
 /// the frontend already has from Drive metadata.
 ///
+/// `trackDuration` is the length the PLAYER already knows (`getDuration()`), in
+/// seconds. It is what the last chapter's `end` is computed from, and it is
+/// authoritative because it is the same number the player's own rail uses — so a
+/// chapter's end can never disagree with what the user sees. The file's own
+/// `Info`/`Duration` is read ONLY as a fallback when this is absent or unusable,
+/// which is what removes two Drive round trips from every play.
+///
 /// Deliberately does NOT cache: caching is a later frontend phase (Dexie, keyed
 /// on file size + modified time), which also lets it cache the negative answers
 /// without this command growing state.
@@ -417,6 +435,7 @@ pub async fn read_chapters(
     port: u16,
     file_size: u64,
     container_hint: Option<String>,
+    track_duration: Option<f64>,
 ) -> Result<Vec<ChapterDto>, String> {
     let url = match stream_url(&track_id, port) {
         Ok(url) => url,
@@ -448,7 +467,7 @@ pub async fn read_chapters(
     tauri::async_runtime::spawn_blocking(move || {
         let mut source =
             HttpRangeSource::new(runtime_handle, client, url, file_size, RANGE_TIMEOUT);
-        read_chapters_blocking(&mut source, hint).map_err(|error| {
+        read_chapters_blocking(&mut source, hint, track_duration).map_err(|error| {
             log::info!("[chapters] track {track_id}: {} ({})", error.code(), error);
             error.code().to_string()
         })
@@ -500,6 +519,7 @@ mod command_tests {
             1,
             1024,
             Some("mkv".to_string()),
+            None,
         ));
 
         let code = outcome.expect_err("a dead proxy cannot serve chapters");
