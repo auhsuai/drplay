@@ -260,6 +260,27 @@ describe("useDriveSearch phase A (mode/sort/roots)", () => {
     view.unmount();
   });
 
+  it("H8b. a search hit's Track carries the row's modifiedTime (chapter-cache version)", async () => {
+    // Same reason as the listing path: the search hit already holds the Drive
+    // row's modifiedTime, so the Track it maps must not drop it — otherwise a
+    // file opened from search misses the version-based cache invalidation.
+    await db.files.bulkPut([
+      makeFile("a1", "Song.mp3", {
+        parentId: FOLDER_A,
+        size: 4096,
+        modifiedTime: "2026-05-01T00:00:00.000Z",
+      }),
+    ]);
+    const view = renderHook(() => useDriveSearch(ROOT_ID));
+    await settle(view, "song");
+    const file = view.result.current.globalSearchItems.find(
+      (i) => i.id === "a1",
+    );
+    expect(file?.trackInfo?.modifiedTime).toBe("2026-05-01T00:00:00.000Z");
+    expect(file?.trackInfo?.size).toBe(4096);
+    view.unmount();
+  });
+
   it("H9. recursive WITHOUT a folder id is fail-closed: [] and no throw (contract comment)", async () => {
     // Contract: recursive needs a REAL folder. Only VIRTUAL_ROOT means "all
     // configured roots"; a missing folder is a lost-context bug, never a

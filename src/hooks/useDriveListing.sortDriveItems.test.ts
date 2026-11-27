@@ -282,4 +282,42 @@ describe("useDriveListing virtual root (multi-root)", () => {
       }),
     );
   });
+
+  it("carries the Drive row's modifiedTime into the listing's Track", async () => {
+    // The chapter cache keys on the file VERSION. `size` alone cannot separate
+    // a re-encode that keeps the byte count, so the listing has to hand the
+    // value it already holds down to the Track it builds — no extra fetch.
+    useDriveStore.setState({
+      rootFolders: [{ id: "root-A", name: "Root A" }],
+    });
+    await db.files.bulkPut([
+      {
+        id: "versioned",
+        name: "movie.mkv",
+        mimeType: "video/x-matroska",
+        parentId: "folder-child",
+        trashed: false,
+        isFolder: false,
+        size: 4096,
+        modifiedTime: "2026-05-01T00:00:00.000Z",
+        userEmail: "default",
+      },
+    ]);
+
+    const { result } = renderHook(() =>
+      useDriveListing({
+        currentFolderId: "folder-child",
+        currentFolderName: "Child",
+        sortOption: "name",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(1);
+    });
+    expect(result.current.items[0]?.trackInfo?.size).toBe(4096);
+    expect(result.current.items[0]?.trackInfo?.modifiedTime).toBe(
+      "2026-05-01T00:00:00.000Z",
+    );
+  });
 });

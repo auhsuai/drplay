@@ -81,14 +81,24 @@ const SKIP_TOAST_VARIANT: PlayerUiToastVariant = "success";
  *
  * Narrower than `Track` so the read is provably independent of the stream URL,
  * the queue bookkeeping and anything else a track carries: chapters are a
- * property of the FILE, and only the file identity and a size for the cache key
- * are needed.
+ * property of the FILE, and only the file identity plus the two VERSION fields
+ * (`size`, `modifiedTime`) that form the cache key are needed.
  */
 interface ChapterReadTrack {
   id: string;
   title: string;
   originalName?: string | undefined;
   size?: number | undefined;
+  /**
+   * The Drive row's `modifiedTime`, when the Track happened to carry one.
+   *
+   * It is here for the cache key ALONE (`[userEmail+trackId+fileSize+
+   * modifiedTime]`): a re-encode that keeps the same byte count is otherwise
+   * indistinguishable, and the previous file version's chapter ranges would be
+   * served forever. Absent means "unknown", which the cache collapses onto one
+   * key rather than refusing to cache.
+   */
+  modifiedTime?: string | undefined;
 }
 
 /**
@@ -617,11 +627,14 @@ export function usePlayerSkipSegments(): void {
         result = await loadChaptersForTrack({
           trackId: track.id,
           fileSize: track.size,
-          // `modifiedTime` is not on `Track` (it belongs to the Drive row), so
-          // the cache key uses the "unknown" form for it. Size alone already
-          // changes on every re-encode of a media file, which is the case this
-          // key exists for.
-          modifiedTime: undefined,
+          // The other half of the cache key. A media re-encode almost always
+          // moves the byte count, but not always (a remux, a re-tag, an encode
+          // that lands on the same total), and on those the OLD chapter list
+          // would be served against different content. The Drive row's value
+          // rides along on `Track` from the listing that already fetched it, so
+          // this costs no request; a Track that genuinely lacks one stays
+          // absent and the key uses its "unknown" form.
+          modifiedTime: track.modifiedTime,
           containerHint: containerHintForTrack(track),
           locale: i18next.language || "en",
           // The player's own length, so the Rust reader does not spend two extra
@@ -685,6 +698,10 @@ export function usePlayerSkipSegments(): void {
         title: current.title,
         originalName: current.originalName,
         size: current.size,
+        // Copied explicitly: this re-creates the track to narrow it, and a
+        // spread-free copy is what silently dropped fields before. The version
+        // fields are the ones that matter — the cache key is built from them.
+        modifiedTime: current.modifiedTime,
       };
       void read(track).then((outcome) => {
         // `cancelled` already dropped everything this read would have published;

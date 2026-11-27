@@ -341,6 +341,50 @@ describe("usePlayerSession restore URL (buildStreamUrl delegation)", () => {
     expect(restored.streamUrl).toBe("/drive-stream/t1");
     expect(triggerReload).toHaveBeenCalledTimes(1);
   });
+
+  it("restores a Track saved WITHOUT modifiedTime (an older persisted session)", async () => {
+    // `Track` is stored verbatim in the session payload. `modifiedTime` was
+    // added later, so a session written by an older build simply has no such
+    // key — that must restore normally (optional field, no migration) and the
+    // chapter cache then falls back to its "unknown" component.
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ track: makeTrack("t1", "q1"), time: 12, duration: 240 }),
+    );
+    mockedGet.mockResolvedValue(undefined);
+
+    const { setCurrentTrack } = makeHook();
+    await flushMicrotasks();
+
+    expect(setCurrentTrack).toHaveBeenCalledTimes(1);
+    const restored = setCurrentTrack.mock.calls[0]?.[0] as Track;
+    expect(restored.id).toBe("t1");
+    expect(restored.modifiedTime).toBeUndefined();
+    expect(mockedCaptureError).not.toHaveBeenCalled();
+  });
+
+  it("carries modifiedTime through the restore (the chapter cache keeps its version)", async () => {
+    // The restore object is rebuilt field by field around a spread; a version
+    // field lost here would leave every resumed file on the "unknown" cache key.
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({
+        track: {
+          ...makeTrack("t1", "q1"),
+          modifiedTime: "2026-05-01T00:00:00.000Z",
+        },
+        time: 12,
+        duration: 240,
+      }),
+    );
+    mockedGet.mockResolvedValue(undefined);
+
+    const { setCurrentTrack } = makeHook();
+    await flushMicrotasks();
+
+    const restored = setCurrentTrack.mock.calls[0]?.[0] as Track;
+    expect(restored.modifiedTime).toBe("2026-05-01T00:00:00.000Z");
+  });
 });
 
 describe("usePlayerSession upgrades (new lock/guard tests)", () => {

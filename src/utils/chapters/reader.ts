@@ -287,6 +287,20 @@ export async function fetchChapterDtos(input: {
  * not a re-encode. A chapter whose `end` came from a duration that has since
  * grown is simply clamped by the player's own rail on the next resolution — the
  * values cannot disagree because the player's duration wins there too.
+ *
+ * ## `fileSize` and `modifiedTime` are the FILE VERSION, and both are expected
+ *
+ * They are the two version components of the cache key, and the key is the
+ * whole invalidation story (see `./cache`). A player load now carries both:
+ * `Track.modifiedTime` is populated from the Drive row the listing/search
+ * already fetched, so the player path keys on the same version the folder scan
+ * does and a re-encode that keeps the byte count still MISSES.
+ *
+ * `undefined` is still legal for either one — an older persisted `Track`, a
+ * caller whose listing did not ask Drive for the value, any non-Drive source —
+ * and is NOT an error: the cache collapses it onto its single "unknown"
+ * component rather than refusing to cache the file. That fallback is the
+ * degraded case now, not the player's normal one.
  */
 export async function loadChaptersForTrack(input: {
   trackId: string;

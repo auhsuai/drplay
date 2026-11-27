@@ -16,6 +16,29 @@ export type Track = {
   artist: string;
   streamUrl: string;
   size?: number | undefined;
+  /**
+   * The Drive row's `modifiedTime` (ISO-8601), carried ONLY so caches keyed on
+   * the file's VERSION can invalidate — the embedded-chapter cache
+   * (`utils/chapters/cache`) is the one consumer.
+   *
+   * WHY it belongs on `Track` even though nothing renders it: `size` alone
+   * cannot tell a re-encode apart when the new encode happens to land on the
+   * same byte count. The chapter cache would then hit on the PREVIOUS file's
+   * row and serve chapter ranges that point at different content. The folder
+   * scan already keys on (size, modifiedTime) because its Drive listing asks
+   * for both; carrying the row's value along the player path is what makes the
+   * two paths agree instead of one of them silently caching forever.
+   *
+   * ABSENT means "unknown", never an error. That covers three real sources:
+   * a listing whose Drive `fields` mask does not ask for the value, a Track
+   * built from something that is not a Drive row, and an older persisted
+   * session. It stays OPTIONAL on purpose: `Track` is stored verbatim in
+   * `db.recentTracks`/`db.playCounts` and restored, so an older row simply
+   * lacks the key — no Dexie version bump and no migration are involved. The
+   * cache collapses every unknown onto one "unknown" key rather than refusing
+   * to cache at all.
+   */
+  modifiedTime?: string | undefined;
   originalName?: string;
   restoreTime?: number;
   restoreDuration?: number;

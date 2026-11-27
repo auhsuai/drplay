@@ -50,6 +50,9 @@ function mapSearchHitToDriveItem(
           artist: hit.artist ?? "",
           streamUrl: "",
           size: hit.size,
+          // Same reason as the listing mapper: the search hit IS a Drive row,
+          // and the file version it carries is what the chapter cache keys on.
+          modifiedTime: hit.modifiedTime,
           originalName: hit.name,
           parentId: hit.parentId,
           parentName: searchResultLabel,

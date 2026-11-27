@@ -217,6 +217,12 @@ export function useHomeData(token: string | null) {
                   streamUrl: "",
                   originalName: row.name,
                   size: row.size,
+                  // The mirror row's own file VERSION, carried for caches keyed
+                  // on it (the chapter cache: a re-encode that keeps the byte
+                  // count is otherwise indistinguishable). It is a different
+                  // concern from `viewDate` below, which is the epoch-ms the
+                  // date cell renders — this one is the raw Drive timestamp.
+                  modifiedTime: row.modifiedTime,
                   // Real Drive modifiedTime (ISO) as the view date (epoch ms) —
                   // feeds FullRecentView's date column and real-date sorting.
                   // Invalid → undefined = "no date" (cell renders "—").

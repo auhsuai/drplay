@@ -1062,6 +1062,59 @@ describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
     );
   });
 
+  it("forwards the track's Drive modifiedTime to the chapter read", async () => {
+    const read = await readerMock();
+    read.mockClear();
+    resolveWith([]);
+
+    // The player path used to pass `undefined` here, because `Track` carried no
+    // `modifiedTime`: only `size` could vary, so a re-encode that landed on the
+    // SAME byte count served the previous file's chapter list forever. Both
+    // version fields of the cache key must reach the read for a player load,
+    // exactly as they already do for the folder scan.
+    const view = renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: makeTrack({
+          size: 4096,
+          modifiedTime: "2026-05-01T00:00:00.000Z",
+        }),
+        isPlaying: true,
+      });
+    });
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trackId: TRACK_ID,
+        fileSize: 4096,
+        modifiedTime: "2026-05-01T00:00:00.000Z",
+      }),
+    );
+    view.unmount();
+  });
+
+  it("omits modifiedTime when the track does not carry one", async () => {
+    const read = await readerMock();
+    read.mockClear();
+    resolveWith([]);
+
+    // A Track whose source genuinely lacked the value (an older persisted row,
+    // a listing that does not ask Drive for it) must stay cacheable on the
+    // "unknown" form rather than crash or invent a timestamp.
+    await mountAndLoad([], { ready: false });
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({ trackId: TRACK_ID, modifiedTime: undefined }),
+    );
+  });
+
   it("sends NO duration when the engine has not reported one yet", async () => {
     const read = await readerMock();
     read.mockClear();

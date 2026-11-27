@@ -218,6 +218,75 @@ describe("loadChaptersForTrack — cache behaviour", () => {
     }
   });
 
+  it("a changed modifiedTime forces a refetch even when the size is identical", async () => {
+    // THE gap this key exists for. A media re-encode normally moves the byte
+    // count, so `fileSize` alone used to be "good enough" — but an encode that
+    // happens to land on the SAME size (a remux that swaps streams, a re-tag)
+    // would hit the previous version's row and serve chapter ranges that point
+    // at different content. The key already carries `modifiedTime`; this pins
+    // that a player-side caller passing it really does invalidate.
+    invokeMock.mockResolvedValue([dto()]);
+    await load();
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue([dto({ title: "Re-encoded", end: 40 })]);
+
+    const result = await load({ modifiedTime: "2026-09-09T00:00:00.000Z" });
+
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    if (result.status === "chapters") {
+      expect(result.chapters.map((chapter) => chapter.title)).toEqual([
+        "Re-encoded",
+      ]);
+    }
+    // One row per file version is replaced, so the stale row cannot resurface.
+    expect(await db.chapters.count()).toBe(1);
+  });
+
+  it("HITS with zero invokes when both the size and the modifiedTime are identical", async () => {
+    invokeMock.mockResolvedValue([dto()]);
+    await load();
+    invokeMock.mockReset();
+
+    const result = await load({ fileSize: FILE_SIZE, modifiedTime: MODIFIED });
+
+    // The whole point of caching: the same file VERSION costs no network.
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(result.status).toBe("chapters");
+  });
+
+  it("still works when the caller knows no modifiedTime (the unknown key)", async () => {
+    // An older persisted Track carries no `modifiedTime`, and some listings do
+    // not ask Drive for it. The cache collapses every unknown onto ONE key
+    // instead of refusing to cache — an imperfect key beats a read per play.
+    invokeMock.mockResolvedValue([dto()]);
+    await loadChaptersForTrack({
+      trackId: TRACK_ID,
+      fileSize: FILE_SIZE,
+      modifiedTime: undefined,
+      containerHint: "mkv",
+      locale: "en",
+      cachedAt: 1_700_000_000_000,
+    });
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue([dto({ title: "Should not be asked" })]);
+
+    const second = await loadChaptersForTrack({
+      trackId: TRACK_ID,
+      fileSize: FILE_SIZE,
+      modifiedTime: undefined,
+      containerHint: "mkv",
+      locale: "en",
+      cachedAt: 1_700_000_000_000,
+    });
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    if (second.status === "chapters") {
+      expect(second.chapters[0]?.title).toBe("Intro");
+    }
+    const rows = await db.chapters.toArray();
+    expect(rows[0]?.modifiedTime).toBe("");
+  });
+
   it("caches a 'no chapters' answer and never asks twice", async () => {
     invokeMock.mockRejectedValue("no_chapters");
 

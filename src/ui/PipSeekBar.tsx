@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { BufferedRangePayload } from "../lib/pipWindow";
+import type { PipPlayhead } from "./PipWindow/pipPlayhead";
 import { formatTime } from "../utils/formatTime";
 import { updateBufferBar } from "../utils/bufferedRange";
 import { SeekClock } from "./components/SeekClock";
@@ -38,7 +39,15 @@ export function toTimeRanges(
 }
 
 export interface PipSeekBarProps {
-  currentTime: number;
+  /**
+   * The playhead CHANNEL, not a value (see `PipPlayhead`).
+   *
+   * A `currentTime` prop re-rendered this bar four times a second; the bar's
+   * fill, thumb, buffer and `aria-*` are all DOM writes anyway, so this
+   * subscribes and writes them directly — exactly what the main window's
+   * `SeekBar` does with the engine's `timeupdate`.
+   */
+  playhead: PipPlayhead;
   duration: number;
   buffered: BufferedRangePayload[];
   /** ended / errored / unknown duration: the rail reads as non-seekable. */
@@ -91,7 +100,7 @@ export interface PipSeekBarProps {
  * PlayerBar and PiP bars must remain one design with one source of truth.
  */
 export function PipSeekBar({
-  currentTime,
+  playhead,
   duration,
   buffered,
   disabled,
@@ -203,39 +212,56 @@ export function PipSeekBar({
     onCommit: onSeek,
   });
 
-  // Sync the whole bar from the published payload. Skipped while a drag is
-  // live: the seek has not round-tripped yet, so the payload still describes
-  // the pre-drag position and would fight the user's finger.
+  // Sync the whole bar from the published playhead. This is a SUBSCRIPTION,
+  // not a prop-driven effect, because the playhead is the ONE value that moves
+  // on every `pip-state` publish (~4/s): re-rendering this bar — and with it
+  // the rail's chapter bands — four times a second for one number was the
+  // churn this removes. Every write below is a DOM write, the same single
+  // write-point SeekBar uses for the engine's `timeupdate`.
   //
-  // `buffered` is a fresh array per publish (the main window flattens TimeRanges
-  // every tick), so this effect runs on every state patch â€” which is exactly
-  // the cadence the buffer segments need. Writing through refs keeps it off the
-  // React render path.
+  // `buffered` and `duration` stay dependencies: the publisher flattens
+  // TimeRanges per tick, and a publish that carries the same array must not
+  // force a rewrite while a new one has to repaint even if the position held
+  // still.
   useEffect(() => {
     durationRef.current = duration;
     if (isDraggingRef.current) return;
 
-    const time = Number.isFinite(currentTime) ? currentTime : 0;
-    if (currentTimeTextRef.current) {
-      currentTimeTextRef.current.textContent = formatTime(time);
-    }
-    playheadRef.current = time;
-    // The fill/aria write goes through the shared writer so the thumb clamp
-    // and the a11y attributes can never drift from the visual bar.
-    setFillWidth(clamp(duration > 0 ? (time / duration) * 100 : 0, 0, 100));
-    updateBufferBar(
-      bufferFillRef.current,
-      {
-        duration,
-        currentTime: time,
-        buffered: toTimeRanges(buffered),
-      },
-      playheadRef.current,
-    );
+    const paint = (publishedTime: number): void => {
+      // A drag in flight owns the fill: the seek has not round-tripped yet, so
+      // the payload can still carry the pre-drag position and would fight the
+      // user's finger.
+      if (isDraggingRef.current) return;
+      const time = Number.isFinite(publishedTime) ? publishedTime : 0;
+      if (currentTimeTextRef.current) {
+        currentTimeTextRef.current.textContent = formatTime(time);
+      }
+      playheadRef.current = time;
+      // The fill/aria write goes through the shared writer so the thumb clamp
+      // and the a11y attributes can never drift from the visual bar.
+      setFillWidth(clamp(duration > 0 ? (time / duration) * 100 : 0, 0, 100));
+      updateBufferBar(
+        bufferFillRef.current,
+        {
+          duration,
+          currentTime: time,
+          buffered: toTimeRanges(buffered),
+        },
+        playheadRef.current,
+      );
+    };
+
+    const unsubscribe = playhead.subscribe(paint);
+    // Replay the CURRENT position once per (re)subscribe, so this effect also
+    // repaints when only `buffered`/`duration` changed — the same one-shot
+    // resync SeekBar does when its engine subscription is re-created, which is
+    // what keeps a bar correct when it mounts between two publishes.
+    paint(playhead.read());
+    return unsubscribe;
     // setFillWidth is a stable-per-render closure over refs only, so it is
     // deliberately not a dependency (it would re-run this effect on every
     // render for no behavioural gain).
-  }, [currentTime, duration, buffered]);
+  }, [playhead, duration, buffered]);
 
   // SeekRail gates every interactive affordance on `duration > 0` (cursor,
   // hover grow, thumb, tooltip). A finished/failed track still HAS a duration,

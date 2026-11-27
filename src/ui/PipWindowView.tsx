@@ -147,6 +147,7 @@ export function PipWindowView() {
   } = usePipChromeAutoHide();
   const {
     state,
+    playhead,
     ownerActive,
     surfaceGeneration,
     sendAction,
@@ -164,7 +165,9 @@ export function PipWindowView() {
   const isMuted = state.isMuted === true;
   const isDownloading = state.isDownloading === true;
   const volume = safeVolume(state.volume);
-  const currentTime = safeTime(state.currentTime);
+  // NO `currentTime` here: the playhead is not React state (see `PipPlayhead`).
+  // It reaches the two leaves that display it through the channel, so a publish
+  // that only moves the position does not re-render this view.
   const duration = safeTime(state.duration);
 
   // Trigger key for the aspect apply. `state.trackId` is the STABLE identity of
@@ -366,7 +369,7 @@ export function PipWindowView() {
           isBuffering,
           isDownloading,
         }}
-        timeline={{ currentTime, duration, buffered }}
+        timeline={{ playhead, duration, buffered }}
         volume={{ value: volume, isMuted }}
         skip={skipRail}
         onAction={sendAction}

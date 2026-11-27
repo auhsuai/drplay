@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import type { BufferedRangePayload, PipActionName } from "../../lib/pipWindow";
 import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
 import type { ClassifiedChapter } from "../../utils/chapters/types";
+import type { PipPlayhead } from "./pipPlayhead";
 import { PipSeekBar } from "../PipSeekBar";
 import { PipTimeDisplay } from "../PipTimeDisplay";
 import { PipVolumeSlider } from "../PipVolumeSlider";
@@ -31,7 +32,16 @@ export interface PipControlsMedia {
 
 /** Position plumbing: seek bar + the single merged time read-out. */
 export interface PipControlsTimeline {
-  currentTime: number;
+  /**
+   * The playhead CHANNEL, not a value.
+   *
+   * A number here was the churn: it changes on every `pip-state` publish
+   * (~4/s), so the whole chrome re-rendered at that rate for one number. The
+   * two leaves that display it (`PipSeekBar`'s fill/buffer/aria and
+   * `PipTimeDisplay`'s text) subscribe and write the DOM themselves — the same
+   * shape the main window's `SeekBar` uses for the engine's `timeupdate`.
+   */
+  playhead: PipPlayhead;
   duration: number;
   buffered: BufferedRangePayload[];
 }
@@ -109,7 +119,7 @@ export function PipControls({
   const { t } = useTranslation();
   const { title, hasTrack, hasError, hasEnded, isPlaying, isBuffering } = media;
   const { isDownloading } = media;
-  const { currentTime, duration, buffered } = timeline;
+  const { playhead, duration, buffered } = timeline;
   const { value: volumeLevel, isMuted } = volume;
 
   // Ported from TransportControls (the fullscreen/PlayerBar icon button): the
@@ -308,7 +318,7 @@ export function PipControls({
              the (hidden) clock spans, so two read-outs here would be one
              too many. */
           <PipSeekBar
-            currentTime={currentTime}
+            playhead={playhead}
             duration={duration}
             buffered={buffered}
             disabled={seekDisabled}
@@ -326,11 +336,11 @@ export function PipControls({
           {/* Leading cell, where the fullscreen bar puts its time display:
               the merged read-out stays visible in BOTH layouts, so the
               compact row does not lose the clock along with the seek bar. */}
-          <PipTimeDisplay currentTime={currentTime} duration={duration} />
+          <PipTimeDisplay playhead={playhead} duration={duration} />
 
           {compact && (
             <PipSeekBar
-              currentTime={currentTime}
+              playhead={playhead}
               duration={duration}
               buffered={buffered}
               disabled={seekDisabled}

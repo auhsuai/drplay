@@ -65,6 +65,8 @@ const DEFAULT_MONITOR: FakeMonitor = {
 
 const mocks = vi.hoisted(() => ({
   listenHandlers: new Map<string, CapturedListen>(),
+  /** Incremented by the `VideoSurface` stand-in: one tick per PiP render. */
+  videoSurfaceRenders: 0,
   emitTo: vi.fn((...args: [string, string, unknown?]) => {
     void args;
     return Promise.resolve();
@@ -161,8 +163,17 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({
 // The video surface owns the native host rect sync and its own spinner. It is
 // NOT under test here (and would flood the assertions with IPC noise), so it
 // is replaced by an inert stand-in that keeps the exported event name.
+//
+// It doubles as a RENDER COUNTER for `PipWindowView`: an unmemoised function
+// component is re-invoked on every parent render, so `videoSurfaceRenderCount`
+// is exactly "how many times the PiP tree reconciled". That is what the
+// `pip-state` churn tests below measure — React has no render hook, and this is
+// cheaper and more honest than inventing one.
 vi.mock("./NowPlaying/components/VideoSurface", () => ({
-  VideoSurface: () => null,
+  VideoSurface: () => {
+    mocks.videoSurfaceRenders += 1;
+    return null;
+  },
   VIDEO_HOST_OWNER_CHANGED_EVENT: "drplay:video-host-owner-changed",
 }));
 
@@ -202,6 +213,7 @@ const BASE_STATE: PipStatePayload = {
   trackId: "video-1",
   skipSegments: [],
   skipPrompt: null,
+  chapters: [],
 };
 
 /** One segment on the wire, positioned in the middle of BASE_STATE's 120s. */
@@ -332,6 +344,177 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("PipWindowView pip-state churn", () => {
+  /**
+   * Zero the render counter, so every assertion below is a DELTA.
+   *
+   * The count comes from the mocked `VideoSurface` (`videoSurfaceRenders`): it
+   * is a child of `PipWindowView`, so it is invoked exactly once per PiP render
+   * and can still be observed after the view's own `setState` commits — which a
+   * wrapper element around the view cannot, because a child's state update does
+   * not re-render its parent.
+   */
+  function resetRenderCount(): number {
+    mocks.videoSurfaceRenders = 0;
+    return mocks.videoSurfaceRenders;
+  }
+
+  it("does NOT re-render when a publish repeats the same content and playhead", async () => {
+    await mountView();
+    await publish({ currentTime: 42 }); // settle one real publish first
+
+    const rendersAfterMount = resetRenderCount();
+
+    const payload: PipStatePayload = {
+      ...BASE_STATE,
+      currentTime: 42,
+      skipSegments: [SEGMENT],
+      chapters: [{ start: 0, end: 30, kind: "intro", title: "Opening" }],
+    };
+    const handler = mocks.listenHandlers.get(PIP_EVENTS.state);
+    if (handler === undefined) throw new Error("expected a pip-state listener");
+
+    /**
+     * One arrival, committed through act so React flushes what it decides to do.
+     *
+     * The payload is put through `structuredClone` on purpose — that is exactly
+     * what Tauri's `emitTo` does to it. Without the clone this test would hand
+     * the view main's OWN array objects, and a reference-only comparison would
+     * look like it worked here while never bailing out in the real app (where
+     * every publish arrives as a fresh clone).
+     */
+    const arrive = async (): Promise<void> => {
+      await act(async () => {
+        handler({ payload: structuredClone(payload) });
+        await Promise.resolve();
+      });
+    };
+
+    // First arrival applies the state: it must render (a real change).
+    await arrive();
+    expect(mocks.videoSurfaceRenders).toBeGreaterThan(rendersAfterMount);
+
+    // The second, identical arrival must be a NO-OP: the playhead goes through
+    // its own channel and every other field compares equal by VALUE, so React
+    // gets the SAME state object back and bails out of the render entirely.
+    // Before this fix `{...previous, ...payload}` allocated a new object on
+    // every publish and re-rendered the whole window ~4x/s for a playhead that
+    // never moved.
+    const beforeSecond = mocks.videoSurfaceRenders;
+    await arrive();
+    expect(mocks.videoSurfaceRenders).toBe(beforeSecond);
+
+    // ...and the values really are on screen, so the bail-out is not a dead
+    // listener: the playhead reached the clock and the chapter band painted.
+    expect(screen.getByTestId("pip-time-current").textContent).toBe("0:42");
+    expect(screen.queryAllByTestId("chapter-marker")).toHaveLength(1);
+  });
+
+  it("re-renders when only a nested field inside an array changed", async () => {
+    // The value compare is one level deep per entry, so it must still notice a
+    // chapter whose TITLE moved while its geometry stayed. A reference compare
+    // would miss this after a clone; a keys-only compare would miss it always.
+    await mountView();
+    await publish({
+      currentTime: 10,
+      chapters: [{ start: 0, end: 30, kind: "intro", title: "Opening" }],
+    });
+
+    const before = mocks.videoSurfaceRenders;
+    await publish({
+      chapters: [{ start: 0, end: 30, kind: "intro", title: "Cold open" }],
+    });
+
+    expect(mocks.videoSurfaceRenders).toBeGreaterThan(before);
+    // The band's title is the hover read-out, so the new name is observable.
+    expect(screen.getByTestId("chapter-marker").getAttribute("title")).toBe(
+      "Cold open",
+    );
+  });
+
+  it("re-renders for a REAL change on the non-playhead fields", async () => {
+    await mountView();
+    await publish({ currentTime: 10, volume: 0.5 });
+
+    // Each of these is a different kind of real update the bail-out must not
+    // swallow: a control's look (volume), a flag, a track switch, metadata
+    // arriving, an error, the end of the video.
+    for (const patch of [
+      { volume: 0.2 },
+      { isMuted: true },
+      { isPlaying: true },
+      { title: "Another video", trackId: "video-2" },
+      { chapters: [{ start: 0, end: 30, kind: "intro", title: "Opening" }] },
+      { hasError: true },
+      { hasEnded: true },
+    ] as StateOverride[]) {
+      const before = mocks.videoSurfaceRenders;
+      await publish({ ...patch });
+      expect(mocks.videoSurfaceRenders).toBeGreaterThan(before);
+    }
+
+    // The prompt is its own gate (module flag + rendered pill), so it is
+    // asserted through the DOM rather than only through the counter.
+    await publish({ skipPrompt: PROMPT });
+    expect(screen.getByTestId("skip-prompt")).toBeTruthy();
+  });
+
+  it("a playhead-only publish still moves the bar and the clock without a re-render", async () => {
+    await mountView();
+    await publish({ currentTime: 12, duration: 120 });
+
+    const before = mocks.videoSurfaceRenders;
+    await publish({ currentTime: 60 });
+
+    // This is the strongest half of the fix: the position is not React state,
+    // so the one field that always changes repaints its two leaves and nothing
+    // else. The rail subtree (chapter bands, prompt, transport) is untouched.
+    expect(mocks.videoSurfaceRenders).toBe(before);
+    expect(screen.getByTestId("pip-time-current").textContent).toBe("1:00");
+    // 60 / 120 seconds = 50% of the rail.
+    expect(screen.getByTestId("progress-fill").style.width).toBe("50%");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toBe(
+      "1:00",
+    );
+  });
+
+  it("the seek echo shows the target immediately (patch on the playhead channel)", async () => {
+    await mountView();
+    await publish({ currentTime: 12, duration: 120 });
+    expect(screen.getByTestId("pip-time-current").textContent).toBe("0:12");
+
+    // The real `handleSeek` path: the bar's onSeek → `patchCurrentTime` +
+    // `sendAction`. Driving the rail's pointer sequence is the honest test that
+    // the optimistic echo still lands before main answers.
+    const rail = screen.getByRole("slider");
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      right: 1000,
+      width: 1000,
+      top: 600,
+      bottom: 604,
+      height: 4,
+      x: 0,
+      y: 600,
+      toJSON: () => undefined,
+    });
+    act(() => {
+      fireEvent.pointerDown(rail, { clientX: 750, pointerId: 1 });
+    });
+    act(() => {
+      fireEvent.pointerUp(window, { clientX: 750, pointerId: 1 });
+    });
+
+    // 75% of 120s = 90s, on the clock AND the fill, with no new publish.
+    expect(screen.getByTestId("pip-time-current").textContent).toBe("1:30");
+    expect(screen.getByTestId("progress-fill").style.width).toBe("75%");
+    expect(mocks.emitTo).toHaveBeenCalledWith("main", PIP_EVENTS.action, {
+      action: "seek",
+      payload: 90,
+    });
+  });
 });
 
 describe("PipWindowView transport button", () => {

@@ -11,6 +11,7 @@ import {
   type PipOwner,
   type PipStatePayload,
 } from "../../lib/pipWindow";
+import { createPipPlayhead, type PipPlayhead } from "./pipPlayhead";
 import { VIDEO_HOST_OWNER_CHANGED_EVENT } from "../NowPlaying/components/VideoSurface";
 import { PLAYER_COMMAND_IDS } from "../../player/commands/ids";
 import { matchesBinding } from "../../player/commands/shortcuts/binding";
@@ -269,7 +270,26 @@ export function usePipChromeAutoHide(): PipChromeAutoHide {
 }
 
 export interface PipWindowBridge {
-  state: Partial<PipStatePayload>;
+  /**
+   * Everything a `pip-state` publish carries EXCEPT the playhead.
+   *
+   * `currentTime` is deliberately absent: it is the only field that moves on
+   * every publish (~4/s), and keeping it here allocated a new state object and
+   * re-rendered the whole window four times a second for one number. It travels
+   * on `playhead` instead. Every other field is compared by VALUE before it is
+   * applied, so a publish that changes nothing visible does not re-render
+   * either.
+   */
+  state: PipViewState;
+  /**
+   * The playhead channel: the published position, delivered without a render.
+   *
+   * Consumers are the two leaves that actually SHOW the position (the seek
+   * bar's fill/buffer/aria and the clock's text), and they write the DOM
+   * directly — the same shape the main window's `SeekBar` uses for
+   * `timeupdate`.
+   */
+  playhead: PipPlayhead;
   /** True while THIS window owns the native video surface. */
   ownerActive: boolean;
   /** Bumped by `refreshSurface`: used as the `VideoSurface` key so a rebuild
@@ -279,12 +299,113 @@ export interface PipWindowBridge {
    *  `undefined`): the receiving contract destructures it. */
   sendAction: (action: PipActionName, payload?: unknown) => void;
   /** Optimistic local echo for a seek, so the bar does not freeze while the
-   *  round-trip is in flight. */
+   *  round-trip is in flight. Publishes on the playhead channel: no render. */
   patchCurrentTime: (time: number) => void;
   /** Optimistic local echo for a volume drag; clearing mute at any level > 0
    *  matches what the engine does on its side. */
   patchVolume: (volume: number) => void;
   toggleMute: () => void;
+}
+
+/**
+ * The published state WITHOUT the playhead, which has its own channel.
+ *
+ * Typing it out (rather than leaving `currentTime` in and ignoring it) is what
+ * makes "read the playhead from state" a compile error instead of a silent
+ * stale read.
+ */
+export type PipViewState = Omit<Partial<PipStatePayload>, "currentTime">;
+
+/**
+ * One field's VALUE, reduced to something comparable across an IPC boundary.
+ *
+ * Scalars compare as themselves. Arrays are described by their contents (see
+ * `describeWireValue`), because object identity does NOT survive the wire and
+ * is therefore not a fact the receiver can use.
+ */
+function describeWireValue(value: unknown): unknown {
+  if (!Array.isArray(value)) return value;
+  return value.map((entry: unknown) =>
+    typeof entry === "object" && entry !== null ? { ...entry } : entry,
+  );
+}
+
+/**
+ * Whether applying `next` to `previous` would produce a DIFFERENT object in any
+ * observable way — i.e. whether the publish carries anything new.
+ *
+ * ## Why CONTENT and not identity
+ *
+ * The publisher does reuse its flattened arrays between changes
+ * (`usePipController`'s chapter cache), and identity comparison would be the
+ * cheapest possible test — but it would be WRONG here. `pip-state` crosses the
+ * Tauri IPC boundary, which **structured-clones** the payload: the receiver
+ * gets brand-new arrays on every single publish, no matter how faithfully main
+ * reused its own objects (the publisher says so itself: "identity CANNOT
+ * survive structured clone"). A reference-only compare would therefore report
+ * "changed" on every publish in the real app, and would only ever bail out in
+ * jsdom, where the test hands the view main's own objects directly. That is the
+ * worst kind of fix: green in tests, dead in production.
+ *
+ * The arrays on this wire are tiny and bounded (a handful of skip segments, a
+ * chapter list, one or two buffer ranges — all capped in `usePipController`),
+ * and this runs ~4/s on a window with no other work, so a value compare is
+ * affordable where a per-publish re-render of the whole floating window is not.
+ *
+ * The merge is `{...previous, ...next}`, so a key ABSENT from `next` is carried
+ * over unchanged; only the keys `next` actually carries can differ. Hence the
+ * whole test is "every key of `next` already holds the same value".
+ */
+function publishedStateIsUnchanged(
+  previous: PipViewState,
+  next: PipViewState,
+): boolean {
+  for (const key of Object.keys(next) as Array<keyof PipViewState>) {
+    const previousValue = describeWireValue(previous[key]);
+    const nextValue = describeWireValue(next[key]);
+    if (!wireValuesEqual(previousValue, nextValue)) return false;
+  }
+  return true;
+}
+
+/**
+ * Equality for the shallowly-described values above: scalars by `Object.is`,
+ * arrays element-wise (one entry deep, which is all this wire has — every array
+ * member is a flat record of numbers/strings).
+ */
+function wireValuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (!Array.isArray(a) || !Array.isArray(b)) return false;
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index += 1) {
+    const left: unknown = a[index];
+    const right: unknown = b[index];
+    if (typeof left === "object" && left !== null) {
+      if (!shallowRecordEqual(left, right)) return false;
+      continue;
+    }
+    if (!Object.is(left, right)) return false;
+  }
+  return true;
+}
+
+/** One level deep, for a flat wire record (`{id,start,end,category}` etc.). */
+function shallowRecordEqual(left: object, right: unknown): boolean {
+  if (typeof right !== "object" || right === null) return false;
+  const leftKeys = Object.keys(left);
+  const rightKeys = Object.keys(right);
+  if (leftKeys.length !== rightKeys.length) return false;
+  for (const key of leftKeys) {
+    if (
+      !Object.is(
+        (left as Record<string, unknown>)[key],
+        (right as Record<string, unknown>)[key],
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -297,9 +418,28 @@ export interface PipWindowBridge {
  * dependency on that state would tear down and re-register all five listeners
  * (and the close handler) at that rate, which is both a leak and a correctness
  * hazard for the owner handshake.
+ *
+ * ## Why the publish does not always re-render (the churn fix)
+ *
+ * Two changes, each pulling its own weight:
+ * 1. the playhead is NOT React state (see `PipPlayhead`): it is the one field
+ *    that always changes, and the two leaves that display it write the DOM
+ *    instead of re-rendering four times a second;
+ * 2. what remains is applied only when it actually differs, field by field, so
+ *    a publish whose visible content is identical returns the SAME state object
+ *    and React bails out of the render entirely.
+ *
+ * Neither alone is enough. (1) without (2) still re-renders because the merged
+ * object is new every publish; (2) without (1) never bails out while playing
+ * because `currentTime` really did move.
  */
 export function usePipWindowBridge(): PipWindowBridge {
-  const [state, setState] = useState<Partial<PipStatePayload>>({});
+  const [state, setState] = useState<PipViewState>({});
+  // The playhead channel is created ONCE per mount and never replaced: the
+  // publisher's identity has to outlive every publish, or the leaves would
+  // unsubscribe/resubscribe at publish rate. `useState`'s lazy initializer is
+  // the idiomatic way to own a stable non-render instance.
+  const [playhead] = useState(createPipPlayhead);
   const [ownerActive, setOwnerActive] = useState(false);
   const [surfaceGeneration, setSurfaceGeneration] = useState(0);
   const allowCloseRef = useRef(false);
@@ -378,7 +518,20 @@ export function usePipWindowBridge(): PipWindowBridge {
         if (
           !(await track(
             listen<Partial<PipStatePayload>>(PIP_EVENTS.state, (event) => {
-              setState((previous) => ({ ...previous, ...event.payload }));
+              const { currentTime, ...rest } = event.payload;
+              // The playhead first: it is the one field that always moved, and
+              // it must land even when nothing else changed.
+              if (currentTime !== undefined) playhead.publish(currentTime);
+              setState((previous) =>
+                // Identical visible content → return the SAME object so React
+                // bails out of the render. The merge is kept for fields a
+                // partial publish omits (an older/partial `pip-state` must keep
+                // the values it did not carry, exactly as before). Comparison is
+                // by VALUE: identity cannot survive the IPC structured clone.
+                publishedStateIsUnchanged(previous, rest)
+                  ? previous
+                  : { ...previous, ...rest },
+              );
             }),
           ))
         ) {
@@ -489,21 +642,36 @@ export function usePipWindowBridge(): PipWindowBridge {
         unlisten();
       });
     };
-  }, [clearCloseFallback, sendAction]);
+    // `playhead` is the channel instance, created once per mount and never
+    // replaced (see the `useState(createPipPlayhead)` above), so it is a stable
+    // dependency — adding it cannot re-register these listeners. It is included
+    // rather than suppressed because the `pip-state` handler closes over it.
+  }, [clearCloseFallback, sendAction, playhead]);
 
-  const patchCurrentTime = useCallback((time: number) => {
-    setState((previous) => ({ ...previous, currentTime: time }));
-  }, []);
+  const patchCurrentTime = useCallback(
+    (time: number) => {
+      // The optimistic seek echo. Published on the playhead channel rather than
+      // as React state so the bar shows the target immediately without
+      // re-rendering the window — the same DOM-direct path a real publish takes.
+      playhead.publish(time);
+    },
+    [playhead],
+  );
 
   const patchVolume = useCallback((volume: number) => {
-    setState((previous) => ({
-      ...previous,
-      volume,
-      isMuted: volume > 0 ? false : previous.isMuted === true,
-    }));
+    setState((previous) => {
+      const next: PipViewState = {
+        volume,
+        isMuted: volume > 0 ? false : previous.isMuted === true,
+      };
+      return publishedStateIsUnchanged(previous, next)
+        ? previous
+        : { ...previous, ...next };
+    });
   }, []);
 
   const toggleMute = useCallback(() => {
+    // Always a real change (a flip), so no bail-out test is needed here.
     setState((previous) => ({
       ...previous,
       isMuted: previous.isMuted !== true,
@@ -512,6 +680,7 @@ export function usePipWindowBridge(): PipWindowBridge {
 
   return {
     state,
+    playhead,
     ownerActive,
     surfaceGeneration,
     sendAction,

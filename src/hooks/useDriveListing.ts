@@ -154,6 +154,11 @@ export function useDriveListing({
               artist: "",
               streamUrl: "",
               size: file.size,
+              // The row already carries the file VERSION, and the Drive listing
+              // asked for it. Carrying it onto the Track is what lets the
+              // chapter cache invalidate on a re-encode that keeps the size —
+              // no second fetch, no second source of truth.
+              modifiedTime: file.modifiedTime,
               originalName: file.name,
               parentId: file.parentId,
               parentName: currentFolderName,

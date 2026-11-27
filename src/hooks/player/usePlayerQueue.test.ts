@@ -59,6 +59,19 @@ describe("ensureQueueItemId", () => {
     expect(result.id).toBe("t1");
     expect(baseTrack.queueItemId).toBeUndefined();
   });
+
+  it("a re-created queue entry keeps modifiedTime (cache-key version survives the copy)", () => {
+    // The queue re-creates tracks in several places (this clone, the "add folder"
+    // walk, session restore). A field dropped on any of those copies is a cache
+    // key that silently loses its version half, so the spread must carry it.
+    const versioned: Track = {
+      ...baseTrack,
+      modifiedTime: "2026-05-01T00:00:00.000Z",
+    };
+    const result = ensureQueueItemId(versioned);
+    expect(result).not.toBe(versioned);
+    expect(result.modifiedTime).toBe("2026-05-01T00:00:00.000Z");
+  });
 });
 
 describe("sameTrack", () => {

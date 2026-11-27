@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PipSeekBar, toTimeRanges } from "./PipSeekBar";
+import { createPipPlayhead } from "./PipWindow/pipPlayhead";
 import type { BufferedRangePayload } from "../lib/pipWindow";
 import en from "../locales/en/translation.json";
 
@@ -58,11 +59,20 @@ interface RenderPipSeekBarOverrides {
   onSeek?: (time: number) => void;
 }
 
+/**
+ * Render the bar over a playhead channel seeded with `currentTime`.
+ *
+ * The bar subscribes to the channel instead of taking a value prop (the PiP
+ * view publishes ~4/s and only the playhead moves), so a test that used to pass
+ * `currentTime` seeds the channel and then publishes through it to simulate the
+ * next `pip-state` arrival.
+ */
 function renderPipSeekBar(overrides: RenderPipSeekBarOverrides = {}) {
   const onSeek = overrides.onSeek ?? vi.fn();
+  const playhead = createPipPlayhead(overrides.currentTime ?? 0);
   const view = render(
     <PipSeekBar
-      currentTime={overrides.currentTime ?? 0}
+      playhead={playhead}
       duration={overrides.duration ?? 100}
       buffered={overrides.buffered ?? []}
       disabled={overrides.disabled ?? false}
@@ -72,7 +82,13 @@ function renderPipSeekBar(overrides: RenderPipSeekBarOverrides = {}) {
         : { showClocks: overrides.showClocks })}
     />,
   );
-  return { ...view, onSeek };
+  /** Publish a new position, exactly as a `pip-state` arrival would. */
+  const publishTime = (time: number): void => {
+    act(() => {
+      playhead.publish(time);
+    });
+  };
+  return { ...view, onSeek, playhead, publishTime };
 }
 
 beforeEach(() => {
@@ -164,24 +180,31 @@ describe("PipSeekBar progress sync", () => {
     expect(screen.getByRole("slider")).toBeTruthy();
   });
 
-  it("updates the fill when currentTime changes without a drag", () => {
-    const { rerender, onSeek } = renderPipSeekBar({
+  it("updates the fill when the playhead moves, without a re-render", () => {
+    const { onSeek, playhead, rerender } = renderPipSeekBar({
       currentTime: 10,
       duration: 100,
     });
     expect(screen.getByTestId("progress-fill").style.width).toBe("10%");
 
+    // A publish through the channel — the live path — moves the fill without
+    // asking React to re-render the bar.
+    playhead.publish(40);
+    expect(screen.getByTestId("progress-fill").style.width).toBe("40%");
+
+    // A re-render with a new `buffered` array must resync from the channel, so
+    // a bar whose effect re-runs cannot fall back to a stale position.
+    playhead.publish(60);
     rerender(
       <PipSeekBar
-        currentTime={40}
+        playhead={playhead}
         duration={100}
         buffered={[]}
         disabled={false}
         onSeek={onSeek}
       />,
     );
-
-    expect(screen.getByTestId("progress-fill").style.width).toBe("40%");
+    expect(screen.getByTestId("progress-fill").style.width).toBe("60%");
   });
 });
 
@@ -208,7 +231,7 @@ describe("PipSeekBar buffer segments", () => {
   });
 
   it("clears stale segments when buffered becomes empty", () => {
-    const { rerender, onSeek } = renderPipSeekBar({
+    const { rerender, onSeek, playhead } = renderPipSeekBar({
       currentTime: 5,
       duration: 100,
       buffered: [{ start: 5, end: 12 }],
@@ -217,7 +240,7 @@ describe("PipSeekBar buffer segments", () => {
 
     rerender(
       <PipSeekBar
-        currentTime={5}
+        playhead={playhead}
         duration={100}
         buffered={[]}
         disabled={false}
