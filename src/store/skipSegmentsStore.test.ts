@@ -72,6 +72,42 @@ describe("skipSegmentsStore — per-track state", () => {
     expect(state().segments.map((item) => item.id)).toEqual(["seg-1"]);
   });
 
+  /**
+   * The store's contract is "ONE list the player acts on". A chapter candidate
+   * must therefore arrive through `setResolved` like any other segment — not in a
+   * parallel array the tick has to merge, which is how the two would drift.
+   */
+  it("carries chapter candidates in the SAME list as user segments", () => {
+    const chapterCandidate: ActiveSkipSegment = {
+      ...segment({ id: "chapter:track-1:0:intro", start: 0, end: 26 }),
+      source: "chapter",
+    };
+    state().resetForTrack("track-1");
+    state().setResolved("track-1", [chapterCandidate, segment()]);
+
+    expect(state().segments.map((item) => item.source)).toEqual([
+      "chapter",
+      "file",
+    ]);
+    // `setPrompt` must accept a chapter candidate unchanged: the prompt is typed
+    // as a plain segment, so the chapter's own range and category travel with it.
+    state().setPrompt(chapterCandidate);
+    expect(state().activePrompt?.source).toBe("chapter");
+    expect(state().activePrompt?.end).toBe(26);
+  });
+
+  it("treats a chapter candidate as a distinct prompt id from a user row", () => {
+    // The ids must not collide, or dismissing one would silence the other.
+    const chapter = {
+      ...segment({ id: "chapter:track-1:0:intro", start: 0, end: 26 }),
+      source: "chapter" as const,
+    };
+    state().setPrompt(chapter);
+    state().setPrompt(segment({ id: "seg-1", start: 10, end: 20 }));
+
+    expect(state().activePrompt?.id).toBe("seg-1");
+  });
+
   it("resetForTrack clears per-load state but keeps the user's preferences", () => {
     state().setResolved("track-1", [segment()]);
     state().markSkipped("seg-1");

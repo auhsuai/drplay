@@ -1537,8 +1537,7 @@ describe("publishPipState + skip actions (P7)", () => {
     const payload = lastStatePayload();
     expect(payload.skipSegments).toEqual([
       { id: "seg-1", start: 2, end: 3, category: "sponsor" },
-    ]);
-    // The wire must not carry storage bookkeeping: `scope` holds a discriminated
+    ]); // The wire must not carry storage bookkeeping: `scope` holds a discriminated
     // union the PiP document has no way to interpret, and the timestamps exist
     // only for sync.
     for (const entry of payload.skipSegments ?? []) {
@@ -1568,6 +1567,63 @@ describe("publishPipState + skip actions (P7)", () => {
       start: 2,
       end: 3,
       category: "sponsor",
+      label: undefined,
+    });
+  });
+
+  /**
+   * Chapter candidates reach the store's `segments` list (the ONE list the player
+   * acts on), but they must NOT reach the PiP rail as bands.
+   *
+   * The PiP rail paints a chapter from its OWN `chapters` array — the only list
+   * that knows the title and which chapters never paint — and once a segment is
+   * flattened for the wire it is indistinguishable from a hand-drawn range. So
+   * publishing candidates here would draw every metadata band twice.
+   */
+  it("does NOT publish chapter candidates as skip segments (the PiP rail draws them from chapters)", async () => {
+    useSkipSegmentsStore.getState().setResolved("video-1", [
+      segment(1),
+      {
+        ...segment(2),
+        id: "chapter:video-1:0:intro",
+        source: "chapter",
+      },
+    ]);
+
+    await activatePip();
+
+    const payload = lastStatePayload();
+    expect(payload.skipSegments).toEqual([
+      { id: "seg-1", start: 2, end: 3, category: "sponsor" },
+    ]);
+  });
+
+  /**
+   * ... but the PROMPT is not a band: whichever candidate is offered must reach
+   * the PiP pill, chapter or not. Skipping it is the same action, and the id we
+   * minted already round-trips to `dismissSkip`.
+   */
+  it("publishes a CHAPTER candidate as the prompt", async () => {
+    const chapterCandidate: ActiveSkipSegment = {
+      ...segment(2),
+      id: "chapter:video-1:0:intro",
+      start: 0,
+      end: 26,
+      category: "intro",
+      source: "chapter",
+    };
+    useSkipSegmentsStore.getState().setResolved("video-1", [chapterCandidate]);
+    useSkipSegmentsStore.getState().setPrompt(chapterCandidate);
+
+    await activatePip();
+
+    const payload = lastStatePayload();
+    expect(payload.skipSegments).toEqual([]);
+    expect(payload.skipPrompt).toEqual({
+      id: "chapter:video-1:0:intro",
+      start: 0,
+      end: 26,
+      category: "intro",
       label: undefined,
     });
   });

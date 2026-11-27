@@ -10,7 +10,11 @@ import {
 import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
 import type { ClassifiedChapter } from "../../utils/chapters/types";
 import { clamp } from "./seekMath";
-import { SEEK_PROMPT_GAP_PX, useSeekLabelHost } from "./seekLabelPlacement";
+import {
+  SEEK_PROMPT_GAP_PX,
+  SEEK_PROMPT_STACKED_GAP_PX,
+  useSeekLabelHost,
+} from "./seekLabelPlacement";
 import { useSeekLabelPlacement } from "./useSeekLabelPlacement";
 
 /** The rail's own extent, in percent — every band is clamped into it. */
@@ -88,6 +92,16 @@ function toRailPercent(seconds: number, duration: number): number {
  * rendered as a zero-width div that still ships a DOM node per segment. The
  * order is preserved: the store already returns segments sorted by start, and
  * overlapping bands paint in that order.
+ *
+ * ## Why chapter candidates are skipped here
+ *
+ * `segments` is the ONE list the player acts on, so it now also carries a
+ * candidate per classified chapter (`source: "chapter"`). Their BANDS are drawn
+ * from the `chapters` prop instead, by `buildChapterBands` below, which is the
+ * only list that knows a chapter's title and which chapters must never paint at
+ * all (`kind: null`). Painting them here too would draw every metadata band
+ * twice — same range, same colour, two DOM nodes, and the second one silently
+ * hiding a real defect in whichever layer stopped working.
  */
 function buildMarkerBands(
   segments: readonly ActiveSkipSegment[],
@@ -95,6 +109,7 @@ function buildMarkerBands(
 ): MarkerBand[] {
   const bands: MarkerBand[] = [];
   for (const segment of segments) {
+    if (segment.source === "chapter") continue;
     const left = toRailPercent(segment.start, duration);
     const width = toRailPercent(segment.end, duration) - left;
     if (width <= 0) continue;
@@ -268,6 +283,30 @@ export function SeekRail({
     activePrompt !== undefined
       ? activePrompt
       : null;
+
+  /**
+   * The hover read-out is painted whenever the pointer is on the rail.
+   *
+   * It is NOT suppressed while a prompt is offered. That guard was written when
+   * a prompt was a rare event, and it is wrong now: every classified chapter is
+   * a skip candidate, and a chapter list TILES the track, so with a category on
+   * `ask` a prompt is offered at essentially every instant. Keeping the guard
+   * meant the read-out vanished for the whole track — the reported "no tooltip
+   * at all". The two labels are stacked instead (see the gap below), so the pill
+   * never hides the time.
+   *
+   * The host gate stays: a collapsed PlayerBar (`enabled: false`) must not paint
+   * a portalled label over the Now Playing overlay.
+   */
+  const showTooltip = labelHost.enabled && isHovering && duration > 0;
+
+  // When both labels are up, the pill moves ABOVE the read-out rather than
+  // overlapping it: they share the strip over the rail, and the tooltip is the
+  // thing the pointer is asking for at that moment.
+  const promptGapPx =
+    showTooltip && prompt !== null
+      ? SEEK_PROMPT_STACKED_GAP_PX
+      : SEEK_PROMPT_GAP_PX;
   const promptCentrePct =
     prompt === null
       ? RAIL_START_PCT
@@ -300,7 +339,7 @@ export function SeekRail({
     railRef: progressBarRef,
     labelRef: promptRef,
     paintPercent: promptCentrePct,
-    gapPx: SEEK_PROMPT_GAP_PX,
+    gapPx: promptGapPx,
     active: labelHost.enabled && prompt !== null,
   });
 
@@ -496,12 +535,15 @@ export function SeekRail({
           reported bug; a `position: fixed` node cannot be clipped by ancestor
           overflow at all. `useSeekHover` owns the text AND the position writes
           (per pointermove, DOM-direct — this component only supplies the node).
-          Hidden while the skip prompt is offered: both anchor above the rail,
-          and the pill already carries the position's meaning. */}
-      {labelHost.enabled &&
-        isHovering &&
-        duration > 0 &&
-        prompt === null &&
+
+          It stays up while the skip prompt is offered. Standing it down here
+          used to be harmless because prompts were rare; now that every
+          classified chapter is a skip candidate and a chapter list tiles the
+          whole track, a category on `ask` offers a prompt at nearly every
+          instant, and the guard hid the read-out for the entire track. The pill
+          is lifted above the tooltip instead (see `promptGapPx`), so neither
+          label occludes the other. */}
+      {showTooltip &&
         createPortal(
           <div
             ref={tooltipRef}

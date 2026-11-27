@@ -93,7 +93,19 @@ function isSkipAction(value: unknown): value is SkipAction {
 }
 
 interface SkipSegmentsState {
-  /** Segments resolved for the CURRENT track (already clamped to duration). */
+  /**
+   * ONE list the player acts on: the user's layered segments PLUS a candidate
+   * for every classified chapter of this file (already clamped to duration).
+   *
+   * Chapters live here rather than in a parallel array on purpose. The tick
+   * applies the same guards — per-category action, one jump per load, the
+   * end-of-track rule, the natural-entry rule — to whatever is in this list, so
+   * a second array would mean every one of those guards has to be written
+   * twice and would drift. A candidate that came from a chapter is marked
+   * `source: "chapter"`; the rail does not paint those as user bands, because
+   * the classified `chapters` list below is what knows their titles and which
+   * ones (`kind: null`) must never appear at all.
+   */
   segments: ActiveSkipSegment[];
   /**
    * Every chapter of the CURRENT track, classified, in container order.

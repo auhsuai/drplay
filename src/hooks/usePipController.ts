@@ -293,12 +293,22 @@ function readPipSkipState(chapterCache: PipChapterCache): {
     // (~4/s); the map below already builds a new array, so only slice when the
     // cap actually bites.
     const kept = truncated ? all.slice(0, PIP_MAX_SKIP_SEGMENTS) : all;
-    const skipSegments: PipSkipSegment[] = kept.map((segment) => ({
-      id: segment.id,
-      start: segment.start,
-      end: segment.end,
-      category: segment.category,
-    }));
+    // Chapter-derived candidates are NOT published as skip segments. The PiP rail
+    // draws a chapter's band from `chapters` (the only list that knows its title
+    // and which chapters never paint), and it cannot tell a candidate from a
+    // hand-drawn range once it is flattened — so shipping them here would paint
+    // every metadata band twice in the PiP window. The prompt path is unaffected:
+    // `skipPrompt` below carries whichever candidate is being offered, chapter or
+    // not, because skipping it is the same action and the id already round-trips
+    // to `dismissSkip`.
+    const skipSegments: PipSkipSegment[] = kept
+      .filter((segment) => segment.source !== "chapter")
+      .map((segment) => ({
+        id: segment.id,
+        start: segment.start,
+        end: segment.end,
+        category: segment.category,
+      }));
     const prompt = snapshot.activePrompt;
     const chapters = snapshot.chapters;
     return {

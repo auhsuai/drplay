@@ -10,6 +10,8 @@ import {
   AUTO_SKIP_MAX_JUMP_SECONDS,
   MIN_SEGMENT_SECONDS,
   applyChapterPrecedence,
+  chapterCandidateId,
+  chapterToSkipCandidate,
   clampSegmentToDuration,
   decideAutoSkip,
   findChapterAt,
@@ -22,7 +24,7 @@ import {
   sortSegments,
   validateSegmentCandidate,
 } from "./logic";
-import type { SkipCandidateInput } from "./logic";
+import type { ChapterCandidateInput, SkipCandidateInput } from "./logic";
 
 /**
  * Fixtures are built through one factory so every case states only what it is
@@ -918,17 +920,19 @@ describe("applyChapterPrecedence", () => {
 
   it("suppresses nothing when there are no chapters", () => {
     const file = makeActive({ start: 10, end: 20 });
-    const result = applyChapterPrecedence([file], []);
+    const result = applyChapterPrecedence([file], [], "track-1");
 
     expect(result.active).toEqual([file]);
     expect(result.suppressed).toEqual([]);
   });
 
-  it("suppresses a FILE segment a chapter covers", () => {
+  it("REPLACES a FILE segment a chapter covers with the chapter's own candidate", () => {
     const file = makeActive({ id: "file-1", start: 10, end: 20 });
-    const result = applyChapterPrecedence([file], [chapter(5, 25)]);
+    const result = applyChapterPrecedence([file], [chapter(5, 25)], "track-1");
 
-    expect(result.active).toEqual([]);
+    // The chapter does not merely veto the user's row — it becomes the thing the
+    // player acts on. Dropping the row and adding nothing is the bug: a file
+    // whose chapters cover the track must skip even with no drawn segment.
     expect(result.suppressed).toHaveLength(1);
     expect(result.suppressed[0]?.segment.id).toBe("file-1");
     expect(result.suppressed[0]?.reason).toBe("chapter-metadata");
@@ -937,6 +941,13 @@ describe("applyChapterPrecedence", () => {
       start: 5,
       end: 25,
     });
+
+    expect(result.active).toHaveLength(1);
+    const candidate = result.active[0];
+    expect(candidate?.source).toBe("chapter");
+    expect(candidate?.start).toBe(5);
+    expect(candidate?.end).toBe(25);
+    expect(candidate?.category).toBe("intro");
   });
 
   it("suppresses a FOLDER segment just the same (metadata outranks every level)", () => {
@@ -947,12 +958,14 @@ describe("applyChapterPrecedence", () => {
     const result = applyChapterPrecedence(
       [folder],
       [chapter(0, 60, "sponsor")],
+      "track-1",
     );
 
-    expect(result.active).toEqual([]);
     expect(result.suppressed.map((entry) => entry.segment.id)).toEqual([
       "folder-1",
     ]);
+    expect(result.active.map((segment) => segment.source)).toEqual(["chapter"]);
+    expect(result.active[0]?.category).toBe("sponsor");
   });
 
   it("suppresses a file segment AND a folder segment that both overlap", () => {
@@ -961,13 +974,20 @@ describe("applyChapterPrecedence", () => {
       ...makeSegment({ id: "folder-1", start: 30, end: 40 }),
       source: "folder",
     };
-    const result = applyChapterPrecedence([file, folder], [chapter(0, 100)]);
+    const result = applyChapterPrecedence(
+      [file, folder],
+      [chapter(0, 100)],
+      "track-1",
+    );
 
-    expect(result.active).toEqual([]);
     expect(result.suppressed.map((entry) => entry.segment.id).sort()).toEqual([
       "file-1",
       "folder-1",
     ]);
+    // ONE candidate replaces both user levels: metadata outranks every one of
+    // them, and the player still has exactly one thing to act on.
+    expect(result.active).toHaveLength(1);
+    expect(result.active[0]?.source).toBe("chapter");
   });
 
   it("suppresses NEITHER when the chapter and the segments do not overlap", () => {
@@ -979,38 +999,54 @@ describe("applyChapterPrecedence", () => {
     const result = applyChapterPrecedence(
       [file, folder],
       [chapter(50, 60), chapter(80, 90)],
+      "track-1",
     );
 
-    expect(result.active.map((segment) => segment.id)).toEqual([
-      "file-1",
-      "folder-1",
+    // The two user rows survive untouched; the chapters ride alongside them.
+    expect(
+      result.active
+        .filter((segment) => segment.source !== "chapter")
+        .map((segment) => segment.id),
+    ).toEqual(["file-1", "folder-1"]);
+    expect(result.active.map((segment) => segment.start)).toEqual([
+      10, 30, 50, 80,
     ]);
     expect(result.suppressed).toEqual([]);
   });
 
   it("does not suppress on a touching endpoint (half-open, like every other range)", () => {
     const file = makeActive({ id: "file-1", start: 20, end: 30 });
-    const result = applyChapterPrecedence([file], [chapter(10, 20)]);
+    const result = applyChapterPrecedence([file], [chapter(10, 20)], "track-1");
 
-    expect(result.active.map((segment) => segment.id)).toEqual(["file-1"]);
+    expect(
+      result.active
+        .filter((segment) => segment.source !== "chapter")
+        .map((segment) => segment.id),
+    ).toEqual(["file-1"]);
     expect(result.suppressed).toEqual([]);
   });
 
   it("a part-overlapping chapter still suppresses the WHOLE segment (no trim)", () => {
     const file = makeActive({ id: "file-1", start: 10, end: 40 });
-    const result = applyChapterPrecedence([file], [chapter(35, 50)]);
+    const result = applyChapterPrecedence([file], [chapter(35, 50)], "track-1");
 
     // A trimmed result would leave a range the user never drew.
-    expect(result.active).toEqual([]);
     expect(result.suppressed[0]?.segment).toBe(file);
+    expect(result.active.map((segment) => segment.source)).toEqual(["chapter"]);
+    expect(result.active[0]?.start).toBe(35);
   });
 
-  it("a main-content chapter (kind null) never suppresses", () => {
+  it("a main-content chapter (kind null) never suppresses and never competes", () => {
     const file = makeActive({ id: "file-1", start: 10, end: 20 });
-    const result = applyChapterPrecedence([file], [chapter(0, 100, null)]);
+    const result = applyChapterPrecedence(
+      [file],
+      [chapter(0, 100, null)],
+      "track-1",
+    );
 
-    // `Parte A` is main content: it is not a competing claim about skipping.
-    expect(result.active.map((segment) => segment.id)).toEqual(["file-1"]);
+    // `Parte A` is main content: it is not a competing claim about skipping, so
+    // it neither erases the user's row nor becomes a candidate of its own.
+    expect(result.active).toEqual([file]);
     expect(result.suppressed).toEqual([]);
   });
 
@@ -1020,9 +1056,14 @@ describe("applyChapterPrecedence", () => {
     const result = applyChapterPrecedence(
       [inside, outside],
       [chapter(5, 25, "intro")],
+      "track-1",
     );
 
-    expect(result.active.map((segment) => segment.id)).toEqual(["outside"]);
+    expect(
+      result.active
+        .filter((segment) => segment.source !== "chapter")
+        .map((segment) => segment.id),
+    ).toEqual(["outside"]);
     expect(result.suppressed.map((entry) => entry.segment.id)).toEqual([
       "inside",
     ]);
@@ -1037,7 +1078,7 @@ describe("applyChapterPrecedence", () => {
     });
     const input = [file];
 
-    const result = applyChapterPrecedence(input, [chapter(0, 100)]);
+    const result = applyChapterPrecedence(input, [chapter(0, 100)], "track-1");
 
     // The row is the user's data: suppression is a view-time verdict, so the
     // object must come back byte-identical and still enabled.
@@ -1045,6 +1086,311 @@ describe("applyChapterPrecedence", () => {
     expect(file.enabled).toBe(true);
     expect(file.start).toBe(10);
     expect(result.suppressed[0]?.segment).toBe(file);
+  });
+});
+
+describe("chapterToSkipCandidate", () => {
+  function chapter(
+    start: number,
+    end: number,
+    kind: string | null = "intro",
+  ): ChapterCandidateInput {
+    return { title: `Chapter @${String(start)}`, start, end, kind };
+  }
+
+  it("turns a classified chapter into a complete skip candidate", () => {
+    const candidate = chapterToSkipCandidate(
+      chapter(26, 110, "preview"),
+      "t-1",
+    );
+
+    expect(candidate).not.toBeNull();
+    expect(candidate?.start).toBe(26);
+    expect(candidate?.end).toBe(110);
+    expect(candidate?.category).toBe("preview");
+    expect(candidate?.source).toBe("chapter");
+    expect(candidate?.enabled).toBe(true);
+    // A chapter belongs to exactly one file: that is what the file scope means,
+    // and the prompt/PiP DTOs read the scope union.
+    expect(candidate?.scope).toEqual({ kind: "file", trackId: "t-1" });
+  });
+
+  it("NEVER turns a main-content chapter into a candidate (the Parte A case)", () => {
+    expect(chapterToSkipCandidate(chapter(110, 710, null), "t-1")).toBeNull();
+  });
+
+  it("drops a kind this build does not know instead of guessing a category", () => {
+    // A row from a newer build (or a container that classified into a category
+    // this build dropped) must not silently adopt some other category's action.
+    expect(
+      chapterToSkipCandidate(chapter(0, 10, "cold-open"), "t-1"),
+    ).toBeNull();
+  });
+
+  it("drops an unusable range rather than emitting a zero-length candidate", () => {
+    expect(chapterToSkipCandidate(chapter(10, 10), "t-1")).toBeNull();
+    expect(chapterToSkipCandidate(chapter(20, 10), "t-1")).toBeNull();
+    expect(chapterToSkipCandidate(chapter(Number.NaN, 10), "t-1")).toBeNull();
+  });
+});
+
+describe("chapterCandidateId", () => {
+  it("is stable across calls for the same chapter", () => {
+    const id = chapterCandidateId({
+      trackId: "t-1",
+      start: 26.151,
+      kind: "intro",
+    });
+
+    expect(
+      chapterCandidateId({ trackId: "t-1", start: 26.151, kind: "intro" }),
+    ).toBe(id);
+    // A re-read of the same container can carry float noise; the id must not
+    // change, or the "already skipped" record would stop applying.
+    expect(
+      chapterCandidateId({ trackId: "t-1", start: 26.1514, kind: "intro" }),
+    ).toBe(id);
+  });
+
+  it("differs per chapter within a track and per track", () => {
+    const first = chapterCandidateId({
+      trackId: "t-1",
+      start: 0,
+      kind: "intro",
+    });
+    const second = chapterCandidateId({
+      trackId: "t-1",
+      start: 26.151,
+      kind: "intro",
+    });
+    const otherTrack = chapterCandidateId({
+      trackId: "t-2",
+      start: 0,
+      kind: "intro",
+    });
+
+    expect(second).not.toBe(first);
+    expect(otherTrack).not.toBe(first);
+  });
+
+  it("separates two chapters whose KIND differs, so a re-classification is a new candidate", () => {
+    const intro = chapterCandidateId({
+      trackId: "t-1",
+      start: 5,
+      kind: "intro",
+    });
+    const sponsor = chapterCandidateId({
+      trackId: "t-1",
+      start: 5,
+      kind: "sponsor",
+    });
+
+    expect(intro).not.toBe(sponsor);
+  });
+
+  it("cannot collide with a stored user row id", () => {
+    // Stored ids are `crypto.randomUUID()`; the namespace prefix is what makes
+    // the two namespaces disjoint by construction.
+    const id = chapterCandidateId({ trackId: "t-1", start: 0, kind: "intro" });
+
+    expect(id.startsWith("chapter:")).toBe(true);
+    expect(crypto.randomUUID().startsWith("chapter:")).toBe(false);
+  });
+});
+
+describe("applyChapterPrecedence — chapters ARE candidates", () => {
+  /**
+   * The bug this pins: with no user-drawn segment and a file full of chapters,
+   * the resolver returned an EMPTY `active` list, so `decideAutoSkip` and
+   * `resolvePromptSegment` had nothing to act on. Chapters were only ever used
+   * to SUPPRESS the user's own segments.
+   */
+  function chapter(
+    start: number,
+    end: number,
+    kind: string | null = "intro",
+    title = `Chapter @${String(start)}`,
+  ): ChapterCandidateInput {
+    return { title, start, end, kind };
+  }
+
+  it("returns the chapters as candidates when the user drew NOTHING", () => {
+    const result = applyChapterPrecedence(
+      [],
+      [chapter(0, 26), chapter(1314, 1385, "outro")],
+      "t-1",
+    );
+
+    expect(result.suppressed).toEqual([]);
+    expect(
+      result.active.map((segment) => [segment.start, segment.end]),
+    ).toEqual([
+      [0, 26],
+      [1314, 1385],
+    ]);
+    expect(result.active.every((segment) => segment.source === "chapter")).toBe(
+      true,
+    );
+  });
+
+  it("offers ONE candidate per classified chapter, and none for main content", () => {
+    const result = applyChapterPrecedence(
+      [],
+      [
+        chapter(0, 26, "intro", "Intro"),
+        chapter(26, 110, "intro", "Opening"),
+        // Parte A / Parte B: main content, no candidate, no band, no skip.
+        chapter(110, 710, null, "Parte A"),
+        chapter(710, 1314, null, "Parte B"),
+        chapter(1314, 1385, "outro", "Ending"),
+        chapter(1385, 1418, "preview", "Adelanto"),
+      ],
+      "t-1",
+    );
+
+    expect(result.active.map((segment) => segment.start)).toEqual([
+      0, 26, 1314, 1385,
+    ]);
+    // The two "Parte" chapters never appear — the whole point of the classifier.
+    expect(result.active.some((segment) => segment.start === 110)).toBe(false);
+    expect(result.active.some((segment) => segment.start === 710)).toBe(false);
+  });
+
+  it("emits the list in the module's total order, mixed with user rows", () => {
+    const user = makeActive({ id: "file-1", start: 40, end: 50 });
+    const result = applyChapterPrecedence(
+      [user],
+      [chapter(0, 10), chapter(20, 30, "recap")],
+      "t-1",
+    );
+
+    expect(result.active.map((segment) => segment.start)).toEqual([0, 20, 40]);
+  });
+
+  it("keeps a user segment in a GAP between chapters", () => {
+    const user = makeActive({ id: "file-1", start: 40, end: 50 });
+    const result = applyChapterPrecedence(
+      [user],
+      [chapter(0, 30), chapter(60, 90)],
+      "t-1",
+    );
+
+    expect(result.active.map((segment) => segment.id)).toContain("file-1");
+    expect(result.suppressed).toEqual([]);
+  });
+});
+
+describe("chapter candidates obey the SAME guards as user segments", () => {
+  /** The single candidate a one-chapter resolution produces. */
+  function candidateOf(
+    start: number,
+    end: number,
+    category: string = "intro",
+  ): ActiveSkipSegment[] {
+    return applyChapterPrecedence(
+      [],
+      [{ title: "Chapter", start, end, kind: category }],
+      "track-1",
+    ).active;
+  }
+
+  it("decideAutoSkip jumps to a chapter's end on auto", () => {
+    const segments = candidateOf(10, 20);
+
+    const decision = decideAutoSkip(segments, makeInput({ time: 10.2 }));
+
+    expect(decision).not.toBeNull();
+    expect(decision?.segment.source).toBe("chapter");
+    expect(decision?.target).toBe(20);
+  });
+
+  it("decideAutoSkip refuses a chapter whose category is not auto", () => {
+    const segments = candidateOf(10, 20);
+
+    const decision = decideAutoSkip(
+      segments,
+      makeInput({ time: 10.2, categoryActions: allActions("ask") }),
+    );
+
+    expect(decision).toBeNull();
+  });
+
+  it("decideAutoSkip applies the end-of-track guard to a chapter", () => {
+    const segments = candidateOf(290, 300);
+
+    // Seeking to the very end races the player's own `ended` transition (A3).
+    expect(decideAutoSkip(segments, makeInput({ time: 295 }))).toBeNull();
+  });
+
+  it("decideAutoSkip applies the natural-entry rule to a chapter (A4)", () => {
+    const segments = candidateOf(10, 20);
+
+    // A deliberate seek INTO the chapter is not a natural entry.
+    expect(
+      decideAutoSkip(segments, makeInput({ time: 12, previousTime: 45 })),
+    ).toBeNull();
+  });
+
+  it("decideAutoSkip honours skippedIds for a chapter (one jump per load, A2)", () => {
+    const segments = candidateOf(10, 20);
+    const id = segments[0]?.id ?? "";
+
+    const decision = decideAutoSkip(
+      segments,
+      makeInput({ time: 10.2, skippedIds: [id] }),
+    );
+
+    expect(decision).toBeNull();
+  });
+
+  it("decideAutoSkip honours suppressedIds for a chapter", () => {
+    const segments = candidateOf(10, 20);
+    const id = segments[0]?.id ?? "";
+
+    expect(
+      decideAutoSkip(segments, makeInput({ time: 10.2, suppressedIds: [id] })),
+    ).toBeNull();
+  });
+
+  it("resolvePromptSegment offers a chapter whose category is ask", () => {
+    const segments = candidateOf(10, 20);
+
+    const prompt = resolvePromptSegment(segments, 12, {
+      suppressedIds: [],
+      isFirstTick: false,
+      isPlayable: true,
+      categoryActions: allActions("ask"),
+    });
+
+    expect(prompt?.source).toBe("chapter");
+    expect(prompt?.end).toBe(20);
+  });
+
+  it("resolvePromptSegment never offers a chapter whose category is off", () => {
+    const segments = candidateOf(10, 20, "sponsor");
+
+    expect(
+      resolvePromptSegment(segments, 12, {
+        suppressedIds: [],
+        isFirstTick: false,
+        isPlayable: true,
+        categoryActions: { ...allActions("ask"), sponsor: "off" },
+      }),
+    ).toBeNull();
+  });
+
+  it("resolvePromptSegment honours suppressedIds for a chapter", () => {
+    const segments = candidateOf(10, 20);
+    const id = segments[0]?.id ?? "";
+
+    expect(
+      resolvePromptSegment(segments, 12, {
+        suppressedIds: [id],
+        isFirstTick: false,
+        isPlayable: true,
+        categoryActions: allActions("ask"),
+      }),
+    ).toBeNull();
   });
 });
 

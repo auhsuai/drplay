@@ -17,8 +17,33 @@ export const SEEK_LABEL_FALLBACK_WIDTH_PX = 44;
  */
 export const SEEK_TOOLTIP_GAP_PX = 8;
 
-/** Gap between the rail's top edge and the skip prompt (was `mb-4`). */
+/**
+ * Rendered height of the hover tooltip: `text-xs` (16px line box) plus the base
+ * label's `py-1` (4px top + 4px bottom). Measured in Chromium against the
+ * shipped classes; kept here so the stacked prompt gap is derived from the
+ * geometry rather than a number that has to be re-guessed whenever the label
+ * style changes.
+ */
+export const SEEK_TOOLTIP_HEIGHT_PX = 24;
+
+/** Breathing room between the stacked tooltip and the prompt above it. */
+const STACKED_LABEL_SEPARATION_PX = 4;
+
+/** Gap between the rail's top edge and the skip prompt when it stands alone. */
 export const SEEK_PROMPT_GAP_PX = 16;
+
+/**
+ * Gap between the rail's top edge and the skip prompt while the hover tooltip is
+ * ALSO up.
+ *
+ * Both labels hang off the rail's top edge, so with their natural gaps the pill
+ * covers the upper two thirds of the read-out (16px gap vs a 24px label starting
+ * 8px up). The pill is therefore lifted clear of the whole tooltip, which is why
+ * this is derived from the tooltip's own geometry instead of being a second
+ * hand-tuned constant.
+ */
+export const SEEK_PROMPT_STACKED_GAP_PX =
+  SEEK_TOOLTIP_GAP_PX + SEEK_TOOLTIP_HEIGHT_PX + STACKED_LABEL_SEPARATION_PX;
 
 /** The rail's own extent, in percent — the same range every band is clamped to. */
 const RAIL_START_PCT = 0;

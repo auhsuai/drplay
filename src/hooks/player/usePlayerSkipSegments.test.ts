@@ -1,4 +1,4 @@
-﻿// @vitest-environment jsdom
+// @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "../../types";
@@ -16,6 +16,10 @@ import {
   usePlayerSkipSegments,
 } from "./usePlayerSkipSegments";
 import { resolveSegmentsForTrack } from "../../utils/skipSegments/repository";
+import {
+  applyChapterPrecedence,
+  chapterCandidateId,
+} from "../../utils/skipSegments/logic";
 
 // The engine is a facade singleton; the hook only uses `on`/`seek`/
 // `getDuration`, so a recording fake is enough to observe every decision.
@@ -149,12 +153,21 @@ function deferred<T>() {
  * `ready` defaults to true because most tests describe a track that HAS started
  * playing: without `first-audio` the hook is gated shut (that is the bug fix),
  * so a test that wants the gate open has to say the engine produced audio.
+ *
+ * `resolution` overrides the whole resolution the repository reports, for cases
+ * whose `active` list must be BUILT rather than hand-written (a chapter-derived
+ * candidate, say). It is applied AFTER the default `resolveWith`, because that
+ * helper is what the other tests use and it would otherwise overwrite this one.
  */
 async function mountAndLoad(
   active: ActiveSkipSegment[] = [],
-  { ready = true }: { ready?: boolean } = {},
+  {
+    ready = true,
+    resolution: override,
+  }: { ready?: boolean; resolution?: TrackSkipResolution } = {},
 ) {
   resolveWith(active);
+  if (override !== undefined) mockedResolve.mockResolvedValue(override);
   const view = renderHook(() => {
     usePlayerSkipSegments();
   });
@@ -370,6 +383,255 @@ describe("usePlayerSkipSegments - AUTO mode", () => {
 
     expect(store().activePrompt).toBeNull();
     expect(audioMock.seek).toHaveBeenCalledWith(20);
+  });
+});
+
+describe("usePlayerSkipSegments - chapters are skip candidates (the reported bug)", () => {
+  /**
+   * The user's exact situation, reproduced end to end through the REAL tick:
+   *
+   * - a file with `Intro` / `Opening` / `Parte A` / `Parte B` / `Ending` /
+   *   `Adelanto`, i.e. chapters that TILE the whole track;
+   * - every category on "Ask me";
+   * - NOT ONE user-drawn segment;
+   * - the bands painted on the rail.
+   *
+   * Before the fix `resolveSegmentsForTrack` returned an empty `active` here —
+   * chapters were only ever used to SUPPRESS the user's own rows — so the tick
+   * had nothing to offer and nothing to skip. The bands were decoration.
+   */
+  const CHAPTERS = [
+    { title: "Intro", start: 0, end: 26.151, kind: "intro" },
+    {
+      title: 'Opening 03 - "Hikari E"',
+      start: 26.151,
+      end: 110.544,
+      kind: "intro",
+    },
+    { title: "Parte A", start: 110.544, end: 710.543, kind: null },
+    { title: "Parte B", start: 710.543, end: 1314.547, kind: null },
+    { title: "Ending 08", start: 1314.547, end: 1385.551, kind: "outro" },
+    { title: "Adelanto", start: 1385.551, end: 1418.016, kind: "preview" },
+  ];
+
+  /** The id the resolver mints for a chapter, so the test can assert on it. */
+  function chapterId(start: number, kind: string | null): string {
+    return chapterCandidateId({ trackId: TRACK_ID, start, kind });
+  }
+
+  /**
+   * A resolution with the user's real chapters and no user rows.
+   *
+   * The repository is mocked in this file (its own behaviour is covered by
+   * `repository.test.ts`), so the resolution is built with the REAL
+   * `applyChapterPrecedence` — the same function the repository calls. That keeps
+   * the two halves honest: the hook is exercised against whatever the resolver
+   * actually produces, not against a hand-written shape.
+   */
+  function chapterResolution(): TrackSkipResolution {
+    const precedence = applyChapterPrecedence([], CHAPTERS, TRACK_ID);
+    return {
+      active: precedence.active,
+      chapterSuppressed: precedence.suppressed,
+      fileSegmentCount: 0,
+      folderLevelCount: 0,
+    };
+  }
+
+  /** The track's real length, so no late chapter is clamped away. */
+  const TRACK_DURATION = 1418.048;
+
+  beforeEach(() => {
+    // The user's setting: every category on "Ask me".
+    setEveryCategory("ask");
+    // A real episode length. The suite default of 300s would clamp `Ending` and
+    // `Adelanto` out of the resolution as "past the duration", which is a
+    // DIFFERENT test (see "drops a chapter that lies past the track duration").
+    audioMock.getDuration.mockReturnValue(TRACK_DURATION);
+  });
+
+  /** One tick at a real playhead, against the real track duration. */
+  function trackTick(currentTime: number) {
+    tick(currentTime, TRACK_DURATION);
+  }
+
+  it("offers a chapter prompt inside a classified chapter with NO user segments", async () => {
+    await mountAndLoad([], { resolution: chapterResolution() });
+
+    // Inside `Intro` [0, 26.151).
+    trackTick(5);
+
+    expect(store().activePrompt?.source).toBe("chapter");
+    expect(store().activePrompt?.id).toBe(chapterId(0, "intro"));
+    expect(store().activePrompt?.end).toBe(26.151);
+    expect(audioMock.seek).not.toHaveBeenCalled();
+  });
+
+  it("skipPromptNow seeks to the CHAPTER's end", async () => {
+    await mountAndLoad([], { resolution: chapterResolution() });
+    trackTick(5);
+
+    act(() => {
+      skipPromptNow();
+    });
+
+    expect(audioMock.seek).toHaveBeenCalledWith(26.151);
+    expect(store().skippedIds).toEqual([chapterId(0, "intro")]);
+    expect(store().activePrompt).toBeNull();
+  });
+
+  it("auto-skips a chapter whose category is auto", async () => {
+    await mountAndLoad([], { resolution: chapterResolution() });
+    setEveryCategory("auto");
+
+    trackTick(5);
+
+    expect(audioMock.seek).toHaveBeenCalledWith(26.151);
+    expect(store().skippedIds).toEqual([chapterId(0, "intro")]);
+    expect(store().activePrompt).toBeNull();
+  });
+
+  it("NEVER offers or skips a main-content chapter (the Parte A case)", async () => {
+    await mountAndLoad([], { resolution: chapterResolution() });
+
+    // 400s is deep inside `Parte A` [110.544, 710.543): main content.
+    trackTick(400);
+
+    expect(store().activePrompt).toBeNull();
+    expect(audioMock.seek).not.toHaveBeenCalled();
+  });
+
+  it("maps a chapter to ITS OWN category's action, not a global mode", async () => {
+    await mountAndLoad([], { resolution: chapterResolution() });
+    // Only outros act on their own; previews keep asking. Both are chapters, so
+    // this is the per-category map doing the work — not a global mode.
+    store().setCategoryAction("outro", "auto");
+
+    // `Ending 08` is an outro [1314.547, 1385.551): the auto path takes it.
+    trackTick(1350);
+    expect(audioMock.seek).toHaveBeenCalledWith(1385.551);
+    expect(store().skippedIds).toEqual([chapterId(1314.547, "outro")]);
+    expect(store().activePrompt).toBeNull();
+
+    // `Adelanto` is a preview [1385.551, 1418.016) and stays on `ask`.
+    trackTick(1390);
+    expect(store().activePrompt?.id).toBe(chapterId(1385.551, "preview"));
+  });
+
+  it("applies the end-of-track guard to a chapter like any other candidate", async () => {
+    await mountAndLoad([], { resolution: chapterResolution() });
+    setEveryCategory("auto");
+
+    // `Adelanto` ends 0.032s before the track does, i.e. inside
+    // `END_GUARD_SECONDS`: seeking there would race the player's own `ended`.
+    trackTick(1390);
+
+    expect(audioMock.seek).not.toHaveBeenCalled();
+    expect(store().skippedIds).toEqual([]);
+  });
+
+  it("drops a chapter that lies past the track duration", async () => {
+    // The reader can report a chapter from a longer cut; the hook clamps the
+    // resolution into the real duration, so it cannot become a candidate.
+    audioMock.getDuration.mockReturnValue(100);
+    await mountAndLoad([], {
+      resolution: {
+        active: applyChapterPrecedence(
+          [],
+          [
+            { title: "Intro", start: 0, end: 20, kind: "intro" },
+            { title: "Ghost", start: 200, end: 300, kind: "outro" },
+          ],
+          TRACK_ID,
+        ).active,
+        chapterSuppressed: [],
+        fileSegmentCount: 0,
+        folderLevelCount: 0,
+      },
+    });
+    setEveryCategory("ask");
+
+    expect(store().segments.map((item) => item.start)).toEqual([0]);
+
+    tick(250);
+    expect(store().activePrompt).toBeNull();
+  });
+
+  it("never AUTO-skips the same chapter twice in one load (A2)", async () => {
+    await mountAndLoad([], { resolution: chapterResolution() });
+    setEveryCategory("auto");
+
+    // Natural forward entry into `Intro`.
+    tick(5, TRACK_DURATION);
+
+    expect(audioMock.seek).toHaveBeenCalledWith(26.151);
+    expect(store().skippedIds).toEqual([chapterId(0, "intro")]);
+
+    // The user deliberately seeks back into the chapter. `skippedIds` is what
+    // stops auto-skip from undoing that seek forever — the whole reason A2
+    // exists. (The PROMPT path is deliberately different: another test proves a
+    // dismissed chapter stays quiet, and `ask` keeps offering the pill on a
+    // re-entry, exactly like a user-drawn segment does.)
+    tick(7, TRACK_DURATION);
+
+    expect(audioMock.seek).toHaveBeenCalledTimes(1);
+    expect(store().skippedIds).toEqual([chapterId(0, "intro")]);
+  });
+
+  it("does not offer a chapter the user dismissed this load", async () => {
+    await mountAndLoad([], { resolution: chapterResolution() });
+    setEveryCategory("ask");
+
+    tick(5);
+    act(() => {
+      dismissPrompt();
+    });
+    expect(store().suppressedIds).toEqual([chapterId(0, "intro")]);
+    expect(audioMock.seek).not.toHaveBeenCalled();
+
+    tick(7);
+    expect(store().activePrompt).toBeNull();
+  });
+
+  it("reports a chapter that outranked a user segment, ONE toast per load", async () => {
+    const userSegment = segment({ id: "seg-1", start: 10, end: 20 });
+    const precedence = applyChapterPrecedence(
+      [userSegment],
+      [{ title: "Intro", start: 0, end: 26.151, kind: "intro" }],
+      TRACK_ID,
+    );
+    await mountAndLoad([], {
+      resolution: {
+        active: precedence.active,
+        chapterSuppressed: precedence.suppressed,
+        fileSegmentCount: 1,
+        folderLevelCount: 0,
+      },
+    });
+    setEveryCategory("ask");
+
+    // The user's row is reported suppressed...
+    expect(store().chapterSuppressedSegments.map((item) => item.id)).toEqual([
+      "seg-1",
+    ]);
+    // ...and the CHAPTER is what the player offers.
+    tick(11);
+    expect(store().activePrompt?.source).toBe("chapter");
+    expect(store().activePrompt?.id).toBe(chapterId(0, "intro"));
+
+    // One toast, not one per tick.
+    const suppressionToasts = toastMock.mock.calls.filter((call) =>
+      JSON.stringify(call[0]).includes("skip_segment.chapter_wins"),
+    );
+    expect(suppressionToasts).toHaveLength(1);
+
+    tick(12);
+    tick(13);
+    expect(
+      toastMock.mock.calls.filter((call) =>
+        JSON.stringify(call[0]).includes("skip_segment.chapter_wins"),
+      ),
+    ).toHaveLength(1);
   });
 });
 

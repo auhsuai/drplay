@@ -69,8 +69,25 @@ export interface SkipSegment {
  * `source` says which list it won from, so the UI can explain WHY a segment
  * appeared on this track (and later phases can tell an inherited folder
  * segment from a per-file one when offering "remove for this file only").
+ *
+ * ## Why `"chapter"` is a member of this union
+ *
+ * The player must act on ONE list. A chapter read out of the file is a skip
+ * candidate exactly like a drawn range — it competes for the same playhead
+ * instant, obeys the same per-category action, the same "once per load" rule
+ * and the same end-of-track guard. Modelling it as a second array the tick had
+ * to merge is how the two lists drift apart (one gets a new guard, the other
+ * does not), which is the bug this member prevents.
+ *
+ * It is still distinguishable, and that matters in two places:
+ * - the rail does NOT paint a chapter candidate as a user band. A chapter's
+ *   band comes from the classified chapter list, which is the only list that
+ *   knows the chapter's title and which `kind: null` ones must never paint;
+ * - the precedence report can name a chapter as the winner over a user row.
  */
-export type ActiveSkipSegment = SkipSegment & { source: "file" | "folder" };
+export type ActiveSkipSegment = SkipSegment & {
+  source: "file" | "folder" | "chapter";
+};
 
 /** How the player reacts to a segment: jump automatically, or only prompt. */
 export const SKIP_MODES = ["auto", "manual"] as const;

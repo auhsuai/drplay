@@ -14,6 +14,10 @@ import type { SeekRailProps } from "./SeekRail";
 import { useSeekHover } from "./useSeekHover";
 import { SeekLabelHostContext } from "./seekLabelPlacement";
 import {
+  SEEK_PROMPT_GAP_PX,
+  SEEK_PROMPT_STACKED_GAP_PX,
+} from "./seekLabelPlacement";
+import {
   SKIP_CATEGORY_LABEL_KEYS,
   SKIP_CATEGORY_STYLE,
 } from "../../utils/skipSegments/types";
@@ -177,10 +181,55 @@ function renderHoverableRail(
   return render(<Harness />);
 }
 
+/**
+ * The rail with REAL refs and NO hover machine.
+ *
+ * `renderRail` uses throwaway refs inside a closure, which is fine for painting
+ * but useless when a test has to rerender the same rail with different props and
+ * read what the placement hook wrote: the prompt's anchor lives on the DOM node
+ * the ref points at, and a fresh closure per render would never re-place it.
+ * `isHovering` is a plain prop here for the same reason — the test drives it, not
+ * the pointer.
+ */
+function SeekRailHarness({
+  isHovering,
+  activePrompt,
+  onSkipPrompt,
+}: {
+  isHovering: boolean;
+  activePrompt: ActiveSkipSegment | null;
+  onSkipPrompt: () => void;
+}): React.JSX.Element {
+  const progressBarRef = useRef<HTMLDivElement>(null);
+  const bufferFillRef = useRef<HTMLDivElement>(null);
+  const progressFillRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const bufferPreviewRef = useRef<HTMLDivElement>(null);
+  return (
+    <SeekRail
+      progressBarRef={progressBarRef}
+      bufferFillRef={bufferFillRef}
+      progressFillRef={progressFillRef}
+      thumbRef={thumbRef}
+      tooltipRef={tooltipRef}
+      bufferPreviewRef={bufferPreviewRef}
+      isHovering={isHovering}
+      isDragging={false}
+      duration={DURATION}
+      onPointerDown={() => undefined}
+      onPointerEnter={() => undefined}
+      onPointerMove={() => undefined}
+      onPointerLeave={() => undefined}
+      activePrompt={activePrompt}
+      onSkipPrompt={onSkipPrompt}
+    />
+  );
+}
+
 function markers(): HTMLElement[] {
   return screen.queryAllByTestId("skip-marker");
 }
-
 function chapterMarkers(): HTMLElement[] {
   return screen.queryAllByTestId("chapter-marker");
 }
@@ -562,7 +611,20 @@ describe("SeekRail prompt dismiss", () => {
 });
 
 describe("SeekRail hover tooltip vs skip prompt", () => {
-  it("stands the hover tooltip down while the prompt is offered", () => {
+  /**
+   * Both labels hang above the rail, so they used to be mutually exclusive: the
+   * pill won and the read-out was dropped.
+   *
+   * That guard is wrong now. Every classified chapter is a skip candidate, and a
+   * chapter list TILES the track — so with a category on `ask` a prompt is
+   * offered at essentially every instant, and "hide the tooltip while a prompt
+   * is up" means "hide the tooltip for the whole track". That is the reported
+   * "no tooltip at all".
+   *
+   * They are stacked instead: the tooltip stays at its natural gap, the pill is
+   * lifted clear of it. Neither occludes the other.
+   */
+  it("keeps the read-out visible while the prompt is offered, and stacks the pill above it", () => {
     const onSkipPrompt = vi.fn();
     renderRail({
       duration: 100,
@@ -572,10 +634,55 @@ describe("SeekRail hover tooltip vs skip prompt", () => {
       isHovering: true,
     });
 
-    // Both anchor above the rail, so showing them together stacked the time
-    // read-out behind (and partly occluded by) the pill.
+    // BOTH are painted: the prompt is an action, the tooltip is the position.
     expect(screen.getByTestId("skip-prompt")).toBeTruthy();
+    expect(screen.getByTestId("seek-tooltip")).toBeTruthy();
+  });
+
+  it("gives the pill a taller gap when the read-out is also up, so it cannot overlap it", () => {
+    // jsdom has no layout: every rail reports an all-zero rect, so `bottom`
+    // collapses to `innerHeight + gap` and the gap itself is what the assertion
+    // can read exactly. That is the quantity under test anyway.
+    const promptSegment = makeSegment({ start: 40, end: 60 });
+    const { rerender } = render(
+      <SeekLabelHostContext.Provider value={{ element: null, enabled: true }}>
+        <SeekRailHarness
+          isHovering
+          activePrompt={promptSegment}
+          onSkipPrompt={vi.fn()}
+        />
+      </SeekLabelHostContext.Provider>,
+    );
+
+    const stackedBottom = Number.parseFloat(
+      screen.getByTestId("skip-prompt").style.bottom,
+    );
+    expect(stackedBottom).toBe(window.innerHeight + SEEK_PROMPT_STACKED_GAP_PX);
+
+    // Same prompt, pointer no longer on the rail: the pill drops back to its
+    // natural gap, because there is no read-out to clear.
+    rerender(
+      <SeekLabelHostContext.Provider value={{ element: null, enabled: true }}>
+        <SeekRailHarness
+          isHovering={false}
+          activePrompt={promptSegment}
+          onSkipPrompt={vi.fn()}
+        />
+      </SeekLabelHostContext.Provider>,
+    );
+    const naturalBottom = Number.parseFloat(
+      screen.getByTestId("skip-prompt").style.bottom,
+    );
+
     expect(screen.queryByTestId("seek-tooltip")).toBeNull();
+    expect(naturalBottom).toBe(window.innerHeight + SEEK_PROMPT_GAP_PX);
+
+    // The lift is exactly the tooltip's own slot, derived from its geometry:
+    // gap + rendered height + separation. A hand-tuned second constant would
+    // silently stop clearing the label as soon as the label style changed.
+    expect(stackedBottom - naturalBottom).toBe(
+      SEEK_PROMPT_STACKED_GAP_PX - SEEK_PROMPT_GAP_PX,
+    );
   });
 
   it("still shows the hover tooltip when no prompt is offered", () => {
@@ -828,6 +935,27 @@ describe("SeekRail chapter bands", () => {
     expect(chapterMarkers()).toHaveLength(1);
   });
 
+  it("does NOT paint a chapter CANDIDATE as a user band (one band per chapter)", () => {
+    // `segments` is the one list the player acts on, so it now also carries a
+    // candidate per classified chapter. Its BAND comes from `chapters`, which is
+    // the only list that knows the title and which chapters never paint at all.
+    // Painting the candidate here too would draw every metadata band twice.
+    renderRail({
+      segments: [
+        {
+          ...makeSegment({ id: "chapter:track-1:0:intro", start: 5, end: 25 }),
+          source: "chapter",
+        },
+      ],
+      chapters: [makeChapter({ start: 5, end: 25, kind: "intro" })],
+    });
+
+    expect(markers()).toHaveLength(0);
+    expect(chapterMarkers()).toHaveLength(1);
+    // The chapter band carries the title; a candidate band would not have one.
+    expect(chapterMarkers()[0]?.getAttribute("title")).toBe("Chapter");
+  });
+
   it("paints BOTH kinds of band in the SAME layer, chapters AFTER segments", () => {
     renderRail({
       segments: [makeSegment({ start: 10, end: 20 })],
@@ -1020,6 +1148,42 @@ describe("SeekRail hover tooltip chapter title", () => {
 
     expect(screen.getByTestId("seek-tooltip").textContent).toBe(
       '0:50 - Opening 03 — "Hikari E" — オープニング',
+    );
+  });
+
+  /**
+   * The user's actual screen: a chaptered file, a category on `ask`, so a prompt
+   * is offered at the position under the pointer.
+   *
+   * The tooltip must still be there AND be the thing in the DOM body, not a node
+   * inside the rail — the clipping fix and the read-out have to hold together.
+   */
+  it("shows 'mm:ss - Title' in the body even while a chapter prompt is offered", () => {
+    renderHoverableRail({
+      duration: 100,
+      chapters,
+      // The prompt the tick would offer at 50s: the chapter under the pointer.
+      activePrompt: makeSegment({
+        id: "chapter:track-1:40:intro",
+        start: 40,
+        end: 60,
+        category: "intro",
+      }),
+      onSkipPrompt: vi.fn(),
+      canPrompt: true,
+    });
+
+    const text = hoverAtFraction(0.5);
+
+    expect(text).toBe('0:50 - Opening 03 — "Hikari E" — オープニング');
+    const tooltip = screen.getByTestId("seek-tooltip");
+    expect(document.body.contains(tooltip)).toBe(true);
+    expect(screen.getByRole("slider").contains(tooltip)).toBe(false);
+    // The pill is up at the same time, and above the read-out rather than on top
+    // of it.
+    const pill = screen.getByTestId("skip-prompt");
+    expect(Number.parseFloat(pill.style.bottom)).toBeGreaterThan(
+      Number.parseFloat(tooltip.style.bottom),
     );
   });
 });

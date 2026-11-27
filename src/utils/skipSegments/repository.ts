@@ -479,6 +479,14 @@ export async function softDeleteSegment(id: string): Promise<boolean> {
  * chapter failure must leave the user's segments working, which is what happens
  * when the caller passes an empty list.
  *
+ * ## What comes back
+ *
+ * ONE list in `active`. A classified chapter is a skip candidate in its own
+ * right (`source: "chapter"`), so a file whose chapters cover the whole track
+ * skips without the user ever drawing a range. The caller must not merge a
+ * second array into this one: two lists that the tick combines are two lists
+ * that drift, and every guard added to one would have to be added to the other.
+ *
  * Nothing here writes: a suppressed segment is CHANGED IN NO WAY.
  */
 export async function resolveSegmentsForTrack(input: {
@@ -534,7 +542,11 @@ export async function resolveSegmentsForTrack(input: {
       fileSegments,
       folderLevelsNearestFirst,
     );
-    const precedence = applyChapterPrecedence(layered, input.chapters ?? []);
+    const precedence = applyChapterPrecedence(
+      layered,
+      input.chapters ?? [],
+      input.trackId,
+    );
 
     return {
       active: precedence.active,
