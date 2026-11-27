@@ -8,6 +8,7 @@ import { clamp } from "./components/seekMath";
 import { usePipSeekDrag } from "./components/usePipSeekDrag";
 import { useSeekHover } from "./components/useSeekHover";
 import type { ActiveSkipSegment } from "../utils/skipSegments/types";
+import type { ClassifiedChapter } from "../utils/chapters/types";
 
 /** Half the seek thumb's width. Mirrored from SeekBar (the shared rail's
  *  w-3 thumb is centered on its `left`), so the PiP thumb clamps identically
@@ -57,6 +58,12 @@ export interface PipSeekBarProps {
    * Optional so a caller that only wants a plain seek rail still compiles.
    */
   segments?: readonly ActiveSkipSegment[] | undefined;
+  /**
+   * Chapters of the playing file, as PUBLISHED DATA (same rationale as
+   * `segments`: the PiP document mounts no store). They paint bands on the same
+   * rail layer and name the position in the hover tooltip.
+   */
+  chapters?: readonly ClassifiedChapter[] | undefined;
   activePrompt?: ActiveSkipSegment | null | undefined;
   onSkipPrompt?: (() => void) | undefined;
   /** Dismiss the prompt without skipping (PiP sends `dismissSkip`). */
@@ -92,6 +99,7 @@ export function PipSeekBar({
   showClocks = true,
   className = "",
   segments,
+  chapters,
   activePrompt,
   onSkipPrompt,
   onDismissPrompt,
@@ -181,6 +189,7 @@ export function PipSeekBar({
     bufferPreviewRef,
     playheadRef,
     duration,
+    chapters,
   });
 
   const { isDragging, handlePointerDown } = usePipSeekDrag({
@@ -254,6 +263,7 @@ export function PipSeekBar({
         onPointerLeave={handlePointerLeave}
         variant="default"
         segments={segments}
+        chapters={chapters}
         activePrompt={activePrompt}
         onSkipPrompt={onSkipPrompt}
         onDismissPrompt={onDismissPrompt}

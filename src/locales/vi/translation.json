@@ -270,7 +270,8 @@
       "skip_segment": "Bỏ qua đoạn"
     },
     "skip_segment": {
-      "skipped": "Đã bỏ qua {{category}}."
+      "skipped": "Đã bỏ qua {{category}}.",
+      "chapter_wins": "Chương có sẵn trong tệp chính xác hơn đoạn {{category}} bạn đã lưu, nên đoạn đó không được dùng."
     },
     "menu": {
       "audio": "Âm thanh",
@@ -620,6 +621,11 @@
       "categories": "Bỏ qua các loại này",
       "categories_hint": "Tắt một loại vẫn giữ vạch màu trên thanh tua."
     },
+    "action": {
+      "off": "Tắt",
+      "ask": "Hỏi tôi",
+      "auto": "Tự bỏ qua"
+    },
     "prompt": {
       "key": "Enter",
       "skip": "Bỏ qua đoạn này",
@@ -651,7 +657,8 @@
       "delete_title": "Xoá đoạn này?",
       "delete_body": "Đoạn này sẽ bị xoá trên mọi thiết bị.",
       "saved": "Đã lưu đoạn.",
-      "enabled": "Bật"
+      "enabled": "Bật",
+      "suppressed_by_chapter": "Dùng chương của tệp"
     },
     "error": {
       "invalid_time": "Nhập thời gian dạng 1:23.",

@@ -6,6 +6,7 @@ import { db } from "../../db/db";
 import { AudioController } from "../../lib/AudioController";
 import { onPlayerUi } from "../../player/playerUiBus";
 import { usePlayerStore } from "../../store/playerStore";
+import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
 import { captureError } from "../../utils/errorLog";
 import { showErrorToast, showSuccessToast } from "../../utils/simpleToast";
 import { getCurrentUserEmail } from "../../utils/storageKeys";
@@ -156,10 +157,27 @@ interface SegmentRowProps {
   editLabel: string;
   deleteLabel: string;
   disabled: boolean;
+  /**
+   * Whether the file's own chapter metadata currently outranks this row.
+   *
+   * The row is NOT disabled or hidden when this is true: it is still stored, still
+   * editable and still the user's segment. The badge exists so a band missing
+   * from the rail has an explanation on this exact row.
+   */
+  suppressedByChapter: boolean;
+  suppressedLabel: string;
   onToggle: (segment: SkipSegment, next: boolean) => void;
   onEdit: (segment: SkipSegment) => void;
   onDelete: (segment: SkipSegment) => void;
 }
+
+/**
+ * The suppression badge, reusing the shipped chip language
+ * (`SKIP_CATEGORY_STYLE[..].chip` is the same shape) at the small size this row
+ * has room for.
+ */
+const SUPPRESSED_BADGE_CLASS =
+  "inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200";
 
 /** One stored segment: colour dot, label, range, on/off switch, edit, delete. */
 function SegmentRow({
@@ -169,6 +187,8 @@ function SegmentRow({
   editLabel,
   deleteLabel,
   disabled,
+  suppressedByChapter,
+  suppressedLabel,
   onToggle,
   onEdit,
   onDelete,
@@ -191,6 +211,18 @@ function SegmentRow({
             {formatTimeInput(segment.start)} - {formatTimeInput(segment.end)}
           </p>
         </div>
+        {suppressedByChapter && (
+          // Not a warning: nothing is wrong and nothing was lost. It explains
+          // why this range is not on the rail right now, so the row cannot look
+          // like a segment the app is ignoring for no reason.
+          <span
+            data-testid={`skip-segments-suppressed-${segment.id}`}
+            title={suppressedLabel}
+            className={`${SUPPRESSED_BADGE_CLASS} shrink-0`}
+          >
+            {suppressedLabel}
+          </span>
+        )}
       </div>
 
       <div className="flex items-center gap-4 shrink-0">
@@ -262,6 +294,23 @@ export function SkipSegmentsDialog(): React.JSX.Element | null {
   // Guards the async reads: a response for a superseded scope (or for a closed
   // session) must never overwrite the list the user is looking at.
   const requestRef = useRef(0);
+
+  // Which rows the FILE'S OWN chapter metadata currently outranks.
+  //
+  // The store's list describes the track that is LOADING, so it only applies to
+  // this editor when the open scope is that same file. A folder scope (or any
+  // other file) shows no badges: claiming a suppression we never computed would
+  // be worse than showing none.
+  const chapterSuppressed = useSkipSegmentsStore(
+    (state) => state.chapterSuppressedSegments,
+  );
+  const playingTrackId = usePlayerStore(
+    (state) => state.currentTrack?.id ?? null,
+  );
+  const suppressedIds =
+    scope !== null && scope.kind === "file" && scope.trackId === playingTrackId
+      ? new Set(chapterSuppressed.map((entry) => entry.id))
+      : new Set<string>();
 
   const isOpen = scope !== null;
 
@@ -635,6 +684,10 @@ export function SkipSegmentsDialog(): React.JSX.Element | null {
                   editLabel={t("skip_segments.dialog.edit")}
                   deleteLabel={t("common.delete")}
                   disabled={isBusy}
+                  suppressedByChapter={suppressedIds.has(segment.id)}
+                  suppressedLabel={t(
+                    "skip_segments.dialog.suppressed_by_chapter",
+                  )}
                   onToggle={handleToggle}
                   onEdit={handleStartEditing}
                   onDelete={setDeleteTarget}

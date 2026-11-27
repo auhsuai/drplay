@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { formatTime } from "../../utils/formatTime";
 import { BUFFER_HEAD_PAD_PCT } from "../../utils/bufferedRange";
+import { findChapterAt } from "../../utils/skipSegments/logic";
 import { clamp01 } from "./seekMath";
 import {
   SEEK_TOOLTIP_GAP_PX,
@@ -14,6 +15,44 @@ export interface UseSeekHoverOptions {
   bufferPreviewRef: RefObject<HTMLDivElement | null>;
   playheadRef: RefObject<number>;
   duration: number;
+  /**
+   * Chapters of the current track, used ONLY for the tooltip's title.
+   *
+   * Passed as a plain array (not read from the store here) so the hook stays a
+   * pure DOM machine with no subscriptions: the owning bar is already subscribed
+   * to the store, and one more subscription inside the per-pointermove hook would
+   * re-create the render closure on every chapter publish for nothing.
+   *
+   * EVERY chapter counts, including `kind: null`. The tooltip is a positional
+   * read-out — "what is at 04:23" — not a skip affordance, so `Parte A` must be
+   * named there just like an intro. Painting is the rail's decision, made from
+   * `kind`; this is not.
+   */
+  chapters?:
+    readonly { title: string; start: number; end: number }[] | undefined;
+}
+
+/**
+ * The tooltip's line for one hover position: VLC's read-out shape,
+ * `mm:ss - Title`, or the bare time where no chapter covers the position.
+ *
+ * Exported for the test, and because the exact separator is a contract with the
+ * user's muscle memory: ` - ` (space hyphen space) is what VLC and mpv's own OSC
+ * render, and a different separator would read as part of the title.
+ *
+ * A chapter with an EMPTY title degrades to the bare time rather than rendering
+ * `04:23 - ` with a dangling separator — a container is allowed to store a
+ * chapter with no display string, and a trailing dash is not information.
+ */
+export function formatTooltipLabel(
+  time: number,
+  chapters:
+    readonly { title: string; start: number; end: number }[] | undefined,
+): string {
+  const stamp = formatTime(time);
+  const chapter = findChapterAt(chapters ?? [], time);
+  if (chapter === null || chapter.title.trim() === "") return stamp;
+  return `${stamp} - ${chapter.title}`;
 }
 
 export function useSeekHover({
@@ -22,6 +61,7 @@ export function useSeekHover({
   bufferPreviewRef,
   playheadRef,
   duration,
+  chapters,
 }: UseSeekHoverOptions): {
   isHovering: boolean;
   handlePointerEnter: (e: ReactPointerEvent<HTMLDivElement>) => void;
@@ -49,7 +89,15 @@ export function useSeekHover({
       const percent = clamp01((clientX - bounds.left) / bounds.width);
 
       if (tooltipRef.current) {
-        tooltipRef.current.textContent = formatTime(percent * duration);
+        // The text is written here, DOM-direct, for the same reason the position
+        // is: this runs per pointermove, and a `setState` per pixel would
+        // re-render the whole player bar while the pointer sweeps the rail.
+        // `chapters` arrives through the closure — the callback's dependency list
+        // below is what refreshes it when a read lands mid-hover.
+        tooltipRef.current.textContent = formatTooltipLabel(
+          percent * duration,
+          chapters,
+        );
         // The tooltip is portalled to `document.body` and positioned in VIEWPORT
         // coordinates (see seekLabelPlacement): clamping against the rail's own
         // width — which is what the bug was — cannot keep a centred label
@@ -94,7 +142,14 @@ export function useSeekHover({
         }
       }
     },
-    [duration, progressBarRef, tooltipRef, bufferPreviewRef, playheadRef],
+    [
+      duration,
+      progressBarRef,
+      tooltipRef,
+      bufferPreviewRef,
+      playheadRef,
+      chapters,
+    ],
   );
 
   // Hover preview: tooltip + buffer highlight + thumb visibility. Position and
@@ -118,7 +173,9 @@ export function useSeekHover({
   // ref write above is skipped and the tooltip would stick at its "0:00" /
   // left-0 placeholder forever. Re-apply the last known position once the
   // tooltip exists. Layout (not passive) effect so the placeholder never
-  // paints. Re-runs when the duration resolves mid-hover for the same reason.
+  // paints. Re-runs when the duration resolves mid-hover for the same reason,
+  // and when the chapters land: a read that arrives while the pointer sits still
+  // would otherwise leave the tooltip without its title until the user moved.
   useLayoutEffect(() => {
     if (isHovering && lastClientXRef.current !== null) {
       applyHoverAt(lastClientXRef.current);

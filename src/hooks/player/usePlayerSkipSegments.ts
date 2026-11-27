@@ -5,13 +5,17 @@
  * feature works without any UI being mounted (PlayerBar, NowPlaying and PiP all
  * read the same store).
  *
- * Three responsibilities, kept apart on purpose:
+ * Four responsibilities, kept apart on purpose:
  * 1. LOAD — resolve the segments of the current track whenever the track (or the
  *    stored rows) change, and clamp them into the track's duration.
- * 2. DECIDE — on every `timeupdate`, either jump (auto mode) or offer the prompt
- *    (manual mode). The decision itself lives in `logic.ts`; this file only
- *    performs the side effects.
- * 3. ACT — `skipPromptNow` (Enter / the pill) and `dismissPrompt` (its ✕) are
+ * 2. READ CHAPTERS — after `first-audio` only, so the embedded-chapter read never
+ *    competes with the first byte of the stream (the same deferral
+ *    `usePlayerTrackPlayback` gives Drive metadata). The read re-resolves the
+ *    segments because chapter metadata OUTRANKS the user's own rows (Part D).
+ * 3. DECIDE — on every `timeupdate`, either jump (a category on `auto`) or offer
+ *    the prompt (a category on `ask`). The decision itself lives in `logic.ts`;
+ *    this file only performs the side effects.
+ * 4. ACT — `skipPromptNow` (Enter / the pill) and `dismissPrompt` (its ✕) are
  *    plain module functions, callable from a keyboard command or a DOM event
  *    handler that has no React context.
  *
@@ -30,8 +34,14 @@ import type { PlayerUiToastVariant } from "../../player/playerUiBus";
 import { emitPlayerUi } from "../../player/playerUiBus";
 import { captureError } from "../../utils/errorLog";
 import {
+  containerHintForTrack,
+  loadChaptersForTrack,
+} from "../../utils/chapters/reader";
+import type { ClassifiedChapter } from "../../utils/chapters/types";
+import {
   clampSegmentToDuration,
   decideAutoSkip,
+  findSegmentAt,
   resolvePromptSegment,
 } from "../../utils/skipSegments/logic";
 import {
@@ -41,8 +51,9 @@ import {
 import { SKIP_CATEGORY_LABEL_KEYS } from "../../utils/skipSegments/types";
 import type {
   ActiveSkipSegment,
+  SkipAction,
   SkipCategory,
-  SkipMode,
+  SkipCategoryActions,
 } from "../../utils/skipSegments/types";
 
 const SOURCE = "skipSegments/player";
@@ -109,6 +120,22 @@ function categoryLabel(category: SkipCategory): string {
 }
 
 /**
+ * The action configured for a segment's category.
+ *
+ * A thin named read rather than an inline `actions[category]` at each site: the
+ * tick consults it several times per event, and one name makes "what did the
+ * user choose for THIS category" greppable. The map is a total `Record`, so
+ * there is no missing-member case to defend against — a category without an
+ * entry is unrepresentable, and hydration repairs storage against the defaults.
+ */
+function actionFor(
+  actions: SkipCategoryActions,
+  category: SkipCategory,
+): SkipAction {
+  return actions[category];
+}
+
+/**
  * Dismiss the offered prompt WITHOUT skipping (the pill's ✕).
  *
  * Records a suppression, exactly like a dismissal must: the user said "not this
@@ -159,8 +186,23 @@ export function usePlayerSkipSegments(): void {
    * between ticks and are read from the stores at tick time.
    */
   const segmentsRef = useRef<readonly ActiveSkipSegment[]>([]);
-  const modeRef = useRef<SkipMode>("auto");
-  const categoriesRef = useRef<readonly SkipCategory[]>([]);
+  const actionsRef = useRef<SkipCategoryActions | null>(null);
+  /**
+   * Chapters already read for the CURRENT track.
+   *
+   * A ref, not store state: the resolution effect needs them to re-apply
+   * precedence without re-reading, and the tick handler needs the suppressed
+   * list. The published copy lives in the store for the UI (rail bands + the
+   * tooltip title).
+   */
+  const chaptersRef = useRef<readonly ClassifiedChapter[]>([]);
+  /**
+   * Segments already explained by a toast this load.
+   *
+   * Per LOAD, not per tick: the tick runs ~5/s and a user sitting inside a
+   * suppressed intro would otherwise get the same toast five times a second.
+   */
+  const explainedSuppressedRef = useRef<ReadonlySet<string>>(new Set());
   /** Playhead of the previous tick; NaN until the first tick of a load. */
   const previousTimeRef = useRef(Number.NaN);
   /** True until the first tick after a load (A3: a resume may enter a range). */
@@ -179,8 +221,7 @@ export function usePlayerSkipSegments(): void {
     const sync = () => {
       const snapshot = useSkipSegmentsStore.getState();
       segmentsRef.current = snapshot.segments;
-      modeRef.current = snapshot.mode;
-      categoriesRef.current = snapshot.enabledCategories;
+      actionsRef.current = snapshot.categoryActions;
     };
     sync();
     return useSkipSegmentsStore.subscribe(sync);
@@ -188,13 +229,19 @@ export function usePlayerSkipSegments(): void {
 
   /**
    * Resolve the segments of the current track, and re-resolve whenever the
-   * stored rows change (an edit, a delete, a sync pull).
+   * stored rows change (an edit, a delete, a sync pull) or a chapter read lands.
    *
    * The await can outlive the track: a resolution started for track A must not
    * publish into track B, which would skip the wrong ranges on the wrong file.
    * Both guards are needed — `cancelled` covers the effect teardown, the loaded
    * id covers the (legal) case where the same effect is still current but the
    * store was reset by a concurrent load.
+   *
+   * Chapters are passed IN (`chaptersRef`): the read is asynchronous and lands
+   * after `first-audio`, so the first resolution legitimately runs with an empty
+   * chapter list and a later one re-runs with the real one. That ordering is the
+   * point — the user's own segments must work from the first byte, and the
+   * metadata precedence simply tightens the result when the read arrives.
    */
   useEffect(() => {
     const state = useSkipSegmentsStore.getState();
@@ -202,6 +249,8 @@ export function usePlayerSkipSegments(): void {
     // natural-entry test (A4) compares against.
     firstTickRef.current = true;
     previousTimeRef.current = Number.NaN;
+    chaptersRef.current = [];
+    explainedSuppressedRef.current = new Set();
 
     if (trackId === null) {
       state.clear();
@@ -216,7 +265,11 @@ export function usePlayerSkipSegments(): void {
     const load = async () => {
       let resolution: Awaited<ReturnType<typeof resolveSegmentsForTrack>>;
       try {
-        resolution = await resolveSegmentsForTrack({ trackId, parentId });
+        resolution = await resolveSegmentsForTrack({
+          trackId,
+          parentId,
+          chapters: chaptersRef.current,
+        });
       } catch (err: unknown) {
         // The repository already degrades to an empty resolution; this is the
         // last line so a future change there cannot break playback.
@@ -225,15 +278,25 @@ export function usePlayerSkipSegments(): void {
           source: SOURCE,
           message: `resolve-failed: ${err instanceof Error ? err.name : "unknown"}`,
         });
-        resolution = { active: [], fileSegmentCount: 0, folderLevelCount: 0 };
+        resolution = {
+          active: [],
+          chapterSuppressed: [],
+          fileSegmentCount: 0,
+          folderLevelCount: 0,
+        };
       }
       if (isCancelled()) return;
       if (useSkipSegmentsStore.getState().loadedTrackId !== trackId) return;
 
       const duration = audio.getDuration();
-      useSkipSegmentsStore
-        .getState()
-        .setResolved(trackId, prepareSegments(resolution.active, duration));
+      useSkipSegmentsStore.getState().setResolved(
+        trackId,
+        prepareSegments(resolution.active, duration),
+        prepareSegments(
+          resolution.chapterSuppressed.map((entry) => entry.segment),
+          duration,
+        ),
+      );
     };
 
     // A DOM event listener must not return a promise: the load is fire-and-forget
@@ -270,14 +333,25 @@ export function usePlayerSkipSegments(): void {
    * REAL push path only and re-armed on every load. Until it arrives, a
    * `timeupdate` describes an assumption, not playback, and every action is
    * skipped.
+   *
+   * `first-audio` is ALSO where the chapter read starts, for the same reason it
+   * is where the Drive metadata fetch starts: it is the first moment the stream
+   * stopped needing every byte of bandwidth. Reading chapters before it would
+   * put a ~13 KB Range request in front of the first decoded frame for no
+   * benefit — nothing can be painted until the rail is drawn, and the rail is
+   * only meaningful once the duration and the playhead exist.
    */
   useEffect(() => {
     const unsubscribeFirstAudio = audio.on("first-audio", (payload) => {
-      const currentTrackId = usePlayerStore.getState().currentTrack?.id ?? null;
+      const currentTrack = usePlayerStore.getState().currentTrack;
+      const currentTrackId = currentTrack?.id ?? null;
       // Same identity guard as the tick below: a late `first-audio` from the
       // load we are replacing must not vouch for THIS load's readiness.
       if (isForeignTrackEvent(payload, currentTrackId)) return;
       useSkipSegmentsStore.getState().markRealPlayback();
+
+      if (currentTrack === null) return;
+      void readChaptersOnce(currentTrack);
     });
 
     const unsubscribe = audio.on("timeupdate", (payload) => {
@@ -305,13 +379,29 @@ export function usePlayerSkipSegments(): void {
       if (!state.hasRealPlayback) return;
 
       const isFirstTick = firstTickRef.current;
+      const actions = actionsRef.current ?? state.categoryActions;
 
-      if (modeRef.current === "auto") {
-        // A prompt left over from manual mode must not survive the switch: auto
-        // mode never writes one, so nothing else would ever clear it and the
-        // pill would offer a skip the player has already made on its own.
+      // Explain a suppression ONCE, at the moment it would have mattered: the
+      // playhead entered a range the user marked and the file's own chapters
+      // cover. Firing on load instead would be a toast about a segment the user
+      // never reaches — pure noise.
+      explainedSuppressedRef.current = explainSuppressionAt(
+        currentTime,
+        state.chapterSuppressedSegments,
+        actions,
+        explainedSuppressedRef.current,
+      );
+
+      const autoSegment = pickAutoSegment(
+        segmentsRef.current,
+        currentTime,
+        state.skippedIds,
+        state.suppressedIds,
+        actions,
+      );
+
+      if (autoSegment !== null) {
         if (state.activePrompt !== null) state.setPrompt(null);
-
         const decision = decideAutoSkip(segmentsRef.current, {
           time: currentTime,
           previousTime: previousTimeRef.current,
@@ -320,7 +410,7 @@ export function usePlayerSkipSegments(): void {
           isFirstTick,
           skippedIds: state.skippedIds,
           suppressedIds: state.suppressedIds,
-          enabledCategories: categoriesRef.current,
+          categoryActions: actions,
         });
 
         if (decision !== null) {
@@ -336,14 +426,8 @@ export function usePlayerSkipSegments(): void {
           });
         }
       } else {
-        // Manual mode never seeks; it only decides which segment to OFFER.
-        //
-        // No "already skipped" filter here: entering the range ALWAYS offers the
-        // pill, including after seeking out and back in. Turning it off is the
-        // user's explicit choice (the pill's dismiss button records a
-        // suppression), so only `suppressedIds` keeps a prompt away - an
-        // automatic "you already skipped this" rule silently swallowed the
-        // affordance the user asked for.
+        // No category at `auto` covers this instant: the prompt path, exactly as
+        // manual mode worked before the setting became per category.
         const candidate = resolvePromptSegment(
           segmentsRef.current,
           currentTime,
@@ -353,6 +437,7 @@ export function usePlayerSkipSegments(): void {
             // "This load has real audio", not "playing right now": M4 requires
             // the prompt (and Enter) to keep working while paused.
             isPlayable: state.hasRealPlayback,
+            categoryActions: actions,
           },
         );
         // The store compares by id, so an unchanged prompt is not a state write.
@@ -363,9 +448,138 @@ export function usePlayerSkipSegments(): void {
       firstTickRef.current = false;
     });
 
+    /**
+     * Read the chapters of `track` once per load and publish them.
+     *
+     * Cache-first (`loadChaptersForTrack`), silent on every failure, and never
+     * awaited by anything the player depends on. A successful read re-resolves
+     * the segments with the new list, because chapter metadata outranks the
+     * user's own rows (Part D) and that decision lives in the resolver.
+     */
+    async function readChaptersOnce(track: {
+      id: string;
+      title: string;
+      originalName?: string | undefined;
+      size?: number | undefined;
+    }): Promise<void> {
+      const current = usePlayerStore.getState().currentTrack;
+      if (current === null || current.id !== track.id) return;
+
+      let result: Awaited<ReturnType<typeof loadChaptersForTrack>>;
+      try {
+        result = await loadChaptersForTrack({
+          trackId: track.id,
+          fileSize: track.size,
+          // `modifiedTime` is not on `Track` (it belongs to the Drive row), so
+          // the cache key uses the "unknown" form for it. Size alone already
+          // changes on every re-encode of a media file, which is the case this
+          // key exists for.
+          modifiedTime: undefined,
+          containerHint: containerHintForTrack(track),
+          locale: i18next.language || "en",
+          cachedAt: Date.now(),
+        });
+      } catch (err: unknown) {
+        // `loadChaptersForTrack` reports instead of throwing; this is the last
+        // line so a future change there can never reach playback.
+        void captureError({
+          level: "warn",
+          source: SOURCE,
+          message: `chapters-failed: ${err instanceof Error ? err.name : "unknown"}`,
+        });
+        return;
+      }
+
+      // Stale guards: the read can outlive the load it belongs to.
+      if (usePlayerStore.getState().currentTrack?.id !== track.id) return;
+      if (useSkipSegmentsStore.getState().loadedTrackId !== track.id) return;
+
+      if (result.status !== "chapters") {
+        // `none` is a normal answer; `retryable`/`skipped` are already silent
+        // by design (the reader logs nothing for them either).
+        return;
+      }
+
+      chaptersRef.current = result.chapters;
+      useSkipSegmentsStore.getState().setChapters(track.id, result.chapters);
+
+      // Re-resolve so the metadata precedence applies. An edit is not a load:
+      // `skippedIds`/`suppressedIds` are untouched by `setResolved`.
+      window.dispatchEvent(new CustomEvent(SKIP_SEGMENTS_CHANGED_EVENT));
+    }
+
     return () => {
       unsubscribe();
       unsubscribeFirstAudio();
     };
   }, [audio]);
+}
+
+/**
+ * The segment that a category set to `auto` covers at `time`, or null.
+ *
+ * The tick needs this BEFORE `decideAutoSkip` because the prompt path and the
+ * auto path are now chosen per SEGMENT rather than once per app (the old global
+ * `mode`). `decideAutoSkip` still owns every guard that decides WHETHER to jump
+ * — this only answers "is the auto path even applicable here" — so the two
+ * lists (`skippedIds`/`suppressedIds`) are checked here only to avoid asking a
+ * question whose answer is already "no".
+ */
+function pickAutoSegment(
+  segments: readonly ActiveSkipSegment[],
+  time: number,
+  skippedIds: readonly string[],
+  suppressedIds: readonly string[],
+  actions: SkipCategoryActions,
+): ActiveSkipSegment | null {
+  const segment = findSegmentAt(segments, time);
+  if (segment === null) return null;
+  if (actionFor(actions, segment.category) !== "auto") return null;
+  if (skippedIds.includes(segment.id)) return null;
+  if (suppressedIds.includes(segment.id)) return null;
+  return segment;
+}
+
+/**
+ * Emit ONE toast per suppressed segment per load, when the playhead reaches it.
+ *
+ * The wording says WHAT happened and WHY (the file's own metadata is more
+ * accurate), because the alternative — the user's band silently disappearing —
+ * reads as the app losing their data.
+ *
+ * `explained` is the caller's per-LOAD set, passed in rather than captured so
+ * this stays a plain function the tick can call without being re-created: the
+ * tick runs ~5/s, so a per-tick toast is a burst, and a set that outlived a load
+ * would swallow the explanation for the next track.
+ *
+ * Only segments whose category WOULD have acted fire the toast: a segment the
+ * user turned `off` was never going to do anything, so explaining that metadata
+ * outranks it would be noise about a non-event.
+ *
+ * Returns the (possibly grown) set, or the SAME set when nothing fired — the
+ * caller stores it back only on a change, so the hot path allocates nothing on
+ * the overwhelmingly common "already explained" tick.
+ */
+function explainSuppressionAt(
+  time: number,
+  suppressed: readonly ActiveSkipSegment[],
+  actions: SkipCategoryActions,
+  explained: ReadonlySet<string>,
+): ReadonlySet<string> {
+  if (suppressed.length === 0) return explained;
+  const segment = findSegmentAt(suppressed, time);
+  if (segment === null) return explained;
+  if (actionFor(actions, segment.category) === "off") return explained;
+  if (explained.has(segment.id)) return explained;
+
+  emitPlayerUi("toast", {
+    variant: SKIP_TOAST_VARIANT,
+    message: i18next.t("player.skip_segment.chapter_wins", {
+      category: categoryLabel(segment.category),
+    }),
+  });
+
+  const next = new Set(explained);
+  next.add(segment.id);
+  return next;
 }

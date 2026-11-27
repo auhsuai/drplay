@@ -16,7 +16,12 @@
  *   the UI cannot turn "exactly 0.5s long" into "too short".
  */
 
-import type { ActiveSkipSegment, SkipCategory, SkipSegment } from "./types";
+import type {
+  ActiveSkipSegment,
+  SkipCategory,
+  SkipCategoryActions,
+  SkipSegment,
+} from "./types";
 import { SKIP_CATEGORY_ORDER } from "./types";
 
 /**
@@ -291,6 +296,129 @@ export function resolveLayeredSegments(
 }
 
 /**
+ * One segment the file's OWN metadata outranked.
+ *
+ * `reason` is fixed to a literal today; it is a union so a later precedence rule
+ * (a second metadata source, say) can name itself without changing the shape
+ * every consumer destructures.
+ */
+export interface ChapterSuppression {
+  segment: ActiveSkipSegment;
+  /** Chapter that covers this segment's range. */
+  chapter: {
+    title: string;
+    start: number;
+    end: number;
+  };
+  /** Why the segment is not active. Only one cause exists today. */
+  reason: "chapter-metadata";
+}
+
+export interface ChapterPrecedenceResult {
+  /** Segments the player may act on, in `sortSegments` order. */
+  active: ActiveSkipSegment[];
+  /** Segments dropped from `active` ONLY — nothing is deleted or rewritten. */
+  suppressed: ChapterSuppression[];
+}
+
+/**
+ * Apply metadata precedence to an already-layered resolution.
+ *
+ * ## The rule, and why it points this way
+ *
+ * A chapter read out of the FILE beats every segment the user drew — on this
+ * file AND on every folder above it. The reasoning is about who knows more: the
+ * chapter list was written by whoever authored the release, next to the actual
+ * cut points; a folder segment is a guess the user made once from memory about
+ * "where the intro usually is" and then applied to a whole season. When the two
+ * disagree, the timestamps embedded in the file are the better answer, and
+ * letting the folder win would make the rail show a band that visibly does not
+ * line up with the content.
+ *
+ * ## What "beats" does NOT mean
+ *
+ * It does NOT delete, truncate or rewrite the segment. The row stays exactly as
+ * stored (a re-encode with different chapter positions must get the user's own
+ * segments back), and the fact that this load dropped it is REPORTED in
+ * `suppressed` so the UI can say so out loud — a segment vanishing from the rail
+ * with no explanation reads as data loss.
+ *
+ * ## Why the whole segment, not a trim
+ *
+ * Same precedent as `resolveLayeredSegments`: trimming would leave edges the
+ * user never drew, and a half-suppressed range is impossible to explain. Only
+ * segments that actually OVERLAP a chapter are affected; a user segment in a gap
+ * between chapters survives untouched.
+ *
+ * A `null`-kind chapter never suppresses anything: `Parte A` is main content,
+ * so a user segment over it is the user's own opinion about main content and is
+ * left alone.
+ */
+export function applyChapterPrecedence(
+  active: readonly ActiveSkipSegment[],
+  chapters: readonly {
+    title: string;
+    start: number;
+    end: number;
+    kind: string | null;
+  }[],
+): ChapterPrecedenceResult {
+  // Only classified chapters outrank anything: a main-content chapter is not a
+  // competing claim about what to skip, so it must not erase the user's segment.
+  const claims = chapters.filter((chapter) => chapter.kind !== null);
+  if (claims.length === 0) {
+    return { active: [...active], suppressed: [] };
+  }
+
+  const kept: ActiveSkipSegment[] = [];
+  const suppressed: ChapterSuppression[] = [];
+
+  for (const segment of active) {
+    // Half-open overlap, same rule as `hasOverlap`: touching endpoints do not
+    // conflict, so a segment starting exactly where a chapter ends survives.
+    const covering = claims.find(
+      (chapter) => segment.start < chapter.end && chapter.start < segment.end,
+    );
+    if (covering === undefined) {
+      kept.push(segment);
+      continue;
+    }
+    suppressed.push({
+      segment,
+      chapter: {
+        title: covering.title,
+        start: covering.start,
+        end: covering.end,
+      },
+      reason: "chapter-metadata",
+    });
+  }
+
+  return { active: kept, suppressed };
+}
+
+/**
+ * The chapter covering `time`, or null.
+ *
+ * Same half-open convention as `findSegmentAt`, so a chapter ending exactly
+ * where the next begins resolves to exactly one chapter per instant — which is
+ * what the hover tooltip's title needs (one title, never two).
+ *
+ * ANY chapter matches, including `kind: null` (main content): the tooltip is a
+ * positional read-out, not a skip affordance, so `Parte A` must be named there.
+ * Painting is a separate decision the rail makes from `kind`.
+ */
+export function findChapterAt<
+  T extends { title: string; start: number; end: number },
+>(chapters: readonly T[], time: number): T | null {
+  if (!Number.isFinite(time)) return null;
+  for (const chapter of chapters) {
+    if (chapter.start <= time && time < chapter.end) return chapter;
+  }
+  return null;
+}
+
+/**
  * The segment covering `time`, or null.
  *
  * Half-open containment: `start <= time < end`. The instant a segment ends is
@@ -354,8 +482,8 @@ export type SkipCandidateInput = {
   skippedIds: readonly string[];
   /** Segments the user undid/dismissed. */
   suppressedIds: readonly string[];
-  /** Categories the user currently allows. */
-  enabledCategories: readonly SkipCategory[];
+  /** Per-category action; only `auto` may jump. */
+  categoryActions: SkipCategoryActions;
 };
 
 export type SkipDecision = { segment: ActiveSkipSegment; target: number };
@@ -374,7 +502,8 @@ export type SkipDecision = { segment: ActiveSkipSegment; target: number };
  *   track load, otherwise a user who deliberately seeks back into an intro has
  *   their seek undone forever.
  * - Suppressed → no jump. The user pressed Undo.
- * - Category disabled → no jump.
+ * - The category is not on `auto` → no jump. `off` means "do not act", and
+ *   `ask` means "offer it", which is the prompt path, not this one.
  *
  * A3 (never skip to the very end): if `segment.end` is within
  * `END_GUARD_SECONDS` of the duration, return null and let the player's own
@@ -412,7 +541,10 @@ export function decideAutoSkip(
 
   if (input.skippedIds.includes(segment.id)) return null;
   if (input.suppressedIds.includes(segment.id)) return null;
-  if (!input.enabledCategories.includes(segment.category)) return null;
+  // Only `auto` acts on its own. Read per category, not globally: the whole
+  // point of the tri-state is that a user can auto-skip sponsors while being
+  // asked about intros (and have `other` off entirely).
+  if (input.categoryActions[segment.category] !== "auto") return null;
 
   // A3: leave the last moments of the track to `ended`.
   if (segment.end >= input.duration - END_GUARD_SECONDS) return null;
@@ -434,6 +566,13 @@ export function decideAutoSkip(
 /**
  * Manual mode's prompt selector: the segment the user should be offered right
  * now, or null.
+ *
+ * "Manual mode" is now per category (`ask`); a segment whose category is `auto`
+ * never reaches here (the caller branches on the action first), and one whose
+ * category is `off` must never be offered — offering a skip the user switched
+ * off is exactly the noise `off` exists to prevent. Checking `!== "ask"` here
+ * rather than at the call site keeps the rule with the function that depends on
+ * it, so a second caller cannot get it wrong.
  *
  * Same half-open containment and same suppression list as auto mode, plus the
  * same "playback is real" gate.
@@ -466,11 +605,14 @@ export function resolvePromptSegment(
      *  (M4), so callers pass "has real playback started" here rather than
      *  "is playing right now" — see the doc comment. */
     isPlayable: boolean;
+    /** Per-category action; only `ask` produces a prompt. */
+    categoryActions: SkipCategoryActions;
   },
 ): ActiveSkipSegment | null {
   if (!options.isPlayable) return null;
   const segment = findSegmentAt(segments, time);
   if (segment === null) return null;
   if (options.suppressedIds.includes(segment.id)) return null;
+  if (options.categoryActions[segment.category] !== "ask") return null;
   return segment;
 }

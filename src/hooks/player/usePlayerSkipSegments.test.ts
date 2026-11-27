@@ -3,6 +3,7 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "../../types";
 import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
+import { SKIP_CATEGORY_ORDER } from "../../utils/skipSegments/types";
 import type { TrackSkipResolution } from "../../utils/skipSegments/repository";
 import { usePlayerStore } from "../../store/playerStore";
 import {
@@ -56,6 +57,19 @@ vi.mock("i18next", () => ({
 
 vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
+// Chapters are decoration: this file observes the skip DECISION, not the read.
+// The read's own cache/language behaviour is covered by
+// `utils/chapters/reader.test.ts`.
+vi.mock("../../utils/chapters/reader", () => ({
+  containerHintForTrack: () => undefined,
+  // `mockResolvedValue` rather than an `async` factory: the factory must produce
+  // a promise the TEST can re-point per case, and eslint rightly refuses an
+  // `async` arrow with nothing to await.
+  loadChaptersForTrack: vi.fn(() =>
+    Promise.resolve({ status: "none", reason: "no_chapters" }),
+  ),
+}));
+
 vi.mock("../../player/playerUiBus", () => ({
   emitPlayerUi: (kind: string, payload?: unknown) => {
     toastMock({ kind, payload });
@@ -97,11 +111,23 @@ function segment(
 }
 
 function resolution(active: ActiveSkipSegment[]): TrackSkipResolution {
-  return { active, fileSegmentCount: active.length, folderLevelCount: 0 };
+  return {
+    active,
+    chapterSuppressed: [],
+    fileSegmentCount: active.length,
+    folderLevelCount: 0,
+  };
 }
 
 function store() {
   return useSkipSegmentsStore.getState();
+}
+
+/** Put every category on `action`, the per-category replacement for the old mode. */
+function setEveryCategory(action: "off" | "ask" | "auto"): void {
+  for (const category of SKIP_CATEGORY_ORDER) {
+    store().setCategoryAction(category, action);
+  }
 }
 
 function resolveWith(active: ActiveSkipSegment[]) {
@@ -195,6 +221,9 @@ describe("usePlayerSkipSegments - loading", () => {
     expect(mockedResolve).toHaveBeenCalledWith({
       trackId: TRACK_ID,
       parentId: PARENT_ID,
+      // Chapters are read AFTER `first-audio`, so the first resolution runs with
+      // none: the user's own segments must work from the first byte.
+      chapters: [],
     });
     expect(store().segments.map((item) => item.id)).toEqual(["seg-1"]);
   });
@@ -308,9 +337,10 @@ describe("usePlayerSkipSegments - AUTO mode", () => {
     expect(audioMock.seek).not.toHaveBeenCalled();
   });
 
-  it("does not skip a disabled category (A6)", async () => {
+  it("does not auto-skip a category that is not on auto (A6)", async () => {
     await mountAndLoad([segment()]);
-    store().setCategoryEnabled("intro", false);
+    // `ask` means "offer it", which is the prompt path; `off` never acts.
+    store().setCategoryAction("intro", "ask");
 
     tick(10.2);
 
@@ -327,15 +357,15 @@ describe("usePlayerSkipSegments - AUTO mode", () => {
     expect(audioMock.seek).not.toHaveBeenCalled();
   });
 
-  it("drops a prompt left open when the user switches manual -> auto", async () => {
-    // Manual mode writes the prompt; auto mode never does, so the tick is the
+  it("drops a prompt left open when the user switches the category ask -> auto", async () => {
+    // The `ask` setting writes the prompt; `auto` never does, so the tick is the
     // only place that can notice the leftover and clear it.
-    store().setMode("manual");
+    store().setCategoryAction("intro", "ask");
     await mountAndLoad([segment()]);
     tick(10.2);
     expect(store().activePrompt?.id).toBe("seg-1");
 
-    store().setMode("auto");
+    store().setCategoryAction("intro", "auto");
     tick(10.6);
 
     expect(store().activePrompt).toBeNull();
@@ -343,9 +373,9 @@ describe("usePlayerSkipSegments - AUTO mode", () => {
   });
 });
 
-describe("usePlayerSkipSegments - MANUAL mode", () => {
+describe("usePlayerSkipSegments - ASK mode", () => {
   beforeEach(() => {
-    store().setMode("manual");
+    setEveryCategory("ask");
   });
 
   it("shows the prompt inside a segment and never seeks (M1/M3)", async () => {
@@ -453,7 +483,7 @@ describe("usePlayerSkipSegments - MANUAL mode", () => {
 
 describe("usePlayerSkipSegments - readiness gate", () => {
   beforeEach(() => {
-    store().setMode("manual");
+    setEveryCategory("ask");
   });
 
   it("offers no prompt before the engine reports real audio", async () => {
@@ -490,7 +520,7 @@ describe("usePlayerSkipSegments - readiness gate", () => {
   });
 
   it("does not auto-skip before real audio, and does after", async () => {
-    store().setMode("auto");
+    setEveryCategory("auto");
     await mountAndLoad([segment()], { ready: false });
 
     tick(10.2);
@@ -510,7 +540,7 @@ describe("usePlayerSkipSegments - readiness gate", () => {
     // first real tick would look like a deliberate backwards seek (A4) and the
     // skip would be suppressed. The gate leaves the tick state alone, so the
     // real tick still bypasses the natural-entry test as a first tick does.
-    store().setMode("auto");
+    setEveryCategory("auto");
     await mountAndLoad([segment()], { ready: false });
     tick(45);
 
@@ -573,5 +603,303 @@ describe("usePlayerSkipSegments - lifecycle", () => {
     window.dispatchEvent(new CustomEvent(SEGMENTS_CHANGED));
 
     expect(mockedResolve.mock.calls.length).toBe(callsAfterUnmount);
+  });
+});
+
+describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
+  /** The mocked reader, so the ORDER of the read against first-audio is visible. */
+  async function readerMock() {
+    const module = await import("../../utils/chapters/reader");
+    return vi.mocked(module.loadChaptersForTrack);
+  }
+
+  it("does NOT read chapters before the engine reports real audio", async () => {
+    const read = await readerMock();
+    read.mockClear();
+    resolveWith([]);
+
+    await mountAndLoad([], { ready: false });
+
+    // Mounted, resolved, playing... and no chapter request yet: the read must
+    // never sit in front of the first byte of the stream.
+    expect(read).not.toHaveBeenCalled();
+
+    emitFirstAudio();
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("reads with the track's own identity and the UI locale", async () => {
+    const read = await readerMock();
+    read.mockClear();
+    resolveWith([]);
+
+    await mountAndLoad([], { ready: false });
+    emitFirstAudio();
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        trackId: TRACK_ID,
+        containerHint: undefined,
+      }),
+    );
+  });
+
+  it("publishes the chapters into the store and re-resolves the segments", async () => {
+    const read = await readerMock();
+    const chapter = {
+      title: "Opening",
+      start: 5,
+      end: 95,
+      duration: 300,
+      kind: "intro" as const,
+      score: 10,
+      reason: "exact:en:opening",
+    };
+    read.mockResolvedValue({ status: "chapters", chapters: [chapter] });
+    resolveWith([]);
+
+    await mountAndLoad([], { ready: false });
+    emitFirstAudio();
+
+    await waitFor(() => {
+      expect(store().chapters.map((item) => item.title)).toEqual(["Opening"]);
+    });
+    // The re-resolve is what applies the metadata precedence (Part D), so the
+    // resolver must run again after the read lands.
+    await waitFor(() => {
+      expect(mockedResolve.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+    expect(mockedResolve).toHaveBeenLastCalledWith(
+      expect.objectContaining({ chapters: [chapter] }),
+    );
+  });
+
+  it("drops a read that lands after the track changed", async () => {
+    const read = await readerMock();
+    let settle: (value: unknown) => void = () => undefined;
+    read.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          settle = resolve;
+        }) as never,
+    );
+    resolveWith([]);
+
+    await mountAndLoad([], { ready: false });
+    emitFirstAudio();
+
+    // The user skips to the next track while the read is still in flight.
+    resolveWith([]);
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack({ id: "track-2" }) });
+    });
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe("track-2");
+    });
+
+    act(() => {
+      settle({
+        status: "chapters",
+        chapters: [
+          {
+            title: "Stale",
+            start: 0,
+            end: 10,
+            duration: 300,
+            kind: "intro",
+            score: 10,
+            reason: "exact:en:intro",
+          },
+        ],
+      });
+    });
+
+    // Painting the previous episode's chapters on the new one is exactly the bug
+    // the stale guards exist to prevent.
+    expect(store().chapters).toEqual([]);
+  });
+
+  it("keeps playing when the read reports a failure", async () => {
+    const read = await readerMock();
+    read.mockRejectedValue(new Error("reader blew up"));
+    resolveWith([segment()]);
+
+    await mountAndLoad([segment()], { ready: false });
+    emitFirstAudio();
+    tick(10.2);
+
+    // A decoration failure must never cost the feature that works.
+    await waitFor(() => {
+      expect(read).toHaveBeenCalled();
+    });
+    expect(store().chapters).toEqual([]);
+    expect(audioMock.seek).toHaveBeenCalledWith(20);
+  });
+
+  afterEach(async () => {
+    const read = await readerMock();
+    read.mockReset();
+    read.mockResolvedValue({ status: "none", reason: "no_chapters" });
+  });
+});
+
+describe("usePlayerSkipSegments - chapter precedence toast (Part D)", () => {
+  /** A resolution whose file segment was dropped by chapter metadata. */
+  function suppressedResolution(): TrackSkipResolution {
+    return {
+      active: [],
+      chapterSuppressed: [
+        {
+          segment: segment({ id: "seg-1", start: 10, end: 20 }),
+          chapter: { title: "Intro", start: 8, end: 22 },
+          reason: "chapter-metadata",
+        },
+      ],
+      fileSegmentCount: 1,
+      folderLevelCount: 0,
+    };
+  }
+
+  /** The toasts emitted so far that carry the suppression wording. */
+  function suppressionToasts(): unknown[] {
+    return toastMock.mock.calls.filter((call) =>
+      JSON.stringify(call[0]).includes("skip_segment.chapter_wins"),
+    );
+  }
+
+  it("fires exactly ONE toast per suppressed segment, not one per tick", async () => {
+    mockedResolve.mockResolvedValue(suppressedResolution());
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack(), isPlaying: true });
+    });
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe(TRACK_ID);
+    });
+    emitFirstAudio();
+
+    // Several ticks INSIDE the suppressed range — the shape of a user actually
+    // watching through it (the tick runs ~5/s in the app).
+    tick(11);
+    tick(12);
+    tick(13);
+    tick(14);
+
+    expect(suppressionToasts()).toHaveLength(1);
+  });
+
+  it("does not toast on load, only when the playhead reaches the segment", async () => {
+    mockedResolve.mockResolvedValue(suppressedResolution());
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack(), isPlaying: true });
+    });
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe(TRACK_ID);
+    });
+    emitFirstAudio();
+
+    // Resolved, published... and silent: a toast about a segment the user never
+    // reaches is noise.
+    expect(suppressionToasts()).toHaveLength(0);
+
+    tick(11);
+
+    expect(suppressionToasts()).toHaveLength(1);
+  });
+
+  it("stays silent for a suppressed segment whose category is off", async () => {
+    store().setCategoryAction("intro", "off");
+    mockedResolve.mockResolvedValue(suppressedResolution());
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack(), isPlaying: true });
+    });
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe(TRACK_ID);
+    });
+    emitFirstAudio();
+
+    tick(11);
+    tick(12);
+
+    // It was never going to act, so explaining that metadata outranks it would
+    // be noise about a non-event.
+    expect(suppressionToasts()).toHaveLength(0);
+  });
+
+  it("re-arms the once-per-load rule on the next load", async () => {
+    mockedResolve.mockResolvedValue(suppressedResolution());
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack(), isPlaying: true });
+    });
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe(TRACK_ID);
+    });
+    emitFirstAudio();
+    tick(11);
+    expect(suppressionToasts()).toHaveLength(1);
+
+    // A DIFFERENT load (the same track id would not be a new load at all — the
+    // hook watches identity): the explanation is owed again, because the state
+    // that produced it was reset.
+    mockedResolve.mockResolvedValue({
+      ...suppressedResolution(),
+      chapterSuppressed: [
+        {
+          segment: segment({ id: "seg-2", start: 10, end: 20 }),
+          chapter: { title: "Intro", start: 8, end: 22 },
+          reason: "chapter-metadata",
+        },
+      ],
+    });
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack({ id: "track-2" }) });
+    });
+    await waitFor(() => {
+      expect(store().chapterSuppressedSegments.map((s) => s.id)).toEqual([
+        "seg-2",
+      ]);
+    });
+    emitFirstAudio("track-2");
+    tick(11, 300, "track-2");
+
+    expect(suppressionToasts()).toHaveLength(2);
+  });
+
+  it("still NEVER seeks on a suppressed segment", async () => {
+    mockedResolve.mockResolvedValue(suppressedResolution());
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({ currentTrack: makeTrack(), isPlaying: true });
+    });
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe(TRACK_ID);
+    });
+    emitFirstAudio();
+
+    tick(11);
+    tick(12);
+
+    // Suppressed means not active: no jump, and the user's row is untouched.
+    expect(audioMock.seek).not.toHaveBeenCalled();
+    expect(store().chapterSuppressedSegments).toHaveLength(1);
   });
 });

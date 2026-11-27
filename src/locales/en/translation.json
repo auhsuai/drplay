@@ -270,7 +270,8 @@
       "skip_segment": "Skip segment"
     },
     "skip_segment": {
-      "skipped": "Skipped {{category}}."
+      "skipped": "Skipped {{category}}.",
+      "chapter_wins": "The file's own chapters are more accurate than your saved {{category}} range, so that range was not used."
     },
     "menu": {
       "audio": "Audio",
@@ -617,6 +618,11 @@
       "categories": "Skip these categories",
       "categories_hint": "Turning a category off keeps its markers on the seek bar."
     },
+    "action": {
+      "off": "Off",
+      "ask": "Ask me",
+      "auto": "Auto skip"
+    },
     "prompt": {
       "key": "Enter",
       "dismiss": "Dismiss",
@@ -648,7 +654,8 @@
       "delete_title": "Delete this segment?",
       "delete_body": "It will be removed on every device.",
       "saved": "Segment saved.",
-      "enabled": "Enabled"
+      "enabled": "Enabled",
+      "suppressed_by_chapter": "File chapters used"
     },
     "error": {
       "invalid_time": "Enter a time like 1:23.",

@@ -58,6 +58,11 @@ export function SeekBar({
   // zustand compares the selected slice by reference, and the store reuses the
   // same array/object when nothing changed.
   const segments = useSkipSegmentsStore((state) => state.segments);
+  // Chapters paint on the SAME rail layer as the user's segments (metadata
+  // outranks the drawing, see SeekRail) and feed the hover tooltip's title.
+  // `null`-kind entries are included on purpose: the tooltip names every
+  // chapter, and the rail filters out the unclassified ones itself.
+  const chapters = useSkipSegmentsStore((state) => state.chapters);
   const activePrompt = useSkipSegmentsStore((state) => state.activePrompt);
   // The pill is an affordance, not information: it must not be painted before
   // the engine has produced real audio for this load (the reported bug was a
@@ -298,6 +303,7 @@ export function SeekBar({
     bufferPreviewRef,
     playheadRef,
     duration,
+    chapters,
   });
   const { isDragging, handlePointerDown } = useSeekDrag({
     audio,
@@ -339,6 +345,7 @@ export function SeekBar({
         onPointerLeave={handlePointerLeave}
         variant={variant}
         segments={segments}
+        chapters={chapters}
         activePrompt={activePrompt}
         onSkipPrompt={skipPromptNow}
         onDismissPrompt={dismissPrompt}

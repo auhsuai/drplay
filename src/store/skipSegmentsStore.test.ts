@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  SKIP_CATEGORIES,
-  SKIP_CATEGORY_ORDER,
+import { SKIP_CATEGORY_ORDER } from "../utils/skipSegments/types";
+import type {
+  ActiveSkipSegment,
+  SkipAction,
 } from "../utils/skipSegments/types";
-import type { ActiveSkipSegment } from "../utils/skipSegments/types";
 import {
+  SKIP_ACTIONS_STORAGE_KEY,
   SKIP_CATEGORIES_STORAGE_KEY,
   SKIP_MODE_STORAGE_KEY,
   __resetSkipSegmentsStoreForTest,
@@ -21,6 +22,13 @@ const { captureErrorMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("../utils/errorLog", () => ({ captureError: captureErrorMock }));
+
+/** Every category on `auto`, the shipped default. */
+function shippedActions(): Record<string, SkipAction> {
+  const actions: Record<string, SkipAction> = {};
+  for (const category of SKIP_CATEGORY_ORDER) actions[category] = "auto";
+  return actions;
+}
 
 function segment(
   overrides: Partial<ActiveSkipSegment> = {},
@@ -69,8 +77,7 @@ describe("skipSegmentsStore — per-track state", () => {
     state().markSkipped("seg-1");
     state().suppress("seg-2");
     state().setPrompt(segment({ id: "seg-3" }));
-    state().setMode("manual");
-    state().setCategoryEnabled("sponsor", false);
+    state().setCategoryAction("sponsor", "off");
 
     state().resetForTrack("track-2");
 
@@ -81,21 +88,20 @@ describe("skipSegmentsStore — per-track state", () => {
     expect(next.suppressedIds).toEqual([]);
     expect(next.activePrompt).toBeNull();
     // Preferences are global: a new track must not silently reset them.
-    expect(next.mode).toBe("manual");
-    expect(next.enabledCategories).not.toContain("sponsor");
+    expect(next.categoryActions.sponsor).toBe("off");
   });
 
   it("clear() drops the segments and the load markers but keeps preferences", () => {
     state().setResolved("track-1", [segment()]);
     state().markSkipped("seg-1");
-    state().setMode("manual");
+    state().setCategoryAction("intro", "ask");
 
     state().clear();
 
     expect(state().loadedTrackId).toBeNull();
     expect(state().segments).toEqual([]);
     expect(state().skippedIds).toEqual([]);
-    expect(state().mode).toBe("manual");
+    expect(state().categoryActions.intro).toBe("ask");
   });
 
   it("markSkipped is idempotent so a second tick cannot duplicate the id", () => {
@@ -209,31 +215,177 @@ describe("skipSegmentsStore — playback readiness", () => {
   });
 });
 
-describe("skipSegmentsStore — preferences", () => {
-  it("defaults to auto mode with every category enabled", () => {
-    expect(state().mode).toBe("auto");
-    expect([...state().enabledCategories].sort()).toEqual(
-      [...SKIP_CATEGORIES].sort(),
+describe("skipSegmentsStore — per-category actions", () => {
+  it("defaults every category to auto", () => {
+    expect(state().categoryActions).toEqual(shippedActions());
+  });
+
+  it("setCategoryAction persists the whole map under the new key", () => {
+    state().setCategoryAction("sponsor", "ask");
+
+    expect(state().categoryActions.sponsor).toBe("ask");
+    expect(localStorage.getItem(SKIP_ACTIONS_STORAGE_KEY)).toBe(
+      JSON.stringify({ ...shippedActions(), sponsor: "ask" }),
     );
   });
 
-  it("setMode persists the choice under the global key", () => {
-    state().setMode("manual");
+  it("each of the three values round-trips through storage", () => {
+    for (const action of ["off", "ask", "auto"] as const) {
+      localStorage.clear();
+      __resetSkipSegmentsStoreForTest();
 
-    expect(state().mode).toBe("manual");
-    expect(localStorage.getItem(SKIP_MODE_STORAGE_KEY)).toBe("manual");
+      state().setCategoryAction("recap", action);
+      // A reload: the store starts from shipped defaults and reads storage once.
+      __resetSkipSegmentsStoreForTest();
+      state().hydratePreferences();
+
+      expect(state().categoryActions.recap).toBe(action);
+    }
   });
 
-  it("setCategoryEnabled persists the whitelist in canonical order", () => {
-    state().setCategoryEnabled("sponsor", false);
+  it("keeps the other categories untouched when one changes", () => {
+    state().setCategoryAction("intro", "off");
 
-    expect(state().enabledCategories).not.toContain("sponsor");
-    expect(localStorage.getItem(SKIP_CATEGORIES_STORAGE_KEY)).toBe(
-      JSON.stringify(SKIP_CATEGORY_ORDER.filter((item) => item !== "sponsor")),
+    const next = state().categoryActions;
+    expect(next.intro).toBe("off");
+    for (const category of SKIP_CATEGORY_ORDER) {
+      if (category === "intro") continue;
+      expect(next[category]).toBe("auto");
+    }
+  });
+
+  it("reads storage only once", () => {
+    state().setCategoryAction("intro", "ask");
+    state().hydratePreferences();
+
+    // A write AFTER hydration is not observed by a second hydrate call: the
+    // read is armed once per session, same contract as the old preferences.
+    localStorage.setItem(
+      SKIP_ACTIONS_STORAGE_KEY,
+      JSON.stringify({ ...shippedActions(), intro: "off" }),
+    );
+    state().hydratePreferences();
+
+    expect(state().categoryActions.intro).toBe("ask");
+  });
+
+  it("drops an unknown member but keeps the known ones (never trust storage)", () => {
+    localStorage.setItem(
+      SKIP_ACTIONS_STORAGE_KEY,
+      JSON.stringify({ ...shippedActions(), from_a_newer_build: "auto" }),
+    );
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions).toEqual(shippedActions());
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        state().categoryActions,
+        "from_a_newer_build",
+      ),
+    ).toBe(false);
+    expect(captureErrorMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops an unknown VALUE and keeps that category's default", () => {
+    localStorage.setItem(
+      SKIP_ACTIONS_STORAGE_KEY,
+      JSON.stringify({ ...shippedActions(), intro: "sometimes" }),
+    );
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions.intro).toBe("auto");
+    expect(captureErrorMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to defaults on broken JSON (one warn)", () => {
+    localStorage.setItem(SKIP_ACTIONS_STORAGE_KEY, "{not json");
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions).toEqual(shippedActions());
+    expect(captureErrorMock).toHaveBeenCalledTimes(1);
+    expect(captureErrorMock.mock.calls[0]?.[0].message).toContain(
+      "preferences-invalid",
     );
   });
 
-  it("hydratePreferences restores a stored mode and category list", () => {
+  it("falls back to defaults when the stored value has the wrong shape", () => {
+    localStorage.setItem(
+      SKIP_ACTIONS_STORAGE_KEY,
+      JSON.stringify(["intro", "outro"]),
+    );
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions).toEqual(shippedActions());
+    expect(captureErrorMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to defaults when nothing in the object is known", () => {
+    localStorage.setItem(
+      SKIP_ACTIONS_STORAGE_KEY,
+      JSON.stringify({ from_a_newer_build: "auto" }),
+    );
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions).toEqual(shippedActions());
+    expect(captureErrorMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("skipSegmentsStore — migration from mode + enabledCategories", () => {
+  /**
+   * The legacy pair could only express four of the six real combinations, and
+   * the migration must reproduce those four EXACTLY: losing a user's choice while
+   * changing the control that holds it is the one thing a migration may not do.
+   */
+
+  it("auto + every category enabled → every category auto", () => {
+    localStorage.setItem(SKIP_MODE_STORAGE_KEY, "auto");
+    localStorage.setItem(
+      SKIP_CATEGORIES_STORAGE_KEY,
+      JSON.stringify([...SKIP_CATEGORY_ORDER]),
+    );
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions).toEqual(shippedActions());
+    expect(captureErrorMock).not.toHaveBeenCalled();
+  });
+
+  it("manual + every category enabled → every category ask", () => {
+    localStorage.setItem(SKIP_MODE_STORAGE_KEY, "manual");
+    localStorage.setItem(
+      SKIP_CATEGORIES_STORAGE_KEY,
+      JSON.stringify([...SKIP_CATEGORY_ORDER]),
+    );
+
+    state().hydratePreferences();
+
+    const expected: Record<string, SkipAction> = {};
+    for (const category of SKIP_CATEGORY_ORDER) expected[category] = "ask";
+    expect(state().categoryActions).toEqual(expected);
+  });
+
+  it("auto + a category switched off → that category off, the rest auto", () => {
+    localStorage.setItem(SKIP_MODE_STORAGE_KEY, "auto");
+    localStorage.setItem(
+      SKIP_CATEGORIES_STORAGE_KEY,
+      JSON.stringify(
+        SKIP_CATEGORY_ORDER.filter((category) => category !== "sponsor"),
+      ),
+    );
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions.sponsor).toBe("off");
+    expect(state().categoryActions.intro).toBe("auto");
+  });
+
+  it("manual + a category switched off → that category off, the rest ask", () => {
     localStorage.setItem(SKIP_MODE_STORAGE_KEY, "manual");
     localStorage.setItem(
       SKIP_CATEGORIES_STORAGE_KEY,
@@ -242,59 +394,47 @@ describe("skipSegmentsStore — preferences", () => {
 
     state().hydratePreferences();
 
-    expect(state().mode).toBe("manual");
-    expect(state().enabledCategories).toEqual(["intro", "outro"]);
-    expect(captureErrorMock).not.toHaveBeenCalled();
+    expect(state().categoryActions.intro).toBe("ask");
+    expect(state().categoryActions.outro).toBe("ask");
+    expect(state().categoryActions.sponsor).toBe("off");
+    expect(state().categoryActions.preview).toBe("off");
+    expect(state().categoryActions.recap).toBe("off");
+    expect(state().categoryActions.other).toBe("off");
   });
 
-  it("hydratePreferences keeps an explicitly empty category list", () => {
+  it("round-trips a manual + empty category list as all off", () => {
+    localStorage.setItem(SKIP_MODE_STORAGE_KEY, "manual");
     localStorage.setItem(SKIP_CATEGORIES_STORAGE_KEY, "[]");
 
     state().hydratePreferences();
 
-    // "The user switched everything off" is a real choice, not corruption: it
-    // must be restored verbatim instead of silently re-enabling the feature.
-    expect(state().enabledCategories).toEqual([]);
+    for (const category of SKIP_CATEGORY_ORDER) {
+      expect(state().categoryActions[category]).toBe("off");
+    }
     expect(captureErrorMock).not.toHaveBeenCalled();
   });
 
-  it("hydratePreferences reads storage only once", () => {
+  it("a mode-only store (no category key) migrates the mode and keeps all on", () => {
     localStorage.setItem(SKIP_MODE_STORAGE_KEY, "manual");
+
     state().hydratePreferences();
 
+    for (const category of SKIP_CATEGORY_ORDER) {
+      expect(state().categoryActions[category]).toBe("ask");
+    }
+  });
+
+  it("a categories-only store (no mode key) assumes the shipped auto mode", () => {
+    localStorage.setItem(SKIP_CATEGORIES_STORAGE_KEY, '["intro"]');
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions.intro).toBe("auto");
+    expect(state().categoryActions.outro).toBe("off");
+  });
+
+  it("drops an unknown legacy category, like the old reader did", () => {
     localStorage.setItem(SKIP_MODE_STORAGE_KEY, "auto");
-    state().hydratePreferences();
-
-    expect(state().mode).toBe("manual");
-  });
-
-  it("hydratePreferences falls back to defaults on broken JSON (one warn)", () => {
-    localStorage.setItem(SKIP_CATEGORIES_STORAGE_KEY, "{not json");
-
-    state().hydratePreferences();
-
-    expect(state().enabledCategories).toEqual([...SKIP_CATEGORY_ORDER]);
-    expect(captureErrorMock).toHaveBeenCalledTimes(1);
-    expect(captureErrorMock.mock.calls[0]?.[0].message).toContain(
-      "preferences-invalid",
-    );
-  });
-
-  it("hydratePreferences falls back to defaults when the value has the wrong type", () => {
-    localStorage.setItem(SKIP_MODE_STORAGE_KEY, "auto-ish");
-    localStorage.setItem(
-      SKIP_CATEGORIES_STORAGE_KEY,
-      JSON.stringify({ intro: true }),
-    );
-
-    state().hydratePreferences();
-
-    expect(state().mode).toBe("auto");
-    expect(state().enabledCategories).toEqual([...SKIP_CATEGORY_ORDER]);
-    expect(captureErrorMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("hydratePreferences drops unknown categories but keeps the known ones", () => {
     localStorage.setItem(
       SKIP_CATEGORIES_STORAGE_KEY,
       JSON.stringify(["intro", "not_a_category"]),
@@ -302,19 +442,143 @@ describe("skipSegmentsStore — preferences", () => {
 
     state().hydratePreferences();
 
-    expect(state().enabledCategories).toEqual(["intro"]);
+    expect(state().categoryActions.intro).toBe("auto");
+    expect(state().categoryActions.outro).toBe("off");
     expect(captureErrorMock).toHaveBeenCalledTimes(1);
   });
 
-  it("hydratePreferences falls back to all categories when nothing in the list is known", () => {
-    localStorage.setItem(
-      SKIP_CATEGORIES_STORAGE_KEY,
-      JSON.stringify(["from_a_newer_build"]),
-    );
+  it("an empty store keeps the shipped default and does NOT warn", () => {
+    state().hydratePreferences();
+
+    // A fresh install is not a corrupt one: warning here would fire on every
+    // first launch.
+    expect(state().categoryActions).toEqual(shippedActions());
+    expect(captureErrorMock).not.toHaveBeenCalled();
+  });
+
+  it("PERSISTS the migrated map, so the conversion happens once", () => {
+    localStorage.setItem(SKIP_MODE_STORAGE_KEY, "manual");
+    localStorage.setItem(SKIP_CATEGORIES_STORAGE_KEY, '["intro"]');
 
     state().hydratePreferences();
 
-    expect(state().enabledCategories).toEqual([...SKIP_CATEGORY_ORDER]);
-    expect(captureErrorMock).toHaveBeenCalledTimes(1);
+    const written = localStorage.getItem(SKIP_ACTIONS_STORAGE_KEY);
+    expect(written).not.toBeNull();
+    expect(JSON.parse(written ?? "{}")).toEqual({
+      ...shippedActions(),
+      intro: "ask",
+      outro: "off",
+      recap: "off",
+      sponsor: "off",
+      preview: "off",
+      other: "off",
+    });
+  });
+
+  it("prefers the new key over the legacy pair when both exist", () => {
+    localStorage.setItem(
+      SKIP_ACTIONS_STORAGE_KEY,
+      JSON.stringify({ ...shippedActions(), intro: "off" }),
+    );
+    // A stale legacy pair that must NOT win: the new key is the user's latest
+    // choice, and re-reading the old one would undo a change made after the
+    // upgrade.
+    localStorage.setItem(SKIP_MODE_STORAGE_KEY, "manual");
+    localStorage.setItem(SKIP_CATEGORIES_STORAGE_KEY, "[]");
+
+    state().hydratePreferences();
+
+    expect(state().categoryActions.intro).toBe("off");
+    expect(state().categoryActions.outro).toBe("auto");
+  });
+
+  it("does not delete the legacy keys (a downgrade still finds them)", () => {
+    localStorage.setItem(SKIP_MODE_STORAGE_KEY, "manual");
+
+    state().hydratePreferences();
+
+    expect(localStorage.getItem(SKIP_MODE_STORAGE_KEY)).toBe("manual");
+  });
+});
+
+describe("skipSegmentsStore — chapters and suppression", () => {
+  it("setChapters publishes the list for the loaded track", () => {
+    state().resetForTrack("track-1");
+
+    state().setChapters("track-1", [
+      {
+        title: "Parte A",
+        start: 0,
+        end: 10,
+        duration: 100,
+        kind: null,
+        score: 0,
+        reason: "",
+      },
+    ]);
+
+    expect(state().chapters.map((chapter) => chapter.title)).toEqual([
+      "Parte A",
+    ]);
+  });
+
+  it("setChapters DROPS an answer for a track that is no longer loaded", () => {
+    state().resetForTrack("track-1");
+    state().resetForTrack("track-2");
+
+    state().setChapters("track-1", [
+      {
+        title: "Stale",
+        start: 0,
+        end: 10,
+        duration: 100,
+        kind: "intro",
+        score: 8,
+        reason: "",
+      },
+    ]);
+
+    // The previous episode's bands must never paint on the new one.
+    expect(state().chapters).toEqual([]);
+  });
+
+  it("resetForTrack clears the chapters and the suppressed list", () => {
+    state().resetForTrack("track-1");
+    state().setChapters("track-1", [
+      {
+        title: "OP",
+        start: 0,
+        end: 10,
+        duration: 100,
+        kind: "intro",
+        score: 8,
+        reason: "",
+      },
+    ]);
+    state().setResolved("track-1", [], [segment({ id: "suppressed" })]);
+
+    state().resetForTrack("track-2");
+
+    expect(state().chapters).toEqual([]);
+    expect(state().chapterSuppressedSegments).toEqual([]);
+  });
+
+  it("setResolved publishes the chapter-suppressed segments for the load", () => {
+    state().resetForTrack("track-1");
+
+    state().setResolved("track-1", [], [segment({ id: "suppressed" })]);
+
+    expect(state().chapterSuppressedSegments.map((item) => item.id)).toEqual([
+      "suppressed",
+    ]);
+  });
+
+  it("setResolved defaults the suppressed list to empty", () => {
+    state().resetForTrack("track-1");
+    state().setResolved("track-1", [], [segment({ id: "suppressed" })]);
+
+    state().setResolved("track-1", [segment()]);
+
+    expect(state().chapterSuppressedSegments).toEqual([]);
   });
 });

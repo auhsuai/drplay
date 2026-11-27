@@ -743,6 +743,7 @@ describe("resolveSegmentsForTrack", () => {
 
     expect(resolution).toEqual({
       active: [],
+      chapterSuppressed: [],
       fileSegmentCount: 0,
       folderLevelCount: 0,
     });
@@ -755,8 +756,209 @@ describe("resolveSegmentsForTrack", () => {
 
     expect(await resolveSegmentsForTrack({ trackId: "track-1" })).toEqual({
       active: [],
+      chapterSuppressed: [],
       fileSegmentCount: 0,
       folderLevelCount: 0,
     });
+  });
+});
+
+describe("resolveSegmentsForTrack — chapter precedence (Part D)", () => {
+  /** A classified chapter as the reader hands it to the resolver. */
+  function chapter(
+    start: number,
+    end: number,
+    kind: string | null = "intro",
+  ): { title: string; start: number; end: number; kind: string | null } {
+    return { title: `Chapter @${String(start)}`, start, end, kind };
+  }
+
+  it("suppresses a FILE segment a chapter covers", async () => {
+    const file = await saveSegment({
+      scope: { kind: "file", trackId: "track-1" },
+      start: 10,
+      end: 20,
+      category: "intro",
+    });
+    if (!file.ok) throw new Error("seed failed");
+
+    const resolution = await resolveSegmentsForTrack({
+      trackId: "track-1",
+      chapters: [chapter(5, 25)],
+    });
+
+    expect(resolution.active).toEqual([]);
+    expect(
+      resolution.chapterSuppressed.map((entry) => entry.segment.id),
+    ).toEqual([file.segment.id]);
+    expect(resolution.chapterSuppressed[0]?.chapter.title).toBe("Chapter @5");
+  });
+
+  it("suppresses a FILE segment AND a FOLDER segment in one pass", async () => {
+    await seedFolders([folderRow("S01", ROOT_FOLDER_ID)]);
+    const file = await saveSegment({
+      scope: { kind: "file", trackId: "track-1" },
+      start: 10,
+      end: 20,
+      category: "intro",
+    });
+    const folder = await saveSegment({
+      scope: { kind: "folder", folderId: "S01" },
+      start: 30,
+      end: 40,
+      category: "sponsor",
+    });
+    if (!file.ok || !folder.ok) throw new Error("seed failed");
+
+    const resolution = await resolveSegmentsForTrack({
+      trackId: "track-1",
+      parentId: "S01",
+      chapters: [chapter(0, 100, "intro")],
+    });
+
+    // Metadata outranks EVERY user level, not just the file's own rows.
+    expect(resolution.active).toEqual([]);
+    expect(
+      resolution.chapterSuppressed.map((entry) => entry.segment.id).sort(),
+    ).toEqual([file.segment.id, folder.segment.id].sort());
+  });
+
+  it("suppresses NEITHER when the chapter does not overlap", async () => {
+    const file = await saveSegment({
+      scope: { kind: "file", trackId: "track-1" },
+      start: 10,
+      end: 20,
+      category: "intro",
+    });
+    if (!file.ok) throw new Error("seed failed");
+
+    const resolution = await resolveSegmentsForTrack({
+      trackId: "track-1",
+      chapters: [chapter(40, 50), chapter(60, 70)],
+    });
+
+    expect(resolution.active.map((segment) => segment.id)).toEqual([
+      file.segment.id,
+    ]);
+    expect(resolution.chapterSuppressed).toEqual([]);
+  });
+
+  it("does not suppress on a touching endpoint (half-open)", async () => {
+    const file = await saveSegment({
+      scope: { kind: "file", trackId: "track-1" },
+      start: 20,
+      end: 30,
+      category: "intro",
+    });
+    if (!file.ok) throw new Error("seed failed");
+
+    const resolution = await resolveSegmentsForTrack({
+      trackId: "track-1",
+      chapters: [chapter(10, 20)],
+    });
+
+    expect(resolution.active).toHaveLength(1);
+    expect(resolution.chapterSuppressed).toEqual([]);
+  });
+
+  it("a main-content chapter suppresses nothing", async () => {
+    const file = await saveSegment({
+      scope: { kind: "file", trackId: "track-1" },
+      start: 10,
+      end: 20,
+      category: "intro",
+    });
+    if (!file.ok) throw new Error("seed failed");
+
+    const resolution = await resolveSegmentsForTrack({
+      trackId: "track-1",
+      chapters: [chapter(0, 100, null)],
+    });
+
+    expect(resolution.active.map((segment) => segment.id)).toEqual([
+      file.segment.id,
+    ]);
+    expect(resolution.chapterSuppressed).toEqual([]);
+  });
+
+  it("WRITES NOTHING: the suppressed row survives byte-identical", async () => {
+    const file = await saveSegment({
+      scope: { kind: "file", trackId: "track-1" },
+      start: 10,
+      end: 20,
+      category: "intro",
+      label: "My intro",
+    });
+    if (!file.ok) throw new Error("seed failed");
+    const before = await db.skipSegments.toArray();
+
+    // Spies on the mutating repository entry points: suppression is a VIEW-TIME
+    // decision, so a delete/toggle here would be the data loss this rule exists
+    // to prevent.
+    const deleteSpy = vi.spyOn(db.skipSegments, "delete");
+    const putSpy = vi.spyOn(db.skipSegments, "put");
+    const bulkPutSpy = vi.spyOn(db.skipSegments, "bulkPut");
+    const updateSpy = vi.spyOn(db.skipSegments, "update");
+
+    await resolveSegmentsForTrack({
+      trackId: "track-1",
+      chapters: [chapter(0, 100)],
+    });
+
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(putSpy).not.toHaveBeenCalled();
+    expect(bulkPutSpy).not.toHaveBeenCalled();
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    // ... and the row is exactly as stored, enabled and unlabelled-changed.
+    expect(await db.skipSegments.toArray()).toEqual(before);
+    deleteSpy.mockRestore();
+    putSpy.mockRestore();
+    bulkPutSpy.mockRestore();
+    updateSpy.mockRestore();
+  });
+
+  it("reports the file's own row count independently of suppression", async () => {
+    await saveSegment({
+      scope: { kind: "file", trackId: "track-1" },
+      start: 10,
+      end: 20,
+      category: "intro",
+    });
+
+    const resolution = await resolveSegmentsForTrack({
+      trackId: "track-1",
+      chapters: [chapter(0, 100)],
+    });
+
+    // The count describes the STORED rows, which is what the editor's header
+    // says — suppression does not make the row disappear.
+    expect(resolution.fileSegmentCount).toBe(1);
+    expect(resolution.active).toEqual([]);
+  });
+
+  it("an empty chapter list leaves the layered resolution untouched", async () => {
+    const file = await saveSegment({
+      scope: { kind: "file", trackId: "track-1" },
+      start: 10,
+      end: 20,
+      category: "intro",
+    });
+    if (!file.ok) throw new Error("seed failed");
+
+    const withChapters = await resolveSegmentsForTrack({
+      trackId: "track-1",
+      chapters: [chapter(0, 100)],
+    });
+    const withoutChapters = await resolveSegmentsForTrack({
+      trackId: "track-1",
+    });
+
+    // A chapter read that failed (or is still in flight) must not change the
+    // answer, which is why the resolver takes the list as an INPUT.
+    expect(withoutChapters.active.map((segment) => segment.id)).toEqual([
+      file.segment.id,
+    ]);
+    expect(withChapters.active).toEqual([]);
   });
 });

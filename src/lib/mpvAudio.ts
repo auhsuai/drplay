@@ -849,6 +849,24 @@ export class MpvAudioController {
     };
   }
 
+  /**
+   * The localhost port of the stream proxy this engine is streaming through.
+   *
+   * Exposed for readers that must fetch a DIFFERENT slice of the file the player
+   * is already streaming (embedded chapters today). It delegates to the
+   * session's own `ensureProxyPort` — the exact call `loadTrack` makes — so
+   * there is ONE proxy lifetime: no second port, no second start command, and no
+   * way for a reader to point at a proxy the player is not using. It resolves
+   * the memoized port when the proxy is already up (the normal case after
+   * `first-audio`), and starts it otherwise.
+   *
+   * Rejects on a failed `stream_proxy_start`: the caller (a decoration-only
+   * read) decides whether that is worth reporting, which it is not.
+   */
+  public getProxyPort(): Promise<number> {
+    return this.session.ensureProxyPort();
+  }
+
   /** Live playback timers (R1.5) — 0 after release(), by invariant. */
   public activeTimerCount(): number {
     return this.timers.activeTimerCount();

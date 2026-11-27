@@ -91,6 +91,7 @@ vi.mock("react-i18next", () => {
 
 import { emitPlayerUi } from "../../player/playerUiBus";
 import { usePlayerStore } from "../../store/playerStore";
+import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
 import type { SkipSegment } from "../../utils/skipSegments/types";
 import { SkipSegmentsDialog } from "./SkipSegmentsDialog";
 
@@ -318,6 +319,50 @@ describe("SkipSegmentsDialog - list", () => {
     await waitFor(() => {
       expect(dialog().textContent).toContain("Cold open");
     });
+  });
+
+  it("badges a row the file's own chapters currently outrank", async () => {
+    usePlayerStore.setState({ currentTrack: makeTrack("track-1", "My Song") });
+    const segment = makeSegment({ id: "suppressed-row", start: 10, end: 20 });
+    repo.listSegmentsForScope.mockResolvedValue([segment]);
+    // The store's per-track suppression belongs to the file that is LOADING.
+    useSkipSegmentsStore.setState({
+      loadedTrackId: "track-1",
+      chapterSuppressedSegments: [{ ...segment, source: "file" }],
+    });
+
+    await openDialog(FILE_SCOPE);
+
+    await waitFor(() => {
+      expect(rows()).toHaveLength(1);
+    });
+    // A band missing from the rail needs an explanation ON the row that lost it;
+    // the row itself stays visible, editable and enabled.
+    expect(
+      screen.getByTestId(`skip-segments-suppressed-${segment.id}`).textContent,
+    ).toBe(en.skip_segments.dialog.suppressed_by_chapter);
+    expect(rows()[0]?.textContent).toContain(en.skip_segments.category.intro);
+  });
+
+  it("shows no badge when the open scope is not the track that is loading", async () => {
+    // A folder scope: the suppression we computed describes a FILE, so claiming
+    // it here would badge rows we never evaluated.
+    repo.listSegmentsForScope.mockResolvedValue([makeSegment()]);
+    useSkipSegmentsStore.setState({
+      loadedTrackId: "track-1",
+      chapterSuppressedSegments: [
+        { ...makeSegment({ id: "segment-1" }), source: "file" },
+      ],
+    });
+
+    await openDialog(FOLDER_SCOPE);
+
+    await waitFor(() => {
+      expect(rows()).toHaveLength(1);
+    });
+    expect(
+      screen.queryByTestId("skip-segments-suppressed-segment-1"),
+    ).toBeNull();
   });
 });
 

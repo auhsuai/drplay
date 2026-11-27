@@ -81,3 +81,62 @@ export interface ChapterClassification {
    */
   reason: string;
 }
+
+/**
+ * One chapter title as the container stored it, keyed by language.
+ *
+ * Mirrors the Rust `ChapterTitle` (`src-tauri/src/chapters/mod.rs`): a Matroska
+ * `ChapterAtom` may carry one display string per language, and returning all of
+ * them is what lets the UI pick by its OWN locale instead of showing a Japanese
+ * title to a Spanish user.
+ */
+export interface ChapterTitleVariant {
+  title: string;
+  /** Container language tag (`eng`, `pt-BR`, `jpn`); null = unnamed. */
+  language: string | null;
+}
+
+/**
+ * The Rust `ChapterDto` exactly as it crosses the Tauri bridge
+ * (`read_chapters`), `serde(rename_all = "camelCase")`.
+ *
+ * Kept separate from `ChapterInput` on purpose: the CLIFF between the two is
+ * where the language choice happens, and the DTO additionally carries the
+ * `titles` list `ChapterInput` deliberately does not have.
+ */
+export interface ChapterDto {
+  /** Primary title (first in file order); `titles` is what the UI picks from. */
+  title: string;
+  start: number;
+  end: number;
+  /** Track duration in seconds; `0` = unknown. */
+  duration: number;
+  titles: ChapterTitleVariant[];
+}
+
+/**
+ * A chapter after classification: the wire data plus the verdict, in the shape
+ * the seek rail, the hover tooltip and the store all consume.
+ *
+ * One list serves all three surfaces on purpose — the tooltip shows EVERY
+ * chapter (a positional read-out), while the rail paints only the ones whose
+ * `kind` is non-null (a skip affordance). Splitting them into two lists would
+ * let the two drift out of sync at exactly the moment that matters (a hover
+ * over a band).
+ */
+export interface ClassifiedChapter {
+  /** Display title, already chosen for the app locale. */
+  title: string;
+  /** Seconds from the start of the track. */
+  start: number;
+  /** Seconds; EXCLUSIVE upper bound. */
+  end: number;
+  /** Track duration in seconds; `0` = unknown. */
+  duration: number;
+  /** null = main content / unrecognised: never painted, never skipped. */
+  kind: ChapterKind | null;
+  /** Classification evidence (see `ChapterClassification.score`). */
+  score: number;
+  /** Classification breadcrumb (see `ChapterClassification.reason`). */
+  reason: string;
+}

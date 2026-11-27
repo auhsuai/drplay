@@ -75,6 +75,18 @@ export class AudioController {
     return this.engine.getBuffered();
   }
 
+  /**
+   * The stream proxy's localhost port for the CURRENT engine session.
+   *
+   * The one accessor every non-engine reader of the stream uses (embedded
+   * chapters today), because it is the same `ensureProxyPort` the player's own
+   * `loadfile` goes through: a second accessor would be a second port to start,
+   * clear and re-create.
+   */
+  public getProxyPort(): Promise<number> {
+    return this.engine.getProxyPort();
+  }
+
   public release(): void {
     this.engine.release();
   }

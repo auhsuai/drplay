@@ -105,6 +105,67 @@ export interface SkipSegmentRow {
 }
 
 /**
+ * One cached answer of the embedded-chapter reader for one file VERSION.
+ *
+ * The primary key is the whole identity `[userEmail+trackId+fileSize+
+ * modifiedTime]`, so "the file was re-encoded" is a different row rather than a
+ * value to compare: a lookup either finds the answer for THIS version of THIS
+ * file, or it misses and the reader asks again. Two consequences worth keeping
+ * in mind:
+ * - `fileSize`/`modifiedTime` are stored NORMALISED (`0` and `""` for
+ *   "unknown"), never `undefined`: Dexie drops index entries whose key path is
+ *   undefined, and a dropped entry would make the row unreachable (and the
+ *   cache silently useless for tracks whose Drive metadata has no size).
+ * - a superseded row is deleted when the new one is written (see
+ *   `utils/chapters/cache`), so a file edited N times leaves ONE row, not N.
+ *
+ * `status: "none"` is the NEGATIVE cache: "this file carries no chapters, or a
+ * container this reader does not understand". Without it every play of every
+ * chapterless file would pay a full range read against Drive.
+ */
+export interface ChapterCacheRow {
+  userEmail: string;
+  trackId: string;
+  /** Size the read was made against; `0` = unknown. */
+  fileSize: number;
+  /** `modifiedTime` the read was made against; `""` = unknown. */
+  modifiedTime: string;
+  /** `chapters` = a real list; `none` = a verdict about the file itself. */
+  status: "chapters" | "none";
+  /**
+   * The wire DTOs exactly as the Rust command returned them, so a cache hit
+   * re-runs the (pure, cheap) classifier instead of storing its verdict: a
+   * keyword-table improvement then applies to already-cached files.
+   */
+  chapters: CachedChapterDto[];
+  /** Epoch ms the answer was stored — diagnostics only, never a validity key. */
+  cachedAt: number;
+}
+
+/** One title/language variant, as stored (mirrors the Rust `ChapterTitle`). */
+export interface CachedChapterTitle {
+  title: string;
+  language: string | null;
+}
+
+/**
+ * The stored form of one chapter. Field names match the Rust DTO
+ * (`ChapterDto`) so the cache mapping is a copy, not a translation; kept
+ * declared HERE rather than imported from `utils/chapters` because `db.ts` is
+ * the lower layer and must not depend on a feature module.
+ */
+export interface CachedChapterDto {
+  title: string;
+  /** Seconds from the start of the track. */
+  start: number;
+  /** Seconds; EXCLUSIVE upper bound. */
+  end: number;
+  /** Track duration in seconds; `0` = unknown. */
+  duration: number;
+  titles: CachedChapterTitle[];
+}
+
+/**
  * Local IndexedDB mirror of the signed-in user's Drive data (file list,
  * favorites, play history, play counts, folder visits, error logs, app
  * config). The UI reads from here so browsing is instant, while Drive stays
@@ -131,6 +192,7 @@ export class DriveDatabase extends Dexie {
   folderVisits!: Table<FolderVisitRow, [string, string]>;
   metadataCache!: Table<MetadataCacheRow, string>;
   skipSegments!: Table<SkipSegmentRow, string>;
+  chapters!: Table<ChapterCacheRow, [string, string, number, string]>;
   // Compound-key tables that replaced the raw-id versions (schema v7).
   recentTracksV2!: Table<RecentTrackRow, [string, string]>;
   playCountsV2!: Table<PlayCountRow, [string, string]>;
@@ -365,6 +427,27 @@ export class DriveDatabase extends Dexie {
     this.version(13).stores({
       skipSegments:
         "id, [userEmail+trackId], [userEmail+folderId], [userEmail+updatedAt]",
+    });
+
+    // Version 14 adds the embedded-chapter cache.
+    //
+    // The primary key IS the validity token: `[userEmail+trackId+fileSize+
+    // modifiedTime]`. There is no `valid` column and no invalidation sweep —
+    // a re-encoded file simply has a different key, so the old row can never be
+    // mistaken for the new one. That is why the two version fields are part of
+    // the key instead of being compared after a read.
+    //
+    // `[userEmail+trackId]` exists so writing a fresh answer can DELETE the
+    // superseded rows of the same file (a file edited five times would
+    // otherwise leave five rows, four of them unreachable forever).
+    //
+    // `modifiedTime` is a string ("") rather than undefined on purpose: Dexie
+    // cannot index an undefined key path, and an unindexed row is unreachable —
+    // tracks whose Drive metadata has no modified time would then re-read the
+    // file on every play.
+    this.version(14).stores({
+      chapters:
+        "[userEmail+trackId+fileSize+modifiedTime], [userEmail+trackId], cachedAt",
     });
 
     // Bind the public table names to the new compound-key tables so app code

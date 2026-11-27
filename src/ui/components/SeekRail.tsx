@@ -8,6 +8,7 @@ import {
   SKIP_CATEGORY_STYLE,
 } from "../../utils/skipSegments/types";
 import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
+import type { ClassifiedChapter } from "../../utils/chapters/types";
 import { clamp } from "./seekMath";
 import { SEEK_PROMPT_GAP_PX, useSeekLabelHost } from "./seekLabelPlacement";
 import { useSeekLabelPlacement } from "./useSeekLabelPlacement";
@@ -15,7 +16,6 @@ import { useSeekLabelPlacement } from "./useSeekLabelPlacement";
 /** The rail's own extent, in percent — every band is clamped into it. */
 const RAIL_START_PCT = 0;
 const RAIL_END_PCT = 100;
-
 /**
  * The rail's floating-label class string, shared VERBATIM by the hover tooltip
  * and the skip prompt: the feature must not introduce a second label style.
@@ -61,6 +61,21 @@ interface MarkerBand {
   width: number;
 }
 
+/**
+ * One CHAPTER band. Separate from `MarkerBand` because a chapter is not a
+ * `SkipSegment`: it has no id, no scope and no user label, and pretending it has
+ * one would mean inventing fields at the point of painting.
+ */
+interface ChapterBand {
+  /** Stable React key: the container's start time is unique per chapter. */
+  key: string;
+  title: string;
+  left: number;
+  width: number;
+  /** `SKIP_CATEGORY_STYLE[kind].bar` — reused, never re-invented. */
+  barClass: string;
+}
+
 /** Seconds → rail percent, clamped: a stale row can outlive a shorter re-encode. */
 function toRailPercent(seconds: number, duration: number): number {
   return clamp((seconds / duration) * 100, RAIL_START_PCT, RAIL_END_PCT);
@@ -88,6 +103,45 @@ function buildMarkerBands(
   return bands;
 }
 
+/**
+ * Turn classified chapters into paintable bands.
+ *
+ * The SAME arithmetic as `buildMarkerBands` (and deliberately the same
+ * `toRailPercent`/clamp/drop-zero-width rules), because these bands are painted
+ * by the same layer machinery — see the JSX: they go into the same
+ * `skip-marker-layer` clipper, ordered AFTER the segment bands so metadata paints
+ * on top of the user's drawing.
+ *
+ * Two filters, both load-bearing:
+ * - `kind === null` never paints. That is the classifier's "main content or not
+ *   sure" verdict, and painting `Parte A` as a skip band is the exact bug the
+ *   classifier exists to prevent.
+ * - `kind === "other"` cannot occur (`ChapterKind` excludes it), so the style
+ *   lookup below is a total function over what actually reaches it.
+ */
+function buildChapterBands(
+  chapters: readonly ClassifiedChapter[] | undefined,
+  duration: number,
+): ChapterBand[] {
+  const bands: ChapterBand[] = [];
+  for (const chapter of chapters ?? []) {
+    if (chapter.kind === null) continue;
+    const left = toRailPercent(chapter.start, duration);
+    const width = toRailPercent(chapter.end, duration) - left;
+    if (width <= 0) continue;
+    bands.push({
+      // Start time, not array index: a chapter list can be re-read mid-track,
+      // and an index key would let React reuse a node for a different chapter.
+      key: `chapter-${String(chapter.start)}`,
+      title: chapter.title,
+      left,
+      width,
+      barClass: SKIP_CATEGORY_STYLE[chapter.kind].bar,
+    });
+  }
+  return bands;
+}
+
 export interface SeekRailProps {
   progressBarRef: RefObject<HTMLDivElement | null>;
   bufferFillRef: RefObject<HTMLDivElement | null>;
@@ -110,6 +164,14 @@ export interface SeekRailProps {
    *  Optional so every non-player caller (and every existing test) keeps
    *  compiling against a pure display rail. */
   segments?: readonly ActiveSkipSegment[] | undefined;
+  /**
+   * Chapters read out of the FILE, painted by the SAME marker layer.
+   *
+   * Optional for the same reason as `segments`: a caller that knows nothing
+   * about chapters (and every existing test) keeps rendering exactly as before.
+   * Only entries with a non-null `kind` paint; `null` is main content.
+   */
+  chapters?: readonly ClassifiedChapter[] | undefined;
   /** The manual-mode prompt, when one is offered at the current position. */
   activePrompt?: ActiveSkipSegment | null | undefined;
   /** Called when the user activates the prompt. Without it the rail stays a
@@ -147,6 +209,7 @@ export function SeekRail({
   onPointerLeave,
   variant = "default",
   segments,
+  chapters,
   activePrompt,
   onSkipPrompt,
   onDismissPrompt,
@@ -185,6 +248,10 @@ export function SeekRail({
   // positionable geometry, and an empty clipper would still be a DOM node in
   // every rail on screen.
   const bands = seekable ? buildMarkerBands(segments ?? [], duration) : [];
+  // Chapter bands share the layer below. Built even when `segments` is empty:
+  // chapter metadata exists without any user segment, and that is the common
+  // case for a fresh install.
+  const chapterBands = seekable ? buildChapterBands(chapters, duration) : [];
 
   // The prompt is anchored on the MIDDLE of its band (not its start) so the
   // pill sits over the range it is offering, and clamped to the WINDOW so a
@@ -270,7 +337,7 @@ export function SeekRail({
           "negative head" (see `BUFFER_SEGMENT_BG` in bufferedRange.ts): a convex
           cap at the seam where the fill meets a band would show the rail through
           above/below it. */}
-      {bands.length > 0 && (
+      {(bands.length > 0 || chapterBands.length > 0) && (
         <div
           data-testid="skip-marker-layer"
           className="absolute inset-0 overflow-hidden pointer-events-none"
@@ -283,6 +350,29 @@ export function SeekRail({
                 SKIP_CATEGORY_STYLE[segment.category].bar
               }`}
               style={{ left: `${String(left)}%`, width: `${String(width)}%` }}
+            />
+          ))}
+          {/* Chapter bands, in the SAME layer and AFTER the user's segments, so
+              metadata paints over the user's own drawing wherever the two
+              overlap (Part D: the file's own metadata outranks a hand-drawn
+              range). They are a separate group rather than merged into the array
+              above because a chapter is not a `SkipSegment` — it has no id, no
+              scope and no label — and they must keep painting on a track whose
+              user segments are all suppressed.
+              `data-chapter-start` is the band's identity for tests: a chapter has
+              no user-facing id, and the container's own start time is what the
+              DTO carries. */}
+          {chapterBands.map((band) => (
+            <div
+              key={band.key}
+              data-testid="chapter-marker"
+              data-chapter-start={band.key}
+              title={band.title}
+              className={`absolute top-0 bottom-0 rounded-r-sm pointer-events-none ${band.barClass}`}
+              style={{
+                left: `${String(band.left)}%`,
+                width: `${String(band.width)}%`,
+              }}
             />
           ))}
         </div>

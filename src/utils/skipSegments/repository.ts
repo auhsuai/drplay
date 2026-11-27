@@ -22,11 +22,12 @@ import { captureError } from "../errorLog";
 import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "../storageKeys";
 import { resolveFolderChain } from "./folderChain";
 import {
+  applyChapterPrecedence,
   resolveLayeredSegments,
   sortSegments,
   validateSegmentCandidate,
 } from "./logic";
-import type { SegmentValidationReason } from "./logic";
+import type { ChapterSuppression, SegmentValidationReason } from "./logic";
 import { SKIP_CATEGORIES } from "./types";
 import type {
   ActiveSkipSegment,
@@ -67,6 +68,14 @@ export interface TrackSkipResolution {
   fileSegmentCount: number;
   /** Ancestor levels that actually contributed at least one row. */
   folderLevelCount: number;
+  /**
+   * Segments dropped because the file's own embedded chapters cover them.
+   *
+   * Reported rather than silently dropped so the player can say so once and the
+   * editor can badge the row. The ROWS ARE UNTOUCHED: this is a view-time
+   * decision (see `logic.applyChapterPrecedence`), never a write.
+   */
+  chapterSuppressed: ChapterSuppression[];
 }
 
 /**
@@ -451,20 +460,41 @@ export async function softDeleteSegment(id: string): Promise<boolean> {
 
 /**
  * The segments the player should act on for one track: its own rows layered
- * over every ancestor folder's rows, nearest folder winning (A1 included).
+ * over every ancestor folder's rows, nearest folder winning (A1 included), then
+ * the file's embedded chapter metadata applied on top.
  *
  * The folder read is a single `anyOf` over the chain's keys, so its cost is the
  * number of ancestors — never a table scan. Levels are then rebuilt in chain
  * order because the resolver depends on "nearest first"; the index gives no
  * ordering guarantee.
+ *
+ * ## Why chapters are an INPUT here and not a second read
+ *
+ * The resolution is already the one place that knows the full layered picture,
+ * so precedence (Part D: metadata outranks every user level) belongs here rather
+ * than in the caller — otherwise the player would have to re-derive "which user
+ * segment did a chapter beat" from the resolved list, i.e. the same logic twice.
+ * The chapters come from the caller because reading them is asynchronous,
+ * cacheable and decorative, while this function must stay a plain DB read: a
+ * chapter failure must leave the user's segments working, which is what happens
+ * when the caller passes an empty list.
+ *
+ * Nothing here writes: a suppressed segment is CHANGED IN NO WAY.
  */
 export async function resolveSegmentsForTrack(input: {
   trackId: string;
   parentId?: string | undefined;
+  /** Classified chapters of this file; empty when unknown. */
+  chapters?: readonly {
+    title: string;
+    start: number;
+    end: number;
+    kind: string | null;
+  }[];
 }): Promise<TrackSkipResolution> {
   const email = resolveRealUserEmail();
   if (email === null) {
-    return { active: [], fileSegmentCount: 0, folderLevelCount: 0 };
+    return emptyResolution();
   }
 
   try {
@@ -500,13 +530,15 @@ export async function resolveSegmentsForTrack(input: {
       }
     }
 
-    const active = resolveLayeredSegments(
+    const layered = resolveLayeredSegments(
       fileSegments,
       folderLevelsNearestFirst,
     );
+    const precedence = applyChapterPrecedence(layered, input.chapters ?? []);
 
     return {
-      active,
+      active: precedence.active,
+      chapterSuppressed: precedence.suppressed,
       fileSegmentCount: fileSegments.filter(
         (segment) => segment.deleted !== true,
       ).length,
@@ -518,6 +550,16 @@ export async function resolveSegmentsForTrack(input: {
       source: SOURCE,
       message: `resolve-track-failed: ${classifyError(err)}`,
     });
-    return { active: [], fileSegmentCount: 0, folderLevelCount: 0 };
+    return emptyResolution();
   }
+}
+
+/** One empty resolution: the failure and no-account shapes must not drift. */
+function emptyResolution(): TrackSkipResolution {
+  return {
+    active: [],
+    chapterSuppressed: [],
+    fileSegmentCount: 0,
+    folderLevelCount: 0,
+  };
 }

@@ -17,6 +17,7 @@ import {
 } from "vitest";
 import i18next from "i18next";
 import en from "../../../locales/en/translation.json";
+import viTranslation from "../../../locales/vi/translation.json";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the shipped
@@ -54,24 +55,27 @@ vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 import { SkipSegmentsSection } from "./SkipSegmentsSection";
 import {
-  SKIP_MODE_STORAGE_KEY,
+  SKIP_ACTIONS_STORAGE_KEY,
   __resetSkipSegmentsStoreForTest,
   useSkipSegmentsStore,
 } from "../../../store/skipSegmentsStore";
 import {
+  SKIP_ACTIONS,
   SKIP_CATEGORY_ORDER,
   SKIP_CATEGORY_STYLE,
 } from "../../../utils/skipSegments/types";
-import type { SkipCategory } from "../../../utils/skipSegments/types";
+import type {
+  SkipAction,
+  SkipCategory,
+} from "../../../utils/skipSegments/types";
 
 const SECTION = "skip-segments-section";
 const TOGGLE = "skip-segments-section-toggle";
 const PANEL = "skip-segments-section-panel";
-const MODE_ROW = "skip-segments-mode";
-const MODE_HINT = "skip-segments-mode-hint";
 const GRID = "skip-segments-category-grid";
 
 const copy = en.skip_segments.settings;
+const actionCopy = en.skip_segments.action;
 
 function section(): HTMLElement {
   return screen.getByTestId(SECTION);
@@ -85,20 +89,14 @@ function cellOf(category: SkipCategory): HTMLElement {
   return screen.getByTestId(`skip-segments-category-${category}`);
 }
 
-/** The visible name span (the toggle's sr-only label repeats the same words). */
+/** The visible name span (the control's aria-label repeats the same words). */
 function nameOf(category: SkipCategory): HTMLElement {
   return screen.getByTestId(`skip-segments-category-name-${category}`);
 }
 
-/** The switch inside one cell, typed for its `checked` state. */
-function checkboxOf(cell: HTMLElement): HTMLInputElement {
-  const input = within(cell).getByRole("checkbox");
-  // `getByRole` is not generic over the element it matches; the markup is the
-  // contract here (one `<input type="checkbox">` per cell).
-  if (!(input instanceof HTMLInputElement)) {
-    throw new Error("category cell did not contain an input element");
-  }
-  return input;
+/** The tri-state control's wrapper inside one cell. */
+function actionControlOf(category: SkipCategory): HTMLElement {
+  return screen.getByTestId(`skip-segments-category-action-${category}`);
 }
 
 /** Render with the section open: every row assertion needs the panel visible. */
@@ -110,18 +108,30 @@ function renderOpen(): void {
   }
 }
 
-/** Open the mode dropdown (its trigger is labelled with the row's own title). */
-function openModeMenu(): void {
-  fireEvent.click(screen.getByRole("button", { name: copy.mode }));
+/**
+ * Open one cell's dropdown and pick an action.
+ *
+ * The trigger's accessible name is "Category: current action", so opening it
+ * needs the CURRENT value — which is exactly what the user sees, and keeps the
+ * query honest about which control is being driven.
+ */
+function chooseAction(category: SkipCategory, next: SkipAction): void {
+  const cell = cellOf(category);
+  const current = store().categoryActions[category];
+  const trigger = within(cell).getByRole("button", {
+    name: `${en.skip_segments.category[category]}: ${actionCopy[current]}`,
+  });
+  fireEvent.click(trigger);
+  fireEvent.click(within(cell).getByRole("button", { name: actionCopy[next] }));
 }
 
 // Category labels go through the i18next SINGLETON (the label map is typed as
 // plain strings, so it cannot use the typed hook), so the real instance must
-// know the shipped resources â€” exactly like SkipSegmentsDialog.test.tsx.
+// know the shipped resources — exactly like SkipSegmentsDialog.test.tsx.
 beforeAll(async () => {
   await i18next.init({
     lng: "en",
-    resources: { en: { translation: en } },
+    resources: { en: { translation: en }, vi: { translation: viTranslation } },
     interpolation: { escapeValue: false },
   });
 });
@@ -135,8 +145,8 @@ afterEach(() => {
   cleanup();
 });
 
-describe("SkipSegmentsSection â€” disclosure", () => {
-  it("starts collapsed: no mode row, no category grid, aria-expanded=false", () => {
+describe("SkipSegmentsSection — disclosure", () => {
+  it("starts collapsed: no category grid, aria-expanded=false", () => {
     render(<SkipSegmentsSection />);
 
     expect(screen.getByTestId(TOGGLE).getAttribute("aria-expanded")).toBe(
@@ -145,40 +155,37 @@ describe("SkipSegmentsSection â€” disclosure", () => {
     expect(screen.getByTestId(TOGGLE).getAttribute("aria-controls")).toBe(
       PANEL,
     );
-    expect(screen.queryByTestId(MODE_ROW)).toBeNull();
     expect(screen.queryByTestId(GRID)).toBeNull();
     // The panel node survives so `aria-controls` never points at nothing; only
     // its CONTENT is conditional.
     expect(screen.getByTestId(PANEL).textContent).toBe("");
-    expect(within(section()).queryByRole("checkbox")).toBeNull();
+    expect(
+      within(section()).queryByRole("button", { expanded: true }),
+    ).toBeNull();
   });
 
-  it("opening reveals the mode row and all six categories", () => {
+  it("opening reveals all six categories, each with a tri-state control", () => {
     renderOpen();
 
     expect(screen.getByTestId(TOGGLE).getAttribute("aria-expanded")).toBe(
       "true",
     );
-    expect(screen.getByTestId(MODE_ROW)).toBeTruthy();
     expect(screen.getByTestId(GRID)).toBeTruthy();
-    expect(within(section()).getAllByRole("checkbox")).toHaveLength(
-      SKIP_CATEGORY_ORDER.length,
-    );
     for (const category of SKIP_CATEGORY_ORDER) {
       expect(cellOf(category)).toBeTruthy();
+      expect(actionControlOf(category)).toBeTruthy();
     }
   });
 
   it("closing the section hides the panel again", () => {
     renderOpen();
-    expect(screen.getByTestId(MODE_ROW)).toBeTruthy();
+    expect(screen.getByTestId(GRID)).toBeTruthy();
 
     fireEvent.click(screen.getByTestId(TOGGLE));
 
     expect(screen.getByTestId(TOGGLE).getAttribute("aria-expanded")).toBe(
       "false",
     );
-    expect(screen.queryByTestId(MODE_ROW)).toBeNull();
     expect(screen.queryByTestId(GRID)).toBeNull();
   });
 
@@ -192,65 +199,45 @@ describe("SkipSegmentsSection â€” disclosure", () => {
     expect(owners).toHaveLength(1);
     expect(owners[0]?.getAttribute("aria-controls")).toBe(PANEL);
 
-    // The mode dropdown IS an expandable control (aria-expanded), but it is a
-    // menu, not a nesting level: it must not control a panel of its own.
+    // Each category dropdown IS an expandable control (aria-expanded), but it is
+    // a menu, not a nesting level: it must not control a panel of its own.
     const expandable = within(section())
-      .getAllByRole("button")
+      .queryAllByRole("button")
       .filter((button) => button.hasAttribute("aria-expanded"));
-    const withoutControls = expandable.filter(
+    const menus = expandable.filter(
       (button) => !button.hasAttribute("aria-controls"),
     );
-    expect(withoutControls).toHaveLength(1);
-    expect(withoutControls[0]?.getAttribute("aria-expanded")).toBe("false");
+    expect(
+      expandable.filter((button) => button.hasAttribute("aria-controls")),
+    ).toHaveLength(1);
+    expect(menus).toHaveLength(SKIP_CATEGORY_ORDER.length);
+    for (const menu of menus) {
+      expect(menu.getAttribute("aria-expanded")).toBe("false");
+    }
   });
-});
 
-describe("SkipSegmentsSection â€” mode", () => {
-  it("shows the stored mode", () => {
+  it("drops the old global Mode row (subsumed by the per-category tri-state)", () => {
     renderOpen();
 
-    expect(
-      within(screen.getByTestId(MODE_ROW)).getByText(copy.mode_auto),
-    ).toBeTruthy();
+    // The row is GONE, not merely relabelled: a global mode next to per-category
+    // actions is exactly the pair of controls that could disagree.
+    expect(screen.queryByTestId("skip-segments-mode")).toBeNull();
+    expect(screen.queryByText(copy.mode)).toBeNull();
+    expect(screen.queryByText(copy.mode_auto)).toBeNull();
+    expect(screen.queryByText(copy.mode_manual)).toBeNull();
   });
 
-  it("switching to manual writes the store and persists it", () => {
-    renderOpen();
-
-    openModeMenu();
-    fireEvent.click(screen.getByRole("button", { name: copy.mode_manual }));
-
-    // The store action is what the player reads at tick time, so this is the
-    // assertion that proves the control is wired and not just relabelled.
-    expect(store().mode).toBe("manual");
-    expect(localStorage.getItem(SKIP_MODE_STORAGE_KEY)).toBe("manual");
-    expect(
-      within(screen.getByTestId(MODE_ROW)).getByText(copy.mode_manual),
-    ).toBeTruthy();
-  });
-
-  it("falls back to the stored manual mode on a later mount", () => {
-    store().setMode("manual");
-    renderOpen();
-
-    expect(
-      within(screen.getByTestId(MODE_ROW)).getByText(copy.mode_manual),
-    ).toBeTruthy();
-  });
-
-  it("gives each child row the same tile-and-icon treatment as a shortcut group", () => {
+  it("gives the category row the same tile-and-icon treatment as a shortcut group", () => {
     renderOpen();
 
     // A child of this section and a group of the shortcuts section are the same
-    // KIND of row, so they must not differ in structure: 48px tinted tile,
-    // 24px brand icon, text-base label, pl-8 indent.
-    for (const label of [copy.mode, copy.categories]) {
-      const row = screen.getByText(label).parentElement as HTMLElement;
-      expect(row.className).toContain("pl-8");
-      expect(row.querySelector(".w-12.h-12.rounded-xl")).not.toBeNull();
-      expect(row.querySelector(".w-6.h-6")).not.toBeNull();
-      expect(screen.getByText(label).className).toContain("text-base");
-    }
+    // KIND of row, so they must not differ in structure: 48px tinted tile, 24px
+    // brand icon, text-base label, pl-8 indent.
+    const row = screen.getByText(copy.categories).parentElement as HTMLElement;
+    expect(row.className).toContain("pl-8");
+    expect(row.querySelector(".w-12.h-12.rounded-xl")).not.toBeNull();
+    expect(row.querySelector(".w-6.h-6")).not.toBeNull();
+    expect(screen.getByText(copy.categories).className).toContain("text-base");
   });
 
   it("indents the category grid to the label edge above it", () => {
@@ -261,18 +248,104 @@ describe("SkipSegmentsSection â€” mode", () => {
     expect(screen.getByTestId(GRID).className).toContain("pl-24");
   });
 
-  it("carries no description line under the control", () => {
+  it("carries no description line under the controls", () => {
     renderOpen();
 
-    // The dropdown's own option labels name the behaviour; a second sentence
-    // was the only paragraph in Settings attached to a control.
-    expect(screen.queryByTestId(MODE_HINT)).toBeNull();
+    expect(screen.queryByTestId("skip-segments-mode-hint")).toBeNull();
     expect(screen.queryByText(copy.mode_hint_auto)).toBeNull();
     expect(screen.queryByText(copy.mode_hint_manual)).toBeNull();
   });
 });
 
-describe("SkipSegmentsSection â€” categories", () => {
+describe("SkipSegmentsSection — per-category tri-state", () => {
+  it("offers exactly Off, Ask me and Auto skip, in that order", () => {
+    renderOpen();
+    const cell = cellOf("intro");
+    fireEvent.click(
+      within(cell).getByRole("button", {
+        name: `${en.skip_segments.category.intro}: ${actionCopy.auto}`,
+      }),
+    );
+
+    const options = within(cell)
+      .getAllByRole("button")
+      .filter((button) =>
+        SKIP_ACTIONS.some(
+          (value) =>
+            actionCopy[value] === button.textContent?.trim() ||
+            button.textContent?.includes(actionCopy[value]),
+        ),
+      )
+      // The trigger also shows the current label, so drop it.
+      .filter((button) => button.getAttribute("aria-expanded") === null);
+
+    // The dropdown's own option order is the contract: most passive first.
+    const labels = options
+      .map((button) => button.textContent?.trim() ?? "")
+      .filter((label) => Object.values(actionCopy).includes(label));
+    expect(labels).toEqual([actionCopy.off, actionCopy.ask, actionCopy.auto]);
+  });
+
+  it("shows the stored action for each category, not a shared value", () => {
+    store().setCategoryAction("sponsor", "off");
+    store().setCategoryAction("intro", "ask");
+    renderOpen();
+
+    expect(actionControlOf("sponsor").textContent).toContain(actionCopy.off);
+    expect(actionControlOf("intro").textContent).toContain(actionCopy.ask);
+    expect(actionControlOf("outro").textContent).toContain(actionCopy.auto);
+  });
+
+  it("writes the chosen action to the store and persists it", () => {
+    renderOpen();
+
+    chooseAction("sponsor", "ask");
+
+    // The store action is what the player reads at tick time, so this is the
+    // assertion that proves the control is wired and not just relabelled.
+    expect(store().categoryActions.sponsor).toBe("ask");
+    expect(
+      JSON.parse(localStorage.getItem(SKIP_ACTIONS_STORAGE_KEY) ?? "{}"),
+    ).toMatchObject({ sponsor: "ask" });
+    expect(actionControlOf("sponsor").textContent).toContain(actionCopy.ask);
+  });
+
+  it.each(SKIP_ACTIONS)(
+    "each value %s round-trips through a later mount",
+    (action) => {
+      store().setCategoryAction("preview", action);
+      renderOpen();
+
+      expect(actionControlOf("preview").textContent).toContain(
+        actionCopy[action],
+      );
+    },
+  );
+
+  it("keeps one category's change away from the other five", () => {
+    renderOpen();
+
+    chooseAction("recap", "off");
+
+    for (const category of SKIP_CATEGORY_ORDER) {
+      if (category === "recap") continue;
+      expect(store().categoryActions[category]).toBe("auto");
+    }
+  });
+
+  it("still renders a dropdown for a category whose action is off", () => {
+    store().setCategoryAction("preview", "off");
+    renderOpen();
+
+    const cell = cellOf("preview");
+    // Off means "do not act on this category"; it never hides the row, because
+    // its markers stay on the seek rail.
+    expect(cell.querySelector("[aria-hidden='true']")).not.toBeNull();
+    expect(actionControlOf("preview")).toBeTruthy();
+  });
+});
+
+describe("SkipSegmentsSection — categories", () => {
   it("renders each category with its colour dot and its resolved label", () => {
     renderOpen();
 
@@ -288,40 +361,47 @@ describe("SkipSegmentsSection â€” categories", () => {
       expect(nameOf(category).textContent).toBe(
         en.skip_segments.category[category],
       );
-      // The accessible name of the switch is the same category, so a screen
-      // reader announces "Sponsor, switch" rather than a bare "switch".
-      expect(within(cell).getByRole("checkbox")).toHaveAccessibleName(
-        en.skip_segments.category[category],
-      );
       // A raw key rendering would mean the label map did not resolve.
       expect(cell.textContent).not.toContain("skip_segments.category.");
+      // A raw action key would mean the same for the tri-state.
+      expect(cell.textContent).not.toContain("skip_segments.action.");
     }
   });
 
-  it("toggling a category writes the allowlist and the switch follows the store", () => {
+  it("names each control with its category, so six dropdowns are distinguishable", () => {
     renderOpen();
-    const cell = cellOf("sponsor");
 
-    expect(checkboxOf(cell).checked).toBe(true);
-    fireEvent.click(checkboxOf(cell));
-
-    expect(store().enabledCategories).not.toContain("sponsor");
-    expect(checkboxOf(cell).checked).toBe(false);
+    for (const category of SKIP_CATEGORY_ORDER) {
+      const control = within(actionControlOf(category)).getByRole("button");
+      expect(control.getAttribute("aria-label")).toBe(
+        `${en.skip_segments.category[category]}: ${actionCopy.auto}`,
+      );
+    }
   });
 
   it("keeps the dot and the label of a category that is OFF", () => {
-    store().setCategoryEnabled("preview", false);
+    store().setCategoryAction("preview", "off");
     renderOpen();
 
     const cell = cellOf("preview");
     const dot = cell.querySelector("[aria-hidden='true']");
-    // Off means "do not act on this category"; it never hides the row, because
-    // its markers stay on the seek rail.
     expect(dot).not.toBeNull();
     expect(dot?.className).toContain("bg-sky-400");
     expect(nameOf("preview").textContent).toBe(
       en.skip_segments.category.preview,
     );
-    expect(checkboxOf(cell).checked).toBe(false);
+  });
+
+  it("keeps the 2x3 grid and its column hairlines", () => {
+    renderOpen();
+
+    const cells = SKIP_CATEGORY_ORDER.map((category) => cellOf(category));
+    expect(cells).toHaveLength(6);
+    // The divider is drawn on every cell except the third of each row.
+    SKIP_CATEGORY_ORDER.forEach((_category, index) => {
+      const isLastColumn = index % 3 === 2;
+      const hasDivider = cells[index]?.className.includes("border-r") ?? false;
+      expect(hasDivider).toBe(!isLastColumn);
+    });
   });
 });

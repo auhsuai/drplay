@@ -21,6 +21,7 @@ import type {
   ActiveSkipSegment,
   SkipCategory,
 } from "../../utils/skipSegments/types";
+import type { ClassifiedChapter } from "../../utils/chapters/types";
 import en from "../../locales/en/translation.json";
 
 vi.mock("react-i18next", () => {
@@ -67,6 +68,22 @@ function makeSegment(
     createdAt: 0,
     updatedAt: 0,
     source: "file",
+    ...overrides,
+  };
+}
+
+/** One classified chapter; `kind: null` means main content (never painted). */
+function makeChapter(
+  overrides: Partial<ClassifiedChapter> = {},
+): ClassifiedChapter {
+  return {
+    title: "Chapter",
+    start: 0,
+    end: 10,
+    duration: DURATION,
+    kind: "intro",
+    score: 8,
+    reason: "exact:en:intro",
     ...overrides,
   };
 }
@@ -134,6 +151,9 @@ function renderHoverableRail(
       bufferPreviewRef,
       playheadRef,
       duration,
+      // The hook owns the tooltip's TEXT, and the rail only supplies the node —
+      // so a chapter title reaches the tooltip through here, not through a prop.
+      chapters: overrides.chapters,
     });
     return (
       <SeekRail
@@ -159,6 +179,10 @@ function renderHoverableRail(
 
 function markers(): HTMLElement[] {
   return screen.queryAllByTestId("skip-marker");
+}
+
+function chapterMarkers(): HTMLElement[] {
+  return screen.queryAllByTestId("chapter-marker");
 }
 
 function fillClipper(): HTMLElement {
@@ -744,3 +768,298 @@ describe("SeekRail floating labels escape the shell's clippers", () => {
     expect(screen.queryByTestId("skip-prompt")).toBeNull();
   });
 });
+
+describe("SeekRail chapter bands", () => {
+  it("paints a band for a classified chapter, at its exact percentages", () => {
+    renderRail({
+      chapters: [makeChapter({ start: 0, end: 10, kind: "intro" })],
+    });
+
+    const bands = chapterMarkers();
+    expect(bands).toHaveLength(1);
+    expect(bands[0]?.style.left).toBe("0%");
+    expect(bands[0]?.style.width).toBe("10%");
+  });
+
+  it("paints NOTHING for a null-kind chapter (main content is not a skip)", () => {
+    renderRail({
+      chapters: [
+        makeChapter({ start: 10, end: 90, kind: null }),
+        makeChapter({ start: 90, end: 100, kind: null }),
+      ],
+    });
+
+    // `Parte A` painted as a skip band is the exact bug the classifier prevents.
+    expect(chapterMarkers()).toHaveLength(0);
+    expect(screen.queryByTestId("skip-marker-layer")).toBeNull();
+  });
+
+  it("paints only the classified ones and counts them", () => {
+    renderRail({
+      chapters: [
+        makeChapter({ start: 0, end: 10, kind: "intro" }),
+        makeChapter({ start: 10, end: 80, kind: null }),
+        makeChapter({ start: 80, end: 90, kind: "outro" }),
+        makeChapter({ start: 90, end: 95, kind: "sponsor" }),
+        makeChapter({ start: 95, end: 100, kind: null }),
+      ],
+    });
+
+    expect(chapterMarkers()).toHaveLength(3);
+    // ... and the layer itself is drawn, since some chapters painted.
+    expect(screen.getByTestId("skip-marker-layer")).toBeTruthy();
+  });
+
+  it("reuses the category bar class for the chapter's kind", () => {
+    renderRail({
+      chapters: [makeChapter({ start: 0, end: 10, kind: "sponsor" })],
+    });
+
+    const bar = SKIP_CATEGORY_STYLE.sponsor.bar;
+    for (const token of bar.split(" ")) {
+      expect(chapterMarkers()[0]?.className).toContain(token);
+    }
+  });
+
+  it("paints chapter bands even when there is no user segment", () => {
+    renderRail({ chapters: [makeChapter()] });
+
+    expect(markers()).toHaveLength(0);
+    expect(chapterMarkers()).toHaveLength(1);
+  });
+
+  it("paints BOTH kinds of band in the SAME layer, chapters AFTER segments", () => {
+    renderRail({
+      segments: [makeSegment({ start: 10, end: 20 })],
+      chapters: [makeChapter({ start: 20, end: 30, kind: "outro" })],
+    });
+
+    // One layer, not two: the chapter band must not be a second marker system.
+    expect(screen.getAllByTestId("skip-marker-layer")).toHaveLength(1);
+    const layer = screen.getByTestId("skip-marker-layer");
+    const segmentBand = within(layer).getByTestId("skip-marker");
+    const chapterBand = within(layer).getByTestId("chapter-marker");
+
+    // Later in DOM order = painted on top: metadata outranks the user's drawing
+    // wherever the two overlap.
+    expect(
+      segmentBand.compareDocumentPosition(chapterBand) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("drops an unmeasurable chapter band instead of painting a zero-width node", () => {
+    renderRail({
+      chapters: [
+        makeChapter({ start: 40, end: 40, kind: "intro" }),
+        makeChapter({ start: 200, end: 300, kind: "outro" }),
+        makeChapter({ start: 0, end: 10, kind: "recap" }),
+      ],
+    });
+
+    expect(chapterMarkers()).toHaveLength(1);
+  });
+
+  it("paints no chapter band when the track has no duration", () => {
+    renderRail({ duration: 0, chapters: [makeChapter()] });
+
+    expect(chapterMarkers()).toHaveLength(0);
+    expect(screen.queryByTestId("skip-marker-layer")).toBeNull();
+  });
+
+  it("clamps a chapter whose bounds exceed the duration into the rail", () => {
+    renderRail({
+      chapters: [makeChapter({ start: 90, end: 400, kind: "outro" })],
+    });
+
+    const band = chapterMarkers()[0] as HTMLElement;
+    expect(band.style.left).toBe("90%");
+    expect(band.style.width).toBe("10%");
+  });
+
+  it("keeps the chapter bands inert like the segment bands", () => {
+    renderRail({ chapters: [makeChapter()] });
+
+    expect(chapterMarkers()[0]?.className).toContain("pointer-events-none");
+  });
+
+  it("carries the chapter title as a tooltip attribute (hover still works)", () => {
+    renderRail({
+      chapters: [makeChapter({ title: "Opening — «Hikari E»", kind: "intro" })],
+    });
+
+    expect(chapterMarkers()[0]?.getAttribute("title")).toBe(
+      "Opening — «Hikari E»",
+    );
+  });
+
+  it("renders no chapter band without the prop (every existing caller)", () => {
+    renderRail();
+
+    expect(chapterMarkers()).toHaveLength(0);
+  });
+});
+
+describe("SeekRail hover tooltip chapter title", () => {
+  /**
+   * The tooltip's text is written DOM-direct per pointermove, so these tests
+   * drive the REAL hover machine (the same harness the clipping suite uses) and
+   * read the node's textContent.
+   *
+   * The fixtures are full `ClassifiedChapter`s with `kind: null` (main content):
+   * that is exactly what a title-only chapter list produces, and it also proves
+   * the rail paints NO band for them while the tooltip still names them.
+   */
+  const chapters: ClassifiedChapter[] = [
+    makeChapter({ title: "Parte A", start: 0, end: 40, kind: null }),
+    makeChapter({
+      title: 'Opening 03 — "Hikari E" — オープニング',
+      start: 40,
+      end: 60,
+      kind: null,
+    }),
+    makeChapter({ title: "Parte B", start: 60, end: 100, kind: null }),
+  ];
+
+  /** Hover at a fraction of the rail and return the tooltip's text. */
+  function hoverAtFraction(fraction: number): string | null {
+    const rail = screen.getByRole("slider");
+    const rect = {
+      left: 0,
+      right: 1000,
+      width: 1000,
+      top: 600,
+      bottom: 604,
+      height: 4,
+      x: 0,
+      y: 600,
+      toJSON: () => undefined,
+    } as DOMRect;
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue(rect);
+    act(() => {
+      fireEvent.pointerEnter(rail, { clientX: fraction * 1000, pointerId: 1 });
+    });
+    act(() => {
+      fireEvent.pointerMove(rail, { clientX: fraction * 1000, pointerId: 1 });
+    });
+    return screen.getByTestId("seek-tooltip").textContent;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("shows 'mm:ss - Title' for a position inside a named chapter", () => {
+    renderHoverableRail({ duration: 100, chapters });
+
+    // 50% of a 100s track = 0:50, inside the middle chapter.
+    expect(hoverAtFraction(0.5)).toBe(
+      '0:50 - Opening 03 — "Hikari E" — オープニング',
+    );
+  });
+
+  it("shows the title for a MAIN-CONTENT chapter too (positional read-out)", () => {
+    renderHoverableRail({ duration: 100, chapters });
+
+    expect(hoverAtFraction(0.2)).toBe("0:20 - Parte A");
+  });
+
+  it("shows the plain time where no chapter covers the position", () => {
+    renderHoverableRail({
+      duration: 100,
+      // A gap between 40 and 60 leaves 50% uncovered.
+      chapters: [
+        makeChapter({ title: "Parte A", start: 0, end: 40, kind: null }),
+        makeChapter({ title: "Parte B", start: 60, end: 100, kind: null }),
+      ],
+    });
+
+    expect(hoverAtFraction(0.5)).toBe("0:50");
+  });
+
+  it("shows the plain time when the caller passes no chapters", () => {
+    renderHoverableRail({ duration: 100 });
+
+    expect(hoverAtFraction(0.5)).toBe("0:50");
+  });
+
+  it("never renders a dangling separator for an untitled chapter", () => {
+    renderHoverableRail({
+      duration: 100,
+      chapters: [makeChapter({ title: "   ", start: 0, end: 100, kind: null })],
+    });
+
+    expect(hoverAtFraction(0.5)).toBe("0:50");
+  });
+
+  it("re-applies the title when the chapters arrive while hovering", () => {
+    // A read that lands mid-hover must show its title without the user moving:
+    // the layout effect re-runs on the chapters identity.
+    const { rerender } = render(<HarnessWithChapters chapters={undefined} />);
+    const rail = screen.getByRole("slider");
+    vi.spyOn(rail, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      right: 1000,
+      width: 1000,
+      top: 600,
+      bottom: 604,
+      height: 4,
+      x: 0,
+      y: 600,
+      toJSON: () => undefined,
+    });
+    act(() => {
+      fireEvent.pointerEnter(rail, { clientX: 500, pointerId: 1 });
+    });
+    act(() => {
+      fireEvent.pointerMove(rail, { clientX: 500, pointerId: 1 });
+    });
+    expect(screen.getByTestId("seek-tooltip").textContent).toBe("0:50");
+
+    rerender(<HarnessWithChapters chapters={chapters} />);
+
+    expect(screen.getByTestId("seek-tooltip").textContent).toBe(
+      '0:50 - Opening 03 — "Hikari E" — オープニング',
+    );
+  });
+});
+
+/** The hoverable harness with a chapters prop the caller can swap mid-test. */
+function HarnessWithChapters({
+  chapters,
+}: {
+  chapters: readonly ClassifiedChapter[] | undefined;
+}): React.JSX.Element {
+  const progressBarRef = useRef<HTMLDivElement>(null);
+  const bufferFillRef = useRef<HTMLDivElement>(null);
+  const progressFillRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
+  const bufferPreviewRef = useRef<HTMLDivElement>(null);
+  const playheadRef = useRef(0);
+  const hover = useSeekHover({
+    progressBarRef,
+    tooltipRef,
+    bufferPreviewRef,
+    playheadRef,
+    duration: DURATION,
+    chapters,
+  });
+  return (
+    <SeekRail
+      progressBarRef={progressBarRef}
+      bufferFillRef={bufferFillRef}
+      progressFillRef={progressFillRef}
+      thumbRef={thumbRef}
+      tooltipRef={tooltipRef}
+      bufferPreviewRef={bufferPreviewRef}
+      isHovering={hover.isHovering}
+      isDragging={false}
+      duration={DURATION}
+      onPointerDown={() => undefined}
+      onPointerEnter={hover.handlePointerEnter}
+      onPointerMove={hover.handlePointerMove}
+      onPointerLeave={hover.handlePointerLeave}
+    />
+  );
+}

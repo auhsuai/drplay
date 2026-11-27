@@ -78,6 +78,49 @@ export const SKIP_MODES = ["auto", "manual"] as const;
 export type SkipMode = (typeof SKIP_MODES)[number];
 
 /**
+ * What the player does when the playhead enters a segment of one category.
+ *
+ * Replaces the old pair (one global `mode` + one on/off switch per category)
+ * with a single three-valued setting PER category, because the old pair could
+ * only express four of the six real combinations: "this category is off, but
+ * prompt me for the others" and "auto-skip sponsors, ask me about intros" were
+ * both unsayable. Every combination the old pair could express is still
+ * expressible, and the mapping is exact:
+ *
+ * - old `off` switch           → `"off"`
+ * - old `manual` mode + on     → `"ask"`
+ * - old `auto` mode + on       → `"auto"`
+ *
+ * The order of the tuple is the order of the dropdown's options, most passive
+ * first: a setting that changes what playback DOES should open on the cheapest
+ * answer, and "Off" is the only one that cannot interrupt anything.
+ *
+ * `"off"` never hides the marker: a category that is switched off still paints
+ * its band, exactly like the old switch did — the setting decides whether the
+ * player ACTS, not whether the data is shown.
+ */
+export const SKIP_ACTIONS = ["off", "ask", "auto"] as const;
+
+export type SkipAction = (typeof SKIP_ACTIONS)[number];
+
+/**
+ * One action per category: the whole per-category preference.
+ *
+ * A `Record` (not a sparse list) so "this category has no setting" is
+ * unrepresentable — every category always has a value, and a missing member in
+ * storage is repaired against the default during hydration rather than being
+ * carried around as `undefined`.
+ */
+export type SkipCategoryActions = Readonly<Record<SkipCategory, SkipAction>>;
+
+/** i18n key per action, mirroring `SKIP_CATEGORY_LABEL_KEYS`' single source. */
+export const SKIP_ACTION_LABEL_KEYS: Record<SkipAction, string> = {
+  off: "skip_segments.action.off",
+  ask: "skip_segments.action.ask",
+  auto: "skip_segments.action.auto",
+};
+
+/**
  * i18n key per category. Only the KEYS live here; the human-readable labels
  * belong to the locale files (a later phase adds them). Keeping the mapping in
  * the domain layer means every surface spells the key identically and a typo

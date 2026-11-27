@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type {
   ActiveSkipSegment,
-  SkipCategory,
+  SkipAction,
+  SkipCategoryActions,
   SkipSegment,
   SkipSegmentScope,
 } from "./types";
-import { SKIP_CATEGORIES } from "./types";
 import {
   AUTO_SKIP_MAX_JUMP_SECONDS,
   MIN_SEGMENT_SECONDS,
+  applyChapterPrecedence,
   clampSegmentToDuration,
   decideAutoSkip,
+  findChapterAt,
   findSegmentAt,
   hasOverlap,
   normalizeSegmentRange,
@@ -50,6 +52,18 @@ function makeActive(overrides: Partial<SkipSegment> = {}): ActiveSkipSegment {
   return { ...makeSegment(overrides), source: "file" };
 }
 
+/** Every category on `auto`: the shipped default, and what most cases assume. */
+function allActions(action: SkipAction = "auto"): SkipCategoryActions {
+  return {
+    intro: action,
+    outro: action,
+    recap: action,
+    sponsor: action,
+    preview: action,
+    other: action,
+  };
+}
+
 function makeInput(
   overrides: Partial<SkipCandidateInput> = {},
 ): SkipCandidateInput {
@@ -61,7 +75,7 @@ function makeInput(
     isFirstTick: false,
     skippedIds: [],
     suppressedIds: [],
-    enabledCategories: SKIP_CATEGORIES,
+    categoryActions: allActions(),
     ...overrides,
   };
 }
@@ -646,12 +660,28 @@ describe("decideAutoSkip", () => {
     ).toBeNull();
   });
 
-  it("respects a disabled category", () => {
+  it("respects a category that is not on auto", () => {
     const segment = makeActive({ start: 10, end: 20, category: "sponsor" });
-    const enabledCategories: readonly SkipCategory[] = ["intro", "outro"];
+    // `ask` means "offer it", which is the prompt path — never this one.
+    const askOnly = allActions("ask");
     expect(
-      decideAutoSkip([segment], makeInput({ enabledCategories })),
+      decideAutoSkip([segment], makeInput({ categoryActions: askOnly })),
     ).toBeNull();
+    // `off` means "never act" for the same reason, more strongly.
+    const offOnly = allActions("off");
+    expect(
+      decideAutoSkip([segment], makeInput({ categoryActions: offOnly })),
+    ).toBeNull();
+    // ... and the same map with `sponsor` switched to auto DOES act, proving the
+    // block above came from this category rather than from all of them.
+    expect(
+      decideAutoSkip(
+        [segment],
+        makeInput({
+          categoryActions: { ...allActions("off"), sponsor: "auto" },
+        }),
+      ),
+    ).not.toBeNull();
   });
 
   it("never seeks to or past the very end of the track", () => {
@@ -748,6 +778,8 @@ describe("decideAutoSkip", () => {
 });
 
 describe("resolvePromptSegment", () => {
+  /** The prompt path only exists for `ask`; `auto` jumps and `off` is silent. */
+  const askAll = (): SkipCategoryActions => allActions("ask");
   it("returns the segment under the playhead when not suppressed", () => {
     const segment = makeActive({ start: 10, end: 20 });
     expect(
@@ -755,6 +787,7 @@ describe("resolvePromptSegment", () => {
         suppressedIds: [],
         isFirstTick: false,
         isPlayable: true,
+        categoryActions: askAll(),
       }),
     ).toBe(segment);
   });
@@ -766,6 +799,7 @@ describe("resolvePromptSegment", () => {
         suppressedIds: [segment.id],
         isFirstTick: false,
         isPlayable: true,
+        categoryActions: askAll(),
       }),
     ).toBeNull();
   });
@@ -777,6 +811,7 @@ describe("resolvePromptSegment", () => {
         suppressedIds: [],
         isFirstTick: false,
         isPlayable: true,
+        categoryActions: askAll(),
       }),
     ).toBeNull();
   });
@@ -788,6 +823,7 @@ describe("resolvePromptSegment", () => {
         suppressedIds: [],
         isFirstTick: true,
         isPlayable: true,
+        categoryActions: askAll(),
       }),
     ).toBe(segment);
   });
@@ -801,6 +837,7 @@ describe("resolvePromptSegment", () => {
         suppressedIds: [],
         isFirstTick: false,
         isPlayable: false,
+        categoryActions: askAll(),
       }),
     ).toBeNull();
   });
@@ -812,6 +849,7 @@ describe("resolvePromptSegment", () => {
         suppressedIds: [segment.id],
         isFirstTick: false,
         isPlayable: true,
+        categoryActions: askAll(),
       }),
     ).toBeNull();
   });
@@ -865,5 +903,173 @@ describe("clampSegmentToDuration", () => {
     expect(result.category).toBe("sponsor");
     expect(result.label).toBe("Ad read");
     expect(result.scope).toEqual(segment.scope);
+  });
+});
+
+describe("applyChapterPrecedence", () => {
+  /** A classified chapter; `kind` is the only field that gates suppression. */
+  function chapter(
+    start: number,
+    end: number,
+    kind: string | null = "intro",
+  ): { title: string; start: number; end: number; kind: string | null } {
+    return { title: `Chapter @${String(start)}`, start, end, kind };
+  }
+
+  it("suppresses nothing when there are no chapters", () => {
+    const file = makeActive({ start: 10, end: 20 });
+    const result = applyChapterPrecedence([file], []);
+
+    expect(result.active).toEqual([file]);
+    expect(result.suppressed).toEqual([]);
+  });
+
+  it("suppresses a FILE segment a chapter covers", () => {
+    const file = makeActive({ id: "file-1", start: 10, end: 20 });
+    const result = applyChapterPrecedence([file], [chapter(5, 25)]);
+
+    expect(result.active).toEqual([]);
+    expect(result.suppressed).toHaveLength(1);
+    expect(result.suppressed[0]?.segment.id).toBe("file-1");
+    expect(result.suppressed[0]?.reason).toBe("chapter-metadata");
+    expect(result.suppressed[0]?.chapter).toEqual({
+      title: "Chapter @5",
+      start: 5,
+      end: 25,
+    });
+  });
+
+  it("suppresses a FOLDER segment just the same (metadata outranks every level)", () => {
+    const folder: ActiveSkipSegment = {
+      ...makeSegment({ id: "folder-1", start: 30, end: 40 }),
+      source: "folder",
+    };
+    const result = applyChapterPrecedence(
+      [folder],
+      [chapter(0, 60, "sponsor")],
+    );
+
+    expect(result.active).toEqual([]);
+    expect(result.suppressed.map((entry) => entry.segment.id)).toEqual([
+      "folder-1",
+    ]);
+  });
+
+  it("suppresses a file segment AND a folder segment that both overlap", () => {
+    const file = makeActive({ id: "file-1", start: 10, end: 20 });
+    const folder: ActiveSkipSegment = {
+      ...makeSegment({ id: "folder-1", start: 30, end: 40 }),
+      source: "folder",
+    };
+    const result = applyChapterPrecedence([file, folder], [chapter(0, 100)]);
+
+    expect(result.active).toEqual([]);
+    expect(result.suppressed.map((entry) => entry.segment.id).sort()).toEqual([
+      "file-1",
+      "folder-1",
+    ]);
+  });
+
+  it("suppresses NEITHER when the chapter and the segments do not overlap", () => {
+    const file = makeActive({ id: "file-1", start: 10, end: 20 });
+    const folder: ActiveSkipSegment = {
+      ...makeSegment({ id: "folder-1", start: 30, end: 40 }),
+      source: "folder",
+    };
+    const result = applyChapterPrecedence(
+      [file, folder],
+      [chapter(50, 60), chapter(80, 90)],
+    );
+
+    expect(result.active.map((segment) => segment.id)).toEqual([
+      "file-1",
+      "folder-1",
+    ]);
+    expect(result.suppressed).toEqual([]);
+  });
+
+  it("does not suppress on a touching endpoint (half-open, like every other range)", () => {
+    const file = makeActive({ id: "file-1", start: 20, end: 30 });
+    const result = applyChapterPrecedence([file], [chapter(10, 20)]);
+
+    expect(result.active.map((segment) => segment.id)).toEqual(["file-1"]);
+    expect(result.suppressed).toEqual([]);
+  });
+
+  it("a part-overlapping chapter still suppresses the WHOLE segment (no trim)", () => {
+    const file = makeActive({ id: "file-1", start: 10, end: 40 });
+    const result = applyChapterPrecedence([file], [chapter(35, 50)]);
+
+    // A trimmed result would leave a range the user never drew.
+    expect(result.active).toEqual([]);
+    expect(result.suppressed[0]?.segment).toBe(file);
+  });
+
+  it("a main-content chapter (kind null) never suppresses", () => {
+    const file = makeActive({ id: "file-1", start: 10, end: 20 });
+    const result = applyChapterPrecedence([file], [chapter(0, 100, null)]);
+
+    // `Parte A` is main content: it is not a competing claim about skipping.
+    expect(result.active.map((segment) => segment.id)).toEqual(["file-1"]);
+    expect(result.suppressed).toEqual([]);
+  });
+
+  it("suppresses only the overlapping segment when a sibling survives", () => {
+    const inside = makeActive({ id: "inside", start: 10, end: 20 });
+    const outside = makeActive({ id: "outside", start: 40, end: 50 });
+    const result = applyChapterPrecedence(
+      [inside, outside],
+      [chapter(5, 25, "intro")],
+    );
+
+    expect(result.active.map((segment) => segment.id)).toEqual(["outside"]);
+    expect(result.suppressed.map((entry) => entry.segment.id)).toEqual([
+      "inside",
+    ]);
+  });
+
+  it("never MUTATES the input or the segment objects it reports", () => {
+    const file = makeActive({
+      id: "file-1",
+      start: 10,
+      end: 20,
+      enabled: true,
+    });
+    const input = [file];
+
+    const result = applyChapterPrecedence(input, [chapter(0, 100)]);
+
+    // The row is the user's data: suppression is a view-time verdict, so the
+    // object must come back byte-identical and still enabled.
+    expect(input).toEqual([file]);
+    expect(file.enabled).toBe(true);
+    expect(file.start).toBe(10);
+    expect(result.suppressed[0]?.segment).toBe(file);
+  });
+});
+
+describe("findChapterAt", () => {
+  function chapter(title: string, start: number, end: number) {
+    return { title, start, end };
+  }
+
+  it("returns the chapter containing the instant (half-open)", () => {
+    const chapters = [chapter("A", 0, 10), chapter("B", 10, 20)];
+
+    expect(findChapterAt(chapters, 0)?.title).toBe("A");
+    expect(findChapterAt(chapters, 9.999)?.title).toBe("A");
+    // The instant a chapter ends belongs to the NEXT one, never both.
+    expect(findChapterAt(chapters, 10)?.title).toBe("B");
+    expect(findChapterAt(chapters, 20)).toBeNull();
+  });
+
+  it("returns null for a non-finite time (a media clock mid-load reports NaN)", () => {
+    const chapters = [chapter("A", 0, 10)];
+    expect(findChapterAt(chapters, Number.NaN)).toBeNull();
+    expect(findChapterAt(chapters, Number.POSITIVE_INFINITY)).toBeNull();
+  });
+
+  it("returns null for an empty list", () => {
+    expect(findChapterAt([], 5)).toBeNull();
   });
 });
