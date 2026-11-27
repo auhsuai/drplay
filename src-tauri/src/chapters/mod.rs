@@ -435,20 +435,79 @@ pub async fn read_chapters(
         format!("could not build the chapter reader client: {build_error}")
     })?;
 
+    // The runtime handle is captured HERE, in the async command body, where a
+    // runtime is unquestionably current. Passing it down is what lets the
+    // blocking closure use exactly one `block_on`: the previous shape took the
+    // handle at read time and ALSO wrapped the parse in `block_on`, so the inner
+    // call met an already-entered runtime and panicked ("Cannot start a runtime
+    // from within a runtime"). One entry, on a thread whose job is to block.
+    let runtime_handle = tokio::runtime::Handle::current();
+
     // All the parsing is synchronous and CPU-trivial but the reads are not:
-    // run the whole thing off the UI thread. `block_on` inside the blocking
-    // pool is what lets the probe read stay in the same code path.
+    // run the whole thing off the UI thread.
     tauri::async_runtime::spawn_blocking(move || {
-        let mut source = HttpRangeSource::new(client, url, file_size, RANGE_TIMEOUT);
-        tauri::async_runtime::block_on(async {
-            read_chapters_blocking(&mut source, hint).map_err(|error| {
-                log::info!("[chapters] track {track_id}: {} ({})", error.code(), error);
-                error.code().to_string()
-            })
+        let mut source =
+            HttpRangeSource::new(runtime_handle, client, url, file_size, RANGE_TIMEOUT);
+        read_chapters_blocking(&mut source, hint).map_err(|error| {
+            log::info!("[chapters] track {track_id}: {} ({})", error.code(), error);
+            error.code().to_string()
         })
     })
     .await
     .map_err(|join_error| format!("the chapter read task failed: {join_error}"))?
+}
+
+#[cfg(test)]
+mod command_tests {
+    /// REGRESSION for a panic that crashed the shipped app on the first real
+    /// file it read: "Cannot start a runtime from within a runtime".
+    ///
+    /// The command used to wrap its synchronous parse in
+    /// `tauri::async_runtime::block_on`, while `HttpRangeSource::read_at` made
+    /// its own blocking entry on top. On a blocking-pool thread
+    /// `Handle::try_current()` succeeds (the pool enters the runtime at thread
+    /// start), so nothing warned; the second `enter_runtime` on an
+    /// already-entered thread is what panicked.
+    ///
+    /// WHY the test drives the COMMAND and not `read_at`: a single blocking
+    /// entry inside `spawn_blocking` is legal and does not panic - measured.
+    /// The bug only exists as the PAIR, so only the caller can reproduce it. A
+    /// test of the reader alone passed against the broken code.
+    ///
+    /// The runtime is installed under a `Once` because `tauri::async_runtime`
+    /// initialises lazily and is shared with every other test in this binary: a
+    /// handle captured from one runtime driving another's pool panics for an
+    /// unrelated reason. Pinning it first makes this deterministic.
+    ///
+    /// Port 1 is reserved and closed, so the read fails fast with a typed code
+    /// rather than reaching the network.
+    #[test]
+    fn the_command_does_not_panic_reading_a_dead_proxy() {
+        static RUNTIME_INIT: std::sync::Once = std::sync::Once::new();
+        RUNTIME_INIT.call_once(|| {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("build the test runtime");
+            tauri::async_runtime::set(runtime.handle().clone());
+            // Leak on purpose: the runtime must outlive every test in this
+            // binary, and dropping it would shut down the pool the command uses.
+            std::mem::forget(runtime);
+        });
+
+        let outcome = tauri::async_runtime::block_on(super::read_chapters(
+            "deadPortTrack".to_string(),
+            1,
+            1024,
+            Some("mkv".to_string()),
+        ));
+
+        let code = outcome.expect_err("a dead proxy cannot serve chapters");
+        assert!(
+            code == "network" || code == "timeout",
+            "expected a typed range error code, got {code:?}"
+        );
+    }
 }
 
 #[cfg(test)]

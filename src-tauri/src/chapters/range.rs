@@ -206,17 +206,35 @@ pub struct HttpRangeSource {
     len: u64,
     policy: RetryPolicy,
     timeout: Duration,
+    /// The runtime that drives `attempt`, supplied by the caller.
+    ///
+    /// WHY it is a field instead of `Handle::try_current()` at read time: asking
+    /// "is there a runtime?" at call time answers a different question than "am
+    /// I allowed to block here?". A blocking-pool thread IS inside a runtime, so
+    /// `try_current()` succeeds there — and then `block_on` panics with "Cannot
+    /// start a runtime from within a runtime" if anything already entered the
+    /// runtime on that thread. Holding the handle makes the caller prove the
+    /// runtime exists up front, so this module never has to guess, and keeps the
+    /// count of blocking entries on the thread at exactly one.
+    handle: tokio::runtime::Handle,
 }
 
 impl HttpRangeSource {
     /// `url` is the proxy stream URL, `len` the file size reported by Drive.
-    pub fn new(client: reqwest::Client, url: String, len: u64, timeout: Duration) -> Self {
+    pub fn new(
+        handle: tokio::runtime::Handle,
+        client: reqwest::Client,
+        url: String,
+        len: u64,
+        timeout: Duration,
+    ) -> Self {
         Self {
             client,
             url,
             len,
             policy: RetryPolicy::default(),
             timeout,
+            handle,
         }
     }
 
@@ -315,21 +333,18 @@ impl RangeSource for HttpRangeSource {
     }
 
     fn read_at(&mut self, offset: u64, length: u64) -> Result<Vec<u8>, ChapterError> {
-        // The parser is synchronous and the command wraps it in
-        // `spawn_blocking`, so the async client is driven to completion here
-        // with the ambient runtime handle. Refusing to read at all when there
-        // is no runtime is better than panicking inside `block_on`.
-        let handle = tokio::runtime::Handle::try_current().map_err(|runtime_error| {
-            ChapterError::Network {
-                detail: format!("no async runtime for the range read: {runtime_error}"),
-            }
-        })?;
+        // The ONE blocking entry on this thread. The caller runs us on a
+        // blocking-pool thread, whose whole purpose is to block, so a single
+        // `block_on` there is the documented bridge between the synchronous
+        // parser and the async client. Two entries on one thread cannot
+        // compose: the second `enter_runtime` panics, which is exactly the bug
+        // the old `try_current()` + outer `block_on` pair produced.
         let policy = self.policy.clone();
         let attempts = policy.attempts();
         read_with_retry(
             &policy,
             attempts,
-            || handle.block_on(self.attempt(offset, length)),
+            || self.handle.block_on(self.attempt(offset, length)),
             std::thread::sleep,
         )
     }
@@ -341,6 +356,58 @@ mod tests {
 
     fn attempts_of(policy: &RetryPolicy) -> usize {
         policy.attempts()
+    }
+
+    /// Guards the shape that broke in production: ONE blocking entry, on a
+    /// blocking-pool thread.
+    ///
+    /// This test cannot reproduce the shipped panic on its own, and pretending
+    /// otherwise would be worse than not having it. The panic needed TWO
+    /// entries on one thread - the command's outer `block_on` plus the reader's -
+    /// and a test that supplies only the reader's entry cannot recreate that.
+    /// What it does assert is the property the fix establishes: a `read_at` on
+    /// this thread shape returns a TYPED error instead of unwinding, which is
+    /// what the app needs from a dead proxy.
+    ///
+    /// The genuine regression guard for the nesting lives in
+    /// `mod.rs::command_tests::the_command_does_not_panic_reading_a_dead_proxy`,
+    /// which drives the command itself. Kept separate on purpose: this one pins
+    /// the reader's contract, that one pins the caller's.
+    ///
+    /// Port 1 is reserved and closed, so the read fails fast with no network.
+    #[test]
+    fn a_range_read_on_a_blocking_pool_thread_returns_a_typed_error() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("build the test runtime");
+
+        let outcome = runtime.block_on(async {
+            let handle = tokio::runtime::Handle::current();
+            tauri::async_runtime::spawn_blocking(move || {
+                let mut source = HttpRangeSource::new(
+                    handle,
+                    reqwest::Client::new(),
+                    super::super::stream_url("deadPortTrack", 1)
+                        .expect("the id satisfies the proxy's rule"),
+                    1024,
+                    Duration::from_millis(50),
+                );
+                source.read_at(0, 16)
+            })
+            .await
+        });
+
+        let joined = outcome.expect("the blocking task must not panic");
+        let error = joined.expect_err("a dead proxy cannot serve a range");
+        assert!(
+            matches!(
+                error,
+                ChapterError::Network { .. } | ChapterError::Timeout { .. }
+            ),
+            "expected a typed network/timeout error, got {error:?}"
+        );
     }
 
     #[test]
