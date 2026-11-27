@@ -31,6 +31,10 @@ mod pip_window_aspect;
 mod stream_proxy;
 mod path_scope;
 mod file_download;
+// Embedded chapter metadata reader (Matroska `Chapters`, MP4 `chpl`): reads a
+// few KB of the streaming file through the localhost proxy. Cross-platform on
+// purpose — it parses bytes, so it has nothing to say about the OS.
+mod chapters;
 // Optional downloadable mpv.exe fallback (S1 slice): the self-contained
 // download/verify/extract/install service plus its two IPC commands. Engine
 // SELECTION is not here -- `player::engine_state()` is only read.
@@ -336,6 +340,9 @@ pub fn run() {
             token_store::get_refresh_token,
             token_store::delete_refresh_token,
             stream_proxy::stream_proxy_start,
+            // Embedded chapter metadata: reads the chapter list of the track
+            // the player is streaming, through the same proxy URL.
+            chapters::read_chapters,
             #[cfg(windows)] mpv_spawn,
             #[cfg(windows)] mpv_command,
             #[cfg(windows)] mpv_get_property,
