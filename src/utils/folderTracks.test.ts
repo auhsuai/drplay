@@ -126,6 +126,40 @@ describe("collectFolderTracks", () => {
     ]);
   });
 
+  it("carries the listing row's modifiedTime onto the queued Track", async () => {
+    // The chapter cache keys on `[userEmail+trackId+fileSize+modifiedTime]`.
+    // The listing that "add folder to queue" walks already returns the value
+    // (files.list serves every field in the mask in ONE response), so dropping
+    // it here would make a queued track cache its chapters under the "unknown"
+    // key and serve stale ranges after a same-byte-count re-encode.
+    entriesByFolder({
+      root: [
+        audio({
+          id: "a1",
+          name: "Versioned.mp3",
+          size: "100",
+          modifiedTime: "2026-05-01T00:00:00.000Z",
+        }),
+      ],
+    });
+
+    const { tracks } = await collectFolderTracks("tok", "root", "Root");
+
+    expect(tracks[0]?.modifiedTime).toBe("2026-05-01T00:00:00.000Z");
+    // The other half of the key still travels with it, unchanged.
+    expect(tracks[0]?.size).toBe(100);
+  });
+
+  it("leaves modifiedTime absent when the listing row has no value", async () => {
+    // A row from an older/partial response must stay legal: the cache collapses
+    // an unknown version onto one key instead of refusing to cache the file.
+    entriesByFolder({ root: [audio({ id: "a1", name: "Unknown.mp3" })] });
+
+    const { tracks } = await collectFolderTracks("tok", "root", "Root");
+
+    expect(tracks[0]?.modifiedTime).toBeUndefined();
+  });
+
   it("returns empty tracks for an empty folder", async () => {
     entriesByFolder({ root: [] });
 

@@ -57,8 +57,14 @@ describe("listFolderAudioFiles", () => {
     expect(first.searchParams.get("q")).toContain("name contains '.mp3'");
     expect(first.searchParams.get("q")).toContain("name contains '.mkv'");
     expect(first.searchParams.get("fields")).toBe(
-      "nextPageToken,files(id,name,mimeType,size)",
+      "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
     );
+    // Both version fields of the chapter-cache key must come back from THIS
+    // one listing: `size` and `modifiedTime` are the key components, and a
+    // mask without `modifiedTime` would make every queued track fall back to
+    // the "unknown" key (a re-encode keeping the byte count would then serve
+    // the previous file's chapter ranges). Asking for it costs no extra
+    // request — files.list returns it in the same response.
     expect(first.searchParams.get("orderBy")).toBe("name");
     expect(first.searchParams.get("pageSize")).toBe(
       String(PAGINATION_PAGE_SIZE),

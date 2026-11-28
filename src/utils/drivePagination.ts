@@ -140,7 +140,19 @@ export async function getTrashedFiles(
 // List a folder's immediate children that are playable audio/video files or
 // subfolders (getFolderMediaQuery builds that condition), with every page
 // aggregated. The recursive add-to-queue collector walks the tree one folder
-// per call; `size` is included so the mapped Track carries it.
+// per call.
+//
+// `size` and `modifiedTime` are both in the fields mask because they are the
+// two components of the chapter-cache key `[userEmail+trackId+fileSize+
+// modifiedTime]`: the Track built from each row carries both, so a track played
+// straight out of the queue keys its chapters on THIS version of the file
+// instead of collapsing onto the "unknown" key.
+//
+// Carrying `modifiedTime` costs ZERO extra Drive requests. `files.list` returns
+// every field named in the mask inside the SAME response, so adding one only
+// adds a few bytes to each file object — it does not buy a second call per file
+// (a `files.get` per row would, and that is NOT what happens here). The sibling
+// `listFolderVideoFiles` below asks for the same two fields for the same reason.
 export async function listFolderAudioFiles(
   token: string,
   folderId: string,
@@ -151,7 +163,7 @@ export async function listFolderAudioFiles(
     // Phase A: audio|video union — "add folder to queue" must reach movies
     // too, or a movie folder queues nothing at all.
     getFolderMediaQuery(folderId),
-    "nextPageToken,files(id,name,mimeType,size)",
+    "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
     "list folder audio files",
     signal,
   );

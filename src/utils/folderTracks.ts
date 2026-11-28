@@ -94,15 +94,14 @@ export async function collectFolderTracks(
         artist: "",
         streamUrl: "",
         size: toSize(entry.size),
-        // NO `modifiedTime`, deliberately. This walk lists through
-        // `listFolderAudioFiles`, whose Drive `fields` mask asks for
-        // `id,name,mimeType,size` only — the row genuinely does not carry the
-        // value, and inventing a second request per file to get it would make
-        // "add folder to queue" cost one Drive call per track. The chapter
-        // cache handles the absence by collapsing onto its "unknown" key, so a
-        // queued track is still cached rather than re-read on every play. (The
-        // folder chapter SCAN uses `listFolderVideoFiles`, whose mask does ask
-        // for it — that path keys on the exact version.)
+        // The row's `modifiedTime`, taken from the SAME listing response that
+        // produced this entry — carrying it costs no extra Drive request. The
+        // chapter cache keys on `[userEmail+trackId+fileSize+modifiedTime]`, so
+        // a queued track keys its chapters on the exact file VERSION: a
+        // re-encode that happens to keep the byte count then MISSES instead of
+        // serving the previous file's ranges. Absent stays legal (the field is
+        // optional), and the cache collapses that onto its single "unknown" key.
+        modifiedTime: entry.modifiedTime,
         originalName: entry.name,
         parentId: folder.id,
         parentName: folder.name,
