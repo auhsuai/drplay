@@ -101,6 +101,11 @@ export function TrackInfo({
     size: currentTrack?.size,
     originalName: currentTrack?.originalName,
     enabled: !!currentTrack && !!authToken,
+    // TASK-3: the bar is the player surface — its metadata head read (~1.5MB)
+    // must not race mpv's own first stream request for the same file. The fetch
+    // now waits for the engine's `first-audio` proof (or the shared fallback),
+    // and a mem-cache hit still paints immediately.
+    deferUntilPlayback: true,
     imgRef: coverImgRef,
     onMetadata: applyMetadataTags,
     onError: onCoverError,

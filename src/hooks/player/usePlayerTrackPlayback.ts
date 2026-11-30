@@ -13,6 +13,7 @@ import { showErrorToast } from "../../utils/simpleToast";
 import { prefetchTrackInServiceWorker } from "../../utils/swPrefetch";
 import { isAbortError, resolveNextTrack } from "./utils";
 import { onceAfterFirstAudio } from "./deferOnce";
+import { METADATA_DEFER_FALLBACK_MS } from "./metadataDefer";
 import { errMsg, logUsePlayer, PLAYER_STOP_EVENT } from "./usePlayerLifecycle";
 import type { QueueDriveItem } from "./usePlayerQueue";
 import type { TabKey } from "../../utils/driveConstants";
@@ -32,13 +33,6 @@ import {
   getCurrentIntentSignal,
   type IntentHandle,
 } from "./playbackIntent";
-
-// Why: fallback for the deferred metadata fetch — >> typical first-audio
-// (<2s on a healthy network) so it never fires early on a normal play,
-// << user patience and the ~30s Drive throttle/first-byte spike so
-// duration/cover still arrive when the signal is missed (staged-preload
-// pattern: display-only data loads only after playback is confirmed).
-const METADATA_DEFER_FALLBACK_MS = 9_000;
 
 export interface TrackPlaybackDeps {
   updateQueueContext: (

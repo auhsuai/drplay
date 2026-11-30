@@ -231,6 +231,18 @@ function renderPlayer(overrides: Partial<PlayerBarProps> = {}) {
   );
 }
 
+// TASK-3: TrackInfo now defers its metadata fetch out of the player's
+// first-byte window (it used to fire at track commit, racing mpv's own first
+// stream request for the same file). A test that needs the cover must supply
+// the engine's proof that audio flows for that track — exactly what a real
+// play emits once per load. The fake engine's getCurrentTime stays 0, so only
+// the event path can open the gate here.
+function emitFirstAudio(trackId: string) {
+  act(() => {
+    fakeController._emit("first-audio", { trackId, attempt: 1 });
+  });
+}
+
 // Mirrors the real App wiring (App.tsx passes store.currentTrack down as the
 // prop): subscribing the PlayerBar to the store lets a store-side metadata
 // update flow through to the rendered title/artist text.
@@ -1532,6 +1544,12 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
 
   it("renders the cover from the FULL picture bytes in the 48px track box (blob src, object-cover)", async () => {
     const { container } = renderPlayer();
+    // TASK-3: no metadata request until the engine proves audio flows.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockedGetTrackMetadata).not.toHaveBeenCalled();
+    emitFirstAudio("track-1");
     const img = await screen.findByAltText("Song");
 
     expect(img.getAttribute("src")).toBe("blob:mock-playerbar-cover");
@@ -1563,6 +1581,7 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
       pictureFormat: undefined,
     } as never);
     const { container } = renderPlayer();
+    emitFirstAudio("track-1");
     await waitFor(() => {
       expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
     });
@@ -1572,6 +1591,7 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
 
   it("drops to the icon when the cover blob image errors (corrupt bytes)", async () => {
     const { container } = renderPlayer();
+    emitFirstAudio("track-1");
     const img = await screen.findByAltText("Song");
     expect(img.getAttribute("src")).toBe("blob:mock-playerbar-cover");
 
@@ -1583,6 +1603,7 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
 
   it("re-fetches metadata when the current track changes (cover follows the new track)", async () => {
     const { rerender } = renderPlayer();
+    emitFirstAudio("track-1");
     await screen.findByAltText("Song");
     mockedGetTrackMetadata.mockClear();
 
@@ -1602,6 +1623,8 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
       />,
     );
 
+    // TASK-3: the NEW track's own proof, not the previous track's event.
+    emitFirstAudio("track-2");
     await screen.findByAltText("Song 2");
     expect(mockedGetTrackMetadata).toHaveBeenCalledWith(
       "track-2",
@@ -1653,6 +1676,7 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
     });
     mockedGetTrackMetadata.mockResolvedValue({ ...REAL_METADATA });
     renderPlayer({ currentTrack: makeTrack({ title: "Song", artist: "" }) });
+    emitFirstAudio("track-1");
 
     await waitFor(() => {
       expect(usePlayerStore.getState().currentTrack?.title).toBe("Real Title");
@@ -1666,6 +1690,7 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
     });
     mockedGetTrackMetadata.mockResolvedValue({ ...REAL_METADATA });
     render(<StoreWiredPlayerBar />);
+    emitFirstAudio("track-1");
 
     expect(await screen.findByText("Real Title")).toBeTruthy();
     expect(screen.getByText("Real Artist")).toBeTruthy();
@@ -1678,6 +1703,7 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
     const initialTrack = usePlayerStore.getState().currentTrack;
     mockedGetTrackMetadata.mockResolvedValue({ ...PLACEHOLDER_METADATA });
     renderPlayer({ currentTrack: makeTrack({ title: "Song", artist: "" }) });
+    emitFirstAudio("track-1");
 
     await waitFor(() => {
       expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
@@ -1694,6 +1720,7 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
       artist: "Unknown Artist",
     });
     renderPlayer({ currentTrack: makeTrack({ title: "Song", artist: "" }) });
+    emitFirstAudio("track-1");
 
     await waitFor(() => {
       expect(usePlayerStore.getState().currentTrack?.title).toBe("Real Title");
@@ -1715,6 +1742,7 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
     const { unmount } = renderPlayer({
       currentTrack: makeTrack({ title: "Song", artist: "" }),
     });
+    emitFirstAudio("track-1");
     await waitFor(() => {
       expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
     });
@@ -1725,6 +1753,111 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
     });
     expect(captureErrorSpy).not.toHaveBeenCalled();
     expect(usePlayerStore.getState().currentTrack?.title).toBe("Song");
+  });
+});
+
+describe("PlayerBar deferred metadata (TASK-3: out of the first-byte window)", () => {
+  beforeEach(() => {
+    mockedGetTrackMetadata.mockReset();
+    mockedGetTrackMetadata.mockResolvedValue({
+      title: "Song",
+      artist: "Artist",
+      duration: 0,
+      size: 1000,
+      pictureData: null,
+      pictureDataFull: null,
+      v: 8,
+    } as never);
+    useAuthStore.setState({ accessToken: "tok" });
+  });
+
+  afterEach(() => {
+    useAuthStore.setState({ accessToken: null });
+    usePlayerStore.setState({ currentTrack: null });
+    vi.restoreAllMocks();
+  });
+
+  it("commit -> NO metadata request at all (the 1.5MB head read must not race mpv's first byte)", async () => {
+    renderPlayer();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await Promise.resolve();
+    });
+    expect(mockedGetTrackMetadata).not.toHaveBeenCalled();
+  });
+
+  it("first-audio -> the request fires once, for THIS track", async () => {
+    renderPlayer();
+    emitFirstAudio("track-1");
+    await waitFor(() => {
+      expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
+    });
+    expect(mockedGetTrackMetadata).toHaveBeenCalledWith(
+      "track-1",
+      "tok",
+      undefined,
+      undefined,
+      expect.any(Object),
+    );
+  });
+
+  it("another track's first-audio does not open this track's gate", async () => {
+    renderPlayer();
+    emitFirstAudio("some-other-track");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mockedGetTrackMetadata).not.toHaveBeenCalled();
+  });
+
+  it("track switch before first-audio: the OLD track never fetches, the new one does on its own proof", async () => {
+    const { rerender } = renderPlayer();
+    rerender(
+      <PlayerBar
+        currentTrack={makeTrack({ id: "track-2", title: "Song 2" })}
+        isPlaying={false}
+        onTogglePlay={vi.fn()}
+        onNextTrack={vi.fn()}
+        onPrevTrack={vi.fn()}
+        playMode="normal"
+        onTogglePlayMode={vi.fn()}
+        onExpandNowPlaying={vi.fn()}
+        onSelectTrack={vi.fn()}
+        isQueueOpen={false}
+        onToggleQueue={vi.fn()}
+      />,
+    );
+    emitFirstAudio("track-2");
+    await waitFor(() => {
+      expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
+    });
+    expect(mockedGetTrackMetadata.mock.calls.map((call) => call[0])).toEqual([
+      "track-2",
+    ]);
+  });
+
+  it("a late first-audio of the REPLACED track does not fetch it either", async () => {
+    const { rerender } = renderPlayer();
+    rerender(
+      <PlayerBar
+        currentTrack={makeTrack({ id: "track-2", title: "Song 2" })}
+        isPlaying={false}
+        onTogglePlay={vi.fn()}
+        onNextTrack={vi.fn()}
+        onPrevTrack={vi.fn()}
+        playMode="normal"
+        onTogglePlayMode={vi.fn()}
+        onExpandNowPlaying={vi.fn()}
+        onSelectTrack={vi.fn()}
+        isQueueOpen={false}
+        onToggleQueue={vi.fn()}
+      />,
+    );
+    emitFirstAudio("track-1");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mockedGetTrackMetadata).not.toHaveBeenCalled();
   });
 });
 

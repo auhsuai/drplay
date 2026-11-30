@@ -28,17 +28,22 @@ export interface DeferOnceOptions {
  * already-aborted signal is a silent no-op (nothing is registered): abort
  * events never replay, and any UI teardown belongs to the operation that
  * replaced this one, not to onDrop.
+ *
+ * Returns a silent disposer: it frees the listeners/timer WITHOUT firing or
+ * dropping. Callers that only defer (ignore the return) are unaffected; the
+ * metadata gate (./metadataDefer) hands it to its owning effect so a re-run or
+ * unmount can release the listeners without triggering the consumer's onDrop.
  */
 export function onceAfterFirstAudio(
   audio: DeferAudioSource,
   signal: AbortSignal,
   { fallbackMs, trackId, onFire, onDrop }: DeferOnceOptions,
-): void {
+): () => void {
   // Guard before subscribing: a listener added to an already-aborted signal
   // never fires, so the unsubs/timer would leak forever. Silent no-op on
   // purpose — onDrop must NOT run here (its consumer shares a busy flag with
   // the replacing operation, whose spinner it would wrongly clear).
-  if (signal.aborted) return;
+  if (signal.aborted) return () => {};
 
   let settled = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -87,4 +92,12 @@ export function onceAfterFirstAudio(
   if (fallbackMs !== undefined) {
     timer = setTimeout(fire, fallbackMs);
   }
+
+  return () => {
+    // Silent release: no fire, no drop. `settled` is left alone on purpose —
+    // if a sender already captured this handler it may still fire the work
+    // (at most once), which is harmless, while marking it settled here would
+    // suppress a legitimately re-armed defer.
+    cleanup();
+  };
 }

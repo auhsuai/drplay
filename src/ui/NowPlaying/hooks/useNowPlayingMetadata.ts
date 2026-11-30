@@ -152,6 +152,12 @@ export function useNowPlayingMetadata(
     size: trackSize,
     originalName: trackOriginalName,
     enabled: !!trackId,
+    // TASK-3: same player-surface deferral as PlayerBar/TrackInfo — the fetch
+    // waits for the engine's `first-audio` proof (or the shared fallback) so
+    // its ~1.5MB head read never races mpv's first stream request. A mem-cache
+    // hit is still served immediately (opening the view mid-track costs
+    // nothing).
+    deferUntilPlayback: true,
     // streamUrl is not part of the fetch args but a streamUrl change must
     // re-fetch (session-restore refreshes the URL for the same track id).
     refreshKey: trackStreamUrl,

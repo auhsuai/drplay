@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { isAbortError } from "./player/utils";
+import { AudioController } from "../lib/AudioController";
+import {
+  METADATA_DEFER_FALLBACK_MS,
+  deferMetadataFetch,
+} from "./player/metadataDefer";
 import { getTrackMetadata } from "../utils/metadata";
+import { metadataCache } from "../utils/metadata/cache";
 import type { CachedMetadata } from "../utils/metadata";
 import { METADATA_NETWORK_COOLDOWN_MS } from "../utils/metadata/constants";
 import {
@@ -37,6 +43,23 @@ export interface TrackMetadataOptions {
   enabled?: boolean;
   /** Debounce window in ms; 0 (default) fetches immediately. */
   debounceMs?: number;
+  /**
+   * Defer the fetch out of the player's first-byte window (default false).
+   *
+   * The Drive metadata head read is a ~1.5MB range fetch that competes with
+   * mpv's own first stream request for the same file. The two PLAYER surfaces
+   * (PlayerBar/TrackInfo, NowPlaying) therefore pass true: while deferred the
+   * fetch runs on the engine's `first-audio` proof, or after
+   * METADATA_DEFER_FALLBACK_MS when that signal never arrives.
+   *
+   * Default false on purpose: a card grid / rail is not on the playback path,
+   * so it has no first-byte window to protect and must not wait on the engine.
+   *
+   * Only NETWORK-bound fetches are deferred even when true: a mem-cache hit is
+   * served immediately, so re-opening an already-heard track still paints its
+   * cover at once.
+   */
+  deferUntilPlayback?: boolean;
   /** Extra dependency: re-fetch when it changes (consumer-specific values the fetch args cannot express). */
   refreshKey?: unknown;
   /** The <img> the cover renders into; its src is cleared on cleanup. Captured at setup so the cleanup never reads the (possibly stale) ref (react-hooks/exhaustive-deps ref-cleanup rule). */
@@ -63,6 +86,10 @@ export interface TrackMetadataOptions {
  * + cover blob URL + abort-silent error handling + cleanup (abort, timer,
  * img src). Extracted from the 4 consumers that each duplicated this machinery
  * (useSongCardMetadata, PremiumCard, TrackInfo, useNowPlayingMetadata).
+ *
+ * Since TASK-3 the fetch is additionally gated on "playback is confirmed"
+ * (see `deferUntilPlayback`): the 1.5MB head read must not compete with the
+ * player's first stream request. A cache hit bypasses the gate entirely.
  */
 export function useTrackMetadata({
   fileId,
@@ -71,6 +98,7 @@ export function useTrackMetadata({
   originalName,
   enabled = true,
   debounceMs = 0,
+  deferUntilPlayback = false,
   refreshKey,
   imgRef,
   onMetadata,
@@ -209,16 +237,61 @@ export function useTrackMetadata({
     };
 
     let timerId: ReturnType<typeof setTimeout> | undefined;
-    if (debounceMs > 0) {
-      timerId = setTimeout(() => {
+    let deferCleanup: (() => void) | undefined;
+    if (!deferUntilPlayback) {
+      if (debounceMs > 0) {
+        timerId = setTimeout(() => {
+          void fetchMetadata();
+        }, debounceMs);
+      } else {
         void fetchMetadata();
-      }, debounceMs);
+      }
+    } else if (metadataCache.has(fileId)) {
+      // TASK-3: a MEM-CACHE hit is not a network request (getTrackMetadata
+      // serves it before any range fetch), so it must NOT wait for audio —
+      // re-opening an already-heard track has to paint its cover at once.
+      if (debounceMs > 0) {
+        timerId = setTimeout(() => {
+          void fetchMetadata();
+        }, debounceMs);
+      } else {
+        void fetchMetadata();
+      }
     } else {
-      void fetchMetadata();
+      // TASK-3: the fetch below would issue a ~1.5MB Drive head range read,
+      // which used to compete with mpv's own first stream request for the same
+      // file right when its cache was empty. Wait for the engine's proof that
+      // audio flows (or the shared fallback window) instead. The defer is
+      // bound to THIS effect's controller, so a track change/retry/unmount
+      // aborts it (drop) and the superseded file never fetches.
+      // getInstance() is resolved here, not at hook entry: a disabled or
+      // cache-served consumer never touches the engine.
+      deferCleanup = deferMetadataFetch(
+        AudioController.getInstance(),
+        controller.signal,
+        {
+          trackId: fileId,
+          fallbackMs: METADATA_DEFER_FALLBACK_MS,
+          onFire: () => {
+            if (debounceMs > 0) {
+              timerId = setTimeout(() => {
+                void fetchMetadata();
+              }, debounceMs);
+            } else {
+              void fetchMetadata();
+            }
+          },
+          // Why: a failed playback must not spend Drive quota on display-only
+          // metadata for a dead track. Track change and unmount arrive here too,
+          // through the controller abort in this effect's cleanup.
+          onDrop: () => {},
+        },
+      );
     }
 
     return () => {
       isMounted = false;
+      deferCleanup?.();
       if (timerId !== undefined) clearTimeout(timerId);
       if (autoRetryTimerId !== undefined) clearTimeout(autoRetryTimerId);
       controller.abort();
@@ -238,6 +311,7 @@ export function useTrackMetadata({
     size,
     originalName,
     debounceMs,
+    deferUntilPlayback,
     refreshKey,
     attempt,
     imgRef,

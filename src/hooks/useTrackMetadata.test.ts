@@ -93,6 +93,16 @@ afterEach(() => {
 });
 
 describe("useTrackMetadata fetch lifecycle", () => {
+  it("(TASK-3 opt-in) the flag defaults to false: a non-player consumer fetches on mount exactly as before", async () => {
+    // Guards the scope decision: card grids/rails are not on the playback path
+    // and must not wait on the engine. The player surfaces pass true explicitly
+    // (TrackInfo / useNowPlayingMetadata), covered by their own suites.
+    renderTrackMetadata();
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("fetches with id/token/size/name + AbortSignal and calls onMetadata with the resolved entry", async () => {
     const { onMetadata } = renderTrackMetadata();
     await waitFor(() => {
