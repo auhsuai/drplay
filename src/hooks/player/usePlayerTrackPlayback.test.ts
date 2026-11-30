@@ -15,6 +15,10 @@ import {
   hasActiveUserIntent,
 } from "./playbackIntent";
 import { armRestoreResume, clearRestoreResume } from "./restoreResume";
+import {
+  __resetPlaybackTimingForTests,
+  snapshotPlaybackTimeline,
+} from "../../lib/playbackTiming";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -112,6 +116,7 @@ function beginPlay(
 beforeEach(() => {
   vi.clearAllMocks();
   __resetPlaybackIntentForTests();
+  __resetPlaybackTimingForTests();
   clearRestoreResume();
   vi.mocked(getValidToken).mockResolvedValue("test-token");
   usePlayerStore.setState({
@@ -375,6 +380,48 @@ describe("usePlayerTrackPlayback — R3.5 engine command at the play intent comm
       expect.objectContaining({ id: "t1", streamUrl: "/drive-stream/t1" }),
       undefined,
     );
+  });
+
+  it("stamps the click, token and commit stages of the timing timeline", async () => {
+    const { result } = renderPlayback();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(makeTrack("timing-1"));
+    });
+
+    const snap = snapshotPlaybackTimeline();
+    expect(snap.trackId).toBe("timing-1");
+    expect(snap.marks.intent).toBeDefined();
+    expect(snap.marks.token).toBeDefined();
+    expect(snap.marks.commit).toBeDefined();
+    // The loadfile stage belongs to the engine (mpvAudio), not the hook.
+    expect(snap.marks.loadfile).toBeUndefined();
+    // A successful commit leaves the attempt open: the single log entry is
+    // emitted later, by the first frame or the watchdog — never here.
+    expect(snap.finished).toBe(false);
+  });
+
+  it("closes the timeline when a second click supersedes an in-flight attempt", async () => {
+    const token = deferred<string | null>();
+    vi.mocked(getValidToken).mockReturnValue(token.promise);
+    const { result } = renderPlayback();
+
+    const playPromise = beginPlay(result, makeTrack("timing-2"));
+    expect(snapshotPlaybackTimeline().trackId).toBe("timing-2");
+
+    // A newer click starts its own attempt before the first one resolves.
+    const secondPromise = beginPlay(result, makeTrack("timing-3"));
+
+    await act(async () => {
+      token.resolve("fresh-token");
+      await Promise.all([playPromise, secondPromise]);
+    });
+
+    const snap = snapshotPlaybackTimeline();
+    expect(snap.trackId).toBe("timing-3");
+    // No mark of the superseded attempt may leak into the live timeline.
+    expect(snap.marks.commit).toBeDefined();
+    expect(snap.attempt).toBeGreaterThan(1);
   });
 
   it("consumes the armed restore hint on the first play, then never again", async () => {

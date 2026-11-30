@@ -158,9 +158,13 @@ export const LOADFILE_DEADLINE_MS = 30_000;
  *  video load begins to wait for `vo-configured` to turn true while the
  *  playhead is already advancing. Past this with audio flowing but no VO,
  *  the video output is treated as lost and retried once (see mpvAudio.ts).
- *  5s is well above a healthy VO (re)creation on the target machines and
- *  far below the 30s load deadline, which owns loads that never start. */
-export const VIDEO_OUTPUT_WATCHDOG_MS = 5_000;
+ *  8s, not the 5s it used to be: a large file over a slow link needs that
+ *  long to demux enough of the container for mpv to configure the VO, and a
+ *  watchdog that reloads before then cures nothing — it restarts a load that
+ *  was still coming up. This is the last-resort net, not the primary path:
+ *  still far above a healthy VO (re)creation on the target machines, and far
+ *  below the 30s load deadline, which owns loads that never start at all. */
+export const VIDEO_OUTPUT_WATCHDOG_MS = 8_000;
 /** Sidecar restarts per load before the failure surfaces (bounded budget). */
 export const LOADFILE_RESTART_MAX_ATTEMPTS = 1;
 /** Bound for one sidecar-restart IPC call (shutdown/spawn). Why: the Rust

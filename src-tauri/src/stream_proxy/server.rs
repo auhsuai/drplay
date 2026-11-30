@@ -19,6 +19,7 @@ use hyper::{header, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 
 use super::response::{message_response, stream_response};
+use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
 use super::types::{ProxyBody, ProxyContext};
 use super::upstream::{build_upstream_url, fetch_upstream, is_valid_file_id};
 use super::TokenSource;
@@ -100,12 +101,25 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
         return message_response(StatusCode::BAD_REQUEST, "invalid file id");
     }
     let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
-    match fetch_stream(&context, file_id, range).await {
+    // Timing: t_start is here — the moment the request reached us, before the
+    // token is even looked at, so the line explains the whole wait mpv sees.
+    // Only file requests are timed: 405/404-path/400 answer before any work
+    // and are not "stream" latency (same scope as the error sink).
+    let timing = SharedTiming::new(std::sync::Mutex::new(TimingRecord::new(
+        file_id,
+        range.clone(),
+    )));
+    match fetch_stream(&context, file_id, range, &timing).await {
         Ok(response) => response,
         Err((status, message)) => {
             log::warn!("[stream-proxy] file {file_id}: responding {status}: {message}");
             if matches!(status, 502 | 504) {
                 (context.sink)(file_id.to_string(), status);
+            }
+            // Timing: nothing was mirrored, so this is the request's terminal
+            // state and the only place its line can be emitted.
+            if let Some(record) = timing::lock_record(&timing) {
+                record.emit(status, TimingEnd::Error);
             }
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
             message_response(status, &message)
@@ -117,6 +131,7 @@ async fn fetch_stream(
     context: &ProxyContext,
     file_id: &str,
     range: Option<String>,
+    timing: &SharedTiming,
 ) -> Result<Response<ProxyBody>, (u16, String)> {
     // Seed a token up front (single-flight when several requests start cold).
     let token = match context.tokens.current() {
@@ -126,16 +141,22 @@ async fn fetch_stream(
     };
     let url = build_upstream_url(&context.base_url, file_id)?;
     let mut upstream = fetch_upstream(context, url.clone(), Some(&token), range.as_deref()).await?;
-    if upstream.status() == reqwest::StatusCode::UNAUTHORIZED {
+    if upstream.response.status() == reqwest::StatusCode::UNAUTHORIZED {
         // Exactly one refresh, then one retry; a second 401 is terminal (502).
         let fresh = Arc::clone(&context.tokens).refresh(true).await
             .map_err(|e| (502u16, format!("token refresh failed after upstream 401: {e}")))?;
         upstream = fetch_upstream(context, url.clone(), Some(&fresh), range.as_deref()).await?;
-        if upstream.status() == reqwest::StatusCode::UNAUTHORIZED {
+        if upstream.response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err((502, "upstream rejected the request again after a token refresh".to_string()));
         }
     }
-    Ok(stream_response(context, file_id, upstream))
+    // Timing: upstream headers are in hand — record the hop count of the
+    // winning fetch (a 401 retry restarts the chain, so its own count is the
+    // one that produced this response).
+    if let Some(mut record) = timing::lock_record(timing) {
+        record.note_headers(upstream.hops);
+    }
+    Ok(stream_response(context, file_id, upstream.response, Arc::clone(timing)))
 }
 
 #[cfg(test)]

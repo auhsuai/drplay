@@ -16,6 +16,7 @@ use hyper::body::Frame;
 use hyper::{header, Response, StatusCode};
 use tokio::time::{Instant, Sleep};
 
+use super::timing::{self, SharedTiming, TimingEnd, TimingSink};
 use super::types::{BODY_ERROR_STATUS, ErrorSink, IDLE_ABORT_STATUS, ProxyBody, ProxyContext};
 use super::upstream::redact_urls;
 
@@ -33,7 +34,12 @@ const PASSTHROUGH_HEADERS: [header::HeaderName; 6] = [
 /// Mirror the upstream response to the client: status, media headers, and the
 /// upstream body wrapped in the idle-deadline stream. An error from that
 /// stream is what makes hyper close the connection and release the player.
-pub(super) fn stream_response(context: &ProxyContext, file_id: &str, upstream: reqwest::Response) -> Response<ProxyBody> {
+pub(super) fn stream_response(
+    context: &ProxyContext,
+    file_id: &str,
+    upstream: reqwest::Response,
+    timing_record: SharedTiming,
+) -> Response<ProxyBody> {
     let status = upstream.status();
     // The sink must observe each request at most once: a non-2xx body that
     // later stalls is already accounted for here, so the idle abort stays
@@ -42,6 +48,12 @@ pub(super) fn stream_response(context: &ProxyContext, file_id: &str, upstream: r
     if !status.is_success() {
         (context.sink)(file_id.to_string(), status.as_u16());
     }
+    // Timing shares the same rule: a non-2xx response is accounted for by its
+    // mirrored status, so its body never re-classifies the end reason.
+    let timing_sink = Arc::new(TimingSink::new(
+        status.as_u16(),
+        (!status.is_success()).then_some(TimingEnd::Passthrough),
+    ));
     let mut builder = Response::builder().status(status.as_u16());
     for name in PASSTHROUGH_HEADERS {
         if let Some(value) = upstream.headers().get(&name) {
@@ -62,6 +74,8 @@ pub(super) fn stream_response(context: &ProxyContext, file_id: &str, upstream: r
         file_id.to_string(),
         Arc::clone(&context.sink),
         notified,
+        timing_record,
+        timing_sink,
     ))
     .boxed_unsync();
     builder.body(body).expect("hyper response builder always accepts this body")
@@ -74,6 +88,10 @@ pub(super) fn stream_response(context: &ProxyContext, file_id: &str, upstream: r
 /// On trip it reports `IDLE_ABORT_STATUS` to the sink exactly once (via
 /// `notified`), unless this response was already reported as a non-2xx
 /// pass-through.
+///
+/// Timing is observation only: the first forwarded frame stamps
+/// `first_byte_ms`, and the terminal frame (end / idle trip / body error)
+/// emits the summary line once. No chunk is buffered, split or delayed.
 struct IdleTimeoutStream<S> {
     inner: S,
     idle_timeout: Duration,
@@ -83,12 +101,55 @@ struct IdleTimeoutStream<S> {
     deadline: Pin<Box<Sleep>>,
     last_poll: Instant,
     tripped: bool,
+    timing: SharedTiming,
+    timing_sink: Arc<TimingSink>,
 }
 
 impl<S> IdleTimeoutStream<S> {
-    fn new(inner: S, idle_timeout: Duration, file_id: String, sink: ErrorSink, notified: Arc<AtomicBool>) -> Self {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        inner: S,
+        idle_timeout: Duration,
+        file_id: String,
+        sink: ErrorSink,
+        notified: Arc<AtomicBool>,
+        timing: SharedTiming,
+        timing_sink: Arc<TimingSink>,
+    ) -> Self {
         let deadline = Box::pin(tokio::time::sleep(idle_timeout));
-        Self { inner, idle_timeout, file_id, sink, notified, deadline, last_poll: Instant::now(), tripped: false }
+        Self {
+            inner, idle_timeout, file_id, sink, notified, deadline,
+            last_poll: Instant::now(), tripped: false, timing, timing_sink,
+        }
+    }
+
+    /// Stamp the first forwarded frame (idempotent) — observation only.
+    fn note_first_byte(&self) {
+        if let Some(mut record) = timing::lock_record(&self.timing) {
+            record.note_first_byte();
+        }
+    }
+
+    /// Emit the request's timing summary once for this terminal state.
+    fn finish_timing(&self, end: TimingEnd) {
+        timing::emit_once(&self.timing_sink, &self.timing, end);
+    }
+}
+
+impl<S> Drop for IdleTimeoutStream<S> {
+    fn drop(&mut self) {
+        // The client hung up (mpv closes the socket on a seek/stop) or hyper
+        // dropped the body: the stream never reached a terminal frame, so no
+        // other branch emitted the line. Report what was actually observed
+        // instead of losing it — `emit_once` makes this a no-op when a
+        // completed/idle/error branch already reported.
+        let end = match timing::lock_record(&self.timing) {
+            Some(record) if record.first_byte_seen() => TimingEnd::FirstByte,
+            // The record lock was poisoned: assume the earliest milestone
+            // rather than claiming a first byte we cannot prove.
+            _ => TimingEnd::Headers,
+        };
+        self.finish_timing(end);
     }
 }
 
@@ -112,13 +173,18 @@ where
                 if !this.notified.swap(true, Ordering::SeqCst) {
                     (this.sink)(this.file_id.clone(), BODY_ERROR_STATUS);
                 }
+                this.finish_timing(TimingEnd::BodyError);
                 Poll::Ready(Some(Err(body_error)))
             }
             Poll::Ready(Some(Ok(frame))) => {
+                this.note_first_byte();
                 this.deadline.as_mut().reset(Instant::now() + this.idle_timeout);
                 Poll::Ready(Some(Ok(frame)))
             }
-            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Ready(None) => {
+                this.finish_timing(TimingEnd::Completed);
+                Poll::Ready(None)
+            }
             Poll::Pending => {
                 let now = Instant::now();
                 let poll_gap = now.duration_since(this.last_poll);
@@ -140,6 +206,7 @@ where
                 if !this.notified.swap(true, Ordering::SeqCst) {
                     (this.sink)(this.file_id.clone(), IDLE_ABORT_STATUS);
                 }
+                this.finish_timing(TimingEnd::IdleAbort);
                 Poll::Ready(Some(Err(io::Error::new(
                     io::ErrorKind::TimedOut,
                     format!("upstream body idle for {:?}", this.idle_timeout),

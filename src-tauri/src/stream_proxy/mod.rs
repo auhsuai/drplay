@@ -17,6 +17,7 @@ pub(crate) mod server;
 mod types;
 mod upstream;
 mod response;
+mod timing;
 
 use std::future::Future;
 use std::pin::Pin;

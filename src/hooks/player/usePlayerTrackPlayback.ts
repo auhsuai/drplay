@@ -19,6 +19,11 @@ import type { TabKey } from "../../utils/driveConstants";
 import { usePlayerStore } from "../../store/playerStore";
 import { commitIsPlaying } from "../../store/playbackCommit";
 import { AudioController } from "../../lib/AudioController";
+import {
+  finishPlaybackTimeline,
+  markPlayback,
+  startPlaybackTimeline,
+} from "../../lib/playbackTiming";
 import { consumeRestoreResume } from "./restoreResume";
 import {
   abortCurrentIntent,
@@ -176,6 +181,9 @@ export function usePlayerTrackPlayback(
 
       const intent = beginPlayIntent();
       const signal = intent.abortSignal;
+      // Timing: `startPlaybackTimeline` stamps the intent stage itself, so the
+      // click lands here — the one place every user/auto play attempt passes.
+      startPlaybackTimeline(targetTrack.id);
 
       commitIsPlaying("intent", false);
       setIsDownloading(true);
@@ -202,6 +210,9 @@ export function usePlayerTrackPlayback(
         // spinner only while this attempt still owns it: on supersede the ref
         // already points at the newer controller, whose spinner must survive.
         if (signal.aborted) {
+          // Timing: an aborted attempt is terminal — report it (one entry)
+          // instead of leaving its marks to be mistaken for the next click.
+          finishPlaybackTimeline("aborted");
           if (isCurrentAttempt(signal)) setIsDownloading(false);
           return;
         }
@@ -209,8 +220,13 @@ export function usePlayerTrackPlayback(
         if (!freshToken) {
           setIsDownloading(false);
           showErrorToast(t("player.playback_failed"));
+          finishPlaybackTimeline("no-token");
           return;
         }
+
+        // Timing: the access token is in hand, so the commit below is the next
+        // controllable step.
+        markPlayback("token", { trackId: targetTrack.id });
 
         const streamUrl =
           prefetchedUrl ||
@@ -223,6 +239,9 @@ export function usePlayerTrackPlayback(
         // `playTrack` call, so a stale attempt can never reach the engine.
         const committedTrack = { ...targetTrack, streamUrl };
         const committed = commitIfCurrent(intent.id, () => {
+          // Timing: the commit point of the play intent (store + engine
+          // command), i.e. the last thing between the token and loadfile.
+          markPlayback("commit", { trackId: committedTrack.id });
           setCurrentTrack(committedTrack);
           triggerReload();
           commitIsPlaying("intent", true);
@@ -324,6 +343,9 @@ export function usePlayerTrackPlayback(
         });
       } catch (e: unknown) {
         if (isAbortError(e)) return;
+        // Timing: the attempt ended in an exception — close it here, before
+        // the catch path can be confused with a later attempt.
+        finishPlaybackTimeline("error");
         void logUsePlayer("error", `network-playback-error: ${errMsg(e)}`);
         showErrorToast(
           t(

@@ -44,6 +44,7 @@ import {
   parseStallTruth,
   proxyStatusForStream,
   tagPayload,
+  videoOutputResumeTarget,
 } from "./mpvAudio/derive";
 import { detachListeners, EventHub } from "./mpvAudio/eventHub";
 import { EngineSession } from "./mpvAudio/engineSession";
@@ -52,12 +53,24 @@ import type { ProxyErrorRecord } from "./mpvAudio/types";
 import { VolumeController } from "./mpvAudio/volume";
 import { TimeInterpolator } from "./timeInterpolator";
 import { TimerRegistry } from "./timerRegistry";
+import {
+  finishPlaybackTimeline,
+  isTimelineFinishedFor,
+  markPlayback,
+  startPlaybackTimeline,
+} from "./playbackTiming";
 
 /** MpvEngine — mpv sidecar playback over Tauri JSON IPC; Rust contract + watchdog in mpvProtocol.ts. */
 
 export class MpvAudioController {
   private hub = new EventHub();
   private unlistenFns: UnlistenFn[] = [];
+  /** Track id of the play attempt whose timing timeline is live. The engine
+   *  is the only place that sees loadfile/file-loaded/vo/first-frame, so it
+   *  owns the timeline once the click has been stamped by the hook. A field
+   *  (not extra context state) so a late event of a superseded attempt is
+   *  attributed to the track that actually owns it. */
+  private timingTrackId: string | null = null;
   /** Monotonic id of the latest load request that supersedes the current
    *  playback (a track switch, never a same-track no-op/resume click). A
    *  deadline restart captured the id it belongs to and must never reload a
@@ -256,6 +269,12 @@ export class MpvAudioController {
       // interpolator calls emitTimeupdate directly and never lands here.
       if (!this.firstAudioEmitted) {
         this.firstAudioEmitted = true;
+        // Timing: the first REAL time-pos push is the only proof audio bytes
+        // are flowing (the interpolator never lands here), so this is the
+        // honest first-frame milestone — no new Rust event is needed.
+        markPlayback("firstFrame", {
+          trackId: this.currentTrackId ?? undefined,
+        });
         this.emit("first-audio", undefined);
       }
       this.emitTimeupdate(time);
@@ -323,6 +342,7 @@ export class MpvAudioController {
     onFileLoaded: () => {
       // The load completed: the wedged-chain deadline no longer applies.
       this.clearLoadDeadline();
+      markPlayback("fileLoaded", { trackId: this.currentTrackId ?? undefined });
       this.applyPendingSeek();
       // Why: mpv's pause flag does not change across a loadfile replace, so
       // track N>1 never gets a pause=false event — file-loaded is the moment
@@ -404,6 +424,9 @@ export class MpvAudioController {
     onVoConfigured: (configured) => {
       this.voConfigured = configured;
       if (configured) {
+        // Timing: mpv configures the VO before the first frame can present, so
+        // this observer push is the existing "vo-configured" milestone.
+        markPlayback("vo", { trackId: this.currentTrackId ?? undefined });
         // The VO is live: the video-output watchdog has nothing left to
         // watch for this load (a presented first frame implies this too —
         // mpv configures the VO before the first frame can present — so no
@@ -539,6 +562,16 @@ export class MpvAudioController {
   private beginTrack(track: Track, startTime?: number): void {
     this.lastTrack = track;
     this.currentTrackId = track.id;
+    // Timing: an engine-owned load that no click started (deadline restart,
+    // recovery reload) opens its own timeline; a click-driven one is already
+    // live because the hook stamped the intent earlier, which is the point —
+    // startedAt is the click, not the loadfile. A track whose attempt already
+    // reached its terminal event must NOT be re-opened: a recovery reload of
+    // the same track would otherwise emit a second log entry for one click.
+    if (this.timingTrackId !== track.id && !isTimelineFinishedFor(track.id)) {
+      this.timingTrackId = track.id;
+      startPlaybackTimeline(track.id);
+    }
     this.loadAttemptSeq += 1;
     this.playbackFinished = false;
     // A live track starts its own failure scope (F8-6).
@@ -638,6 +671,10 @@ export class MpvAudioController {
     // the first may surface (log/error/store), whichever order they land in.
     if (this.failureSurfacedForAttempt) return;
     this.failureSurfacedForAttempt = true;
+    // Timing: a failed load is a terminal event for the attempt — close the
+    // timeline with the failure site as the reason (one entry, nothing else
+    // will report for this attempt).
+    finishPlaybackTimeline(where);
     // The load is terminal either way: a video-output timer for it must
     // never fire (and retry) after the failure surfaced.
     this.clearVideoOutputWatchdog();
@@ -750,6 +787,9 @@ export class MpvAudioController {
       buildProxyStreamUrl(track.id, port),
       MPV_COMMANDS.replace,
     ]);
+    // Timing: the loadfile command has been accepted by mpv (the reply landed)
+    // — this is the last point the app controls before demux/decode.
+    markPlayback("loadfile", { trackId: track.id });
     this.session.noteLoadEpoch(reply);
     if (this.session.isStale(epoch)) return;
     // Why (F8-1): a deadline restart's reload must not begin the stale track
@@ -942,6 +982,10 @@ export class MpvAudioController {
     this.lastPausedForCache = false;
     this.lastTrack = null;
     this.currentTrackId = null;
+    // Timing: the release is terminal for the attempt in flight — report what
+    // was observed instead of leaking its marks into the next track.
+    finishPlaybackTimeline("release");
+    this.timingTrackId = null;
     this.playbackFinished = true;
     this.paused = false;
     this.playing = false;
@@ -1110,6 +1154,11 @@ export class MpvAudioController {
       "load-deadline",
       () => {
         this.loadDeadline = null;
+        // Timing: the watchdog fired before any first frame — close the
+        // timeline now (this is the "watchdog fire" terminal event). A
+        // deadline restart that later succeeds cannot re-open it: the marks
+        // are gone, and the restart's own beginTrack saw the same track id.
+        finishPlaybackTimeline("load-deadline");
         void this.onLoadDeadline(trackId, epoch);
       },
       LOADFILE_DEADLINE_MS,
@@ -1181,9 +1230,9 @@ export class MpvAudioController {
    * own manual one: switch the video output off and back on and reload the
    * track, which is what made the second video load work.
    *
-   * - Fires once per load, ~5s after beginTrack. Every guard is re-checked
-   *   here (not at arm time): a superseded load, a pause, a finished track
-   *   or a VO that configured late all abort silently.
+   * - Fires once per load, ~8s after beginTrack (VIDEO_OUTPUT_WATCHDOG_MS).
+   *   Every guard is re-checked here (not at arm time): a superseded load, a
+   *   pause, a finished track or a VO that configured late all abort silently.
    * - `vo-configured` is re-polled live before deciding: a push can be lost
    *   (or arrive before the arm), so the push state alone is not the truth.
    * - Retry budget is one per TRACK (see the field comment): the retry
@@ -1193,6 +1242,9 @@ export class MpvAudioController {
    * - Deliberately NOT the load deadline's job (30s, file-loaded) or the
    *   stall reconciler's (pinned playhead): this load DID start — its
    *   playhead advances — it just has no picture.
+   * - The retry reload RESUMES at the playhead being watched (and inside the
+   *   known duration, see videoOutputResumeTarget): the whole point is to
+   *   give the picture back without taking the position away.
    */
   private async onVideoOutputWatchdog(): Promise<void> {
     const armed = this.videoOutputWatchdogArmed;
@@ -1222,6 +1274,9 @@ export class MpvAudioController {
       );
       if (asBoolean(live) === true) {
         this.voConfigured = true;
+        // Timing: the live poll proved the VO is up even though the push was
+        // lost; same milestone as the observer path.
+        markPlayback("vo", { trackId: armed.trackId });
         return;
       }
     } catch (e: unknown) {
@@ -1261,6 +1316,15 @@ export class MpvAudioController {
     logWarn(
       `video-output-watchdog: vo-configured still false for ${armed.trackId} after ${String(VIDEO_OUTPUT_WATCHDOG_MS)}ms with time-pos at ${this.lastRealTimePos.toFixed(1)}s (current-vo=${this.lastCurrentVo ?? "none"}) — retrying the video output once`,
     );
+    // The user is watching at this playhead (the > 0 guard above proves it), so
+    // the cure must keep it: `loadfile replace` rewinds mpv to the top, and a
+    // retry that silently restarts the movie at 0:00 is the very loss the
+    // user reported. `null` (a playhead with no resume value) becomes
+    // `undefined` — "do not seek" — never `0`, which WOULD seek to the top.
+    const resumeAt = videoOutputResumeTarget(
+      this.lastRealTimePos,
+      this.duration,
+    );
     try {
       // Off then on, exactly like the user's manual switch to another video
       // and back: `no` tears the stuck VO state down, `auto` (via
@@ -1272,7 +1336,7 @@ export class MpvAudioController {
       ]);
       if (this.session.isStale(armed.epoch)) return;
       if (this.currentTrackId !== armed.trackId) return;
-      await this.loadTrack(track, undefined, armed.epoch);
+      await this.loadTrack(track, resumeAt ?? undefined, armed.epoch);
     } catch (e: unknown) {
       if (this.session.isStale(armed.epoch)) return;
       // A failed retry is terminal for this load — surface the bounded

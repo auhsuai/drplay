@@ -6,6 +6,7 @@ vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
 import { captureError } from "../utils/errorLog";
 import {
   BUFFERING_TIMEOUT_MS,
+  LOADFILE_DEADLINE_MS,
   SPINNER_DELAY_MS,
   WATCHDOG_INTERVAL_MS,
   WATCHDOG_STALE_MS,
@@ -1112,6 +1113,14 @@ describe("video-output properties (audio -> video black screen)", () => {
     expect(MPV_PROPERTIES.currentVo).toBe("current-vo");
     // The watchdog window sits well below the 30s load deadline.
     expect(VIDEO_OUTPUT_WATCHDOG_MS).toBeLessThan(30_000);
+  });
+
+  it("the video-output watchdog window is 8s: long enough for a large file to reach a VO, still under the load deadline", () => {
+    // Locked tuning, not a loose bound: 5s reloaded loads that were still
+    // demuxing (file size/link speed, not a broken VO), which only made the
+    // black screen last longer.
+    expect(VIDEO_OUTPUT_WATCHDOG_MS).toBe(8_000);
+    expect(VIDEO_OUTPUT_WATCHDOG_MS).toBeLessThan(LOADFILE_DEADLINE_MS);
   });
 
   it("vo-configured pushes route to onVoConfigured; a nil push is dropped, not treated as false", () => {

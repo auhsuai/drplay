@@ -867,10 +867,14 @@ describe("MpvAudioController — transport", () => {
 
     expect(mpvCommands()).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
-    expect(vi.mocked(captureError)).toHaveBeenCalledWith(
+    const warn = vi
+      .mocked(captureError)
+      .mock.calls.map((call) => call[0])
+      .find((entry) => entry.message.includes("seek dropped"));
+    expect(warn).toEqual(
       expect.objectContaining({ level: "warn", source: "MpvAudioController" }),
     );
-    const message = vi.mocked(captureError).mock.calls[0]?.[0]?.message ?? "";
+    const message = warn?.message ?? "";
     expect(message).toContain("seek dropped");
   });
 
@@ -1984,6 +1988,24 @@ describe("MpvAudioController — video-output watchdog (audio -> video black scr
     fireProperty("time-pos", timePos);
   }
 
+  /** Advance one full watchdog window in 1s steps with the playhead moving
+   *  (so the time-pos watchdog and stall reconciler stay quiet), leaving
+   *  `position` as the last real time-pos the retry will see. */
+  async function advanceWatchingAt(position: number): Promise<void> {
+    const steps = VIDEO_OUTPUT_WATCHDOG_MS / 1000;
+    for (let step = 1; step < steps; step += 1) {
+      fireProperty("time-pos", Math.max(0.2, position - steps + step));
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    fireProperty("time-pos", position);
+    await vi.advanceTimersByTimeAsync(1000);
+    // Flush the watchdog's async chain (poll + retry loadfile).
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  const seeks = (): string[][] =>
+    mpvCommands().filter((cmd) => cmd[0] === "seek");
+
   /** Advance `ms` in 1s steps, keeping time-pos advancing so the time-pos
    *  watchdog and the stall reconciler stay quiet. */
   async function advancePlaying(
@@ -2071,6 +2093,74 @@ describe("MpvAudioController — video-output watchdog (audio -> video black scr
     await vi.advanceTimersByTimeAsync(VIDEO_OUTPUT_WATCHDOG_MS + 1000);
 
     expect(mpvCommands()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("a retry reload resumes at the playhead the user was watching (137.5s), not 0:00", async () => {
+    await ctrl.playTrack(videoTrack);
+    tauriMocks.invoke.mockClear();
+    startVideoPlaying(2);
+
+    await advanceWatchingAt(137.5);
+
+    // The cure reloads the same track…
+    expect(mpvCommands()).toEqual([
+      ["set_property", "video", "no"],
+      ["set_property", "video", "auto"],
+      ["loadfile", `${PROXY_URL_PREFIX}V`, "replace"],
+      ["set_property", "pause", "no"],
+    ]);
+    // …and the queued resume lands once mpv reports the reload loaded.
+    fireMpvEvent("file-loaded");
+    expect(seeks()).toEqual([["seek", "137.5", "absolute"]]);
+    expect(errors).toEqual([]);
+  });
+
+  it("a playhead still at 0 issues no retry and therefore no seek 0", async () => {
+    await ctrl.playTrack(videoTrack);
+    tauriMocks.invoke.mockClear();
+    startVideoPlaying(0);
+
+    await advanceWatchingAt(0);
+
+    expect(mpvCommands()).toEqual([]);
+    expect(seeks()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("the queued resume survives a LOST file-loaded: it stays queued (never a seek 0) and the load-deadline restart replays it", async () => {
+    // Why this case: the watchdog exists because mpv's events are being lost
+    // for this load, so `file-loaded` is exactly what may not arrive. Losing
+    // it must not silently discard the position the user was watching.
+    await ctrl.playTrack(videoTrack);
+    tauriMocks.invoke.mockClear();
+    startVideoPlaying(2);
+
+    await advanceWatchingAt(137.5);
+    expect(mpvCommands().filter((cmd) => cmd[0] === "loadfile")).toHaveLength(
+      1,
+    );
+
+    // No file-loaded at all: the retry's load wedges too, and the deadline
+    // owns that (sidecar restart + reload that replays the queued resume).
+    await vi.advanceTimersByTimeAsync(LOADFILE_DEADLINE_MS);
+    fireMpvEvent("file-loaded");
+    expect(seeks()).toEqual([["seek", "137.5", "absolute"]]);
+    expect(errors).toEqual([]);
+  });
+
+  it("a resume target past the known duration is clamped inside the safe seek window", async () => {
+    await ctrl.playTrack(videoTrack);
+    fireProperty("duration", 100);
+    tauriMocks.invoke.mockClear();
+    startVideoPlaying(2);
+
+    await advanceWatchingAt(99.9);
+
+    fireMpvEvent("file-loaded");
+    // duration (100) minus the edge margin (0.5) — never the EOF frame, which
+    // would end the track instead of resuming it.
+    expect(seeks()).toEqual([["seek", "99.5", "absolute"]]);
     expect(errors).toEqual([]);
   });
 

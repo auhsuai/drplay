@@ -73,11 +73,14 @@ pub(super) async fn fetch_upstream(
     mut url: url::Url,
     token: Option<&str>,
     range: Option<&str>,
-) -> Result<reqwest::Response, (u16, String)> {
+) -> Result<UpstreamResponse, (u16, String)> {
     // The first URL is built from the configured Drive base URL: its origin is
     // the only origin ever trusted with the Authorization header (see
     // plan_redirect_hop; reqwest auto-follow is disabled on purpose).
     let base = url.clone();
+    // Redirect hops actually followed: reported to the timing line so a slow
+    // first byte caused by a Drive 302 chain is visible, not guessed at.
+    let mut hops = 0usize;
     for _ in 0..MAX_REDIRECTS {
         let plan = plan_redirect_hop(&base, &url).map_err(|refusal| (502u16, refusal))?;
         // Retry a retryable status up to MAX_STATUS_RETRIES times, reusing the
@@ -122,11 +125,21 @@ pub(super) async fn fetch_upstream(
                 return Err((502, refusal));
             }
             url = target;
+            hops += 1;
             continue;
         }
-        return Ok(sent);
+        return Ok(UpstreamResponse { response: sent, hops });
     }
     Err((502, format!("upstream exceeded {MAX_REDIRECTS} redirects")))
+}
+
+/// The upstream response plus how many redirect hops were followed to reach
+/// it. Returned as a struct (not a bare tuple) so call sites read
+/// `upstream.response` / `upstream.hops` instead of positional `.0`/`.1`.
+pub(super) struct UpstreamResponse {
+    pub(super) response: reqwest::Response,
+    /// Redirect hops followed for this request (0 = Drive answered directly).
+    pub(super) hops: usize,
 }
 
 /// What to do with the URL of the next upstream request.

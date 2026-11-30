@@ -72,6 +72,32 @@ export function parseStallTruth(
   };
 }
 
+/** Margin kept below a known duration when a recovery reload resumes: mpv
+ *  treats a seek onto the final frame as an end-of-file, which would turn a
+ *  self-heal into "the track just ended". Half a second is inaudible and well
+ *  outside any real playhead the user could have been watching. */
+export const VIDEO_OUTPUT_RESUME_EDGE_SECS = 0.5;
+
+/** Resume target for the video-output watchdog's retry reload: the playhead
+ *  the user was actually watching, clamped inside the known duration.
+ *  `null` means "no seek" — distinctly NOT `0`, which would seek to the top
+ *  and lose the position the watchdog exists to preserve. A playhead at the
+ *  start carries no resume target (and a non-finite one is not a position). */
+export function videoOutputResumeTarget(
+  playhead: number,
+  duration: number,
+): number | null {
+  if (!Number.isFinite(playhead) || playhead <= 0) return null;
+  // duration 0 = not known yet (mpv has not reported it): the playhead is the
+  // only truth, and mpv itself clamps an over-long seek.
+  if (duration <= 0) return playhead;
+  const ceiling = duration - VIDEO_OUTPUT_RESUME_EDGE_SECS;
+  // A duration shorter than the margin leaves no room to resume into — no
+  // seek at all beats a seek to a frame that ends the track.
+  if (ceiling <= 0) return null;
+  return Math.min(playhead, ceiling);
+}
+
 /** Tag every payload with the engine identity (R2.1). Spread keeps the
  *  event's own fields authoritative and tolerates `undefined` payloads. */
 export function tagPayload<K extends keyof AudioEventMap>(
