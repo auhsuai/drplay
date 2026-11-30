@@ -126,23 +126,40 @@ pub(crate) fn mpv_flags(
         format!("--input-ipc-server={pipe_name}"),
         "--gapless-audio=yes".to_string(),
         "--prefetch-playlist=no".to_string(),
+        // Only meaningful WITHOUT the stream cache: with --cache=yes the mpv
+        // manual says this one "is mostly ignored (--cache-secs will override
+        // this. Technically, the maximum of both options is used)". The floor,
+        // not the window — raising it buys nothing while --cache=yes is on.
+        // Constraint: readahead-secs <= cache-secs (30 <= 60); pushing
+        // readahead past cache-secs would silently make IT the window.
         "--demuxer-readahead-secs=30".to_string(),
-        // The demuxer window above is seconds-based, but the stream-cache
-        // layer (--cache=yes, default cache-secs is ~1000h = effectively
-        // unbounded) would read the whole file ahead independently. Cap it
-        // at the same 30s window so RAM stays predictable for heavy files.
-        "--cache-secs=30".to_string(),
+        // 60s forward-cache window, up from 30s. This is not what binds on
+        // heavy files — the byte cap below is ("use up to --cache-secs for the
+        // cache size (but still limited to --demuxer-max-bytes)"); it is what
+        // keeps low-bitrate audio/1080p from wandering a minute ahead.
+        "--cache-secs=60".to_string(),
         // Resume quickly after a seek/underrun: the upstream TTFB (~2s to
         // Drive on slow links) already dominates, so don't add another full
-        // second of resume-wait on top. 0.2s is enough with a 30s cache.
+        // second of resume-wait on top.
         "--cache-pause-wait=0.2".to_string(),
-        // Narrow demuxer windows keep RAM low for large files (FLAC ~50MB
-        // would otherwise be fully resident, ~90MB private). Backward seeks
-        // past the back-buffer are cheap here: every stream is served through
-        // the localhost proxy, which returns proper 206 Range responses
-        // (verified), so mpv simply re-requests the dropped range.
+        // The BACK window stays narrow (8MiB < the forward cap) for seeks just
+        // behind the playhead (FLAC ~50MB would otherwise be fully resident,
+        // ~90MB private). Backward seeks past the back-buffer are cheap here:
+        // every stream is served through the localhost proxy, which returns
+        // proper 206 Range responses (verified), so mpv simply re-requests the
+        // dropped range. Back < forward is an invariant (mpv limits total
+        // cache "to the sum of the forward and backward cache"), test-enforced.
         "--demuxer-max-back-bytes=8MiB".to_string(),
-        "--demuxer-max-bytes=64MiB".to_string(),
+        // The FORWARD window: 256MiB, up from 64MiB, sized arithmetically. At
+        // 40Mbps (5 MB/s) that is ~53s of video where 64MiB bought ~13,4s; a
+        // 4K ~100Mbps source (12,5 MB/s) gets ~21s instead of ~5,4s. Under
+        // ~10s mpv enters its buffering pause (--cache-pause defaults to yes)
+        // — a spinner mid-playback, and one that lands BEFORE the proxy's 20s
+        // upstream-idle abort, i.e. the very stall that timeout pre-empts.
+        // RAM budget per stream, all resident (--cache-on-disk stays off):
+        // 256MiB forward + 8MiB back + 128MiB cover cache
+        // (protocol/cover/cache.rs) = ~392MiB worst case.
+        "--demuxer-max-bytes=256MiB".to_string(),
         "--cache=yes".to_string(),
         // Windows SMTC (media flyout): the app owns the session
         // (src/media_controls.rs) so the flyout shows the app queue's

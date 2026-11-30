@@ -33,19 +33,43 @@ pub(crate) const ENGINE_OPTIONS: &[(&str, &str)] = &[
     ("idle", "yes"),
     ("gapless-audio", "yes"),
     ("prefetch-playlist", "no"),
+    // Only meaningful WITHOUT the stream cache: the mpv manual says that when
+    // the cache is enabled "--demuxer-readahead-secs ... is mostly ignored
+    // (--cache-secs will override this. Technically, the maximum of both
+    // options is used)". So this is the floor, not the window — raising it
+    // buys nothing while `cache=yes`. Constraint: readahead-secs <= cache-secs
+    // (30 <= 60); if a later change ever pushed readahead above cache-secs the
+    // pair would stop describing itself and this line would silently take over
+    // the window.
     ("demuxer-readahead-secs", "30"),
-    // The demuxer window above is seconds-based, but the stream-cache layer
-    // (cache=yes, default cache-secs ~1000h) would read ahead unbounded; cap
-    // it at the same 30s window so RAM stays predictable for heavy files.
-    ("cache-secs", "30"),
+    // Seconds-based cap on the forward cache: 60s, up from 30s, so the window
+    // can hold a full minute of high-bitrate video. Note this cap is NOT what
+    // binds on heavy files — the byte cap below is ("use up to --cache-secs
+    // for the cache size (but still limited to --demuxer-max-bytes)", mpv
+    // manual). Both are kept because the seconds cap is what keeps low-bitrate
+    // audio/1080p downloads from wandering far ahead.
+    ("cache-secs", "60"),
     // Resume quickly after a seek/underrun: the upstream TTFB already
     // dominates, so don't add a full second of resume-wait on top.
     ("cache-pause-wait", "0.2"),
-    // Narrow demuxer windows keep RAM low for large files. Backward seeks past
-    // the back-buffer are cheap: streams are served through the localhost
-    // proxy, which returns proper 206 Range responses.
+    // The BACK window stays narrow (8MiB < the forward cap below): it only has
+    // to keep seeks just behind the playhead cheap, and backward seeks past it
+    // are cheap anyway — streams are served through the localhost proxy, which
+    // returns proper 206 Range responses. Keeping back < forward is an
+    // invariant (mpv "still limits the total cache usage to the sum of the
+    // forward and backward cache"), test-enforced.
     ("demuxer-max-back-bytes", "8MiB"),
-    ("demuxer-max-bytes", "64MiB"),
+    // The FORWARD window: 256MiB, up from 64MiB, sized by arithmetic instead
+    // of taste. At 40Mbps (= 5 MB/s) 256MiB buys ~53s of video and 64MiB bought
+    // only ~13,4s; a 4K ~100Mbps source (= 12,5 MB/s) gets ~21s instead of
+    // ~5,4s. Below ~10s mpv enters its buffering pause (`cache-pause` defaults
+    // to `yes`) — a spinner mid-playback — and that happens well BEFORE the
+    // proxy's 20s upstream-idle abort, i.e. the exact stall the proxy timeout
+    // was meant to pre-empt.
+    // RAM budget, per stream, all resident (`cache-on-disk` stays off):
+    // 256MiB forward + 8MiB back + 128MiB cover cache
+    // (protocol/cover/cache.rs) = ~392MiB worst case.
+    ("demuxer-max-bytes", "256MiB"),
     ("cache", "yes"),
     // Windows SMTC is app-owned (src/media_controls.rs): mpv must not register
     // a second session nor grab the media keys.
@@ -85,10 +109,10 @@ mod tests {
             ("gapless-audio", "yes"),
             ("prefetch-playlist", "no"),
             ("demuxer-readahead-secs", "30"),
-            ("cache-secs", "30"),
+            ("cache-secs", "60"),
             ("cache-pause-wait", "0.2"),
             ("demuxer-max-back-bytes", "8MiB"),
-            ("demuxer-max-bytes", "64MiB"),
+            ("demuxer-max-bytes", "256MiB"),
             ("cache", "yes"),
             ("media-controls", "no"),
             ("input-media-keys", "no"),
@@ -110,5 +134,94 @@ mod tests {
                 "{forbidden} has no libmpv equivalent and must not be ported"
             );
         }
+    }
+
+    const MIB: u64 = 1024 * 1024;
+    /// At least this much video must fit in the FORWARD cache. Under that, mpv
+    /// buffers (spinner) long before the stream proxy's 20s upstream-idle abort
+    /// could hand over a read error — the stall this window exists to avoid.
+    const MIN_USABLE_FORWARD_SECONDS: u64 = 15;
+    /// The heavy end of what drplay streams over Drive: a 4K remux at
+    /// ~100Mbps = 12,5 MiB/s. Sizing is checked against this, not against a
+    /// 1080p baseline that would pass on any window.
+    const HIGH_BITRATE_BYTES_PER_SEC: u64 = 100 * MIB / 8;
+
+    fn option(name: &str) -> &'static str {
+        ENGINE_OPTIONS
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| *value)
+            .unwrap_or_else(|| panic!("{name} must be part of ENGINE_OPTIONS"))
+    }
+
+    /// Parse mpv's `<bytesize>` spelling (`8MiB`, `1GiB`, or plain digits).
+    fn bytes_of(name: &str) -> u64 {
+        let raw = option(name);
+        let (digits, multiplier) = if let Some(digits) = raw.strip_suffix("GiB") {
+            (digits, MIB * 1024)
+        } else if let Some(digits) = raw.strip_suffix("MiB") {
+            (digits, MIB)
+        } else {
+            (raw, 1)
+        };
+        let value = digits
+            .trim()
+            .parse::<u64>()
+            .unwrap_or_else(|parse_error| panic!("{name}={raw} is not a byte size: {parse_error}"));
+        value * multiplier
+    }
+
+    fn seconds_of(name: &str) -> u64 {
+        let raw = option(name);
+        raw.trim().parse::<u64>().unwrap_or_else(|parse_error| {
+            panic!("{name}={raw} is not a whole number of seconds: {parse_error}")
+        })
+    }
+
+    /// Guards the RELATIONSHIPS the cache window is built on, not the values
+    /// themselves: the frozen-port test above catches a typo, this one catches
+    /// a later tuning pass that leaves every number individually plausible
+    /// while breaking what they mean together.
+    #[test]
+    fn cache_window_invariants_hold_for_any_future_tuning() {
+        let forward = bytes_of("demuxer-max-bytes");
+        let back = bytes_of("demuxer-max-back-bytes");
+        let cache_secs = seconds_of("cache-secs");
+        let readahead_secs = seconds_of("demuxer-readahead-secs");
+
+        // mpv: "This still limits the total cache usage to the sum of the
+        // forward and backward cache". Forward must dominate, or the back
+        // window (which only serves seeks just behind the playhead) eats the
+        // budget that playback itself needs. 0 is worse: it drops past packets
+        // that are seek points.
+        assert!(
+            back < forward,
+            "demuxer-max-back-bytes ({back} B) must stay below demuxer-max-bytes ({forward} B): \
+             the back window is for seeks behind the playhead, the forward window is for playback"
+        );
+        assert!(back > 0, "a 0-byte back window drops past seek points; leave room for them");
+
+        // mpv: with the cache enabled "--cache-secs will override this
+        // (--demuxer-readahead-secs). Technically, the maximum of both options
+        // is used". So readahead above cache-secs silently becomes the window,
+        // and cache-secs stops describing what is buffered — the exact
+        // confusion that makes the next tuning pass size the wrong knob.
+        assert!(
+            readahead_secs <= cache_secs,
+            "demuxer-readahead-secs ({readahead_secs}s) must not exceed cache-secs ({cache_secs}s): \
+             mpv uses the maximum of the two, so a larger readahead silently takes over the window"
+        );
+
+        // The point of the byte cap: a minute of seconds is worthless if the
+        // bytes run out first at 4K bitrates. Keep at least
+        // MIN_USABLE_FORWARD_SECONDS of the heaviest stream we expect.
+        let needed = HIGH_BITRATE_BYTES_PER_SEC * MIN_USABLE_FORWARD_SECONDS;
+        assert!(
+            forward >= needed,
+            "demuxer-max-bytes ({forward} B) holds only {}s at {HIGH_BITRATE_BYTES_PER_SEC} B/s \
+             (~100Mbps) — need >= {MIN_USABLE_FORWARD_SECONDS}s ({needed} B) or mpv buffers and pauses \
+             below the proxy's 20s idle abort",
+            forward / HIGH_BITRATE_BYTES_PER_SEC
+        );
     }
 }

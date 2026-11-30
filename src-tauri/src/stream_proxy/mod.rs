@@ -40,12 +40,22 @@ const UPSTREAM_HEADERS_TIMEOUT: std::time::Duration = std::time::Duration::from_
 /// for minutes, but silence for this long means the network died mid-stream:
 /// without this deadline the body feeder parks on `chunk()` forever, the
 /// worker never returns to `recv()` and mpv never gets a read error to end
-/// the file (incident 2026-09-13). 20s sits below the player's `--cache-secs=30`
-/// window on purpose: when upstream goes silent the abort lands while the
-/// audio buffer is usually still playing, so mpv's reconnect with `Range`
-/// barely misses audio; a hard network death also gets its verdict at ~20s +
-/// headers timeout instead of ~30s + headers timeout. Still above Drive's
-/// normal short chunk stalls, so healthy streams are not cut.
+/// the file (incident 2026-09-13).
+///
+/// This is an idle-gap deadline, NOT a cache-window measurement, and the two
+/// are related only indirectly. When upstream goes silent the abort should
+/// land while the player's buffer is still playing, so mpv's reconnect with
+/// `Range` barely misses audio; a hard network death also gets its verdict at
+/// ~20s + headers timeout. It must also stay above Drive's normal short chunk
+/// stalls, or healthy streams get cut. That used to be phrased as "20s sits
+/// below the player's `--cache-secs=30` window", which was always the wrong
+/// comparison and is now wrong numerically too (the window is 60s): at high
+/// bitrates the real ceiling is `--demuxer-max-bytes` / bitrate, not
+/// `--cache-secs`. A 40Mbps stream buffering ~256MiB holds ~53s and a 4K
+/// ~100Mbps one ~21s, while a low-bitrate 1080p one is capped by cache-secs at
+/// 60s, so the buffer behind the abort point ranges from ~21s to ~60s
+/// depending on the file. That is precisely why this timeout is bounded on its
+/// own merits rather than as a fraction of any cache setting.
 const UPSTREAM_BODY_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 /// Deadline for one OS-vault call (reading the persisted refresh token, or
 /// persisting a rotated one). The vault is local (Windows Credential Manager)

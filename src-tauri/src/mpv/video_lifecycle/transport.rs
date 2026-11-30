@@ -272,7 +272,7 @@ async fn transport_controls_on_a_video_track() {
     assert_eq!(engines.len(), 1, "exactly ONE mpv.exe may exist, got {engines:?}");
 
     // Phase 14: the proxy must stream, not slurp. The largest RANGE mpv asked
-    // for is mpv's own choice (with a 17MB file and a 64MiB readahead window it
+    // for is mpv's own choice (with a 17MB file and a 256MiB readahead window it
     // legitimately asks for all of it), so the meaningful number is how many
     // bytes the origin actually handed over.
     let file_size = std::fs::metadata(&file).expect("fixture metadata").len() as usize;
@@ -371,7 +371,7 @@ async fn large_containers_play_seek_and_do_not_grow_with_file_size() {
         report(
             format!("{id} demuxer forward cache"),
             format!(
-                "{:.0} bytes / {:.1}s (cache-secs=30, demuxer-max-bytes=64MiB) raw={cache}",
+                "{:.0} bytes / {:.1}s (cache-secs=60, demuxer-max-bytes=256MiB) raw={cache}",
                 cache_number("fw-bytes", "fw_bytes"),
                 cache_number("fw-secs", "fw_secs"),
             ),
