@@ -4,8 +4,15 @@ import type { Track } from "../../types";
  * Fixed row height used by PlaylistView's virtualizer (estimateSize + row
  * style). Drag/indicator math must use the same constant: rows are never
  * measured (no measureElement), so coordinates are deterministic.
+ *
+ * 60 = h-10 tile (40) + pt-2 (8) + pb-3 (12). The pb-3 half is what reserves
+ * room for the 4px hover lift (hover:-translate-y-1) — a transform does not
+ * push layout, so without it the lifted card would overlap the row above.
+ * PlaylistView's estimateSize and PlaylistTrackList's row padding are the other
+ * halves of this contract: change one, change all three (see the identical
+ * warning in MainContent/components/VirtualizedSongList.tsx).
  */
-export const PLAYLIST_ROW_HEIGHT = 56;
+export const PLAYLIST_ROW_HEIGHT = 60;
 
 export interface ArrangeDrop {
   /** Insert index within the remaining (non-selected) items. */

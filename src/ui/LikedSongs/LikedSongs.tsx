@@ -157,7 +157,13 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
               className="flex flex-col relative w-full"
               style={{
                 height: `${String(rowVirtualizer.getTotalSize())}px`,
-                contain: "strict",
+                // `strict` includes paint containment, which clips the row hover
+                // lift (hover:-translate-y-1) and its shadow at the container's
+                // top/bottom edge. Dropping only `paint` (keeping
+                // size/layout/style) restores MyDrive's unclipped hover; `size`
+                // still pins the box to the explicit height above, so
+                // getTotalSize/scroll offsets are unchanged.
+                contain: "size layout style",
               }}
             >
               {rowVirtualizer.getVirtualItems().map((virtualRow) => {
@@ -201,7 +207,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                           }),
                         );
                       }}
-                      className={`flex items-center gap-4 p-2 rounded-lg group cursor-pointer transition-all active:scale-[0.99] ${
+                      className={`flex items-center gap-4 p-2 rounded-lg group cursor-pointer transition-all duration-300 hover:shadow-md hover:-translate-y-1 active:scale-[0.99] ${
                         currentTrack?.id === track.id
                           ? "bg-gray-100 dark:bg-[#2A2A2A]"
                           : "hover:bg-gray-100 dark:hover:bg-[#2A2A2A]"

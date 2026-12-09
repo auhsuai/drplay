@@ -12,6 +12,7 @@ import { SkeletonRowList } from "../components/Skeleton";
 import { PLAYLIST_VIEW_MODULE, usePlaylistData } from "./usePlaylistData";
 import { usePlaylistSelection } from "./usePlaylistSelection";
 import { usePlaylistArrange } from "./usePlaylistArrange";
+import { PLAYLIST_ROW_HEIGHT } from "./arrangeReorder";
 import { PlaylistTrackList } from "./PlaylistTrackList";
 
 interface PlaylistViewProps {
@@ -78,11 +79,16 @@ export function PlaylistView({
     resetArrangeRef.current = resetArrangeMode;
   }, [resetArrangeMode]);
 
+  // Row height contract (shared with PlaylistTrackList's row padding and
+  // arrangeReorder's PLAYLIST_ROW_HEIGHT): h-10 tile (40) + pt-2 (8) +
+  // pb-3 (12) = 60. The extra 4px over the old 56 reserves room for the
+  // 4px hover lift; a transform does not push layout, so a 56px row would
+  // overlap the row above when lifted.
   // eslint-disable-next-line react-hooks/incompatible-library -- the react-hooks compiler cannot analyze @tanstack/react-virtual's internals; the options object is a plain data bag and the hook result is used normally below.
   const rowVirtualizer = useVirtualizer({
     count: tracks.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 56,
+    estimateSize: () => PLAYLIST_ROW_HEIGHT,
     overscan: 3,
   });
 

@@ -9,7 +9,9 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { PlaylistView } from "./PlaylistView";
+import { PLAYLIST_ROW_HEIGHT } from "./arrangeReorder";
 import { DEBUG_EVENTS } from "../debug/debugEvents";
 import en from "../../locales/en/translation.json";
 import type { Playlist } from "../../utils/playlists";
@@ -116,10 +118,11 @@ vi.mock("@tanstack/react-virtual", () => ({
       Array.from({ length: count }, (_, i) => ({
         index: i,
         key: i,
-        size: 56,
-        start: i * 56,
+        // Mirrors PLAYLIST_ROW_HEIGHT: h-10 (40) + pt-2 (8) + pb-3 (12).
+        size: 60,
+        start: i * 60,
       })),
-    getTotalSize: () => count * 56,
+    getTotalSize: () => count * 60,
     measureElement: vi.fn(),
     scrollToIndex: vi.fn(),
   })),
@@ -201,6 +204,20 @@ function dispatchPlaylistEmpty() {
 
 function renderView(playlistId = "pl-1") {
   return render(<PlaylistView playlistId={playlistId} onPlay={vi.fn()} />);
+}
+
+/** The row's own element (role="button" wrapper around the title). */
+function rowEl(title: string): HTMLElement {
+  const row = screen.getByText(title).closest("div[role='button']");
+  if (row === null) throw new Error(`expected row button for ${title}`);
+  return row as HTMLElement;
+}
+
+/** estimateSize of the options the component last handed to useVirtualizer. */
+function lastEstimateSize(): number | undefined {
+  const calls = vi.mocked(useVirtualizer).mock.calls;
+  const last = calls[calls.length - 1];
+  return last?.[0].estimateSize(0);
 }
 
 describe("PlaylistView debug empty trigger", () => {
@@ -872,8 +889,8 @@ describe("PlaylistView arrange mode + group drag reorder (Phase 4)", () => {
     fireEvent.pointerMove(window, { pointerId: 1, clientY: 300 });
 
     const indicator = screen.getByTestId("playlist-drop-indicator");
-    // remaining T1(0) T3(2) T4(3) T5(4); pointer 300 → chèn cuối → line ở đáy row T5 = 5*56.
-    expect(indicator.style.top).toBe("280px");
+    // remaining T1(0) T3(2) T4(3) T5(4); pointer 300 → chèn cuối → line ở đáy row T5 = 5*60.
+    expect(indicator.style.top).toBe("300px");
     expect(indicator.className).toContain("pointer-events-none");
 
     fireEvent.pointerUp(window, { pointerId: 1, clientY: 300 });
@@ -1036,5 +1053,74 @@ describe("PlaylistView arrange mode + group drag reorder (Phase 4)", () => {
         tracks: [TRACK, TRACK_3, TRACK_5, TRACK_2, TRACK_4],
       });
     });
+  });
+});
+
+// MyDrive parity: SongCard lifts on hover (hover:-translate-y-1 +
+// hover:shadow-md). The playlist row is BOTH the `group` owner and the card,
+// so group-hover:-translate-y-1 would compile to a descendant selector and
+// silently do nothing — the lift MUST be a plain hover: utility.
+describe("PlaylistView row hover lift (MyDrive parity)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("row carries the hover lift, shadow, transition duration and hover background", async () => {
+    mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
+    renderView();
+    await screen.findByText("Track 1");
+
+    const row = rowEl("Track 1");
+    expect(row.className).toContain("hover:-translate-y-1");
+    expect(row.className).toContain("hover:shadow-md");
+    expect(row.className).toContain("duration-300");
+    expect(row.className).toContain("hover:bg-gray-100");
+    expect(row.className).toContain("dark:hover:bg-[#2a2b2f]");
+  });
+
+  it("row never uses group-hover:-translate-y-1 (group and card are the same element)", async () => {
+    mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
+    renderView();
+    await screen.findByText("Track 1");
+
+    expect(rowEl("Track 1").className).not.toContain(
+      "group-hover:-translate-y-1",
+    );
+    // The ancestor `group` utilities on the row itself stay intact.
+    expect(rowEl("Track 1").className).toContain("group");
+  });
+
+  it("row reserves 12px bottom space so the 4px lift never overlaps the row above", async () => {
+    mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
+    renderView();
+    await screen.findByText("Track 1");
+
+    // h-10 tile (40px) + pt-2 (8px) + pb-3 (12px) = 60px, which is exactly the
+    // virtualizer's estimateSize; the pb-3 half of that pair lives here.
+    expect(rowEl("Track 1").className).toContain("pb-3");
+  });
+
+  it("virtualizer estimateSize matches the real 60px row height", async () => {
+    mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
+    renderView();
+    await screen.findByText("Track 1");
+
+    const options = lastEstimateSize();
+    expect(options).toBe(60);
+    expect(options).toBe(PLAYLIST_ROW_HEIGHT);
+  });
+
+  it("keeps arrange-mode cursor/drag-ghost classes untouched", async () => {
+    mocks.getPlaylistById.mockResolvedValue(FIVE_TRACK_PLAYLIST);
+    renderView();
+    await screen.findByText("Track 1");
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Track 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Arrange" }));
+
+    const row = rowEl("Track 1");
+    expect(row.className).toContain("cursor-grab");
+    expect(row.className).toContain("touch-none");
   });
 });

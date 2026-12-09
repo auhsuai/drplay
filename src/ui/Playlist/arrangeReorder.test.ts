@@ -40,12 +40,14 @@ describe("resolveArrangeDrop", () => {
   });
 
   it("pointer phía dưới midpoint cuối của remaining → insertion ở cuối (bottom edge của row cuối)", () => {
-    // remaining = a(0), b(1), d(3), e(4) — midpoints 28, 84, 196, 252.
+    // remaining = a(0), b(1), d(3), e(4) — midpoints 30, 90, 210, 270 (60px rows).
+    // 300 sits below every midpoint → the group goes after the last remaining
+    // item, so the line lands on e's bottom edge (5 * rowHeight).
     expect(
-      resolveArrangeDrop(list("a", "b", "c", "d", "e"), bag("c"), 200),
+      resolveArrangeDrop(list("a", "b", "c", "d", "e"), bag("c"), 300),
     ).toEqual({
-      insertionIndex: 3,
-      indicatorY: 4 * PLAYLIST_ROW_HEIGHT,
+      insertionIndex: 4,
+      indicatorY: 5 * PLAYLIST_ROW_HEIGHT,
     });
   });
 

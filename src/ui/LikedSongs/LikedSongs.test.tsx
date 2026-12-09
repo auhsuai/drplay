@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { LikedSongs } from "./LikedSongs";
 import { DEBUG_EVENTS } from "../debug/debugEvents";
 import en from "../../locales/en/translation.json";
@@ -187,5 +188,65 @@ describe("LikedSongs hover-reveal controls (P2-13a-7)", () => {
     expect(unlike.parentElement?.className).toContain(
       "group-focus-within:opacity-100",
     );
+  });
+});
+
+// MyDrive parity: SongCard lifts on hover (hover:-translate-y-1 +
+// hover:shadow-md). The row is BOTH the `group` owner and the card, so
+// group-hover:-translate-y-1 would compile to a descendant selector and
+// silently do nothing — the lift MUST be a plain hover: utility.
+describe("LikedSongs row hover lift (MyDrive parity)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  function rowEl(title: string): HTMLElement {
+    const row = screen.getByText(title).closest("div[role='button']");
+    if (row === null) throw new Error(`expected row button for ${title}`);
+    return row as HTMLElement;
+  }
+
+  it("row carries the hover lift, shadow and transition duration", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    const row = rowEl("Liked Track 1");
+    expect(row.className).toContain("hover:-translate-y-1");
+    expect(row.className).toContain("hover:shadow-md");
+    expect(row.className).toContain("duration-300");
+  });
+
+  it("row never uses group-hover:-translate-y-1 (group and card are the same element)", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    expect(rowEl("Liked Track 1").className).not.toContain(
+      "group-hover:-translate-y-1",
+    );
+    expect(rowEl("Liked Track 1").className).toContain("group");
+  });
+
+  it("keeps estimateSize at 64px — the 8px slack already absorbs the lift", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    const calls = vi.mocked(useVirtualizer).mock.calls;
+    const last = calls[calls.length - 1];
+    expect(last?.[0].estimateSize(0)).toBe(64);
+  });
+
+  it("the playing row still lifts (MyDrive parity: current card lifts too)", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    const row = rowEl("Liked Track 1");
+    // No conditional guard strips the lift from the current row.
+    expect(row.className).toContain("hover:-translate-y-1");
+    expect(row.className).not.toContain("group-hover:-translate-y-1");
   });
 });

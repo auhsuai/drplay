@@ -60,7 +60,15 @@ export function PlaylistTrackList({
       className={`flex flex-col relative w-full ${arrangeMode ? "select-none" : ""}`}
       style={{
         height: `${String(totalSize)}px`,
-        contain: "strict",
+        // `strict` includes paint containment, which clips the row hover lift
+        // (hover:-translate-y-1) and its shadow at the container's top/bottom
+        // edge — the first and last rows would visibly lose them. Dropping only
+        // `paint` (keeping size/layout/style) restores MyDrive's unclipped
+        // hover. `size` still pins the box to the explicit `height` above, so
+        // getTotalSize/scroll offsets are unchanged; `position: relative` here
+        // already provides the containing block the absolutely positioned rows
+        // rely on, so paint containment was not positioning them.
+        contain: "size layout style",
       }}
     >
       {arrangeMode && dragPreview.indicatorY !== null && (
@@ -122,7 +130,7 @@ export function PlaylistTrackList({
                   y: e.clientY,
                 });
               }}
-              className={`flex items-center gap-4 p-2 rounded-lg group transition-all active:scale-[0.99] ${
+              className={`flex items-center gap-4 p-2 pb-3 rounded-lg group transition-all duration-300 hover:shadow-md hover:-translate-y-1 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] active:scale-[0.99] ${
                 arrangeMode && isSelected
                   ? "cursor-grab touch-none"
                   : "cursor-pointer"
