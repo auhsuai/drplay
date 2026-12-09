@@ -1,7 +1,7 @@
-import React, { useEffect, useState, useRef, useCallback } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { Play, Heart, Music } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Track } from "../../types";
 import {
   getFavorites,
@@ -13,17 +13,8 @@ import { MoreMenu } from "../components/MoreMenu";
 import { prefetchVisibleTracks } from "../../utils/streamPrefetcher";
 import { captureError } from "../../utils/errorLog";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
-import { VIEW_SCROLL_IDS, useDriveStore } from "../../store/driveStore";
-import { useViewScrollScope } from "../../hooks/useViewScrollScope";
 
 const LIKED_SONGS_MODULE = "LikedSongs";
-
-// How long the list waits after the last scroll notification before recording
-// its resting position. A scroll fires many notifications per frame and every
-// one would otherwise allocate a measurements snapshot; the store only needs
-// the position at rest (and the final one on unmount). Same value as the My
-// Drive list (VirtualizedSongList.tsx).
-const POSITION_REPORT_DEBOUNCE_MS = 200;
 
 interface LikedSongsProps {
   onPlay: (track: Track, context: Track[], startIndex?: number) => void;
@@ -79,132 +70,13 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
     });
   }, []);
 
-  // --- Tab-switch scroll restore -----------------------------------------
-  // TabContentRouter unmounts this view when the user opens another tab (only
-  // HomeTab is kept alive), so the `<main>` scroller and the virtualizer die
-  // with it. The record below is the only thing that survives, and the next
-  // mount replays it through the virtualizer's one-shot mount options — the
-  // same mechanism the My Drive list uses (commit 8c1561f3).
-  const viewScope = useViewScrollScope(VIEW_SCROLL_IDS.likedSongs);
-  const setViewScroll = useDriveStore((state) => state.setViewScroll);
-
-  // Read the record ONCE per mount, before anything can write to it: the
-  // virtualizer consumes these options on its own first measurement pass.
-  // An empty favorites list at mount is fine — the value is held until rows
-  // actually render (see restoreConsumedRef below).
-  const [restoreClaim] = useState<{
-    scope: string;
-    offset: number;
-    snapshot: VirtualItem[];
-  } | null>(() => {
-    const record = useDriveStore.getState().viewScroll[viewScope];
-    // The key already encodes the account; checking the record's own scope is
-    // the same defence My Drive's restore applies — a record is only usable by
-    // the view it was captured for.
-    if (
-      record === undefined ||
-      record.scope !== viewScope ||
-      record.offset <= 0
-    ) {
-      return null;
-    }
-    return {
-      scope: record.scope,
-      offset: record.offset,
-      snapshot: record.snapshot,
-    };
-  });
-
-  // The claim is for the FIRST list this mount renders. Once rows are on
-  // screen the virtualizer has already consumed the options, so a later remount
-  // of the list (favorites reloading, an unlike, a user-changed reload) must
-  // not resurrect a position the user has left. A ref, not state: handing the
-  // position over is not a reason to re-render.
-  const restoreConsumedRef = useRef(false);
-
-  // --- Position reporting (debounced) ------------------------------------
-  // The virtualizer notifies on every observed offset change (many times per
-  // frame while scrolling). Taking a measurements snapshot there would
-  // allocate on every notification, so the notification only parks the
-  // instance in a ref and (re)arms a timer; the snapshot is taken once, when
-  // the list comes to rest. Nothing here touches React state, so a scroll can
-  // never trigger a re-render loop.
-  const instanceRef = useRef<{
-    scrollOffset: number | null;
-    takeSnapshot: () => VirtualItem[];
-  } | null>(null);
-  const reportTimerRef = useRef<number | null>(null);
-  // Latest-ref: the writer closes over the CURRENT scope without making the
-  // flush callback change identity (it is a cleanup dependency).
-  const viewScopeRef = useRef(viewScope);
-  useEffect(() => {
-    viewScopeRef.current = viewScope;
-  });
-
-  const flushPosition = useCallback(() => {
-    if (reportTimerRef.current !== null) {
-      window.clearTimeout(reportTimerRef.current);
-      reportTimerRef.current = null;
-    }
-    const instance = instanceRef.current;
-    if (instance === null) return;
-    setViewScroll(viewScopeRef.current, {
-      scope: viewScopeRef.current,
-      offset: instance.scrollOffset ?? 0,
-      snapshot: instance.takeSnapshot(),
-    });
-  }, [setViewScroll]);
-
   // eslint-disable-next-line react-hooks/incompatible-library -- the react-hooks compiler cannot analyze @tanstack/react-virtual's internals; the options object is a plain data bag and the hook result is used normally below.
   const rowVirtualizer = useVirtualizer({
     count: favorites.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 64,
     overscan: 3,
-    // Consumed on the first measurement pass only, so they can never fight a
-    // later user scroll (virtual-core index.d.ts:72 initialOffset,
-    // :78 initialMeasurementsCache).
-    initialOffset: restoreClaim?.offset ?? 0,
-    initialMeasurementsCache: restoreClaim?.snapshot ?? [],
-    onChange: (instance) => {
-      // Outside React's render path. Parking the instance in a ref keeps this
-      // free of state (no re-render per frame); the snapshot is taken at rest.
-      instanceRef.current = instance;
-      if (reportTimerRef.current !== null) {
-        window.clearTimeout(reportTimerRef.current);
-      }
-      reportTimerRef.current = window.setTimeout(() => {
-        reportTimerRef.current = null;
-        flushPosition();
-      }, POSITION_REPORT_DEBOUNCE_MS);
-    },
   });
-
-  // Once the list actually renders rows, the mount-time options have been
-  // consumed: the position must not be replayed into a later remount, and a
-  // PENDING restore has to be applied by hand. Unlike My Drive (which mounts
-  // its list only when rows exist), this view mounts the virtualizer with
-  // count=0 while favorites load, and a real browser clamps the mount-time
-  // initialOffset to the header-only scroll height — 0. Re-applying once, now
-  // that the rows exist, is what makes the saved pixel survive. One shot,
-  // guarded by the consume-once ref, so it can never fight a later user scroll.
-  useEffect(() => {
-    if (restoreConsumedRef.current) return;
-    if (favorites.length === 0) return;
-    restoreConsumedRef.current = true;
-    if (restoreClaim === null) return;
-    rowVirtualizer.scrollToOffset(restoreClaim.offset);
-  }, [favorites.length, restoreClaim, rowVirtualizer]);
-
-  // Unmount capture. React runs cleanups BEFORE removing the nodes, and the
-  // virtualizer instance still holds its last observed offset + measurements,
-  // so the list can report where it stood although the scroller is about to
-  // disappear — this is the tab switch that destroys the view.
-  useEffect(() => {
-    return () => {
-      flushPosition();
-    };
-  }, [flushPosition]);
 
   const handleUnlike = async (e: React.MouseEvent, trackId: string) => {
     e.stopPropagation();
