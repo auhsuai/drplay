@@ -57,6 +57,13 @@ interface SongCardProps {
   onBulkMoveClick?: (() => void) | undefined;
   onBulkDeleteClick?: (() => void) | undefined;
   onBulkDownloadClick?: (() => void) | undefined;
+  /**
+   * Fill percentage (0-100) of the thin watch bar along the card's top edge —
+   * "where the user last was in this file". Only Recent Files passes it; every
+   * other caller omits it, which renders no bar at all. `| undefined` is
+   * required by exactOptionalPropertyTypes.
+   */
+  watchProgress?: number | undefined;
 }
 
 // Card state precedence mirrors the old nested ternary: flash overrides
@@ -160,6 +167,7 @@ export const SongCard = React.memo(
     onBulkMoveClick,
     onBulkDeleteClick,
     onBulkDownloadClick,
+    watchProgress,
   }: SongCardProps) {
     const { t } = useTranslation();
     const cardRef = React.useRef<HTMLDivElement>(null);
@@ -243,8 +251,53 @@ export const SongCard = React.memo(
           className={`group w-full rounded-xl cursor-pointer`}
         >
           <div
-            className={`${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${cardStateClass(isFlashOn, isSelected, isCurrent)}`}
+            className={`relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${cardStateClass(isFlashOn, isSelected, isCurrent)}`}
           >
+            {/* Watch bar: "where the user last was in this file".
+                Reuses the PlayerBar seek rail's visual language (SeekRail.tsx):
+                a gray TRACK painted behind a brand-primary FILL, both clipped
+                by one overflow-hidden container so the ends follow the card's
+                rounded-top contour instead of spilling past it.
+
+                WHY THE CLIPPER IS TALLER THAN THE BAR (h-3 vs the bar's h-1):
+                CSS Backgrounds 3 §4.5 only scales radii when two ADJACENT radii
+                overflow the box dimension they share. The top corners share the
+                box WIDTH (12+12 << any card width), so they are never scaled —
+                but a box SHORTER than the radius clamps it down to the box
+                height instead. A 4px clipper therefore paints a 4px corner while
+                the card below paints a real 12px one, and the bar's square-ish
+                ends stick out past the card's curve (the reported bug).
+                Measured: 4px box -> 4px corner; 12px box -> 12px (== card);
+                24px box -> 12px. h-3 (12px = `rounded-xl`) is the minimum that
+                restores the true 12px curve, and it is exactly the card's own
+                `p-3` top padding, so it never reaches the content.
+
+                Placement is the INNER card so the bar lifts with it on hover;
+                the inner card gets no overflow-hidden of its own (that would
+                clip the hover shadow) — this clipper is the only clip. */}
+            {watchProgress !== undefined && (
+              <div
+                aria-hidden="true"
+                data-testid="song-card-watch-progress"
+                className="pointer-events-none absolute inset-x-0 top-0 h-3 overflow-hidden rounded-t-xl"
+              >
+                {/* Track groove: the not-yet-watched part still reads as a
+                    trough (same tokens as SeekRail's rail root). Only the top
+                    4px are painted — the rest of the clipper is transparent,
+                    and `overflow-hidden` clips without filling. */}
+                <div
+                  data-testid="song-card-watch-progress-track"
+                  className="absolute inset-x-0 top-0 h-1 bg-gray-300 transition-[height] duration-200 group-hover:h-1.5 dark:bg-[#2A2A2A]"
+                />
+                {/* Fill: identical class recipe to SeekRail's progress-fill —
+                    flat head, rounded-r-sm tail, GPU-composited width. */}
+                <div
+                  data-testid="song-card-watch-progress-fill"
+                  className="absolute top-0 left-0 h-1 rounded-r-sm bg-brand-primary transition-[height,width] duration-200 group-hover:h-1.5 transform-gpu will-change-[width]"
+                  style={{ width: `${String(watchProgress)}%` }}
+                />
+              </div>
+            )}
             {isSelectionMode && (
               <div className="flex-shrink-0 flex items-center justify-center animate-in zoom-in duration-200">
                 {isSelected ? (
@@ -398,7 +451,11 @@ export const SongCard = React.memo(
       prev.isSelected === next.isSelected &&
       prev.isSelectionMode === next.isSelectionMode &&
       prev.isHighlighted === next.isHighlighted &&
-      prev.highlightTrigger === next.highlightTrigger
+      prev.highlightTrigger === next.highlightTrigger &&
+      // The top watch bar's width is derived from watchProgress alone — without
+      // this check a position update (e.g. after a replay) would leave the
+      // mounted card showing the stale fill.
+      prev.watchProgress === next.watchProgress
     );
   },
 );

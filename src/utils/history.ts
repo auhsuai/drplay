@@ -52,6 +52,15 @@ export interface FolderVisitEntry {
 export interface RecentPlayedEntry {
   track: Track;
   createdAt: number;
+  /**
+   * Last flushed playhead (seconds) for this file, and the duration at that
+   * same flush — the Recent Files card draws its top watch bar from the ratio.
+   * Absent until the tracker has written one (or for rows older than the
+   * feature). View-only: `recentView.toPlaybackTrack` strips both before a
+   * track reaches the queue.
+   */
+  watchPosition?: number | undefined;
+  watchDuration?: number | undefined;
 }
 
 /**
@@ -99,6 +108,16 @@ export async function recordPlay(track: Track) {
           track,
           userEmail: email,
           createdAt,
+          // Carry the watch position forward: this row is deleted and re-put
+          // on every play, so without copying the two fields a replay would
+          // silently reset the card's progress bar to empty. They live on the
+          // ROW (not on `track`), so a spread of `track` cannot carry them.
+          ...(existing?.watchPosition !== undefined
+            ? { watchPosition: existing.watchPosition }
+            : undefined),
+          ...(existing?.watchDuration !== undefined
+            ? { watchDuration: existing.watchDuration }
+            : undefined),
         });
         await pruneRecentTracks(email);
 
@@ -118,6 +137,45 @@ export async function recordPlay(track: Track) {
   }
 
   window.dispatchEvent(new Event("recent-updated"));
+}
+
+/**
+ * Store the playhead the user last reached in this file — the Recent Files
+ * card draws a thin cyan bar from `positionSec / durationSec`.
+ *
+ * Deliberately an OVERWRITE of the last position, never an accumulation and
+ * never a max: if the user reached 10:00, left, then reached 7:00, the stored
+ * position is 7:00 (the bar gets shorter). That is the requested behaviour —
+ * this is "where the user actually was", not "how much was listened".
+ *
+ * Only rows that already exist are touched: the recent row is created by
+ * `recordPlay` on the play intent, so a missing row means this file was never
+ * played and there is nothing to attach a position to. `.update()` returns 0
+ * for an absent key — a silent no-op, never a throw, and not an error worth
+ * logging (a track that finished before its play record committed is normal).
+ *
+ * @param trackId Drive id of the played file.
+ * @param positionSec Last playhead, in seconds.
+ * @param durationSec Engine duration at that playhead, in seconds.
+ */
+export async function recordWatchPosition(
+  trackId: string,
+  positionSec: number,
+  durationSec: number,
+): Promise<void> {
+  // Invalid input is dropped before touching IDB: a NaN position would make
+  // the card's ratio NaN, and a non-positive duration would divide by zero.
+  if (!Number.isFinite(positionSec) || positionSec < 0) return;
+  if (!Number.isFinite(durationSec) || durationSec <= 0) return;
+  try {
+    await db.recentTracks.update([getCurrentUserEmail(), trackId], {
+      watchPosition: positionSec,
+      watchDuration: durationSec,
+    });
+  } catch (e: unknown) {
+    // A failed write must never break playback — log with context and move on.
+    await logHistoryError("recordWatchPosition-failed", e);
+  }
 }
 
 // Keeps playCounts bounded at PLAY_COUNT_CAP rows per user on disk. Rows are
@@ -229,7 +287,16 @@ export async function getRecentlyPlayedWithDates(): Promise<
     for (const row of rows) {
       if (seen.has(row.id)) continue;
       seen.add(row.id);
-      deduped.push({ track: row.track, createdAt: row.createdAt });
+      deduped.push({
+        track: row.track,
+        createdAt: row.createdAt,
+        ...(row.watchPosition !== undefined
+          ? { watchPosition: row.watchPosition }
+          : undefined),
+        ...(row.watchDuration !== undefined
+          ? { watchDuration: row.watchDuration }
+          : undefined),
+      });
     }
     return deduped.slice(0, RECENT_CAP);
   } catch (e: unknown) {

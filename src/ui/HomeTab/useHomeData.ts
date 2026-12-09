@@ -254,6 +254,16 @@ export function useHomeData(token: string | null) {
         recentEntries.map((entry: RecentPlayedEntry) => ({
           ...entry.track,
           viewDate: entry.createdAt,
+          // Per-file last playhead, view-only (stripped at the playback
+          // boundary in recentView.toPlaybackTrack) — feeds the card's top
+          // watch bar. Spread conditionally so a row without them stays
+          // absent rather than becoming an explicit `undefined` key.
+          ...(entry.watchPosition !== undefined
+            ? { watchPosition: entry.watchPosition }
+            : undefined),
+          ...(entry.watchDuration !== undefined
+            ? { watchDuration: entry.watchDuration }
+            : undefined),
         })),
       );
       const heavy = await getHeavyRotation();

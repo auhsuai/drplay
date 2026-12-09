@@ -19,6 +19,7 @@ import { AudioController } from "../../lib/AudioController";
 import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
 import { shuffleQueueWithCurrent } from "./usePlayerQueue";
 import { armRestoreResume } from "./restoreResume";
+import { recordWatchPosition } from "../../utils/history";
 
 const PLAYER_SESSION_MODULE = "usePlayerSession";
 const SAVE_THROTTLE_MS = 5000;
@@ -200,6 +201,17 @@ export function usePlayerSession(
       try {
         writeSession({ track: currentTrack, time, duration });
         lastSaveTime = now;
+        // Fan the SAME (time, duration) pair out to the per-file record so the
+        // Recent list can draw each file's own last position. This is the one
+        // measurement path (this save), not a second listener on `timeupdate`:
+        // the watch bar and the resume point can therefore never disagree.
+        //
+        // Fire-and-forget: saveSession is sync and runs on a hot-ish path, so
+        // the IDB write must not be awaited. recordWatchPosition owns its own
+        // try/catch + captureError and never throws (and silently no-ops when
+        // the recent row does not exist yet, which is legal: the row is created
+        // by the play intent, not by the first position write).
+        void recordWatchPosition(currentTrack.id, time, duration);
       } catch (e: unknown) {
         void captureError({
           level: "warn",

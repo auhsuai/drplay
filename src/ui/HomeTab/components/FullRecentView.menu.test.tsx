@@ -317,6 +317,87 @@ describe("FullRecentView play context (P2-11-3)", () => {
     expect(queueMate.viewDate).toBe(67890);
   });
 
+  it("strips watchPosition/watchDuration from the played track AND the queue (they are view-only)", () => {
+    const onPlay = vi.fn();
+    const withProgress = {
+      ...makeTrack("t1", "Alpha"),
+      viewDate: 12345,
+      watchPosition: 150,
+      watchDuration: 600,
+    };
+    const queueMate = {
+      ...makeTrack("t2", "Bravo"),
+      viewDate: 67890,
+      watchPosition: 30,
+      watchDuration: 900,
+    };
+    render(
+      <FullRecentView
+        recent={[withProgress, queueMate]}
+        onBack={vi.fn()}
+        onPlay={onPlay}
+        token="tok"
+      />,
+    );
+
+    fireEvent.click(findCard("Alpha"));
+
+    const [played, queue] = onPlay.mock.calls[0] as [Track, Track[]];
+    // Neither watch field may reach the playback queue or the verbatim
+    // persisted history rows (same contract as viewDate).
+    expect("watchPosition" in played).toBe(false);
+    expect("watchDuration" in played).toBe(false);
+    expect(
+      queue.every(
+        (item) => !("watchPosition" in item) && !("watchDuration" in item),
+      ),
+    ).toBe(true);
+    expect(played).toEqual(makeTrack("t1", "Alpha"));
+  });
+
+  it("shows the cyan watch bar on Recent Files cards only when a position is known", () => {
+    const onPlay = vi.fn();
+    const withProgress = {
+      ...makeTrack("t1", "Alpha"),
+      watchPosition: 300,
+      watchDuration: 1200,
+    };
+    const withoutProgress = makeTrack("t2", "Bravo");
+    render(
+      <FullRecentView
+        recent={[withProgress, withoutProgress]}
+        onBack={vi.fn()}
+        onPlay={onPlay}
+        token="tok"
+      />,
+    );
+
+    const bars = screen.getAllByTestId("song-card-watch-progress");
+    // Only the track with a known position gets a bar.
+    expect(bars).toHaveLength(1);
+    const fill = screen.getAllByTestId("song-card-watch-progress-fill")[0];
+    // 300 / 1200 = 25%.
+    expect(fill?.style.width).toBe("25%");
+  });
+
+  it("hides the watch bar in the Recently Added view (title prop = different source)", () => {
+    const recentItem = {
+      ...makeTrack("t1", "Alpha"),
+      watchPosition: 300,
+      watchDuration: 1200,
+    };
+    render(
+      <FullRecentView
+        recent={[recentItem]}
+        onBack={vi.fn()}
+        onPlay={vi.fn()}
+        token="tok"
+        title="Recently Added"
+      />,
+    );
+    expect(screen.queryByTestId("song-card-watch-progress")).toBeNull();
+  });
+
   it("builds the queue from the CURRENT filtered list after a search narrows it", () => {
     const onPlay = vi.fn();
     render(

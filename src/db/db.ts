@@ -49,6 +49,17 @@ export interface RecentTrackRow {
   track: Track;
   userEmail: string;
   createdAt: number;
+  /**
+   * Playhead (seconds) at the last flush for this file. OVERWRITTEN, never
+   * accumulated and never maxed: watching to 10:00 then to 7:00 records 7:00.
+   *
+   * Both fields are plain optional properties with NO index, so an older row
+   * that lacks them is simply read as "unknown" — no Dexie version bump and no
+   * migration (same precedent as `Track.modifiedTime`).
+   */
+  watchPosition?: number | undefined;
+  /** Engine duration (seconds) at that same flush, for the ratio. */
+  watchDuration?: number | undefined;
 }
 export interface PlayCountRow {
   id: string;

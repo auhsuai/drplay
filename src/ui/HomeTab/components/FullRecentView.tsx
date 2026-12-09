@@ -11,6 +11,7 @@ import { matchesNormalized } from "../../../search/searchEngine";
 import {
   recentDisplayName,
   toPlaybackTrack,
+  watchProgressPercent,
   type RecentItem,
 } from "../recentView";
 
@@ -357,6 +358,17 @@ export function FullRecentView({
                     menuVariant="recent"
                     isCurrent={!!currentTrack && track.id === currentTrack.id}
                     isPlaying={isPlaying}
+                    // Watch bar = "where the user last was in this file". Recent
+                    // Files only: the Recently Added view shows unplayed Drive
+                    // files, where a playhead means nothing.
+                    watchProgress={
+                      isRecentlyAdded
+                        ? undefined
+                        : watchProgressPercent(
+                            track.watchPosition,
+                            track.watchDuration,
+                          )
+                    }
                   />
                 </div>
               );

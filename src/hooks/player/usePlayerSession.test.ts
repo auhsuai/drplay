@@ -35,6 +35,18 @@ vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn(),
 }));
 
+// The per-file watch-position write is fire-and-forget from saveSession; the
+// real implementation is Dexie-backed and covered by history.test.ts, so this
+// file only asserts WHEN it is called and with WHICH pair.
+const recordWatchPositionMock = vi.hoisted(() =>
+  vi.fn<(trackId: string, position: number, duration: number) => Promise<void>>(
+    () => Promise.resolve(),
+  ),
+);
+vi.mock("../../utils/history", () => ({
+  recordWatchPosition: recordWatchPositionMock,
+}));
+
 const audioMock = vi.hoisted(() => ({
   getCurrentTime: vi.fn(() => 0),
   getDuration: vi.fn(() => 0),
@@ -1025,5 +1037,100 @@ describe("usePlayerSession force save (reload bridge)", () => {
       savePlayerSessionNow();
     });
     expect(savedSession()).toBeNull();
+  });
+});
+
+describe("usePlayerSession watch-position fan-out (Recent Files bar)", () => {
+  function pauseHandler() {
+    return audioMock.on.mock.calls.find((c) => c[0] === "pause")?.[1] as
+      ((payload?: unknown) => void) | undefined;
+  }
+
+  beforeEach(() => {
+    vi.mocked(usePlayerStore.getState).mockReturnValue({
+      currentTrack: makeTrack("t1", "q1"),
+    } as unknown as ReturnType<typeof usePlayerStore.getState>);
+    vi.mocked(audioMock.getCurrentTrackId).mockReturnValue("t1");
+    vi.mocked(audioMock.getCurrentTime).mockReturnValue(95);
+    vi.mocked(audioMock.getDuration).mockReturnValue(300);
+  });
+
+  it("writes the SAME (time, duration) pair the session save used", () => {
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    makeHook();
+
+    act(() => {
+      pauseHandler()?.({ trackId: "t1", attempt: 1 });
+    });
+
+    expect(recordWatchPositionMock).toHaveBeenCalledTimes(1);
+    expect(recordWatchPositionMock).toHaveBeenCalledWith("t1", 95, 300);
+  });
+
+  it("overwrites on each save — a later, shorter position is what gets written", () => {
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    makeHook();
+
+    act(() => {
+      pauseHandler()?.({ trackId: "t1", attempt: 1 });
+    });
+    vi.mocked(audioMock.getCurrentTime).mockReturnValue(420);
+    act(() => {
+      savePlayerSessionNow();
+    });
+
+    expect(recordWatchPositionMock).toHaveBeenLastCalledWith("t1", 420, 300);
+    // Never an accumulated 95+420 = 515, never max(95, 420) as a running sum.
+    expect(recordWatchPositionMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does NOT write when the session save is skipped (0/0 — duration unknown)", () => {
+    vi.mocked(audioMock.getCurrentTime).mockReturnValue(0);
+    vi.mocked(audioMock.getDuration).mockReturnValue(0);
+    makeHook();
+
+    act(() => {
+      savePlayerSessionNow();
+    });
+
+    expect(recordWatchPositionMock).not.toHaveBeenCalled();
+  });
+
+  it("does NOT write when the engine is still on another track (SC6 guard)", () => {
+    vi.mocked(audioMock.getCurrentTrackId).mockReturnValue("t0");
+    makeHook();
+
+    act(() => {
+      pauseHandler()?.();
+    });
+
+    expect(recordWatchPositionMock).not.toHaveBeenCalled();
+  });
+
+  it("does NOT write for an event tagged with a foreign track (R2.1 guard)", () => {
+    makeHook();
+
+    act(() => {
+      pauseHandler()?.({ trackId: "t2", attempt: 9 });
+    });
+
+    expect(recordWatchPositionMock).not.toHaveBeenCalled();
+  });
+
+  it("never awaits the write: a rejected promise does not surface as a save error", () => {
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    recordWatchPositionMock.mockImplementationOnce(() =>
+      Promise.reject(new Error("idb down")),
+    );
+    makeHook();
+
+    act(() => {
+      pauseHandler()?.({ trackId: "t1", attempt: 1 });
+    });
+
+    // The session write still happened (it does not depend on the fan-out),
+    // and the rejection is the history module's to log — not a session error.
+    expect(localStorage.getItem(SESSION_STORAGE_KEY)).not.toBeNull();
+    expect(mockedCaptureError).not.toHaveBeenCalled();
   });
 });
