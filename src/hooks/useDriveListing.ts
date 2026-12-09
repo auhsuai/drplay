@@ -79,7 +79,16 @@ export function useDriveListing({
   currentFolderId: string;
   currentFolderName: string;
   sortOption: string;
-}): { items: DriveItem[]; dbFiles: DriveFile[] | undefined } {
+}): {
+  items: DriveItem[];
+  dbFiles: DriveFile[] | undefined;
+  /** True while the mirror has not answered for this account+folder yet, i.e.
+   * `dbFiles === undefined` for an answer that is still owed. The view needs
+   * this SECOND bit because `items = []` means both "not known yet" and
+   * "genuinely empty", and painting the empty-folder copy over the former is
+   * the intermittent "No playable files in this folder." defect. */
+  isListingPending: boolean;
+} {
   const stripExt = (name: string, isFolder: boolean) =>
     isFolder ? name : stripAudioExtension(name);
 
@@ -117,6 +126,11 @@ export function useDriveListing({
     result !== undefined && result.email === accountEmail
       ? result.rows
       : undefined;
+
+  // "The mirror still owes us an answer" — distinct from "the answer is zero
+  // rows". `undefined` alone cannot carry that on the virtual root (which never
+  // reaches Dexie and is complete on the first frame), hence the explicit flag.
+  const isListingPending = !isVirtualRoot && dbFiles === undefined;
 
   // Items memo: maps rows to DriveItems; the O(n log n) sort runs below on
   // the same memo so a dbFiles change re-maps + re-sorts once.
@@ -169,5 +183,5 @@ export function useDriveListing({
     return sortDriveItems(_items, sortOption, SORT_COLLATOR, cachedTitle);
   }, [dbFiles, currentFolderName, sortOption, isVirtualRoot, rootFolders]);
 
-  return { items, dbFiles };
+  return { items, dbFiles, isListingPending };
 }

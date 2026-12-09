@@ -94,7 +94,7 @@ export function useDriveExplorer(
     searchSort,
     setSearchSort,
   } = useDriveSearch(currentFolderId);
-  const { items } = useDriveListing({
+  const { items, isListingPending } = useDriveListing({
     currentFolderId,
     currentFolderName,
     sortOption,
@@ -267,6 +267,11 @@ export function useDriveExplorer(
 
   return {
     isVirtualRoot,
+    // "The mirror has not answered yet" — MainContent renders the skeleton for
+    // it instead of the empty-folder copy. `filteredItems.length === 0` cannot
+    // stand in for this: it is also the answer for a folder that really is
+    // empty.
+    isListingPending,
     searchQuery,
     setSearchQuery,
     // Search lifecycle (S-03) + trimmed-query flag (S-04) re-exported for the

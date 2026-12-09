@@ -493,6 +493,20 @@ export const MainContent = React.memo(function MainContent({
     });
   }, []);
 
+  // "The Dexie mirror has not answered for this folder yet" — an independent
+  // signal from both `isLoading` (whose lifetime is the fetch effect, and which
+  // therefore survives a tab-switch unmount as a stale false) and from
+  // `filteredItems.length === 0` (which also describes a folder that really is
+  // empty). Without this, the frame between a remount and the first liveQuery
+  // answer rendered the empty-folder copy over a populated folder.
+  // Three exclusions, each mirroring a state that owns its own copy:
+  // - isSearchPending / hasSearchQuery: a search answers from its own result
+  //   set, so the listing has nothing to add (and must not hide "no results").
+  // - listingError: a failed listing renders the retry UI, never a skeleton.
+  const listingPendingField = explorer.isListingPending as boolean | undefined;
+  const isListingPending =
+    listingPendingField === true && !hasSearchQuery && !listingError;
+
   return (
     <main
       ref={mainRef}
@@ -640,6 +654,19 @@ export const MainContent = React.memo(function MainContent({
           >
             <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
             {t("drive.searching")}
+          </div>
+        ) : isListingPending ? (
+          // The Dexie mirror has not answered for this folder yet, so
+          // `filteredItems` is empty because nothing is known — NOT because the
+          // folder holds no playable file. Rendering the empty copy here was the
+          // intermittent "No playable files in this folder." defect: on a tab
+          // remount the store's isLoadingTracks is still the `false` a previous
+          // mount left behind, while the fresh liveQuery needs at least one
+          // IndexedDB round trip (Dexie schedules the querier from
+          // setTimeout(doQuery, 0)). Same skeleton contract as `isLoading`, so
+          // the two loading windows are indistinguishable to the user.
+          <div role="status" aria-label={t("loading")}>
+            <SkeletonRowList rows={skeletonRows} />
           </div>
         ) : explorer.filteredItems.length === 0 ? (
           <div className="text-gray-500 py-10 text-center">
