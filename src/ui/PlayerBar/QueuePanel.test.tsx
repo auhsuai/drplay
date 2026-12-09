@@ -517,6 +517,97 @@ describe("QueuePanel card rows (SongCard clone) + 1 nút close", () => {
   });
 });
 
+describe("QueuePanel row lift parity: menu trigger follows the card (MyDrive SongCard)", () => {
+  // The row menu is a sibling of the card (not nested inside it), so it needs
+  // its own lift to stay glued to the card while hovering. Two things must
+  // hold at once:
+  //   1. the base classes keep it absolute + vertically centered (right-3,
+  //      top-1/2, -translate-y-1/2);
+  //   2. the hover state must re-state the -50% centering AND the lift,
+  //      because Tailwind v4 compiles every translate utility to the SAME
+  //      --tw-translate-y custom property. A plain `group-hover:-translate-y-1`
+  //      would overwrite the calc(1/2 * 100% * -1) centering and drop the
+  //      menu ~half its own height on hover — verified against the v4
+  //      compiler output, not assumed.
+  const MENU_BASE = [
+    "absolute",
+    "right-3",
+    "top-1/2",
+    "-translate-y-1/2",
+  ] as const;
+  const MENU_LIFT = "group-hover:translate-y-[calc(-50%-0.25rem)]";
+
+  // MoreMenu renders <div class="relative"><button aria-haspopup="menu">, so
+  // the trigger's nearest .absolute ancestor is the row's menu wrapper.
+  function menuWrapper(row: HTMLElement): HTMLElement {
+    const trigger = row.querySelector('[aria-haspopup="menu"]');
+    expect(trigger).not.toBeNull();
+    const wrapper = (trigger as HTMLElement).closest(".absolute");
+    expect(wrapper).not.toBeNull();
+    return wrapper as HTMLElement;
+  }
+
+  it("track row: menu wrapper keeps its centering and lifts in sync with the card", () => {
+    renderPanel(true);
+
+    const row = rowFor("Song t1");
+    const card = row.firstElementChild as HTMLElement;
+    const wrapper = menuWrapper(row);
+
+    // Card lifts (unchanged behavior contract) …
+    expect(card.className).toContain("group-hover:-translate-y-1");
+    // … and the menu travels with it.
+    for (const cls of MENU_BASE) expect(wrapper.className).toContain(cls);
+    expect(wrapper.className).toContain(MENU_LIFT);
+    expect(wrapper.className).toContain("transition-all");
+    expect(wrapper.className).toContain("duration-300");
+  });
+
+  it("current row: menu does NOT lift because the current card never lifts", () => {
+    renderPanel(true);
+
+    const row = rowFor("Song t2");
+    expect(row.getAttribute("aria-current")).toBe("true");
+    const card = row.firstElementChild as HTMLElement;
+    const wrapper = menuWrapper(row);
+
+    // The playing card has no lift, so its menu must not move either —
+    // otherwise the trigger would slide out of a card that stays put.
+    expect(card.className).not.toContain("group-hover:-translate-y-1");
+    expect(wrapper.className).not.toContain(MENU_LIFT);
+    // Centering still pinned.
+    for (const cls of MENU_BASE) expect(wrapper.className).toContain(cls);
+  });
+
+  it("folder row: menu wrapper lifts in sync with the card", () => {
+    const F1A = makeTrack("f1a", {
+      folderGroupId: "f1",
+      folderGroupName: "Album F1",
+    });
+    const F1B = makeTrack("f1b", {
+      folderGroupId: "f1",
+      folderGroupName: "Album F1",
+    });
+    usePlayerStore.setState({
+      playbackQueue: [F1A, F1B, makeTrack("loose")],
+      originalQueue: [F1A, F1B, makeTrack("loose")],
+      currentTrack: null,
+      playMode: "normal",
+    });
+    renderPanel();
+
+    const row = screen.getByTestId("queue-folder-row");
+    const card = row.firstElementChild as HTMLElement;
+    const wrapper = menuWrapper(row);
+
+    expect(card.className).toContain("group-hover:-translate-y-1");
+    for (const cls of MENU_BASE) expect(wrapper.className).toContain(cls);
+    expect(wrapper.className).toContain(MENU_LIFT);
+    expect(wrapper.className).toContain("transition-all");
+    expect(wrapper.className).toContain("duration-300");
+  });
+});
+
 describe("QueuePanel folder drill-down", () => {
   const F1A = makeTrack("f1a", {
     folderGroupId: "f1",

@@ -68,8 +68,12 @@ export function QueueFolderRow({
         </div>
       </div>
 
+      {/* Sibling of the card, so it carries its own hover lift (QueueRow
+          parity). The -50% centering is re-stated inside the lift: Tailwind v4
+          maps every translate utility to the same --tw-translate-y, so
+          group-hover:-translate-y-1 would replace the centering. */}
       {!selectionMode && (
-        <div className="absolute right-3 top-1/2 -translate-y-1/2">
+        <div className="absolute right-3 top-1/2 -translate-y-1/2 transition-all duration-300 group-hover:translate-y-[calc(-50%-0.25rem)]">
           <MoreMenu
             variant="queue"
             queueFolder={{ id: folderId, name: folderName }}

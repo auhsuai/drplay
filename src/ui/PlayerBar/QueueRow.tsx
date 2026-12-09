@@ -220,8 +220,17 @@ export function QueueRow({
 
   // Menu lives outside the card (sibling, QueueFolderRow parity): the card is
   // the only click/activation target, the trigger is not nested inside it.
+  // Because it is a sibling it must lift itself to stay glued to the card on
+  // hover; the current row's card never lifts, so its menu must not either.
+  // The lift re-states the -50% centering: Tailwind v4 compiles every
+  // translate utility to the same --tw-translate-y, so a bare
+  // group-hover:-translate-y-1 would overwrite the centering instead of
+  // adding to it.
+  const menuLift = isCurrent
+    ? ""
+    : " transition-all duration-300 group-hover:translate-y-[calc(-50%-0.25rem)]";
   const menu = !selectionMode && (
-    <div className="absolute right-3 top-1/2 -translate-y-1/2">
+    <div className={`absolute right-3 top-1/2 -translate-y-1/2${menuLift}`}>
       <MoreMenu
         variant="queue"
         track={track}
