@@ -21,12 +21,19 @@ import { SkipSegmentsSection } from "./components/SkipSegmentsSection";
 
 import type { ThemeType } from "../../hooks/useTheme";
 import { truncatePathMiddle } from "../../utils/truncatePath";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useDownloadPathSetting } from "./useDownloadPathSetting";
+import { VIEW_SCROLL_IDS, useDriveStore } from "../../store/driveStore";
+import { useViewScrollScope } from "../../hooks/useViewScrollScope";
 import {
   isMetadataFetchEnabled,
   setMetadataFetchEnabled,
 } from "../../utils/metadata/settings";
+
+// How long the Settings scroller waits after the last scroll event before
+// recording its position. A scroll fires dozens of events per gesture and the
+// store only needs the resting position (plus the final one on unmount).
+const SETTINGS_SCROLL_DEBOUNCE_MS = 200;
 
 interface SettingsTabProps {
   theme: ThemeType;
@@ -64,8 +71,92 @@ export function SettingsTab({
   const { downloadPath, isPicking, handlePickDownloadPath } =
     useDownloadPathSetting();
 
+  // --- Tab-switch scroll restore -----------------------------------------
+  // TabContentRouter unmounts this tab when the user opens another one (only
+  // HomeTab is kept alive), so the `<main>` scroller is recreated at
+  // scrollTop 0. Settings has no virtualizer: the plain scrollTop is the whole
+  // state, captured from a debounced scroll listener and restored in a LAYOUT
+  // effect (before paint, so the tab never flashes at the top).
+  //
+  // Scope = account + "settings": account B must not resume account A's
+  // position.
+  const viewScope = useViewScrollScope(VIEW_SCROLL_IDS.settings);
+  const setViewScroll = useDriveStore((state) => state.setViewScroll);
+  const scrollContainerRef = useRef<HTMLElement>(null);
+  const reportTimerRef = useRef<number | null>(null);
+
+  // Restore BEFORE paint. The record is read at effect time (not in a state
+  // initializer) so a mount that happens after another tab already wrote it
+  // still sees the current value. Reading the store imperatively keeps this
+  // out of the render path entirely.
+  //
+  // A plain scroller has one limitation a virtualizer does not: at this point
+  // the browser CLAMPS scrollTop to the height rendered so far, and Settings
+  // sections can render after it (async children, expanded log). The restore is
+  // therefore re-applied on later commits for as long as the user has not
+  // scrolled — see userScrolledRef below — and stops for good at the first real
+  // user scroll, so it can never fight the user.
+  const userScrolledRef = useRef(false);
+  useLayoutEffect(() => {
+    const element = scrollContainerRef.current;
+    if (element === null) return;
+    if (userScrolledRef.current) return;
+    const record = useDriveStore.getState().viewScroll[viewScope];
+    // The key already encodes the account; the scope check is the same
+    // defence the other views apply.
+    if (record === undefined || record.scope !== viewScope) return;
+    if (record.offset <= 0) return;
+    if (element.scrollTop === record.offset) return;
+    element.scrollTop = record.offset;
+  });
+
+  // Capture: debounced write on scroll, plus a synchronous flush on unmount.
+  // The scroll handler reads the element's scrollTop and writes the store —
+  // it never calls setState, so scrolling costs zero re-renders.
+  useLayoutEffect(() => {
+    const element = scrollContainerRef.current;
+    if (element === null) return;
+    const writePosition = () => {
+      if (reportTimerRef.current !== null) {
+        window.clearTimeout(reportTimerRef.current);
+        reportTimerRef.current = null;
+      }
+      setViewScroll(viewScope, {
+        scope: viewScope,
+        offset: element.scrollTop,
+        // No virtualizer: there are no measured rows to carry over.
+        snapshot: [],
+      });
+    };
+    const handleScroll = () => {
+      // A scroll the RESTORE itself performed also fires this event; only a
+      // value disagreeing with the recorded offset proves the user moved.
+      const record = useDriveStore.getState().viewScroll[viewScope];
+      if (record !== undefined && element.scrollTop !== record.offset) {
+        userScrolledRef.current = true;
+      }
+      if (reportTimerRef.current !== null) {
+        window.clearTimeout(reportTimerRef.current);
+      }
+      reportTimerRef.current = window.setTimeout(
+        writePosition,
+        SETTINGS_SCROLL_DEBOUNCE_MS,
+      );
+    };
+    element.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      element.removeEventListener("scroll", handleScroll);
+      // Unmount (the tab switch): carry the final position over. The node is
+      // still readable here — cleanups run before React removes it.
+      writePosition();
+    };
+  }, [setViewScroll, viewScope]);
+
   return (
-    <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto px-8 py-10 relative transition-colors duration-300">
+    <main
+      ref={scrollContainerRef}
+      className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto px-8 py-10 relative transition-colors duration-300"
+    >
       {/* Signature Top Gradient */}
       <div className="absolute top-0 left-0 right-0 h-48 bg-gradient-to-b from-brand-primary/10 to-transparent pointer-events-none" />
 

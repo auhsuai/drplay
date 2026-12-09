@@ -5,7 +5,7 @@ import { updatePlaylist } from "../../utils/playlists";
 import { ImageCropperModal } from "../components/ImageCropperModal";
 import { QueueSelectionToolbar } from "../PlayerBar/QueueSelectionToolbar";
 import { useTranslation } from "react-i18next";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { showErrorToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
 import { SkeletonRowList } from "../components/Skeleton";
@@ -14,6 +14,14 @@ import { usePlaylistSelection } from "./usePlaylistSelection";
 import { usePlaylistArrange } from "./usePlaylistArrange";
 import { PLAYLIST_ROW_HEIGHT } from "./arrangeReorder";
 import { PlaylistTrackList } from "./PlaylistTrackList";
+import { VIEW_SCROLL_IDS, useDriveStore } from "../../store/driveStore";
+import { useViewScrollScope } from "../../hooks/useViewScrollScope";
+
+// How long the list waits after the last scroll notification before recording
+// its resting position. Same value as the My Drive list
+// (VirtualizedSongList.tsx): the store only needs the position at rest, plus
+// the final one on unmount.
+const POSITION_REPORT_DEBOUNCE_MS = 200;
 
 interface PlaylistViewProps {
   playlistId: string;
@@ -84,13 +92,124 @@ export function PlaylistView({
   // pb-3 (12) = 60. The extra 4px over the old 56 reserves room for the
   // 4px hover lift; a transform does not push layout, so a 56px row would
   // overlap the row above when lifted.
+  //
+  // --- Tab-switch scroll restore -----------------------------------------
+  // TabContentRouter unmounts this view when the user leaves the tab (only
+  // HomeTab is kept alive) and remounts it on every playlist change
+  // (`key={activeTab}`), so the scroller + virtualizer are recreated from
+  // scratch. The record below survives and is replayed through the
+  // virtualizer's one-shot mount options — the My Drive pattern (8c1561f3).
+  //
+  // Scope = account + playlist id: playlist A and playlist B keep INDEPENDENT
+  // positions, and account B never resumes account A's.
+  const viewScope = useViewScrollScope(
+    `${VIEW_SCROLL_IDS.playlistPrefix}${playlistId}`,
+  );
+  const setViewScroll = useDriveStore((state) => state.setViewScroll);
+
+  // Read the record ONCE per mount, before anything can write to it. The
+  // playlist itself loads asynchronously (tracks are empty for the first
+  // frame), so the claim is held until rows actually render — see the
+  // consumed-once guard below.
+  const [restoreClaim] = useState<{
+    scope: string;
+    offset: number;
+    snapshot: VirtualItem[];
+  } | null>(() => {
+    const record = useDriveStore.getState().viewScroll[viewScope];
+    // The key already encodes the playlist+account; checking the record's own
+    // scope is the same defence My Drive's restore applies.
+    if (
+      record === undefined ||
+      record.scope !== viewScope ||
+      record.offset <= 0
+    ) {
+      return null;
+    }
+    return {
+      scope: record.scope,
+      offset: record.offset,
+      snapshot: record.snapshot,
+    };
+  });
+  const restoreConsumedRef = useRef(false);
+
+  // --- Position reporting (debounced) ------------------------------------
+  // onChange fires for every observed offset change (many per frame). Parking
+  // the instance in a ref costs nothing and keeps React out of the path; the
+  // measurements snapshot is taken once the list comes to rest.
+  const instanceRef = useRef<{
+    scrollOffset: number | null;
+    takeSnapshot: () => VirtualItem[];
+  } | null>(null);
+  const reportTimerRef = useRef<number | null>(null);
+  const viewScopeRef = useRef(viewScope);
+  useEffect(() => {
+    viewScopeRef.current = viewScope;
+  });
+
+  const flushPosition = useCallback(() => {
+    if (reportTimerRef.current !== null) {
+      window.clearTimeout(reportTimerRef.current);
+      reportTimerRef.current = null;
+    }
+    const instance = instanceRef.current;
+    if (instance === null) return;
+    setViewScroll(viewScopeRef.current, {
+      scope: viewScopeRef.current,
+      offset: instance.scrollOffset ?? 0,
+      snapshot: instance.takeSnapshot(),
+    });
+  }, [setViewScroll]);
+
   // eslint-disable-next-line react-hooks/incompatible-library -- the react-hooks compiler cannot analyze @tanstack/react-virtual's internals; the options object is a plain data bag and the hook result is used normally below.
   const rowVirtualizer = useVirtualizer({
     count: tracks.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => PLAYLIST_ROW_HEIGHT,
     overscan: 3,
+    // Consumed on the first measurement pass only, so they can never fight a
+    // later user scroll (virtual-core index.d.ts:72 initialOffset,
+    // :78 initialMeasurementsCache).
+    initialOffset: restoreClaim?.offset ?? 0,
+    initialMeasurementsCache: restoreClaim?.snapshot ?? [],
+    onChange: (instance) => {
+      instanceRef.current = instance;
+      if (reportTimerRef.current !== null) {
+        window.clearTimeout(reportTimerRef.current);
+      }
+      reportTimerRef.current = window.setTimeout(() => {
+        reportTimerRef.current = null;
+        flushPosition();
+      }, POSITION_REPORT_DEBOUNCE_MS);
+    },
   });
+
+  // Rows are on screen: the mount-time options have been consumed, so a later
+  // remount of the list (a playlist reload, an arrange commit, a delete) must
+  // not replay a position the user has left — and a PENDING restore has to be
+  // applied by hand. Unlike My Drive (which mounts its list only when rows
+  // exist), this view mounts the virtualizer with count=0 while the playlist
+  // loads, and a real browser clamps the mount-time initialOffset to the
+  // header-only scroll height — 0. Re-applying once, now that rows exist, is
+  // what makes the saved pixel survive. One shot, guarded by the consume-once
+  // ref, so it can never fight a later user scroll.
+  useEffect(() => {
+    if (restoreConsumedRef.current) return;
+    if (tracks.length === 0) return;
+    restoreConsumedRef.current = true;
+    if (restoreClaim === null) return;
+    rowVirtualizer.scrollToOffset(restoreClaim.offset);
+  }, [restoreClaim, rowVirtualizer, tracks.length]);
+
+  // Unmount capture (tab switch or playlist change): cleanups run BEFORE the
+  // nodes are removed, and the virtualizer still holds its last offset +
+  // measurements, so the view reports where it stood.
+  useEffect(() => {
+    return () => {
+      flushPosition();
+    };
+  }, [flushPosition]);
 
   if (!playlist) {
     if (!isLoadSettled) {

@@ -1,5 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
-import { myDriveScopeKey, useDriveStore } from "./driveStore";
+import {
+  myDriveScopeKey,
+  useDriveStore,
+  viewScrollScope,
+  VIEW_SCROLL_IDS,
+} from "./driveStore";
 
 // Regression for the My Drive empty-state flash (RC-B): the store used to
 // initialize isLoadingTracks=false, so the first render of MainContent showed
@@ -85,6 +90,81 @@ describe("driveStore My Drive restore record contract", () => {
     expect(myDriveScopeKey("a@example.com", "root")).not.toBe(
       myDriveScopeKey("a@example.com", "folder-1"),
     );
+  });
+});
+
+describe("driveStore viewScroll contract (tab views other than My Drive)", () => {
+  it("ships with viewScroll = {} (nothing recorded yet)", async () => {
+    vi.resetModules();
+    const { useDriveStore: freshStore } = await import("./driveStore");
+    expect(freshStore.getState().viewScroll).toEqual({});
+  });
+
+  it("setViewScroll stores a record under its scope and removes it on null", () => {
+    useDriveStore.setState({ viewScroll: {} });
+    const scope = viewScrollScope(VIEW_SCROLL_IDS.likedSongs, "a@example.com");
+    useDriveStore.getState().setViewScroll(scope, {
+      scope,
+      offset: 640,
+      snapshot: [],
+    });
+    expect(useDriveStore.getState().viewScroll[scope]?.offset).toBe(640);
+
+    useDriveStore.getState().setViewScroll(scope, null);
+    expect(useDriveStore.getState().viewScroll[scope]).toBeUndefined();
+  });
+
+  it("keeps one entry per view: writing one scope never disturbs another", () => {
+    useDriveStore.setState({ viewScroll: {} });
+    const liked = viewScrollScope(VIEW_SCROLL_IDS.likedSongs, "a@example.com");
+    const settings = viewScrollScope(VIEW_SCROLL_IDS.settings, "a@example.com");
+    const playlistA = viewScrollScope(
+      `${VIEW_SCROLL_IDS.playlistPrefix}pl-a`,
+      "a@example.com",
+    );
+
+    useDriveStore.getState().setViewScroll(liked, {
+      scope: liked,
+      offset: 100,
+      snapshot: [],
+    });
+    useDriveStore.getState().setViewScroll(settings, {
+      scope: settings,
+      offset: 200,
+      snapshot: [],
+    });
+    useDriveStore.getState().setViewScroll(playlistA, {
+      scope: playlistA,
+      offset: 300,
+      snapshot: [],
+    });
+
+    useDriveStore.getState().setViewScroll(settings, null);
+
+    const state = useDriveStore.getState().viewScroll;
+    expect(state[liked]?.offset).toBe(100);
+    expect(state[settings]).toBeUndefined();
+    expect(state[playlistA]?.offset).toBe(300);
+  });
+
+  it("viewScrollScope separates accounts and views (no cross-restore)", () => {
+    const aLiked = viewScrollScope(VIEW_SCROLL_IDS.likedSongs, "a@example.com");
+    const bLiked = viewScrollScope(VIEW_SCROLL_IDS.likedSongs, "b@example.com");
+    const aSettings = viewScrollScope(
+      VIEW_SCROLL_IDS.settings,
+      "a@example.com",
+    );
+    const aPlaylistA = viewScrollScope(
+      `${VIEW_SCROLL_IDS.playlistPrefix}pl-a`,
+      "a@example.com",
+    );
+    const aPlaylistB = viewScrollScope(
+      `${VIEW_SCROLL_IDS.playlistPrefix}pl-b`,
+      "a@example.com",
+    );
+
+    const all = [aLiked, bLiked, aSettings, aPlaylistA, aPlaylistB];
+    expect(new Set(all).size).toBe(all.length);
   });
 });
 

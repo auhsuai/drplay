@@ -56,6 +56,50 @@ export function myDriveScopeKey(
   return `${accountEmail}|${folderId}`;
 }
 
+/**
+ * Position of any OTHER tab-level view (Liked Songs, one playlist, Settings),
+ * captured while the view is alive so a tab switch — which unmounts it — can
+ * put the user back where they were. Same idea as DriveScrollState, minus the
+ * fields only the paginated Drive listing needs (page/sort/search).
+ *
+ * `snapshot` is TanStack Virtual's measurements cache (takeSnapshot(),
+ * virtual-core index.d.ts:188), empty for a plain scroller like Settings, which
+ * needs nothing but the offset.
+ */
+export interface ViewScrollState {
+  /** Account + view identity the position belongs to (viewScrollScope). */
+  scope: string;
+  /** scrollTop of the view's scroll container at capture time. */
+  offset: number;
+  /** Measured virtual items (row sizes) usable as initialMeasurementsCache. */
+  snapshot: VirtualItem[];
+}
+
+/**
+ * Stable ids of the non-Drive tab views. One constant per view so a typo can
+ * never silently create a second scope that never restores.
+ */
+export const VIEW_SCROLL_IDS = {
+  likedSongs: "liked-songs",
+  settings: "settings",
+  // A playlist is one view per id: the prefix keeps `playlist_<id>` from ever
+  // colliding with a static view id above.
+  playlistPrefix: "playlist:",
+} as const;
+
+/**
+ * Identity of one scrollable tab view: account + view id.
+ *
+ * The account is part of the key for the same reason as myDriveScopeKey —
+ * logout → login of ANOTHER account must not resume the previous account's
+ * position (the view id is identical across accounts, unlike a Drive folder
+ * id). The view id itself carries the playlist id, so playlist A and playlist
+ * B get separate records and can never inherit each other's offset.
+ */
+export function viewScrollScope(viewId: string, accountEmail: string): string {
+  return `${accountEmail}|${viewId}`;
+}
+
 interface DriveState {
   /** The folder the app was told to treat as its root (null = plain My Drive). */
   appRootFolder: string | null;
@@ -100,6 +144,13 @@ interface DriveState {
    * drift apart.
    */
   myDriveScroll: DriveScrollState | null;
+  /**
+   * Positions of the other scrollable tab views, keyed by scope
+   * (viewScrollScope: account + view id). Each view owns its entry, so playlist
+   * A and playlist B keep independent positions and a second account never
+   * sees the first one's. In-memory only — a reload starts at the top.
+   */
+  viewScroll: Record<string, ViewScrollState>;
 
   /**
    * Pin the app root folder (user picks a folder to limit the library to).
@@ -144,6 +195,11 @@ interface DriveState {
       | null
       | ((prev: DriveScrollState | null) => DriveScrollState | null),
   ) => void;
+  /**
+   * Store (or clear, with null) the position of one tab view. The entry is
+   * keyed by `scope`; other views' entries are left untouched.
+   */
+  setViewScroll: (scope: string, value: ViewScrollState | null) => void;
 }
 
 // Drive root folder id lives in utils/driveConstants.ts (shared with the
@@ -181,6 +237,8 @@ export const useDriveStore = create<DriveState>((set) => ({
   // localStorage/Dexie — a reload starts at the top (this bug is about tab
   // switches within one session).
   myDriveScroll: null,
+  // No view has recorded a position yet. In-memory only, like myDriveScroll.
+  viewScroll: {},
 
   setAppRootFolder: (appRootFolder) => {
     set({ appRootFolder });
@@ -223,5 +281,15 @@ export const useDriveStore = create<DriveState>((set) => ({
       myDriveScroll:
         typeof value === "function" ? value(state.myDriveScroll) : value,
     }));
+  },
+  setViewScroll: (scope, value) => {
+    set((state) => {
+      const next: Record<string, ViewScrollState> = {};
+      for (const [key, record] of Object.entries(state.viewScroll)) {
+        if (key !== scope) next[key] = record;
+      }
+      if (value !== null) next[scope] = value;
+      return { viewScroll: next };
+    });
   },
 }));
