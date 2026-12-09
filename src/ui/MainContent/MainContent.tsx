@@ -1,6 +1,7 @@
-import React, { useRef, useEffect, useCallback } from "react";
+import React, { useRef, useEffect, useCallback, useState } from "react";
 import type { Track } from "../../types";
 import { useTranslation } from "react-i18next";
+import type { VirtualItem } from "@tanstack/react-virtual";
 import { FolderSelectionScreen } from "../FolderSelection/FolderSelectionScreen";
 
 import { clearPrefetchedStreams } from "../../utils/streamPrefetcher";
@@ -8,12 +9,14 @@ import { TABS, type TabKey } from "../../utils/driveConstants";
 
 import {
   VirtualizedSongList,
+  type SongListPosition,
   type VirtualizedSongListHandle,
 } from "./components/VirtualizedSongList";
 import { BulkDeleteConfirmModal } from "./components/BulkDeleteConfirmModal";
 import { NewFolderModal } from "./components/NewFolderModal";
 
 import { useDriveExplorer } from "../../hooks/useDriveExplorer";
+import { useMyDriveScope } from "../../hooks/useMyDriveScope";
 import { useBulkDownload } from "../../hooks/useBulkDownload";
 import { DownloadToast } from "../components/MoreMenu/DownloadToast";
 import { DownloadFab } from "./components/DownloadFab";
@@ -172,6 +175,102 @@ export const MainContent = React.memo(function MainContent({
 
   // Virtualizer is now isolated inside VirtualizedSongList
   const virtualizedListRef = useRef<VirtualizedSongListHandle>(null);
+
+  // --- Tab-switch scroll restore (My Drive) ------------------------------
+  // TabContentRouter unmounts this whole view when the user opens another tab,
+  // so the `<main>` scroller and the virtualizer die with it. The list reports
+  // its resting position (debounced) plus a final one on unmount; this record
+  // is the only thing that survives, and the next mount replays it through the
+  // virtualizer's one-shot initialOffset / initialMeasurementsCache options.
+  const myDriveScope = useMyDriveScope(currentFolderId);
+  const setMyDriveScroll = useDriveStore((state) => state.setMyDriveScroll);
+
+  // Read the record ONCE per mount, before anything can write to it: the
+  // virtualizer consumes these options on its own first measurement pass, and
+  // a value produced later by this same mount must never feed back into the
+  // instance that is already alive. The identity it was captured for rides
+  // along, so a folder/page/sort change BEFORE the rows arrive cannot replay a
+  // position that belongs to a listing the user already left.
+  const [restoreCandidate] = useState<{
+    scope: string;
+    page: number;
+    sortOption: string;
+    offset: number;
+    snapshot: VirtualItem[];
+  } | null>(() => {
+    const record = useDriveStore.getState().myDriveScroll;
+    if (record === null) return null;
+    // Restore only when the record describes exactly the rows about to be
+    // rendered: same account+folder, same page, same sort, plain listing.
+    if (
+      record.scope !== myDriveScope ||
+      record.page !== explorer.currentPage ||
+      record.sortOption !== sortOption ||
+      record.searchQuery !== "" ||
+      record.offset <= 0
+    ) {
+      return null;
+    }
+    // A live highlight for THIS folder owns the viewport: the user asked to be
+    // taken to a specific row, which outranks a remembered offset.
+    if (
+      highlightedFileId != null &&
+      highlightedFileId.folderId === currentFolderId
+    ) {
+      return null;
+    }
+    return {
+      scope: record.scope,
+      page: record.page,
+      sortOption: record.sortOption,
+      offset: record.offset,
+      snapshot: record.snapshot,
+    };
+  });
+
+  // The saved position is for the FIRST list this mount renders. Once that
+  // list is on screen it has already consumed the options, so later renders
+  // (and any later remount of the list — an empty folder that fills in, or a
+  // result-set change) must not resurrect a position the user has left. An
+  // empty folder at mount keeps the value, so "rows arrive late" still
+  // restores. A ref, not state: handing the position over is not a reason to
+  // re-render.
+  const restoreConsumedRef = useRef(false);
+  const hasListRows = explorer.filteredItems.length > 0;
+  useEffect(() => {
+    if (hasListRows) restoreConsumedRef.current = true;
+  }, [hasListRows]);
+  const restoreStillApplies =
+    !restoreConsumedRef.current &&
+    restoreCandidate !== null &&
+    restoreCandidate.scope === myDriveScope &&
+    restoreCandidate.page === explorer.currentPage &&
+    restoreCandidate.sortOption === sortOption;
+  const restoreForList = restoreStillApplies
+    ? { offset: restoreCandidate.offset, snapshot: restoreCandidate.snapshot }
+    : null;
+
+  const handlePositionChange = useCallback(
+    (position: SongListPosition) => {
+      setMyDriveScroll({
+        scope: myDriveScope,
+        page: explorer.currentPage,
+        sortOption,
+        // A search result set is a different listing: record it verbatim so a
+        // restore can tell it apart from the plain folder listing ("").
+        searchQuery: explorer.searchQuery,
+        offset: position.offset,
+        snapshot: position.snapshot,
+      });
+    },
+    [
+      myDriveScope,
+      explorer.currentPage,
+      explorer.searchQuery,
+      setMyDriveScroll,
+      sortOption,
+    ],
+  );
 
   useHighlightScroll({
     mainRef,
@@ -598,6 +697,8 @@ export const MainContent = React.memo(function MainContent({
               isPlaying={isPlaying}
               onRefresh={onRefresh}
               onRemoveItem={onRemoveItem}
+              restorePosition={restoreForList}
+              onPositionChange={handlePositionChange}
               isSelectionMode={explorer.isSelectionMode}
               selectedIds={explorer.selectedIds}
               setSelectedIds={explorer.setSelectedIds}

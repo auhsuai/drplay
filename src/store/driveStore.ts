@@ -1,10 +1,59 @@
 import { create } from "zustand";
+import type { VirtualItem } from "@tanstack/react-virtual";
 import { ROOT_FOLDER_ID, MY_DRIVE_TAB } from "../utils/driveConstants";
 import type { RootFolder } from "../utils/rootFolders";
 
 interface FolderHistoryItem {
   id: string;
   name: string;
+}
+
+/**
+ * Position of the My Drive listing, kept OUTSIDE the component tree.
+ * TabContentRouter unmounts <MainContent> when the user leaves the My Drive
+ * tab, which destroys the `<main>` scroll container, the page state and the
+ * virtualizer instance; this record is what survives that unmount so the next
+ * mount can put the user back where they were.
+ *
+ * Everything that decides WHICH rows are on screen is part of the record, and
+ * a mismatch on any of it means "do not restore":
+ *  - `scope` — account + folder (myDriveScopeKey): another folder, or another
+ *    account after logout/login, is simply another listing;
+ *  - `page` — the listing is paginated (ITEMS_PER_PAGE rows per page), so an
+ *    offset only describes the rows of the page it was captured on;
+ *  - `sortOption` / `searchQuery` — re-sorting or searching replaces those
+ *    rows with different ones, which leaves the offset pointing nowhere.
+ *
+ * `snapshot` is TanStack Virtual's own measurements cache (takeSnapshot(),
+ * virtual-core index.d.ts:188): it carries the measured row sizes so the
+ * restored offset lands on the same pixel instead of an estimate-derived
+ * approximation. In-memory only — a reload starts at the top.
+ */
+export interface DriveScrollState {
+  /** Account+folder the position belongs to (myDriveScopeKey). */
+  scope: string;
+  /** 1-based page the offset was captured on. */
+  page: number;
+  /** Listing sort the rows were captured with ("name", "modifiedTime desc", …). */
+  sortOption: string;
+  /** Search query active at capture time ("" = plain folder listing). */
+  searchQuery: string;
+  /** scrollTop of the listing container at capture time. */
+  offset: number;
+  /** Measured virtual items (row sizes) usable as initialMeasurementsCache. */
+  snapshot: VirtualItem[];
+}
+
+/**
+ * Identity of one My Drive view. The account is part of it because logout →
+ * login of ANOTHER account reuses the same root folder id: without it, the
+ * next account would resume where the previous one was.
+ */
+export function myDriveScopeKey(
+  accountEmail: string,
+  folderId: string,
+): string {
+  return `${accountEmail}|${folderId}`;
 }
 
 interface DriveState {
@@ -43,6 +92,14 @@ interface DriveState {
   /** True when the last folder listing failed (network / Drive API error).
    * The list must then show a retry state, never the "folder empty" copy. */
   listingError: boolean;
+  /**
+   * Position of the My Drive listing, captured while the list is alive so a
+   * tab switch (which unmounts the whole view) can put the user back on the
+   * same rows. ONE record carries everything the restore decision needs
+   * (scope, page, sort, search, offset, measurements) so the fields can never
+   * drift apart.
+   */
+  myDriveScroll: DriveScrollState | null;
 
   /**
    * Pin the app root folder (user picks a folder to limit the library to).
@@ -76,6 +133,17 @@ interface DriveState {
   setIsLoadingTracks: (isLoading: boolean) => void;
   /** Set/clear the recoverable folder-listing failure flag. */
   setListingError: (listingError: boolean) => void;
+  /**
+   * Store (or clear) the My Drive view position. Passing a function folds the
+   * previous record with the same `scope`; a record for another scope starts
+   * from null (a new view, not a continuation of the old one).
+   */
+  setMyDriveScroll: (
+    value:
+      | DriveScrollState
+      | null
+      | ((prev: DriveScrollState | null) => DriveScrollState | null),
+  ) => void;
 }
 
 // Drive root folder id lives in utils/driveConstants.ts (shared with the
@@ -109,6 +177,10 @@ export const useDriveStore = create<DriveState>((set) => ({
   // Starting false flashed the "no audio" empty state for one frame (RC-B).
   isLoadingTracks: true,
   listingError: false,
+  // No captured position yet: in-memory only, deliberately NOT persisted to
+  // localStorage/Dexie — a reload starts at the top (this bug is about tab
+  // switches within one session).
+  myDriveScroll: null,
 
   setAppRootFolder: (appRootFolder) => {
     set({ appRootFolder });
@@ -145,5 +217,11 @@ export const useDriveStore = create<DriveState>((set) => ({
   },
   setListingError: (listingError) => {
     set({ listingError });
+  },
+  setMyDriveScroll: (value) => {
+    set((state) => ({
+      myDriveScroll:
+        typeof value === "function" ? value(state.myDriveScroll) : value,
+    }));
   },
 }));

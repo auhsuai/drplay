@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { useDriveStore } from "./driveStore";
+import { myDriveScopeKey, useDriveStore } from "./driveStore";
 
 // Regression for the My Drive empty-state flash (RC-B): the store used to
 // initialize isLoadingTracks=false, so the first render of MainContent showed
@@ -35,6 +35,56 @@ describe("driveStore listingError contract", () => {
     expect(useDriveStore.getState().listingError).toBe(true);
     useDriveStore.getState().setListingError(false);
     expect(useDriveStore.getState().listingError).toBe(false);
+  });
+});
+
+describe("driveStore My Drive restore record contract", () => {
+  it("ships with myDriveScroll = null (fresh session starts at the top)", async () => {
+    vi.resetModules();
+    const { useDriveStore: freshStore } = await import("./driveStore");
+    expect(freshStore.getState().myDriveScroll).toBeNull();
+  });
+
+  it("setMyDriveScroll stores the record and accepts an updater", () => {
+    useDriveStore.setState({ myDriveScroll: null });
+    useDriveStore.getState().setMyDriveScroll({
+      scope: "me@example.com|root",
+      page: 2,
+      sortOption: "name",
+      searchQuery: "",
+      offset: 640,
+      snapshot: [],
+    });
+    expect(useDriveStore.getState().myDriveScroll).toEqual({
+      scope: "me@example.com|root",
+      page: 2,
+      sortOption: "name",
+      searchQuery: "",
+      offset: 640,
+      snapshot: [],
+    });
+
+    useDriveStore
+      .getState()
+      .setMyDriveScroll((prev) =>
+        prev === null ? null : { ...prev, offset: 0 },
+      );
+    expect(useDriveStore.getState().myDriveScroll?.offset).toBe(0);
+
+    useDriveStore.getState().setMyDriveScroll(null);
+    expect(useDriveStore.getState().myDriveScroll).toBeNull();
+  });
+
+  it("myDriveScopeKey separates accounts that share a folder id", () => {
+    expect(myDriveScopeKey("a@example.com", "root")).not.toBe(
+      myDriveScopeKey("b@example.com", "root"),
+    );
+    expect(myDriveScopeKey("a@example.com", "root")).toBe(
+      myDriveScopeKey("a@example.com", "root"),
+    );
+    expect(myDriveScopeKey("a@example.com", "root")).not.toBe(
+      myDriveScopeKey("a@example.com", "folder-1"),
+    );
   });
 });
 

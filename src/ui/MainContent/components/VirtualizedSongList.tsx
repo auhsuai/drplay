@@ -1,6 +1,11 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { useVirtualizer, type ScrollToOptions } from "@tanstack/react-virtual";
+import {
+  useVirtualizer,
+  type ScrollToOptions,
+  type VirtualItem,
+  type Virtualizer,
+} from "@tanstack/react-virtual";
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
 import { SongCard } from "./SongCard";
@@ -14,11 +19,25 @@ const ROW_ESTIMATED_SIZE_PX = 92;
 // screenful, same step QueueList uses.
 const PAGE_STEP = 10;
 
+// How long the list waits after the last scroll notification before reporting
+// its resting position to the parent. A scroll fires many notifications per
+// frame and every one would otherwise allocate a measurements snapshot; the
+// parent only needs the position at rest (and, on unmount, the final one).
+const POSITION_REPORT_DEBOUNCE_MS = 200;
+
 const rowId = (index: number): string => `song-row-${String(index)}`;
 
 export type VirtualizedSongListHandle = {
   scrollToIndex: (index: number, options?: ScrollToOptions) => void;
 };
+
+/** The list position a parent needs to put the user back after a remount. */
+export interface SongListPosition {
+  /** scrollTop of the scrolling element (the virtualizer's scrollOffset). */
+  offset: number;
+  /** Measured rows, usable as the next instance's initialMeasurementsCache. */
+  snapshot: VirtualItem[];
+}
 
 export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   items,
@@ -43,6 +62,8 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onBulkDownloadClick,
   hideRowMenus = false,
   hideRowColumns = false,
+  restorePosition,
+  onPositionChange,
   ref,
 }: {
   items: DriveItem[];
@@ -75,9 +96,50 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   // date/size, and the column header is hidden there — two "—" placeholders
   // would float with nothing above them).
   hideRowColumns?: boolean;
+  /**
+   * Position captured before the previous unmount of this list (same folder
+   * AND same page), restored through the virtualizer's one-shot mount options.
+   * Only pass it when the rows it describes are the rows about to render.
+   */
+  restorePosition?: SongListPosition | null | undefined;
+  /** Reports the resting list position (debounced) and the final one on unmount. */
+  onPositionChange?: ((position: SongListPosition) => void) | undefined;
   ref?: React.Ref<VirtualizedSongListHandle>;
 }) {
   const { t } = useTranslation();
+
+  // --- Position reporting (debounced) -------------------------------------
+  // The virtualizer notifies on every observed offset change (many times per
+  // frame while scrolling). Taking a measurements snapshot there would
+  // allocate on every notification, so the notification only parks the
+  // instance in a ref and (re)arms a timer; the snapshot is taken once, when
+  // the list comes to rest. Nothing here touches React state, so a scroll can
+  // never trigger a re-render loop.
+  const onPositionChangeRef = React.useRef(onPositionChange);
+  React.useEffect(() => {
+    onPositionChangeRef.current = onPositionChange;
+  });
+  const instanceRef = React.useRef<Virtualizer<HTMLElement, Element> | null>(
+    null,
+  );
+  const reportTimerRef = React.useRef<number | null>(null);
+
+  // Deliver the parked position now: on unmount the parent is about to be
+  // destroyed but its callback is still valid, and the store write is exactly
+  // what has to survive the teardown.
+  const flushPosition = React.useCallback(() => {
+    if (reportTimerRef.current !== null) {
+      window.clearTimeout(reportTimerRef.current);
+      reportTimerRef.current = null;
+    }
+    const instance = instanceRef.current;
+    if (instance === null) return;
+    onPositionChangeRef.current?.({
+      offset: instance.scrollOffset ?? 0,
+      snapshot: instance.takeSnapshot(),
+    });
+  }, []);
+
   const rowVirtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollElementRef.current,
@@ -86,6 +148,26 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
     getItemKey: (index: number) => items[index]?.id ?? index,
     useFlushSync: false,
     directDomUpdates: true,
+    // Both are consumed by the virtualizer's FIRST measurement pass only, so
+    // they can never fight a later user scroll: the initial offset is what
+    // _willUpdate feeds to _scrollToOffset on mount, and pairing it with the
+    // measurements cache is what makes the restored pixel exact
+    // (virtual-core index.d.ts:72 initialOffset, :78 initialMeasurementsCache).
+    initialOffset: restorePosition?.offset ?? 0,
+    initialMeasurementsCache: restorePosition?.snapshot ?? [],
+    onChange: (instance) => {
+      // Runs outside React's render path (useFlushSync is off). Only the
+      // instance is parked here — no state, so no re-render per frame; the
+      // snapshot is taken when the list comes to rest, see the timer effect.
+      instanceRef.current = instance;
+      if (reportTimerRef.current !== null) {
+        window.clearTimeout(reportTimerRef.current);
+      }
+      reportTimerRef.current = window.setTimeout(() => {
+        reportTimerRef.current = null;
+        flushPosition();
+      }, POSITION_REPORT_DEBOUNCE_MS);
+    },
   });
 
   React.useImperativeHandle(ref, () => ({
@@ -93,6 +175,20 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
       rowVirtualizer.scrollToIndex(index, options);
     },
   }));
+
+  // Unmount capture. React runs cleanups BEFORE removing the nodes, and the
+  // virtualizer instance (a stable state value) still holds its last observed
+  // scrollOffset + measurements, so the list can report where it stood even
+  // though the scroll container is about to disappear. This is the moment the
+  // tab switch destroys the view; the store write is what survives it.
+  // The deps are the identity of this list: a different folder/page remounts
+  // through the parent, but flushing on those changes too keeps the record
+  // pointing at rows that really were on screen.
+  React.useEffect(() => {
+    return () => {
+      flushPosition();
+    };
+  }, [flushPosition]);
 
   const virtualItems = rowVirtualizer.getVirtualItems();
 

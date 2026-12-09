@@ -1,10 +1,11 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useDriveListing } from "./useDriveListing";
 import { useDriveOnDemandFetch } from "./useDriveOnDemandFetch";
 import { useDriveSearch } from "./useDriveSearch";
 import { useDriveBulkOps } from "./useDriveBulkOps";
 import { useDriveStore } from "../store/driveStore";
 import { useAuthStore } from "../store/authStore";
+import { useMyDriveScope } from "./useMyDriveScope";
 import { getCurrentUserEmail } from "../utils/storageKeys";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 
@@ -36,10 +37,39 @@ export function useDriveExplorer(
   onRemoveItem?: (id: string) => void,
   sortOption: string = "name_natural",
 ) {
-  const [currentPage, setCurrentPage] = useState(1);
-
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  // ---------------------------------------------------------------------
+  // Pagination state is LIFTED into the tab-switch restore record
+  // (approach B: local state whose initial value comes from the store).
+  //
+  // Why: TabContentRouter UNMOUNTS <MainContent> when the user leaves the My
+  // Drive tab, so this hook runs fresh on the way back. A plain useState(1)
+  // would return the user to page 1 of a listing that is paginated
+  // (ITEMS_PER_PAGE rows per page) while the restored scroll offset still
+  // refers to the rows of the page they left — the restored pixel would land
+  // on different rows entirely. Reading the page back from the SAME record
+  // that carries the offset keeps the two inseparable.
+  //
+  // The hook's public shape is unchanged (`currentPage` + `setCurrentPage` in
+  // the full SetStateAction form), so MainContent and PaginationControls keep
+  // their call sites untouched. The record itself is written by MainContent
+  // (the only owner of the scroll container), never during this hook's render.
+  // ---------------------------------------------------------------------
+  const scopeKey = useMyDriveScope(currentFolderId);
+  const [currentPage, setCurrentPage] = useState(() => {
+    const record = useDriveStore.getState().myDriveScroll;
+    // Only a record from THIS listing can supply a starting page: another
+    // folder/account, or a different result set (sort/search), means the page
+    // the user was on no longer describes what is about to render.
+    return record !== null &&
+      record.scope === scopeKey &&
+      record.sortOption === sortOption &&
+      record.searchQuery === ""
+      ? record.page
+      : 1;
+  });
 
   // The virtual root lists configured roots only: selection (and the bulk
   // operations it drives) has no valid target there. Enforce it at the state
@@ -165,6 +195,9 @@ export function useDriveExplorer(
       setSearchQuery("");
     }
     setCurrentPage(1);
+    // No store write in this render-time block (it would be a render side
+    // effect). The reset effect right below drops the captured position, since
+    // it describes rows that are no longer on screen.
     // Selection is scoped to the result set that produced it: bulk ops run on
     // raw selectedIds, so a stale set surviving a scope change would
     // delete/move items that are no longer visible. Clear it on every reset
@@ -183,7 +216,12 @@ export function useDriveExplorer(
   // adjustment pattern as the reset block above; the max(…, 1) floor parks an
   // emptied list on page 1. Mobile's single MAX_SAFE_INTEGER page makes this
   // a no-op there.
-  const safeCurrentPage = Math.min(currentPage, Math.max(totalPages, 1));
+  //
+  // No clamp while the result set is still empty: that is the "Dexie has not
+  // answered yet" frame after a remount, and clamping there would erase a
+  // restored page before the rows it refers to ever arrive.
+  const safeCurrentPage =
+    totalPages === 0 ? currentPage : Math.min(currentPage, totalPages);
   if (safeCurrentPage !== currentPage) {
     setCurrentPage(safeCurrentPage);
   }
@@ -196,6 +234,36 @@ export function useDriveExplorer(
       ),
     [filteredItems, safeCurrentPage],
   );
+
+  // Mirror the committed page into the restore record — the only durable place
+  // across the tab unmount — so page and offset can never disagree. Reaching
+  // here with the SAME page of the SAME result set is a no-op (the record's
+  // offset/snapshot are left untouched); any change of page or of the result
+  // set drops them, because they described rows that are no longer on screen.
+  const setMyDriveScroll = useDriveStore((state) => state.setMyDriveScroll);
+  useEffect(() => {
+    setMyDriveScroll((prev) => {
+      if (
+        prev !== null &&
+        prev.scope === scopeKey &&
+        prev.sortOption === sortOption &&
+        prev.searchQuery === searchQuery &&
+        prev.page === safeCurrentPage
+      ) {
+        return prev;
+      }
+      // A different page or a different result set: the previous offset points
+      // at rows that are gone.
+      return {
+        scope: scopeKey,
+        page: safeCurrentPage,
+        sortOption,
+        searchQuery,
+        offset: 0,
+        snapshot: [],
+      };
+    });
+  }, [safeCurrentPage, scopeKey, searchQuery, setMyDriveScroll, sortOption]);
 
   return {
     isVirtualRoot,
