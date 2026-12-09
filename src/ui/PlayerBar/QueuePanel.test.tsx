@@ -697,7 +697,7 @@ describe("QueuePanel folder drill-down", () => {
       .map((b) => b.textContent?.trim() ?? "");
   }
 
-  it("folder row có menu: mở thấy đúng Navigate + Remove Folder from Queue, không mở drill-down", () => {
+  it("folder row có menu: mở thấy đúng Navigate + Copy link + Remove Folder from Queue, không mở drill-down", () => {
     seedFolderQueue();
     renderPanel();
 
@@ -707,9 +707,10 @@ describe("QueuePanel folder drill-down", () => {
     expect(screen.queryByRole("button", { name: en.queue.back })).toBeNull();
     expect(screen.queryByText("Song f1a")).toBeNull();
     expect(screen.getByTestId("queue-folder-row")).toBeTruthy();
-    // Exactly the 2 folder actions — no download/playlist/remove-single leak.
+    // Exactly the 3 folder actions — no download/playlist/remove-single leak.
     expect(openMenuButtonNames()).toEqual([
       en.menu.navigate,
+      en.menu.copy_link,
       en.queue.remove_folder,
     ]);
   });
@@ -784,6 +785,7 @@ describe("QueuePanel folder drill-down", () => {
 
     expect(openMenuButtonNames()).toEqual([
       en.menu.download_song,
+      en.menu.copy_link,
       en.menu.navigate,
       en.queue.remove_from_queue,
       en.menu.add_to_playlist,

@@ -11,6 +11,7 @@ import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
+import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
 
 interface DefaultMenuItemsProps {
@@ -65,6 +66,13 @@ export function DefaultMenuItems({
   setShowMoveScreen,
   t,
 }: DefaultMenuItemsProps) {
+  // One row, two sources: an explorer row carries the Drive item (canonical id
+  // + folder flag), a track-only row (e.g. Liked Songs) still has the Drive
+  // file id in `track.id`. Both present is the normal explorer case and the ids
+  // are the same value, so this must stay ONE row, never two.
+  const copyLinkId = driveItem?.id ?? track?.id;
+  const copyLinkIsFolder = driveItem?.isFolder ?? false;
+
   return (
     <>
       {driveItem && token && (
@@ -179,6 +187,18 @@ export function DefaultMenuItems({
             onClose?.();
           }}
           className={MENU_ITEM_BASE_CLASS}
+        />
+      )}
+
+      {/* After Download, as specified. Gated on the row's own id, NOT on the
+          token: copying a Drive web link needs no API call. */}
+      {copyLinkId !== undefined && (
+        <CopyLinkMenuItem
+          fileId={copyLinkId}
+          isFolder={copyLinkIsFolder}
+          setIsOpen={setIsOpen}
+          onClose={onClose}
+          t={t}
         />
       )}
     </>

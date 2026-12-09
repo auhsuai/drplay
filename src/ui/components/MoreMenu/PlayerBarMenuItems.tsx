@@ -2,6 +2,7 @@ import { Download, List, MapPin, SkipForward } from "lucide-react";
 import type { Track } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
+import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
 
 interface PlayerBarMenuItemsProps {
@@ -52,6 +53,8 @@ export function PlayerBarMenuItems({
             }}
             className={MENU_ITEM_BASE_CLASS}
           />
+
+          <CopyLinkMenuItem fileId={track.id} setIsOpen={setIsOpen} t={t} />
 
           <MoreMenuItem
             icon={MapPin}

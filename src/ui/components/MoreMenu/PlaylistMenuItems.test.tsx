@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 describe("PlaylistMenuItems", () => {
-  it("renders exactly Select multiple / Show file location / Remove from playlist (no file-management items)", () => {
+  it("renders exactly Select multiple / Show file location / Copy link / Remove from playlist (no file-management items)", () => {
     renderItems();
 
     expect(
@@ -48,6 +48,7 @@ describe("PlaylistMenuItems", () => {
     ).toEqual([
       "menu.select_multiple",
       "menu.navigate",
+      "menu.copy_link",
       "remove_from_playlist",
     ]);
 

@@ -193,7 +193,7 @@ describe("MoreMenu recent variant", () => {
     expect(screen.getByRole("button", { name: "More actions" })).toBeTruthy();
   });
 
-  it("shows exactly 4 curated items (Delete / Download file / Add to playlist / Show file location) and no Select Multiple or Move to", () => {
+  it("shows exactly 5 curated items (Delete / Download file / Copy link / Add to playlist / Show file location) and no Select Multiple or Move to", () => {
     render(
       <MoreMenu
         variant="recent"
@@ -205,6 +205,7 @@ describe("MoreMenu recent variant", () => {
     openTrigger();
     expect(menuItemNames().sort()).toEqual([
       "Add to playlist",
+      "Copy link",
       "Delete",
       "Download file",
       "Show file location",
@@ -230,6 +231,7 @@ describe("MoreMenu recent variant", () => {
     openTrigger();
     expect(menuItemNames().sort()).toEqual([
       "Add to playlist",
+      "Copy link",
       "Download file",
       "Show file location",
     ]);
@@ -240,6 +242,7 @@ describe("MoreMenu recent variant", () => {
     openTrigger();
     expect(menuItemNames().sort()).toEqual([
       "Add to playlist",
+      "Copy link",
       "Download file",
       "Show file location",
     ]);
@@ -348,10 +351,11 @@ describe("MoreMenu recent variant", () => {
 });
 
 describe("MoreMenu playlist variant", () => {
-  it("shows exactly 3 curated items (Select Multiple / Show file location / Remove from playlist) and no file-management or shared Add to playlist", () => {
+  it("shows exactly 4 curated items (Select Multiple / Show file location / Copy link / Remove from playlist) and no file-management or shared Add to playlist", () => {
     render(<MoreMenu variant="playlist" track={makeTrack()} />);
     openTrigger();
     expect(menuItemNames().sort()).toEqual([
+      "Copy link",
       "Remove from playlist",
       "Select multiple items",
       "Show file location",
@@ -491,7 +495,7 @@ describe("MoreMenu sidebarPlaylist variant", () => {
 });
 
 describe("MoreMenu default variant regression (file list)", () => {
-  it("keeps the original 6 items (Select Multiple / Add to Queue / Move to / Delete / Download / Add to playlist) plus Skip segments", () => {
+  it("keeps the original 6 items (Select Multiple / Add to Queue / Move to / Delete / Download / Add to playlist) plus Skip segments and Copy link", () => {
     render(
       <MoreMenu track={makeTrack()} driveItem={makeDriveItem()} token="tok" />,
     );
@@ -499,6 +503,7 @@ describe("MoreMenu default variant regression (file list)", () => {
     expect(menuItemNames().sort()).toEqual([
       "Add to playlist",
       "Add to queue",
+      "Copy link",
       "Delete",
       "Download file",
       "Move to…",
@@ -520,6 +525,7 @@ describe("MoreMenu default variant regression (file list)", () => {
     expect(menuItemNames().sort()).toEqual([
       "Add to playlist",
       "Add to queue",
+      "Copy link",
       "Delete",
       "Download file",
       "Move to…",
@@ -595,11 +601,12 @@ describe("MoreMenu default variant add-to-queue item", () => {
 });
 
 describe("MoreMenu playerbar variant regression", () => {
-  it("keeps the original 2 track items (Download file / Show file location) plus shared Add to playlist, no Delete", () => {
+  it("keeps the original 2 track items (Download file / Show file location) plus shared Add to playlist and Copy link, no Delete", () => {
     render(<MoreMenu isPlayerBarMode track={makeTrack()} />);
     openTrigger();
     expect(menuItemNames().sort()).toEqual([
       "Add to playlist",
+      "Copy link",
       "Download file",
       "Show file location",
       "Skip segments…",
@@ -809,11 +816,13 @@ describe("MoreMenu WAI-ARIA roles + keyboard navigation (P2-08)", () => {
     pressOnActive("ArrowDown");
     expect(document.activeElement).toBe(items[2]);
     pressOnActive("ArrowDown");
-    expect(document.activeElement).toBe(items[3]); // Add to playlist (last)
+    expect(document.activeElement).toBe(items[3]); // Show file location
+    pressOnActive("ArrowDown");
+    expect(document.activeElement).toBe(items[4]); // Add to playlist (last)
     pressOnActive("ArrowDown"); // last -> first
     expect(document.activeElement).toBe(items[0]);
     pressOnActive("ArrowUp"); // first -> last
-    expect(document.activeElement).toBe(items[3]);
+    expect(document.activeElement).toBe(items[4]);
   });
 
   it("Home/End jump to the first/last enabled item", () => {
@@ -822,7 +831,7 @@ describe("MoreMenu WAI-ARIA roles + keyboard navigation (P2-08)", () => {
     const items = menuItems();
 
     pressOnActive("End");
-    expect(document.activeElement).toBe(items[3]);
+    expect(document.activeElement).toBe(items[4]);
     pressOnActive("Home");
     expect(document.activeElement).toBe(items[0]);
   });
@@ -841,20 +850,22 @@ describe("MoreMenu WAI-ARIA roles + keyboard navigation (P2-08)", () => {
     const items = menuItems();
     expect(items.map((item) => item.textContent?.trim())).toEqual([
       "Download file",
+      "Copy link",
       "Show file location",
       "Remove from Queue",
       "Remove Folder from Queue",
       "Add to playlist",
     ]);
-    expect(items[2]?.tabIndex).toBe(-1);
+    expect(items[3]?.tabIndex).toBe(-1);
     // P2-08-5: disable is now announced (aria-disabled) instead of the
     // native attribute, which would hide the item from keyboard/SR.
-    expect(items[2]?.getAttribute("aria-disabled")).toBe("true");
-    expect(items[2]?.hasAttribute("disabled")).toBe(false);
+    expect(items[3]?.getAttribute("aria-disabled")).toBe("true");
+    expect(items[3]?.hasAttribute("disabled")).toBe(false);
 
+    pressOnActive("ArrowDown"); // -> Copy link
     pressOnActive("ArrowDown"); // -> Show file location
-    pressOnActive("ArrowDown"); // skips the disabled entry
-    expect(document.activeElement).toBe(items[3]);
+    pressOnActive("ArrowDown"); // skips the disabled entry -> Remove Folder
+    expect(document.activeElement).toBe(items[4]);
   });
 
   it("ArrowDown/ArrowUp on the trigger open the menu and focus first/last item", () => {

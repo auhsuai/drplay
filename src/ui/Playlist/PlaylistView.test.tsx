@@ -54,6 +54,8 @@ vi.mock("lucide-react", () => {
     "SquareCheckBig",
     "MapPin",
     "ListX",
+    // Copy-link row (CopyLinkMenuItem).
+    "Link",
     // Queue selection building blocks
     "Check",
     "Square",
@@ -352,7 +354,7 @@ describe("PlaylistView playlist row menu + selection mode", () => {
     return row as HTMLElement;
   }
 
-  it("right-click opens the playlist menu (3 items) and does not dispatch locate-file", async () => {
+  it("right-click opens the playlist menu (4 items) and does not dispatch locate-file", async () => {
     mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
     const locateSpy = vi.fn();
     window.addEventListener("locate-file", locateSpy);
@@ -367,6 +369,7 @@ describe("PlaylistView playlist row menu + selection mode", () => {
     ).toEqual([
       "Select multiple items",
       "Show file location",
+      "Copy link",
       "Remove from playlist",
     ]);
     expect(

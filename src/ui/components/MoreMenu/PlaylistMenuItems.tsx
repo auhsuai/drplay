@@ -1,6 +1,7 @@
 import { ListX, MapPin, SquareCheckBig } from "lucide-react";
 import type { Track } from "../../../types";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
+import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
 
 interface PlaylistMenuItemsProps {
@@ -49,6 +50,13 @@ export function PlaylistMenuItems({
         label={t("menu.navigate")}
         onClick={handleNavigateClick}
         className={MENU_ITEM_BASE_CLASS}
+      />
+
+      <CopyLinkMenuItem
+        fileId={track.id}
+        setIsOpen={setIsOpen}
+        onClose={onClose}
+        t={t}
       />
 
       <MoreMenuItem

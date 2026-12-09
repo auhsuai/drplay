@@ -1,6 +1,7 @@
 import { Download, FolderMinus, ListX, MapPin } from "lucide-react";
 import type { Track } from "../../../types";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
+import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
 
 interface QueueMenuItemsProps {
@@ -48,6 +49,13 @@ export function QueueMenuItems({
           className={MENU_ITEM_BASE_CLASS}
         />
 
+        <CopyLinkMenuItem
+          fileId={queueFolder.id}
+          isFolder
+          setIsOpen={setIsOpen}
+          t={t}
+        />
+
         {onRemoveFolderFromQueue && (
           <MoreMenuItem
             icon={FolderMinus}
@@ -76,6 +84,8 @@ export function QueueMenuItems({
             }}
             className={MENU_ITEM_BASE_CLASS}
           />
+
+          <CopyLinkMenuItem fileId={track.id} setIsOpen={setIsOpen} t={t} />
 
           <MoreMenuItem
             icon={MapPin}

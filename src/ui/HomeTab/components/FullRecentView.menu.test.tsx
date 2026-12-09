@@ -202,6 +202,7 @@ describe("FullRecentView menu delete flow", () => {
     );
     expect(names.sort()).toEqual([
       "Add to playlist",
+      "Copy link",
       "Delete",
       "Download file",
       "Show file location",

@@ -2,6 +2,7 @@ import { Download, MapPin, Trash2 } from "lucide-react";
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
+import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
 
 interface RecentMenuItemsProps {
@@ -57,6 +58,13 @@ export function RecentMenuItems({
               onClose?.();
             }}
             className={MENU_ITEM_BASE_CLASS}
+          />
+
+          <CopyLinkMenuItem
+            fileId={track.id}
+            setIsOpen={setIsOpen}
+            onClose={onClose}
+            t={t}
           />
 
           <MoreMenuItem
