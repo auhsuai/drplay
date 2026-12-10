@@ -21,6 +21,8 @@ import {
   getMostVisitedFolders,
 } from "./history";
 import * as errorLog from "./errorLog";
+import { metadataRowPrefix } from "./metadata/cacheKeys";
+import { getCurrentUserEmail } from "./storageKeys";
 import {
   addFavorite,
   getFavorites,
@@ -44,6 +46,16 @@ const TRACK2: Track = {
 function setUser(email: string | null) {
   if (email) localStorage.setItem("drplay_current_user_email", email);
   else localStorage.removeItem("drplay_current_user_email");
+}
+
+// Metadata rows are ACCOUNT-SCOPED (C11): the primary key is
+// `metadata_<currentUserEmail>_<fileId>`. The discoveries fixtures run under
+// whatever account the test set (beforeEach: none -> "default").
+function metaPrefix(): string {
+  return metadataRowPrefix(getCurrentUserEmail());
+}
+function metaKey(id: string): string {
+  return `${metaPrefix()}${id}`;
 }
 
 async function clearAll() {
@@ -154,9 +166,9 @@ describe("history (Dexie-backed)", () => {
 
   it("getRandomDiscoveries reads metadataCache entries", async () => {
     await db.metadataCache.bulkPut([
-      { key: "metadata_a", entry: { version: 2, data: { v: 8 }, ts: 1 } },
-      { key: "metadata_b", entry: { version: 2, data: { v: 8 }, ts: 2 } },
-      { key: "metadata_c", entry: { version: 2, data: { v: 8 }, ts: 3 } },
+      { key: metaKey("a"), entry: { version: 2, data: { v: 8 }, ts: 1 } },
+      { key: metaKey("b"), entry: { version: 2, data: { v: 8 }, ts: 2 } },
+      { key: metaKey("c"), entry: { version: 2, data: { v: 8 }, ts: 3 } },
     ]);
 
     const discoveries = await getRandomDiscoveries();
@@ -165,10 +177,40 @@ describe("history (Dexie-backed)", () => {
     expect(ids).toEqual(["a", "b", "c"]);
   });
 
+  it("getRandomDiscoveries is ACCOUNT-SCOPED (C11): only the current account's rows, ids without the email", async () => {
+    setUser("a@x.com");
+    await db.metadataCache.bulkPut([
+      { key: metaKey("song-a"), entry: { version: 2, data: { v: 8 }, ts: 1 } },
+      // An underscore in the local-part must not be mistaken for a separator.
+      {
+        key: "metadata_john_doe@x.com_f9",
+        entry: { version: 2, data: { v: 8 }, ts: 2 },
+      },
+    ]);
+    setUser("b@x.com");
+    await db.metadataCache.bulkPut([
+      { key: metaKey("song-b"), entry: { version: 2, data: { v: 8 }, ts: 3 } },
+    ]);
+
+    // Back to A: B's row must not appear, and A's ids are bare Drive ids.
+    setUser("a@x.com");
+    const forA = await getRandomDiscoveries();
+    expect(forA.map((t) => t.id)).toEqual(["song-a"]);
+    expect(forA[0]?.id).not.toContain("@");
+
+    // And B only ever sees its own row.
+    setUser("b@x.com");
+    expect((await getRandomDiscoveries()).map((t) => t.id)).toEqual(["song-b"]);
+
+    // The underscore-email account parses its own key correctly.
+    setUser("john_doe@x.com");
+    expect((await getRandomDiscoveries()).map((t) => t.id)).toEqual(["f9"]);
+  });
+
   it("getRandomDiscoveries returns [] when only v:9 placeholders exist", async () => {
     await db.metadataCache.bulkPut([
-      { key: "metadata_a", entry: { version: 2, data: { v: 9 }, ts: 1 } },
-      { key: "metadata_b", entry: { version: 2, data: { v: 9 }, ts: 2 } },
+      { key: metaKey("a"), entry: { version: 2, data: { v: 9 }, ts: 1 } },
+      { key: metaKey("b"), entry: { version: 2, data: { v: 9 }, ts: 2 } },
     ]);
 
     const discoveries = await getRandomDiscoveries();
@@ -177,9 +219,9 @@ describe("history (Dexie-backed)", () => {
 
   it("getRandomDiscoveries keeps only v:8 real entries when mixed with v:9 placeholders", async () => {
     await db.metadataCache.bulkPut([
-      { key: "metadata_a", entry: { version: 2, data: { v: 8 }, ts: 1 } },
-      { key: "metadata_ph", entry: { version: 2, data: { v: 9 }, ts: 2 } },
-      { key: "metadata_b", entry: { version: 2, data: { v: 8 }, ts: 3 } },
+      { key: metaKey("a"), entry: { version: 2, data: { v: 8 }, ts: 1 } },
+      { key: metaKey("ph"), entry: { version: 2, data: { v: 9 }, ts: 2 } },
+      { key: metaKey("b"), entry: { version: 2, data: { v: 8 }, ts: 3 } },
     ]);
 
     const discoveries = await getRandomDiscoveries();
@@ -189,9 +231,9 @@ describe("history (Dexie-backed)", () => {
 
   it("getRandomDiscoveries skips entries without data.v without crashing", async () => {
     await db.metadataCache.bulkPut([
-      { key: "metadata_old", entry: { version: 2, data: {}, ts: 1 } },
-      { key: "metadata_undef", entry: { version: 2, ts: 2 } },
-      { key: "metadata_a", entry: { version: 2, data: { v: 8 }, ts: 3 } },
+      { key: metaKey("old"), entry: { version: 2, data: {}, ts: 1 } },
+      { key: metaKey("undef"), entry: { version: 2, ts: 2 } },
+      { key: metaKey("a"), entry: { version: 2, data: { v: 8 }, ts: 3 } },
     ]);
 
     const discoveries = await getRandomDiscoveries();
@@ -201,19 +243,19 @@ describe("history (Dexie-backed)", () => {
 
   it("B07-1 regression: corrupt cache envelopes are skipped without wiping the valid discoveries", async () => {
     await db.metadataCache.bulkPut([
-      { key: "metadata_null_entry", entry: null },
-      { key: "metadata_null_data", entry: { version: 2, data: null, ts: 2 } },
+      { key: metaKey("null_entry"), entry: null },
+      { key: metaKey("null_data"), entry: { version: 2, data: null, ts: 2 } },
       {
-        key: "metadata_nonnum_v",
+        key: metaKey("nonnum_v"),
         entry: { version: 2, data: { v: "8" }, ts: 3 },
       },
       {
-        key: "metadata_stale_version",
+        key: metaKey("stale_version"),
         entry: { version: 1, data: { v: 8 }, ts: 4 },
       },
-      { key: "metadata_scalar_entry", entry: "garbage" },
-      { key: "metadata_real_a", entry: { version: 2, data: { v: 8 }, ts: 6 } },
-      { key: "metadata_real_b", entry: { version: 2, data: { v: 8 }, ts: 7 } },
+      { key: metaKey("scalar_entry"), entry: "garbage" },
+      { key: metaKey("real_a"), entry: { version: 2, data: { v: 8 }, ts: 6 } },
+      { key: metaKey("real_b"), entry: { version: 2, data: { v: 8 }, ts: 7 } },
     ]);
 
     const discoveries = await getRandomDiscoveries();
@@ -225,7 +267,7 @@ describe("history (Dexie-backed)", () => {
     const rows: MetadataCacheRow[] = [];
     for (let i = 0; i < 20; i++) {
       rows.push({
-        key: `metadata_${String(i)}`,
+        key: metaKey(String(i)),
         entry: { version: 2, data: { v: 8 }, ts: i },
       });
     }
@@ -237,7 +279,7 @@ describe("history (Dexie-backed)", () => {
     const ids = discoveries.map((t) => t.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of ids) {
-      expect(rows.some((r) => r.key === `metadata_${id}`)).toBe(true);
+      expect(rows.some((r) => r.key === metaKey(id))).toBe(true);
     }
   });
 
@@ -245,13 +287,13 @@ describe("history (Dexie-backed)", () => {
     const rows: MetadataCacheRow[] = [];
     for (let i = 0; i < 15; i++) {
       rows.push({
-        key: `metadata_real_${String(i)}`,
+        key: metaKey(`real_${String(i)}`),
         entry: { version: 2, data: { v: 8 }, ts: i },
       });
     }
     for (let i = 0; i < 40; i++) {
       rows.push({
-        key: `metadata_ph_${String(i)}`,
+        key: metaKey(`ph_${String(i)}`),
         entry: { version: 2, data: { v: 9 }, ts: 1000 + i },
       });
     }
@@ -262,7 +304,7 @@ describe("history (Dexie-backed)", () => {
     const validIds = new Set(
       rows
         .filter((r) => (r.entry as { data?: { v?: number } }).data?.v === 8)
-        .map((r) => r.key.replace("metadata_", "")),
+        .map((r) => r.key.slice(metaPrefix().length)),
     );
     const ids = discoveries.map((t) => t.id);
     for (const id of ids) {
@@ -274,7 +316,7 @@ describe("history (Dexie-backed)", () => {
   it("getRandomDiscoveries does not materialize the whole metadataCache table (no toArray full scan)", async () => {
     for (let i = 0; i < 5; i++) {
       await db.metadataCache.put({
-        key: `metadata_${String(i)}`,
+        key: metaKey(String(i)),
         entry: { version: 2, data: { v: 8 }, ts: i },
       });
     }

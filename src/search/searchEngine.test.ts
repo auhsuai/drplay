@@ -21,6 +21,9 @@ const ROOT_ID = "root";
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const META_VERSION = 2;
 const META_PLACEHOLDER_VERSION = 9;
+// The account every fixture row belongs to (C11: metadata rows are keyed
+// `metadata_<email>_<fileId>`), matching makeFile()'s userEmail.
+const DEFAULT_OWNER = "default";
 
 function makeFile(
   id: string,
@@ -78,7 +81,7 @@ function buildIndex(
   files: DriveFile[],
   rows: MetadataCacheRow[] = [],
 ): ReturnType<typeof buildSearchIndex> {
-  return buildSearchIndex(files, loadRealMetadata(rows));
+  return buildSearchIndex(files, loadRealMetadata(rows, DEFAULT_OWNER));
 }
 
 // Every query needs a scope now (fail-closed engine) — there is no unscoped
@@ -144,16 +147,16 @@ describe("searchEngine", () => {
 
   it("5. indexes real metadata (v<9) but not placeholders", () => {
     const rows = [
-      makeMetaRow("metadata_f2", makeRealMeta("Nỗi buồn", "Ca sĩ X")),
-      makeMetaRow("metadata_f2", makePlaceholderMeta("01 - abc.mp3")),
+      makeMetaRow("metadata_default_f2", makeRealMeta("Nỗi buồn", "Ca sĩ X")),
+      makeMetaRow("metadata_default_f2", makePlaceholderMeta("01 - abc.mp3")),
     ];
-    const real = loadRealMetadata(rows);
+    const real = loadRealMetadata(rows, DEFAULT_OWNER);
     // same file key: only the real v:5 entry survives the version filter
     expect(real.size).toBe(1);
     expect(real.get("f2")?.title).toBe("Nỗi buồn");
 
     const placeholderOnly = makeMetaRow(
-      "metadata_f3",
+      "metadata_default_f3",
       makePlaceholderMeta("02 - xyz.mp3"),
     );
     const index = buildSearchIndex(
@@ -162,7 +165,7 @@ describe("searchEngine", () => {
         makeFile("f3", "02 - xyz.mp3"),
         makeFile("f4", "Noi buon.mp3"),
       ],
-      loadRealMetadata([...rows, placeholderOnly]),
+      loadRealMetadata([...rows, placeholderOnly], DEFAULT_OWNER),
     );
 
     // real metadata title/artist are searchable
@@ -187,23 +190,26 @@ describe("searchEngine", () => {
 
   it("5b. loadRealMetadata skips malformed envelopes (null/corrupt/stale/placeholder)", () => {
     const rows: MetadataCacheRow[] = [
-      { key: "metadata_null_entry", entry: null },
-      { key: "metadata_scalar_entry", entry: "garbage" },
-      { key: "metadata_no_version", entry: { data: makeRealMeta("x", "y") } },
+      { key: "metadata_default_null_entry", entry: null },
+      { key: "metadata_default_scalar_entry", entry: "garbage" },
       {
-        key: "metadata_stale_version",
+        key: "metadata_default_no_version",
+        entry: { data: makeRealMeta("x", "y") },
+      },
+      {
+        key: "metadata_default_stale_version",
         entry: { version: 1, data: makeRealMeta("x", "y"), ts: 0 },
       },
       {
-        key: "metadata_null_data",
+        key: "metadata_default_null_data",
         entry: { version: META_VERSION, data: null, ts: 0 },
       },
       {
-        key: "metadata_nonnum_v",
+        key: "metadata_default_nonnum_v",
         entry: { version: META_VERSION, data: { v: "8" }, ts: 0 },
       },
       {
-        key: "metadata_placeholder",
+        key: "metadata_default_placeholder",
         entry: {
           version: META_VERSION,
           data: makePlaceholderMeta("ph.mp3"),
@@ -211,7 +217,7 @@ describe("searchEngine", () => {
         },
       },
       {
-        key: "metadata_ok",
+        key: "metadata_default_ok",
         entry: {
           version: META_VERSION,
           data: makeRealMeta("Real", "Artist"),
@@ -219,9 +225,47 @@ describe("searchEngine", () => {
         },
       },
     ];
-    const real = loadRealMetadata(rows);
+    const real = loadRealMetadata(rows, DEFAULT_OWNER);
     expect([...real.keys()]).toEqual(["ok"]);
     expect(real.get("ok")?.title).toBe("Real");
+  });
+
+  it("5c. loadRealMetadata is ACCOUNT-SCOPED (C11): another owner's rows never decorate a file", () => {
+    const rows = [
+      makeMetaRow("metadata_a@x.com_f1", makeRealMeta("A Title", "A Artist")),
+      makeMetaRow("metadata_b@x.com_f9", makeRealMeta("B Title", "B Artist")),
+      // A pre-C11 row (`metadata_<id>`, no owner) is unreachable through any
+      // owner prefix — that is the migration story: no rewrite needed, the
+      // row simply never matches again.
+      makeMetaRow("metadata_legacy-id", makeRealMeta("Legacy", "Old")),
+    ];
+
+    // Each owner only ever sees its OWN row — the exact leak this fixes:
+    // before scoping, `b@x.com` was served A's title for the same fileId.
+    const forB = loadRealMetadata(rows, "b@x.com");
+    expect([...forB.keys()]).toEqual(["f9"]);
+    expect(forB.get("f1")).toBeUndefined();
+    // No account known (`null`): decorate NOTHING (fail closed).
+    expect(loadRealMetadata(rows, null).size).toBe(0);
+
+    const forA = loadRealMetadata(rows, "a@x.com");
+    expect([...forA.keys()]).toEqual(["f1"]);
+    expect(forA.get("f1")?.title).toBe("A Title");
+    // The legacy owner-less row is invisible to EVERY owner (its key cannot
+    // start with `metadata_<email>_`) — no migration is required for it.
+    expect(forA.has("legacy-id")).toBe(false);
+
+    // Prefix slicing must survive an email whose local-part contains "_"
+    // (a naive split on "_" would yield "doe@x.com" / "f7" fragments).
+    const underscoreRows = [
+      makeMetaRow(
+        "metadata_john_doe@x.com_f7",
+        makeRealMeta("Underscore Title", "U"),
+      ),
+    ];
+    const forJohnDoe = loadRealMetadata(underscoreRows, "john_doe@x.com");
+    expect([...forJohnDoe.keys()]).toEqual(["f7"]);
+    expect(forJohnDoe.get("f7")?.title).toBe("Underscore Title");
   });
 
   it("6. matches folders by name, returning both files and folders", () => {

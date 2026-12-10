@@ -9,11 +9,11 @@ import {
   JPEG_MIME,
   MAX_LRU_CACHE,
   MAX_MEM_CACHE,
-  METADATA_KEY_PREFIX,
   METADATA_LRU_KEY,
   META_MODULE,
   V_PLACEHOLDER,
 } from "./constants";
+import { metadataRowKey } from "./cacheKeys";
 import { clearNetworkCooldown } from "./cooldown";
 import type { CacheEntry, CachedMetadata } from "./types";
 
@@ -177,7 +177,12 @@ export function cacheTrackMetadata(
   const idbEntry: CachedMetadata = canPersistFullPicture(entry)
     ? { ...stored, pictureDataFull: entry.pictureDataFull }
     : stored;
-  setCache(`${METADATA_KEY_PREFIX}${fileId}`, idbEntry).catch((e: unknown) => {
+  // IDB key is ACCOUNT-SCOPED (C11): `${prefix}${email}_${fileId}`. The memory
+  // cache below stays keyed by the bare fileId — many readers (SongCard,
+  // NowPlaying, TrackInfo, cover repair) read the mem map directly by fileId,
+  // and an account switch wipes the mem layers before any other account can
+  // read them (clearAllMetadataCache / wipePersistedMetadataCache).
+  setCache(metadataRowKey(fileId), idbEntry).catch((e: unknown) => {
     logMeta("warn", `cache-set-failed: ${classifyMetaError(e).message}`);
   });
   return entry;
@@ -271,13 +276,18 @@ export function clearAllMetadataCache(): void {
 }
 
 /**
- * Account-boundary wipe (logout): metadataCache IDB rows carry NO userEmail
- * (every other per-user table moved to [userEmail+id] in schema v7), so rows
- * left behind by user A would be served to user B. Metadata is re-fetchable
- * cache data, so instead of a schema migration this wipes EVERYTHING: the mem
- * layers (via clearAllMetadataCache semantics) + the persisted localStorage
- * LRU list + all metadataCache rows in IndexedDB (Table.clear). Best-effort:
- * individual failures are logged and never reject — logout must proceed.
+ * Account-boundary wipe (logout): metadataCache IDB rows are keyed
+ * `metadata_<email>_<fileId>` (C11 — the table has no userEmail column of its
+ * own), so user A's rows are unreachable from user B's account WITHOUT a wipe:
+ * every read/write goes through cacheKeys.metadataRowKey(). This wipe is
+ * therefore no longer the ONLY line of defence — it is the cleanup half that
+ * keeps a logged-out account's rows from sitting on disk until the LRU evicts
+ * them.
+ *
+ * It clears the mem layers (via clearAllMetadataCache semantics) + the
+ * persisted localStorage LRU list + all metadataCache rows in IndexedDB
+ * (Table.clear) best-effort: individual failures are logged and never reject —
+ * logout must proceed.
  */
 export async function wipePersistedMetadataCache(): Promise<void> {
   clearMemMetadataCaches();

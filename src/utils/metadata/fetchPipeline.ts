@@ -130,6 +130,14 @@ async function getTrackMetadataImpl(
   name?: string,
   signal?: AbortSignal,
   forceNetwork: boolean = false,
+  /**
+   * Called when the persisted cache answered with a STALE row (older than
+   * METADATA_CACHE_TTL_MS). The stale entry is still returned to this caller
+   * immediately — the callback lets the api layer revalidate it in the
+   * background (B8 stale-while-revalidate). Never invoked for forceNetwork
+   * reads: that path has no cache read at all.
+   */
+  onStaleEntry?: (fileId: string) => void,
 ): Promise<CachedMetadata> {
   // fileId with no cached entry is undefined at runtime — guard it.
   const memEntry = getMemCacheEntry(fileId);
@@ -139,9 +147,14 @@ async function getTrackMetadataImpl(
 
   const safeName = name ?? FALLBACK_AUDIO_FILENAME;
 
-  const cachedEntry = await readCachedEntry(fileId, forceNetwork);
-  if (cachedEntry) {
-    return cachedEntry;
+  // `_size` (NOT the guarded `size` below) is passed through: the size guard
+  // must run for any caller that knows the file size, including the ones that
+  // are served straight from this cache read before the size<=0 placeholder
+  // path.
+  const cached = await readCachedEntry(fileId, forceNetwork, _size);
+  if (cached) {
+    if (cached.stale) onStaleEntry?.(fileId);
+    return cached.entry;
   }
 
   // Phase A: a VIDEO file is not an audio-metadata problem, so it never

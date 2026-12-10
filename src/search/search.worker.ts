@@ -251,8 +251,10 @@ function errorMessage(prefix: string, err: unknown): string {
 // only ever sees the ACTIVE owner's rows — the email rides on every query
 // frame (activeOwnerEmail above) because the worker realm has no localStorage.
 // This is the single filter point shared by the real worker and the inline
-// executor; the metadataCache is intentionally NOT scoped (its keys are
-// globally unique fileIds and rows carry no userEmail).
+// executor. Metadata rows are scoped the SAME way (C11): they are keyed
+// `metadata_<email>_<fileId>`, so loadRealMetadata() only accepts the active
+// owner's prefix — a rebuild for user A can never decorate A's files with user
+// B's parsed titles/covers. With no owner (`null`) it decorates nothing.
 async function performRebuild(deps: SearchWorkerDeps): Promise<boolean> {
   const generation = rebuildGeneration;
   const owner = activeOwnerEmail;
@@ -260,7 +262,7 @@ async function performRebuild(deps: SearchWorkerDeps): Promise<boolean> {
     deps.db.files.toArray(),
     deps.db.metadataCache.toArray(),
   ]);
-  const realMeta = loadRealMetadata(metaRows);
+  const realMeta = loadRealMetadata(owner === null ? [] : metaRows, owner);
   if (generation !== rebuildGeneration || owner !== activeOwnerEmail) {
     // An invalidate (or an owner switch) landed while the DB reads were in
     // flight: this snapshot is already stale, so don't publish it — the next

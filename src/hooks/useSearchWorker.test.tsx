@@ -5,6 +5,7 @@ import { act, renderHook } from "@testing-library/react";
 import { db, type DriveFile } from "../db/db";
 import { useAuthStore } from "../store/authStore";
 import { captureError } from "../utils/errorLog";
+import { metadataRowKey } from "../utils/metadata/cacheKeys";
 import { SYNC_EVENT_NAMES } from "../utils/proSyncManager";
 import { resetSearchWorkerState } from "../search/search.worker";
 import type {
@@ -794,7 +795,7 @@ describe("useSearchWorker", () => {
     // Real metadata lands via putCacheEntry-style row put (production path:
     // setCache -> db.metadataCache.put fires the 'creating'/'updating' hook).
     await db.metadataCache.put({
-      key: "metadata_f-meta",
+      key: metadataRowKey("f-meta"),
       entry: {
         version: 2,
         data: {
@@ -832,7 +833,7 @@ describe("useSearchWorker", () => {
   it("25. metadataCache delete invalidates too (evicted title disappears from search)", async () => {
     await db.files.bulkPut([makeFile("f-del", "01 - raw.mp3")]);
     await db.metadataCache.put({
-      key: "metadata_f-del",
+      key: metadataRowKey("f-del"),
       entry: {
         version: 2,
         data: {
@@ -855,7 +856,7 @@ describe("useSearchWorker", () => {
 
     // Production delete paths: LRU evict (delete) / wipePersistedMetadataCache
     // (clear) — both fire the 'deleting' hook.
-    await db.metadataCache.delete("metadata_f-del");
+    await db.metadataCache.delete(metadataRowKey("f-del"));
     await flush(320);
 
     // Refined query reaches the executor -> stale index rebuilds WITHOUT the
@@ -881,7 +882,7 @@ describe("useSearchWorker", () => {
     // final result being correct).
     for (let i = 0; i < 5; i += 1) {
       await db.metadataCache.put({
-        key: `metadata_f-c`,
+        key: metadataRowKey("f-c"),
         entry: {
           version: 2,
           data: {
@@ -1414,7 +1415,7 @@ describe("useSearchWorker", () => {
     expect(view.result.current.hits).toEqual([]);
 
     await db.metadataCache.put({
-      key: "metadata_f-meta-live",
+      key: metadataRowKey("f-meta-live"),
       entry: {
         version: 2,
         data: {
@@ -1440,7 +1441,7 @@ describe("useSearchWorker", () => {
   it("50. metadataCache delete refreshes live hits too (evicted title disappears)", async () => {
     await db.files.bulkPut([makeFile("f-meta-gone", "01 - raw.mp3")]);
     await db.metadataCache.put({
-      key: "metadata_f-meta-gone",
+      key: metadataRowKey("f-meta-gone"),
       entry: {
         version: 2,
         data: {
@@ -1461,7 +1462,7 @@ describe("useSearchWorker", () => {
     await flush(250);
     expect(view.result.current.hits.map((h) => h.id)).toEqual(["f-meta-gone"]);
 
-    await db.metadataCache.delete("metadata_f-meta-gone");
+    await db.metadataCache.delete(metadataRowKey("f-meta-gone"));
     await flushRefresh();
 
     expect(view.result.current.hits).toEqual([]);

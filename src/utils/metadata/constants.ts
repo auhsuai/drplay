@@ -37,6 +37,13 @@ export const MAX_LRU_CACHE = 100;
 export const CACHE_VERSION = 2;
 export const INFLIGHT_TIMEOUT = 30_000;
 
+// How long a persisted metadata row is trusted as-is before the pipeline
+// revalidates it in the background (stale-while-revalidate, B8/C16).
+// Without a TTL a file whose Drive content was replaced under the SAME fileId
+// (re-tag / re-upload) never refetches: the old cache is served forever
+// because the fileId — the only cache identity — did not change.
+export const METADATA_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
 // After one network/timeout failure for a fileId, re-mounts of that card
 // (scroll/filter) are served a placeholder without touching the network for
 // this long. Drive's first-byte delay is 30±5s, so the cooldown outlasts a

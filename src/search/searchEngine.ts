@@ -1,7 +1,7 @@
 import MiniSearch from "minisearch";
 import { normalizeText } from "../utils/normalizeText";
 import { compareNatural } from "../utils/naturalSortCollator";
-import { METADATA_KEY_PREFIX } from "../utils/metadata/constants";
+import { metadataRowPrefix } from "../utils/metadata/cacheKeys";
 import type { CachedMetadata } from "../utils/metadata/types";
 import {
   isRealCacheEntry,
@@ -93,27 +93,39 @@ const ARTIST_BOOST = 1.5;
 // Fractional fuzziness: max edit distance = 20% of the term length.
 const FUZZY = 0.2;
 
-// Strips the metadata_ key prefix (metadata.ts:6) so the map keys are fileIds
-// matching DriveFile.id. Keys without the prefix are used verbatim.
-function fileIdFromKey(key: string): string {
-  return key.startsWith(METADATA_KEY_PREFIX)
-    ? key.slice(METADATA_KEY_PREFIX.length)
-    : key;
-}
-
 // Whitespace-split + normalization: one token per non-empty term, normalized
 // to the same term space used at index time (processTerm).
 function tokenizeQuery(query: string): string[] {
   return query.split(/\s+/).filter(Boolean).map(normalizeText);
 }
 
+/**
+ * Builds the fileId -> real-metadata map used to decorate search docs.
+ *
+ * `ownerEmail` (C11) is the account the index is being built for: metadata rows
+ * are keyed `metadata_<email>_<fileId>`, so only rows under THIS owner's prefix
+ * are accepted and the id is `key.slice(prefix.length)` — never a
+ * `replace("metadata_", "")` and never a naive split, because an email's
+ * local-part may itself contain "_".
+ *
+ * `null` (no account known — e.g. an owner-less rebuild) decorates NOTHING:
+ * there is no "unscoped" metadata path left, which is exactly what used to leak
+ * another account's titles into search results.
+ */
 export function loadRealMetadata(
   rows: MetadataCacheRow[],
+  ownerEmail: string | null,
 ): Map<string, CachedMetadata> {
   const result = new Map<string, CachedMetadata>();
+  if (ownerEmail === null) return result;
+  const prefix = metadataRowPrefix(ownerEmail);
   for (const row of rows) {
     if (!isRealCacheEntry(row.entry)) continue;
-    result.set(fileIdFromKey(row.key), row.entry.data);
+    if (!row.key.startsWith(prefix)) continue;
+    const fileId = row.key.slice(prefix.length);
+    // An empty remainder is the owner prefix itself, not a file.
+    if (fileId === "") continue;
+    result.set(fileId, row.entry.data);
   }
   return result;
 }

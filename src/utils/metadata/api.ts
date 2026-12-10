@@ -29,6 +29,48 @@ function inflightKey(fileId: string, size?: number, name?: string): string {
   return `${fileId}|${String(size ?? 0)}|${name ?? ""}`;
 }
 
+// Keys whose persisted row was STALE and whose background revalidation is
+// currently running (B8). A second stale hit for the same inflight identity
+// must not launch a second pipeline: the cache write is idempotent but the
+// range fetches are not free.
+const staleRevalidating = new Set<string>();
+
+/**
+ * Revalidates a stale persisted-cache entry in the background.
+ *
+ * Fire-and-forget by design: the caller already got the stale entry rendered,
+ * and a revalidation failure must never surface to it — the next mount will
+ * simply see the row is still stale and try again. No timer/debounce: the
+ * stale path is already rare (a row older than METADATA_CACHE_TTL_MS).
+ */
+function scheduleStaleRevalidate(
+  fileId: string,
+  token: string | undefined,
+  size: number | undefined,
+  name: string | undefined,
+): void {
+  const key = inflightKey(fileId, size, name);
+  if (staleRevalidating.has(key)) return;
+  staleRevalidating.add(key);
+  void getTrackMetadata(fileId, token, size, name, undefined, true).then(
+    () => {
+      staleRevalidating.delete(key);
+    },
+    (e: unknown) => {
+      // No PII: fileId only (the account email never reaches a log line).
+      const msg = e instanceof Error ? e.message : String(e);
+      // fire-and-forget: logging must not throw in this callback
+      // (captureError never rejects — it swallows failures internally).
+      void captureError({
+        level: "warn",
+        source: META_MODULE,
+        message: `stale-revalidate-failed (fileId=${fileId}): ${msg}`,
+      });
+      staleRevalidating.delete(key);
+    },
+  );
+}
+
 export async function getTrackMetadata(
   fileId: string,
   token?: string,
@@ -61,6 +103,10 @@ export async function getTrackMetadata(
   }
 
   const controller = new AbortController();
+  // The stale callback runs only after the pipeline awaited the IDB read, i.e.
+  // strictly AFTER `entry` below is assigned: until then `owner` is null and
+  // the inflight entry is treated as "someone else's fetch" (no revalidate).
+  let owner: InflightEntry | null = null;
   const promise = getTrackMetadataImpl(
     fileId,
     token,
@@ -68,8 +114,19 @@ export async function getTrackMetadata(
     name,
     controller.signal,
     forceNetwork,
+    () => {
+      // A *different* pipeline already running for this exact identity is
+      // fetching the same data — revalidating would duplicate it. The caller's
+      // OWN entry (created two statements below) must NOT count: it is always
+      // present at this point and would silently disable stale-while-revalidate.
+      if (inflightMetadata.has(key) && inflightMetadata.get(key) !== owner) {
+        return;
+      }
+      scheduleStaleRevalidate(fileId, token, size, name);
+    },
   );
   const entry: InflightEntry = { promise, controller, refs: 1 };
+  owner = entry;
 
   inflightMetadata.set(key, entry);
 

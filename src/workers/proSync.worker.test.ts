@@ -2696,7 +2696,7 @@ describe("full-sync classification precondition (S-02)", () => {
         .where("userEmail")
         .equals(S02_OWNER)
         .toArray();
-      const index = buildSearchIndex(rows, loadRealMetadata([]));
+      const index = buildSearchIndex(rows, loadRealMetadata([], null));
       const membership = computeRootMembership(
         index,
         buildParentToChildren(index),

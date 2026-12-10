@@ -2,11 +2,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { CachedMetadata } from "./metadata";
 import {
-  getTrackMetadata,
-  clearAllMetadataCache,
-  cacheTrackMetadata,
-  getFullPictureData,
   metadataCache,
+  cacheTrackMetadata,
+  clearAllMetadataCache,
+  getFullPictureData,
+  getTrackMetadata,
+  metadataRowKey,
   wipePersistedMetadataCache,
   METADATA_LRU_KEY,
   V_PLACEHOLDER,
@@ -194,7 +195,7 @@ describe("lruKeys + cache invalidation hardening", () => {
     await flushPromises();
     expect(
       JSON.parse(localStorage.getItem(METADATA_LRU_KEY) || "[]"),
-    ).toContain("metadata_stale-a");
+    ).toContain(metadataRowKey("stale-a"));
 
     clearAllMetadataCache();
 
@@ -204,8 +205,8 @@ describe("lruKeys + cache invalidation hardening", () => {
     const after = JSON.parse(
       localStorage.getItem(METADATA_LRU_KEY) || "[]",
     ) as string[];
-    expect(after).not.toContain("metadata_stale-a");
-    expect(after).toContain("metadata_fresh-b");
+    expect(after).not.toContain(metadataRowKey("stale-a"));
+    expect(after).toContain(metadataRowKey("fresh-b"));
   });
 
   it("generation guard: an in-flight setCache after clear is a no-op", async () => {
@@ -229,14 +230,14 @@ describe("lruKeys + cache invalidation hardening", () => {
     try {
       cacheTrackMetadata("gen-guard", makeEntry());
       await flushPromises();
-      expect(memoryStore.has("metadata_gen-guard")).toBe(false);
+      expect(memoryStore.has(metadataRowKey("gen-guard"))).toBe(false);
 
       clearAllMetadataCache();
       metadataCacheTable.get = originalGet;
       resolveGet(undefined);
       await flushPromises();
 
-      expect(memoryStore.has("metadata_gen-guard")).toBe(false);
+      expect(memoryStore.has(metadataRowKey("gen-guard"))).toBe(false);
       expect(putMock).not.toHaveBeenCalled();
       expect(localStorage.getItem(METADATA_LRU_KEY)).toBeNull();
     } finally {
@@ -280,7 +281,7 @@ describe("lruKeys + cache invalidation hardening", () => {
       const stored = JSON.parse(
         localStorage.getItem(METADATA_LRU_KEY) || "[]",
       ) as string[];
-      expect(stored).not.toContain("metadata_gen-put-guard");
+      expect(stored).not.toContain(metadataRowKey("gen-put-guard"));
       expect(localStorage.getItem(METADATA_LRU_KEY)).toBeNull();
     } finally {
       metadataCacheTable.put = originalPut;
@@ -292,8 +293,8 @@ describe("lruKeys + cache invalidation hardening", () => {
     clearAllMetadataCache();
     vi.mocked(invoke).mockReset();
 
-    memoryStore.set("metadata_stale-ver", {
-      key: "metadata_stale-ver",
+    memoryStore.set(metadataRowKey("stale-ver"), {
+      key: metadataRowKey("stale-ver"),
       entry: { version: 1, data: makeEntry(), ts: Date.now() },
     });
 
@@ -306,17 +307,17 @@ describe("lruKeys + cache invalidation hardening", () => {
     clearAllMetadataCache();
     vi.mocked(invoke).mockReset();
 
-    memoryStore.set("metadata_corrupt-data", {
-      key: "metadata_corrupt-data",
+    memoryStore.set(metadataRowKey("corrupt-data"), {
+      key: metadataRowKey("corrupt-data"),
       entry: { version: 2, data: {}, ts: Date.now() },
     });
-    memoryStore.set("metadata_corrupt-str", {
-      key: "metadata_corrupt-str",
+    memoryStore.set(metadataRowKey("corrupt-str"), {
+      key: metadataRowKey("corrupt-str"),
       entry: { version: 2, data: "garbage", ts: Date.now() },
     });
 
-    expect(await getCacheEntry("metadata_corrupt-data")).toBeUndefined();
-    expect(await getCacheEntry("metadata_corrupt-str")).toBeUndefined();
+    expect(await getCacheEntry(metadataRowKey("corrupt-data"))).toBeUndefined();
+    expect(await getCacheEntry(metadataRowKey("corrupt-str"))).toBeUndefined();
   });
 
   it("getCacheEntry treats a malformed pictureDataFull (non-bytes or empty) as a miss", async () => {
@@ -324,8 +325,8 @@ describe("lruKeys + cache invalidation hardening", () => {
     clearAllMetadataCache();
     vi.mocked(invoke).mockReset();
 
-    memoryStore.set("metadata_bad-full-type", {
-      key: "metadata_bad-full-type",
+    memoryStore.set(metadataRowKey("bad-full-type"), {
+      key: metadataRowKey("bad-full-type"),
       entry: {
         version: 2,
         data: makeRealEntry({
@@ -334,8 +335,8 @@ describe("lruKeys + cache invalidation hardening", () => {
         ts: Date.now(),
       },
     });
-    memoryStore.set("metadata_bad-full-empty", {
-      key: "metadata_bad-full-empty",
+    memoryStore.set(metadataRowKey("bad-full-empty"), {
+      key: metadataRowKey("bad-full-empty"),
       entry: {
         version: 2,
         data: makeRealEntry({ pictureDataFull: new Uint8Array(0) }),
@@ -343,8 +344,8 @@ describe("lruKeys + cache invalidation hardening", () => {
       },
     });
     // Control row: real bytes must still be a hit (no over-rejection).
-    memoryStore.set("metadata_good-full", {
-      key: "metadata_good-full",
+    memoryStore.set(metadataRowKey("good-full"), {
+      key: metadataRowKey("good-full"),
       entry: {
         version: 2,
         data: makeRealEntry({ pictureDataFull: new Uint8Array([1, 2, 3]) }),
@@ -352,9 +353,13 @@ describe("lruKeys + cache invalidation hardening", () => {
       },
     });
 
-    expect(await getCacheEntry("metadata_bad-full-type")).toBeUndefined();
-    expect(await getCacheEntry("metadata_bad-full-empty")).toBeUndefined();
-    expect((await getCacheEntry("metadata_good-full"))?.data.title).toBe(
+    expect(
+      await getCacheEntry(metadataRowKey("bad-full-type")),
+    ).toBeUndefined();
+    expect(
+      await getCacheEntry(metadataRowKey("bad-full-empty")),
+    ).toBeUndefined();
+    expect((await getCacheEntry(metadataRowKey("good-full")))?.data.title).toBe(
       "Real Title",
     );
   });
@@ -371,7 +376,7 @@ describe("lruKeys + cache invalidation hardening", () => {
     expect(stored).not.toBeNull();
     const parsed = JSON.parse(stored || "") as unknown[];
     expect(Array.isArray(parsed)).toBe(true);
-    expect(parsed).toContain("metadata_corrupt-1");
+    expect(parsed).toContain(metadataRowKey("corrupt-1"));
   });
 });
 
@@ -409,8 +414,8 @@ describe("setCache score polarity guard (real vs placeholder)", () => {
   it("(a) a real parse overwrites an existing v9 placeholder row", async () => {
     // Legacy/future caller left a v9 placeholder in IDB: a subsequent real
     // parse (v8) must win — raw-v comparison (9 > 8) would skip forever.
-    memoryStore.set("metadata_polarity-a", {
-      key: "metadata_polarity-a",
+    memoryStore.set(metadataRowKey("polarity-a"), {
+      key: metadataRowKey("polarity-a"),
       entry: { version: 2, data: makeEntry(), ts: Date.now() },
     });
 
@@ -420,7 +425,7 @@ describe("setCache score polarity guard (real vs placeholder)", () => {
     );
     await flushPromises();
 
-    const data = storedData("metadata_polarity-a");
+    const data = storedData(metadataRowKey("polarity-a"));
     expect(data?.title).toBe("Real A");
     expect(data?.duration).toBe(42);
     expect(data?.v).toBe(8);
@@ -429,8 +434,8 @@ describe("setCache score polarity guard (real vs placeholder)", () => {
   it("(b) a placeholder never overwrites an existing real row", async () => {
     // Real parsed entry (v8) already persisted: an incoming placeholder (v9)
     // must be skipped — raw-v comparison lets it clobber the real row.
-    memoryStore.set("metadata_polarity-b", {
-      key: "metadata_polarity-b",
+    memoryStore.set(metadataRowKey("polarity-b"), {
+      key: metadataRowKey("polarity-b"),
       entry: {
         version: 2,
         data: makeRealEntry({ title: "Real B" }),
@@ -441,7 +446,7 @@ describe("setCache score polarity guard (real vs placeholder)", () => {
     cacheTrackMetadata("polarity-b", makeEntry());
     await flushPromises();
 
-    const data = storedData("metadata_polarity-b");
+    const data = storedData(metadataRowKey("polarity-b"));
     expect(data?.title).toBe("Real B");
     expect(data?.v).toBe(8);
   });
@@ -454,7 +459,7 @@ describe("setCache score polarity guard (real vs placeholder)", () => {
     cacheTrackMetadata("polarity-c", { ...makeEntry(), title: "Second" });
     await flushPromises();
 
-    expect(storedData("metadata_polarity-c")?.title).toBe("First");
+    expect(storedData(metadataRowKey("polarity-c"))?.title).toBe("First");
   });
 });
 
@@ -471,18 +476,21 @@ describe("account-boundary persisted wipe (wipePersistedMetadataCache)", () => {
 
     // Seed all three layers user A leaves behind:
     // 1) IDB rows of metadataCache (no userEmail column — shared across users),
-    memoryStore.set("metadata_user-a-song", {
-      key: "metadata_user-a-song",
+    memoryStore.set(metadataRowKey("user-a-song"), {
+      key: metadataRowKey("user-a-song"),
       entry: { version: 2, data: makeEntry(), ts: Date.now() },
     });
-    memoryStore.set("metadata_user-a-other", {
-      key: "metadata_user-a-other",
+    memoryStore.set(metadataRowKey("user-a-other"), {
+      key: metadataRowKey("user-a-other"),
       entry: { version: 2, data: makeRealEntry(), ts: Date.now() },
     });
     // 2) the persisted localStorage LRU list,
     localStorage.setItem(
       METADATA_LRU_KEY,
-      JSON.stringify(["metadata_user-a-song", "metadata_user-a-other"]),
+      JSON.stringify([
+        metadataRowKey("user-a-song"),
+        metadataRowKey("user-a-other"),
+      ]),
     );
     // 3) the mem caches (entry Map + full-picture LRU).
     cacheTrackMetadata("mem-user-a", makeEntry());
@@ -506,14 +514,14 @@ describe("account-boundary persisted wipe (wipePersistedMetadataCache)", () => {
     localStorage.removeItem(METADATA_LRU_KEY);
     memoryStore.clear();
 
-    memoryStore.set("metadata_survivor", {
-      key: "metadata_survivor",
+    memoryStore.set(metadataRowKey("survivor"), {
+      key: metadataRowKey("survivor"),
       entry: { version: 2, data: makeEntry(), ts: Date.now() },
     });
 
     clearAllMetadataCache();
     await flushPromises();
 
-    expect(memoryStore.has("metadata_survivor")).toBe(true);
+    expect(memoryStore.has(metadataRowKey("survivor"))).toBe(true);
   });
 });

@@ -134,7 +134,7 @@ describe("search.worker", () => {
     const deps = makeDeps({
       files: [makeFile("f1", "Đổi thay.mp3"), makeFile("f2", "01 - abc.mp3")],
       metaRows: [
-        makeMetaRow("metadata_f2", makeRealMeta("Nỗi buồn", "Ca sĩ X")),
+        makeMetaRow("metadata_default_f2", makeRealMeta("Nỗi buồn", "Ca sĩ X")),
       ],
     });
     await handleSearchWorkerMessage(
@@ -175,6 +175,47 @@ describe("search.worker", () => {
     } else {
       throw new Error("expected results for metadata query");
     }
+  });
+
+  it("2b. rebuild decorates with the ACTIVE owner's metadata only (C11 account scoping)", async () => {
+    // Same fileId, two accounts' cached rows: A's titles must never decorate
+    // B's index (the worker DB read is whole-table, the scoping happens here).
+    const deps = makeDeps({
+      files: [makeFile("f1", "01 - abc.mp3", { userEmail: "a@x.com" })],
+      metaRows: [
+        makeMetaRow("metadata_b@x.com_f1", makeRealMeta("B Title", "B Artist")),
+        makeMetaRow("metadata_a@x.com_f1", makeRealMeta("A Title", "A Artist")),
+      ],
+    });
+
+    await handleSearchWorkerMessage(
+      {
+        type: "query",
+        requestId: 21,
+        query: "title",
+        limit: 10,
+        userEmail: "a@x.com",
+        context: defaultContext,
+      },
+      deps,
+    );
+    const hits = hitsOf(deps.posts);
+    const f1 = hits.find((h) => h.id === "f1");
+    // A's OWN row is applied (proves the scoped row is still read) ...
+    expect(f1?.title).toBe("A Title");
+    // ... and B's row is invisible: its artist term matches nothing.
+    await handleSearchWorkerMessage(
+      {
+        type: "query",
+        requestId: 22,
+        query: "b artist",
+        limit: 10,
+        userEmail: "a@x.com",
+        context: defaultContext,
+      },
+      deps,
+    );
+    expect(hitsOf(deps.posts).map((h) => h.id)).not.toContain("f1");
   });
 
   it("3. second query without invalidate does NOT rebuild (build spy count stays 1)", async () => {

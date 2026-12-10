@@ -3,7 +3,7 @@ import { db } from "../db/db";
 import type { Track } from "../types";
 import { ROOT_FOLDER_ID } from "./driveConstants";
 import { captureError } from "./errorLog";
-import { METADATA_KEY_PREFIX } from "./metadata";
+import { metadataRowPrefix } from "./metadata/cacheKeys";
 import { isRealCacheEntry } from "./metadata/pipelineHelpers";
 import { getCurrentUserEmail } from "./storageKeys";
 
@@ -331,12 +331,17 @@ export async function getHeavyRotation(): Promise<Track[]> {
 
 /**
  * Random sample of tracks the user has real metadata for (picks keys from the
- * metadata cache with real, non-placeholder entries and shuffles them) — the
- * "discover something" row. Track titles are the generic placeholder until a
- * fetch fills them in. Returns [] when nothing cached, or on failure.
+ * CURRENT ACCOUNT's metadata-cache rows with real, non-placeholder entries and
+ * shuffles them) — the "discover something" row. Track titles are the generic
+ * placeholder until a fetch fills them in. Returns [] when nothing cached, or
+ * on failure.
  */
 export async function getRandomDiscoveries(): Promise<Track[]> {
   try {
+    // Account-scoped prefix (C11): the row key is
+    // `metadata_<email>_<fileId>`, so a prefix scan returns ONLY the current
+    // account's rows — another account's cached titles can never surface here.
+    const prefix = metadataRowPrefix(getCurrentUserEmail());
     // Key-only scan: the metadata-key prefix is applied to the primary key
     // inside IndexedDB (':id'), so building the candidate list deserializes
     // no entry payloads. The v predicate lives inside each entry value, so
@@ -345,7 +350,7 @@ export async function getRandomDiscoveries(): Promise<Track[]> {
     // collected and the whole table never materializes in memory at once.
     const candidateKeys = await db.metadataCache
       .where(":id")
-      .startsWith(METADATA_KEY_PREFIX)
+      .startsWith(prefix)
       .primaryKeys();
     if (candidateKeys.length === 0) return [];
 
@@ -370,7 +375,10 @@ export async function getRandomDiscoveries(): Promise<Track[]> {
       // (pipelineHelpers.isRealCacheEntry) so the rule cannot drift again.
       if (!isRealCacheEntry(row.entry)) continue;
       tracks.push({
-        id: key.replace(METADATA_KEY_PREFIX, ""),
+        // `key.slice(prefix.length)` — NEVER key.replace("metadata_", ""):
+        // the prefix is exactly what was scanned, so an email whose local-part
+        // contains "_" (e.g. john_doe@x.com) still yields the bare Drive id.
+        id: key.slice(prefix.length),
         title: "Audio Track",
         artist: "",
         streamUrl: "",

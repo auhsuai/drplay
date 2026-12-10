@@ -17,3 +17,8 @@ export {
   wipePersistedMetadataCache,
 } from "./metadata/cache";
 export { getTrackMetadata } from "./metadata/api";
+export {
+  metadataRowKey,
+  metadataRowKeyFor,
+  metadataRowPrefix,
+} from "./metadata/cacheKeys";

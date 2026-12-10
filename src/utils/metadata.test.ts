@@ -1,4 +1,4 @@
-﻿import { expect, test, describe, it, vi, beforeEach, afterEach } from "vitest";
+import { expect, test, describe, it, vi, beforeEach, afterEach } from "vitest";
 import type { CachedMetadata } from "./metadata";
 import type { MetadataCacheRow } from "../db/db";
 
@@ -100,11 +100,14 @@ import {
 } from "./metadata";
 import {
   METADATA_AUTH_COOLDOWN_MS,
+  METADATA_CACHE_TTL_MS,
   METADATA_NETWORK_COOLDOWN_MS,
   REAL_METADATA_VERSION,
   INFLIGHT_TIMEOUT,
   HEAD_TAG_FETCH_BYTES,
 } from "./metadata/constants";
+import { metadataRowKey, metadataRowKeyFor } from "./metadata/cacheKeys";
+import { USER_EMAIL_KEY } from "./storageKeys";
 import {
   BUDGET_CAP,
   HEAD_BYTES,
@@ -148,9 +151,17 @@ function makeRealEntry(
   };
 }
 
-function putCacheRow(key: string, data: CachedMetadata, version = 2) {
-  memoryStore.set(key, { key, entry: { version, data, ts: Date.now() } });
+function putCacheRow(
+  key: string,
+  data: CachedMetadata,
+  version = 2,
+  ts: number = Date.now(),
+) {
+  memoryStore.set(key, { key, entry: { version, data, ts } });
 }
+
+// Account-scoped row key for the CURRENT account: node has no localStorage, so
+// getCurrentUserEmail() resolves to DEFAULT_USER_EMAIL ("default").
 
 // ---- ID3v2.3 fixture (minimal MP3: ID3v2 tag + one valid MPEG frame + padding)
 function syncsafe32(n: number): number[] {
@@ -943,7 +954,7 @@ describe("getTrackMetadata inflight abort isolation (B09-1)", () => {
     expect(abortedCount()).toBeGreaterThan(0);
     // ...and the abort placeholder must not have been cached anywhere.
     expect(memCache.has("dedup-last-abort")).toBe(false);
-    expect(memoryStore.has("metadata_dedup-last-abort")).toBe(false);
+    expect(memoryStore.has(metadataRowKey("dedup-last-abort"))).toBe(false);
   });
 
   it("does not write the cache when the consumer aborts before the pipeline finishes (B09-5)", async () => {
@@ -1003,7 +1014,7 @@ describe("getTrackMetadata inflight abort isolation (B09-1)", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(memCache.has("pic-late-abort")).toBe(false);
-    expect(memoryStore.has("metadata_pic-late-abort")).toBe(false);
+    expect(memoryStore.has(metadataRowKey("pic-late-abort"))).toBe(false);
   });
 });
 
@@ -1011,7 +1022,10 @@ describe("getTrackMetadata real metadata fetch", () => {
   const fresh = () => import("./metadata");
 
   it("cache-first: an IDB real entry is returned without any network call", async () => {
-    putCacheRow("metadata_cached-id", makeRealEntry({ title: "From Cache" }));
+    putCacheRow(
+      metadataRowKey("cached-id"),
+      makeRealEntry({ title: "From Cache", size: 2048 }),
+    );
     const { getTrackMetadata } = await fresh();
     const { mock } = makeFetchMock(buildMp3Fixture("X", "Y", "Z"));
 
@@ -1046,7 +1060,7 @@ describe("getTrackMetadata real metadata fetch", () => {
     expect(r.pictureData).toBeNull();
     expect(r.pictureDataFull).toBeNull();
 
-    const row = memoryStore.get("metadata_mp3-id");
+    const row = memoryStore.get(metadataRowKey("mp3-id"));
     expect(row).toBeDefined();
     const data = row?.entry as { version: number; data: CachedMetadata };
     expect(data.version).toBe(2);
@@ -1110,7 +1124,7 @@ describe("getTrackMetadata real metadata fetch", () => {
     });
     // The cached entry (memory + IDB row) must carry the flag so the player's
     // pre-play gate sees it without a second parse.
-    const idbRow = memoryStore.get("metadata_m4a-slow-id");
+    const idbRow = memoryStore.get(metadataRowKey("m4a-slow-id"));
     const idbData = idbRow?.entry as
       { version: number; data: CachedMetadata } | undefined;
     expect(idbData?.data.v).toBe(8);
@@ -1274,8 +1288,8 @@ describe("metadata fetch disabled (settings toggle OFF)", () => {
   it("OFF: an already-cached IDB entry is still served (cache is not gated by the toggle)", async () => {
     stubLocalStorage({ [KEY]: "false" });
     putCacheRow(
-      "metadata_off-cached-id",
-      makeRealEntry({ title: "Cached While Off" }),
+      metadataRowKey("off-cached-id"),
+      makeRealEntry({ title: "Cached While Off", size: 2048 }),
     );
     const { getTrackMetadata } = await fresh();
     const { mock } = makeFetchMock(buildMp3Fixture("X", "Y", "Z"));
@@ -2123,7 +2137,7 @@ describe("cover extraction + full picture LRU", () => {
     expect(r.pictureFormat).toBe("image/jpeg");
     expect(r.pictureDataFull).toEqual(new Uint8Array([9, 8, 7]));
 
-    const row = memoryStore.get("metadata_pic-a");
+    const row = memoryStore.get(metadataRowKey("pic-a"));
     const stored = row?.entry as { data: CachedMetadata } | undefined;
     expect(stored?.data.pictureData?.byteLength ?? 0).toBeGreaterThan(0);
     // JPEG full ≤ FULL_PERSIST_MAX_BYTES → persisted for post-restart sharpness.
@@ -2189,7 +2203,7 @@ describe("cover extraction + full picture LRU", () => {
     );
 
     const r = await getTrackMetadata("pic-bigfull", "tok", 2048, "pic.mp3");
-    const row = memoryStore.get("metadata_pic-bigfull");
+    const row = memoryStore.get(metadataRowKey("pic-bigfull"));
     const stored = row?.entry as { data: CachedMetadata } | undefined;
     // Memory still serves the full bytes this session...
     expect(r.pictureDataFull?.byteLength).toBe(FULL_PERSIST_MAX_BYTES + 1);
@@ -2221,7 +2235,7 @@ describe("cover extraction + full picture LRU", () => {
     );
 
     const r = await getTrackMetadata("pic-png", "tok", 2048, "pic.mp3");
-    const row = memoryStore.get("metadata_pic-png");
+    const row = memoryStore.get(metadataRowKey("pic-png"));
     const stored = row?.entry as { data: CachedMetadata } | undefined;
     expect(r.pictureDataFull).toEqual(new Uint8Array([9, 8, 7]));
     expect(stored?.data.pictureFormat).toBe("image/png");
@@ -2258,7 +2272,7 @@ describe("cover extraction + full picture LRU", () => {
     ]);
 
     const r = await getTrackMetadata("pic-mixed-full", "tok", 2048, "pic.mp3");
-    const row = memoryStore.get("metadata_pic-mixed-full");
+    const row = memoryStore.get(metadataRowKey("pic-mixed-full"));
     const stored = row?.entry as { data: CachedMetadata } | undefined;
     // The persist gate must judge the FULL format, not the thumb's JPEG: PNG
     // bytes violate the JPEG-only persist contract and stay out of IDB (a row
@@ -2273,11 +2287,12 @@ describe("cover extraction + full picture LRU", () => {
   it("IDB hit with a persisted full variant seeds the memory LRU and returns the merged full", async () => {
     const fullBytes = new Uint8Array([7, 6, 5, 4]);
     putCacheRow(
-      "metadata_pic-idb-seed",
+      metadataRowKey("pic-idb-seed"),
       makeRealEntry({
         pictureData: new Uint8Array([1, 2, 3]),
         pictureDataFull: fullBytes,
         pictureFormat: "image/jpeg",
+        size: 2048,
       }),
     );
     const mod = await fresh();
@@ -2299,10 +2314,11 @@ describe("cover extraction + full picture LRU", () => {
 
   it("a corrupt IDB full-picture value rejects the whole row (miss, no LRU poisoning)", async () => {
     putCacheRow(
-      "metadata_pic-idb-corrupt",
+      metadataRowKey("pic-idb-corrupt"),
       makeRealEntry({
         pictureData: new Uint8Array([1, 2, 3]),
         pictureFormat: "image/jpeg",
+        size: 2048,
         // Truthy but not bytes — a row written by a broken or foreign build.
         // isCacheEntry rejects it: consuming it would poison the LRU byte
         // budget (NaN) and never fall back to the thumb.
@@ -2323,10 +2339,11 @@ describe("cover extraction + full picture LRU", () => {
 
   it("an empty IDB full-picture array rejects the whole row (miss, no 0-byte cover)", async () => {
     putCacheRow(
-      "metadata_pic-idb-empty",
+      metadataRowKey("pic-idb-empty"),
       makeRealEntry({
         pictureData: new Uint8Array([1, 2, 3]),
         pictureFormat: "image/jpeg",
+        size: 2048,
         pictureDataFull: new Uint8Array(0),
       }),
     );
@@ -4064,5 +4081,186 @@ describe("frozen survival constants", () => {
     // (same ?raw pattern as swMime.test.ts) so the guard covers the SW copy.
     const m = /const TOTAL_SIZE_CACHE_LIMIT = (\d+);/.exec(swSource);
     expect(m?.[1]).toBe("1000");
+  });
+});
+
+// ---- C11: the persisted metadata cache is ACCOUNT-SCOPED -------------------
+//
+// Rows are keyed `metadata_<email>_<fileId>` (metadata/cacheKeys.ts). The
+// regression this covers: with the old global `metadata_<id>` key, user A's
+// parsed title/cover for a file was served to user B on the same device.
+describe("C11: metadata cache rows are keyed per account", () => {
+  const fresh = () => import("./metadata");
+
+  function stubLocalStorage(initial: Record<string, string> = {}) {
+    const store = new Map<string, string>(Object.entries(initial));
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      clear: () => {
+        store.clear();
+      },
+    });
+    return store;
+  }
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it("a second account never reads the first account's row (and A gets its own row back)", async () => {
+    const store = stubLocalStorage({ [USER_EMAIL_KEY]: "a@x.com" });
+    const mod = await fresh();
+
+    // A parses the file: the row is written under A's key.
+    const { mock: mockA, calls: callsA } = makeFetchMock(
+      buildMp3Fixture("A Title", "A Artist", "A Album"),
+    );
+    const asA1 = await mod.getTrackMetadata("iso-id", "tok", 2048, "x.mp3");
+    expect(asA1.title).toBe("A Title");
+    expect(memoryStore.has(metadataRowKeyFor("a@x.com", "iso-id"))).toBe(true);
+
+    // A re-mount is a plain cache hit (no network).
+    const callsAfterParse = callsA.length;
+    const asA2 = await mod.getTrackMetadata("iso-id", "tok", 2048, "x.mp3");
+    expect(asA2.title).toBe("A Title");
+    expect(callsA.length).toBe(callsAfterParse);
+    expect(mockA).toHaveBeenCalled();
+
+    // B logs in on the same device: A's persisted row must NOT be served.
+    // (Account switch wipes the mem layers — only IDB rows survive it.)
+    mod.clearAllMetadataCache();
+    store.set(USER_EMAIL_KEY, "b@x.com");
+    const { mock: mockB } = makeFetchMock(
+      buildMp3Fixture("B Title", "B Artist", "B Album"),
+    );
+    const asB = await mod.getTrackMetadata("iso-id", "tok", 2048, "x.mp3");
+    expect(asB.title).toBe("B Title");
+    expect(mockB).toHaveBeenCalled();
+    // B's parse persisted beside A's untouched row, never over it.
+    expect(
+      memoryStore.get(metadataRowKeyFor("a@x.com", "iso-id")),
+    ).toBeDefined();
+    expect(memoryStore.has(metadataRowKeyFor("b@x.com", "iso-id"))).toBe(true);
+
+    // Back to A: A's OWN row is still there and is a hit again.
+    mod.clearAllMetadataCache();
+    store.set(USER_EMAIL_KEY, "a@x.com");
+    const { mock: mockA2 } = makeFetchMock(
+      buildMp3Fixture("Should Not Fetch", "N", "N"),
+    );
+    const asA3 = await mod.getTrackMetadata("iso-id", "tok", 2048, "x.mp3");
+    expect(asA3.title).toBe("A Title");
+    expect(mockA2).not.toHaveBeenCalled();
+  });
+});
+
+// ---- C16 + B8: TTL freshness, size guard and stale-while-revalidate -------
+describe("C16 + B8: cache TTL, size guard and stale-while-revalidate", () => {
+  const fresh = () => import("./metadata");
+  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it("a row inside the TTL is a plain hit: no network, no revalidation", async () => {
+    putCacheRow(
+      metadataRowKey("ttl-fresh"),
+      makeRealEntry({ title: "Fresh Title", size: 2048 }),
+      2,
+      Date.now(),
+    );
+    const { getTrackMetadata } = await fresh();
+    const { mock } = makeFetchMock(buildMp3Fixture("Net Title", "N", "N"));
+
+    const r = await getTrackMetadata("ttl-fresh", "tok", 2048, "f.mp3");
+    expect(r.title).toBe("Fresh Title");
+    await flush();
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("a STALE row is returned immediately and revalidated ONCE in the background", async () => {
+    const staleTs = Date.now() - METADATA_CACHE_TTL_MS - 1;
+    putCacheRow(
+      metadataRowKey("ttl-stale"),
+      makeRealEntry({ title: "Old Title", size: 2048 }),
+      2,
+      staleTs,
+    );
+    const mod = await fresh();
+    const { mock } = makeFetchMock(
+      buildMp3Fixture("New Title", "New Artist", "New Album"),
+    );
+
+    const pending = mod.getTrackMetadata("ttl-stale", "tok", 2048, "s.mp3");
+    // Same tick: the cache read is async, nothing has gone to the network.
+    expect(mock).not.toHaveBeenCalled();
+    const first = await pending;
+    // The caller is served the STALE entry (stale-while-revalidate): it does
+    // not wait for — or receive — the re-fetched title.
+    expect(first.title).toBe("Old Title");
+
+    await vi.waitFor(() => {
+      expect(mock).toHaveBeenCalledTimes(1);
+    });
+    await flush();
+    // Exactly ONE background fetch, even though two layers changed under it.
+    expect(mock).toHaveBeenCalledTimes(1);
+    // Both cache layers now carry the revalidated entry.
+    expect(mod.metadataCache.get("ttl-stale")?.title).toBe("New Title");
+    const row = memoryStore.get(metadataRowKey("ttl-stale"));
+    const stored = row?.entry as { ts: number; data: CachedMetadata };
+    expect(stored.data.title).toBe("New Title");
+    // The refresh also resets the TTL clock (it is not stale any more).
+    expect(Date.now() - stored.ts).toBeLessThan(METADATA_CACHE_TTL_MS);
+
+    // A later mount is a plain fresh hit: no second revalidate.
+    const second = await mod.getTrackMetadata(
+      "ttl-stale",
+      "tok",
+      2048,
+      "s.mp3",
+    );
+    expect(second.title).toBe("New Title");
+    await flush();
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a size mismatch is a MISS — another version's title is never served", async () => {
+    putCacheRow(
+      metadataRowKey("size-mm"),
+      makeRealEntry({ title: "Old Version", size: 1000 }),
+    );
+    const mod = await fresh();
+    const { mock } = makeFetchMock(
+      buildMp3Fixture("New Version", "V Artist", "V Album"),
+    );
+
+    const r = await mod.getTrackMetadata("size-mm", "tok", 2048, "v.mp3");
+    expect(r.title).toBe("New Version");
+    expect(mock).toHaveBeenCalled();
+  });
+
+  it("a cached row WITHOUT a size is a mismatch too (it cannot prove the version)", async () => {
+    putCacheRow(
+      metadataRowKey("size-legacy"),
+      makeRealEntry({ title: "No Size Title" }),
+    );
+    const mod = await fresh();
+    const { mock } = makeFetchMock(
+      buildMp3Fixture("Reparsed Title", "R Artist", "R Album"),
+    );
+
+    const r = await mod.getTrackMetadata("size-legacy", "tok", 2048, "l.mp3");
+    expect(r.title).toBe("Reparsed Title");
+    expect(mock).toHaveBeenCalled();
   });
 });

@@ -11,6 +11,7 @@ import {
 } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import { db, type DriveFile } from "../db/db";
+import { metadataRowKey } from "../utils/metadata/cacheKeys";
 import { useDriveExplorer } from "./useDriveExplorer";
 import { useDriveStore } from "../store/driveStore";
 import { resetSearchWorkerState } from "../search/search.worker";
@@ -68,7 +69,7 @@ function makeFile(
 // V_PLACEHOLDER 9) — the engine indexes title/artist only from such rows.
 function seedRealMetadata(id: string, title: string, artist: string) {
   return db.metadataCache.put({
-    key: `metadata_${id}`,
+    key: metadataRowKey(id),
     entry: {
       version: 2,
       data: {
@@ -240,7 +241,7 @@ describe("useDriveExplorer global search", () => {
   it("does not treat placeholder metadata (v:9) as searchable content", async () => {
     await db.files.bulkPut([makeFile("f3", "02 - xyz.mp3")]);
     await db.metadataCache.put({
-      key: "metadata_f3",
+      key: metadataRowKey("f3"),
       entry: {
         version: 2,
         data: {
