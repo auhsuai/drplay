@@ -1,0 +1,112 @@
+import { sortByFields } from "./hitSort";
+import type { SearchSortSpec, SortableHitFields } from "./hitSort";
+import type { SearchHit } from "./searchEngine";
+
+// Merge step for hybrid search (S4): the local MiniSearch list plus the remote
+// Drive list become ONE list the UI can render.
+//
+// Two sources, two very different hits:
+// - local: real relevance score and real metadata title/artist;
+// - remote: score 0 / artist null / title = filename minus extension (see
+//   driveRowToSearchHit).
+// So the merge NEVER re-ranks: it dedupes by id with local winning outright,
+// then hands the combined list to the SAME sorter the engine uses
+// (sortByFields). Relevance there is a stable partition (folders first, incoming
+// order preserved inside each group), which is exactly the plan's decision 7:
+// local order first, remote order after, within each folder/file group. No
+// second comparator is allowed to exist here.
+//
+// Pure by construction: no network, no db, no global state, and neither input
+// array nor the sort spec is mutated (the sorter returns a fresh array).
+
+export interface MergeSearchOptions {
+  /** Matches local engine báo TRƯỚC cap (totalMatches của worker), nếu có. */
+  localTotalMatches?: number | undefined;
+  /** Local engine đã cắt cap chưa (truncated của worker). */
+  localTruncated?: boolean | undefined;
+}
+
+export interface MergeSearchResult {
+  /** Danh sách cuối cùng đã sort + cắt cap; local thắng khi trùng id. */
+  hits: SearchHit[];
+  /** Số hit remote THỰC SỰ được thêm (sau khử trùng). */
+  addedFromRemote: number;
+  /** Tổng số match trước khi cắt cap (local total + remote thêm mới). */
+  totalMatches: number;
+  /** true khi cap đã bỏ bớt thứ người dùng không thấy được. */
+  truncated: boolean;
+}
+
+// The sorter's view of a hit: only the fields the ordering rules read, so the
+// merge cannot accidentally sort by something the engine ignores.
+function toSortableFields(hit: SearchHit): SortableHitFields {
+  const fields: SortableHitFields = { isFolder: hit.isFolder, name: hit.name };
+  // exactOptionalPropertyTypes: keep "absent" and "undefined" identical to the
+  // sorter, which treats both as invalid (pinned to the bottom).
+  if (hit.size !== undefined) fields.size = hit.size;
+  if (hit.modifiedTime !== undefined) fields.modifiedTime = hit.modifiedTime;
+  return fields;
+}
+
+// Page size. `slice(0, NaN)` returns [] and `slice(0, -1)` drops the tail, so a
+// bad cap is normalized instead of silently returning nonsense: non-finite
+// (NaN/±Infinity) means "show nothing", and fractional/negative values are
+// clamped to a whole non-negative count.
+function toCap(limit: number): number {
+  if (!Number.isFinite(limit)) return 0;
+  return Math.max(0, Math.trunc(limit));
+}
+
+/**
+ * Merge local and remote hits into the final, sorted, capped page.
+ *
+ * Dedupe: an id already claimed by a local hit is never re-added from remote,
+ * so the local object (real score/title/artist) survives verbatim. Remote hits
+ * that repeat an id inside their own list collapse to the first one too.
+ * Local hits are never dropped — the engine is the unique-id source, and it is
+ * better to show a hit the engine produced than to police it here.
+ *
+ * @param localHits engine hits, already in the user's sort order.
+ * @param remoteHits scope-filtered Drive hits, in Drive's order.
+ * @param sort the SAME spec sent to the engine.
+ * @param limit maximum rows to return; 0/negative/non-finite means an empty page.
+ * @param options the worker's pre-cap bookkeeping, when available.
+ */
+export function mergeSearchHits(
+  localHits: readonly SearchHit[],
+  remoteHits: readonly SearchHit[],
+  sort: SearchSortSpec,
+  limit: number,
+  options?: MergeSearchOptions,
+): MergeSearchResult {
+  // Local first: every local id is claimed before any remote hit is considered,
+  // which is what makes "local wins" true regardless of remote order.
+  const merged: SearchHit[] = [...localHits];
+  const claimedIds = new Set<string>();
+  for (const hit of localHits) claimedIds.add(hit.id);
+
+  let addedFromRemote = 0;
+  for (const hit of remoteHits) {
+    if (claimedIds.has(hit.id)) continue;
+    claimedIds.add(hit.id);
+    merged.push(hit);
+    addedFromRemote += 1;
+  }
+
+  // One ordering for both sources. Relevance keeps `merged`'s order inside each
+  // group (local before remote), because the sorter only partitions.
+  const sorted = sortByFields(merged, toSortableFields, sort);
+  const hits = sorted.slice(0, toCap(limit));
+
+  // Local matches the worker counted but did not return still count as matches;
+  // remote hits dropped as duplicates were never matches of their own.
+  const localTotalMatches = options?.localTotalMatches ?? localHits.length;
+
+  return {
+    hits,
+    addedFromRemote,
+    totalMatches: localTotalMatches + addedFromRemote,
+    // Either half can be the reason the user sees less than exists.
+    truncated: options?.localTruncated === true || sorted.length > hits.length,
+  };
+}
