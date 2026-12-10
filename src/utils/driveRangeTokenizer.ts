@@ -53,6 +53,13 @@ export const BUDGET_CAP = 20 * 1024 * 1024; // max bytes fetched per file (20MB)
 export interface DriveRangeTokenizerOptions extends ITokenizerOptions {
   /** Override the 20MB per-file fetch budget (tests). */
   budgetBytes?: number;
+  /**
+   * Auth recovery hook (Slice A1): called ONCE per logical range operation when
+   * the proxy answers 401. Resolving true means a DIFFERENT access token is now
+   * in play, so the range request is retried once; false (or no hook) keeps the
+   * historical deterministic `RangeNotSupportedError(401)` path.
+   */
+  authRefresh?: () => Promise<boolean>;
 }
 
 function alignedChunkStart(position: number): number {
@@ -89,6 +96,7 @@ export class DriveRangeTokenizer extends AbstractTokenizer {
       (byteCount) => {
         this.loadedBytes += byteCount;
       },
+      options.authRefresh,
     );
     this.fileInfo = { size };
   }

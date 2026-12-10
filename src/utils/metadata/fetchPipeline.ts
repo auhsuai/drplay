@@ -8,6 +8,7 @@ import {
   DriveRangeTokenizer,
   HEAD_BYTES,
   RangeFetchNetworkError,
+  RangeNotSupportedError,
 } from "../driveRangeTokenizer";
 import {
   detectFormat,
@@ -27,6 +28,7 @@ import {
   FALLBACK_AUDIO_FILENAME,
   HEAD_TAG_FETCH_BYTES,
   LARGE_FILE_THRESHOLD,
+  METADATA_AUTH_COOLDOWN_MS,
   METADATA_NETWORK_COOLDOWN_MS,
   META_MODULE,
   REAL_METADATA_VERSION,
@@ -34,6 +36,7 @@ import {
   UNKNOWN_ARTIST,
 } from "./constants";
 import { processCovers } from "./cover";
+import { refreshAccessTokenOnce, waitForSwTokenPush } from "./authRecovery";
 import type { CachedMetadata, MetadataOutcome } from "./types";
 import {
   hasEmbeddedDurationTag,
@@ -60,7 +63,10 @@ import {
  * - A breaker rejection is GLOBAL: provisional, and NEVER a per-file cooldown.
  * - A cancellation is not a failure: provisional, retry immediately.
  * - Transient network/throttle failures are provisional + cooldown-gated.
- * - Everything deterministic (unsupported/http_error/parse/budget) is final.
+ * - A 401 is an AUTH blip (the service worker's token went stale), not a
+ *   deterministic failure: provisional + short auth cooldown.
+ * - Everything else deterministic (unsupported/http_error/parse/budget) is
+ *   final.
  */
 function outcomeForError(err: unknown): MetadataOutcome {
   if (err instanceof RangeFetchNetworkError) {
@@ -77,26 +83,49 @@ function outcomeForError(err: unknown): MetadataOutcome {
         return "transient_failure";
     }
   }
+  // 401: the SW's access token was stale while Drive itself is healthy (the SW
+  // already waited up to 10s for a refresh and retried once). Classifying it as
+  // "unsupported" used to PIN a v:9 placeholder for the whole session, so one
+  // token blip stripped a track's title/cover until a cache clear/restart.
+  if (isAuthError(err)) {
+    return "transient_failure";
+  }
   return "unsupported";
 }
 
 /**
- * True when the error is a GENUINE transient failure that justifies a
- * per-file network cooldown. A `circuit_open` rejection and an `aborted`
- * result deliberately do not (see metadata/cooldown.ts).
+ * True only for the 401 auth-blip case: the proxy refused the request because
+ * the service worker's token was stale, not because this file is unfetchable
+ * (403/404/416 stay deterministic).
  */
-function shouldCooldown(err: unknown): boolean {
-  return (
+function isAuthError(err: unknown): boolean {
+  return err instanceof RangeNotSupportedError && err.status === 401;
+}
+
+/**
+ * Per-file cooldown window for a failure, or null when the error must be PINNED
+ * instead (deterministic) or punished globally only (circuit_open).
+ * - 401 → short METADATA_AUTH_COOLDOWN_MS (covers the SW's own 10s refresh
+ *   wait + UPDATE_TOKEN push; never a session-long pin).
+ * - timeout / network / rate_limited → METADATA_NETWORK_COOLDOWN_MS (unchanged).
+ * - everything else (circuit_open, aborted, deterministic 4xx, parse) → null.
+ */
+function cooldownMsFor(err: unknown): number | null {
+  if (isAuthError(err)) return METADATA_AUTH_COOLDOWN_MS;
+  if (
     err instanceof RangeFetchNetworkError &&
     (err.kind === "timeout" ||
       err.kind === "network" ||
       err.kind === "rate_limited")
-  );
+  ) {
+    return METADATA_NETWORK_COOLDOWN_MS;
+  }
+  return null;
 }
 
 async function getTrackMetadataImpl(
   fileId: string,
-  _token?: string,
+  token?: string,
   _size?: number,
   name?: string,
   signal?: AbortSignal,
@@ -164,6 +193,28 @@ async function getTrackMetadataImpl(
     }
   }
 
+  // One auth retry is allowed per logical range op (see RangeChunkFetcher), and
+  // it only fires when the refresh hands back a DIFFERENT token: the service
+  // worker already waited up to 10s for a refresh and retried the 401 once
+  // (public/sw.js), so retrying the SAME token here would only double the
+  // upstream GETs. The settle wait covers useServiceWorker's UPDATE_TOKEN
+  // postMessage, which runs on the 'token-updated' event AFTER getValidToken
+  // resolves — once a truly fresh token exists, retrying is worth it.
+  const authRefresh = async (): Promise<boolean> => {
+    const refreshed = await refreshAccessTokenOnce(signal);
+    if (!refreshed || refreshed.length === 0 || refreshed === (token ?? null)) {
+      return false;
+    }
+    try {
+      await waitForSwTokenPush(signal);
+    } catch {
+      // Only the caller signal can reject this sleep: a deliberate
+      // cancellation, not a failure — skip the retry (and the failure log).
+      return false;
+    }
+    return true;
+  };
+
   const isLargeFile = size > LARGE_FILE_THRESHOLD;
   // Fix E: for LARGE files the tokenizer's declared size is clamped to the
   // head region so music-metadata cannot seek the tail (ID3v1 / last-frame
@@ -181,11 +232,10 @@ async function getTrackMetadataImpl(
 
   let format: AudioFormat = "unknown";
   try {
-    let tokenizer = new DriveRangeTokenizer(
-      fileId,
-      parseSize,
-      signal ? { abortSignal: signal } : {},
-    );
+    let tokenizer = new DriveRangeTokenizer(fileId, parseSize, {
+      ...(signal ? { abortSignal: signal } : {}),
+      authRefresh,
+    });
 
     // 2. Head fetch (one blind range request — 1.5MB or the whole file when
     //    smaller): format detection + m4a box walk + a typical ID3v2 tag
@@ -204,6 +254,7 @@ async function getTrackMetadataImpl(
         head,
         parseSize,
         signal,
+        authRefresh,
       );
     }
 
@@ -298,6 +349,7 @@ async function getTrackMetadataImpl(
         const retryTokenizer = new DriveRangeTokenizer(fileId, parseSize, {
           ...(signal ? { abortSignal: signal } : {}),
           budgetBytes: TAG_BUDGET_MAX,
+          authRefresh,
         });
         metadata = await parseFromTokenizer(retryTokenizer, {
           skipCovers: true,
@@ -453,6 +505,8 @@ async function getTrackMetadataImpl(
     // Phase A4 — cooldown policy:
     // - transient_failure (timeout/network/rate_limited): genuine transient
     //   problem → per-file cooldown so re-mounts do not re-hang the card.
+    // - 401 auth blip: SHORT auth cooldown instead of a session-long pin — the
+    //   SW's token was stale, the file itself is fetchable once it freshens.
     // - circuit_open: the app-wide breaker is the global gate; punishing this
     //   file with its own 60s cooldown is what turned two slow files into a
     //   whole-folder placeholder storm. Provisional, retry after recovery.
@@ -460,11 +514,13 @@ async function getTrackMetadataImpl(
     // - everything deterministic (unsupported/http_error/parse_error): pinned
     //   in the metadata cache — re-fetching can only fail again, and a
     //   network-retry loop would be pointless.
-    if (shouldCooldown(e)) {
-      setNetworkCooldown(fileId, Date.now() + METADATA_NETWORK_COOLDOWN_MS);
+    const cooldownMs = cooldownMsFor(e);
+    if (cooldownMs !== null) {
+      setNetworkCooldown(fileId, Date.now() + cooldownMs);
     } else if (outcome !== "circuit_open") {
       // Deterministic failure (unsupported / http_error / parse_error): pin
-      // the placeholder. `cancelled` already returned above.
+      // the placeholder. `cancelled` already returned above, and a 401 never
+      // reaches this branch (cooldownMsFor gives it the auth cooldown).
       setMetadataCache(fileId, placeholder);
     }
     return placeholder;

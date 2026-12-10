@@ -65,6 +65,25 @@ vi.mock("./driveRangeTokenizer", async (importOriginal) => {
   };
 });
 
+// Slice A1: auth recovery is a separate module precisely so the pipeline can
+// be tested against a token refresh it controls. Default = "no new token", so
+// every pre-existing test keeps the historical no-retry behavior; the 401
+// tests below override it per case.
+const { refreshAccessTokenOnceMock, waitForSwTokenPushMock } = vi.hoisted(
+  () => ({
+    refreshAccessTokenOnceMock: vi.fn<() => Promise<string | null>>(() =>
+      Promise.resolve(null),
+    ),
+    waitForSwTokenPushMock: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+  }),
+);
+
+vi.mock("./metadata/authRecovery", () => ({
+  AUTH_TOKEN_PUSH_SETTLE_MS: 250,
+  refreshAccessTokenOnce: refreshAccessTokenOnceMock,
+  waitForSwTokenPush: waitForSwTokenPushMock,
+}));
+
 vi.mock("music-metadata", async (importOriginal) => {
   const actual = await importOriginal<typeof import("music-metadata")>();
   return { ...actual, parseFromTokenizer: vi.fn(actual.parseFromTokenizer) };
@@ -80,6 +99,7 @@ import {
   FULL_PERSIST_MAX_BYTES,
 } from "./metadata";
 import {
+  METADATA_AUTH_COOLDOWN_MS,
   METADATA_NETWORK_COOLDOWN_MS,
   REAL_METADATA_VERSION,
   INFLIGHT_TIMEOUT,
@@ -567,6 +587,12 @@ beforeEach(async () => {
   filesUpdate.mockClear();
   tokenizerConstructions.length = 0;
   vi.mocked(captureError).mockClear();
+  // Slice A1: default auth recovery = "no new token", so every test that does
+  // not opt in keeps the historical 401 behavior (single attempt, no retry).
+  refreshAccessTokenOnceMock.mockReset();
+  refreshAccessTokenOnceMock.mockImplementation(() => Promise.resolve(null));
+  waitForSwTokenPushMock.mockReset();
+  waitForSwTokenPushMock.mockImplementation(() => Promise.resolve());
   clearAllMetadataCache();
   // Fix H: the Drive throttle breaker is module-level, and these tests share
   // ONE tokenizer module instance across describe blocks (fresh() is a cached
@@ -1876,6 +1902,149 @@ describe("getTrackMetadata cooldown policy (Phase A4)", () => {
     const r = await getTrackMetadata("co-key", "tok", 4096, "other-name.mp3");
     expect(r.v).toBe(V_PLACEHOLDER);
     expect(calls).toHaveLength(0);
+  });
+});
+
+// ---- Slice A1: a 401 from /drive-stream/ is an AUTH blip, not a pin --------
+describe("getTrackMetadata auth recovery (Slice A1)", () => {
+  const fresh = () => import("./metadata");
+  const cooldowns = () => import("./metadata/cooldown");
+
+  // A fetch stub that answers 401 to the first `failures` requests and then
+  // serves `fixture` bytes like the real Drive range endpoint.
+  function installAuthBlipFetch(fixture: Uint8Array, failures: number) {
+    const calls: Array<{ range: string | null }> = [];
+    const mock = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get("Range");
+      calls.push({ range });
+      if (calls.length <= failures) {
+        return Promise.resolve({
+          status: 401,
+          ok: false,
+          headers: new Headers(),
+          arrayBuffer: () => Promise.resolve(new ArrayBuffer(0)),
+          json: () => Promise.resolve(undefined),
+          clone: () => ({ json: () => Promise.resolve(undefined) }),
+        });
+      }
+      const m = /bytes=(\d+)-(\d+)/.exec(range ?? "");
+      if (!m) throw new Error(`missing Range header: ${String(range)}`);
+      const start = Number(m[1]);
+      const end = Math.min(Number(m[2]), fixture.length - 1);
+      const slice = fixture.subarray(start, end + 1);
+      return Promise.resolve({
+        status: 206,
+        ok: true,
+        headers: new Headers(),
+        arrayBuffer: () => Promise.resolve(slice.slice(0).buffer),
+      });
+    });
+    vi.stubGlobal("fetch", mock);
+    return { mock, calls };
+  }
+
+  it("a 401 is TRANSIENT: it is cooldown-gated (never pinned) and the next window parses for real", async () => {
+    vi.useFakeTimers();
+    try {
+      const { getTrackMetadata, metadataCache } = await fresh();
+      const { networkCooldownUntil } = await cooldowns();
+      const { calls } = installAuthBlipFetch(
+        new Uint8Array(0),
+        Number.MAX_SAFE_INTEGER,
+      );
+
+      const r1 = await getTrackMetadata("auth-401", "tok", 2048, "a.mp3");
+      expect(r1.v).toBe(V_PLACEHOLDER);
+      expect(r1.outcome).toBe("transient_failure");
+      // NEVER pinned into the memory cache (that is what killed the track's
+      // title/cover for the whole session before this slice).
+      expect(metadataCache.get("auth-401")).toBeUndefined();
+      // One upstream GET: no refresh produced a new token, so no retry.
+      expect(calls).toHaveLength(1);
+      expect(networkCooldownUntil.has("auth-401")).toBe(true);
+
+      // Re-mount inside the SHORT auth cooldown: placeholder, zero network.
+      const r2 = await getTrackMetadata("auth-401", "tok", 2048, "a.mp3");
+      expect(calls).toHaveLength(1);
+      expect(r2.v).toBe(V_PLACEHOLDER);
+
+      // The auth cooldown (15s) expires: the natural re-fetch runs and the
+      // recovered token yields real metadata — the blip did not cost the file
+      // its metadata for the session.
+      await vi.advanceTimersByTimeAsync(METADATA_AUTH_COOLDOWN_MS + 1);
+      const fixture = buildMp3Fixture("Auth Back", "Auth Artist", "Auth Album");
+      const { calls: okCalls } = installAuthBlipFetch(fixture, 0);
+      const r3 = await getTrackMetadata("auth-401", "tok", 2048, "a.mp3");
+      expect(okCalls.length).toBeGreaterThan(0);
+      expect(r3.v).toBe(REAL_METADATA_VERSION);
+      expect(r3.title).toBe("Auth Back");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries the range ONCE when the refresh returns a DIFFERENT token (blip recovered inside one op)", async () => {
+    const { getTrackMetadata } = await fresh();
+    refreshAccessTokenOnceMock.mockResolvedValue("fresh-token");
+    const fixture = buildMp3Fixture(
+      "Fresh Title",
+      "Fresh Artist",
+      "Fresh Album",
+    );
+    // First request 401, then real bytes: the page retry must land.
+    const { mock } = installAuthBlipFetch(fixture, 1);
+
+    const r = await getTrackMetadata(
+      "auth-fresh",
+      "tok",
+      fixture.length,
+      "fresh.mp3",
+    );
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    expect(r.title).toBe("Fresh Title");
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(refreshAccessTokenOnceMock).toHaveBeenCalledTimes(1);
+    expect(waitForSwTokenPushMock).toHaveBeenCalledTimes(1);
+    // A recovered 401 is NOT a failure: no 'unsupported' outcome in the log.
+    const messages = vi
+      .mocked(captureError)
+      .mock.calls.map(([arg]) => arg.message);
+    expect(messages.some((m) => m.includes("unsupported"))).toBe(false);
+  });
+
+  it("does NOT retry when the refreshed token equals the one already in play (no doubled retry with the SW)", async () => {
+    const { getTrackMetadata, metadataCache } = await fresh();
+    // getValidToken(true) returns the SAME token the caller passed: the SW
+    // already waited up to 10s and retried this exact token, so a page retry
+    // would only double the upstream GETs.
+    refreshAccessTokenOnceMock.mockResolvedValue("tok");
+    const { calls } = installAuthBlipFetch(
+      new Uint8Array(0),
+      Number.MAX_SAFE_INTEGER,
+    );
+
+    const r = await getTrackMetadata("auth-same", "tok", 2048, "same.mp3");
+    expect(calls).toHaveLength(1);
+    expect(refreshAccessTokenOnceMock).toHaveBeenCalledTimes(1);
+    expect(waitForSwTokenPushMock).not.toHaveBeenCalled();
+    expect(r.v).toBe(V_PLACEHOLDER);
+    expect(r.outcome).toBe("transient_failure");
+    expect(metadataCache.get("auth-same")).toBeUndefined();
+  });
+
+  it("a rejected refresh falls back to the transient 401 path (no retry, no pin)", async () => {
+    const { getTrackMetadata, metadataCache } = await fresh();
+    refreshAccessTokenOnceMock.mockRejectedValue(new Error("refresh blew up"));
+    const { calls } = installAuthBlipFetch(
+      new Uint8Array(0),
+      Number.MAX_SAFE_INTEGER,
+    );
+
+    const r = await getTrackMetadata("auth-throw", "tok", 2048, "throw.mp3");
+    expect(calls).toHaveLength(1);
+    expect(r.v).toBe(V_PLACEHOLDER);
+    expect(r.outcome).toBe("transient_failure");
+    expect(metadataCache.get("auth-throw")).toBeUndefined();
   });
 });
 

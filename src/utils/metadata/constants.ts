@@ -43,6 +43,15 @@ export const INFLIGHT_TIMEOUT = 30_000;
 // single retry window and stops the re-hang loop while Drive is slow.
 export const METADATA_NETWORK_COOLDOWN_MS = 60_000;
 
+// A 401 from /drive-stream/ means the SERVICE WORKER's access token went stale
+// (Drive is healthy, the SW already waits up to 10s for a refresh and retries
+// once — public/sw.js). It is a transient auth blip, not a deterministic
+// failure: the file gets a short cooldown instead of a session-long pinned
+// placeholder. 15s covers the SW's own 10s wait plus the UPDATE_TOKEN push, so
+// a genuinely broken token stops re-hanging every re-mount without punishing a
+// file that recovers on the next refresh.
+export const METADATA_AUTH_COOLDOWN_MS = 15_000;
+
 export const MAX_MEM_CACHE = 1000; // 1000 entries cap; entries may carry pictureData (thumb) so real usage can reach tens of MB - bounded by count, not bytes.
 
 // Full-picture (≤2000px) memory LRU + IDB persistence gate. Thumbnails persist

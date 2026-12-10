@@ -65,6 +65,7 @@ async function prepareMp3Tokenizer(
   head: Uint8Array,
   parseSize: number,
   signal?: AbortSignal,
+  authRefresh?: () => Promise<boolean>,
 ): Promise<DriveRangeTokenizer> {
   // ID3v2 tags are read WHOLE by music-metadata (one readToken of the tag
   // body) — an unusually large tag (e.g. a 25MB cover) blows the default
@@ -81,6 +82,10 @@ async function prepareMp3Tokenizer(
     tokenizer = new DriveRangeTokenizer(fileId, parseSize, {
       budgetBytes: Math.min(tagBudgetNeeded, TAG_BUDGET_MAX),
       ...(signal ? { abortSignal: signal } : {}),
+      // Slice A1: the replacement tokenizer must keep the 401 auth-recovery
+      // hook — a tag-body read is as likely to meet a stale SW token as the
+      // head read that created this tokenizer.
+      ...(authRefresh ? { authRefresh } : {}),
     });
     // Re-seed the head chunk cache the fresh tokenizer lost: the parser
     // would otherwise re-read [0, HEAD_TAG_FETCH_BYTES) as ~24 separate

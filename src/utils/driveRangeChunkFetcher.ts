@@ -188,16 +188,24 @@ export class RangeChunkFetcher {
   private readonly fileId: string;
   private readonly callerSignal: AbortSignal | undefined;
   private readonly onBytesFetched: (byteCount: number) => void;
+  /**
+   * Auth recovery hook (Slice A1): returns true only when a DIFFERENT access
+   * token is now in play, i.e. when retrying the range request can plausibly
+   * succeed. Undefined means "no page-side auth retry".
+   */
+  private readonly authRefresh: (() => Promise<boolean>) | undefined;
   private readonly inflightChunks = new Map<number, Promise<Uint8Array>>();
 
   constructor(
     fileId: string,
     callerSignal: AbortSignal | undefined,
     onBytesFetched: (byteCount: number) => void,
+    authRefresh?: () => Promise<boolean>,
   ) {
     this.fileId = fileId;
     this.callerSignal = callerSignal;
     this.onBytesFetched = onBytesFetched;
+    this.authRefresh = authRefresh;
   }
 
   async fetch(chunkStart: number, chunkEnd: number): Promise<Uint8Array> {
@@ -299,6 +307,9 @@ export class RangeChunkFetcher {
       this.throwCircuitOpen(chunkStart, chunkEnd);
     }
     let requestsThisOp = 0;
+    // One auth retry per LOGICAL operation (never per attempt): a second 401
+    // after a confirmed fresh token is final.
+    let authRetried = false;
     const bytesLabel = `${String(chunkStart)}-${String(chunkEnd)}`;
     for (let attempt = 0; ; attempt += 1) {
       requestsThisOp += 1;
@@ -406,6 +417,37 @@ export class RangeChunkFetcher {
         // Success AFTER the body landed: one outcome per logical operation.
         recordDriveSuccess();
         return new Uint8Array(body);
+      }
+      // A 401 from /drive-stream/ is AMBIGUOUS, not a deterministic protocol
+      // failure: the SW holds its own token copy, so a token that went stale
+      // mid-session answers 401 while Drive is healthy (the SW itself already
+      // waits up to 10s for a refresh and retries once — public/sw.js).
+      // ONE page-side retry, and only when the callback confirms a DIFFERENT
+      // token is now in play: retrying a token the SW just rejected would only
+      // multiply the upstream GETs. Not charged to the breaker, not counted as
+      // an http error and not logged as a failure — this logical operation is
+      // still unresolved.
+      if (
+        response.status === 401 &&
+        !authRetried &&
+        this.authRefresh !== undefined
+      ) {
+        authRetried = true;
+        let refreshed = false;
+        try {
+          refreshed = await this.authRefresh();
+        } catch (err: unknown) {
+          // Contract is "never throw", but a future token-layer change must
+          // not turn a stale token into a pin-forever failure: degrade to "no
+          // new token" and let the deterministic classification below run.
+          // Never logs a token/PII — only the message.
+          void captureError({
+            level: "warn",
+            source: TOKENIZER_MODULE,
+            message: `range-fetch-auth-refresh-failed (fileId=${this.fileId}, bytes=${bytesLabel}): ${errorMessage(err)}`,
+          });
+        }
+        if (refreshed) continue;
       }
       // Google handle-errors: a 403 whose body reports a Drive usage-limit
       // reason (userRateLimitExceeded / rateLimitExceeded / quotaExceeded) is
