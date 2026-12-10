@@ -31,6 +31,7 @@ import {
 } from "./hooks/useSkeletonRows";
 import { useHighlightScroll } from "./hooks/useHighlightScroll";
 import { useMainContentKeyboard } from "./hooks/useMainContentKeyboard";
+import { useLibraryCommandBridge } from "./hooks/useLibraryCommandBridge";
 
 import { TopNavigationBar } from "./components/TopNavigationBar";
 import { SelectionToolbar } from "./components/SelectionToolbar";
@@ -281,6 +282,24 @@ export const MainContent = React.memo(function MainContent({
     filteredItems: explorer.filteredItems,
     currentPage: explorer.currentPage,
     setCurrentPage: explorer.setCurrentPage,
+  });
+
+  // Library chords (Ctrl+Shift+N, Ctrl+ArrowLeft/Right) come through the command
+  // registry so Settings can list and rebind them; the registry runs at App
+  // level and cannot see this list's state, so the guard lives on this side.
+  useLibraryCommandBridge({
+    explorer,
+    token,
+    isVirtualRoot,
+    debugTotalPages,
+    showNewFolderModal,
+    showBulkMoveScreen,
+    showBulkDeleteConfirm,
+    isNowPlayingOpen,
+    listRef: virtualizedListRef,
+    onNewFolder: () => {
+      setShowNewFolderModal(true);
+    },
   });
 
   useEffect(() => {

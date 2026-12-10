@@ -267,6 +267,9 @@
       "audio_delay_down": "Giảm độ trễ âm thanh",
       "audio_delay_up": "Tăng độ trễ âm thanh",
       "audio_delay_reset": "Đặt lại độ trễ âm thanh",
+      "new_folder": "Tạo thư mục mới",
+      "page_prev": "Trang trước",
+      "page_next": "Trang sau",
       "skip_segment": "Bỏ qua đoạn"
     },
     "skip_segment": {
@@ -748,7 +751,8 @@
       "delay": "Độ trễ",
       "video": "Hình ảnh",
       "queue": "Hàng đợi",
-      "pip": "Hình trong hình"
+      "pip": "Hình trong hình",
+      "library": "Thư viện"
     }
   },
   "upload": {

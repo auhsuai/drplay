@@ -8,6 +8,7 @@ import { VIDEO_COMMANDS } from "./definitions/video";
 import { QUEUE_COMMANDS } from "./definitions/queue";
 import { PIP_COMMANDS } from "./definitions/pip";
 import { SKIP_COMMANDS } from "./definitions/skip";
+import { LIBRARY_COMMANDS } from "./definitions/library";
 
 export { VOLUME_STEP } from "./definitions/volume";
 export { VIDEO_ZOOM_STEP } from "./definitions/video";
@@ -22,4 +23,9 @@ export const COMMAND_DEFINITIONS: readonly PlayerCommand[] = [
   ...QUEUE_COMMANDS,
   ...PIP_COMMANDS,
   ...SKIP_COMMANDS,
+  // LAST on purpose: registry order IS match priority (first match wins), so a
+  // new family may never reorder or shadow a shipped chord. None of these three
+  // collides today (Ctrl+Shift+N vs plain N, Ctrl+Arrow vs Ctrl+Alt+Arrow and
+  // Shift+Arrow); the position keeps it that way by construction.
+  ...LIBRARY_COMMANDS,
 ];

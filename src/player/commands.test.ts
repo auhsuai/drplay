@@ -171,8 +171,55 @@ describe("commands — shortcut map", () => {
     ["q", { ctrlKey: true }, PLAYER_COMMAND_IDS.PLAYER_QUEUE_TOGGLE],
     ["F8", {}, PLAYER_COMMAND_IDS.PLAYER_QUEUE_TOGGLE],
     ["q", { metaKey: true }, PLAYER_COMMAND_IDS.PLAYER_QUEUE_TOGGLE],
+    [
+      "N",
+      { ctrlKey: true, shiftKey: true },
+      PLAYER_COMMAND_IDS.LIBRARY_NEW_FOLDER,
+    ],
+    ["ArrowLeft", { ctrlKey: true }, PLAYER_COMMAND_IDS.LIBRARY_PAGE_PREV],
+    ["ArrowRight", { ctrlKey: true }, PLAYER_COMMAND_IDS.LIBRARY_PAGE_NEXT],
   ])("maps %o %o -> %s", (key, init, expected) => {
     expect(idFor(key, init)).toBe(expected);
+  });
+
+  it("keeps the library chords disjoint from the player's own arrows", () => {
+    // Plain Right is the player's 5s seek and must stay that way.
+    expect(idFor("ArrowRight")).toBe(PLAYER_COMMAND_IDS.PLAYER_SEEK_FORWARD_5);
+    expect(idFor("ArrowLeft")).toBe(PLAYER_COMMAND_IDS.PLAYER_SEEK_BACKWARD_5);
+    // Shift+Arrow is the fine seek, Ctrl+Alt+Arrow the audio delay: neither may
+    // be shadowed by the new page chords.
+    expect(idFor("ArrowRight", { shiftKey: true })).toBe(
+      PLAYER_COMMAND_IDS.PLAYER_SEEK_FORWARD_1,
+    );
+    expect(
+      idFor("ArrowRight", { ctrlKey: true, shiftKey: true }),
+    ).toBeUndefined();
+    expect(idFor("ArrowRight", { ctrlKey: true, altKey: true })).toBe(
+      PLAYER_COMMAND_IDS.PLAYER_AUDIO_DELAY_UP,
+    );
+    // Ctrl+N (no Shift) stays unbound: only the full chord is ours.
+    expect(idFor("n", { ctrlKey: true })).toBeUndefined();
+    // Plain N is "next track", untouched.
+    expect(idFor("n")).toBe(PLAYER_COMMAND_IDS.PLAYER_NEXT);
+  });
+
+  it("treats the three library chords as discrete, prevented actions", () => {
+    for (const [key, init] of [
+      ["N", { ctrlKey: true, shiftKey: true }],
+      ["ArrowLeft", { ctrlKey: true }],
+      ["ArrowRight", { ctrlKey: true }],
+    ] as Array<[string, KeyboardEventInit]>) {
+      // Held key: the registry drops repeat for non-repeatable commands, so one
+      // press is one page (or one dialog), never a burst.
+      expect(
+        idFor(key, { ...init, repeat: true }),
+        `${key} must ignore auto-repeat`,
+      ).toBeUndefined();
+      const command = findCommandForEvent(keyEvent(key, init));
+      expect(command?.preventDefault, `${key} must swallow the default`).toBe(
+        true,
+      );
+    }
   });
 
   it("resolves every arrow chord to exactly one command at most", () => {

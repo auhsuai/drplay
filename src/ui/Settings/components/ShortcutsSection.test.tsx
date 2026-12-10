@@ -92,6 +92,9 @@ const {
   PLAYER_PLAYMODE_CYCLE,
   PLAYER_PIP_TOGGLE,
   PLAYER_MUTE,
+  LIBRARY_NEW_FOLDER,
+  LIBRARY_PAGE_PREV,
+  LIBRARY_PAGE_NEXT,
 } = PLAYER_COMMAND_IDS;
 
 /** The row for one command, so per-row assertions never hit a neighbour. */
@@ -164,6 +167,83 @@ describe("ShortcutsSection â€” groups", () => {
     for (const groupKey of Object.keys(en.shortcuts.group)) {
       expect(screen.getByTestId(`shortcut-group-${groupKey}`)).toBeTruthy();
     }
+  });
+});
+
+describe("ShortcutsSection — library group", () => {
+  beforeEach(() => {
+    readMock.mockReturnValue({});
+    __resetOverridesForTest();
+    writeMock.mockClear();
+    showErrorToast.mockClear();
+  });
+
+  afterEach(() => {
+    // This block runs BEFORE the per-slot tests, which assert on `writeMock`
+    // counts without clearing it themselves — leave the mock clean, exactly as
+    // they found it.
+    writeMock.mockClear();
+    cleanup();
+  });
+
+  it("lists the three library commands under their own heading, with their chords", () => {
+    renderSection();
+
+    expect(screen.getByTestId("shortcut-group-library")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("shortcut-group-library")).getByText(
+        en.shortcuts.group.library,
+      ),
+    ).toBeTruthy();
+
+    // Same three rows as the registry ids — the union test above proves they
+    // exist; this proves the group is the LIBRARY one, not a stray row.
+    for (const id of [
+      LIBRARY_NEW_FOLDER,
+      LIBRARY_PAGE_PREV,
+      LIBRARY_PAGE_NEXT,
+    ]) {
+      expect(
+        within(screen.getByTestId("shortcut-group-panel-library")).getByTestId(
+          `shortcut-row-${id}`,
+        ),
+      ).toBeTruthy();
+    }
+    expect(
+      within(rowOf(LIBRARY_NEW_FOLDER)).getByText("Ctrl+Shift+N"),
+    ).toBeTruthy();
+    expect(
+      within(rowOf(LIBRARY_PAGE_PREV)).getByText("Ctrl+\u2190"),
+    ).toBeTruthy();
+    expect(
+      within(rowOf(LIBRARY_PAGE_NEXT)).getByText("Ctrl+\u2192"),
+    ).toBeTruthy();
+  });
+
+  it("rebinds New Folder to another chord and persists it", () => {
+    renderSection();
+    fireEvent.click(
+      within(rowOf(LIBRARY_NEW_FOLDER)).getByRole("button", {
+        name: "New folder, shortcut 1",
+      }),
+    );
+    expect(recordingStatus()).toBe(en.shortcuts.press_keys);
+
+    // Ctrl+Shift+K is free (S is shuffle, D is the DEV debug panel).
+    fireEvent.keyDown(window, {
+      key: "k",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+
+    expect(
+      within(rowOf(LIBRARY_NEW_FOLDER)).getByText("Ctrl+Shift+K"),
+    ).toBeTruthy();
+    expect(showErrorToast).not.toHaveBeenCalled();
+    expect(writeMock).toHaveBeenCalledTimes(1);
+    expect(getOverrides()[LIBRARY_NEW_FOLDER]).toEqual([
+      { key: "k", ctrl: true, shift: true },
+    ]);
   });
 });
 

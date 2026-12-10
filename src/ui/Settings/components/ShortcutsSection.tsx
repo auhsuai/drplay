@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Clock,
   FastForward,
+  FolderTree,
   Gauge,
   Keyboard,
   ListMusic,
@@ -138,6 +139,10 @@ export const SHORTCUT_GROUP_KEYS = [
   "video",
   "queue",
   "pip",
+  // Appended LAST on purpose: this array is the on-screen order, so the nine
+  // player groups keep the order users already know and the library chords
+  // (the newest family) land at the bottom instead of splitting playback.
+  "library",
 ] as const;
 
 export type ShortcutGroupKey = (typeof SHORTCUT_GROUP_KEYS)[number];
@@ -207,6 +212,13 @@ export const SHORTCUT_GROUP_COMMAND_IDS: Readonly<
     PLAYER_COMMAND_IDS.PLAYER_SKIP_SEGMENT,
   ],
   pip: [PLAYER_COMMAND_IDS.PLAYER_PIP_TOGGLE],
+  // Library chords: they act on the file list, not the player bar, so they get
+  // their own heading — same icon tile, one level down, like every other group.
+  library: [
+    PLAYER_COMMAND_IDS.LIBRARY_NEW_FOLDER,
+    PLAYER_COMMAND_IDS.LIBRARY_PAGE_PREV,
+    PLAYER_COMMAND_IDS.LIBRARY_PAGE_NEXT,
+  ],
 };
 
 /** Group icons: existing lucide components, one per group heading tile. */
@@ -220,6 +232,7 @@ const GROUP_ICONS: Readonly<Record<ShortcutGroupKey, LucideIcon>> = {
   video: Video,
   queue: ListMusic,
   pip: PictureInPicture2,
+  library: FolderTree,
 };
 
 /**

@@ -1,7 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
-import { MOVE_PICKER_OPEN_ATTR } from "../../FolderSelection/FolderSelectionScreen";
 import { useEventListener } from "../../../hooks/useEventListener";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
+import { hasBlockingOverlay } from "./keyboardOverlayGuard";
 
 // Editable check shared by Escape/Backspace/Ctrl+D. `isContentEditable` is the
 // browser-native signal; the attribute is the equivalent fallback for engines
@@ -49,16 +49,17 @@ export function useMainContentKeyboard({
     // keyboard (APG modal pattern — the background is inert). Escape must not
     // exit selection behind a modal, Ctrl+F must not pull focus to the
     // background search input, and Backspace must not navigate behind the
-    // overlay. Predicate: modal flags, the NowPlaying overlay, the
-    // folder-move picker (its state lives in per-row MoreMenu and is
-    // invisible here, so it flags the body) and any portalled context menu.
+    // overlay. The predicate is shared with the library-command bridge so the
+    // two paths can never disagree: modal flags, the NowPlaying overlay, the
+    // folder-move picker (its state lives in per-row MoreMenu and is invisible
+    // here, so it flags the body) and any portalled context menu.
     if (
-      showNewFolderModal ||
-      showBulkMoveScreen ||
-      showBulkDeleteConfirm ||
-      isNowPlayingOpen ||
-      document.body.hasAttribute(MOVE_PICKER_OPEN_ATTR) ||
-      document.querySelector('[role="menu"]') !== null
+      hasBlockingOverlay({
+        showNewFolderModal,
+        showBulkMoveScreen,
+        showBulkDeleteConfirm,
+        isNowPlayingOpen,
+      })
     )
       return;
     // key is normalized to lower case: with CapsLock or Shift held the

@@ -267,6 +267,9 @@
       "audio_delay_down": "Audio delay down",
       "audio_delay_up": "Audio delay up",
       "audio_delay_reset": "Reset audio delay",
+      "new_folder": "New folder",
+      "page_prev": "Previous page",
+      "page_next": "Next page",
       "skip_segment": "Skip segment"
     },
     "skip_segment": {
@@ -748,7 +751,8 @@
       "delay": "Delay",
       "video": "Video",
       "queue": "Queue",
-      "pip": "Picture in picture"
+      "pip": "Picture in picture",
+      "library": "Library"
     }
   },
   "upload": {
