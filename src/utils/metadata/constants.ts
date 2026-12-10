@@ -16,7 +16,12 @@ export const FRESH_WRITE_WINDOW_MS = 5_000;
 // larger than the default 20MB fetch budget nuked the entire entry (v:9
 // placeholder). These constants bound the raised per-file budget.
 export const TAG_BUDGET_MAX = 32 * 1024 * 1024; // hard cap for the raised budget
-export const COVER_SLACK_BYTES = 1 * 1024 * 1024; // 64KB chunk alignment + frame overhead
+// Widens the raised-BUDGET threshold ONLY (tag body + header + this slack), so
+// a tag ending just past the 20MB default still gets a raised budget covering
+// 64KB chunk alignment + frame overhead. Since C12 it no longer widens the
+// prefetch RANGE: that one stops at the real tag end, so a 600KB tag inside an
+// 8MB file no longer pays a range request for ~1MB of bytes nobody reads.
+export const COVER_SLACK_BYTES = 1 * 1024 * 1024;
 // Blind head fetch (slice 2): ONE request covers format detection, the m4a
 // box walk AND a typical ID3v2 tag body — the old 128KB head forced a byte-0
 // refetch whenever the tag spilled past it (the tag prefetch started at 0).

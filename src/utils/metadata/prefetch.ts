@@ -1,6 +1,7 @@
 import {
   BUDGET_CAP,
   DriveRangeTokenizer,
+  RANGE_CHUNK,
   TAIL_BYTES,
 } from "../driveRangeTokenizer";
 import {
@@ -24,6 +25,19 @@ const FLAC_BLOCK_HEADER_LEN = 4;
 const FLAC_BLOCK_TYPE_MASK = 0x7f;
 const FLAC_LAST_BLOCK_FLAG = 0x80;
 const FLAC_BLOCK_TYPE_PICTURE = 6;
+
+/**
+ * Round `offset` UP to the next RANGE_CHUNK boundary (the tokenizer's aligned
+ * chunk grid). The MP3 tag-remainder prefetch uses it so prefetchRange can seed
+ * the chunk CONTAINING the last tag byte in full: prefetchRange only caches a
+ * trailing chunk that it covers completely (or that ends at EOF), so a range
+ * ending mid-chunk leaves that chunk uncached and the very next read — the
+ * first MPEG frame right after the tag — re-fetches the whole 64KB.
+ * Costs at most RANGE_CHUNK - 1 extra bytes.
+ */
+function alignUpToChunk(offset: number): number {
+  return Math.ceil(offset / RANGE_CHUNK) * RANGE_CHUNK;
+}
 
 /**
  * End offset (exclusive) of the furthest PICTURE block whose header already
@@ -77,10 +91,21 @@ async function prepareMp3Tokenizer(
   // fails its parse (placeholder) instead of ever opening a full-size
   // tokenizer (too rare to spend a tail-capable fetch on).
   const tagSize = readId3v2TagSize(head);
+  // COVER_SLACK_BYTES only widens the BUDGET threshold below — the prefetch
+  // range itself stops at the real tag end (see the prefetch block). The slack
+  // covers 64KB chunk alignment + frame overhead around the tag body.
   const tagBudgetNeeded = tagSize + ID3V2_HEADER_LEN + COVER_SLACK_BYTES;
   if (tagSize > 0 && tagBudgetNeeded > BUDGET_CAP) {
+    // C13: this tokenizer is the SECOND one of the same metadata op, so it
+    // inherits the bytes the head tokenizer already spent (~1.5MB head fetch).
+    // The budget covers that inherited prefix plus the local allowance (the
+    // tag region + slack, plus the head re-fetch prefetchHead below repeats),
+    // capped at TAG_BUDGET_MAX — so ONE op never spends more than the cap
+    // (without the inheritance a 20MB tag could follow a 20MB aborted parse).
+    const inheritedBytes = tokenizer.loadedBytesCount;
     tokenizer = new DriveRangeTokenizer(fileId, parseSize, {
-      budgetBytes: Math.min(tagBudgetNeeded, TAG_BUDGET_MAX),
+      budgetBytes: Math.min(tagBudgetNeeded + inheritedBytes, TAG_BUDGET_MAX),
+      budgetUsedBytes: inheritedBytes,
       ...(signal ? { abortSignal: signal } : {}),
       // Slice A1: the replacement tokenizer must keep the 401 auth-recovery
       // hook — a tag-body read is as likely to meet a stale SW token as the
@@ -108,6 +133,20 @@ async function prepareMp3Tokenizer(
   // HEAD_TAG_FETCH_BYTES is 64KB-aligned, so the range starts exactly at
   // the boundary and no byte is re-fetched on the default tokenizer (the
   // raised-budget branch above restores the head cache via prefetchHead).
+  // The range ends at the tag end ROUNDED UP to the next 64KB chunk boundary
+  // (C12 + S5 follow-up):
+  //  (a) it still does NOT use COVER_SLACK_BYTES — the 1MB slack is only the
+  //      BUDGET threshold above, so a tag that fits the blind head no longer
+  //      pays a whole slack range request;
+  //  (b) rounding UP (instead of stopping exactly at tagEnd) is what lets
+  //      prefetchRange seed the chunk CONTAINING the last tag byte in full: it
+  //      only caches a trailing chunk it covers completely (or that ends at
+  //      EOF), so an exact tagEnd would leave that chunk uncached and the next
+  //      read — the first MPEG frame right after the tag — would re-fetch the
+  //      whole 64KB chunk (measured: 1.9MB tag cost 5 requests instead of 3);
+  //  (c) the cost is at most RANGE_CHUNK - 1 extra bytes (< 63KB), and the
+  //      clamp below keeps a range that rounds past EOF ending at parseSize
+  //      (so the last chunk ends at EOF and stays cacheable too).
   // Best-effort: on budget or network failure the prefetch is skipped and
   // the parse re-reads the region chunked exactly as before (the
   // raised-budget retry / skipCovers fallbacks are untouched); a region
@@ -118,7 +157,8 @@ async function prepareMp3Tokenizer(
   // the pre-slice clamp; a tag that cannot fit the clamped head keeps
   // failing its parse into the placeholder — behavior unchanged).
   if (tagSize > 0) {
-    const prefetchEnd = Math.min(tagBudgetNeeded, parseSize);
+    const tagEnd = tagSize + ID3V2_HEADER_LEN;
+    const prefetchEnd = Math.min(alignUpToChunk(tagEnd), parseSize);
     if (prefetchEnd > HEAD_TAG_FETCH_BYTES) {
       try {
         await tokenizer.prefetchRange(HEAD_TAG_FETCH_BYTES, prefetchEnd);

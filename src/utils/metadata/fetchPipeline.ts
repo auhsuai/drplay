@@ -366,9 +366,14 @@ async function getTrackMetadataImpl(
         // TAG_BUDGET_MAX (32MB) budget: skipCovers still parses the whole
         // ID3v2 tag up-front, so a 20-32MB tag blows the 20MB default on the
         // second attempt too and falls to the placeholder.
+        // C13: the retry INHERITS what this op already spent, so the whole op
+        // stays under TAG_BUDGET_MAX (a fresh 32MB on top of the ~20MB the
+        // first tokenizer just burned let one op push ~52MB through the
+        // network and thrash the 8MB chunk LRU).
         const retryTokenizer = new DriveRangeTokenizer(fileId, parseSize, {
           ...(signal ? { abortSignal: signal } : {}),
           budgetBytes: TAG_BUDGET_MAX,
+          budgetUsedBytes: tokenizer.loadedBytesCount,
           authRefresh,
         });
         metadata = await parseFromTokenizer(retryTokenizer, {
@@ -378,6 +383,10 @@ async function getTrackMetadataImpl(
           duration: false,
           skipPostHeaders: true,
         });
+        // C14: every later step must use the tokenizer that still HAS budget.
+        // The exhausted one would throw on its next range op (the m4a tail
+        // scan below), turning a degraded cover into a failed fetch.
+        tokenizer = retryTokenizer;
       } else {
         throw e;
       }
@@ -420,17 +429,19 @@ async function getTrackMetadataImpl(
       pictureDataFull: null,
       v: REAL_METADATA_VERSION,
       size,
-      // Phase A6: a REAL entry is never provisional. "no_metadata" marks a
-      // valid audio file that simply carries no usable tags (the filename
-      // fallback still renders); "partial" marks a successful text parse
-      // whose cover was degraded by the fetch budget. Both stay usable.
-      outcome:
-        metadata.common.title === undefined &&
-        metadata.common.artist === undefined
+      // Phase A6: a REAL entry is never provisional. "partial" marks a
+      // successful text parse whose cover was degraded by the fetch budget —
+      // it must WIN over "no_metadata" (C15): a file that carries no tags AND
+      // lost its cover to the budget is still a degraded entry, and reporting
+      // it as "no_metadata" hides the lost cover signal. "no_metadata" stays
+      // for a valid audio file that simply carries no usable tags (the
+      // filename fallback still renders). Both stay usable.
+      outcome: coverDegraded
+        ? "partial"
+        : metadata.common.title === undefined &&
+            metadata.common.artist === undefined
           ? "no_metadata"
-          : coverDegraded
-            ? "partial"
-            : "success",
+          : "success",
     };
     if (
       typeof metadata.format.bitrate === "number" &&
@@ -471,7 +482,14 @@ async function getTrackMetadataImpl(
         // The tail is normally already warm (2b); the scan is the
         // authoritative moov check and reads that warmed region (a cache hit
         // when the prewarm succeeded, a chunked fallback otherwise).
-        await prefetchAndScanM4aTail(tokenizer, fileId, size);
+        // C14: skipped when the cover read degraded — the scan only adds a log
+        // line (streamUnplayable comes from the box walk on the head, above),
+        // and running it on a tokenizer that just salvaged itself out of
+        // BudgetExceededError can only re-throw into a noisy
+        // `m4a-tail-scan-failed` warn.
+        if (!coverDegraded) {
+          await prefetchAndScanM4aTail(tokenizer, fileId, size);
+        }
       }
     }
 

@@ -9,9 +9,14 @@ const { filesUpdate, postCoverToCacheMock } = vi.hoisted(() => ({
 
 // Records every DriveRangeTokenizer construction (with its budgetBytes) so the
 // ID3v2 budget tests can assert how many tokenizers a parse used and whether a
-// raised budget was applied.
+// raised budget was applied. budgetUsedBytes (C13) records how much of the
+// ONE-per-op allowance a later tokenizer inherited from the earlier one.
 const tokenizerConstructions = vi.hoisted(
-  () => [] as Array<{ budgetBytes: number | undefined }>,
+  () =>
+    [] as Array<{
+      budgetBytes: number | undefined;
+      budgetUsedBytes: number | undefined;
+    }>,
 );
 
 const memoryStore = new Map<string, MetadataCacheRow>();
@@ -56,10 +61,17 @@ vi.mock("./driveRangeTokenizer", async (importOriginal) => {
       constructor(
         fileId: string,
         size: number,
-        options?: { budgetBytes?: number; abortSignal?: AbortSignal },
+        options?: {
+          budgetBytes?: number;
+          budgetUsedBytes?: number;
+          abortSignal?: AbortSignal;
+        },
       ) {
         super(fileId, size, options);
-        tokenizerConstructions.push({ budgetBytes: options?.budgetBytes });
+        tokenizerConstructions.push({
+          budgetBytes: options?.budgetBytes,
+          budgetUsedBytes: options?.budgetUsedBytes,
+        });
       }
     },
   };
@@ -466,6 +478,61 @@ function buildFlacWithPicture(
   return out;
 }
 
+// FLAC fixture WITHOUT a VORBIS_COMMENT block: STREAMINFO + the given PICTURE
+// blocks only. C15 needs a file that carries no title/artist at all, so the
+// only thing that can distinguish "partial" (cover lost to the budget) from
+// "no_metadata" is the salvage flag itself.
+function buildFlacWithoutComment(pictures: Uint8Array[]): Uint8Array {
+  const si = flacStreamInfo();
+  const headerBytes = [
+    ...Array.from("fLaC", (c) => c.charCodeAt(0)),
+    ...flacBlockHeader(false, 0, si.length),
+    ...si,
+  ];
+  let total = headerBytes.length;
+  const picHeaders: number[][] = [];
+  for (const imageBytes of pictures) {
+    const picHeader = [
+      ...u32be(3), // picture type: Cover (front)
+      ...u32be(10), // mime length
+      ...Array.from("image/jpeg", (c) => c.charCodeAt(0)),
+      ...u32be(0), // description length
+      ...u32be(2000),
+      ...u32be(2000),
+      ...u32be(24),
+      ...u32be(0), // width, height, depth, colors
+      ...u32be(imageBytes.length),
+    ];
+    picHeaders.push(picHeader);
+    total += 4 + picHeader.length + imageBytes.length;
+  }
+  if (pictures.length === 0) {
+    total += flacBlockHeader(true, 7, 0).length;
+  }
+  const out = new Uint8Array(total);
+  out.set(headerBytes, 0);
+  let offset = headerBytes.length;
+  for (let i = 0; i < pictures.length; i++) {
+    const imageBytes = pictures[i];
+    if (!imageBytes) continue;
+    const picHeader = picHeaders[i] ?? [];
+    const last = i === pictures.length - 1;
+    out.set(
+      flacBlockHeader(last, 6, picHeader.length + imageBytes.length),
+      offset,
+    );
+    offset += 4;
+    out.set(picHeader, offset);
+    offset += picHeader.length;
+    out.set(imageBytes, offset);
+    offset += imageBytes.length;
+  }
+  if (pictures.length === 0) {
+    out.set(flacBlockHeader(true, 7, 0), offset);
+  }
+  return out;
+}
+
 function fourCC(s: string): number[] {
   return Array.from(s, (c) => c.charCodeAt(0));
 }
@@ -591,6 +658,18 @@ function makeFetchMock(
   });
   vi.stubGlobal("fetch", mock);
   return { mock, calls };
+}
+
+// Total payload bytes over the wire for a call list (each Range is inclusive).
+// C13 uses it to prove that ONE metadata op (head tokenizer + raised-budget /
+// cover-salvage tokenizer) never spends more than TAG_BUDGET_MAX in total.
+function totalFetchedBytes(calls: Array<{ range: string | null }>): number {
+  const re = /bytes=(\d+)-(\d+)/;
+  return calls.reduce((sum, c) => {
+    const m = re.exec(c.range ?? "");
+    if (!m) return sum;
+    return sum + (Number(m[2]) - Number(m[1]) + 1);
+  }, 0);
 }
 
 beforeEach(async () => {
@@ -2501,7 +2580,7 @@ describe("cover extraction + full picture LRU", () => {
       makeJpeg(12 * 1024 * 1024),
       makeJpeg(12 * 1024 * 1024),
     ]);
-    makeFetchMock(fixture);
+    const { calls } = makeFetchMock(fixture);
 
     const r = await getTrackMetadata(
       "pic-g2",
@@ -2517,6 +2596,58 @@ describe("cover extraction + full picture LRU", () => {
     expect(tokenizerConstructions).toHaveLength(2);
     expect(tokenizerConstructions[0]?.budgetBytes).toBeUndefined();
     expect(tokenizerConstructions[1]?.budgetBytes).toBe(TAG_BUDGET_MAX);
+    // C13: the salvage tokenizer INHERITS the bytes the first tokenizer already
+    // spent, so it cannot start over with a fresh 32MB and let ONE op push
+    // 20 + 32 = 52MB through the network (that is what thrashed the 8MB chunk
+    // LRU). The whole op stays under TAG_BUDGET_MAX.
+    expect(tokenizerConstructions[0]?.budgetUsedBytes).toBeUndefined();
+    expect(tokenizerConstructions[1]?.budgetUsedBytes).toBeGreaterThan(0);
+    expect(tokenizerConstructions[1]?.budgetUsedBytes).toBeLessThanOrEqual(
+      BUDGET_CAP,
+    );
+    expect(totalFetchedBytes(calls)).toBeLessThanOrEqual(TAG_BUDGET_MAX);
+    // C14: the m4a tail scan is skipped once the cover read degraded — on a
+    // tokenizer whose budget is already exhausted it could only fail and emit
+    // a noisy `m4a-tail-scan-failed` warn. (Partial pin: this fixture is a
+    // FLAC, so the m4a branch never runs; the tokenizer reassignment itself is
+    // proven indirectly by the inherited budgetUsedBytes above.)
+    const tailScanLogs = vi
+      .mocked(captureError)
+      .mock.calls.filter(([args]) => args.message.includes("m4a-tail-scan"));
+    expect(tailScanLogs).toHaveLength(0);
+  });
+
+  it("C15: a FLAC with no tags whose cover blows the budget reports 'partial', not 'no_metadata'", async () => {
+    const { getTrackMetadata } = await fresh();
+    // STREAMINFO + two 12MB PICTURE blocks, NO VORBIS_COMMENT: the salvage
+    // retry recovers no title/artist at all, so before C15 the outcome fell
+    // through to "no_metadata" and the lost cover signal disappeared.
+    const fixture = buildFlacWithoutComment([
+      makeJpeg(12 * 1024 * 1024),
+      makeJpeg(12 * 1024 * 1024),
+    ]);
+    makeFetchMock(fixture);
+
+    const r = await getTrackMetadata(
+      "pic-c15",
+      "tok",
+      fixture.length,
+      "c15.flac",
+    );
+    expect(r.v).toBe(8);
+    expect(r.title).toBe("c15");
+    expect(r.pictureData).toBeNull();
+    expect(vi.mocked(captureError)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "info",
+        message: expect.stringContaining(
+          "cover-degraded-budget",
+        ) as unknown as string,
+      }),
+    );
+    // The cover was lost to the budget: "partial" must win over "no_metadata"
+    // so the UI can still show that this entry is not a plain cache miss.
+    expect(r.outcome).toBe("partial");
   });
 
   it("evicts the oldest full picture when the entry cap (64) is exceeded", async () => {
@@ -2652,10 +2783,23 @@ describe("cover extraction + full picture LRU", () => {
     expect(r.title).toBe("Big Tag Song");
     expect(r.artist).toBe("Big Tag Artist");
     expect(r.pictureData).toEqual(new Uint8Array([1, 2, 3]));
-    // Default tokenizer + one raised-budget tokenizer (tag + header + 1MB slack).
+    // Default tokenizer + one raised-budget tokenizer (tag + header + 1MB
+    // slack + the head bytes the raised tokenizer INHERITS, C13).
     expect(tokenizerConstructions).toHaveLength(2);
+    // C13: the raised tokenizer starts with the head spend already counted, so
+    // its own budget only has to cover the local spend plus that prefix — the
+    // whole op still lands under TAG_BUDGET_MAX. The +HEAD_TAG_FETCH_BYTES is
+    // the head region the fresh tokenizer re-fetches in prefetchHead (already
+    // paid once by the head tokenizer, charged twice on purpose so the
+    // inherited prefix and the local budget cannot be double-spent).
+    expect(tokenizerConstructions[1]?.budgetUsedBytes).toBe(
+      HEAD_TAG_FETCH_BYTES,
+    );
     expect(tokenizerConstructions[1]?.budgetBytes).toBe(
-      tagBody + 10 + 1024 * 1024,
+      tagBody + 10 + 1024 * 1024 + HEAD_TAG_FETCH_BYTES,
+    );
+    expect(tokenizerConstructions[1]?.budgetBytes).toBeLessThanOrEqual(
+      TAG_BUDGET_MAX,
     );
   });
 
@@ -3726,7 +3870,7 @@ describe("getTrackMetadata FLAC picture prefetch (one request past the head, was
     expect(mock.mock.calls.length).toBeGreaterThan(3);
   });
 
-  it("MP3 typical pattern unchanged: 2MB tag still head + 1 remainder prefetch (2 requests)", async () => {
+  it("MP3 with a 2MB tag: head + slot-aligned tag-remainder prefetch (2 requests)", async () => {
     const fixture = buildHugeTagMp3(2 * 1024 * 1024, {
       title: "MP3 Guard",
       artist: "MP3 Artist",
@@ -3744,6 +3888,11 @@ describe("getTrackMetadata FLAC picture prefetch (one request past the head, was
     );
     expect(r.v).toBe(8);
     expect(r.title).toBe("MP3 Guard");
+    // C12 (+ S5 align-up): the remainder now stops at the tag's chunk boundary
+    // instead of tagEnd + COVER_SLACK_BYTES. Here alignUp(tagEnd) falls PAST
+    // EOF, so the range is clamped to parseSize = EOF: the last chunk ends at
+    // EOF and is cacheable, which makes the EOF probe AND the single MPEG frame
+    // at tagEnd cache hits — 2 requests, same as before C12.
     expect(calls).toHaveLength(2);
     expect(calls[0]?.range).toBe(`bytes=0-${String(HEAD_TAG_FETCH_BYTES - 1)}`);
     expect(calls[1]?.range).toBe(
@@ -3779,7 +3928,10 @@ describe("getTrackMetadata blind head fetch (1.5MB head, no byte-0 tag refetch)"
   it("tag > 1.5MB: request 2 fetches ONLY the remainder (bytes=1572864-...), never a byte-0 refetch", async () => {
     // 4MB tag body: the blind 1.5MB head covers the first chunk of the tag;
     // the tag-region prefetch must start AT the blind boundary (64KB-aligned)
-    // and run to EOF, so the whole parse is served from exactly 2 requests.
+    // and stop at the tag's chunk boundary (C12 — it used to run to
+    // tagEnd + 1MB). alignUp(tagEnd) lands past EOF here, so the range is
+    // clamped to the file end: the last chunk ends at EOF, stays cacheable and
+    // keeps the EOF probe + the trailing MPEG frame as cache hits → 2 requests.
     const fixture = buildHugeTagMp3(4 * 1024 * 1024, {
       title: "Blind Split",
       artist: "Blind Artist",
@@ -3918,7 +4070,7 @@ describe("getTrackMetadata request-count pins (baseline for the fetch-budget sli
     mockCompress(new Uint8Array([1, 2, 3]), new Uint8Array([9, 8, 7]));
   });
 
-  it("MP3 with a 600KB ID3v2 tag in an 8MB file: 3 requests (head + cover-slack remainder + EOF probe)", async () => {
+  it("MP3 with a 600KB ID3v2 tag in an 8MB file: 2 requests (head + EOF probe, no slack remainder)", async () => {
     // Tag body 600KB (well INSIDE the 1.5MB blind head — the tag itself needs
     // no second request), MP3 frames right after the tag, rest of the 8MB file
     // claimed via virtualSize (zeros, never materialized).
@@ -3954,29 +4106,88 @@ describe("getTrackMetadata request-count pins (baseline for the fetch-budget sli
     expect(r.v).toBe(REAL_METADATA_VERSION);
     expect(r.title).toBe("Pin Tag Song");
 
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(2);
     // Request 1 — blind head: [0, 1.5MB) in ONE range request.
     expect(calls[0]?.range).toBe(`bytes=0-${String(HEAD_TAG_FETCH_BYTES - 1)}`);
-    // Request 2 — cover-slack remainder. prepareMp3Tokenizer prefetches up to
-    // tagSize + ID3v2 header + COVER_SLACK_BYTES (1MB), i.e. ~1.66MB here,
-    // because the slack is reserved for the cover read even though THIS tag
-    // ends at ~600KB. That is why a 600KB tag still costs a second request:
-    // 614400 + 10 + 1048576 = 1662986 > HEAD_TAG_FETCH_BYTES (1572864).
-    // Nothing in the parse reads bytes 1.5MB..1.66MB on this fixture — the
-    // request is pure slack. This is the waste the budget slice is expected
-    // to look at; the pin records it as current behavior.
-    const coverSlackEnd = tagBodyBytes + 10 + 1024 * 1024;
-    expect(calls[1]?.range).toBe(
-      `bytes=${String(HEAD_TAG_FETCH_BYTES)}-${String(coverSlackEnd - 1)}`,
-    );
-    // Request 3 — scanAppendingHeaders EOF probe (music-metadata core, NOT
+    // C12 CONTRACT CHANGE (was 3 requests): the remainder prefetch now ends at
+    // the chunk boundary containing the last tag byte — alignUp(614410) =
+    // 655360, still INSIDE the 1.5MB blind head — so it never fires.
+    // COVER_SLACK_BYTES (1MB) only widens the raised-BUDGET threshold now; it
+    // no longer pushes a pure-slack range request past the head (that request
+    // used to run to 1662985).
+    // Request 2 — scanAppendingHeaders EOF probe (music-metadata core, NOT
     // gated by skipPostHeaders): hasID3v1Header reads 3 bytes at size-128 and
     // the APEv2 footer read touches size-32, so the LAST 64KB chunk is fetched.
+    expect(calls[1]?.range).toBe(
+      `bytes=${String(virtualSize - 65_536)}-${String(virtualSize - 1)}`,
+    );
+    // Bytes on the wire: 1.5MB head + 64KB probe.
+    expect(fetchedBytes(calls)).toBe(HEAD_TAG_FETCH_BYTES + 65_536);
+  });
+
+  it("MP3 with a ~1.9MB ID3v2 tag in an 8MB file: the remainder prefetch stops at the tag's chunk boundary (no 1MB cover slack)", async () => {
+    // The tag now spills past the 1.5MB blind head, so the remainder prefetch
+    // DOES fire — but it must end at the last tag byte (tagEnd - 1), not at
+    // tagEnd + COVER_SLACK_BYTES (which used to widen it by another 1MB of
+    // slack no parser reads).
+    const virtualSize = 8 * 1024 * 1024;
+    const tagBodyBytes = 1_900_000;
+    const tagged = buildHugeTagMp3(tagBodyBytes, {
+      title: "Pin Tag 1.9MB",
+      artist: "Pin Tag Artist",
+      album: "Pin Tag Album",
+      image: makeJpeg(),
+    });
+    // Same 4-frame shape as the 600KB pin: the parser quits after frameCount
+    // === 4 and derives the CBR duration from the size, so no audio sync scan
+    // of the 8MB zero region inflates the count.
+    const frame = [0xff, 0xfb, 0x90, 0x00, ...new Array<number>(413).fill(0)];
+    const body = new Uint8Array(tagged.length + frame.length * 3);
+    body.set(tagged, 0);
+    for (let i = 0; i < 3; i += 1) {
+      body.set(frame, tagged.length + i * frame.length);
+    }
+    const { calls } = makeFetchMock(body, { virtualSize });
+    const { getTrackMetadata } = await fresh();
+
+    const r = await getTrackMetadata(
+      "pin-req-mp3-tag1.9m",
+      "tok",
+      virtualSize,
+      "pin-tag-1.9m.mp3",
+    );
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    expect(r.title).toBe("Pin Tag 1.9MB");
+
+    // Request 1 — blind head.
+    expect(calls[0]?.range).toBe(`bytes=0-${String(HEAD_TAG_FETCH_BYTES - 1)}`);
+    // Request 2 — the tag remainder, ending at the 64KB CHUNK BOUNDARY that
+    // contains the last tag byte (alignUp(1_900_010) = 1_900_544 = 29 x 64KB),
+    // so prefetchRange seeds that chunk in FULL. C12: with the old
+    // COVER_SLACK_BYTES threshold this ran to 1572864-2948585 (tagEnd + 1MB - 1);
+    // stopping exactly at tagEnd-1 would leave chunk 28 half-covered
+    // (uncacheable) and cost one more request.
+    expect(calls[1]?.range).toBe(
+      `bytes=${String(HEAD_TAG_FETCH_BYTES)}-${String(29 * 65_536 - 1)}`,
+    );
+    expect(rangeEnd(calls[1]?.range ?? null)).toBe(29 * 65_536 - 1);
+    // Request 3 — scanAppendingHeaders EOF probe (ParserFactory runs it BEFORE
+    // the format parse), the last 64KB chunk.
     expect(calls[2]?.range).toBe(
       `bytes=${String(virtualSize - 65_536)}-${String(virtualSize - 1)}`,
     );
-    // Bytes on the wire: 1.5MB head + 90122B slack remainder + 64KB probe.
-    expect(fetchedBytes(calls)).toBe(1_728_522);
+    // Request 4 — the 4 MPEG frames (1_668B) start at tagEnd = 1_900_010 and
+    // cross into chunk 29 (1_900_544+), which the tag prefetch does not cover:
+    // one aligned chunk read (chunk 28 IS a cache hit now, that is the win).
+    expect(calls).toHaveLength(4);
+    expect(calls[3]?.range).toBe(
+      `bytes=${String(29 * 65_536)}-${String(30 * 65_536 - 1)}`,
+    );
+    // 1.5MB head + (alignUp(tagEnd) - 1.5MB) tag remainder + 64KB probe + 64KB
+    // audio chunk = 2_031_616 bytes.
+    expect(fetchedBytes(calls)).toBe(
+      HEAD_TAG_FETCH_BYTES + (29 * 65_536 - HEAD_TAG_FETCH_BYTES) + 2 * 65_536,
+    );
   });
 
   it("m4a faststart 8MB (moov before mdat): 2 requests (head + EOF probe), no tail prewarm", async () => {

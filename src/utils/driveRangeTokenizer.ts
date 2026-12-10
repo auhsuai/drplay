@@ -54,6 +54,14 @@ export interface DriveRangeTokenizerOptions extends ITokenizerOptions {
   /** Override the 20MB per-file fetch budget (tests). */
   budgetBytes?: number;
   /**
+   * Bytes ALREADY spent by an earlier tokenizer of the SAME metadata op (C13).
+   * One op can build several tokenizers — a raised-budget ID3v2 tag parse, a
+   * cover-salvage retry — and a fresh budget for each let a single op push
+   * 20MB + 32MB through the network, thrashing the 8MB chunk LRU. Carrying the
+   * spend forward makes the per-op total bounded by the budget itself.
+   */
+  budgetUsedBytes?: number;
+  /**
    * Auth recovery hook (Slice A1): called ONCE per logical range operation when
    * the proxy answers 401. Resolving true means a DIFFERENT access token is now
    * in play, so the range request is retried once; false (or no hook) keeps the
@@ -90,6 +98,9 @@ export class DriveRangeTokenizer extends AbstractTokenizer {
       throw new SizeUnknownError();
     }
     this.budgetBytes = options.budgetBytes ?? BUDGET_CAP;
+    // C13: inherit the spend of the earlier tokenizer(s) of this same metadata
+    // op so the op total stays bounded instead of restarting from zero.
+    this.loadedBytes = options.budgetUsedBytes ?? 0;
     this.chunkFetcher = new RangeChunkFetcher(
       fileId,
       options.abortSignal,
@@ -103,6 +114,15 @@ export class DriveRangeTokenizer extends AbstractTokenizer {
 
   override supportsRandomAccess(): boolean {
     return true;
+  }
+
+  /**
+   * Bytes charged against the budget so far, INCLUDING the prefix inherited via
+   * `budgetUsedBytes` (C13). The pipeline reads this to hand the current spend
+   * to the next tokenizer of the same metadata op.
+   */
+  get loadedBytesCount(): number {
+    return this.loadedBytes;
   }
 
   setPosition(position: number): void {
