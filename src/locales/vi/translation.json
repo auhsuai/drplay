@@ -500,6 +500,12 @@
     "bulk_delete_error_count": "Không xóa vĩnh viễn được {{count}} mục. Các mục còn lại đã được xóa.",
     "bulk_delete_error_count_one": "Không xóa vĩnh viễn được {{count}} mục. Các mục còn lại đã được xóa.",
     "bulk_delete_error_count_other": "Không xóa vĩnh viễn được {{count}} mục. Các mục còn lại đã được xóa.",
+    "uploads_section": "Tải lên",
+    "upload_streams": "Số tệp tải lên cùng lúc",
+    "upload_streams_hint": "Số tệp được tải lên đồng thời.",
+    "upload_chunk_size": "Kích thước mỗi phần",
+    "upload_chunk_size_hint": "Phần lớn hơn sẽ nhanh hơn khi mạng ổn định nhưng tốn nhiều bộ nhớ hơn.",
+    "upload_ram_hint": "Mỗi lượt tải giữ một phần dữ liệu trong bộ nhớ, nên càng nhiều lượt tải cùng lúc càng tốn bộ nhớ.",
     "contact": "Liên hệ",
     "copy": "Sao chép",
     "copied": "Đã sao chép",
@@ -743,6 +749,44 @@
       "video": "Hình ảnh",
       "queue": "Hàng đợi",
       "pip": "Hình trong hình"
+    }
+  },
+  "upload": {
+    "title": "Tải lên",
+    "add_files": "Thêm tệp",
+    "drop_hint": "Thả tệp vào đây để tải lên",
+    "queue_empty": "Chưa có tệp nào đang tải lên.",
+    "pause": "Tạm dừng",
+    "resume": "Tiếp tục",
+    "cancel": "Huỷ",
+    "retry": "Thử lại",
+    "retry_all": "Thử lại tất cả",
+    "speed": "Tốc độ",
+    "eta": "Còn lại",
+    "of": "trên",
+    "skipped_title": "Tệp bị bỏ qua",
+    "status": {
+      "queued": "Đang chờ",
+      "uploading": "Đang tải lên",
+      "paused": "Tạm dừng",
+      "succeeded": "Đã tải lên",
+      "failed": "Thất bại",
+      "cancelled": "Đã huỷ"
+    },
+    "errors": {
+      "cancelled": "Đã huỷ tải lên.",
+      "paused": "Đã tạm dừng tải lên.",
+      "session_expired": "Phiên tải lên đã hết hạn. Hãy tải lên lại từ đầu.",
+      "too_large": "Tệp vượt quá giới hạn 5 TB của Google Drive.",
+      "empty_file": "Không thể tải lên tệp rỗng.",
+      "auth": "Phiên đăng nhập Google đã hết hạn. Hãy đăng nhập lại.",
+      "rate_limited": "Google Drive đang yêu cầu chậm lại. Hãy thử lại sau giây lát.",
+      "network": "Kết nối bị ngắt. Hãy kiểm tra mạng rồi thử lại.",
+      "server": "Google Drive trả về lỗi. Hãy thử lại sau giây lát.",
+      "io": "Không đọc được tệp. Hãy kiểm tra tệp còn tồn tại rồi thử lại.",
+      "invalid_response": "Google Drive trả về phản hồi không mong đợi. Hãy thử lại.",
+      "already_in_progress": "Tệp này đang được tải lên.",
+      "unknown": "Tải lên thất bại. Hãy thử lại."
     }
   }
 }

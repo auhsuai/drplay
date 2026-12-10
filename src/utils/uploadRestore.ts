@@ -147,6 +147,11 @@ function enqueueRestored(row: UploadSessionRow): void {
         chunkSize: row.chunkSize,
         uploaded: row.uploadedBytes,
         resumeSessionUri: row.sessionUri,
+        // P6: the Drive id this session already owns. Sending it back is what
+        // makes the retry idempotent: without it the engine would mint a fresh
+        // id and a lost answer would leave the file on Drive twice. Rows written
+        // before P6 have no id, and the engine mints one as it always did.
+        clientGeneratedId: row.fileId,
       },
     ],
     row.parentId,

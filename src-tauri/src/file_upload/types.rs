@@ -40,6 +40,16 @@ pub struct UploadRequest {
     /// keeps every older caller working — the field is simply absent.
     #[serde(default)]
     pub resume_session_uri: Option<String>,
+    /// The Drive file id this upload owns, minted by `files.generateIds` (P6).
+    ///
+    /// A pre-generated id makes the upload idempotent: Drive answers `409` to a
+    /// second creation request for the same id instead of creating a second
+    /// file, so a retry after a lost answer reports the file that is already
+    /// there. `None` means "the engine mints one before creating the session";
+    /// a transport that cannot mint ids keeps the pre-P6 behaviour. Not a
+    /// secret — a file id is not a credential, unlike the session URI.
+    #[serde(default)]
+    pub client_generated_id: Option<String>,
 }
 
 /// What the engine reports once Drive has accepted the file.
@@ -79,12 +89,16 @@ pub enum UploadProgress {
     /// persist the URI and resume this upload after a restart.
     ///
     /// `session_uri` is a signed write credential for this one file: nothing
-    /// logs it, and it is never put into an error message.
+    /// logs it, and it is never put into an error message. `file_id` is the
+    /// pre-generated Drive id the upload owns (P6) and is NOT a credential: the
+    /// UI persists it so a retry cannot create a second file.
     #[serde(rename_all = "camelCase")]
     Session {
         upload_id: String,
         session_uri: String,
         total: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        file_id: Option<String>,
     },
 }
 
@@ -113,6 +127,19 @@ pub enum ChunkOutcome {
     Incomplete { next_offset: u64 },
     /// `200`/`201`: the file exists.
     Complete { file: UploadResult },
+}
+
+/// What one session-creation request tells the engine (P6).
+///
+/// A `409` is not an error once the request carries a pre-generated id: Drive
+/// uses it to say "this id already names a finished file", so the retry that
+/// would have uploaded the file twice is answered by the file it already made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InitiateOutcome {
+    /// `200`: a resumable session was created; the `Location` header is the URI.
+    Started { session_uri: String },
+    /// `409` on a request that carried `client_generated_id`: the file exists.
+    AlreadyExists { file_id: String },
 }
 
 /// Everything that can go wrong while uploading one file.

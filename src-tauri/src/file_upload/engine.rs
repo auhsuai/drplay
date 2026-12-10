@@ -147,42 +147,46 @@ pub(crate) async fn upload_with_source(
     )
     .await?
     {
-            resume::Begin::Complete(file) => {
-                let file = finished_file(file, total)?;
-                on_progress(uploading_event(&req.upload_id, total, total, None, false));
-                on_progress(UploadProgress::Finalizing {
-                    upload_id: req.upload_id.clone(),
-                });
-                return Ok(file);
-            }
-            resume::Begin::Start(start) => Some(start),
-        };
+        resume::Begin::Complete(file) => {
+            return finish_upload(&req.upload_id, file, total, None, on_progress)
+        }
+        resume::Begin::Start(start) => Some(start),
+    };
 
     for file_attempt in 1..=tuning.max_file_attempts {
         // A fresh session always starts at byte 0: an expired session cannot be
-        // resumed, so the body really is sent again from the beginning.
+        // resumed, so the body really is sent again from the beginning. It also
+        // carries the same pre-generated id (P6), so a creation that already
+        // succeeded on Drive answers `409` and lands in the `Complete` arm below
+        // instead of uploading the file a second time.
         let start = match pending.take() {
             Some(start) => start,
-            None => {
-                resume::new_session(
-                    transport,
-                    token_source,
-                    &mut current,
-                    &mut token_refreshed,
-                    control,
-                    tuning,
-                )
-                .await?
-            }
+            None => match resume::new_session(
+                transport,
+                token_source,
+                &mut current,
+                &mut token_refreshed,
+                control,
+                tuning,
+            )
+            .await?
+            {
+                resume::Begin::Complete(file) => {
+                    return finish_upload(&req.upload_id, file, total, None, on_progress)
+                }
+                resume::Begin::Start(start) => start,
+            },
         };
         let resumed = start.resumed;
         // Reported before the first chunk: the UI persists this URI so the
         // upload can be resumed after a restart, and refreshes the shifted
-        // offset when it is a resumed one.
+        // offset when it is a resumed one. The pre-generated id rides along so
+        // the UI can hand it back on a retry (P6).
         on_progress(UploadProgress::Session {
             upload_id: req.upload_id.clone(),
             session_uri: start.session_uri.clone(),
             total,
+            file_id: current.client_generated_id.clone(),
         });
         let session = start.session_uri;
         let mut offset: u64 = start.offset;
@@ -225,12 +229,13 @@ pub(crate) async fn upload_with_source(
 
             match outcome {
                 Ok(ChunkOutcome::Complete { file }) => {
-                    let file = finished_file(file, total)?;
-                    on_progress(throttle.report(&req.upload_id, total, total));
-                    on_progress(UploadProgress::Finalizing {
-                        upload_id: req.upload_id.clone(),
-                    });
-                    return Ok(file);
+                    return finish_upload(
+                        &req.upload_id,
+                        file,
+                        total,
+                        Some(&mut throttle),
+                        on_progress,
+                    )
                 }
                 Ok(ChunkOutcome::Incomplete { next_offset }) => {
                     match chunk_advance(offset, sent_through, next_offset) {
@@ -315,6 +320,35 @@ fn finished_file(file: UploadResult, total: u64) -> Result<UploadResult, UploadE
     })
 }
 
+/// Every "the file is now on Drive in full" exit, in one place.
+///
+/// Three different roads end here: the last chunk completed, a session handed
+/// back by the frontend already held every byte (P5a), and a creation answered
+/// `409` because the pre-generated id already names a finished file (P6). They
+/// must look identical to the UI — counters at 100 %, then `finalizing` — or the
+/// queue would report a recovered upload differently from a fresh one.
+///
+/// `throttle` is the transfer's own, when there is one: the last byte count the
+/// UI sees is then the same unconditional report it always was, speed included.
+fn finish_upload(
+    upload_id: &str,
+    file: UploadResult,
+    total: u64,
+    throttle: Option<&mut ProgressThrottle>,
+    on_progress: &mut (dyn FnMut(UploadProgress) + Send),
+) -> Result<UploadResult, UploadError> {
+    let file = finished_file(file, total)?;
+    let final_event = match throttle {
+        Some(throttle) => throttle.report(upload_id, total, total),
+        None => uploading_event(upload_id, total, total, None, false),
+    };
+    on_progress(final_event);
+    on_progress(UploadProgress::Finalizing {
+        upload_id: upload_id.to_string(),
+    });
+    Ok(file)
+}
+
 /// Take the buffer that was read ahead for this chunk, or read it now when there
 /// is none (the first chunk, a retry, a session restart) or when it belongs to
 /// an offset the server has since moved away from.
@@ -351,34 +385,4 @@ fn arm_read(
     }
     let len = chunk_size.min(total - next_offset);
     source.prefetch_at(next_offset, len).map(Some)
-}
-
-/// Create a session, retrying the transient failures and the one 401.
-pub(crate) async fn initiate_session(
-    transport: &dyn UploadTransport,
-    current: &mut UploadRequest,
-    token_source: Option<&dyn UploadTokenSource>,
-    token_refreshed: &mut bool,
-    control: &Arc<UploadControl>,
-    tuning: &UploadTuning,
-) -> Result<String, UploadError> {
-    let mut attempt: u32 = 0;
-    loop {
-        let call = with_request_guard(tuning.request_guard, transport.initiate(current));
-        match call.await {
-            Ok(session) => return Ok(session),
-            Err(UploadError::Auth { .. }) if !*token_refreshed => {
-                refresh_token(token_source, current, token_refreshed).await?;
-            }
-            Err(error) => {
-                attempt += 1;
-                if error.is_retryable() && attempt < tuning.max_chunk_attempts {
-                    let delay = upload_backoff_delay_ms(attempt, error.retry_after_secs(), tuning);
-                    sleep_with_cancel(control, delay).await?;
-                } else {
-                    return Err(error);
-                }
-            }
-        }
-    }
 }

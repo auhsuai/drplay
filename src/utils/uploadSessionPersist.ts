@@ -81,6 +81,10 @@ export function noteUploadSession(
     sessionUri,
     uploadedBytes: clampBytes(job.uploaded, total),
     status: "uploading",
+    // P6: the Drive id this upload owns rides along with the session, so a retry
+    // after a restart hands it back instead of minting a second file. Not a
+    // credential: the URI above never leaves this function in a log or a message.
+    fileId: job.fileId,
     updatedAt: now,
   });
 }

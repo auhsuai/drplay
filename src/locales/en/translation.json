@@ -500,6 +500,12 @@
     "bulk_delete_error_count": "Couldn't permanently delete {{count}} items. The rest were deleted.",
     "bulk_delete_error_count_one": "Couldn't permanently delete {{count}} item. The rest were deleted.",
     "bulk_delete_error_count_other": "Couldn't permanently delete {{count}} items. The rest were deleted.",
+    "uploads_section": "Uploads",
+    "upload_streams": "Simultaneous uploads",
+    "upload_streams_hint": "How many files may upload at the same time.",
+    "upload_chunk_size": "Chunk size",
+    "upload_chunk_size_hint": "Larger chunks are faster on a stable connection, but use more memory.",
+    "upload_ram_hint": "Every upload holds one chunk in memory, so more simultaneous uploads need more memory.",
     "contact": "Contact",
     "copy": "Copy",
     "copied": "Copied",
@@ -743,6 +749,44 @@
       "video": "Video",
       "queue": "Queue",
       "pip": "Picture in picture"
+    }
+  },
+  "upload": {
+    "title": "Uploads",
+    "add_files": "Add files",
+    "drop_hint": "Drop files here to upload them",
+    "queue_empty": "Nothing is uploading.",
+    "pause": "Pause",
+    "resume": "Resume",
+    "cancel": "Cancel",
+    "retry": "Retry",
+    "retry_all": "Retry all",
+    "speed": "Speed",
+    "eta": "Time left",
+    "of": "of",
+    "skipped_title": "Skipped files",
+    "status": {
+      "queued": "Waiting",
+      "uploading": "Uploading",
+      "paused": "Paused",
+      "succeeded": "Uploaded",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "errors": {
+      "cancelled": "Upload cancelled.",
+      "paused": "Upload paused.",
+      "session_expired": "The upload session expired. Start the upload again.",
+      "too_large": "This file is larger than Google Drive's 5 TB limit.",
+      "empty_file": "An empty file can't be uploaded.",
+      "auth": "Your Google sign-in expired. Please sign in again.",
+      "rate_limited": "Google Drive is asking us to slow down. Try again in a moment.",
+      "network": "The connection dropped. Check your network and try again.",
+      "server": "Google Drive returned an error. Try again in a moment.",
+      "io": "The file couldn't be read. Check that it still exists, then try again.",
+      "invalid_response": "Google Drive sent an unexpected answer. Try again.",
+      "already_in_progress": "This file is already uploading.",
+      "unknown": "The upload failed. Please try again."
     }
   }
 }

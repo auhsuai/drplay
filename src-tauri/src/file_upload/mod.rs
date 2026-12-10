@@ -46,6 +46,13 @@
 //!   the token once (when a [`UploadTokenSource`] is wired up); any other 4xx
 //!   (403 permission, 409 overlapping chunk) is terminal — retrying it can only
 //!   repeat the same answer.
+//! * Idempotency (P6): the engine mints a Drive file id with `files.generateIds`
+//!   before the session exists and puts it in the creation metadata, so a retry
+//!   after a lost answer addresses the *same* file. A creation answered `409`
+//!   is then a success: the engine reads that file back, checks it holds every
+//!   byte, and returns it without sending one. A transport that cannot mint ids
+//!   keeps the pre-P6 behaviour (an upload that is not retry-safe), and the id
+//!   travels to the UI on [`UploadProgress::Session`] so a restart reuses it.
 //! * Pause is a *level*: the worker stops before the next chunk, keeps the
 //!   session URI and the offset, so resume continues exactly where it left off.
 //!   Cancel stops immediately and deletes nothing on Drive (an unfinished
@@ -73,6 +80,7 @@
 //! | `progress` | throttling and the speed estimate |
 //! | `reader` | reading chunks off disk, one chunk ahead |
 //! | `resume` | resolving a persisted session before the first chunk (P5a) |
+//! | `idempotency` | the pre-generated file id that stops a retry duplicating (P6) |
 //! | `engine` | the upload loop itself |
 //! | `redact` | making a server error body safe to quote |
 
@@ -80,6 +88,7 @@ mod chunk;
 mod constants;
 mod control;
 mod engine;
+mod idempotency;
 mod progress;
 mod reader;
 mod redact;
@@ -104,6 +113,6 @@ pub use transport::{
     parse_range_next_offset, HttpUploadTransport, UploadTokenSource, UploadTransport,
 };
 pub use types::{
-    upload_error_message, ByteRange, ChunkOutcome, UploadError, UploadProgress, UploadRequest,
-    UploadResult,
+    upload_error_message, ByteRange, ChunkOutcome, InitiateOutcome, UploadError, UploadProgress,
+    UploadRequest, UploadResult,
 };

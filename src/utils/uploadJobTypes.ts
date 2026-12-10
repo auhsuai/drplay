@@ -54,6 +54,13 @@ export interface UploadFileInput {
    */
   uploadId?: string | undefined;
   /**
+   * The Drive file id this upload owns, when a previous run already minted one
+   * (P6). Handed back to the engine so a retry cannot create a second file:
+   * Drive answers `409` for a second creation with the same id. Not a
+   * credential — unlike `resumeSessionUri`.
+   */
+  clientGeneratedId?: string | undefined;
+  /**
    * Resumable session a previous run persisted. `start_file_upload` continues
    * this session instead of creating a new one. NEVER logged or shown.
    */
@@ -89,6 +96,12 @@ export interface UploadJob {
   /** Resumable session to continue. A write credential: never leaves the
    *  scheduler — `snapshotJob` deliberately omits it. */
   resumeSessionUri?: string | undefined;
+  /** The Drive file id this upload OWNS (P6): minted by Rust
+   *  (`files.generateIds`) and reported on the `session` stage, or restored from
+   *  the persisted row. Sent back on every attempt, so a retry after a lost
+   *  answer cannot create a second file. NOT a credential (unlike the session
+   *  URI), so `snapshotJob` copies it for the UI. */
+  fileId?: string | undefined;
 }
 
 /** Progress payload from the Rust `Channel`, mirroring `UploadProgress`. */
@@ -103,6 +116,12 @@ export type UploadProgressEvent =
       uploadId: string;
       sessionUri: string;
       total: number;
+      /**
+       * The pre-generated Drive id this upload owns (P6), absent when the
+       * transport could not mint one. Persisted with the session so a retry can
+       * hand it back as `clientGeneratedId`.
+       */
+      fileId?: string | undefined;
     }
   | {
       stage: "uploading";
@@ -142,7 +161,10 @@ export function isJobCancelled(job: UploadJob): boolean {
  *
  *  `resumeSessionUri` is deliberately NOT copied: it is a write credential for
  *  one file, and everything reachable from here ends up in UI state, a log or a
- *  toast. Subscribers only need the arithmetic and the status. */
+ *  toast. Subscribers only need the arithmetic and the status.
+ *
+ *  `fileId` IS copied: a Drive file id is not a credential, and the retry
+ *  decision ("this upload already owns a file") is taken from this snapshot. */
 export function snapshotJob(job: UploadJob): UploadJob {
   return {
     id: job.id,
@@ -157,6 +179,7 @@ export function snapshotJob(job: UploadJob): UploadJob {
     speedBytesPerSec: job.speedBytesPerSec,
     error: job.error ? { ...job.error } : undefined,
     chunkSize: job.chunkSize,
+    fileId: job.fileId,
   };
 }
 
@@ -186,6 +209,55 @@ export function createUploadJob(
     error: error ?? undefined,
     chunkSize: input.chunkSize,
     resumeSessionUri: input.resumeSessionUri,
+    fileId: input.clientGeneratedId,
+  };
+}
+
+/**
+ * The `UploadRequest` payload of `start_file_upload`, in the exact shape Rust
+ * deserialises (`file_upload/types.rs`, `#[serde(rename_all = "camelCase")]`).
+ *
+ * One mapping instead of an inline literal in the scheduler: the wire names are
+ * a contract with Rust, and "the retry forgot to send the id back" is the kind
+ * of regression a single named object makes visible. Optional fields are
+ * `undefined` rather than absent so the type stays stable; `undefined` keys
+ * disappear from the JSON that crosses the IPC boundary, which is what the
+ * `#[serde(default)]` fields on the Rust side expect.
+ */
+export interface UploadStartRequest {
+  uploadId: string;
+  filePath: string;
+  parentId: string;
+  fileName: string;
+  mimeType: string;
+  totalSize: number;
+  chunkSize: number;
+  /** Bearer token for this attempt. Never logged. */
+  token: string;
+  /** Persisted session to continue (P5b). A write credential: never logged. */
+  resumeSessionUri?: string | undefined;
+  /** The Drive id this upload already owns (P6): the idempotency key. */
+  clientGeneratedId?: string | undefined;
+}
+
+export function buildUploadRequest(
+  job: UploadJob,
+  token: string,
+  chunkSize: number,
+): UploadStartRequest {
+  return {
+    uploadId: job.id,
+    filePath: job.filePath,
+    parentId: job.parentId,
+    fileName: job.fileName,
+    mimeType: job.mimeType,
+    totalSize: job.totalSize,
+    chunkSize,
+    token,
+    resumeSessionUri: job.resumeSessionUri,
+    // P6: hand the id back so Drive refuses to create a second file. Absent for
+    // an upload that never learned one (the engine mints it then).
+    clientGeneratedId: job.fileId,
   };
 }
 

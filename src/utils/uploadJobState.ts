@@ -47,6 +47,12 @@ export function applyUploadProgress(
     // The resumable session exists: persist the URI BEFORE the bytes move, so a
     // crash during the first chunk still leaves something to resume (P5b).
     job.total = event.total;
+    // P6: the id Rust pre-generated is the idempotency key for every later
+    // attempt. Only overwrite with a real id — an engine that cannot mint one
+    // reports none, and that must not erase the id a restored row already owns.
+    if (typeof event.fileId === "string" && event.fileId.length > 0) {
+      job.fileId = event.fileId;
+    }
     noteUploadSession(job, event.sessionUri, event.total);
   } else if (event.stage === "finalizing") {
     // Every byte is with Drive: the byte counters are final even though the

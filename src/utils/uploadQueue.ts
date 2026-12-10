@@ -16,6 +16,7 @@ import {
   markUploading,
 } from "./uploadJobState";
 import {
+  buildUploadRequest,
   createUploadJob,
   isJobCancelled,
   isTerminalStatus,
@@ -128,19 +129,7 @@ async function runJob(job: UploadJob): Promise<void> {
     // over, so a re-entrant pass can never pick the same file twice. The
     // invoke lasts for the whole transfer, not just the start.
     await invoke<UploadResultEvent>("start_file_upload", {
-      request: {
-        uploadId: job.id,
-        filePath: job.filePath,
-        parentId: job.parentId,
-        fileName: job.fileName,
-        mimeType: job.mimeType,
-        totalSize: job.totalSize,
-        chunkSize,
-        token: tokenOutcome.token,
-        // P5a/P5b: hand a persisted session back so the engine continues it
-        // instead of creating a second one (absent for a brand-new upload).
-        resumeSessionUri: job.resumeSessionUri,
-      },
+      request: buildUploadRequest(job, tokenOutcome.token, chunkSize),
       onProgress: channel,
     });
 

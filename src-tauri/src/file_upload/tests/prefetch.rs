@@ -340,8 +340,12 @@ impl UploadTransport for RecordingTransport {
     fn initiate<'a>(
         &'a self,
         _req: &'a UploadRequest,
-    ) -> BoxFuture<'a, Result<String, UploadError>> {
-        Box::pin(async move { Ok("https://upload.example/session-1".to_string()) })
+    ) -> BoxFuture<'a, Result<InitiateOutcome, UploadError>> {
+        Box::pin(async move {
+            Ok(InitiateOutcome::Started {
+                session_uri: "https://upload.example/session-1".to_string(),
+            })
+        })
     }
 
     fn put_chunk<'a>(

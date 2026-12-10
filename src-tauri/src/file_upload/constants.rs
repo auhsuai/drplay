@@ -88,6 +88,21 @@ pub(crate) const PAUSE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// Upload session endpoint; the transport adds `uploadType` and `fields`.
 pub(crate) const UPLOAD_URL: &str = "https://www.googleapis.com/upload/drive/v3/files";
 
+/// `files.generateIds`: the only source of an id Drive accepts in creation
+/// metadata. One id per upload, asked for before the session exists, so a retry
+/// re-sends the *same* id and Drive answers `409` instead of writing a second
+/// copy of the file.
+pub(crate) const GENERATE_IDS_URL: &str = "https://www.googleapis.com/drive/v3/files/generateIds";
+pub(crate) const GENERATE_IDS_QUERY: &str = "count=1&space=drive&type=files";
+
+/// `files.get`, used to read back the file a `409` says already exists.
+pub(crate) const FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
+
+/// Query string for that read-back: exactly the fields [`UploadResult`] carries,
+/// so "the file is already there" is reported with the same shape as a fresh
+/// upload (`fields` is what makes Drive return `size` and `md5Checksum`).
+pub(crate) const FILE_FIELDS_QUERY: &str = "fields=id,name,size,md5Checksum";
+
 /// `fields` is what makes Drive return `size` / `md5Checksum` in the final
 /// response — the default field set omits both.
 pub(crate) const UPLOAD_FIELDS: &str = "id,name,size,md5Checksum";

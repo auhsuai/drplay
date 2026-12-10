@@ -39,6 +39,7 @@ fn session_events(seen: &Arc<Mutex<Vec<UploadProgress>>>) -> Vec<(String, String
                 upload_id,
                 session_uri,
                 total,
+                ..
             } => Some((upload_id.clone(), session_uri.clone(), *total)),
             _ => None,
         })

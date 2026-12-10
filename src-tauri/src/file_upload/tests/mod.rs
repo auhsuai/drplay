@@ -5,7 +5,7 @@
 //! violation. That turns "did the engine seek correctly" into an assertion
 //! instead of an opinion.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -18,7 +18,8 @@ use super::constants::IDLE_TIMEOUT;
 use super::retry::UploadTuning;
 use super::transport::{UploadTokenSource, UploadTransport};
 use super::types::{
-    ByteRange, ChunkOutcome, UploadError, UploadProgress, UploadRequest, UploadResult,
+    ByteRange, ChunkOutcome, InitiateOutcome, UploadError, UploadProgress, UploadRequest,
+    UploadResult,
 };
 
 mod engine;
@@ -31,6 +32,8 @@ mod prefetch;
 mod commands;
 // P5a resume: a persisted session URI is continued, never restarted.
 mod resume;
+// P6 idempotency: a pre-generated id turns a retry into "the file is already there".
+mod idempotency;
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -68,6 +71,9 @@ fn request(path: &Path, total: u64) -> UploadRequest {
         token: "tok".to_string(),
         // No session handed back: every pre-P5a test uploads from scratch.
         resume_session_uri: None,
+        // No id handed in: the engine mints one through the transport (P6). A
+        // fake that mints nothing keeps the pre-P6 path, which is the default.
+        client_generated_id: None,
     }
 }
 
@@ -151,6 +157,16 @@ struct FakeTransport {
     put_sessions: Mutex<Vec<String>>,
     initiations: AtomicUsize,
     queries: AtomicUsize,
+    /// The pre-generated id each `initiate` carried, in call order (P6).
+    initiate_ids: Mutex<Vec<Option<String>>>,
+    /// Ids `generate_file_id` hands out, in call order. Empty = this transport
+    /// cannot mint ids, which is the pre-P6 behaviour every older test expects.
+    generated_ids: Mutex<VecDeque<String>>,
+    generate_calls: AtomicUsize,
+    /// What `get_file` answers when no scripted step takes over, by id.
+    files: Mutex<HashMap<String, UploadResult>>,
+    /// Answers for `get_file`, in call order (wins over `files`).
+    file_script: Mutex<VecDeque<Step>>,
     violation: Mutex<Option<String>>,
     /// Runs before each `put_chunk` answer, so a test can flip pause/cancel
     /// from inside the transfer.
@@ -169,6 +185,11 @@ impl FakeTransport {
             put_sessions: Mutex::new(Vec::new()),
             initiations: AtomicUsize::new(0),
             queries: AtomicUsize::new(0),
+            initiate_ids: Mutex::new(Vec::new()),
+            generated_ids: Mutex::new(VecDeque::new()),
+            generate_calls: AtomicUsize::new(0),
+            files: Mutex::new(HashMap::new()),
+            file_script: Mutex::new(VecDeque::new()),
             violation: Mutex::new(None),
             hook: None,
         }
@@ -199,6 +220,31 @@ impl FakeTransport {
     fn with_initiate_script(mut self, steps: Vec<Step>) -> Self {
         self.initiate_script = Mutex::new(steps.into());
         self
+    }
+
+    /// Let `generate_file_id` hand out these ids, in order (P6).
+    fn with_generated_ids(self, ids: Vec<&str>) -> Self {
+        *self.generated_ids.lock().unwrap() = ids.into_iter().map(|id| id.to_string()).collect();
+        self
+    }
+
+    /// A file `get_file` can read back, as if an earlier attempt created it.
+    fn with_file(self, file: UploadResult) -> Self {
+        self.files
+            .lock()
+            .unwrap()
+            .insert(file.file_id.clone(), file);
+        self
+    }
+
+    fn with_file_script(mut self, steps: Vec<Step>) -> Self {
+        self.file_script = Mutex::new(steps.into());
+        self
+    }
+
+    /// The pre-generated id each `initiate` carried, in call order.
+    fn initiate_ids(&self) -> Vec<Option<String>> {
+        self.initiate_ids.lock().unwrap().clone()
     }
 
     fn next_step(&self) -> Step {
@@ -270,18 +316,68 @@ fn take_step(queue: &Mutex<VecDeque<Step>>, fallback: &Step) -> Step {
 }
 
 impl UploadTransport for FakeTransport {
-    fn initiate<'a>(&'a self, _req: &'a UploadRequest) -> BoxFuture<'a, Result<String, UploadError>> {
+    fn initiate<'a>(
+        &'a self,
+        req: &'a UploadRequest,
+    ) -> BoxFuture<'a, Result<InitiateOutcome, UploadError>> {
         self.initiations.fetch_add(1, Ordering::SeqCst);
+        self.initiate_ids
+            .lock()
+            .unwrap()
+            .push(req.client_generated_id.clone());
         let step = take_step(&self.initiate_script, &Step::AcceptAll);
+        let requested_id = req.client_generated_id.clone();
         Box::pin(async move {
             match step {
-                Step::Hang => std::future::pending::<Result<String, UploadError>>().await,
+                Step::Hang => std::future::pending::<Result<InitiateOutcome, UploadError>>().await,
+                // The real transport turns a 409 into "already exists" only when
+                // the request carried an id we own; without one it stays a
+                // conflict error. Mirrored exactly here.
+                Step::Status(409) => match requested_id {
+                    Some(file_id) => Ok(InitiateOutcome::AlreadyExists { file_id }),
+                    None => Err(status_to_error(409)),
+                },
                 Step::Status(status) => Err(status_to_error(status)),
                 Step::RateLimited(retry_after_secs) => Err(UploadError::RateLimited {
                     retry_after_secs,
                 }),
                 Step::Transport(error) => Err(error),
-                _ => Ok("https://upload.example/session-1".to_string()),
+                _ => Ok(InitiateOutcome::Started {
+                    session_uri: "https://upload.example/session-1".to_string(),
+                }),
+            }
+        })
+    }
+
+    fn generate_file_id<'a>(
+        &'a self,
+        _token: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, UploadError>> {
+        self.generate_calls.fetch_add(1, Ordering::SeqCst);
+        let id = self.generated_ids.lock().unwrap().pop_front();
+        Box::pin(async move { Ok(id) })
+    }
+
+    fn get_file<'a>(
+        &'a self,
+        file_id: &'a str,
+        _token: &'a str,
+    ) -> BoxFuture<'a, Result<UploadResult, UploadError>> {
+        let step = take_step(&self.file_script, &Step::AcceptAll);
+        let known = self.files.lock().unwrap().get(file_id).cloned();
+        Box::pin(async move {
+            match step {
+                Step::Hang => std::future::pending::<Result<UploadResult, UploadError>>().await,
+                Step::Transport(error) => Err(error),
+                // A 404 on a file read means the file is gone, not that a
+                // session expired: the real transport types it the same way.
+                Step::Status(404) | Step::Status(410) => Err(UploadError::InvalidResponse {
+                    detail: format!("Drive holds no file with id {file_id}"),
+                }),
+                Step::Status(status) => Err(status_to_error(status)),
+                _ => known.ok_or_else(|| UploadError::InvalidResponse {
+                    detail: format!("Drive holds no file with id {file_id}"),
+                }),
             }
         })
     }

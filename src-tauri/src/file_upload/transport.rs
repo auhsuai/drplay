@@ -10,22 +10,58 @@ use futures_util::future::BoxFuture;
 use serde::Serialize;
 
 use super::constants::{
-    HEADER_UPLOAD_LENGTH, HEADER_UPLOAD_MIME, IDLE_TIMEOUT, UPLOAD_CONTENT_TYPE, UPLOAD_FIELDS,
-    UPLOAD_URL,
+    FILE_FIELDS_QUERY, FILES_URL, GENERATE_IDS_QUERY, GENERATE_IDS_URL, HEADER_UPLOAD_LENGTH,
+    HEADER_UPLOAD_MIME, IDLE_TIMEOUT, UPLOAD_CONTENT_TYPE, UPLOAD_FIELDS, UPLOAD_URL,
 };
 use super::redact::sanitize_error_detail;
-use super::types::{ByteRange, ChunkOutcome, UploadError, UploadRequest, UploadResult};
+use super::types::{
+    ByteRange, ChunkOutcome, InitiateOutcome, UploadError, UploadRequest, UploadResult,
+};
 
-/// Injected network boundary: three calls, no policy.
+/// Injected network boundary: five calls, no policy.
 ///
 /// Implementations must map protocol statuses onto [`UploadError`]:
 /// `404`/`410` → [`UploadError::SessionExpired`], `401` → [`UploadError::Auth`],
 /// `429` → [`UploadError::RateLimited`] (with `Retry-After` when present), `5xx`
 /// → [`UploadError::Server`]. A `308` that carries no `Range` header maps to
 /// `Incomplete { next_offset: 0 }` — that is what Google means by it.
+///
+/// `409` on a creation request that carried a pre-generated id is NOT an error:
+/// it maps to [`InitiateOutcome::AlreadyExists`] (see P6 idempotency).
 pub trait UploadTransport: Send + Sync {
-    /// Create a resumable session and return its URI (`Location` header).
-    fn initiate<'a>(&'a self, req: &'a UploadRequest) -> BoxFuture<'a, Result<String, UploadError>>;
+    /// Create a resumable session and return its URI (`Location` header), or
+    /// report that the pre-generated id already names a finished file.
+    fn initiate<'a>(
+        &'a self,
+        req: &'a UploadRequest,
+    ) -> BoxFuture<'a, Result<InitiateOutcome, UploadError>>;
+
+    /// Mint one Drive file id (`files.generateIds`) to put in the creation
+    /// metadata, so the upload can be retried without creating a second file.
+    ///
+    /// `Ok(None)` means "this transport cannot pre-generate ids": the upload
+    /// still works, it just is not idempotent — the pre-P6 behaviour, kept so a
+    /// test double (or a future transport) needs no new method.
+    fn generate_file_id<'a>(
+        &'a self,
+        _token: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, UploadError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Read back a file the server already created (`files.get`). Used only
+    /// after a `409`, to report the existing file instead of uploading again.
+    fn get_file<'a>(
+        &'a self,
+        _file_id: &'a str,
+        _token: &'a str,
+    ) -> BoxFuture<'a, Result<UploadResult, UploadError>> {
+        Box::pin(async {
+            Err(UploadError::InvalidResponse {
+                detail: "this transport cannot read back a file it already created".to_string(),
+            })
+        })
+    }
 
     /// Send one chunk starting exactly at `range.start`.
     fn put_chunk<'a>(
@@ -77,11 +113,33 @@ pub(crate) async fn refresh_token(
     Ok(())
 }
 
-/// The `name` + `parents` metadata body of the session-creation request.
+/// The `name` + `parents` (+ the optional pre-generated `id`) metadata body of
+/// the session-creation request.
+///
+/// `id` is omitted entirely when absent: sending `"id": null` is not the same
+/// request as sending nothing, and Drive would answer 400.
 #[derive(Serialize)]
-struct UploadMetadata<'a> {
+pub(crate) struct UploadMetadata<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a str>,
     name: &'a str,
     parents: [&'a str; 1],
+}
+
+/// Serialise the creation metadata for one request.
+///
+/// Split out of [`UploadTransport::initiate`] so "the pre-generated id really is
+/// on the wire" is a testable property instead of an untested line: a retry that
+/// forgets the id uploads the file a second time, silently.
+pub(crate) fn upload_metadata_json(req: &UploadRequest) -> Result<Vec<u8>, UploadError> {
+    let metadata = UploadMetadata {
+        id: req.client_generated_id.as_deref(),
+        name: &req.file_name,
+        parents: [&req.parent_id],
+    };
+    serde_json::to_vec(&metadata).map_err(|e| UploadError::InvalidResponse {
+        detail: format!("the upload metadata could not be encoded: {e}"),
+    })
 }
 
 /// Real transport: `reqwest` over rustls (already in the graph).
@@ -105,15 +163,12 @@ impl HttpUploadTransport {
 }
 
 impl UploadTransport for HttpUploadTransport {
-    fn initiate<'a>(&'a self, req: &'a UploadRequest) -> BoxFuture<'a, Result<String, UploadError>> {
+    fn initiate<'a>(
+        &'a self,
+        req: &'a UploadRequest,
+    ) -> BoxFuture<'a, Result<InitiateOutcome, UploadError>> {
         Box::pin(async move {
-            let metadata = UploadMetadata {
-                name: &req.file_name,
-                parents: [&req.parent_id],
-            };
-            let body = serde_json::to_vec(&metadata).map_err(|e| UploadError::InvalidResponse {
-                detail: format!("the upload metadata could not be encoded: {e}"),
-            })?;
+            let body = upload_metadata_json(req)?;
             let response = self
                 .client
                 .post(format!("{UPLOAD_URL}?uploadType=resumable&fields={UPLOAD_FIELDS}"))
@@ -132,10 +187,19 @@ impl UploadTransport for HttpUploadTransport {
                 })?;
 
             let status = response.status();
+            // `409` only means "already there" because we sent an id we own: the
+            // previous attempt created the file and its answer was lost. Without
+            // a pre-generated id the same status is a real conflict and stays an
+            // error (a second copy could not be ruled out).
+            if status.as_u16() == 409 {
+                if let Some(file_id) = req.client_generated_id.clone() {
+                    return Ok(InitiateOutcome::AlreadyExists { file_id });
+                }
+            }
             if !status.is_success() {
                 return Err(map_error_response(response).await);
             }
-            response
+            let session_uri = response
                 .headers()
                 .get(reqwest::header::LOCATION)
                 .and_then(|value| value.to_str().ok())
@@ -145,7 +209,80 @@ impl UploadTransport for HttpUploadTransport {
                         "the session creation answered HTTP {} without a Location header",
                         status.as_u16()
                     ),
+                })?;
+            Ok(InitiateOutcome::Started { session_uri })
+        })
+    }
+
+    fn generate_file_id<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<Option<String>, UploadError>> {
+        Box::pin(async move {
+            let response = self
+                .client
+                .get(format!("{GENERATE_IDS_URL}?{GENERATE_IDS_QUERY}"))
+                .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+                .send()
+                .await
+                .map_err(|e| UploadError::Network {
+                    detail: describe_reqwest(&e),
+                })?;
+            if !response.status().is_success() {
+                return Err(map_error_response(response).await);
+            }
+            // A short `{ "ids": ["..."] }` object, never a file body.
+            let body = response.text().await.unwrap_or_default();
+            let value: serde_json::Value =
+                serde_json::from_str(&body).map_err(|e| UploadError::InvalidResponse {
+                    detail: format!("Drive returned no usable file id: {e}"),
+                })?;
+            value["ids"]
+                .as_array()
+                .and_then(|ids| ids.first())
+                .and_then(|id| id.as_str())
+                .map(|id| Some(id.to_string()))
+                .ok_or_else(|| UploadError::InvalidResponse {
+                    detail: "Drive generated no file id for this upload".to_string(),
                 })
+        })
+    }
+
+    fn get_file<'a>(
+        &'a self,
+        file_id: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<UploadResult, UploadError>> {
+        Box::pin(async move {
+            let response = self
+                .client
+                .get(format!("{FILES_URL}/{file_id}?{FILE_FIELDS_QUERY}"))
+                .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+                .send()
+                .await
+                .map_err(|e| UploadError::Network {
+                    detail: describe_reqwest(&e),
+                })?;
+            let status = response.status();
+            // A 404 here is not an expired session: it means the file the id
+            // named is gone, which no retry of this upload can fix. Reporting it
+            // as `SessionExpired` would invite a fresh session from byte 0 and a
+            // second copy of the file.
+            if matches!(status.as_u16(), 404 | 410) {
+                return Err(UploadError::InvalidResponse {
+                    detail: format!(
+                        "Drive accepted the id {file_id} but holds no such file (HTTP {})",
+                        status.as_u16()
+                    ),
+                });
+            }
+            if !status.is_success() {
+                return Err(map_error_response(response).await);
+            }
+            let body = response.text().await.unwrap_or_default();
+            // `total: 0` is deliberate: a missing `size` must stay 0 ("unknown"),
+            // so the caller can refuse to call an unverified file complete.
+            parse_upload_result(&body, 0)
         })
     }
 

@@ -88,6 +88,17 @@ export interface UploadSessionRow {
   chunkSize: number;
   /** Resumable session URI — a write credential. NEVER log or surface in UI. */
   sessionUri: string;
+  /**
+   * The Drive file id this upload owns (P6), minted by Rust (`files.generateIds`)
+   * and reported on the `session` stage. Persisted so a retry hands it back
+   * (`clientGeneratedId`) and Drive answers `409` instead of creating a second
+   * file.
+   *
+   * Not indexed and not a version bump: Dexie stores plain properties as they
+   * are, and only a new INDEX needs a new schema version. Rows written before
+   * P6 simply have no value here.
+   */
+  fileId?: string | undefined;
   uploadedBytes: number;
   status: "uploading" | "paused" | "failed";
   updatedAt: number;

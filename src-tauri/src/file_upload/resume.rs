@@ -1,4 +1,5 @@
-//! Resuming a transfer the frontend persisted (P5a).
+//! Resuming a transfer the frontend persisted (P5a), and creating the session a
+//! new upload starts from (P6-aware).
 //!
 //! The engine stores nothing: the session URI is a credential, so it lives in
 //! the UI's queue row and comes back as
@@ -7,7 +8,7 @@
 //! state, and is the only place that talks to a session *before* the first
 //! chunk.
 //!
-//! Three rules, each of which a wrong implementation would still "pass" by
+//! Four rules, each of which a wrong implementation would still "pass" by
 //! uploading the file again:
 //!
 //! * a resumed session is never replaced. Starting a fresh one from byte 0
@@ -16,16 +17,21 @@
 //! * the offset comes from the session, never from a guess: the server may hold
 //!   less (or more) than the UI remembers;
 //! * an offset past the end of the file is a protocol violation, not a reason to
-//!   send something.
+//!   send something;
+//! * a creation answered `409` means the pre-generated id already names a
+//!   finished file (P6): the answer is that file, and not one byte is sent.
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::control::{sleep_with_cancel, UploadControl};
-use super::engine::{initiate_session, with_request_guard};
+use super::engine::with_request_guard;
+use super::idempotency::{ensure_file_id, resolve_created_file};
 use super::retry::{upload_backoff_delay_ms, UploadTuning};
 use super::transport::{refresh_token, UploadTokenSource, UploadTransport};
-use super::types::{ChunkOutcome, UploadError, UploadRequest, UploadResult};
+use super::types::{
+    ChunkOutcome, InitiateOutcome, UploadError, UploadRequest, UploadResult,
+};
 
 /// Where the chunk loop must start.
 pub(crate) struct SessionStart {
@@ -40,7 +46,9 @@ pub(crate) struct SessionStart {
 /// The answer to "where does this upload start?".
 pub(crate) enum Begin {
     Start(SessionStart),
-    /// The session already holds every byte: there is nothing left to send.
+    /// The file is already on Drive in full: there is nothing left to send.
+    /// Either the resumed session held every byte, or the pre-generated id
+    /// already named a finished file (P6).
     Complete(UploadResult),
 }
 
@@ -55,9 +63,8 @@ pub(crate) async fn begin(
     tuning: &UploadTuning,
 ) -> Result<Begin, UploadError> {
     let Some(uri) = current.resume_session_uri.clone() else {
-        return Ok(Begin::Start(
-            new_session(transport, token_source, current, token_refreshed, control, tuning).await?,
-        ));
+        return new_session(transport, token_source, current, token_refreshed, control, tuning)
+            .await;
     };
 
     // Nothing may be sent before the session has said how far it got: a chunk
@@ -82,7 +89,13 @@ pub(crate) async fn begin(
     }
 }
 
-/// Create a session from scratch — the behaviour every upload had before P5a.
+/// Create a session from scratch, retrying the transient failures and the one
+/// 401 — this is the behaviour every upload had before P5a.
+///
+/// P6 runs first: the request gets a pre-generated id, and a `409` on the
+/// creation request is turned into [`Begin::Complete`] with the file that id
+/// already names. That is the whole anti-duplicate path: the retry that used to
+/// upload the file a second time now reports the first one.
 pub(crate) async fn new_session(
     transport: &dyn UploadTransport,
     token_source: Option<&dyn UploadTokenSource>,
@@ -90,14 +103,47 @@ pub(crate) async fn new_session(
     token_refreshed: &mut bool,
     control: &Arc<UploadControl>,
     tuning: &UploadTuning,
-) -> Result<SessionStart, UploadError> {
-    let session_uri =
-        initiate_session(transport, current, token_source, token_refreshed, control, tuning).await?;
-    Ok(SessionStart {
-        session_uri,
-        offset: 0,
-        resumed: false,
-    })
+) -> Result<Begin, UploadError> {
+    ensure_file_id(transport, current, tuning).await;
+
+    let mut attempt: u32 = 0;
+    loop {
+        let call = with_request_guard(tuning.request_guard, transport.initiate(current));
+        match call.await {
+            Ok(InitiateOutcome::Started { session_uri }) => {
+                return Ok(Begin::Start(SessionStart {
+                    session_uri,
+                    offset: 0,
+                    resumed: false,
+                }));
+            }
+            Ok(InitiateOutcome::AlreadyExists { file_id }) => {
+                let file = resolve_created_file(
+                    transport,
+                    token_source,
+                    current,
+                    token_refreshed,
+                    control,
+                    tuning,
+                    &file_id,
+                )
+                .await?;
+                return Ok(Begin::Complete(file));
+            }
+            Err(UploadError::Auth { .. }) if !*token_refreshed => {
+                refresh_token(token_source, current, token_refreshed).await?;
+            }
+            Err(error) => {
+                attempt += 1;
+                if error.is_retryable() && attempt < tuning.max_chunk_attempts {
+                    let delay = upload_backoff_delay_ms(attempt, error.retry_after_secs(), tuning);
+                    sleep_with_cancel(control, delay).await?;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+    }
 }
 
 /// What the session said about itself.
