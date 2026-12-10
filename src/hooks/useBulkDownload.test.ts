@@ -14,8 +14,8 @@ import { useBulkDownload } from "./useBulkDownload";
 import type { FileDownloadProgressEvent } from "../utils/fileDownload";
 import en from "../locales/en/translation.json";
 
-const { MockChannel, startBehavior, listStub, metadataStub } = vi.hoisted(
-  () => {
+const { MockChannel, startBehavior, listStub, metadataStub, metadataState } =
+  vi.hoisted(() => {
     class MockChannel {
       static instances: MockChannel[] = [];
       onmessage: (event: FileDownloadProgressEvent) => void;
@@ -44,9 +44,13 @@ const { MockChannel, startBehavior, listStub, metadataStub } = vi.hoisted(
         string,
         { metadata: Record<string, unknown>; fileGone: boolean }
       >(),
+      // When true, metadata reads wait for the abort signal instead of
+      // resolving (lets the cancel test interrupt the prefetch phase).
+      // The real best-effort read swallows its own abort error and
+      // resolves with empty metadata, so this mirrors production.
+      metadataState: { abortable: false },
     };
-  },
-);
+  });
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -99,7 +103,23 @@ vi.mock("../utils/fileDownload", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../utils/fileDownload")>();
   return {
     ...actual,
-    fetchMetadataBestEffort: vi.fn((fileId: string) => {
+    fetchMetadataBestEffort: vi.fn((fileId: string, signal?: AbortSignal) => {
+      if (metadataState.abortable) {
+        // Same shape as the real best-effort read: an aborted GET resolves
+        // with empty metadata instead of rejecting.
+        return new Promise<{
+          metadata: import("../utils/fileDownload").DriveFileMetadata;
+          fileGone: boolean;
+        }>((resolve) => {
+          signal?.addEventListener(
+            "abort",
+            () => {
+              resolve({ metadata: {}, fileGone: false });
+            },
+            { once: true },
+          );
+        });
+      }
       const hit = metadataStub.get(fileId);
       if (hit) return Promise.resolve(hit);
       return Promise.resolve({
@@ -166,6 +186,7 @@ beforeEach(() => {
   listStub.entries.clear();
   setupListings();
   listStub.abortable = false;
+  metadataState.abortable = false;
   mockedGetValidToken.mockResolvedValue("tok");
   mockedGetEffectiveDownloadPath.mockResolvedValue("/Downloads");
   mockedGetCustomDownloadPath.mockReturnValue(null);
@@ -232,6 +253,69 @@ describe("useBulkDownload", () => {
     expect(dests).toContain("/Downloads/single.mp3");
     expect(dests).toContain("/Downloads/My Folder/a.mp3");
     expect(dests).toContain("/Downloads/My Folder/Sub/b.mp3");
+  });
+
+  it("builds each destination with ONE join per file, not one per segment", async () => {
+    const hook = renderHook(() => useBulkDownload(t));
+    await act(async () => {
+      await hook.result.current.handleBulkDownload([folderItem]);
+    });
+    // 1 job-level root join (ensure_download_directory) + exactly 1 per
+    // file: 2 files = 3 IPC round trips, not 1 + 2 + 3 = 6.
+    expect(mockedJoin).toHaveBeenCalledTimes(3);
+    // Every path segment goes into a single call, `dir` still the base.
+    expect(mockedJoin.mock.calls).toContainEqual([
+      "/Downloads",
+      "My Folder",
+      "Sub",
+      "b.mp3",
+    ]);
+    expect(mockedJoin.mock.calls).toContainEqual([
+      "/Downloads",
+      "My Folder",
+      "a.mp3",
+    ]);
+    expect(mockedJoin.mock.calls).toContainEqual(["/Downloads", "My Folder"]);
+  });
+
+  it("a rejected join fails only that file, exactly like any other error", async () => {
+    // No new error swallowing: the join rejection still flows through the
+    // per-file catch (unknown kind = non-fatal), so the job keeps going.
+    mockedJoin.mockImplementation((...parts: string[]) =>
+      parts.includes("b.mp3")
+        ? Promise.reject(new Error("path: join failed"))
+        : Promise.resolve(parts.join("/")),
+    );
+    const hook = renderHook(() => useBulkDownload(t));
+    await act(async () => {
+      await hook.result.current.handleBulkDownload([folderItem]);
+    });
+    expect(hook.result.current.summary?.completed).toBe(1);
+    expect(hook.result.current.summary?.total).toBe(2);
+    expect(hook.result.current.summary?.failed.map((f) => f.name)).toEqual([
+      "My Folder/Sub/b.mp3",
+    ]);
+    // The file whose path could not be built never reaches the streamer.
+    expect(
+      mockedInvoke.mock.calls.filter((c) => c[0] === "start_file_download"),
+    ).toHaveLength(1);
+  });
+
+  it("cancelling during the metadata prefetch ends the job without a download", async () => {
+    // Loose files are metadata-probed up front (bounded parallel); an
+    // abort there must still end as "cancelled", never start the job.
+    metadataState.abortable = true;
+    const hook = renderHook(() => useBulkDownload(t));
+    await act(async () => {
+      const run = hook.result.current.handleBulkDownload([looseItem]);
+      await hook.result.current.cancelBulkDownload();
+      await run;
+    });
+    expect(hook.result.current.summary?.cancelled).toBe(true);
+    expect(hook.result.current.bulkMessage).toContain("Download cancelled.");
+    expect(
+      mockedInvoke.mock.calls.filter((c) => c[0] === "start_file_download"),
+    ).toHaveLength(0);
   });
 
   it("one failing file does not stop the job; the summary lists it", async () => {

@@ -209,13 +209,16 @@ export function useBulkDownload(t: TFunction) {
     const downloadId = `${jobIdRef.current ?? "bd"}-${String(index)}`;
     runningIdsRef.current.set(index, downloadId);
     try {
-      let destPath = dir;
-      for (const segment of [
+      // ONE join per file: Tauri's `join(...paths)` is a single IPC call,
+      // so handing it every segment at once costs 1 round trip instead of
+      // one per segment (a root/A/B/file.mp3 used to cost 4 join IPCs —
+      // ~5 per file with the job-level root join). `dir` stays the base,
+      // so the resulting path is byte-identical.
+      const destPath = await join(
+        dir,
         ...planned.rootSegments,
         ...file.destRelativePath,
-      ]) {
-        destPath = await join(destPath, segment);
-      }
+      );
       const channel = new Channel<FileDownloadProgressEvent>((event) => {
         const state = toDownloadProgressState(event);
         updateFileState(index, {

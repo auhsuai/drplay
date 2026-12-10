@@ -2,6 +2,7 @@ import { FOLDER_MIME, type DriveFileItem } from "./driveTypes";
 import { isPlayableMediaFile } from "./mediaKind";
 import { sanitizeFilename } from "./sanitizeFilename";
 import { fetchDriveFileById, listFolderAllEntries } from "./drivePagination";
+import { createSemaphore } from "./asyncLimit";
 import type { DriveItem } from "../types";
 import {
   fetchMetadataBestEffort,
@@ -38,6 +39,11 @@ export const MAX_FOLDER_DOWNLOAD_FOLDERS = 1000;
 /** ~4 parallel files: enough to saturate a home link without tripling the
  * Drive quota burn or the number of half-written `.part` files. */
 export const FOLDER_DOWNLOAD_CONCURRENCY = 4;
+/** Loose-file metadata reads warm up before the ordered plan pass: 4 in
+ * flight matches FOLDER_DOWNLOAD_CONCURRENCY, so a 30-file selection pays
+ * ~8 metadata round trips instead of 30 serial ones. Folder-resident files
+ * need none (the listing already carries size/md5). */
+const METADATA_PREFETCH_CONCURRENCY = 4;
 
 export type FolderDownloadSkipReason =
   | "native_doc"
@@ -493,6 +499,11 @@ function uniqueName(base: string, used: Set<string>): string {
  * downloaded as junk, never fatal. There is deliberately NO media-only
  * filter here: the selection flow has no place to choose one, so it
  * downloads exactly what was selected.
+ *
+ * Metadata for loose files is prefetched FIRST with bounded concurrency
+ * (folder listings already carry size/md5), then the ordered pass consumes
+ * it, so the plan's order stays exactly the selection order while a 30-file
+ * selection does not serialise 30 metadata round trips.
  */
 export async function expandSelectionToPlan(
   items: DriveItem[],
@@ -513,7 +524,35 @@ export async function expandSelectionToPlan(
   const looseInputs: FolderDownloadFileInput[] = [];
   let truncated = false;
 
-  for (const item of items) {
+  // Prefetch phase: one metadata read per LOOSE item (folder items carry
+  // their size/md5 from the listing), at most 4 in flight, keyed by the
+  // item's index so the ordered pass below can consume it in place.
+  const looseEntries = items
+    .map((item, index) => ({ item, index }))
+    .filter((entry) => !entry.item.isFolder);
+  const looseMetadata = new Map<
+    number,
+    { metadata: DriveFileMetadata; fileGone: boolean }
+  >();
+  if (looseEntries.length > 0) {
+    const semaphore = createSemaphore(METADATA_PREFETCH_CONCURRENCY);
+    // Deliberately Promise.all, not allSettled: a rejected read rejects the
+    // whole plan exactly as the serial pass did. An abort rejects through
+    // the semaphore's queued-waiter path, or — when every read already
+    // resolved because fetchMetadataBestEffort swallows its own errors —
+    // through the ordered pass's throwIfAborted() below.
+    await Promise.all(
+      looseEntries.map(async ({ item, index }) => {
+        const result = await semaphore.run(
+          () => fetchMetadata(item.id, signal),
+          signal,
+        );
+        looseMetadata.set(index, result);
+      }),
+    );
+  }
+
+  for (const [index, item] of items.entries()) {
     signal?.throwIfAborted();
     if (item.isFolder) {
       const rootName = uniqueName(sanitizeFilename(item.title), usedRoots);
@@ -528,7 +567,16 @@ export async function expandSelectionToPlan(
       }
       continue;
     }
-    const { metadata, fileGone } = await fetchMetadata(item.id, signal);
+    const prefetched = looseMetadata.get(index);
+    if (prefetched === undefined) {
+      // Unreachable by construction: the prefetch above covers every
+      // non-folder item. Fail loudly instead of re-probing (which would
+      // double the metadata quota for that file) or dropping the item.
+      throw new Error(
+        `expandSelectionToPlan: no prefetched metadata for loose item at index ${String(index)}`,
+      );
+    }
+    const { metadata, fileGone } = prefetched;
     if (fileGone) {
       unavailable.push({ name: item.title, kind: "not_found" });
       continue;
