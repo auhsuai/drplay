@@ -1,8 +1,6 @@
 import { parseBuffer, parseFromTokenizer } from "music-metadata";
 import type { IAudioMetadata } from "music-metadata";
-import { db } from "../../db/db";
 import { captureError } from "../errorLog";
-import { getCurrentUserEmail } from "../storageKeys";
 import {
   BudgetExceededError,
   DriveRangeTokenizer,
@@ -74,14 +72,21 @@ import { fetchWholeFileBytes, FULL_GET_MAX_BYTES } from "./wholeFileBytes";
  * - Transient network/throttle failures are provisional + cooldown-gated.
  * - A 401 is an AUTH blip (the service worker's token went stale), not a
  *   deterministic failure: provisional + short auth cooldown.
- * - Everything else deterministic (unsupported/http_error/parse/budget) is
- *   final.
+ * - Everything else deterministic (unsupported/http_error/parse_error — a
+ *   parse failure or budget exhaustion) is final/pinned.
  * Exception to "final" for `unsupported`: a Range request answered with 200
  * (server/proxy dropped the Range header) still LABELS the outcome
  * "unsupported", but it is the SERVER's behavior, not this file's — the catch in
  * getTrackMetadataImpl gives it a cooldown instead of a pin.
  */
 function outcomeForError(err: unknown): MetadataOutcome {
+  // A budget-exceeded read is a DETERMINISTIC parse failure for THIS file (the
+  // tag/box region cannot be read within the per-file range budget), so it is
+  // labelled explicitly instead of falling into "unsupported" — same pin
+  // policy either way, but the label no longer claims the format is unparseable.
+  if (err instanceof BudgetExceededError) {
+    return "parse_error";
+  }
   if (err instanceof RangeFetchNetworkError) {
     switch (err.kind) {
       case "circuit_open":
@@ -551,7 +556,6 @@ async function getTrackMetadataImpl(
     //    parse is head-clamped, so a moov-at-tail never exists in this view —
     //    scanning the real tail would re-open the exact timeout the clamp
     //    exists to avoid (streamUnplayable is not marked for them).
-    let streamUnplayable = false;
     if (format === "m4a" && !isLargeFile) {
       // The walk must keep seeing the OLD 128KB head window: the blind fetch
       // now covers up to 1.5MB, and a moov reached inside the wider head (a
@@ -562,7 +566,6 @@ async function getTrackMetadataImpl(
       // be warmed before the parser's EOF probe — reuse its result instead of
       // walking twice.
       if (m4aNonFaststart) {
-        streamUnplayable = true;
         // The cached entry must carry the flag so the player's pre-play gate
         // (usePlayer) sees it without re-parsing; cacheTrackMetadata below
         // persists this entry to memory + IDB.
@@ -584,22 +587,7 @@ async function getTrackMetadataImpl(
       }
     }
 
-    // 5. Non-faststart m4a: persist the flag on the files row so the player
-    //    can avoid streaming it (schema field is pre-existing, untouched).
-    if (streamUnplayable) {
-      try {
-        // Compound PK (schema v10): [userEmail, id].
-        await db.files.update([getCurrentUserEmail(), fileId], {
-          metadata: { format, streamUnplayable: true },
-        });
-      } catch (e: unknown) {
-        await logMetaWarn(
-          `files-metadata-write-failed (fileId=${fileId}): ${classifyMetaError(e).message}`,
-        );
-      }
-    }
-
-    // 6. IDB + memory cache (setCache keeps the generation guard + score rules)
+    // 5. IDB + memory cache (setCache keeps the generation guard + score rules)
     // B09-5: a consumer that aborted while the pipeline was in its CPU phase
     // (parse/cover — neither checks the signal) is already gone, so the late
     // write must be dropped. Otherwise a logout/clear wipe that raced this
@@ -652,15 +640,17 @@ async function getTrackMetadataImpl(
     //   whole-folder placeholder storm. Provisional, retry after recovery.
     // - cancelled: handled above (no cooldown).
     // - everything deterministic (unsupported/http_error/parse_error): pinned
-    //   in the metadata cache — re-fetching can only fail again, and a
-    //   network-retry loop would be pointless.
+    //   in the MEMORY metadata cache (placeholders are never persisted) —
+    //   re-fetching can only fail again, and a network-retry loop would be
+    //   pointless.
     const cooldownMs = cooldownMsFor(e);
     if (cooldownMs !== null) {
       setNetworkCooldown(fileId, Date.now() + cooldownMs);
     } else if (outcome !== "circuit_open") {
       // Deterministic failure (unsupported / http_error / parse_error): pin
-      // the placeholder. `cancelled` already returned above, and a 401 never
-      // reaches this branch (cooldownMsFor gives it the auth cooldown).
+      // the placeholder in MEMORY only (never persisted). `cancelled` already
+      // returned above, and a 401 never reaches this branch (cooldownMsFor
+      // gives it the auth cooldown).
       setMetadataCache(fileId, placeholder);
     }
     return placeholder;

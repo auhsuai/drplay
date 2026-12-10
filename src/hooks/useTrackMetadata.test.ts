@@ -10,11 +10,7 @@ import {
 } from "./useTrackMetadata";
 import type { TrackMetadataOptions } from "./useTrackMetadata";
 import { getTrackMetadata } from "../utils/metadata";
-import {
-  buildCoverBlobUrl,
-  buildCoverUrl,
-  revokeCoverBlobUrl,
-} from "../utils/coverStore";
+import { buildCoverBlobUrl, revokeCoverBlobUrl } from "../utils/coverStore";
 import type { CachedMetadata } from "../utils/metadata";
 import { hasCachedRow } from "../utils/metadata/cache";
 
@@ -36,13 +32,11 @@ vi.mock("../utils/metadata/cache", async (importOriginal) => {
 
 vi.mock("../utils/coverStore", () => ({
   buildCoverBlobUrl: vi.fn(),
-  buildCoverUrl: vi.fn(),
   revokeCoverBlobUrl: vi.fn(),
 }));
 
 const mockedFetch = vi.mocked(getTrackMetadata);
 const mockedBuildCover = vi.mocked(buildCoverBlobUrl);
-const mockedBuildCoverUrl = vi.mocked(buildCoverUrl);
 const mockedRevokeBlob = vi.mocked(revokeCoverBlobUrl);
 
 function makeMetadata(overrides: Partial<CachedMetadata> = {}): CachedMetadata {
@@ -95,8 +89,6 @@ beforeEach(() => {
   mockedFetch.mockResolvedValue(makeMetadata());
   mockedBuildCover.mockReset();
   mockedBuildCover.mockReturnValue("blob:mock-cover");
-  mockedBuildCoverUrl.mockReset();
-  mockedBuildCoverUrl.mockReturnValue("drplay:mock-cover-url");
   mockedRevokeBlob.mockReset();
   // Default: no persisted row (see the partial mock above).
   vi.mocked(hasCachedRow).mockReset();
@@ -372,59 +364,6 @@ describe("useTrackMetadata cover blob URL", () => {
     expect(mockedRevokeBlob).toHaveBeenCalledTimes(1);
     expect(mockedRevokeBlob).toHaveBeenCalledWith("blob:mock-cover");
   });
-
-  it("never revokes the drplay:// disk URL (not hook-created)", async () => {
-    mockedFetch.mockResolvedValue(makeMetadata({ coverOnDisk: true }));
-    const { result, unmount } = renderTrackMetadata();
-    await waitFor(() => {
-      expect(result.current.coverUrl).toBe("drplay:mock-cover-url");
-    });
-
-    unmount();
-
-    expect(mockedRevokeBlob).not.toHaveBeenCalled();
-  });
-});
-
-describe("useTrackMetadata coverOnDisk (drplay:// disk covers)", () => {
-  it("renders the drplay:// GET URL (thumb=true) for a disk entry with no full picture", async () => {
-    mockedFetch.mockResolvedValue(makeMetadata({ coverOnDisk: true }));
-    const { result, onMetadata } = renderTrackMetadata();
-    await waitFor(() => {
-      expect(result.current.coverUrl).toBe("drplay:mock-cover-url");
-    });
-    expect(mockedBuildCoverUrl).toHaveBeenCalledWith("file-1", true);
-    expect(onMetadata.mock.calls[0]?.[1]).toBe("drplay:mock-cover-url");
-  });
-
-  it("renders the drplay:// GET URL (thumb=false) when a full picture is present", async () => {
-    mockedFetch.mockResolvedValue(
-      makeMetadata({
-        coverOnDisk: true,
-        pictureDataFull: new Uint8Array([1, 2, 3]),
-      }),
-    );
-    const { result } = renderTrackMetadata();
-    await waitFor(() => {
-      expect(result.current.coverUrl).toBe("drplay:mock-cover-url");
-    });
-    expect(mockedBuildCoverUrl).toHaveBeenCalledWith("file-1", false);
-  });
-
-  it("keeps the blob path when coverOnDisk is false/undefined", async () => {
-    mockedFetch.mockResolvedValue(
-      makeMetadata({ pictureData: new Uint8Array([9]) }),
-    );
-    const { result } = renderTrackMetadata();
-    await waitFor(() => {
-      expect(result.current.coverUrl).toBe("blob:mock-cover");
-    });
-    expect(mockedBuildCoverUrl).not.toHaveBeenCalled();
-    expect(mockedBuildCover).toHaveBeenCalledWith(
-      new Uint8Array([9]),
-      undefined,
-    );
-  });
 });
 
 describe("useTrackMetadata abort / error handling", () => {
@@ -507,7 +446,7 @@ describe("useTrackMetadata abort / error handling", () => {
 });
 
 describe("useTrackMetadata img cleanup", () => {
-  it("clears the captured img src on unmount (ref captured at setup)", async () => {
+  it("clears the img src on unmount when the <img> was already mounted", async () => {
     const img = document.createElement("img");
     const imgRef: RefObject<HTMLImageElement | null> = { current: img };
     const { unmount } = renderTrackMetadata({ imgRef });
@@ -518,6 +457,30 @@ describe("useTrackMetadata img cleanup", () => {
     // jsdom resolves the empty src property to the document base URL — the
     // attribute keeps the raw value the cleanup assigned.
     expect(img.getAttribute("src")).toBe("");
+  });
+
+  it("clears the img src when the <img> mounted AFTER the effect ran (ref read at cleanup)", async () => {
+    // Real card lifecycle: the effect runs before the cover node exists (a
+    // consumer only renders its <img> once a URL is available), so a ref read
+    // at setup is null. The cleanup must read imgRef.current instead.
+    mockedFetch.mockResolvedValue(
+      makeMetadata({ pictureData: new Uint8Array([1]) }),
+    );
+    const imgRef: RefObject<HTMLImageElement | null> = { current: null };
+    const { result, unmount } = renderTrackMetadata({ imgRef });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe("blob:mock-cover");
+    });
+
+    const img = document.createElement("img");
+    img.src = result.current.coverUrl ?? "";
+    document.body.appendChild(img);
+    imgRef.current = img;
+    expect(img.getAttribute("src")).toBe("blob:mock-cover");
+
+    unmount();
+    expect(img.getAttribute("src")).toBe("");
+    img.remove();
   });
 
   it("runs onCleanup on every cleanup (consumer state the hook cannot reach)", async () => {

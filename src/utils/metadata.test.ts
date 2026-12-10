@@ -1238,9 +1238,10 @@ describe("getTrackMetadata real metadata fetch", () => {
     expect(r.v).toBe(8);
     expect(r.title).toBe("slow");
     expect(r.streamUnplayable).toBe(true);
-    expect(filesUpdate).toHaveBeenCalledWith(["default", "m4a-slow-id"], {
-      metadata: { format: "m4a", streamUnplayable: true },
-    });
+    // D19: the flag lives ONLY in the cached entry — the pipeline no longer
+    // writes a files row (no reader ever read files.metadata.streamUnplayable;
+    // the pre-play gate reads the memory cache).
+    expect(filesUpdate).not.toHaveBeenCalled();
     // The cached entry (memory + IDB row) must carry the flag so the player's
     // pre-play gate sees it without a second parse.
     const idbRow = memoryStore.get(metadataRowKey("m4a-slow-id"));
@@ -3082,6 +3083,9 @@ describe("cover extraction + full picture LRU", () => {
       "huge.mp3",
     );
     expect(r.v).toBe(V_PLACEHOLDER);
+    // D24: a budget-exceeded parse is deterministic for THIS file, so its
+    // outcome is the explicit "parse_error" (still pinned, never retried).
+    expect(r.outcome).toBe("parse_error");
     expect(vi.mocked(captureError)).toHaveBeenCalledWith(
       expect.objectContaining({
         level: "warn",
@@ -3923,9 +3927,8 @@ describe("getTrackMetadata prefetchRange (one request per region, was many chunk
     );
     expect(r.v).toBe(8);
     expect(r.title).toBe("slow");
-    expect(filesUpdate).toHaveBeenCalledWith(["default", "m4a-prefetch-tail"], {
-      metadata: { format: "m4a", streamUnplayable: true },
-    });
+    // D19: no files row write — the flag is carried by the cached entry only.
+    expect(filesUpdate).not.toHaveBeenCalled();
     // PHASE B2 CONTRACT: head (1) + ONE pre-parse tail prewarm (1), which is
     // then REUSED by music-metadata's scanAppendingHeaders EOF probe AND by
     // the authoritative moov scan. Previously: head + probe + tail prefetch

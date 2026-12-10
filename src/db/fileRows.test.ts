@@ -118,7 +118,7 @@ describe("upsertFileRows", () => {
 
     // Both halves must run inside the SAME explicit transaction. As two
     // auto-committing table calls they were separate transactions, so a
-    // competing writer (e.g. fetchPipeline's db.files.update) could land
+    // competing writer (e.g. a local mirror db.files.update) could land
     // between the read and the write and be overwritten by the stale snapshot.
     expect(seenTransactions).toHaveLength(2);
     expect(seenTransactions[0]).toBeTruthy();
@@ -226,12 +226,11 @@ describe("upsertFileRows", () => {
     );
   });
 
-  // Metadata is app-local state (e.g. the streamUnplayable flag persisted by
-  // the metadata fetch pipeline via db.files.update) — it never comes from the
-  // Drive API, so sync-mapped rows arrive without it. bulkPut replaces whole
-  // rows, so the writer must re-attach the existing metadata or every sync
-  // would silently erase the flag (see fetchPipeline.ts — "persist the flag on
-  // the files row so the player can avoid streaming it").
+  // Metadata is app-local state (a pre-existing schema field that never comes
+  // from the Drive API — app code writes it with db.files.update), so
+  // sync-mapped rows arrive without it. bulkPut replaces whole rows, so the
+  // writer must re-attach the existing metadata or every sync would silently
+  // erase it.
   describe("metadata survival across sync upserts", () => {
     const PLAYABLE_FLAG = { format: "m4a", streamUnplayable: true };
 

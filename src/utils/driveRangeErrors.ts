@@ -110,19 +110,3 @@ export function extractGoogleApiReason(body: unknown): string | null {
 export function isRateLimitReason(reason: string | null): boolean {
   return reason !== null && RATE_LIMIT_ERROR_REASONS.has(reason);
 }
-
-/**
- * Classifies an upstream HTTP failure into the taxonomy above. 429 and a
- * rate-limit 403 are the only GLOBAL throttle signals; 5xx is a transient
- * server/network condition (retried, but it must not open the global
- * breaker); any other status is a deterministic HTTP failure.
- */
-export function classifyDriveHttpStatus(
-  status: number,
-  reason: string | null,
-): "rate_limited" | "network" | "http_error" {
-  if (status === 429) return "rate_limited";
-  if (status === 403 && isRateLimitReason(reason)) return "rate_limited";
-  if (status >= 500) return "network";
-  return "http_error";
-}

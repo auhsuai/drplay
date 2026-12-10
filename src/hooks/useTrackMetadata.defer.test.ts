@@ -28,7 +28,7 @@ import {
 import type { TrackMetadataOptions } from "./useTrackMetadata";
 import { getTrackMetadata } from "../utils/metadata";
 import { hasCachedRow, metadataCache } from "../utils/metadata/cache";
-import { buildCoverBlobUrl, buildCoverUrl } from "../utils/coverStore";
+import { buildCoverBlobUrl } from "../utils/coverStore";
 import type { CachedMetadata } from "../utils/metadata";
 
 vi.mock("../utils/metadata", () => ({
@@ -48,7 +48,6 @@ vi.mock("../utils/metadata/cache", async (importOriginal) => {
 
 vi.mock("../utils/coverStore", () => ({
   buildCoverBlobUrl: vi.fn(() => "blob:mock-cover"),
-  buildCoverUrl: vi.fn(() => "drplay:mock-cover"),
   revokeCoverBlobUrl: vi.fn(),
 }));
 
@@ -176,7 +175,6 @@ beforeEach(() => {
   vi.mocked(hasCachedRow).mockReset();
   vi.mocked(hasCachedRow).mockResolvedValue(false);
   vi.mocked(buildCoverBlobUrl).mockReturnValue("blob:mock-cover");
-  vi.mocked(buildCoverUrl).mockReturnValue("drplay:mock-cover");
 });
 
 afterEach(() => {

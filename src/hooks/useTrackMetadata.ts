@@ -11,11 +11,7 @@ import { subscribeMetadataFetchEnabled } from "../utils/metadata/settings";
 import { hasCachedRow, metadataCache } from "../utils/metadata/cache";
 import type { CachedMetadata, MetadataFetchPriority } from "../utils/metadata";
 import { METADATA_NETWORK_COOLDOWN_MS } from "../utils/metadata/constants";
-import {
-  buildCoverBlobUrl,
-  buildCoverUrl,
-  revokeCoverBlobUrl,
-} from "../utils/coverStore";
+import { buildCoverBlobUrl, revokeCoverBlobUrl } from "../utils/coverStore";
 
 // Single source of truth for the metadata-fetch debounce window shared by the
 // card-style consumers (SongCard / PremiumCard): fetch only if the consumer
@@ -175,7 +171,6 @@ export function useTrackMetadata({
 
     const controller = new AbortController();
     let isMounted = true;
-    const imgElement = imgRef?.current ?? null;
     let autoRetryTimerId: ReturnType<typeof setTimeout> | undefined;
 
     // Transient/circuit placeholders are PROVISIONAL: the metadata layer never
@@ -212,18 +207,15 @@ export function useTrackMetadata({
         );
         if (!isMounted || controller.signal.aborted) return;
         // Fix G: the cover renders straight from a blob URL built with the
-        // picture bytes metadata already parsed — full (≤1000px) bytes win
+        // picture bytes metadata already parsed — full (≤2000px) bytes win
         // over the 256px thumb; a missing picture keeps the consumer's icon.
-        // Disk-backed entries (coverOnDisk) have no bytes — render the
-        // drplay:// GET URL instead (Rust disk + moka cache), asking for the
-        // FULL variant when bytes exist, the thumb otherwise.
+        // There is no disk-only variant (D20): a cover either rides the parsed
+        // bytes or does not exist, so no bytes means no URL.
         const fullBytes = metadata.pictureDataFull;
         const coverBytes = fullBytes ?? metadata.pictureData;
         let nextCoverUrl: string | null;
         let nextHookBlobUrl: string | null = null;
-        if (metadata.coverOnDisk) {
-          nextCoverUrl = buildCoverUrl(fileId, !metadata.pictureDataFull);
-        } else if (coverBytes) {
+        if (coverBytes) {
           // The blob MIME must follow the bytes actually rendered: the full
           // variant carries its own format (a PNG/WebP original can sit behind
           // a re-encoded JPEG thumb), while the thumb fallback keeps the
@@ -373,7 +365,13 @@ export function useTrackMetadata({
       if (timerId !== undefined) clearTimeout(timerId);
       if (autoRetryTimerId !== undefined) clearTimeout(autoRetryTimerId);
       controller.abort();
-      if (imgElement) imgElement.src = "";
+      // Read the ref at CLEANUP time, not at setup: a consumer only renders
+      // its <img> once a cover URL exists, so the node is almost always null
+      // when this effect runs. The ref itself is stable per card (it is a dep
+      // of this effect), so reading it here cannot pick up another card's img.
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- the ref MUST be read here: the <img> mounts after this effect runs, so a setup-time copy is always null (D21)
+      const img = imgRef?.current;
+      if (img) img.src = "";
       // The <img> no longer references the cover: release the hook-owned blob
       // URL (an already-decoded bitmap stays painted after revocation).
       if (hookBlobUrlRef.current !== null) {

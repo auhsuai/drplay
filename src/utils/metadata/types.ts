@@ -10,6 +10,10 @@
  *                (title falls back to the filename).
  * - "unsupported": deterministic — the format/media kind cannot be parsed or
  *                the server refuses Range. Pinned; never retried.
+ * - "parse_error": deterministic parse/budget failure for this file (e.g. its
+ *                tag region cannot be read within the per-file range budget).
+ *                Pinned, not retried — distinct from "unsupported", which
+ *                blames the format/media kind rather than the read budget.
  * - "transient_failure": timeout/network/rate-limited. Provisional: retried
  *                after the per-file cooldown, never pinned.
  * - "circuit_open": rejected by the app-wide throttle breaker. Provisional
@@ -28,6 +32,7 @@ export type MetadataOutcome =
   | "partial"
   | "no_metadata"
   | "unsupported"
+  | "parse_error"
   | "transient_failure"
   | "circuit_open"
   | "cancelled"
@@ -75,11 +80,6 @@ export interface CachedMetadata {
   bitrate?: number;
   size?: number;
   v: number;
-  // coverOnDisk flips the hook's <img src> to buildCoverUrl
-  // (drplay://cover?id=...) instead of a blob URL, for entries whose cover
-  // lives only in the Rust on-disk cache. No producer sets it today — kept
-  // for a possible future on-disk metadata source.
-  coverOnDisk?: boolean;
   // Extended fields from external scanners; displayed by the UI in a later
   // task — the metadata pipeline just carries them through.
   genre?: string;
