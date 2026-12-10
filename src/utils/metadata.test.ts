@@ -3647,6 +3647,215 @@ describe("getTrackMetadata blind head fetch (1.5MB head, no byte-0 tag refetch)"
   });
 });
 
+// ---- Request-count pins (test pin hiện trạng — NOT TDD): three metadata
+// shapes that had NO request-count coverage before the fetch-budget work. Each
+// test runs ONE getTrackMetadata() (no forceNetwork) on a synthetic Range-
+// serving fixture and pins the EXACT number of network requests + a per-request
+// breakdown. The point is a baseline: the upcoming prefetch/budget slices can
+// then prove whether they add a request to any of these paths, instead of
+// "the pattern looks unchanged".
+// The pinned numbers are OBSERVED, not designed — if a slice changes one, that
+// is a deliberate contract change and the comment must be updated with it.
+
+describe("getTrackMetadata request-count pins (baseline for the fetch-budget slices)", () => {
+  const fresh = () => import("./metadata");
+
+  function mockCompress(thumbBytes: Uint8Array, fullBytes: Uint8Array) {
+    vi.mocked(compressCoverVariants).mockImplementation(
+      (_data, _fmt, variants) =>
+        Promise.resolve(
+          variants.map((v) => ({
+            ok: true as const,
+            result: {
+              data: v.maxSize >= FULL_MAX_SIZE ? fullBytes : thumbBytes,
+              format: "image/jpeg",
+              keptOriginal: false,
+            },
+          })),
+        ),
+    );
+  }
+
+  const RANGE_RE = /bytes=(\d+)-(\d+)/;
+
+  function rangeStart(range: string | null): number {
+    const m = RANGE_RE.exec(range ?? "");
+    return m ? Number(m[1]) : -1;
+  }
+
+  function rangeEnd(range: string | null): number {
+    const m = RANGE_RE.exec(range ?? "");
+    return m ? Number(m[2]) : -1;
+  }
+
+  // Total payload bytes over the wire for a call list (each Range is inclusive).
+  // Pinned alongside the request count so a slice that keeps the count but
+  // widens a range (e.g. a bigger cover slack) still shows up as a diff.
+  function fetchedBytes(calls: Array<{ range: string | null }>): number {
+    return calls.reduce(
+      (sum, c) => sum + (rangeEnd(c.range) - rangeStart(c.range) + 1),
+      0,
+    );
+  }
+
+  // WAV (RIFF/WAVE) with a PCM fmt chunk + a data chunk filling the rest of the
+  // file. Little-endian fields (RIFF is LE; u32be above is only for MP4/ID3).
+  function u16le(n: number): number[] {
+    return [n & 0xff, (n >>> 8) & 0xff];
+  }
+
+  function u32le(n: number): number[] {
+    return [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff];
+  }
+
+  function buildWav(totalBytes: number): Uint8Array {
+    const dataLen = totalBytes - 44;
+    const out = new Uint8Array(totalBytes);
+    out.set(fourCC("RIFF"), 0);
+    out.set(u32le(totalBytes - 8), 4);
+    out.set(fourCC("WAVE"), 8);
+    out.set(fourCC("fmt "), 12);
+    out.set(u32le(16), 16); // fmt chunk size
+    out.set(u16le(1), 20); // PCM
+    out.set(u16le(2), 22); // 2 channels
+    out.set(u32le(44_100), 24); // sample rate
+    out.set(u32le(176_400), 28); // byte rate (44100 * 2ch * 2 bytes)
+    out.set(u16le(4), 32); // block align
+    out.set(u16le(16), 34); // bits per sample
+    out.set(fourCC("data"), 36);
+    out.set(u32le(dataLen), 40);
+    return out;
+  }
+
+  beforeEach(() => {
+    vi.mocked(compressCoverVariants).mockReset();
+    mockCompress(new Uint8Array([1, 2, 3]), new Uint8Array([9, 8, 7]));
+  });
+
+  it("MP3 with a 600KB ID3v2 tag in an 8MB file: 3 requests (head + cover-slack remainder + EOF probe)", async () => {
+    // Tag body 600KB (well INSIDE the 1.5MB blind head — the tag itself needs
+    // no second request), MP3 frames right after the tag, rest of the 8MB file
+    // claimed via virtualSize (zeros, never materialized).
+    const virtualSize = 8 * 1024 * 1024;
+    const tagBodyBytes = 600 * 1024;
+    const tagged = buildHugeTagMp3(tagBodyBytes, {
+      title: "Pin Tag Song",
+      artist: "Pin Tag Artist",
+      album: "Pin Tag Album",
+      image: makeJpeg(),
+    });
+    // buildHugeTagMp3 already appends ONE MPEG frame; add three more so the
+    // parser reaches its frameCount===4 CBR quit path and derives the duration
+    // from the size (exactly like the 4MB CBR case). With fewer frames the
+    // parser can fall through to a sync scan of the 8MB zero region, which
+    // would inflate the count for a reason unrelated to the prefetch logic
+    // under pin.
+    const frame = [0xff, 0xfb, 0x90, 0x00, ...new Array<number>(413).fill(0)];
+    const body = new Uint8Array(tagged.length + frame.length * 3);
+    body.set(tagged, 0);
+    for (let i = 0; i < 3; i += 1) {
+      body.set(frame, tagged.length + i * frame.length);
+    }
+    const { calls } = makeFetchMock(body, { virtualSize });
+    const { getTrackMetadata } = await fresh();
+
+    const r = await getTrackMetadata(
+      "pin-req-mp3-tag600k",
+      "tok",
+      virtualSize,
+      "pin-tag.mp3",
+    );
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    expect(r.title).toBe("Pin Tag Song");
+
+    expect(calls).toHaveLength(3);
+    // Request 1 — blind head: [0, 1.5MB) in ONE range request.
+    expect(calls[0]?.range).toBe(`bytes=0-${String(HEAD_TAG_FETCH_BYTES - 1)}`);
+    // Request 2 — cover-slack remainder. prepareMp3Tokenizer prefetches up to
+    // tagSize + ID3v2 header + COVER_SLACK_BYTES (1MB), i.e. ~1.66MB here,
+    // because the slack is reserved for the cover read even though THIS tag
+    // ends at ~600KB. That is why a 600KB tag still costs a second request:
+    // 614400 + 10 + 1048576 = 1662986 > HEAD_TAG_FETCH_BYTES (1572864).
+    // Nothing in the parse reads bytes 1.5MB..1.66MB on this fixture — the
+    // request is pure slack. This is the waste the budget slice is expected
+    // to look at; the pin records it as current behavior.
+    const coverSlackEnd = tagBodyBytes + 10 + 1024 * 1024;
+    expect(calls[1]?.range).toBe(
+      `bytes=${String(HEAD_TAG_FETCH_BYTES)}-${String(coverSlackEnd - 1)}`,
+    );
+    // Request 3 — scanAppendingHeaders EOF probe (music-metadata core, NOT
+    // gated by skipPostHeaders): hasID3v1Header reads 3 bytes at size-128 and
+    // the APEv2 footer read touches size-32, so the LAST 64KB chunk is fetched.
+    expect(calls[2]?.range).toBe(
+      `bytes=${String(virtualSize - 65_536)}-${String(virtualSize - 1)}`,
+    );
+    // Bytes on the wire: 1.5MB head + 90122B slack remainder + 64KB probe.
+    expect(fetchedBytes(calls)).toBe(1_728_522);
+  });
+
+  it("m4a faststart 8MB (moov before mdat): 2 requests (head + EOF probe), no tail prewarm", async () => {
+    const virtualSize = 8 * 1024 * 1024;
+    const fixture = buildM4aFaststart(virtualSize);
+    const { calls } = makeFetchMock(fixture);
+    const { getTrackMetadata } = await fresh();
+
+    const r = await getTrackMetadata(
+      "pin-req-m4a-faststart-8m",
+      "tok",
+      fixture.length,
+      "fast-8m.m4a",
+    );
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    expect(r.streamUnplayable).toBeUndefined();
+    expect(filesUpdate).not.toHaveBeenCalled();
+
+    expect(calls).toHaveLength(2);
+    // Request 1 — blind head. It already covers ftyp + moov, so the box walk
+    // sees moovBeforeMdat and the non-faststart tail prewarm (prefetchM4aTail
+    // Range) does NOT fire: a faststart file never pays the 1MB tail request.
+    expect(calls[0]?.range).toBe(`bytes=0-${String(HEAD_TAG_FETCH_BYTES - 1)}`);
+    // Request 2 — the same scanAppendingHeaders EOF probe as every format
+    // (one last 64KB chunk), NOT a tail prewarm.
+    expect(calls[1]?.range).toBe(
+      `bytes=${String(virtualSize - 65_536)}-${String(virtualSize - 1)}`,
+    );
+    expect(fetchedBytes(calls)).toBe(HEAD_TAG_FETCH_BYTES + 65_536);
+  });
+
+  it("WAV 3MB (no format-specific prefetch branch): 2 requests (head + EOF probe)", async () => {
+    const totalBytes = 3 * 1024 * 1024;
+    const fixture = buildWav(totalBytes);
+    const { calls } = makeFetchMock(fixture);
+    const { getTrackMetadata } = await fresh();
+
+    const r = await getTrackMetadata(
+      "pin-req-wav-3m",
+      "tok",
+      fixture.length,
+      "pin-3m.wav",
+    );
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    expect(r.title).toBe("pin-3m");
+    // The WaveParser derives the duration from the data chunk header alone
+    // (chunkSize / blockAlign / sampleRate) — no audio-region read.
+    expect(r.durationEstimated).toBe(false);
+    expect(r.duration).toBeCloseTo((totalBytes - 44) / 4 / 44_100, 6);
+
+    expect(calls).toHaveLength(2);
+    // Request 1 — blind head (fetchPipeline has no wav branch: nothing beyond
+    // the head is prefetched, so the declaration-covered tag / picture /
+    // tail logic never runs for a WAV).
+    expect(calls[0]?.range).toBe(`bytes=0-${String(HEAD_TAG_FETCH_BYTES - 1)}`);
+    // Request 2 — scanAppendingHeaders EOF probe. The parser only ignore()s
+    // past the data chunk (position-only, no fetch), so the probe is the ONLY
+    // read outside the head.
+    expect(calls[1]?.range).toBe(
+      `bytes=${String(totalBytes - 65_536)}-${String(totalBytes - 1)}`,
+    );
+    expect(fetchedBytes(calls)).toBe(HEAD_TAG_FETCH_BYTES + 65_536);
+  });
+});
+
 // ---- Frozen constants (T3): these values are load-bearing — every one is a
 // production-evidence-derived threshold or a wire-format/cache-compat marker.
 // Changing one must be a deliberate decision that updates the corresponding
