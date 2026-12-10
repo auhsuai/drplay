@@ -1508,6 +1508,10 @@ describe("metadata fetch disabled (settings toggle OFF)", () => {
     expect(r.v).toBe(V_PLACEHOLDER);
     expect(r.title).toBe("off");
     expect(r.size).toBe(2048);
+    // C18: OFF is its own outcome ("disabled"), NOT "unsupported" — the file is
+    // parseable, the user just turned fetching off. Final, never provisional.
+    expect(r.outcome).toBe("disabled");
+    expect(r.provisional).toBe(false);
     expect(mock).not.toHaveBeenCalled();
     expect(parseSpy).not.toHaveBeenCalled();
     // No placeholder pinning: the mem cache stays empty so turning the toggle
@@ -1533,6 +1537,9 @@ describe("metadata fetch disabled (settings toggle OFF)", () => {
     );
     expect(r.v).toBe(8);
     expect(r.title).toBe("Cached While Off");
+    // The toggle gates only NEW fetches: a cached entry keeps its own outcome
+    // (a legacy row here) and is never relabelled "disabled".
+    expect(r.outcome).toBeUndefined();
     expect(mock).not.toHaveBeenCalled();
   });
 
@@ -1549,6 +1556,7 @@ describe("metadata fetch disabled (settings toggle OFF)", () => {
     const off = await getTrackMetadata("toggle-id", "tok", 2048, "toggle.mp3");
     expect(off.v).toBe(V_PLACEHOLDER);
     expect(off.title).toBe("toggle");
+    expect(off.outcome).toBe("disabled");
     expect(metadataCache.get("toggle-id")).toBeUndefined();
     expect(mock).not.toHaveBeenCalled();
 

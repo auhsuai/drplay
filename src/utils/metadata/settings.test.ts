@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isMetadataFetchEnabled, setMetadataFetchEnabled } from "./settings";
+import {
+  isMetadataFetchEnabled,
+  setMetadataFetchEnabled,
+  subscribeMetadataFetchEnabled,
+} from "./settings";
 import { captureError } from "../errorLog";
 
 vi.mock("../errorLog", () => ({
@@ -76,5 +80,57 @@ describe("setMetadataFetchEnabled", () => {
 
     setMetadataFetchEnabled(true);
     expect(localStorage.getItem(KEY)).toBe("true");
+  });
+});
+
+// C18: the toggle is read from localStorage at fetch time, so a change made in
+// ANOTHER window/tab must reach this one — the `storage` event is that signal.
+describe("subscribeMetadataFetchEnabled", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it("calls the listener when the metadata fetch key changes", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeMetadataFetchEnabled(listener);
+
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: KEY, newValue: "false" }),
+    );
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("ignores unrelated keys and a clear() (key null)", () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeMetadataFetchEnabled(listener);
+
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: "drplay_language", newValue: "en" }),
+    );
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it("unsubscribes: the listener is detached from window", () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+    const listener = vi.fn();
+
+    const unsubscribe = subscribeMetadataFetchEnabled(listener);
+    expect(addSpy).toHaveBeenCalledWith("storage", expect.any(Function));
+
+    unsubscribe();
+    expect(removeSpy).toHaveBeenCalledWith("storage", expect.any(Function));
+
+    // Detached for real: no late callback reaches the listener.
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: KEY, newValue: "true" }),
+    );
+    expect(listener).not.toHaveBeenCalled();
   });
 });

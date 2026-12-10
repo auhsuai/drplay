@@ -26,3 +26,39 @@ export function setMetadataFetchEnabled(enabled: boolean): void {
     "metadataSettings",
   );
 }
+
+/**
+ * Subscribes to CROSS-WINDOW changes of the metadata-fetch toggle (C18).
+ *
+ * The value lives in localStorage and is read at fetch time, so a mounted card
+ * only notices a new value when something re-runs its fetch. The DOM `storage`
+ * event is that signal: it fires in every OTHER window/tab of the origin when
+ * this key is written (a same-window write never fires it).
+ *
+ * Only `event.key === STORAGE_KEY` is forwarded — `localStorage.clear()` reports
+ * `key === null` (a logout/reset path, not a toggle change) and is ignored.
+ *
+ * Returns the disposer, which callers MUST run (effect cleanup): the listener is
+ * bound to `window` and would otherwise outlive the component. A window-less
+ * runtime (SSR) yields a no-op disposer, like the safeLocalStorage* helpers.
+ */
+export function subscribeMetadataFetchEnabled(
+  listener: () => void,
+): () => void {
+  if (
+    typeof window === "undefined" ||
+    typeof window.addEventListener !== "function"
+  ) {
+    return () => {
+      // Nothing was bound: no disposer work to do.
+    };
+  }
+  const handleStorage = (event: StorageEvent): void => {
+    if (event.key !== STORAGE_KEY) return;
+    listener();
+  };
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    window.removeEventListener("storage", handleStorage);
+  };
+}

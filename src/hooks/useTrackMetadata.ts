@@ -7,6 +7,7 @@ import {
   deferMetadataFetch,
 } from "./player/metadataDefer";
 import { getTrackMetadata } from "../utils/metadata";
+import { subscribeMetadataFetchEnabled } from "../utils/metadata/settings";
 import { hasCachedRow, metadataCache } from "../utils/metadata/cache";
 import type { CachedMetadata, MetadataFetchPriority } from "../utils/metadata";
 import { METADATA_NETWORK_COOLDOWN_MS } from "../utils/metadata/constants";
@@ -116,9 +117,11 @@ export function useTrackMetadata({
   coverUrl: string | null;
   setCoverUrl: (url: string | null) => void;
   /**
-   * Manual re-fetch for the SAME mount (no remount). It never forces the
-   * network — a valid cache hit is still served from memory/IDB — so calling
-   * it on a loaded card costs nothing.
+   * Manual re-fetch for the SAME mount (no remount). It ALWAYS goes to the
+   * network: the run it triggers bypasses the memory cache, the persisted row
+   * and the per-file failure cooldown (A3). Consumers must therefore call it
+   * only from an explicit "Refresh metadata" affordance — never from an
+   * automatic path (an auto-retry keeps the cache/cooldown rules).
    */
   retry: () => void;
 } {
@@ -126,7 +129,13 @@ export function useTrackMetadata({
   // Manual/automatic retry tick: part of the effect deps, so bumping it
   // re-runs the fetch lifecycle without remounting the consumer.
   const [attempt, setAttempt] = useState(0);
+  // A3: set ONLY by the manual retry() below, consumed by the next effect run.
+  // Without it a retry re-entered the same cache-first pipeline and could only
+  // re-serve the placeholder the user is trying to refresh.
+  const forceNetworkRef = useRef(false);
   const retry = useCallback(() => {
+    // Read (and cleared) by the effect run this bump triggers.
+    forceNetworkRef.current = true;
     setAttempt((n) => n + 1);
   }, []);
   // Auto-retry budget, scoped per fileId: a new file starts fresh, and the
@@ -150,6 +159,12 @@ export function useTrackMetadata({
   }, []);
 
   useEffect(() => {
+    // A3: consume the retry flag at the very TOP (before the enabled/fileId
+    // guard) so exactly ONE effect run is a force read — a retry() issued while
+    // the consumer is disabled must not leak into a later, unrelated run.
+    const forceNetwork = forceNetworkRef.current;
+    forceNetworkRef.current = false;
+
     if (!enabled || !fileId) return;
 
     // A new file gets a fresh auto-retry budget.
@@ -192,7 +207,7 @@ export function useTrackMetadata({
           size,
           originalName,
           controller.signal,
-          false,
+          forceNetwork,
           priority,
         );
         if (!isMounted || controller.signal.aborted) return;
@@ -383,6 +398,23 @@ export function useTrackMetadata({
     onError,
     onCleanup,
   ]);
+
+  // C18: the metadata-fetch toggle lives in localStorage and is read at fetch
+  // time, so a change made in ANOTHER window must re-run this lifecycle to take
+  // effect. The `storage` event is that cross-window signal (it never fires in
+  // the window that wrote the value).
+  //
+  // The bump is a NORMAL run, not a forced one: the pipeline decides with the
+  // fresh value (OFF -> "disabled" placeholder, no network; ON -> real fetch),
+  // keeping the cache/cooldown rules. Kept OUT of the fetch effect on purpose —
+  // subscribing there would rebind the listener on every attempt.
+  useEffect(
+    () =>
+      subscribeMetadataFetchEnabled(() => {
+        setAttempt((n) => n + 1);
+      }),
+    [],
+  );
 
   return { coverUrl, setCoverUrl, retry };
 }

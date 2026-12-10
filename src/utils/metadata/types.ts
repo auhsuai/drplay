@@ -16,6 +16,12 @@
  *                and GLOBAL — never punished with a per-file cooldown.
  * - "cancelled": deliberate caller cancellation. Not a failure; retryable by
  *                the next mount with no cooldown.
+ * - "disabled": the user turned metadata fetching OFF in settings. Final and
+ *                NON-provisional: no fetch, no cache pin and no auto-retry is
+ *                performed (the toggle gates the network, not the cache), so a
+ *                mounted card must neither spin nor look broken. Distinct from
+ *                "unsupported" — the file may well be parseable, the user just
+ *                asked the app not to read it.
  */
 export type MetadataOutcome =
   | "success"
@@ -24,7 +30,8 @@ export type MetadataOutcome =
   | "unsupported"
   | "transient_failure"
   | "circuit_open"
-  | "cancelled";
+  | "cancelled"
+  | "disabled";
 
 /**
  * Queue priority of one metadata read (Phase B5). The range layer dispatches

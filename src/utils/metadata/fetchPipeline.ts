@@ -239,8 +239,11 @@ async function getTrackMetadataImpl(
   // would shadow every later fetch) and without cooldown/parse/tokenizer, so
   // flipping the toggle back ON re-fetches naturally on the next call.
   // forceNetwork does NOT bypass this: OFF means OFF.
+  // C18: the outcome is its own "disabled" — final (never provisional, so the
+  // hook does not auto-retry it) and distinct from "unsupported", which would
+  // claim this file cannot be parsed.
   if (!isMetadataFetchEnabled()) {
-    return makePlaceholder(safeName, size, "unsupported");
+    return makePlaceholder(safeName, size, "disabled");
   }
 
   // Per-file network cooldown: a re-mount of a file whose last fetch failed

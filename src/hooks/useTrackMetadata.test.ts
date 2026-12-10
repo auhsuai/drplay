@@ -551,8 +551,36 @@ describe("useTrackMetadata retry / provisional outcomes", () => {
     expect(mockedFetch).toHaveBeenCalledTimes(2);
   });
 
-  it("retry() never forces the network (no forceNetwork arg, cache stays authoritative)", async () => {
+  it("retry() ALWAYS forces the network: the next fetch passes forceNetwork=true (A3)", async () => {
     const { result } = renderTrackMetadata();
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+    // The mount read honours mem/IDB/cooldown exactly as before.
+    expect(mockedFetch.mock.calls[0]?.[5]).toBe(false);
+    act(() => {
+      result.current.retry();
+    });
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(2);
+    });
+    // 7 args: id, token, size, name, signal, forceNetwork=true, priority.
+    expect(mockedFetch.mock.calls[1]).toHaveLength(7);
+    expect(mockedFetch.mock.calls[1]?.slice(5)).toEqual([true, "viewport"]);
+  });
+
+  it("the force flag is consumed by exactly ONE run (a later refreshKey re-run is a normal read)", async () => {
+    const { result, rerender } = renderHook(
+      ({ refreshKey }: { refreshKey: number }) =>
+        useTrackMetadata({
+          fileId: "file-1",
+          token: "tok",
+          refreshKey,
+          onMetadata: vi.fn(),
+          onError: vi.fn(),
+        }),
+      { initialProps: { refreshKey: 1 } },
+    );
     await waitFor(() => {
       expect(mockedFetch).toHaveBeenCalledTimes(1);
     });
@@ -562,10 +590,13 @@ describe("useTrackMetadata retry / provisional outcomes", () => {
     await waitFor(() => {
       expect(mockedFetch).toHaveBeenCalledTimes(2);
     });
-    // Exactly 7 args: fileId, token, size, name, signal, forceNetwork=false,
-    // priority ("viewport") — retry never forces the network.
-    expect(mockedFetch.mock.calls[1]).toHaveLength(7);
-    expect(mockedFetch.mock.calls[1]?.slice(5)).toEqual([false, "viewport"]);
+    expect(mockedFetch.mock.calls[1]?.[5]).toBe(true);
+    rerender({ refreshKey: 2 });
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(3);
+    });
+    // A3: only the retry run forces — a card cannot be made to hammer Drive.
+    expect(mockedFetch.mock.calls[2]?.[5]).toBe(false);
   });
 
   it("auto-retries a TRANSIENT provisional outcome after the cooldown, without a remount", async () => {
@@ -596,6 +627,35 @@ describe("useTrackMetadata retry / provisional outcomes", () => {
     });
     expect(mockedFetch).toHaveBeenCalledTimes(2);
     expect(onMetadata.mock.calls[1]?.[0]).toMatchObject({ v: 8 });
+  });
+
+  it("an AUTO-retry (transient) does NOT force the network — cooldown/cache stay authoritative", async () => {
+    vi.useFakeTimers();
+    mockedFetch
+      .mockResolvedValueOnce(
+        makeMetadata({
+          v: 9,
+          outcome: "transient_failure",
+          provisional: true,
+        }),
+      )
+      .mockResolvedValue(makeMetadata());
+    renderTrackMetadata();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(METADATA_AUTO_RETRY_DELAY_MS + 1);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+    // A3: the automatic path must respect mem/IDB/cooldown like any re-mount;
+    // only the explicit retry() bypasses them.
+    expect(mockedFetch.mock.calls[1]?.[5]).toBe(false);
   });
 
   it("never auto-retries a FINAL outcome (unsupported / no_metadata)", async () => {
@@ -646,6 +706,43 @@ describe("useTrackMetadata retry / provisional outcomes", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(METADATA_AUTO_RETRY_DELAY_MS * 3);
     });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---- C18: the settings toggle follows a CROSS-WINDOW change ----------------
+describe("useTrackMetadata cross-window settings toggle", () => {
+  const SETTINGS_KEY = "drplay_metadata_fetch_enabled";
+
+  it("re-runs the fetch when another window flips the toggle (no forced network)", async () => {
+    renderTrackMetadata();
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: SETTINGS_KEY, newValue: "false" }),
+      );
+    });
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(2);
+    });
+    // A NORMAL lifecycle pass: the metadata layer decides on its own with the
+    // fresh value (OFF -> "disabled" placeholder, ON -> real fetch).
+    expect(mockedFetch.mock.calls[1]?.[5]).toBe(false);
+  });
+
+  it("ignores storage events for unrelated keys", async () => {
+    renderTrackMetadata();
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: "drplay_language", newValue: "en" }),
+      );
+    });
+    await flushMicrotasks();
     expect(mockedFetch).toHaveBeenCalledTimes(1);
   });
 });
