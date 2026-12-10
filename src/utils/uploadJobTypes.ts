@@ -79,6 +79,10 @@ export interface UploadFileInput {
   /** Path inside the upload root (P9): the file name for a loose file, which is
    *  what `createUploadJob` defaults it to. */
   relativePath?: string | undefined;
+  /** Drive folder for THIS file, overriding the batch parent (P12b): a folder
+   *  upload files each subdirectory under its own id, so one batch can span many
+   *  parents. Undefined = the parent the batch was enqueued with. */
+  parentId?: string | undefined;
 }
 
 export interface UploadJob {
@@ -214,7 +218,9 @@ export function createUploadJob(
   return {
     id,
     filePath: input.filePath,
-    parentId,
+    // P12b: a folder upload knows the id of each file's folder, so a per-file
+    // override wins; a loose file/pick keeps the batch parent it came with.
+    parentId: input.parentId ?? parentId,
     fileName: input.fileName,
     mimeType: input.mimeType,
     totalSize: input.totalSize,

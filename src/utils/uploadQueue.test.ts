@@ -13,6 +13,7 @@ import {
   clearFinishedJobs,
   discardAllUploads,
   enqueueUploads,
+  getUploadJob,
   getUploadJobs,
   pauseJob,
   resetUploadsForTests,
@@ -265,6 +266,46 @@ describe("uploadQueue — pre-flight validation", () => {
     await settle();
     expect(getUploadJobs()[0]?.status).toBe("uploading");
     expect(calls.start).toHaveLength(1);
+  });
+});
+
+describe("uploadQueue — per-file parent folder (P12b)", () => {
+  it("lets one file override the batch parent", async () => {
+    setUploadStreams(2);
+    enqueueUploads(
+      [{ ...file("a.mp3"), parentId: "f1" }, file("b.mp3")],
+      "root",
+    );
+    await settle();
+
+    const jobs = getUploadJobs();
+    expect(jobs[0]?.parentId).toBe("f1");
+    // No override = the old behaviour, unchanged: the batch parent.
+    expect(jobs[1]?.parentId).toBe("root");
+  });
+
+  it("hands each file's own parent to start_file_upload", async () => {
+    setUploadStreams(2);
+    enqueueUploads(
+      [{ ...file("a.mp3"), parentId: "f1" }, file("b.mp3")],
+      "root",
+    );
+    await settle();
+
+    expect(calls.start.map((request) => request.parentId)).toEqual([
+      "f1",
+      "root",
+    ]);
+  });
+
+  it("keeps the override on the job the UI reads back", () => {
+    // The override is a plain folder id, not a credential; it survives in the
+    // snapshot a retry reads back.
+    enqueueUploads(
+      [{ ...file("a.mp3"), parentId: "f1", uploadId: "up-1" }],
+      "root",
+    );
+    expect(getUploadJob("up-1")?.parentId).toBe("f1");
   });
 });
 
