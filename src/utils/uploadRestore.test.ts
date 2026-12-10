@@ -9,20 +9,22 @@ import { resetUploadSessionPersistForTests } from "./uploadSessionPersist";
 import { setUploadStreams } from "./uploadSettings";
 import { DEFAULT_USER_EMAIL } from "./storageKeys";
 
-const { invokeMock, getValidTokenMock, calls } = vi.hoisted(() => ({
-  invokeMock: vi.fn(),
-  getValidTokenMock: vi.fn(),
-  calls: {
-    /** Paths whose register call must fail (`validate_path_for_scope` says the
-     *  file is no longer there). */
-    gone: new Set<string>(),
-    /** path -> size `stat` reports; absent = 0. */
-    sizes: new Map<string, number>(),
-    /** Paths whose `stat` call blows up (transient, not "the file is gone"). */
-    statFails: new Set<string>(),
-    start: [] as Record<string, unknown>[],
-  },
-}));
+const { invokeMock, getValidTokenMock, pruneFolderMapsMock, calls } =
+  vi.hoisted(() => ({
+    invokeMock: vi.fn(),
+    getValidTokenMock: vi.fn(),
+    pruneFolderMapsMock: vi.fn(() => Promise.resolve(0)),
+    calls: {
+      /** Paths whose register call must fail (`validate_path_for_scope` says the
+       *  file is no longer there). */
+      gone: new Set<string>(),
+      /** path -> size `stat` reports; absent = 0. */
+      sizes: new Map<string, number>(),
+      /** Paths whose `stat` call blows up (transient, not "the file is gone"). */
+      statFails: new Set<string>(),
+      start: [] as Record<string, unknown>[],
+    },
+  }));
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
@@ -35,6 +37,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("./tokenRefresh", () => ({ getValidToken: getValidTokenMock }));
 vi.mock("./errorLog", () => ({ captureError: vi.fn(() => Promise.resolve()) }));
+// P12d: the folder maps a folder upload leaves behind age out on this same boot
+// pass; mocked so the assertion is "restore prunes", not a kv round-trip that
+// uploadRestore does not own.
+vi.mock("./uploadFolderMapStore", () => ({
+  pruneExpiredFolderMaps: pruneFolderMapsMock,
+}));
 
 const PATH_A = "C:\\music\\a.mp3";
 const PATH_B = "C:\\music\\b.flac";
@@ -76,6 +84,7 @@ beforeEach(async () => {
   invokeMock.mockReset();
   getValidTokenMock.mockReset();
   getValidTokenMock.mockResolvedValue("token-1");
+  pruneFolderMapsMock.mockClear();
   await db.uploadSessions.clear();
 
   invokeMock.mockImplementation(
@@ -225,5 +234,14 @@ describe("restorePendingUploads", () => {
 
     expect(getUploadJobs()).toHaveLength(0);
     expect(await db.uploadSessions.count()).toBe(0);
+  });
+
+  it("prunes the expired folder maps on the same boot pass (P12d)", async () => {
+    // Folder maps are kv rows no session owns: without this call nothing would
+    // ever collect an abandoned batch's map.
+    await expect(restorePendingUploads()).resolves.toBe(0);
+    await settle();
+
+    expect(pruneFolderMapsMock).toHaveBeenCalledTimes(1);
   });
 });

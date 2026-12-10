@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { UploadSessionRow } from "../db/db";
 import { captureError } from "./errorLog";
+import { pruneExpiredFolderMaps } from "./uploadFolderMapStore";
 import { registerUploadPath } from "./uploadPathGate";
 import { enqueueUploads, getUploadJob } from "./uploadQueue";
 import {
@@ -93,6 +94,20 @@ async function probeSourceFile(filePath: string): Promise<SourceProbe> {
  * were added. Never throws: a boot path must not be blocked by a failed restore.
  */
 export async function restorePendingUploads(): Promise<number> {
+  // P12d: the folder maps a folder upload leaves in `db.kv` are not tied to a
+  // session row, so nothing else would ever age them out. Pruned here, on the
+  // same boot pass and AWAITED before the restore decides anything: the caller
+  // already waits for the session prune, and letting the two race would mean a
+  // kv delete landing in the middle of a folder-create batch's own write.
+  const prunedFolderMaps = await pruneExpiredFolderMaps();
+  if (prunedFolderMaps > 0) {
+    void captureError({
+      level: "info",
+      source: LOG_SOURCE,
+      message: `upload-restore-pruned-folder-maps:${String(prunedFolderMaps)}`,
+    });
+  }
+
   const pruned = await pruneExpiredUploadSessions();
   const rows = await listResumableUploadSessions();
   if (rows.length === 0) return 0;

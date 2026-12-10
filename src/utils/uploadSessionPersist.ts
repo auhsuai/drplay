@@ -1,5 +1,10 @@
 import { captureError } from "./errorLog";
 import type { UploadJob } from "./uploadJobTypes";
+// P12d: the queue already imports this module (`adoptUploadSession`), so this is
+// the back edge of one deliberate cycle. Safe because it is only READ at call
+// time -- nothing below touches `hasUploadJob` while either module is still
+// being evaluated, so no initialization order depends on it.
+import { hasUploadJob } from "./uploadQueue";
 import {
   deleteUploadSession,
   patchUploadSession,
@@ -66,6 +71,11 @@ export function noteUploadSession(
     });
     return;
   }
+  // A late event after `discardAllUploads()` (logout) still holds the dead job
+  // object. Writing its URI now would re-create the row the logout wipe just
+  // removed, leaving a write credential alive for the full TTL after sign-out.
+  // The job is gone from the queue, so the event is stale: drop it on the floor.
+  if (!hasUploadJob(job.id)) return;
   sessionUris.set(job.id, sessionUri);
   const now = Date.now();
   lastWriteAt.set(job.id, now);
@@ -99,6 +109,9 @@ export function noteUploadSession(
  * UPLOAD_SESSION_PERSIST_MS per upload. Cheap enough to call on every event.
  */
 export function noteUploadProgress(job: UploadJob): void {
+  // Same stale-event guard as `noteUploadSession` (P12d): a progress tick that
+  // lands after the logout teardown discarded the job must not touch Dexie.
+  if (!hasUploadJob(job.id)) return;
   if (!sessionUris.has(job.id)) return;
   const now = Date.now();
   const last = lastWriteAt.get(job.id) ?? 0;

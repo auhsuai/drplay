@@ -1,8 +1,12 @@
-import { get as kvGet, set as kvSet } from "../db/kv";
 import { createFolder } from "./driveFiles";
 import { captureError } from "./errorLog";
 import { fileNameOf, parentDirOf } from "./uploadFolderPlan";
-import { UPLOAD_SESSION_TTL_MS } from "./uploadSessionStore";
+import {
+  persistFolderMap,
+  readFolderMap,
+  type CreatedFolderMap,
+  type StoredFolderMap,
+} from "./uploadFolderMapStore";
 
 // Creating the Drive half of a folder upload (P12b).
 //
@@ -20,31 +24,22 @@ import { UPLOAD_SESSION_TTL_MS } from "./uploadSessionStore";
 //    `db.kv` under `upload_folder_map::<batchId>`, and a later call for the same
 //    batch continues from it instead of starting over.
 //
-// The map is a CACHE of Drive state, not a credential: it holds no token, and a
-// failed write only costs a possible duplicate folder on the next run - which is
-// logged rather than thrown, because losing the upload over a bookkeeping write
-// would be worse.
+// The map itself - its shape, its owner (`userEmail`), the TTL prune and the
+// logout wipe - lives in `uploadFolderMapStore.ts`; this module only decides
+// WHICH folders to create. The map is a CACHE of Drive state, not a credential:
+// it holds no token, and a failed write only costs a possible duplicate folder
+// on the next run - which is logged rather than thrown, because losing the
+// upload over a bookkeeping write would be worse.
 
 const LOG_SOURCE = "uploadFolderCreate";
 
-/** `upload_folder_map::<batchId>` - one row per upload batch. */
-export const UPLOAD_FOLDER_MAP_KEY_PREFIX = "upload_folder_map::";
-
-/** Same lifetime as a resumable upload session: a batch is dead after a week. */
-export const UPLOAD_FOLDER_MAP_TTL_MS = UPLOAD_SESSION_TTL_MS;
-
-/** Relative directory -> the Drive id of the folder created for it. */
-export interface CreatedFolderMap {
-  [relativeDir: string]: string;
-}
-
-interface StoredFolderMap {
-  /** When this map was first written; ages the row out after the TTL. */
-  createdAt: number;
-  /** Directories the map has an id for, in creation order. */
-  dirs: string[];
-  map: CreatedFolderMap;
-}
+// Re-exported for the batch orchestration and the tests, which treat the key
+// prefix and the TTL as part of this module's contract.
+export {
+  UPLOAD_FOLDER_MAP_KEY_PREFIX,
+  UPLOAD_FOLDER_MAP_TTL_MS,
+} from "./uploadFolderMapStore";
+export type { CreatedFolderMap } from "./uploadFolderMapStore";
 
 /**
  * A folder that could not be created. Carries the relative path so the caller
@@ -72,10 +67,6 @@ function describe(err: unknown): string {
     : "unknown";
 }
 
-function keyOf(batchId: string): string {
-  return `${UPLOAD_FOLDER_MAP_KEY_PREFIX}${batchId}`;
-}
-
 /**
  * Every directory of `dirs` plus any ancestor it omitted, deduped and still
  * parent-before-child. A scan that reports "a/b/c" without "a" would otherwise
@@ -97,61 +88,16 @@ export function withMissingAncestors(dirs: readonly string[]): string[] {
   return ordered;
 }
 
-/** `db.kv` holds `unknown`: a row written by an older build is validated, never
- *  trusted. A malformed row reads as "no map" (see `readStoredMap`). */
-function toStoredFolderMap(raw: unknown): StoredFolderMap | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const record = raw as { createdAt?: unknown; dirs?: unknown; map?: unknown };
-  if (typeof record.createdAt !== "number") return null;
-  if (!Array.isArray(record.dirs)) return null;
-  if (typeof record.map !== "object" || record.map === null) return null;
-
-  const dirs = (record.dirs as unknown[]).filter(
-    (dir): dir is string => typeof dir === "string",
-  );
-  const map: CreatedFolderMap = {};
-  for (const [dir, id] of Object.entries(
-    record.map as Record<string, unknown>,
-  )) {
-    if (typeof id === "string") map[dir] = id;
-  }
-  return { createdAt: record.createdAt, dirs, map };
-}
-
 /** The stored map, or null when absent, unreadable or older than the TTL. */
-async function readStoredMap(batchId: string): Promise<StoredFolderMap | null> {
-  try {
-    const stored = toStoredFolderMap(await kvGet(keyOf(batchId)));
-    if (stored === null) return null;
-    if (Date.now() - stored.createdAt > UPLOAD_FOLDER_MAP_TTL_MS) return null;
-    return stored;
-  } catch (err: unknown) {
-    // A cached map we cannot read is not fatal: every folder is re-created,
-    // which is visible (duplicates) and logged here.
-    void captureError({
-      level: "warn",
-      source: LOG_SOURCE,
-      message: `upload-folder-map-read-failed:${batchId}:${describe(err)}`,
-    });
-    return null;
-  }
+function readStoredMap(batchId: string): Promise<StoredFolderMap | null> {
+  return readFolderMap(batchId);
 }
 
-async function persistMap(
+function persistMap(
   batchId: string,
-  stored: StoredFolderMap,
+  stored: Omit<StoredFolderMap, "userEmail">,
 ): Promise<void> {
-  try {
-    await kvSet(keyOf(batchId), stored);
-  } catch (err: unknown) {
-    // Losing the cache must not lose the upload: the in-memory map still lets
-    // this run finish. A later run for the same batch may create duplicates.
-    void captureError({
-      level: "warn",
-      source: LOG_SOURCE,
-      message: `upload-folder-map-write-failed:${batchId}:${describe(err)}`,
-    });
-  }
+  return persistFolderMap(batchId, stored);
 }
 
 /**

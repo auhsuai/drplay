@@ -57,6 +57,7 @@ const {
   mockedWipeFileRowsForUser,
   mockedWipePersistedMetadataCache,
   mockedWipeUploadSessionsForUser,
+  mockedWipeUploadFolderMapsForUser,
   mockedDiscardAllUploads,
 } = vi.hoisted(() => ({
   mockedSyncStateDelete: vi.fn(() => Promise.resolve()),
@@ -66,6 +67,9 @@ const {
   mockedWipePersistedMetadataCache: vi.fn(() => Promise.resolve()),
   mockedWipeUploadSessionsForUser: vi.fn<(email: string) => Promise<void>>(() =>
     Promise.resolve(),
+  ),
+  mockedWipeUploadFolderMapsForUser: vi.fn<(email: string) => Promise<void>>(
+    () => Promise.resolve(),
   ),
   mockedDiscardAllUploads: vi.fn(),
 }));
@@ -89,6 +93,12 @@ vi.mock("../utils/uploadSessionStore", () => ({
 
 vi.mock("../utils/uploadQueue", () => ({
   discardAllUploads: mockedDiscardAllUploads,
+}));
+
+// P12d: the folder map a folder upload writes lives in plain kv with no account
+// column, so logout needs its own scoped wipe for it.
+vi.mock("../utils/uploadFolderMapStore", () => ({
+  wipeUploadFolderMapsForUser: mockedWipeUploadFolderMapsForUser,
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -677,6 +687,31 @@ describe("useAuth logout upload teardown (sessions + in-memory queue)", () => {
     expect(mockedDiscardAllUploads).toHaveBeenCalledTimes(1);
   });
 
+  it("wipes the logged-out account's folder maps, once per account (P12d)", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, "out@example.com");
+    const { result } = renderHook(() => useAuth());
+
+    await act(async () => {
+      await result.current.handleLogout();
+    });
+
+    expect(mockedWipeUploadFolderMapsForUser).toHaveBeenCalledWith(
+      "out@example.com",
+    );
+  });
+
+  it("skips the folder-map wipe when no real account email was known", async () => {
+    // No USER_EMAIL_KEY: no account is provably the owner, so a wipe would be
+    // deleting state nobody can attribute.
+    const { result } = renderHook(() => useAuth());
+
+    await act(async () => {
+      await result.current.handleLogout();
+    });
+
+    expect(mockedWipeUploadFolderMapsForUser).not.toHaveBeenCalled();
+  });
+
   it("discards the queue even when no account email was known (panel must not keep old jobs)", async () => {
     // No USER_EMAIL_KEY: there is no scoped wipe to run, but the in-memory jobs
     // belong to the account that just logged out no matter what.
@@ -1010,6 +1045,10 @@ describe("useAuth full logout step order (refactor guard)", () => {
     mockedDiscardAllUploads.mockImplementationOnce(() => {
       calls.push("discardUploads");
     });
+    mockedWipeUploadFolderMapsForUser.mockImplementationOnce(() => {
+      calls.push("wipeFolderMaps");
+      return Promise.resolve();
+    });
     mockedSyncStateDelete.mockImplementationOnce(() => {
       calls.push("cursorDelete");
       return Promise.resolve();
@@ -1049,6 +1088,7 @@ describe("useAuth full logout step order (refactor guard)", () => {
       "wipeFiles",
       "wipeUploads",
       "discardUploads",
+      "wipeFolderMaps",
       "cursorDelete",
       "revokeAccess",
       "revokeRefresh",

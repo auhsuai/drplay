@@ -99,6 +99,37 @@ const FOLDER_OUTCOME = {
   createdFolders: 0,
 };
 
+/** The file-list container `MainContent` marks as the drop region. Its rect is
+ *  what the overlay must copy, and jsdom reports all zeros unless a test says
+ *  otherwise — so it is overridden here with numbers an assertion can name. */
+const REGION_RECT = { top: 40, left: 12, width: 800, height: 560 };
+
+interface RectLike {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
+function setRegionRect(region: HTMLElement, rect: RectLike): void {
+  region.getBoundingClientRect = () => ({
+    ...rect,
+    x: rect.left,
+    y: rect.top,
+    right: rect.left + rect.width,
+    bottom: rect.top + rect.height,
+    toJSON: () => ({}),
+  });
+}
+
+function mountDropRegion(rect: RectLike = REGION_RECT): HTMLDivElement {
+  const region = document.createElement("div");
+  region.setAttribute("data-drop-region", "");
+  setRegionRect(region, rect);
+  document.body.appendChild(region);
+  return region;
+}
+
 function dragEvent(
   type: "enter" | "over" | "leave" | "drop",
   paths: string[] = [],
@@ -112,10 +143,16 @@ async function flush(): Promise<void> {
   });
 }
 
+/** The region mounted for the current test (null when the test removed it). */
+let dropRegion: HTMLDivElement | null = null;
+
 beforeEach(() => {
   tauri.handler = null;
   tauri.registered = 0;
   tauri.unlisten.mockClear();
+  // Every test starts on a folder view: the list exists, so drops have a target.
+  // Tests that model Home / Liked / Settings remove it.
+  dropRegion = mountDropRegion();
   // jsdom has no hit test; the default is "no folder card under the cursor", so
   // every drop lands in the open folder unless a test aims at a card explicitly.
   // Defined per test on purpose: the hovered-card test replaces it, and a value
@@ -154,10 +191,12 @@ function probeWithFolder(folderPath: string): void {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  dropRegion?.remove();
+  dropRegion = null;
 });
 
 describe("UploadDropZone", () => {
-  it("shows the overlay while a drag is over the window and hides it on leave", async () => {
+  it("shows the overlay while a drag is over the file list and hides it on leave", async () => {
     render(<UploadDropZone token="T" />);
     await waitFor(() => {
       expect(tauri.handler).not.toBeNull();
@@ -175,6 +214,130 @@ describe("UploadDropZone", () => {
       tauri.handler?.(dragEvent("leave"));
     });
     expect(screen.queryByTestId("upload-drop-overlay")).toBeNull();
+  });
+
+  it("draws the overlay over the file list only, with the region's box", async () => {
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("enter"));
+    });
+
+    const overlay = screen.getByTestId("upload-drop-overlay");
+    // The dashed border hugs the list, not the window: inline box, no `inset-0`.
+    expect(overlay.style.top).toBe("40px");
+    expect(overlay.style.left).toBe("12px");
+    expect(overlay.style.width).toBe("800px");
+    expect(overlay.style.height).toBe("560px");
+    expect(overlay.className).not.toContain("inset-0");
+    // Same corner radius as the list rows it surrounds.
+    expect(overlay.className).toContain("rounded-xl");
+    expect(overlay.className).toContain("pointer-events-none");
+  });
+
+  it("follows the region while the drag is over it (over re-measures, throttled)", async () => {
+    let clock = 1_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("enter"));
+    });
+    expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("40px");
+
+    // The list scrolls/moves under the cursor.
+    if (!dropRegion) throw new Error("drop region was not mounted");
+    setRegionRect(dropRegion, { ...REGION_RECT, top: 200 });
+
+    // Still inside the throttle window: one measure, no layout per pointer move.
+    clock += 50;
+    act(() => {
+      tauri.handler?.(dragEvent("over"));
+    });
+    expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("40px");
+
+    // Past the window: the overlay catches up.
+    clock += 100;
+    act(() => {
+      tauri.handler?.(dragEvent("over"));
+    });
+    expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("200px");
+
+    // A burst of `over` events is harmless.
+    act(() => {
+      tauri.handler?.(dragEvent("over"));
+      tauri.handler?.(dragEvent("over"));
+    });
+    expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("200px");
+
+    nowSpy.mockRestore();
+  });
+
+  it("re-measures the region when the window is resized mid-drag", async () => {
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("enter"));
+    });
+    if (!dropRegion) throw new Error("drop region was not mounted");
+    setRegionRect(dropRegion, { ...REGION_RECT, top: 300, height: 400 });
+
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    const overlay = screen.getByTestId("upload-drop-overlay");
+    expect(overlay.style.top).toBe("300px");
+    expect(overlay.style.height).toBe("400px");
+  });
+
+  it("draws nothing when the view has no drop region (Home / Liked / Settings)", async () => {
+    dropRegion?.remove();
+    dropRegion = null;
+
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("enter"));
+      tauri.handler?.(dragEvent("over"));
+    });
+
+    // No target on screen: no dashed border around a list that is not there.
+    expect(screen.queryByTestId("upload-drop-overlay")).toBeNull();
+  });
+
+  it("ignores a drop when the view has no drop region", async () => {
+    dropRegion?.remove();
+    dropRegion = null;
+
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", ["C:\\music\\a.mp3", FOLDER_PATH]));
+    });
+    await flush();
+
+    // No visible destination: nothing is probed, queued or scanned.
+    expect(probeUploadPath).not.toHaveBeenCalled();
+    expect(toUploadFileInputs).not.toHaveBeenCalled();
+    expect(enqueueUploads).not.toHaveBeenCalled();
+    expect(startFolderUpload).not.toHaveBeenCalled();
   });
 
   it("enqueues the dropped paths into the folder that is open", async () => {

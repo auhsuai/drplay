@@ -3,6 +3,7 @@ import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../db/db";
 import { captureError } from "./errorLog";
+import { USER_EMAIL_KEY } from "./storageKeys";
 import { UPLOAD_SESSION_TTL_MS } from "./uploadSessionStore";
 import {
   UPLOAD_FOLDER_MAP_KEY_PREFIX,
@@ -44,6 +45,7 @@ function folderItem(name: string): FolderItem {
 }
 
 type StoredMap = {
+  userEmail?: string;
   createdAt: number;
   dirs: string[];
   map: Record<string, string>;
@@ -147,6 +149,34 @@ describe("createFolderTree", () => {
     expect(typeof stored?.createdAt).toBe("number");
     // The token is a credential: it must never reach the kv row.
     expect(JSON.stringify(stored)).not.toContain(TOKEN);
+  });
+
+  it("stamps the row with the account that wrote it (P12d)", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, "a@example.com");
+    try {
+      await createFolderTree(TOKEN, ROOT, ["a"], BATCH);
+
+      // Without an owner the logout wipe cannot tell whose tree this is, so
+      // every write names the current account (the same rule putUploadSession
+      // follows for the session rows).
+      expect((await storedMap())?.userEmail).toBe("a@example.com");
+    } finally {
+      localStorage.removeItem(USER_EMAIL_KEY);
+    }
+  });
+
+  it("still continues from a legacy map written before P12d (no userEmail)", async () => {
+    await db.kv.put({
+      key: `${UPLOAD_FOLDER_MAP_KEY_PREFIX}${BATCH}`,
+      value: { createdAt: Date.now(), dirs: ["a"], map: { a: "id-legacy-a" } },
+    });
+
+    const map = await createFolderTree(TOKEN, ROOT, ["a", "a/b"], BATCH);
+
+    // Backward compatible: the ids already on Drive are reused, not duplicated.
+    expect(names()).toEqual(["b"]);
+    expect(parents()).toEqual(["id-legacy-a"]);
+    expect(map).toEqual({ a: "id-legacy-a", "a/b": "id-b" });
   });
 
   it("keeps two batches apart", async () => {

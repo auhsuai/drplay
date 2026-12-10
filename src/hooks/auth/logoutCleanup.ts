@@ -15,6 +15,7 @@ import {
 import { invalidateCurrentSession } from "../../utils/sessionGuard";
 import { stopProSyncWorker } from "../../utils/proSyncManager";
 import { discardAllUploads } from "../../utils/uploadQueue";
+import { wipeUploadFolderMapsForUser } from "../../utils/uploadFolderMapStore";
 import { wipeUploadSessionsForUser } from "../../utils/uploadSessionStore";
 import {
   ACCESS_TOKEN_KEY,
@@ -165,6 +166,21 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
   // the DB wipe. Runs even when no email was known, since those jobs belong to
   // whoever just logged out regardless.
   discardAllUploads();
+
+  // Account-boundary wipe #4 (P12d): the folder map a folder upload writes is
+  // plain kv state with no account column, so it needs its own scoped wipe. It
+  // runs AFTER `discardAllUploads()` on purpose: that call is what makes a late
+  // engine event a no-op (see the queue's `hasUploadJob` guard), so by the time
+  // this delete lands nothing can re-write a row for the account that left.
+  // Fire-and-forget like the wipes above; the message never carries a folder id.
+  if (isValidLogoutWipeEmail(loggingOutEmail)) {
+    void wipeUploadFolderMapsForUser(loggingOutEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Upload folder maps wipe failed — continuing logout: ${classifyError(e)}`,
+      );
+    });
+  }
 
   // Sync-cursor teardown: the Drive changes startPageToken in db.syncState
   // is account-scoped state — left behind, the NEXT login would delta-sync

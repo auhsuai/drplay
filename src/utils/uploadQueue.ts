@@ -182,6 +182,18 @@ export function getUploadJob(id: string): UploadJob | undefined {
   return job ? snapshotJob(job) : undefined;
 }
 
+/**
+ * True while a job with this id is still in the queue (P12d).
+ *
+ * The persistence layer asks this BEFORE it touches Dexie: an engine event that
+ * arrives after `discardAllUploads()` (logout) still carries the dead job object,
+ * and writing that job's session URI would resurrect a credential the logout
+ * wipe just removed. Not a snapshot: the caller only needs "does it exist".
+ */
+export function hasUploadJob(id: string): boolean {
+  return jobs.has(id);
+}
+
 /** Snapshot of every job, in enqueue order. */
 export function getUploadJobs(): UploadJob[] {
   return order.flatMap((id) => {
