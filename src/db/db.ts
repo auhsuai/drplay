@@ -61,6 +61,38 @@ export interface RecentTrackRow {
   /** Engine duration (seconds) at that same flush, for the ratio. */
   watchDuration?: number | undefined;
 }
+/**
+ * One in-flight resumable upload, persisted so a restart can CONTINUE it
+ * instead of re-uploading the file from byte 0 (P5b).
+ *
+ * `sessionUri` is a signed WRITE credential for that one file: nothing logs it,
+ * nothing puts it in an error message, and nothing surfaces it in UI state.
+ * It is stored because it is the only way to address the session Drive already
+ * holds; `uploadedBytes` is bookkeeping (the engine still asks the session for
+ * the authoritative offset), and `updatedAt` is the TTL clock — Google garbage
+ * collects an idle session after about a week, so `uploadSessionStore` reads
+ * only rows inside that window.
+ *
+ * Keyed by [userEmail+uploadId] like every other per-user table: upload ids are
+ * client-generated, so two accounts can legitimately hold the same one, and a
+ * resume must never see another account's URI.
+ */
+export interface UploadSessionRow {
+  uploadId: string;
+  userEmail: string;
+  filePath: string;
+  parentId: string;
+  fileName: string;
+  mimeType: string;
+  totalSize: number;
+  chunkSize: number;
+  /** Resumable session URI — a write credential. NEVER log or surface in UI. */
+  sessionUri: string;
+  uploadedBytes: number;
+  status: "uploading" | "paused" | "failed";
+  updatedAt: number;
+}
+
 export interface PlayCountRow {
   id: string;
   track: Track;
@@ -204,6 +236,7 @@ export class DriveDatabase extends Dexie {
   metadataCache!: Table<MetadataCacheRow, string>;
   skipSegments!: Table<SkipSegmentRow, string>;
   chapters!: Table<ChapterCacheRow, [string, string, number, string]>;
+  uploadSessions!: Table<UploadSessionRow, [string, string]>;
   // Compound-key tables that replaced the raw-id versions (schema v7).
   recentTracksV2!: Table<RecentTrackRow, [string, string]>;
   playCountsV2!: Table<PlayCountRow, [string, string]>;
@@ -459,6 +492,22 @@ export class DriveDatabase extends Dexie {
     this.version(14).stores({
       chapters:
         "[userEmail+trackId+fileSize+modifiedTime], [userEmail+trackId], cachedAt",
+    });
+
+    // Version 15 adds uploadSessions back (P5b): the resumable-upload URI and
+    // where we got to, so a restart can continue instead of re-uploading.
+    //
+    // v9 carried a table with this name, but it was keyed by the raw id and was
+    // dropped at v11 when file uploads left the app — nothing to migrate from,
+    // so this is a plain add (no `.upgrade()`, same as v13/v14).
+    //
+    // Keyed by account+id (the convention every other per-user table follows)
+    // because upload ids are client-generated uuids: two accounts can hold the
+    // same one, and an account-scoped resume must never read another account's
+    // session URI. `status` is indexed so the "what can I resume?" read
+    // ("uploading" or "paused") never scans the table.
+    this.version(15).stores({
+      uploadSessions: "[userEmail+uploadId], userEmail, status, updatedAt",
     });
 
     // Bind the public table names to the new compound-key tables so app code

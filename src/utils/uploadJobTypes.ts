@@ -47,6 +47,29 @@ export interface UploadFileInput {
   fileName: string;
   mimeType: string;
   totalSize: number;
+  /**
+   * Queue id to reuse instead of minting a new one. Set only by the restore path
+   * (P5b), where the id is also the key of the persisted session row: minting a
+   * fresh one would orphan that row.
+   */
+  uploadId?: string | undefined;
+  /**
+   * Resumable session a previous run persisted. `start_file_upload` continues
+   * this session instead of creating a new one. NEVER logged or shown.
+   */
+  resumeSessionUri?: string | undefined;
+  /**
+   * Chunk size the session was created with. `undefined`/`0` means "use the
+   * current setting" (the engine normalises either way; a resumed session does
+   * not require matching chunk boundaries).
+   */
+  chunkSize?: number | undefined;
+  /**
+   * Bytes already on Drive, when this input continues a persisted session.
+   * Seeded so the pool's first status write does not overwrite the remembered
+   * offset with 0 before the engine reports the authoritative one.
+   */
+  uploaded?: number | undefined;
 }
 
 export interface UploadJob {
@@ -61,10 +84,26 @@ export interface UploadJob {
   total: number;
   speedBytesPerSec?: number | undefined;
   error?: UploadJobError | undefined;
+  /** Chunk size in bytes actually used for this transfer (0 = not decided yet). */
+  chunkSize?: number | undefined;
+  /** Resumable session to continue. A write credential: never leaves the
+   *  scheduler — `snapshotJob` deliberately omits it. */
+  resumeSessionUri?: string | undefined;
 }
 
 /** Progress payload from the Rust `Channel`, mirroring `UploadProgress`. */
 export type UploadProgressEvent =
+  | {
+      /**
+       * The resumable session exists (created now, or resumed from the URI the
+       * frontend handed back), emitted before the first chunk so the URI can be
+       * persisted. `sessionUri` is a write credential: store it, never log it.
+       */
+      stage: "session";
+      uploadId: string;
+      sessionUri: string;
+      total: number;
+    }
   | {
       stage: "uploading";
       uploadId: string;
@@ -99,7 +138,11 @@ export function isJobCancelled(job: UploadJob): boolean {
   return job.status === "cancelled";
 }
 
-/** Frozen-ish copy for subscribers: the scheduler stays the only writer. */
+/** Frozen-ish copy for subscribers: the scheduler stays the only writer.
+ *
+ *  `resumeSessionUri` is deliberately NOT copied: it is a write credential for
+ *  one file, and everything reachable from here ends up in UI state, a log or a
+ *  toast. Subscribers only need the arithmetic and the status. */
 export function snapshotJob(job: UploadJob): UploadJob {
   return {
     id: job.id,
@@ -113,6 +156,36 @@ export function snapshotJob(job: UploadJob): UploadJob {
     total: job.total,
     speedBytesPerSec: job.speedBytesPerSec,
     error: job.error ? { ...job.error } : undefined,
+    chunkSize: job.chunkSize,
+  };
+}
+
+/**
+ * Builds the record the scheduler keeps for one file. Pure apart from the id the
+ * caller passes in, so "what a queued job looks like" (including the fields the
+ * pre-flight gate rejected it for) is one testable mapping instead of an inline
+ * object literal.
+ */
+export function createUploadJob(
+  id: string,
+  input: UploadFileInput,
+  parentId: string,
+  error: UploadJobError | null,
+): UploadJob {
+  return {
+    id,
+    filePath: input.filePath,
+    parentId,
+    fileName: input.fileName,
+    mimeType: input.mimeType,
+    totalSize: input.totalSize,
+    status: error ? "failed" : "queued",
+    uploaded: input.uploaded ?? 0,
+    total: input.totalSize,
+    speedBytesPerSec: undefined,
+    error: error ?? undefined,
+    chunkSize: input.chunkSize,
+    resumeSessionUri: input.resumeSessionUri,
   };
 }
 

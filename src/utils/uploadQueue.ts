@@ -16,6 +16,7 @@ import {
   markUploading,
 } from "./uploadJobState";
 import {
+  createUploadJob,
   isJobCancelled,
   isTerminalStatus,
   snapshotJob,
@@ -31,6 +32,10 @@ import {
   resetPathGatesForTests,
   resolveToken,
 } from "./uploadPathGate";
+import {
+  adoptUploadSession,
+  resetUploadSessionPersistForTests,
+} from "./uploadSessionPersist";
 import {
   effectiveChunkBytes,
   getUploadChunkMib,
@@ -111,11 +116,13 @@ async function runJob(job: UploadJob): Promise<void> {
     });
 
     // chunk x streams is the queue's RAM ceiling; effectiveChunkBytes lowers
-    // the chunk when the user's combination would exceed it.
-    const chunkSize = effectiveChunkBytes(
-      getUploadStreams(),
-      getUploadChunkMib(),
-    );
+    // the chunk when the user's combination would exceed it. A restored session
+    // keeps the chunk size it was persisted with (0/undefined = decide now).
+    const chunkSize =
+      job.chunkSize && job.chunkSize > 0
+        ? job.chunkSize
+        : effectiveChunkBytes(getUploadStreams(), getUploadChunkMib());
+    job.chunkSize = chunkSize;
 
     // Status is already "uploading": `pump` set it before handing the job
     // over, so a re-entrant pass can never pick the same file twice. The
@@ -130,6 +137,9 @@ async function runJob(job: UploadJob): Promise<void> {
         totalSize: job.totalSize,
         chunkSize,
         token: tokenOutcome.token,
+        // P5a/P5b: hand a persisted session back so the engine continues it
+        // instead of creating a second one (absent for a brand-new upload).
+        resumeSessionUri: job.resumeSessionUri,
       },
       onProgress: channel,
     });
@@ -216,21 +226,14 @@ export function enqueueUploads(
 ): string[] {
   const ids: string[] = [];
   for (const input of files) {
-    const id = newUploadId();
+    const id = input.uploadId ?? newUploadId();
     const invalid = validateFileInput(input);
-    const job: UploadJob = {
-      id,
-      filePath: input.filePath,
-      parentId,
-      fileName: input.fileName,
-      mimeType: input.mimeType,
-      totalSize: input.totalSize,
-      status: invalid ? "failed" : "queued",
-      uploaded: 0,
-      total: input.totalSize,
-      speedBytesPerSec: undefined,
-      error: invalid ?? undefined,
-    };
+    const job = createUploadJob(id, input, parentId, invalid);
+    // Memory-only echo of the stored URI: a pause/failure right after a restore
+    // must update THAT row before the engine re-reports the session.
+    if (input.resumeSessionUri) {
+      adoptUploadSession(id, input.resumeSessionUri);
+    }
     jobs.set(id, job);
     order.push(id);
     ids.push(id);
@@ -245,6 +248,13 @@ export function enqueueUploads(
   notifyUploadsNow();
   pump();
   return ids;
+}
+
+/** One job by id, or undefined. Used by the restore path to skip a session that
+ *  is already in the queue, so calling it twice cannot duplicate a job. */
+export function getUploadJob(id: string): UploadJob | undefined {
+  const job = jobs.get(id);
+  return job ? snapshotJob(job) : undefined;
 }
 
 /** Snapshot of every job, in enqueue order. */
@@ -325,6 +335,7 @@ export function resetUploadsForTests(): void {
   busy = false;
   semaphores.clear();
   resetPathGatesForTests();
+  resetUploadSessionPersistForTests();
   resetUploadEventsForTests();
 }
 

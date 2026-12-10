@@ -325,6 +325,107 @@ describe("schema v13 migration", () => {
   });
 });
 
+// Schema v15 add: the resumable-upload session table (P5b). A v14 database —
+// the shape shipped right before this feature — must gain the store without
+// anyone touching it in an upgrade, and the compound key must really be
+// [userEmail+uploadId] so two accounts can hold the same upload id (client-side
+// uuids are not guaranteed unique across accounts, and an account-scoped resume
+// must never see another account's session URI).
+describe("schema v15 migration", () => {
+  const V14_STORES = {
+    filesV2:
+      "[userEmail+id], id, parentId, name, isFolder, [userEmail+parentId]",
+    syncState: "key",
+    errorLogs: "id, ts",
+    kv: "key",
+    playlists: "id, userEmail",
+    recentTracksV2: "[userEmail+id], createdAt, [userEmail+createdAt]",
+    playCountsV2: "[userEmail+id], [userEmail+count]",
+    folderVisitsV2: "[userEmail+id], [userEmail+count]",
+    favoritesV2: "[userEmail+id], createdAt",
+    metadataCache: "key",
+    skipSegments:
+      "id, [userEmail+trackId], [userEmail+folderId], [userEmail+updatedAt]",
+    chapters:
+      "[userEmail+trackId+fileSize+modifiedTime], [userEmail+trackId], cachedAt",
+  };
+
+  class LegacyV14Database extends Dexie {
+    constructor() {
+      super(DB_NAME);
+      this.version(14).stores(V14_STORES);
+    }
+  }
+
+  beforeEach(async () => {
+    await Dexie.delete(DB_NAME);
+  });
+
+  afterEach(async () => {
+    await Dexie.delete(DB_NAME);
+  });
+
+  it("adds uploadSessions without disturbing existing rows", async () => {
+    const legacy = new LegacyV14Database();
+    await legacy.open();
+    await legacy
+      .table("filesV2")
+      .bulkPut(
+        LEGACY_ROWS.map((row) => ({ ...row, userEmail: "a@example.com" })),
+      );
+    await legacy.table("kv").put({ key: "drplay_buffer_seconds", value: 42 });
+    legacy.close();
+
+    const upgraded = new DriveDatabase();
+    await upgraded.open();
+    const tableNames = upgraded.tables.map((t) => t.name);
+
+    expect(tableNames).toContain("uploadSessions");
+    expect(await upgraded.files.count()).toBe(LEGACY_ROWS.length);
+    expect(await upgraded.kv.get("drplay_buffer_seconds")).toMatchObject({
+      value: 42,
+    });
+    expect(await upgraded.uploadSessions.count()).toBe(0);
+    upgraded.close();
+  });
+
+  it("keys a session by account+uploadId and indexes status", async () => {
+    const upgraded = new DriveDatabase();
+    await upgraded.open();
+    expect(upgraded.uploadSessions.schema.primKey.keyPath).toEqual([
+      "userEmail",
+      "uploadId",
+    ]);
+
+    const session = {
+      filePath: "C:\\music\\a.mp3",
+      parentId: "folder-1",
+      fileName: "a.mp3",
+      mimeType: "audio/mpeg",
+      totalSize: 2048,
+      chunkSize: 8,
+      sessionUri: "https://upload.example/session/SECRET-1",
+      uploadedBytes: 512,
+      status: "uploading" as const,
+      updatedAt: 1,
+    };
+    // Same upload id, two accounts: both rows must exist side by side.
+    await upgraded.uploadSessions.bulkPut([
+      { ...session, uploadId: "up-1", userEmail: "a@example.com" },
+      { ...session, uploadId: "up-1", userEmail: "b@example.com" },
+    ]);
+
+    expect(await upgraded.uploadSessions.count()).toBe(2);
+    expect(
+      await upgraded.uploadSessions.where("status").equals("uploading").count(),
+    ).toBe(2);
+    expect(
+      await upgraded.uploadSessions.get(["b@example.com", "up-1"]),
+    ).toMatchObject({ fileName: "a.mp3" });
+    upgraded.close();
+  });
+});
+
 // Schema v12 drop: v10 copied the legacy `files` rows into filesV2 and rebound
 // db.files to filesV2, so the raw-id table is dead weight — a full duplicate of
 // every account's mirror that no wipe path (logout / root change) can reach.

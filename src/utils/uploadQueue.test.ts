@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
+import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { db } from "../db/db";
+import { DEFAULT_USER_EMAIL } from "./storageKeys";
+import {
+  UPLOAD_SESSION_PERSIST_MS,
+  resetUploadSessionPersistForTests,
+} from "./uploadSessionPersist";
 import {
   MAX_UPLOAD_FILE_BYTES,
   cancelJob,
@@ -97,8 +104,10 @@ async function rejectStart(id: string, error: unknown): Promise<void> {
   await settle();
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   localStorage.clear();
+  resetUploadSessionPersistForTests();
+  await db.uploadSessions.clear();
   calls.register.length = 0;
   calls.start.length = 0;
   calls.control.length = 0;
@@ -145,6 +154,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetUploadsForTests();
+  vi.restoreAllMocks();
   localStorage.clear();
 });
 
@@ -415,5 +425,181 @@ describe("uploadQueue — progress plumbing", () => {
     );
     // ... and the coalesced tick still arrives exactly once.
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("uploadQueue — resumable session persistence (P5b)", () => {
+  const SESSION_URI = "https://upload.example/session/SECRET-abc";
+
+  /** Sends the engine's `session` stage on the channel of the Nth dispatched
+   *  job: the URI the row must persist so a restart can resume. */
+  function emitSession(index: number, total = 2048): string {
+    const job = getUploadJobs()[index];
+    const id = job?.id ?? "";
+    MockChannel.instances[index]?.onmessage({
+      stage: "session",
+      uploadId: id,
+      sessionUri: SESSION_URI,
+      total,
+    });
+    return id;
+  }
+
+  function emitProgress(index: number, uploaded: number, total = 2048): void {
+    const id = getUploadJobs()[index]?.id ?? "";
+    MockChannel.instances[index]?.onmessage({
+      stage: "uploading",
+      uploadId: id,
+      uploaded,
+      total,
+      paused: false,
+    });
+  }
+
+  it("persists the session URI the engine hands back", async () => {
+    setUploadStreams(1);
+    const ids = enqueueUploads([file("a.mp3", 2048)], "folder-1");
+    await settle();
+
+    emitSession(0);
+    await settle();
+
+    const stored = await db.uploadSessions.get([
+      DEFAULT_USER_EMAIL,
+      ids[0] ?? "",
+    ]);
+    expect(stored).toMatchObject({
+      uploadId: ids[0],
+      userEmail: DEFAULT_USER_EMAIL,
+      filePath: "C:\\music\\a.mp3",
+      parentId: "folder-1",
+      fileName: "a.mp3",
+      mimeType: "audio/mpeg",
+      totalSize: 2048,
+      sessionUri: SESSION_URI,
+      uploadedBytes: 0,
+      status: "uploading",
+    });
+    // The URI is a write credential: it must never surface in UI state.
+    const job = getUploadJobs()[0];
+    expect(job).not.toHaveProperty("sessionUri");
+    expect(job).not.toHaveProperty("resumeSessionUri");
+  });
+
+  it("writes progress at most once per persist window", async () => {
+    setUploadStreams(1);
+    let clock = 1_700_000_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => clock);
+    const updateSpy = vi.spyOn(db.uploadSessions, "update");
+
+    const ids = enqueueUploads([file("a.mp3", 2048)], "folder-1");
+    await settle();
+    emitSession(0);
+    await settle();
+
+    emitProgress(0, 256);
+    clock += 1_000;
+    emitProgress(0, 512);
+    clock += 2_000;
+    emitProgress(0, 1024);
+    clock += 1_000;
+    emitProgress(0, 1536);
+    await settle();
+
+    // Four progress events inside one window, zero Dexie writes.
+    expect(updateSpy).not.toHaveBeenCalled();
+    expect(
+      (await db.uploadSessions.get([DEFAULT_USER_EMAIL, ids[0] ?? ""]))
+        ?.uploadedBytes,
+    ).toBe(0);
+
+    // The next event after the window lands exactly one write, with the
+    // counters the job holds at that moment.
+    clock += UPLOAD_SESSION_PERSIST_MS;
+    emitProgress(0, 1792);
+    await settle();
+
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(
+      (await db.uploadSessions.get([DEFAULT_USER_EMAIL, ids[0] ?? ""]))
+        ?.uploadedBytes,
+    ).toBe(1792);
+  });
+
+  it("forgets the row once the file is accepted", async () => {
+    setUploadStreams(1);
+    const ids = enqueueUploads([file("a.mp3", 2048)], "folder-1");
+    await settle();
+    emitSession(0);
+    await settle();
+
+    await resolveStart(ids[0] ?? "");
+    await settle();
+
+    expect(
+      await db.uploadSessions.get([DEFAULT_USER_EMAIL, ids[0] ?? ""]),
+    ).toBeUndefined();
+  });
+
+  it("marks the row paused on pause and uploading again on resume", async () => {
+    setUploadStreams(1);
+    enqueueUploads([file("a.mp3", 2048)], "folder-1");
+    await settle();
+    const id = emitSession(0);
+    await settle();
+    emitProgress(0, 1536);
+    await settle();
+
+    await pauseJob(id);
+    await settle();
+    // Pause flushes the byte counter immediately instead of waiting for the
+    // next progress window: a crashed app must not lose 5 s of progress.
+    expect(await db.uploadSessions.get([DEFAULT_USER_EMAIL, id])).toMatchObject(
+      { status: "paused", uploadedBytes: 1536 },
+    );
+
+    await resumeJob(id);
+    await settle();
+    expect(await db.uploadSessions.get([DEFAULT_USER_EMAIL, id])).toMatchObject(
+      { status: "uploading" },
+    );
+  });
+
+  it("marks the row failed when the engine gives up", async () => {
+    setUploadStreams(1);
+    const ids = enqueueUploads([file("a.mp3", 2048)], "folder-1");
+    await settle();
+    emitSession(0);
+    await settle();
+
+    await rejectStart(ids[0] ?? "", {
+      code: "network",
+      message: "network: a network error occurred",
+    });
+
+    expect(
+      await db.uploadSessions.get([DEFAULT_USER_EMAIL, ids[0] ?? ""]),
+    ).toMatchObject({ status: "failed" });
+  });
+
+  it("sends the restored session URI back to Rust on start", async () => {
+    setUploadStreams(1);
+    enqueueUploads(
+      [{ ...file("a.mp3", 2048), resumeSessionUri: SESSION_URI }],
+      "folder-1",
+    );
+    await settle();
+
+    expect(calls.start[0]?.resumeSessionUri).toBe(SESSION_URI);
+    // Nothing to persist yet: the row already exists from the restore.
+    expect(await db.uploadSessions.count()).toBe(0);
+  });
+
+  it("omits resumeSessionUri for a brand-new upload", async () => {
+    setUploadStreams(1);
+    enqueueUploads([file("a.mp3", 2048)], "folder-1");
+    await settle();
+
+    expect(calls.start[0]?.resumeSessionUri).toBeUndefined();
   });
 });

@@ -25,32 +25,46 @@ export type TokenOutcome =
   { ok: true; token: string } | { ok: false; error: UploadJobError };
 
 /** filePath -> registration promise, one `register_upload_path` per path per
- *  session, shared by concurrent uploads of the same file. */
-const pathGates = new Map<string, Promise<void>>();
+ *  session, shared by concurrent uploads of the same file. Resolves `true` when
+ *  the scope was extended (or already was), `false` when it could not be. */
+const pathGates = new Map<string, Promise<boolean>>();
 
 /**
- * Extends the fs scope for a source path, once per path per session. A failure
- * is logged but NOT cached: the start command re-checks the scope itself and
- * reports a precise error, so blocking here would only hide it, while a retry
- * lets a transient scope problem recover.
+ * Extends the fs scope for a source path, once per path per session, and reports
+ * whether it worked. The Rust `register_upload_path` canonicalises the path
+ * first, so `false` is also the answer to "this file no longer exists / is not
+ * accessible" — which is exactly what the restore path needs (P5b) before it
+ * re-queues a persisted session.
+ *
+ * A failure is logged but NOT cached: the start command re-checks the scope
+ * itself and reports a precise error, so blocking here would only hide it, while
+ * a retry lets a transient scope problem recover.
  */
-export async function ensurePathRegistered(job: UploadJob): Promise<void> {
-  const cached = pathGates.get(job.filePath);
+export async function registerUploadPath(filePath: string): Promise<boolean> {
+  const cached = pathGates.get(filePath);
   if (cached) return cached;
-  const gate = (async (): Promise<void> => {
+  const gate = (async (): Promise<boolean> => {
     try {
-      await invoke("register_upload_path", { path: job.filePath });
+      await invoke("register_upload_path", { path: filePath });
+      return true;
     } catch (err: unknown) {
-      pathGates.delete(job.filePath);
+      pathGates.delete(filePath);
       void captureError({
         level: "warn",
         source: LOG_SOURCE,
         message: `register-upload-path-failed:${err instanceof Error ? err.message : String(err)}`,
       });
+      return false;
     }
   })();
-  pathGates.set(job.filePath, gate);
+  pathGates.set(filePath, gate);
   return gate;
+}
+
+/** Pre-flight for one job: the outcome does not matter here, the start command
+ *  re-checks the scope and reports the precise error. */
+export async function ensurePathRegistered(job: UploadJob): Promise<void> {
+  await registerUploadPath(job.filePath);
 }
 
 /** Token read that never throws: a missing or broken session fails THIS job

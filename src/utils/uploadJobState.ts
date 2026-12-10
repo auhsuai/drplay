@@ -1,4 +1,10 @@
 import { captureError } from "./errorLog";
+import {
+  forgetUploadSession,
+  noteUploadProgress,
+  noteUploadSession,
+  noteUploadStatus,
+} from "./uploadSessionPersist";
 import { notifyUploads, notifyUploadsNow } from "./uploadEvents";
 import {
   isTerminalStatus,
@@ -24,6 +30,10 @@ const LOG_SOURCE = "uploadQueue";
 export function markUploading(job: UploadJob): void {
   job.status = "uploading";
   job.error = undefined;
+  // Resume (P5b): the session this job already owns goes back to "uploading".
+  // A first upload has no session yet, so this is a no-op until the engine
+  // reports one.
+  noteUploadStatus(job, "uploading");
   notifyUploadsNow();
 }
 
@@ -33,7 +43,12 @@ export function applyUploadProgress(
   event: UploadProgressEvent,
 ): void {
   if (isTerminalStatus(job.status)) return;
-  if (event.stage === "finalizing") {
+  if (event.stage === "session") {
+    // The resumable session exists: persist the URI BEFORE the bytes move, so a
+    // crash during the first chunk still leaves something to resume (P5b).
+    job.total = event.total;
+    noteUploadSession(job, event.sessionUri, event.total);
+  } else if (event.stage === "finalizing") {
     // Every byte is with Drive: the byte counters are final even though the
     // file id is still being resolved.
     job.uploaded = job.total;
@@ -42,6 +57,8 @@ export function applyUploadProgress(
     job.uploaded = event.uploaded;
     job.total = event.total;
     job.speedBytesPerSec = event.speedBytesPerSec;
+    // Throttled: one Dexie write per UPLOAD_SESSION_PERSIST_MS, not per event.
+    noteUploadProgress(job);
   }
   notifyUploads(job.id);
 }
@@ -50,6 +67,9 @@ export function applyUploadProgress(
 export function markPaused(job: UploadJob): void {
   job.status = "paused";
   job.speedBytesPerSec = undefined;
+  // Flushes the byte counter now instead of waiting for the next progress
+  // window: the app may be closed while the upload sits paused.
+  noteUploadStatus(job, "paused");
   notifyUploadsNow();
 }
 
@@ -58,6 +78,8 @@ export function markSucceeded(job: UploadJob): void {
   job.status = "succeeded";
   job.uploaded = job.total;
   job.speedBytesPerSec = undefined;
+  // Nothing left to resume: the row (and its session URI) goes away.
+  forgetUploadSession(job.id);
   notifyUploadsNow();
 }
 
@@ -65,6 +87,9 @@ export function markSucceeded(job: UploadJob): void {
 export function markCancelled(job: UploadJob): void {
   job.status = "cancelled";
   job.speedBytesPerSec = undefined;
+  // A cancelled upload is not a resumable one: keeping the row would offer the
+  // user a session they already abandoned.
+  forgetUploadSession(job.id);
   notifyUploadsNow();
 }
 
@@ -73,6 +98,10 @@ export function failJob(job: UploadJob, error: UploadJobError): void {
   job.status = "failed";
   job.error = error;
   job.speedBytesPerSec = undefined;
+  // `failed` (not deleted): the bytes already on Drive stay addressable, and
+  // whether to retry that session is the user's decision (P6), never an
+  // automatic re-upload.
+  noteUploadStatus(job, "failed");
   notifyUploadsNow();
   void captureError({
     level: "warn",
