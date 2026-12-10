@@ -14,20 +14,22 @@
 //!   POST /upload/drive/v3/files?uploadType=resumable&fields=...  -> session URI
 //!     |
 //!   PUT <session>   Content-Range: bytes <start>-<end>/<total>   -> 308 | 200
+//!     |                (chunk N+1 is read off disk while this runs)
 //!     |
 //!   PUT <session>   Content-Range: bytes */<total> (status query) -> 200
 //! ```
 //!
 //! Rules that must not be reordered or weakened:
 //!
-//! * The file is never read whole into memory: at most one chunk
-//!   ([`MAX_CHUNK_SIZE`], 32 MiB) is alive at a time. The chunk size is a
-//!   *request parameter* (a Settings value), not a constant — see
-//!   [`normalize_chunk_size`].
+//! * The file is never read whole into memory: at most two chunks
+//!   ([`MAX_CHUNK_SIZE`], 32 MiB) are alive at a time — the one on the wire and
+//!   the one being read ahead (P3). The chunk size is a *request parameter* (a
+//!   Settings value), not a constant — see [`normalize_chunk_size`].
 //! * A `308` answer carries the server's real offset in `Range`. The engine
 //!   seeks there before the next chunk and never assumes the server accepted
 //!   everything it was sent: assuming that is the classic silent-corruption bug
-//!   (bytes get skipped or replayed).
+//!   (bytes get skipped or replayed). A buffer read ahead for the abandoned
+//!   offset is thrown away, never sent.
 //! * `404`/`410` on the session means the session expired (Google drops a
 //!   resumable session after a week); the only correct recovery is a fresh
 //!   session from byte 0, which is what the file-level attempt loop does.
@@ -43,10 +45,12 @@
 //! * Nothing logs or displays the access token: [`UploadError`] carries only
 //!   redacted, one-line server detail.
 //!
-//! Deliberately out of scope for P1: multipart upload for files <=
-//! [`UPLOAD_CUTOFF`] (one round-trip instead of two), and read-ahead priming of
-//! the next chunk while the current one is on the wire (`reader::ChunkReader`
-//! is the seam for it).
+//! Read-ahead (P3) is in: [`reader::ChunkSource`] hands the engine a buffer that
+//! is being filled while the previous chunk is on the wire, and the engine arms
+//! the *next* one before it awaits the network. Deliberately still out of
+//! scope: multipart upload for files <= [`UPLOAD_CUTOFF`] (one round-trip
+//! instead of two), which would be a second request shape rather than a
+//! reordering of this one.
 //!
 //! ## Layout
 //!
@@ -59,7 +63,7 @@
 //! | `transport` | the network boundary and its HTTP implementation |
 //! | `retry` | backoff and [`UploadTuning`] |
 //! | `progress` | throttling and the speed estimate |
-//! | `reader` | reading chunks off disk |
+//! | `reader` | reading chunks off disk, one chunk ahead |
 //! | `engine` | the upload loop itself |
 //! | `redact` | making a server error body safe to quote |
 

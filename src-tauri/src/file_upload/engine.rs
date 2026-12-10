@@ -5,11 +5,13 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
+
 use super::chunk::{chunk_advance, normalize_chunk_size, ChunkAdvance};
 use super::constants::MAX_FILE_BYTES;
 use super::control::{sleep_with_cancel, wait_for_resume, UploadControl};
 use super::progress::{uploading_event, ProgressThrottle};
-use super::reader::ChunkReader;
+use super::reader::{ChunkPrefetch, ChunkReader, ChunkSource};
 use super::retry::{upload_backoff_delay_ms, UploadTuning};
 use super::transport::{refresh_token, UploadTokenSource, UploadTransport};
 use super::types::{
@@ -55,7 +57,7 @@ pub async fn upload_file(
 /// Pure with respect to the network and the clock: every request goes through
 /// `transport`, every token refresh through `token_source`, and every timing
 /// constant through `tuning`.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub async fn upload_file_with_tuning(
     transport: &dyn UploadTransport,
     token_source: Option<&dyn UploadTokenSource>,
@@ -76,20 +78,51 @@ pub async fn upload_file_with_tuning(
             max: MAX_FILE_BYTES,
         });
     }
-    let total = req.total_size;
-    let chunk_size = normalize_chunk_size(req.chunk_size);
 
     // --- Source file --------------------------------------------------------
     let path = PathBuf::from(&req.file_path);
-    let mut reader = ChunkReader::open(&path).await?;
+    let reader = ChunkReader::open(&path).await?;
     let on_disk = reader.len().await?;
-    if on_disk != total {
+    if on_disk != req.total_size {
         // Sending a `Content-Range` for bytes the file does not have would
         // either truncate the far end or upload someone else's data.
         return Err(UploadError::Io {
-            detail: format!("the file is {on_disk} bytes but the upload was sized at {total}"),
+            detail: format!(
+                "the file is {on_disk} bytes but the upload was sized at {}",
+                req.total_size
+            ),
         });
     }
+
+    upload_with_source(
+        &reader,
+        transport,
+        token_source,
+        req,
+        control,
+        on_progress,
+        tuning,
+    )
+    .await
+}
+
+/// The upload loop itself, against any [`ChunkSource`].
+///
+/// Split from [`upload_file_with_tuning`] so the read-ahead contract can be
+/// driven by a source that records its own timing: "the next chunk is already
+/// being read while this one is on the wire" is otherwise unobservable.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub(crate) async fn upload_with_source(
+    source: &dyn ChunkSource,
+    transport: &dyn UploadTransport,
+    token_source: Option<&dyn UploadTokenSource>,
+    req: &UploadRequest,
+    control: &Arc<UploadControl>,
+    on_progress: &mut (dyn FnMut(UploadProgress) + Send),
+    tuning: &UploadTuning,
+) -> Result<UploadResult, UploadError> {
+    let total = req.total_size;
+    let chunk_size = normalize_chunk_size(req.chunk_size);
 
     // `current` exists only so a 401 can swap the token: everything else in the
     // request is immutable for the whole upload.
@@ -113,6 +146,10 @@ pub async fn upload_file_with_tuning(
         .await?;
 
         let mut attempt: u32 = 0;
+        // Only one read-ahead is ever armed, and it dies with this attempt: a
+        // fresh session starts at byte 0, so nothing read for the previous one
+        // may survive into it.
+        let mut readahead: Option<ChunkPrefetch> = None;
         loop {
             if control.cancelled.load(Ordering::SeqCst) {
                 return Err(UploadError::Cancelled);
@@ -127,7 +164,11 @@ pub async fn upload_file_with_tuning(
             let mut sent_through = total;
             let call = if offset < total {
                 let len = chunk_size.min(total - offset);
-                let data = reader.read_at(offset, len).await?;
+                let data = next_chunk(source, &mut readahead, offset, len).await?;
+                // Arm the following read *before* awaiting the network below.
+                // That ordering is the whole feature: the disk fills the second
+                // buffer while these bytes are on the wire, instead of after.
+                readahead = arm_read(source, offset + len, total, chunk_size)?;
                 let range = ByteRange {
                     start: offset,
                     end: offset + len - 1,
@@ -221,6 +262,44 @@ pub async fn upload_file_with_tuning(
     }
 
     Err(UploadError::SessionExpired)
+}
+
+/// Take the buffer that was read ahead for this chunk, or read it now when there
+/// is none (the first chunk, a retry, a session restart) or when it belongs to
+/// an offset the server has since moved away from.
+async fn next_chunk(
+    source: &dyn ChunkSource,
+    readahead: &mut Option<ChunkPrefetch>,
+    offset: u64,
+    len: u64,
+) -> Result<Bytes, UploadError> {
+    if let Some(ready) = readahead.take() {
+        if ready.is_for(offset, len) {
+            return ready.take().await;
+        }
+        // A `308` accepted less than it was sent, so the buffer in hand starts
+        // where the server no longer wants bytes. Sending it would silently
+        // corrupt the file: drop it (which aborts the read) and read the offset
+        // the server actually asked for.
+        drop(ready);
+    }
+    source.prefetch_at(offset, len)?.take().await
+}
+
+/// Arm the read for the chunk starting at `next_offset`, unless the file ends
+/// there: a read past EOF is never armed, so the last chunk never costs a
+/// pointless extra read and the buffer count stays at two.
+fn arm_read(
+    source: &dyn ChunkSource,
+    next_offset: u64,
+    total: u64,
+    chunk_size: u64,
+) -> Result<Option<ChunkPrefetch>, UploadError> {
+    if next_offset >= total {
+        return Ok(None);
+    }
+    let len = chunk_size.min(total - next_offset);
+    source.prefetch_at(next_offset, len).map(Some)
 }
 
 /// Create a session, retrying the transient failures and the one 401.

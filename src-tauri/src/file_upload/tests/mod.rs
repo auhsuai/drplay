@@ -24,6 +24,9 @@ use super::types::{
 mod engine;
 mod failures;
 mod protocol;
+// P3 read-ahead: proof that the next chunk is read while the current one is
+// on the wire, and that a stale/cancelled read is aborted instead of sent.
+mod prefetch;
 // P2 command boundary: error DTO, signal commands, scope classifier, registry guard.
 mod commands;
 
