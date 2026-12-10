@@ -340,6 +340,7 @@ pub fn run() {
             file_upload::commands::resume_upload,
             file_upload::commands::cancel_upload,
             file_upload::commands::register_upload_path,
+            file_upload::commands::scan_upload_tree,
             update_minimize_to_tray,
             set_tray_labels,
             clear_local_cache,

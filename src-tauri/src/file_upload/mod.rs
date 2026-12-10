@@ -83,6 +83,7 @@
 //! | `idempotency` | the pre-generated file id that stops a retry duplicating (P6) |
 //! | `engine` | the upload loop itself |
 //! | `redact` | making a server error body safe to quote |
+//! | `tree` | scanning a picked folder, the first step of a folder upload (P12a) |
 
 mod chunk;
 mod constants;
@@ -95,6 +96,7 @@ mod redact;
 mod resume;
 mod retry;
 mod transport;
+mod tree;
 mod types;
 
 pub mod commands;
@@ -112,6 +114,7 @@ pub use retry::{upload_backoff_delay_ms, UploadTuning};
 pub use transport::{
     parse_range_next_offset, HttpUploadTransport, UploadTokenSource, UploadTransport,
 };
+pub use tree::{TreeLimits, UploadTree, UploadTreeFile};
 pub use types::{
     upload_error_message, ByteRange, ChunkOutcome, InitiateOutcome, UploadError, UploadProgress,
     UploadRequest, UploadResult,

@@ -36,6 +36,22 @@ pub const UPLOAD_CUTOFF: u64 = 8 * 1024 * 1024;
 pub const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
+// Folder tree scan (P12a)
+// ---------------------------------------------------------------------------
+
+/// Deepest subdirectory a folder scan reports, counted from the picked root
+/// (root is depth 0). Deep enough for any real music library (an
+/// `Artist/Album/CD/Track` nesting is 4) and small enough that a pathological
+/// tree — or a junction that slipped past the symlink check — cannot recurse
+/// without bound.
+pub(crate) const MAX_TREE_DEPTH: usize = 64;
+
+/// Cap on files + directories in one scan. A folder upload creates one Drive
+/// folder per entry, so this is also the ceiling on API calls the caller will
+/// make from one pick; past it the scan stops and reports `truncated`.
+pub(crate) const MAX_TREE_ENTRIES: usize = 20_000;
+
+// ---------------------------------------------------------------------------
 // Timeouts, attempts, backoff
 // ---------------------------------------------------------------------------
 

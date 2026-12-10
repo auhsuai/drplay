@@ -27,6 +27,7 @@ use super::control::{release, signal_upload, try_register, UploadAction};
 use super::engine::upload_file_with_tuning;
 use super::retry::UploadTuning;
 use super::transport::{HttpUploadTransport, UploadTokenSource, UploadTransport};
+use super::tree::{scan_with_limits, TreeLimits, UploadTree};
 use super::types::{
     upload_error_message, UploadError, UploadProgress, UploadRequest, UploadResult,
 };
@@ -210,6 +211,22 @@ pub fn register_upload_path(app: tauri::AppHandle, path: String) -> Result<(), S
             .map_err(|e| format!("failed to extend fs scope for upload file: {e}"))?,
     }
     Ok(())
+}
+
+/// Scans the folder the user picked for a folder upload (P12a).
+///
+/// Returns the directories and files to create/upload on Drive; it does not
+/// touch Drive itself. `(async)` like `register_upload_path`: a non-async
+/// command marked `async` is dispatched off the IPC thread (Tauri calls it a
+/// `sync_threadpool` command), which is what a walk that may hit a spun-down
+/// drive or a UNC share needs — the main thread must not sit in `read_dir`.
+///
+/// `truncated` / `skipped` are part of the answer on purpose: a folder upload
+/// that silently uploaded less than the user picked is worse than one that says
+/// what it left out.
+#[tauri::command(async)]
+pub fn scan_upload_tree(path: String) -> Result<UploadTree, String> {
+    scan_with_limits(&path, TreeLimits::default())
 }
 
 // ---------------------------------------------------------------------------
