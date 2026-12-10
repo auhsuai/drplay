@@ -1,9 +1,10 @@
 //! Resumable single-file upload to Google Drive.
 //!
-//! P1 of the upload rework: the engine (transport + control + progress) only.
-//! No Tauri command is registered yet — P2 wires `start_file_upload` /
-//! `pause_file_upload` / `resume_file_upload` / `cancel_file_upload` and the
-//! channel; the frontend has no knowledge of this module.
+//! P1 is the engine (transport + control + progress); P2 is [`commands`], the
+//! Tauri boundary that starts a worker, forwards progress over a `Channel`,
+//! addresses it by id (pause / resume / cancel) and widens the fs read scope for
+//! the picked path. `lib.rs` registers exactly those five commands and holds no
+//! upload logic of its own.
 //!
 //! ## Pipeline
 //!
@@ -72,6 +73,8 @@ mod redact;
 mod retry;
 mod transport;
 mod types;
+
+pub mod commands;
 
 #[cfg(test)]
 mod tests;

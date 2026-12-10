@@ -24,6 +24,8 @@ use super::types::{
 mod engine;
 mod failures;
 mod protocol;
+// P2 command boundary: error DTO, signal commands, scope classifier, registry guard.
+mod commands;
 
 // --- fixtures ---------------------------------------------------------------
 

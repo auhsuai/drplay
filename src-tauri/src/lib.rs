@@ -31,11 +31,9 @@ mod pip_window_aspect;
 mod stream_proxy;
 mod path_scope;
 mod file_download;
-// Resumable upload engine (P1): transport + control + progress only. The Tauri
-// commands that drive it land in P2, so nothing registers this module yet.
-// `pub` (like `protocol`) keeps the engine reachable while it has no caller: a
-// private `mod` makes every `pub` item inside it unreachable and buries the
-// build in `dead_code` warnings. P2 can tighten this once it consumes them.
+// Resumable upload engine (P1) + its Tauri commands (P2). The module stays
+// `pub` (like `protocol`): the commands are reached through it by path, and the
+// engine's `pub` API (chunk-size range, error slugs) is its own contract.
 pub mod file_upload;
 // Embedded chapter metadata reader (Matroska `Chapters`, MP4 `chpl`): reads a
 // few KB of the streaming file through the localhost proxy. Cross-platform on
@@ -337,6 +335,11 @@ pub fn run() {
             file_download::cancel_file_download,
             file_download::file_download_free_space,
             file_download::ensure_download_directory,
+            file_upload::commands::start_file_upload,
+            file_upload::commands::pause_upload,
+            file_upload::commands::resume_upload,
+            file_upload::commands::cancel_upload,
+            file_upload::commands::register_upload_path,
             update_minimize_to_tray,
             set_tray_labels,
             clear_local_cache,
