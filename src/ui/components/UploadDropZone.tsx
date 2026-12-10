@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { UploadCloud } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -14,11 +15,6 @@ import {
   folderUploadErrorKey,
   folderUploadMessage,
 } from "../../utils/uploadFolderFeedback";
-import {
-  DROP_REGION_SELECTOR,
-  measureDropRegion,
-  type DropRegionRect,
-} from "./uploadDropRegion";
 
 // Drag files from Windows onto the app and upload them (P7).
 //
@@ -28,18 +24,16 @@ import {
 //
 // Three decisions worth keeping:
 //
-// 1. The overlay is `pointer-events-none`, and it is drawn EXACTLY over the file
-//    list - the box `MainContent` marks with `[data-drop-region]` - not over the
-//    window. A window-sized dashed border (the old `inset-0`) told the user the
-//    whole app was the target: sidebar, player bar and title bar included. The
-//    region's rect is measured on `enter`/`over` (throttled, see
-//    DRAG_OVER_MEASURE_MS) and again on `resize`, then applied as inline
-//    top/left/width/height. `measureDropRegion` clips that rect to the list's
-//    own scrollport, so the border stays put while the list scrolls under it
-//    (see `uploadDropRegion`). If the region swallows pointer events the drop
-//    itself would target the overlay instead of the folder card underneath, and
-//    every click during a stray drag would die on it - hence pointer-events-none.
-// 2. A view with NO `[data-drop-region]` (Home, Liked, Settings, a playlist:
+// 1. The outline is a CSS overlay over the content area, mounted INTO the
+//    non-scrolling frame `MainContent` marks with `[data-drop-host]`, pinned to
+//    the frame's left/right/bottom edges and starting at the header block's
+//    height. Nothing is measured on screen: that frame's edges are the sidebar,
+//    the window and the player bar, so they cannot ride the content, and the only
+//    number - the list's `offsetTop` in the flow - is scroll-invariant too.
+//    Earlier versions clipped the list's own rect to header/scrollport, which
+//    drew a border whose top edge drifted. It is `pointer-events-none`, so a drop
+//    and every click still reach the folder card underneath.
+// 2. A view with NO `[data-drop-host]` (Home, Liked, Settings, a playlist:
 //    nothing on screen to drop ONTO) gets no overlay and no drop handling. A
 //    blind drop would file the files into whatever folder happened to be open
 //    behind that view, which is not something the user asked for.
@@ -61,6 +55,10 @@ interface DragDropPayload {
   position?: { x: number; y: number };
 }
 
+/** The frame around the file list, owned by `MainContent`; it never scrolls. */
+const DROP_HOST_SELECTOR = "[data-drop-host]";
+/** The list container inside that frame; its `offsetTop` is the header's height. */
+const DROP_REGION_SELECTOR = "[data-drop-region]";
 /** Attribute SongCard sets on folder cards only (the drop target list). */
 const FOLDER_HIT_SELECTOR = "[data-folder-id]";
 /** Probe radius: the cursor often sits in the gap between two cards, where a
@@ -68,10 +66,6 @@ const FOLDER_HIT_SELECTOR = "[data-folder-id]";
 const HOVER_PROBE_OFFSET_PX = 8;
 /** Tauri reports PHYSICAL pixels; elementFromPoint works in CSS pixels. */
 const NO_SCALE_FACTOR = 1;
-/** `over` fires on every pointer move. Measuring the region on each one would
- *  put a forced layout (getBoundingClientRect) behind every mouse move and stutter
- *  the drag, so re-measuring is capped to this window. `enter` always measures. */
-const DRAG_OVER_MEASURE_MS = 100;
 
 const LOG_SOURCE = "UploadDropZone";
 
@@ -85,6 +79,34 @@ const LOG_SOURCE = "UploadDropZone";
  */
 function isCancelled(ref: { readonly current: boolean }): boolean {
   return ref.current;
+}
+
+/** The frame the outline may cover, and the top edge to start at. */
+interface DropTarget {
+  host: HTMLElement;
+  /** `[data-drop-region]`'s in-flow `offsetTop` = the header block's height. */
+  topPx: number;
+}
+
+/**
+ * The frame to cover plus the outline's top edge, or null when this view has no
+ * list to drop onto.
+ *
+ * `offsetTop` is the region's position in the DOCUMENT FLOW, measured from its
+ * `offsetParent` (`MainContent`'s `position: relative` <main>) - not a screen
+ * coordinate, so it is never reduced by `scrollTop` and cannot drift while the
+ * list scrolls. Sticky chrome keeps its space in the flow, so the region's
+ * offsetTop IS the header block's height: the outline starts exactly under the
+ * "Name / Date modified / Size" band without knowing which element that band is.
+ * `<main>` is the content column's only `flex-1` child, so main's top edge and
+ * the host's top edge are the same line - the number needs no correction.
+ */
+function findDropTarget(): DropTarget | null {
+  const host = document.querySelector(DROP_HOST_SELECTOR);
+  if (!(host instanceof HTMLElement)) return null;
+  const region = host.querySelector(DROP_REGION_SELECTOR);
+  if (!(region instanceof HTMLElement)) return null;
+  return { host, topPx: region.offsetTop };
 }
 
 /** Resolves the folder card under the cursor, or null when there is none. */
@@ -125,11 +147,8 @@ interface UploadDropZoneProps {
 
 export function UploadDropZone({ token }: UploadDropZoneProps) {
   const { t } = useTranslation();
-  const [isDragActive, setIsDragActive] = useState(false);
-  /** The region's last measured box; null = nothing to draw (no list on screen). */
-  const [dropRect, setDropRect] = useState<DropRegionRect | null>(null);
-  /** Date.now() of the last throttled `over` measure (0 = measure immediately). */
-  const lastMeasureAtRef = useRef(0);
+  /** What to cover; null = no overlay (no list on this view, or no drag). */
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
   /** Set by the cleanup: a drop that resolves after unmount must not queue. */
   const cancelledRef = useRef(false);
 
@@ -138,24 +157,18 @@ export function UploadDropZone({ token }: UploadDropZoneProps) {
     cancelledRef.current = false;
     let unlisten: (() => void) | null = null;
 
-    /** Re-measures and re-renders the overlay; a vanished region hides it. */
-    const syncOverlay = (): void => {
-      lastMeasureAtRef.current = Date.now();
-      setDropRect(measureDropRegion());
-    };
-
     const handleDrop = async (
       paths: string[],
       position: { x: number; y: number },
     ): Promise<void> => {
       if (isCancelled(cancelledRef) || paths.length === 0) return;
-      // No visible list on this view: there is no target to drop onto, and
-      // queueing into "whatever folder is open behind Home" would be a surprise.
-      if (!document.querySelector(DROP_REGION_SELECTOR)) {
+      // No list on this view: there is no target to drop onto, and queueing into
+      // "whatever folder is open behind Home" would be a surprise.
+      if (findDropTarget() === null) {
         void captureError({
           level: "info",
           source: LOG_SOURCE,
-          message: `drop-ignored:no-drop-region:${String(paths.length)}`,
+          message: `drop-ignored:no-drop-host:${String(paths.length)}`,
         });
         return;
       }
@@ -210,32 +223,20 @@ export function UploadDropZone({ token }: UploadDropZoneProps) {
           const payload = event.payload as DragDropPayload;
           try {
             switch (payload.type) {
-              // Tauri emits `enter` before the first `over`; both mean
-              // "hovering now". `enter` always measures so the overlay is
-              // correct on its first frame; `over` re-measures at most once per
-              // DRAG_OVER_MEASURE_MS because it fires on every pointer move.
               case "enter":
-                setIsDragActive(true);
-                syncOverlay();
+                setDropTarget(findDropTarget());
                 break;
-              case "over": {
-                if (
-                  Date.now() - lastMeasureAtRef.current <
-                  DRAG_OVER_MEASURE_MS
-                ) {
-                  break;
-                }
-                setIsDragActive(true);
-                syncOverlay();
+              // `over` fires on every pointer move. It only looks when nothing is
+              // resolved yet (a list that appeared after `enter`), so a resolved
+              // outline is not re-rendered on every pixel of the drag.
+              case "over":
+                setDropTarget((current) => current ?? findDropTarget());
                 break;
-              }
               case "leave":
-                setIsDragActive(false);
-                setDropRect(null);
+                setDropTarget(null);
                 break;
               case "drop":
-                setIsDragActive(false);
-                setDropRect(null);
+                setDropTarget(null);
                 void handleDrop(
                   payload.paths ?? [],
                   payload.position ?? {
@@ -280,45 +281,31 @@ export function UploadDropZone({ token }: UploadDropZoneProps) {
     };
   }, [token, t]);
 
-  // A window resize while a drag is in flight moves the list: the overlay must
-  // follow it, and the listener only exists between `enter` and `leave`/`drop`.
-  // Removed by this cleanup on leave, on unmount, and when the drag ends.
-  useEffect(() => {
-    if (!isDragActive) return;
-    const onResize = (): void => {
-      setDropRect(measureDropRegion());
-    };
-    window.addEventListener("resize", onResize);
-    return () => {
-      window.removeEventListener("resize", onResize);
-    };
-  }, [isDragActive]);
+  // No list to cover (a view without one) or no drag: nothing to draw.
+  if (dropTarget === null) return null;
 
-  // No region on this view (or no drag): nothing to draw. The overlay is the
-  // region's box, so its absence IS "no target".
-  if (dropRect === null) return null;
-
-  return (
+  // Portalled INTO the frame, so the box is the content area itself. Three edges
+  // are pinned by CSS and only the top is a number - the header band's height -
+  // which is a flow offset, not a screen coordinate, so scrolling the list
+  // cannot move it.
+  return createPortal(
     <div
       data-testid="upload-drop-overlay"
       // Decorative: the same information is in the OS drag cursor.
       aria-hidden="true"
-      // Inline box instead of `inset-0`: the dashed border marks the file list
-      // only, never the sidebar / player bar / title bar.
-      style={{
-        top: dropRect.top,
-        left: dropRect.left,
-        width: dropRect.width,
-        height: dropRect.height,
-      }}
-      className="pointer-events-none fixed z-50 flex items-center justify-center rounded-xl bg-brand-primary/10 border-2 border-dashed border-brand-primary/60 transition-colors"
+      style={{ top: `${String(dropTarget.topPx)}px` }}
+      className="pointer-events-none absolute bottom-0 left-0 right-0 z-50 flex items-center justify-center rounded-xl bg-brand-primary/10 border-2 border-dashed border-brand-primary/60 transition-colors"
     >
-      <div className="flex flex-col items-center gap-3 rounded-2xl bg-white/90 dark:bg-[#1a1b1e]/90 px-8 py-6 shadow-2xl border border-gray-200 dark:border-white/10">
+      {/* Translucent, not faded: only the fill's alpha drops, so the icon and
+          the label stay fully sharp. `backdrop-blur` keeps the list readable
+          enough not to compete with the hint. */}
+      <div className="flex flex-col items-center gap-3 rounded-2xl bg-white/5 dark:bg-[#1a1b1e]/5 backdrop-blur-md px-8 py-6 shadow-2xl border border-gray-200 dark:border-white/10">
         <UploadCloud className="w-10 h-10 text-brand-primary" />
         <p className="text-base font-semibold text-gray-900 dark:text-white">
           {t("upload.drop_hint")}
         </p>
       </div>
-    </div>
+    </div>,
+    dropTarget.host,
   );
 }

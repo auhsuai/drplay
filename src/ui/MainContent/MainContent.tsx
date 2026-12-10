@@ -515,6 +515,10 @@ export const MainContent = React.memo(function MainContent({
     // user scrolled the list.
     <div
       data-testid="content-column"
+      // The non-scrolling frame around the list: `[data-drop-host]` anchors the
+      // drop outline (see UploadDropZone). Its edges are the sidebar, the window
+      // and the player bar, and they do not move when the list scrolls.
+      data-drop-host
       className="relative flex-1 min-h-0 flex flex-col"
     >
       <main

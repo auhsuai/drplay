@@ -141,6 +141,9 @@ describe("MainContent floating surfaces", () => {
     // column must be `relative`, and the surfaces must be its children.
     expect(column.className).toContain("relative");
     expect(surfaces.parentElement).toBe(column);
+    // The drop outline is portalled into this same non-scrolling box, which is
+    // why it is marked: scrolling the list cannot shift it.
+    expect(column.hasAttribute("data-drop-host")).toBe(true);
     // The whole point: nothing that floats lives inside the scroll container.
     expect(scroller.contains(surfaces)).toBe(false);
   });

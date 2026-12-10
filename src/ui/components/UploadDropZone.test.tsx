@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // UploadDropZone: an OS drag is a Tauri event, not a DOM event, so the only
 // way to upload a dropped file is `getCurrentWebview().onDragDropEvent`.
-// The overlay is pointer-events-none: it must never eat a click or a drop.
+// The overlay is a CSS box portalled into the non-scrolling `[data-drop-host]`
+// frame - no geometry is measured, so nothing can drift while the list scrolls -
+// and it is pointer-events-none: it must never eat a click or a drop.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { enqueueUploads } from "../../utils/uploadQueue";
@@ -99,56 +101,35 @@ const FOLDER_OUTCOME = {
   createdFolders: 0,
 };
 
-/** The file-list container `MainContent` marks as the drop region. Its rect is
- *  what the overlay must copy, and jsdom reports all zeros unless a test says
- *  otherwise — so it is overridden here with numbers an assertion can name. */
-const REGION_RECT = { top: 40, left: 12, width: 800, height: 560 };
+/** The header block's height in the flow: the region's `offsetTop`. */
+const REGION_OFFSET_TOP = 40;
 
-interface RectLike {
-  top: number;
-  left: number;
-  width: number;
-  height: number;
+/** `MainContent`'s non-scrolling frame: in the app it carries `[data-drop-host]`
+ *  and its edges are the sidebar, the window and the player bar. The outline is
+ *  portalled into it, so those three edges come from CSS and cannot move. */
+function mountDropHost(): HTMLDivElement {
+  const host = document.createElement("div");
+  host.setAttribute("data-drop-host", "");
+  host.style.position = "relative";
+  document.body.appendChild(host);
+  return host;
 }
 
-function setRegionRect(region: HTMLElement, rect: RectLike): void {
-  region.getBoundingClientRect = () => ({
-    ...rect,
-    x: rect.left,
-    y: rect.top,
-    right: rect.left + rect.width,
-    bottom: rect.top + rect.height,
-    toJSON: () => ({}),
-  });
-}
-
-function mountDropRegion(rect: RectLike = REGION_RECT): HTMLDivElement {
+/** The `[data-drop-region]` list container inside that frame. Its `offsetTop` is
+ *  the header band's height - a flow offset, unchanged by scrolling. jsdom has no
+ *  layout engine, so the number is defined here (it reports 0 otherwise). */
+function mountDropRegion(
+  host: HTMLElement,
+  offsetTop = REGION_OFFSET_TOP,
+): HTMLDivElement {
   const region = document.createElement("div");
   region.setAttribute("data-drop-region", "");
-  setRegionRect(region, rect);
-  document.body.appendChild(region);
+  Object.defineProperty(region, "offsetTop", {
+    value: offsetTop,
+    configurable: true,
+  });
+  host.appendChild(region);
   return region;
-}
-
-/** The `overflow-y-auto` <main> the real list lives in. */
-function mountScrollport(rect: RectLike): HTMLDivElement {
-  const scrollport = document.createElement("div");
-  scrollport.style.overflowY = "auto";
-  setRegionRect(scrollport, rect);
-  document.body.appendChild(scrollport);
-  scrollports.push(scrollport);
-  return scrollport;
-}
-
-/** Moves the current region inside a scrollport (the My Drive / list case). */
-function moveRegionInto(
-  scrollport: HTMLElement,
-  rect: RectLike,
-): HTMLDivElement {
-  if (!dropRegion) throw new Error("drop region was not mounted");
-  setRegionRect(dropRegion, rect);
-  scrollport.appendChild(dropRegion);
-  return dropRegion;
 }
 
 function dragEvent(
@@ -164,19 +145,18 @@ async function flush(): Promise<void> {
   });
 }
 
-/** The region mounted for the current test (null when the test removed it). */
+/** The frame + region mounted for the current test (null when a test removed one). */
+let dropHost: HTMLDivElement | null = null;
 let dropRegion: HTMLDivElement | null = null;
-
-/** Scrollports created by `mountScrollport`, torn down after each test. */
-const scrollports: HTMLDivElement[] = [];
 
 beforeEach(() => {
   tauri.handler = null;
   tauri.registered = 0;
   tauri.unlisten.mockClear();
-  // Every test starts on a folder view: the list exists, so drops have a target.
-  // Tests that model Home / Liked / Settings remove it.
-  dropRegion = mountDropRegion();
+  // Every test starts on a folder view: the frame and its list exist, so drops
+  // have a target. Tests that model Home / Liked / Settings remove them.
+  dropHost = mountDropHost();
+  dropRegion = mountDropRegion(dropHost);
   // jsdom has no hit test; the default is "no folder card under the cursor", so
   // every drop lands in the open folder unless a test aims at a card explicitly.
   // Defined per test on purpose: the hovered-card test replaces it, and a value
@@ -215,10 +195,9 @@ function probeWithFolder(folderPath: string): void {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
-  dropRegion?.remove();
+  dropHost?.remove();
+  dropHost = null;
   dropRegion = null;
-  for (const scrollport of scrollports) scrollport.remove();
-  scrollports.length = 0;
 });
 
 describe("UploadDropZone", () => {
@@ -242,7 +221,9 @@ describe("UploadDropZone", () => {
     expect(screen.queryByTestId("upload-drop-overlay")).toBeNull();
   });
 
-  it("draws the overlay over the file list only, with the region's box", async () => {
+  it("draws the outline as a CSS overlay inside the non-scrolling frame", async () => {
+    if (!dropHost) throw new Error("drop host was not mounted");
+
     render(<UploadDropZone token="T" />);
     await waitFor(() => {
       expect(tauri.handler).not.toBeNull();
@@ -253,20 +234,30 @@ describe("UploadDropZone", () => {
     });
 
     const overlay = screen.getByTestId("upload-drop-overlay");
-    // The dashed border hugs the list, not the window: inline box, no `inset-0`.
-    expect(overlay.style.top).toBe("40px");
-    expect(overlay.style.left).toBe("12px");
-    expect(overlay.style.width).toBe("800px");
-    expect(overlay.style.height).toBe("560px");
+    // Portalled INTO the frame that never scrolls. Left/right/bottom are CSS
+    // edges of that frame; only `top` is a number, so scrolling the list cannot
+    // move any edge.
+    expect(dropHost.contains(overlay)).toBe(true);
     expect(overlay.className).not.toContain("inset-0");
+    expect(overlay.className).toContain("absolute");
+    expect(overlay.className).toContain("bottom-0");
+    expect(overlay.className).toContain("left-0");
+    expect(overlay.className).toContain("right-0");
+    expect(overlay.className).toContain("pointer-events-none");
     // Same corner radius as the list rows it surrounds.
     expect(overlay.className).toContain("rounded-xl");
-    expect(overlay.className).toContain("pointer-events-none");
+    expect(overlay.className).toContain("border-dashed");
+    expect(overlay.getAttribute("aria-hidden")).toBe("true");
+    expect(overlay.textContent).toContain(en.upload.drop_hint);
+    expect(overlay.style.left).toBe("");
+    expect(overlay.style.width).toBe("");
+    expect(overlay.style.height).toBe("");
   });
 
-  it("follows the region while the drag is over it (over re-measures, throttled)", async () => {
-    let clock = 1_000_000;
-    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+  it("starts at the bottom of the header block, not at the top of the content", async () => {
+    if (!dropHost) throw new Error("drop host was not mounted");
+    dropRegion?.remove();
+    dropRegion = mountDropRegion(dropHost, 96);
 
     render(<UploadDropZone token="T" />);
     await waitFor(() => {
@@ -276,137 +267,33 @@ describe("UploadDropZone", () => {
     act(() => {
       tauri.handler?.(dragEvent("enter"));
     });
-    expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("40px");
 
-    // The list scrolls/moves under the cursor.
+    // The list's in-flow offsetTop IS the header block's height.
+    expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("96px");
+  });
+
+  it("never reads the region's on-screen rect, so scrolling cannot move it", async () => {
     if (!dropRegion) throw new Error("drop region was not mounted");
-    setRegionRect(dropRegion, { ...REGION_RECT, top: 200 });
+    const rectSpy = vi
+      .spyOn(dropRegion, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, -1200, 800, 3000));
 
-    // Still inside the throttle window: one measure, no layout per pointer move.
-    clock += 50;
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
     act(() => {
+      tauri.handler?.(dragEvent("enter"));
       tauri.handler?.(dragEvent("over"));
     });
+
     expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("40px");
-
-    // Past the window: the overlay catches up.
-    clock += 100;
-    act(() => {
-      tauri.handler?.(dragEvent("over"));
-    });
-    expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("200px");
-
-    // A burst of `over` events is harmless.
-    act(() => {
-      tauri.handler?.(dragEvent("over"));
-      tauri.handler?.(dragEvent("over"));
-    });
-    expect(screen.getByTestId("upload-drop-overlay").style.top).toBe("200px");
-
-    nowSpy.mockRestore();
+    // The drifting edge was caused by this rect (`top` already minus scrollTop).
+    expect(rectSpy).not.toHaveBeenCalled();
   });
 
-  it("re-measures the region when the window is resized mid-drag", async () => {
-    render(<UploadDropZone token="T" />);
-    await waitFor(() => {
-      expect(tauri.handler).not.toBeNull();
-    });
-
-    act(() => {
-      tauri.handler?.(dragEvent("enter"));
-    });
-    if (!dropRegion) throw new Error("drop region was not mounted");
-    setRegionRect(dropRegion, { ...REGION_RECT, top: 300, height: 400 });
-
-    act(() => {
-      window.dispatchEvent(new Event("resize"));
-    });
-
-    const overlay = screen.getByTestId("upload-drop-overlay");
-    expect(overlay.style.top).toBe("300px");
-    expect(overlay.style.height).toBe("400px");
-  });
-
-  it("clips the overlay to the part of the list that is on screen", async () => {
-    const scrollport = mountScrollport({
-      top: 0,
-      left: 0,
-      width: 1000,
-      height: 600,
-    });
-    moveRegionInto(scrollport, { top: 40, left: 12, width: 800, height: 3000 });
-
-    render(<UploadDropZone token="T" />);
-    await waitFor(() => {
-      expect(tauri.handler).not.toBeNull();
-    });
-
-    act(() => {
-      tauri.handler?.(dragEvent("enter"));
-    });
-
-    // The list is as tall as the whole folder; the border must stop at the
-    // scrollport's lower edge instead of running off the screen.
-    const overlay = screen.getByTestId("upload-drop-overlay");
-    expect(overlay.style.top).toBe("40px");
-    expect(overlay.style.height).toBe("560px");
-  });
-
-  it("keeps the box steady when the list scrolls under a hovering drag", async () => {
-    let clock = 1_000_000;
-    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
-
-    const scrollport = mountScrollport({
-      top: 0,
-      left: 0,
-      width: 1000,
-      height: 600,
-    });
-    const region = moveRegionInto(scrollport, {
-      top: 0,
-      left: 12,
-      width: 800,
-      height: 3000,
-    });
-
-    render(<UploadDropZone token="T" />);
-    await waitFor(() => {
-      expect(tauri.handler).not.toBeNull();
-    });
-
-    act(() => {
-      tauri.handler?.(dragEvent("enter"));
-    });
-    const before = screen.getByTestId("upload-drop-overlay");
-    const box = {
-      top: before.style.top,
-      left: before.style.left,
-      width: before.style.width,
-      height: before.style.height,
-    };
-    expect(box.top).toBe("0px");
-    expect(box.height).toBe("600px");
-
-    // The user scrolls: the region's own rect now starts 1200px above the
-    // viewport, while the visible part of the list has not moved at all.
-    setRegionRect(region, { top: -1200, left: 12, width: 800, height: 3000 });
-    clock += 500;
-    act(() => {
-      tauri.handler?.(dragEvent("over"));
-    });
-
-    const after = screen.getByTestId("upload-drop-overlay");
-    expect({
-      top: after.style.top,
-      left: after.style.left,
-      width: after.style.width,
-      height: after.style.height,
-    }).toEqual(box);
-
-    nowSpy.mockRestore();
-  });
-
-  it("draws nothing when the view has no drop region (Home / Liked / Settings)", async () => {
+  it("draws nothing when the frame has no list inside it", async () => {
     dropRegion?.remove();
     dropRegion = null;
 
@@ -420,13 +307,49 @@ describe("UploadDropZone", () => {
       tauri.handler?.(dragEvent("over"));
     });
 
-    // No target on screen: no dashed border around a list that is not there.
+    // No header band to start below and no list to drop on: no target at all.
     expect(screen.queryByTestId("upload-drop-overlay")).toBeNull();
   });
 
-  it("ignores a drop when the view has no drop region", async () => {
+  it("ignores a drop when the frame has no list inside it", async () => {
     dropRegion?.remove();
     dropRegion = null;
+
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", ["C:\\music\\a.mp3"]));
+    });
+    await flush();
+
+    expect(probeUploadPath).not.toHaveBeenCalled();
+    expect(enqueueUploads).not.toHaveBeenCalled();
+  });
+
+  it("draws nothing when the view has no drop host (Home / Liked / Settings)", async () => {
+    dropHost?.remove();
+    dropHost = null;
+
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("enter"));
+      tauri.handler?.(dragEvent("over"));
+    });
+
+    // No target on screen: no dashed border over a content area that has no list.
+    expect(screen.queryByTestId("upload-drop-overlay")).toBeNull();
+  });
+
+  it("ignores a drop when the view has no drop host", async () => {
+    dropHost?.remove();
+    dropHost = null;
 
     render(<UploadDropZone token="T" />);
     await waitFor(() => {
