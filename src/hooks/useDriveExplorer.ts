@@ -82,6 +82,12 @@ export function useDriveExplorer(
     setSelectedIds(new Set());
   }
 
+  // Reactive owner (same source as useSearchWorker): the auth store is live,
+  // localStorage is only the pre-hydration fallback. Read BEFORE useDriveSearch
+  // because the remote half needs the account for its mirror/cache keys.
+  const storeEmail = useAuthStore((s) => s.userProfile?.email ?? "");
+  const accountEmail = storeEmail !== "" ? storeEmail : getCurrentUserEmail();
+
   const {
     searchQuery,
     setSearchQuery,
@@ -93,7 +99,10 @@ export function useDriveExplorer(
     setSearchMode,
     searchSort,
     setSearchSort,
-  } = useDriveSearch(currentFolderId);
+    driveSearchStatus,
+    driveSearchHidden,
+    driveSearchIncomplete,
+  } = useDriveSearch(currentFolderId, token, accountEmail);
   const { items, isListingPending } = useDriveListing({
     currentFolderId,
     currentFolderName,
@@ -152,10 +161,9 @@ export function useDriveExplorer(
   );
   // Reactive owner (same source as useSearchWorker): the auth store is live,
   // localStorage is only the pre-hydration fallback.
-  const storeEmail = useAuthStore((s) => s.userProfile?.email ?? "");
-  const accountEmail = storeEmail !== "" ? storeEmail : getCurrentUserEmail();
+  // (`storeEmail`/`accountEmail` are read earlier — useDriveSearch needs the
+  // account for the remote half's mirror/cache keys.)
   const searchSortKey = `${searchSort.field}|${searchSort.dir}`;
-
   const [prevResetKey, setPrevResetKey] = useState<{
     folder: string;
     search: string;
@@ -287,6 +295,11 @@ export function useDriveExplorer(
     setSearchMode,
     searchSort,
     setSearchSort,
+    // Remote (Drive) half of hybrid search (S5): the view needs its lifecycle
+    // and its honest loss counters to say what the list actually contains.
+    driveSearchStatus,
+    driveSearchHidden,
+    driveSearchIncomplete,
     currentPage,
     setCurrentPage,
     totalPages,

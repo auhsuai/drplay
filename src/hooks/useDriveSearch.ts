@@ -4,7 +4,10 @@ import type { Dispatch, SetStateAction } from "react";
 import type { DriveItem } from "../types";
 import { useSearchWorker } from "./useSearchWorker";
 import type { SearchStatus } from "./useSearchWorker";
+import { useDriveRemoteSearch } from "./useDriveRemoteSearch";
+import type { DriveSearchStatus } from "./useDriveRemoteSearch";
 import type { SearchHit } from "../search/searchEngine";
+import { mergeSearchHits } from "../search/mergeSearchHits";
 import { useDriveStore } from "../store/driveStore";
 
 const GLOBAL_SEARCH_LIMIT = 500;
@@ -60,7 +63,11 @@ function mapSearchHitToDriveItem(
   };
 }
 
-export function useDriveSearch(currentFolderId?: string): {
+export function useDriveSearch(
+  currentFolderId?: string,
+  token?: string | null,
+  account?: string,
+): {
   searchQuery: string;
   setSearchQuery: Dispatch<SetStateAction<string>>;
   globalSearchItems: DriveItem[];
@@ -74,6 +81,14 @@ export function useDriveSearch(currentFolderId?: string): {
   setSearchMode: (mode: SearchMode) => void;
   searchSort: SearchSort;
   setSearchSort: (sort: SearchSort) => void;
+  /** Lifecycle of the Drive (remote) half. `idle` when the gate is closed
+   * (no token, recursive mode, no roots, query under 2 chars). */
+  driveSearchStatus: DriveSearchStatus;
+  /** Drive matches hidden because they could not be proven to be inside a
+   * configured root (unresolved + out of scope). */
+  driveSearchHidden: number;
+  /** Drive reported more pages / an incomplete search. */
+  driveSearchIncomplete: boolean;
 } {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
@@ -122,31 +137,81 @@ export function useDriveSearch(currentFolderId?: string): {
     context,
   );
 
-  // The engine sorts (folders-first + field/dir) BEFORE slicing to the
-  // limit, so the hook maps hits in order — no hook-level re-sort (B3.5:
-  // the old folders-first/score sort here was the single sort point, now
-  // moved into the engine).
-  const globalSearchItems = useMemo(() => {
-    if (searchQuery.trim() === "") return [];
-    return hits.map((hit) =>
-      mapSearchHitToDriveItem(hit, t("drive.search_result")),
+  // Remote (Drive server-side) half of hybrid search. It gates itself: only
+  // global mode with a token, at least one configured root and a 2+ char query
+  // may hit the network; otherwise it stays idle and this merge degrades to
+  // exactly the local-only list.
+  const remote = useDriveRemoteSearch(searchQuery, {
+    token: token ?? null,
+    mode: searchMode,
+    rootIds,
+    account: account ?? "",
+  });
+
+  // ONE merge point for both sources (S4). It dedupes by id with the local hit
+  // winning, then hands the combined list to the SAME sorter the engine uses,
+  // then applies the same 500-row cap — so nothing here re-sorts or re-ranks.
+  //
+  // Cap bookkeeping (S-05) keeps its old meaning: `totalMatches` stays
+  // `undefined` while the worker has not reported a count AND the remote half
+  // contributed nothing new, because `undefined` means "the answering frame did
+  // not say", not 0. Once remote adds a hit the honest floor is known
+  // (local count + added), which is what mergeSearchHits already computes.
+  const merged = useMemo<{
+    items: DriveItem[];
+    totalMatches: number | undefined;
+    truncated: boolean;
+  }>(() => {
+    if (searchQuery.trim() === "") {
+      return { items: [], totalMatches: undefined, truncated: false };
+    }
+    const result = mergeSearchHits(
+      hits,
+      remote.hits,
+      { field: searchSort.field, dir: searchSort.dir },
+      GLOBAL_SEARCH_LIMIT,
+      { localTotalMatches: totalMatches, localTruncated: truncated },
     );
-  }, [hits, searchQuery, t]);
+    return {
+      items: result.hits.map((hit) =>
+        mapSearchHitToDriveItem(hit, t("drive.search_result")),
+      ),
+      totalMatches:
+        totalMatches === undefined && result.addedFromRemote === 0
+          ? undefined
+          : result.totalMatches,
+      truncated: result.truncated,
+    };
+  }, [
+    hits,
+    remote.hits,
+    searchQuery,
+    searchSort.field,
+    searchSort.dir,
+    totalMatches,
+    truncated,
+    t,
+  ]);
 
   return {
     searchQuery,
     setSearchQuery,
-    globalSearchItems,
+    globalSearchItems: merged.items,
     // Pass-through of the worker lifecycle so the view can tell an in-flight
     // request apart from a settled zero-hit result (S-03).
     searchStatus: status,
     // Cap bookkeeping (S-05). The 500-row cap is deliberate; these let the
     // view ADMIT the list is partial instead of presenting it as everything.
-    searchTotalMatches: totalMatches,
-    searchTruncated: truncated,
+    searchTotalMatches: merged.totalMatches,
+    searchTruncated: merged.truncated,
     searchMode,
     setSearchMode,
     searchSort,
     setSearchSort,
+    // Remote half bookkeeping (S6 renders it: "searching Drive", "includes
+    // Drive matches", "couldn't search Drive", "N matches hidden").
+    driveSearchStatus: remote.status,
+    driveSearchHidden: remote.hiddenCount,
+    driveSearchIncomplete: remote.incomplete,
   };
 }
