@@ -12,9 +12,18 @@
  *   waiter rejects before dispatch (the task is skipped entirely).
  * - Every acquired slot is released exactly once on every path (resolve,
  *   reject, throw, cancel). `release()` is idempotent per acquisition.
- * - The semaphore does NOT add a timeout: queue wait is bounded only by the
+ * - The semaphore does NOT add a timeout: queue wait is bounded by the
  *   callers' own abort signals (documented per call site; see
- *   driveRangeChunkFetcher for the metadata timeout scope).
+ *   driveRangeChunkFetcher for the metadata op deadline).
+ *
+ * Priority (Phase B5):
+ * - `run`/`acquire` take an optional numeric priority (default 0, higher wins).
+ *   `pump()` grants the next free slot to the HIGHEST-priority waiter and
+ *   stays FIFO among equal priorities, so an explicit-priority caller can jump
+ *   ahead of older default callers but never reorders its own class.
+ * - Priority can NOT starve a low-priority waiter forever: every metadata range
+ *   op carries a 60s deadline (driveRangeChunkFetcher.OP_DEADLINE_MS) that
+ *   aborts its queued waiter, so the queue always drains.
  */
 
 export interface SemaphoreAcquireOptions {
@@ -29,10 +38,15 @@ export interface SemaphoreAcquireOptions {
 export interface Semaphore {
   /** Runs `task` once a slot is free. The slot is always released after the
    *  task settles, whether it resolves or rejects. When `signal` aborts while
-   *  queued, the task is never invoked. */
-  run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T>;
+   *  queued, the task is never invoked. `priority` (default 0, higher wins)
+   *  only decides the DISPATCH order of queued waiters. */
+  run<T>(
+    task: () => Promise<T>,
+    signal?: AbortSignal,
+    priority?: number,
+  ): Promise<T>;
   /** Waits for a slot and returns the release function for it. */
-  acquire(signal?: AbortSignal): Promise<() => void>;
+  acquire(signal?: AbortSignal, priority?: number): Promise<() => void>;
   /** Number of tasks currently holding a slot. */
   readonly active: number;
   /** Number of tasks currently waiting for a slot. */
@@ -45,6 +59,8 @@ interface Waiter {
   /** Rejects the waiter (cancelled while queued). */
   reject: (reason: unknown) => void;
   signal: AbortSignal | undefined;
+  /** Dispatch priority: higher wins, ties keep FIFO (array order). */
+  priority: number;
   /** Detaches the waiter's abort listener; called on every settlement path. */
   cleanup: () => void;
 }
@@ -78,9 +94,27 @@ export function createSemaphore(maxConcurrent: number): Semaphore {
     return true;
   }
 
+  /**
+   * Removes and returns the waiter that should be granted the next free slot:
+   * the HIGHEST priority, and the earliest queued one among equal priorities
+   * (the scan only moves on a strictly higher priority, so ties keep FIFO).
+   */
+  function takeNextWaiter(): Waiter | undefined {
+    let bestIndex = 0;
+    let bestPriority = waiters[0]?.priority ?? 0;
+    for (let i = 1; i < waiters.length; i += 1) {
+      const candidate = waiters[i];
+      if (candidate !== undefined && candidate.priority > bestPriority) {
+        bestIndex = i;
+        bestPriority = candidate.priority;
+      }
+    }
+    return waiters.splice(bestIndex, 1)[0];
+  }
+
   function pump(): void {
     while (active < maxConcurrent && waiters.length > 0) {
-      const next = waiters.shift();
+      const next = takeNextWaiter();
       if (!next) continue;
       next.cleanup();
       active += 1;
@@ -88,7 +122,10 @@ export function createSemaphore(maxConcurrent: number): Semaphore {
     }
   }
 
-  function acquire(signal?: AbortSignal): Promise<() => void> {
+  function acquire(
+    signal?: AbortSignal,
+    priority: number = 0,
+  ): Promise<() => void> {
     if (signal?.aborted === true) {
       // Reject with the caller's own reason verbatim (AbortSignal.reason is
       // intentionally `any` per DOM; the contract is to propagate it as-is).
@@ -104,6 +141,7 @@ export function createSemaphore(maxConcurrent: number): Semaphore {
         resolve,
         reject,
         signal,
+        priority,
         cleanup: () => {
           signal?.removeEventListener("abort", onAbort);
         },
@@ -122,8 +160,12 @@ export function createSemaphore(maxConcurrent: number): Semaphore {
   }
 
   return {
-    async run<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-      const releaseSlot = await acquire(signal);
+    async run<T>(
+      task: () => Promise<T>,
+      signal?: AbortSignal,
+      priority: number = 0,
+    ): Promise<T> {
+      const releaseSlot = await acquire(signal, priority);
       // A signal that aborted in the microtask between resolution and this
       // line still must not dispatch the task: release and bail out.
       if (signal?.aborted === true) {

@@ -119,7 +119,7 @@ describe("useTrackMetadata fetch lifecycle", () => {
     });
   });
 
-  it("fetches with id/token/size/name + AbortSignal and calls onMetadata with the resolved entry", async () => {
+  it("fetches with id/token/size/name + AbortSignal + viewport priority by default", async () => {
     const { onMetadata } = renderTrackMetadata();
     await waitFor(() => {
       expect(mockedFetch).toHaveBeenCalledTimes(1);
@@ -130,11 +130,29 @@ describe("useTrackMetadata fetch lifecycle", () => {
       1024,
       "song.mp3",
       expect.any(AbortSignal),
+      false,
+      "viewport",
     );
     expect(onMetadata).toHaveBeenCalledTimes(1);
     expect(onMetadata.mock.calls[0]?.[0]).toMatchObject({
       title: "Real Title",
     });
+  });
+
+  it("forwards an explicit playback priority to the metadata layer (B5)", async () => {
+    renderTrackMetadata({ priority: "playback" });
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+    expect(mockedFetch).toHaveBeenCalledWith(
+      "file-1",
+      "tok",
+      1024,
+      "song.mp3",
+      expect.any(AbortSignal),
+      false,
+      "playback",
+    );
   });
 
   it("passes undefined token through when token is null (NowPlaying fetch-without-token path)", async () => {
@@ -148,6 +166,8 @@ describe("useTrackMetadata fetch lifecycle", () => {
       1024,
       "song.mp3",
       expect.any(AbortSignal),
+      false,
+      "viewport",
     );
   });
 
@@ -542,8 +562,10 @@ describe("useTrackMetadata retry / provisional outcomes", () => {
     await waitFor(() => {
       expect(mockedFetch).toHaveBeenCalledTimes(2);
     });
-    // Exactly 5 args: fileId, token, size, name, signal — no forceNetwork.
-    expect(mockedFetch.mock.calls[1]).toHaveLength(5);
+    // Exactly 7 args: fileId, token, size, name, signal, forceNetwork=false,
+    // priority ("viewport") — retry never forces the network.
+    expect(mockedFetch.mock.calls[1]).toHaveLength(7);
+    expect(mockedFetch.mock.calls[1]?.slice(5)).toEqual([false, "viewport"]);
   });
 
   it("auto-retries a TRANSIENT provisional outcome after the cooldown, without a remount", async () => {

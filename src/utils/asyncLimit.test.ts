@@ -108,6 +108,68 @@ describe("createSemaphore", () => {
   });
 });
 
+// ---- Phase B5: priority queue ----------------------------------------------
+describe("createSemaphore priority", () => {
+  it("dispatches the highest priority waiter first, FIFO within one priority", async () => {
+    const sem = createSemaphore(1);
+    let releaseHeld!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseHeld = resolve;
+    });
+    const holder = sem.run(async () => {
+      await held;
+    });
+
+    const order: string[] = [];
+    const task = (label: string) => (): Promise<void> => {
+      order.push(label);
+      return Promise.resolve();
+    };
+
+    // Enqueued worst-priority-first, so plain FIFO would give bg → vp → pb.
+    const bg = sem.run(task("background"), undefined, 0);
+    const vpA = sem.run(task("viewport-A"), undefined, 1);
+    const vpB = sem.run(task("viewport-B"), undefined, 1);
+    const pb = sem.run(task("playback"), undefined, 2);
+    expect(sem.pending).toBe(4);
+
+    releaseHeld();
+    await holder;
+    await Promise.all([bg, vpA, vpB, pb]);
+
+    // Highest priority first; the two equal-priority waiters keep FIFO order.
+    expect(order).toEqual([
+      "playback",
+      "viewport-A",
+      "viewport-B",
+      "background",
+    ]);
+  });
+
+  it("defaults to priority 0: run(task, signal) keeps plain FIFO order", async () => {
+    const sem = createSemaphore(1);
+    const order: Array<number> = [];
+    let releaseHeld!: () => void;
+    const held = new Promise<void>((resolve) => {
+      releaseHeld = resolve;
+    });
+    const holder = sem.run(async () => {
+      await held;
+    });
+
+    const tasks = [0, 1, 2, 3].map((i) =>
+      sem.run(() => {
+        order.push(i);
+        return Promise.resolve();
+      }),
+    );
+    releaseHeld();
+    await holder;
+    await Promise.all(tasks);
+    expect(order).toEqual([0, 1, 2, 3]);
+  });
+});
+
 // ---- Phase A5: abort-aware queue -------------------------------------------
 describe("createSemaphore cancellation", () => {
   it("a task aborted while QUEUED never dispatches and never takes a slot", async () => {

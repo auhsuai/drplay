@@ -274,6 +274,10 @@ export function usePlayerTrackPlayback(
                   targetTrack.size,
                   targetTrack.originalName,
                   signal,
+                  undefined,
+                  // B5: the just-committed track is the playback path — its
+                  // range ops must not queue behind grid cards.
+                  "playback",
                 );
                 if (metadata.duration && !signal.aborted) {
                   setCurrentTrack((prev) =>

@@ -208,6 +208,8 @@ describe("useTrackMetadata — metadata deferred out of the first-byte window", 
       1024,
       "song.mp3",
       expect.any(AbortSignal),
+      false,
+      "viewport",
     );
   });
 
@@ -377,17 +379,23 @@ describe("useTrackMetadata — metadata deferred out of the first-byte window", 
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(mockedFetch).toHaveBeenCalledTimes(1);
-    // Same 5-arg call the deferred path makes.
+    // Same 7-arg call the deferred path makes (B5: viewport by default).
     expect(mockedFetch).toHaveBeenCalledWith(
       "file-1",
       "tok",
       1024,
       "song.mp3",
       expect.any(AbortSignal),
+      false,
+      "viewport",
     );
-    // No deferral was installed at all: the engine was never consulted, and a
-    // later first-audio / the fallback window must not add a second fetch.
-    expect(audioMock.on).not.toHaveBeenCalled();
+    // C17 (revised): the defer is installed SYNCHRONOUSLY — the first-audio
+    // window must never be missed — and the IDB HIT then TEARS IT DOWN. The
+    // probe shortens the wait; it no longer gates the subscription. So the
+    // engine was consulted and released: no listener survives, and a later
+    // first-audio / the fallback window must not add a second fetch.
+    expect(audioMock.on).toHaveBeenCalled();
+    expect(audioMock.handlers.get("first-audio")?.size ?? 0).toBe(0);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(20_000);
     });
@@ -432,7 +440,56 @@ describe("useTrackMetadata — metadata deferred out of the first-byte window", 
       await vi.advanceTimersByTimeAsync(20_000);
     });
     expect(mockedFetch).not.toHaveBeenCalled();
-    // The late answer did not resurrect engine listeners either.
+    // The late answer did not resurrect engine listeners either (the sync defer
+    // installed at mount was torn down by the cleanup).
     expect(audioMock.handlers.get("first-audio")?.size ?? 0).toBe(0);
+  });
+
+  // C17 REGRESSION LOCK (S4 follow-up): the defer used to be installed only
+  // AFTER the async IDB probe answered. A player surface that mounts while the
+  // track is already playing receives `first-audio` immediately — inside that
+  // gap the event had no listener, so the fetch silently waited for the 9s
+  // fallback (or forever on a stuck track). The defer must be registered in the
+  // SAME tick as the effect.
+  it("(10) first-audio arriving BEFORE the probe answers still fetches (no dead window)", async () => {
+    let resolveProbe!: (value: boolean) => void;
+    vi.mocked(hasCachedRow).mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveProbe = resolve;
+      }),
+    );
+    renderMetadata();
+    await flush();
+    expect(mockedFetch).not.toHaveBeenCalled(); // probe still pending
+    // The engine proves audio flows one tick after mount — exactly the window
+    // the old code lost.
+    await act(async () => {
+      emitAudio("first-audio", { trackId: "file-1", attempt: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+
+    // The late answer (no persisted row) must not re-defer the fetch or add a
+    // second one.
+    await act(async () => {
+      resolveProbe(false);
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("(11) a REJECTING probe (DB missing / DB error) keeps the defer: first-audio still fetches", async () => {
+    vi.mocked(hasCachedRow).mockRejectedValue(new Error("MissingAPIError"));
+    renderMetadata();
+    await flush();
+    // The rejection is not a reason to lose the fetch: the defer is already in
+    // place, so nothing has fired yet.
+    expect(mockedFetch).not.toHaveBeenCalled();
+
+    await act(async () => {
+      emitAudio("first-audio", { trackId: "file-1", attempt: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
   });
 });

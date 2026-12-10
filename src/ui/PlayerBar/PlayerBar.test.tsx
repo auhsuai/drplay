@@ -1565,6 +1565,9 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
       undefined,
       undefined,
       expect.any(Object),
+      false,
+      // B5: the player bar is the playback path.
+      "playback",
     );
     expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
     expect(container.querySelector("img")).not.toBeNull();
@@ -1632,6 +1635,8 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
       undefined,
       undefined,
       expect.any(Object),
+      false,
+      "playback",
     );
     expect(screen.queryByAltText("Song")).toBeNull();
   });
@@ -1798,6 +1803,8 @@ describe("PlayerBar deferred metadata (TASK-3: out of the first-byte window)", (
       undefined,
       undefined,
       expect.any(Object),
+      false,
+      "playback",
     );
   });
 

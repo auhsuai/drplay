@@ -116,6 +116,23 @@ export async function getCacheEntry(
 }
 
 /**
+ * True when the failure is "this realm has NO IndexedDB at all" (Dexie throws
+ * `MissingAPIError` when `indexedDB` is undefined: jsdom/happy-dom tests, SSR).
+ * That is an ENVIRONMENT fact, not an application failure: there is simply no
+ * persisted cache to probe. Logging it would emit a warn on every player mount
+ * in jsdom and drown the real warnings (the app itself always runs inside the
+ * Tauri WebView, which has IndexedDB).
+ */
+function isMissingIndexedDbError(e: unknown): boolean {
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    "name" in e &&
+    (e as { name?: unknown }).name === "MissingAPIError"
+  );
+}
+
+/**
  * True when a persisted metadata row exists for `fileId` (current account).
  *
  * Primary-KEY existence only: `count()` on the `:id` index answers "is there a
@@ -137,6 +154,10 @@ export async function hasCachedRow(fileId: string): Promise<boolean> {
       .count();
     return count > 0;
   } catch (e: unknown) {
+    // No IndexedDB realm = no cache. Silent by design (see the helper above):
+    // this is not a failure the user or a developer can act on, and the caller
+    // already degrades correctly to `false`.
+    if (isMissingIndexedDbError(e)) return false;
     // fileId only — the account email lives inside the row key, never logged.
     logMeta(
       "warn",

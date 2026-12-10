@@ -19,6 +19,7 @@ import { EndOfStreamError } from "strtok3";
 import { BudgetExceededError, SizeUnknownError } from "./driveRangeErrors";
 import { AlignedChunkCache, MAX_CACHED_CHUNKS } from "./driveRangeChunkCache";
 import { RangeChunkFetcher } from "./driveRangeChunkFetcher";
+import type { RangeFetchPriority } from "./driveRangeChunkFetcher";
 
 // The circuit-breaker state machine (Fix H) and the typed fetch-error classes
 // live in their own modules (same folder); this file re-exports their whole
@@ -42,8 +43,13 @@ export {
 export {
   CONCURRENCY,
   MAX_RETRIES,
+  OP_DEADLINE_MS,
+  RANGE_PRIORITY_BACKGROUND,
+  RANGE_PRIORITY_PLAYBACK,
+  RANGE_PRIORITY_VIEWPORT,
   REQUEST_TIMEOUT_MS,
 } from "./driveRangeChunkFetcher";
+export type { RangeFetchPriority } from "./driveRangeChunkFetcher";
 
 export const RANGE_CHUNK = 65_536; // aligned chunk size (64KB)
 export const HEAD_BYTES = 131_072; // head region read before parsing (128KB)
@@ -68,6 +74,13 @@ export interface DriveRangeTokenizerOptions extends ITokenizerOptions {
    * historical deterministic `RangeNotSupportedError(401)` path.
    */
   authRefresh?: () => Promise<boolean>;
+  /**
+   * Queue priority of every range op this tokenizer issues (B5): playback >
+   * viewport > background. Defaults to viewport (the grid/rail case). It only
+   * reorders DISPATCH behind the app-wide CONCURRENCY slots — every op is
+   * still bounded by the 60s op deadline, so nothing can starve forever.
+   */
+  priority?: RangeFetchPriority;
 }
 
 function alignedChunkStart(position: number): number {
@@ -108,6 +121,7 @@ export class DriveRangeTokenizer extends AbstractTokenizer {
         this.loadedBytes += byteCount;
       },
       options.authRefresh,
+      options.priority,
     );
     this.fileInfo = { size };
   }

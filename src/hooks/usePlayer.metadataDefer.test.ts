@@ -167,6 +167,9 @@ describe("usePlayer metadata defer until first-audio", () => {
       undefined,
       undefined,
       expect.anything(),
+      // B5: the just-committed track is the playback path.
+      undefined,
+      "playback",
     );
   });
 
@@ -201,6 +204,8 @@ describe("usePlayer metadata defer until first-audio", () => {
       undefined,
       undefined,
       expect.anything(),
+      undefined,
+      "playback",
     );
     // Old track's fallback timer was dropped with the abort — never fires late.
     await act(async () => {
@@ -232,6 +237,8 @@ describe("usePlayer metadata defer until first-audio", () => {
       undefined,
       undefined,
       expect.anything(),
+      undefined,
+      "playback",
     );
   });
 

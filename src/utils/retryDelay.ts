@@ -53,6 +53,45 @@ export function mergeWithTimeoutSignal(
 }
 
 /**
+ * Merges any number of OPTIONAL abort signals into one signal that aborts as
+ * soon as the first of them does, carrying that input's `reason`. Returns
+ * `undefined` when no signal is supplied, so a call site can keep passing
+ * "never abort" through to fetch.
+ *
+ * Used by the metadata range layer (Phase A4) to bound ONE logical operation:
+ * the op signal is (caller signal + op-deadline signal), and each attempt
+ * adds its own per-attempt timeout on top. Without `AbortSignal.any` the merge
+ * is wired by hand — degrading to a single signal would silently drop either
+ * the caller's cancellation or the deadline.
+ */
+export function mergeAbortSignals(
+  signals: ReadonlyArray<AbortSignal | null | undefined>,
+): AbortSignal | undefined {
+  const present = signals.filter(
+    (signal): signal is AbortSignal => signal !== null && signal !== undefined,
+  );
+  if (present.length === 0) return undefined;
+  const [first] = present;
+  if (present.length === 1) return first;
+  if (typeof AbortSignal.any === "function") return AbortSignal.any(present);
+  const merged = new AbortController();
+  for (const signal of present) {
+    if (signal.aborted) {
+      merged.abort(signal.reason as unknown);
+      return merged.signal;
+    }
+    signal.addEventListener(
+      "abort",
+      () => {
+        merged.abort(signal.reason as unknown);
+      },
+      { once: true },
+    );
+  }
+  return merged.signal;
+}
+
+/**
  * Retry backoff for the Drive resilience layer: honors a Retry-After header
  * (RFC 9110) when present and parseable — numeric seconds or HTTP-date —
  * capped at MAX_DELAY_MS; otherwise exponential backoff from BASE_DELAY_MS

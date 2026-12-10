@@ -106,6 +106,9 @@ export function TrackInfo({
     // now waits for the engine's `first-audio` proof (or the shared fallback),
     // and a mem-cache hit still paints immediately.
     deferUntilPlayback: true,
+    // B5: the bar shows the track that is playing — its metadata read goes
+    // ahead of every grid card waiting for one of the 3 app-wide slots.
+    priority: "playback",
     imgRef: coverImgRef,
     onMetadata: applyMetadataTags,
     onError: onCoverError,

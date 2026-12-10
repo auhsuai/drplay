@@ -123,6 +123,7 @@ import { USER_EMAIL_KEY } from "./storageKeys";
 import {
   BUDGET_CAP,
   HEAD_BYTES,
+  OP_DEADLINE_MS,
   REQUEST_TIMEOUT_MS,
   TAIL_BYTES,
 } from "./driveRangeTokenizer";
@@ -2175,6 +2176,71 @@ describe("one logical metadata range op has a BOUNDED upstream attempt count", (
     // does not retry metadata-purpose requests, so there is no 3x multiplier.
     expect(headCalls).toBe(3);
     expect(headCalls).toBeLessThanOrEqual(3);
+  });
+});
+
+describe("A4: ONE op deadline covers the semaphore queue wait", () => {
+  const fresh = () => import("./metadata");
+
+  // The fake clock MUST be dropped here: this file's global afterEach only
+  // unstubs globals, so a leaked fake clock would freeze Date.now()/
+  // performance.now() for every later describe.
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("a stalled range op ends as transient_failure with a cooldown instead of parking on the queue", async () => {
+    vi.useFakeTimers();
+    const fixture = buildMp3Fixture("T", "A", "L");
+    // Answers only when the request signal aborts: models an op parked behind a
+    // 25-40 fetch mount queue, where the old contract started its 45s timeout
+    // only AFTER a slot was granted (i.e. never, until the queue drained).
+    const mock = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener(
+            "abort",
+            () => {
+              reject(
+                new DOMException("The operation was aborted", "AbortError"),
+              );
+            },
+            { once: true },
+          );
+        }),
+    );
+    vi.stubGlobal("fetch", mock);
+    const mod = await fresh();
+
+    let settled = false;
+    const pending = mod
+      .getTrackMetadata("op-deadline", "tok", fixture.length, "dl.mp3")
+      .then((r) => {
+        settled = true;
+        return r;
+      });
+    await vi.advanceTimersByTimeAsync(OP_DEADLINE_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+
+    const r1 = await pending;
+    // A deadline is TRANSIENT, never a deterministic pin: the placeholder stays
+    // retryable (an "unsupported" outcome would be pinned for the session).
+    expect(r1.v).toBe(V_PLACEHOLDER);
+    expect(r1.outcome).toBe("transient_failure");
+    expect(mod.metadataCache.has("op-deadline")).toBe(false);
+    // The per-file network cooldown is in effect: a re-mount inside the window
+    // issues ZERO new range requests.
+    const fetchesAfterDeadline = mock.mock.calls.length;
+    expect(fetchesAfterDeadline).toBeGreaterThan(0);
+    const r2 = await mod.getTrackMetadata(
+      "op-deadline",
+      "tok",
+      fixture.length,
+      "dl.mp3",
+    );
+    expect(r2.outcome).toBe("transient_failure");
+    expect(mock.mock.calls.length).toBe(fetchesAfterDeadline);
   });
 });
 

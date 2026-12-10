@@ -101,6 +101,9 @@ describe("SongCard metadata fetch", () => {
       1000,
       "my song.mp3",
       expect.any(Object),
+      false,
+      // B5: a grid card is a viewport consumer.
+      "viewport",
     );
     // The displayed name is the full Drive filename (with extension) — the
     // ID3 title must never replace it.

@@ -8,7 +8,7 @@ import {
 } from "./player/metadataDefer";
 import { getTrackMetadata } from "../utils/metadata";
 import { hasCachedRow, metadataCache } from "../utils/metadata/cache";
-import type { CachedMetadata } from "../utils/metadata";
+import type { CachedMetadata, MetadataFetchPriority } from "../utils/metadata";
 import { METADATA_NETWORK_COOLDOWN_MS } from "../utils/metadata/constants";
 import {
   buildCoverBlobUrl,
@@ -60,6 +60,13 @@ export interface TrackMetadataOptions {
    * cover at once.
    */
   deferUntilPlayback?: boolean;
+  /**
+   * Queue priority of this consumer's range ops (B5, default "viewport").
+   * The PLAYER surfaces pass "playback" so the track being played is read
+   * before any visible card when the app-wide fetch queue is saturated;
+   * background revalidation is dispatched last.
+   */
+  priority?: MetadataFetchPriority;
   /** Extra dependency: re-fetch when it changes (consumer-specific values the fetch args cannot express). */
   refreshKey?: unknown;
   /** The <img> the cover renders into; its src is cleared on cleanup. Captured at setup so the cleanup never reads the (possibly stale) ref (react-hooks/exhaustive-deps ref-cleanup rule). */
@@ -99,6 +106,7 @@ export function useTrackMetadata({
   enabled = true,
   debounceMs = 0,
   deferUntilPlayback = false,
+  priority = "viewport",
   refreshKey,
   imgRef,
   onMetadata,
@@ -184,6 +192,8 @@ export function useTrackMetadata({
           size,
           originalName,
           controller.signal,
+          false,
+          priority,
         );
         if (!isMounted || controller.signal.aborted) return;
         // Fix G: the cover renders straight from a blob URL built with the
@@ -238,6 +248,9 @@ export function useTrackMetadata({
 
     let timerId: ReturnType<typeof setTimeout> | undefined;
     let deferCleanup: (() => void) | undefined;
+    // True once the defer's onFire ran (first-audio or the fallback): the async
+    // IDB probe must not schedule a SECOND fetch on top of it.
+    let deferFired = false;
     // C17: invalidates an IDB probe that is still in flight when this effect is
     // torn down (unmount / track change / retry). Only the probe path sets it.
     let cancelPendingProbe: (() => void) | undefined;
@@ -269,7 +282,12 @@ export function useTrackMetadata({
         {
           trackId: fileId,
           fallbackMs: METADATA_DEFER_FALLBACK_MS,
-          onFire: scheduleFetch,
+          onFire: () => {
+            // Recorded BEFORE fetching: the IDB probe may settle later and must
+            // see that the gate already opened.
+            deferFired = true;
+            scheduleFetch();
+          },
           // Why: a failed playback must not spend Drive quota on display-only
           // metadata for a dead track. Track change and unmount arrive here too,
           // through the controller abort in this effect's cleanup.
@@ -288,32 +306,46 @@ export function useTrackMetadata({
     } else {
       // C17: a mem MISS does not mean "no metadata yet". After a restart the
       // parsed row lives in IDB only, and waiting for first-audio (or the 9s
-      // fallback) repaints a cover/title that is already on disk. The probe is
-      // a primary-key existence check — no payload parse — and it must NOT
-      // block this effect: it runs async and either fetches (row exists, the
-      // debounce window still applies) or installs the SAME defer as before.
+      // fallback) repaints a cover/title that is already on disk.
+      //
+      // WHY the defer is installed FIRST and SYNCHRONOUSLY: the engine's
+      // `first-audio` for this track can arrive in the very next tick — the
+      // player is already running when this surface mounts, and PlayerBar /
+      // NowPlaying mount AFTER the play intent commits. Respecting an async IDB
+      // probe before subscribing made that window a dead zone: the event fired
+      // with no listener, so the fetch then waited for the 9s fallback and a
+      // cover/title that was available at once never painted. The probe is now
+      // only an OPTIMIZATION — an IDB hit beats the wait by tearing the defer
+      // down and fetching immediately.
       let probeSettled = false;
       cancelPendingProbe = () => {
         probeSettled = true;
       };
-      const afterProbe = (hasRow: boolean): void => {
-        // Cleanup already ran while the probe was in flight: this effect is
-        // gone (unmount) or superseded (track change / retry), so neither a
-        // fetch nor a defer may start from the late answer.
-        if (probeSettled || !isMounted || controller.signal.aborted) return;
-        if (hasRow) {
+      startDefer();
+      void hasCachedRow(fileId).then(
+        (hasRow) => {
+          // Cleanup already ran while the probe was in flight: this effect is
+          // gone (unmount) or superseded (track change / retry), so neither a
+          // fetch nor a defer teardown may happen from the late answer.
+          if (probeSettled || !isMounted || controller.signal.aborted) return;
+          // No persisted row: the defer already installed above IS the right
+          // gate. Defer already fired: its fetch is running (or debouncing), so
+          // a second one would double the range reads.
+          if (!hasRow || deferFired) return;
+          // IDB HIT: the parsed row is on disk, so waiting for audio would only
+          // delay a repaint. Drop the defer and fetch now — the consumer's
+          // debounce window still applies (scheduleFetch owns it).
+          deferCleanup?.();
+          deferCleanup = undefined;
           scheduleFetch();
-          return;
-        }
-        startDefer();
-      };
-      void hasCachedRow(fileId).then(afterProbe, () => {
-        // hasCachedRow already resolves `false` on its own DB failure; a
-        // rejection here is unexpected, and the conservative answer is the
-        // defer (it still fires on first-audio/the fallback) rather than a
-        // consumer left with no fetch at all.
-        afterProbe(false);
-      });
+        },
+        () => {
+          // hasCachedRow already degrades to `false` on its own DB failure, so a
+          // rejection here is unexpected. Keep the defer: it still fires on
+          // first-audio or the fallback, i.e. the consumer never ends up with no
+          // fetch at all.
+        },
+      );
     }
 
     return () => {
@@ -343,6 +375,7 @@ export function useTrackMetadata({
     originalName,
     debounceMs,
     deferUntilPlayback,
+    priority,
     refreshKey,
     attempt,
     imgRef,

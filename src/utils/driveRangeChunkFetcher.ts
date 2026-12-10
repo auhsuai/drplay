@@ -18,10 +18,16 @@
 // - Half-open: the admission gate grants exactly one probe (see
 //   driveRangeCircuitBreaker); this class asks once per logical operation.
 //
-// Timeout scope (explicit): REQUEST_TIMEOUT_MS starts when the request is
-// dispatched and covers the upstream request INCLUDING the response-body read.
-// It does NOT cover the queue wait in the app-wide semaphore — that wait is
-// cancelled by the caller's signal (see asyncLimit).
+// Timeout scope (explicit):
+// - REQUEST_TIMEOUT_MS bounds ONE dispatched attempt (request + body read).
+// - OP_DEADLINE_MS bounds ONE logical range operation from the moment it asks
+//   for a semaphore slot: queue wait + every attempt + every backoff sleep.
+//   Without it a 25-40 fetch mount queue could park an op for minutes before
+//   its 45s attempt timeout even started.
+//
+// Priority (Phase B5): ops carry a queue priority (playback > viewport >
+// background) that reorders DISPATCH only. Priority cannot starve a waiter
+// forever because every op aborts at OP_DEADLINE_MS.
 //
 // Metadata purpose marker: every request carries `X-DrPlay-Purpose: metadata`
 // so the service worker can bypass its audio byte cache (`drplay-bytes`).
@@ -40,7 +46,12 @@ import {
   releaseDriveCircuitProbe,
 } from "./driveRangeCircuitBreaker";
 import { captureError } from "./errorLog";
-import { backoffDelay, mergeWithTimeoutSignal, sleep } from "./retryDelay";
+import {
+  backoffDelay,
+  mergeAbortSignals,
+  mergeWithTimeoutSignal,
+  sleep,
+} from "./retryDelay";
 import { DRIVE_STREAM_PREFIX } from "./streamPrefetcher";
 
 export const CONCURRENCY = 3; // max app-wide concurrent range fetches
@@ -49,14 +60,33 @@ export const CONCURRENCY = 3; // max app-wide concurrent range fetches
 // 30s timeout aborted requests exactly AT that boundary, failing when Drive
 // was about to deliver. 45s clears the delay range with margin: a slow
 // success beats a fast timeout + placeholder (metadata fetch storm fix).
-// Scope: request + body (see the header comment).
+// Scope: ONE attempt, request + body (see the header comment).
 export const REQUEST_TIMEOUT_MS = 45_000;
+// Total budget for ONE logical range operation — queue wait + request + body,
+// retries and backoff sleeps included. REQUEST_TIMEOUT_MS stays the bound of a
+// single attempt; this is the bound of the whole op, so a queued op can never
+// wait for a slot longer than this (the metadata layer reports it as a
+// transient timeout instead of parking a card for minutes).
+export const OP_DEADLINE_MS = 60_000;
 export const MAX_RETRIES = 2; // extra attempts for 5xx/429 (total 3 tries)
 const TIMEOUT_RETRIES = 1; // extra attempt for timeouts (total 2 tries)
 const TOKENIZER_MODULE = "driveRangeTokenizer";
+/** Op deadline hit AFTER dispatch (request/body/backoff). */
+const OP_DEADLINE_MESSAGE = "metadata range op deadline exceeded";
+/** Op deadline hit while the op never got a semaphore slot (A4 queue wait). */
+const OP_DEADLINE_QUEUE_MESSAGE =
+  "metadata range op deadline exceeded while waiting for a slot";
 /** Marks metadata ranges for the service worker (bypasses drplay-bytes). */
 export const METADATA_PURPOSE_HEADER = "X-DrPlay-Purpose";
 export const METADATA_PURPOSE_VALUE = "metadata";
+
+// ---- Phase B5: queue priority. Higher wins; equal priorities stay FIFO.
+// A background op (stale-while-revalidate) must never overtake a playback read;
+// a viewport (grid/rail) read must never overtake the track being played.
+export const RANGE_PRIORITY_BACKGROUND = 0;
+export const RANGE_PRIORITY_VIEWPORT = 1;
+export const RANGE_PRIORITY_PLAYBACK = 2;
+export type RangeFetchPriority = 0 | 1 | 2;
 
 // ---- App-wide fetch throttle: at most CONCURRENCY range fetches in flight.
 const rangeFetchSemaphore = createSemaphore(CONCURRENCY);
@@ -194,6 +224,8 @@ export class RangeChunkFetcher {
    * succeed. Undefined means "no page-side auth retry".
    */
   private readonly authRefresh: (() => Promise<boolean>) | undefined;
+  /** Queue priority for every op of this tokenizer (B5; dispatch order only). */
+  private readonly priority: RangeFetchPriority;
   private readonly inflightChunks = new Map<number, Promise<Uint8Array>>();
 
   constructor(
@@ -201,16 +233,20 @@ export class RangeChunkFetcher {
     callerSignal: AbortSignal | undefined,
     onBytesFetched: (byteCount: number) => void,
     authRefresh?: () => Promise<boolean>,
+    priority: RangeFetchPriority = RANGE_PRIORITY_VIEWPORT,
   ) {
     this.fileId = fileId;
     this.callerSignal = callerSignal;
     this.onBytesFetched = onBytesFetched;
     this.authRefresh = authRefresh;
+    this.priority = priority;
   }
 
   async fetch(chunkStart: number, chunkEnd: number): Promise<Uint8Array> {
     const inFlight = this.inflightChunks.get(chunkStart);
     if (inFlight) {
+      // A joiner inherits the OWNER's deadline: the owner op aborts at
+      // OP_DEADLINE_MS, so the joined promise cannot outlive it either.
       const data = await inFlight;
       // Join only when the in-flight fetch covers this request. A prefetchRange
       // whose first chunk ends mid-chunk resolves short here — it has settled
@@ -219,45 +255,79 @@ export class RangeChunkFetcher {
       if (data.length >= chunkEnd - chunkStart + 1) return data;
       return this.fetch(chunkStart, chunkEnd);
     }
-    // A cancelled caller must not occupy a slot: the semaphore drops a queued
-    // waiter on abort instead of letting it drain a slot for a doomed request.
-    // Queue wait is measured OUTSIDE the per-request timeout (see the module
-    // header): it is reported in diagnostics only, never charged to TTFB.
+    // A4: ONE logical op owns a TOTAL deadline that starts HERE — before the
+    // queue wait. REQUEST_TIMEOUT_MS only bounds a dispatched attempt, so an op
+    // parked behind a 25-40 fetch mount queue could otherwise wait minutes and
+    // still get its full 45s afterwards.
     const enqueuedAt = nowMs();
-    const promise = rangeFetchSemaphore.run(async () => {
-      const queueWaitMs = nowMs() - enqueuedAt;
-      driveRangeStats.queueWaitMs += queueWaitMs;
-      const data = await this.fetchChunkWithRetry(
-        chunkStart,
-        chunkEnd,
-        queueWaitMs,
+    const deadlineAt = enqueuedAt + OP_DEADLINE_MS;
+    const deadlineController = new AbortController();
+    const deadlineTimer = setTimeout(() => {
+      deadlineController.abort(
+        new RangeFetchNetworkError("timeout", OP_DEADLINE_MESSAGE),
       );
-      // Charge the budget exactly once per real fetch — joiners never reach
-      // this line, so concurrent readers of one chunk cannot double-charge.
-      this.onBytesFetched(data.length);
-      driveRangeStats.bytes += data.length;
-      return data;
-    }, this.callerSignal);
+    }, OP_DEADLINE_MS);
+    // Queue wait is cancelled by EITHER the caller (cancellation — a doomed
+    // op must never drain a slot) or the op deadline (timeout); the semaphore
+    // rejects with the reason of whichever fired and fetch() normalizes it
+    // below.
+    const opSignal: AbortSignal =
+      mergeAbortSignals([this.callerSignal, deadlineController.signal]) ??
+      deadlineController.signal;
+    // Whether the queued task ever got dispatched (a deadline that fires while
+    // still QUEUED means no request was issued and no outcome was charged).
+    const opState = { taskStarted: false };
+    // Queue wait is measured OUTSIDE the per-attempt timeout: it is reported in
+    // diagnostics only, never charged to TTFB.
+    const promise = rangeFetchSemaphore.run(
+      async () => {
+        opState.taskStarted = true;
+        const queueWaitMs = nowMs() - enqueuedAt;
+        driveRangeStats.queueWaitMs += queueWaitMs;
+        const data = await this.fetchChunkWithRetry(
+          chunkStart,
+          chunkEnd,
+          queueWaitMs,
+          deadlineAt,
+          opSignal,
+          deadlineController.signal,
+        );
+        // Charge the budget exactly once per real fetch — joiners never reach
+        // this line, so concurrent readers of one chunk cannot double-charge.
+        this.onBytesFetched(data.length);
+        driveRangeStats.bytes += data.length;
+        return data;
+      },
+      opSignal,
+      this.priority,
+    );
     this.inflightChunks.set(chunkStart, promise);
     try {
       return await promise;
     } catch (err: unknown) {
-      // The semaphore rejects with the caller's RAW signal reason when the
-      // abort lands while queued. Normalize it to the typed `aborted` error
-      // so every cancellation path has ONE shape (and so a raw DOMException
-      // never leaks into fetchPipeline's classification).
-      if (
-        this.callerSignal?.aborted === true &&
-        !(err instanceof RangeFetchNetworkError)
-      ) {
+      // The semaphore rejects with the RAW reason of whichever signal aborted
+      // while queued. Normalize both shapes into the typed taxonomy so nothing
+      // raw reaches fetchPipeline's classifier.
+      if (this.isCallerAborted()) {
         driveRangeStats.aborted += 1;
         throw new RangeFetchNetworkError(
           "aborted",
           "Range fetch aborted by caller",
         );
       }
+      if (!opState.taskStarted && deadlineController.signal.aborted) {
+        // Deadline fired while the op was still QUEUED: no request was ever
+        // dispatched and no breaker outcome was charged yet. Report ONE
+        // transient timeout for the op — never "aborted" (the caller never
+        // cancelled) and never a raw error the pipeline would pin. Checked
+        // BEFORE the typed-error rethrow below: the deadline's own abort reason
+        // IS a RangeFetchNetworkError, and it must still be counted here.
+        driveRangeStats.queueWaitMs += nowMs() - enqueuedAt;
+        this.throwOpDeadline(chunkStart, chunkEnd, 0, "queue-wait");
+      }
       throw err;
     } finally {
+      clearTimeout(deadlineTimer);
       // Remove only our own entry: a fallback re-registration may have
       // replaced it while this fetch was settling.
       if (this.inflightChunks.get(chunkStart) === promise) {
@@ -295,10 +365,58 @@ export class RangeChunkFetcher {
     recordDriveFailure(signal);
   }
 
+  /**
+   * True when THIS operation was cancelled by its caller (unmount/navigation).
+   * A method (not an inline property read) so a preceding same-function check
+   * cannot narrow `callerSignal.aborted` for later checks in the op.
+   */
+  private isCallerAborted(): boolean {
+    return this.callerSignal?.aborted === true;
+  }
+
+  /**
+   * True when this logical op has spent its A4 budget (deadline fired, or the
+   * clock says the remaining time is gone).
+   */
+  private isOpDeadlineSpent(
+    deadlineAt: number,
+    deadlineSignal: AbortSignal,
+  ): boolean {
+    return deadlineSignal.aborted || nowMs() >= deadlineAt;
+  }
+
+  /**
+   * Single exit shape for an op that ran out of its TOTAL budget: ONE transient
+   * breaker outcome, the timeout counter, one diagnostic line and the typed
+   * `timeout` error. Deliberately NOT "aborted" — the caller never cancelled —
+   * and never a deterministic error the pipeline would pin per file.
+   */
+  private throwOpDeadline(
+    chunkStart: number,
+    chunkEnd: number,
+    attempt: number,
+    stage: "queue-wait" | "dispatched",
+  ): never {
+    driveRangeStats.timeouts += 1;
+    void captureError({
+      level: "warn",
+      source: TOKENIZER_MODULE,
+      message: `range-fetch-op-deadline (fileId=${this.fileId}, bytes=${String(chunkStart)}-${String(chunkEnd)}, stage=${stage}, deadlineMs=${String(OP_DEADLINE_MS)}, attempt=${String(attempt + 1)})`,
+    });
+    this.chargeOutcome("transient");
+    throw new RangeFetchNetworkError(
+      "timeout",
+      stage === "queue-wait" ? OP_DEADLINE_QUEUE_MESSAGE : OP_DEADLINE_MESSAGE,
+    );
+  }
+
   private async fetchChunkWithRetry(
     chunkStart: number,
     chunkEnd: number,
     queueWaitMs: number,
+    deadlineAt: number,
+    opSignal: AbortSignal,
+    deadlineSignal: AbortSignal,
   ): Promise<Uint8Array> {
     driveRangeStats.operations += 1;
     // ONE admission check per logical operation (see the breaker contract).
@@ -312,19 +430,32 @@ export class RangeChunkFetcher {
     let authRetried = false;
     const bytesLabel = `${String(chunkStart)}-${String(chunkEnd)}`;
     for (let attempt = 0; ; attempt += 1) {
+      // A4: never START an attempt the op has no budget left for (a retry after
+      // a slow first attempt must not open a fresh 45s window past the
+      // deadline).
+      if (this.isOpDeadlineSpent(deadlineAt, deadlineSignal)) {
+        this.throwOpDeadline(chunkStart, chunkEnd, attempt, "dispatched");
+      }
       requestsThisOp += 1;
       driveRangeStats.requests += 1;
       if (requestsThisOp > 1) driveRangeStats.retries += 1;
       const dispatchedAt = nowMs();
       let response: Response;
       try {
+        // Attempt scope = op signal (caller cancel + op deadline) + a timeout
+        // CLAMPED to the remaining op budget, so one attempt can never outlive
+        // the op deadline.
+        const attemptTimeoutMs = Math.min(
+          REQUEST_TIMEOUT_MS,
+          deadlineAt - nowMs(),
+        );
         response = await fetch(`${DRIVE_STREAM_PREFIX}${this.fileId}`, {
           headers: {
             Range: `bytes=${bytesLabel}`,
             [METADATA_PURPOSE_HEADER]: METADATA_PURPOSE_VALUE,
           },
           cache: "no-store",
-          signal: mergeWithTimeoutSignal(this.callerSignal, REQUEST_TIMEOUT_MS),
+          signal: mergeWithTimeoutSignal(opSignal, attemptTimeoutMs),
         });
       } catch (err: unknown) {
         const ttfbMs = nowMs() - dispatchedAt;
@@ -332,9 +463,9 @@ export class RangeChunkFetcher {
         // Caller-abort (unmount/navigation) is deliberate cancellation, not
         // a transient Drive failure: it must not feed the app-wide circuit
         // breaker and it is not a timeout either. Only the internal
-        // AbortSignal.timeout() fires AbortError with the caller signal still
-        // un-aborted — that one is a real timeout.
-        if (this.callerSignal?.aborted === true) {
+        // timeout/deadline signals fire AbortError with the caller signal still
+        // un-aborted — those are real timeouts (handled below).
+        if (this.isCallerAborted()) {
           driveRangeStats.aborted += 1;
           this.chargeOutcome(null);
           throw new RangeFetchNetworkError(
@@ -343,6 +474,12 @@ export class RangeChunkFetcher {
           );
         }
         if (isTimeoutLike(err)) {
+          // A4: when the aborted attempt was the OP DEADLINE (not the 45s
+          // attempt timeout), the op exit is the deadline one — reported once,
+          // without a retry and without a misleading 45s message.
+          if (this.isOpDeadlineSpent(deadlineAt, deadlineSignal)) {
+            this.throwOpDeadline(chunkStart, chunkEnd, attempt, "dispatched");
+          }
           driveRangeStats.timeouts += 1;
           void captureError({
             level: "warn",
@@ -355,14 +492,19 @@ export class RangeChunkFetcher {
             // The sleep is signal-cancellable: an abort mid-backoff rejects
             // at once and is then reported as a cancellation, not a timeout.
             try {
-              await sleep(backoffDelay(attempt), this.callerSignal);
+              await sleep(backoffDelay(attempt), opSignal);
             } catch {
-              driveRangeStats.aborted += 1;
-              this.chargeOutcome(null);
-              throw new RangeFetchNetworkError(
-                "aborted",
-                "Range fetch aborted by caller",
-              );
+              if (this.isCallerAborted()) {
+                driveRangeStats.aborted += 1;
+                this.chargeOutcome(null);
+                throw new RangeFetchNetworkError(
+                  "aborted",
+                  "Range fetch aborted by caller",
+                );
+              }
+              // The op deadline cut the backoff: same typed timeout exit (the
+              // attempt's own timeout was already counted above).
+              this.throwOpDeadline(chunkStart, chunkEnd, attempt, "dispatched");
             }
             continue;
           }
@@ -396,13 +538,18 @@ export class RangeChunkFetcher {
           // reset mid-body on a weak link) is a transient network failure.
           // A CALLER abort mid-body is deliberate cancellation: no breaker
           // evidence, same "aborted" exit shape as every other cancel path.
-          if (this.callerSignal?.aborted === true) {
+          if (this.isCallerAborted()) {
             driveRangeStats.aborted += 1;
             this.chargeOutcome(null);
             throw new RangeFetchNetworkError(
               "aborted",
               "Range fetch aborted by caller",
             );
+          }
+          // A body read cut by the OP DEADLINE is the deadline's timeout, not a
+          // mid-body connection reset.
+          if (this.isOpDeadlineSpent(deadlineAt, deadlineSignal)) {
+            this.throwOpDeadline(chunkStart, chunkEnd, attempt, "dispatched");
           }
           driveRangeStats.networkErrors += 1;
           void captureError({
@@ -468,15 +615,20 @@ export class RangeChunkFetcher {
           try {
             await sleep(
               backoffDelay(attempt, response.headers.get("Retry-After")),
-              this.callerSignal,
+              opSignal,
             );
           } catch {
-            driveRangeStats.aborted += 1;
-            this.chargeOutcome(null);
-            throw new RangeFetchNetworkError(
-              "aborted",
-              "Range fetch aborted by caller",
-            );
+            if (this.isCallerAborted()) {
+              driveRangeStats.aborted += 1;
+              this.chargeOutcome(null);
+              throw new RangeFetchNetworkError(
+                "aborted",
+                "Range fetch aborted by caller",
+              );
+            }
+            // Deadline cut the throttle backoff: a Retry-After can park this
+            // loop for up to 32s, i.e. right past the op budget.
+            this.throwOpDeadline(chunkStart, chunkEnd, attempt, "dispatched");
           }
           continue;
         }

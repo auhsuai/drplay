@@ -7,8 +7,12 @@ import {
   BudgetExceededError,
   DriveRangeTokenizer,
   HEAD_BYTES,
+  RANGE_PRIORITY_BACKGROUND,
+  RANGE_PRIORITY_PLAYBACK,
+  RANGE_PRIORITY_VIEWPORT,
   RangeFetchNetworkError,
   RangeNotSupportedError,
+  type RangeFetchPriority,
 } from "../driveRangeTokenizer";
 import {
   detectFormat,
@@ -37,7 +41,11 @@ import {
 } from "./constants";
 import { processCovers } from "./cover";
 import { refreshAccessTokenOnce, waitForSwTokenPush } from "./authRecovery";
-import type { CachedMetadata, MetadataOutcome } from "./types";
+import type {
+  CachedMetadata,
+  MetadataFetchPriority,
+  MetadataOutcome,
+} from "./types";
 import {
   hasEmbeddedDurationTag,
   logMetaWarn,
@@ -123,6 +131,22 @@ function cooldownMsFor(err: unknown): number | null {
   return null;
 }
 
+/**
+ * Maps the caller-facing metadata priority (B5) onto the range-fetch queue
+ * priority. Kept here — the only module that builds tokenizers — so neither
+ * types.ts nor the range layer has to know about the other's vocabulary.
+ */
+function toRangePriority(priority: MetadataFetchPriority): RangeFetchPriority {
+  switch (priority) {
+    case "playback":
+      return RANGE_PRIORITY_PLAYBACK;
+    case "background":
+      return RANGE_PRIORITY_BACKGROUND;
+    case "viewport":
+      return RANGE_PRIORITY_VIEWPORT;
+  }
+}
+
 async function getTrackMetadataImpl(
   fileId: string,
   token?: string,
@@ -138,7 +162,13 @@ async function getTrackMetadataImpl(
    * reads: that path has no cache read at all.
    */
   onStaleEntry?: (fileId: string) => void,
+  /**
+   * Queue priority of every range op of this op (B5): the track being played
+   * goes before visible cards, which go before background revalidation.
+   */
+  priority: MetadataFetchPriority = "viewport",
 ): Promise<CachedMetadata> {
+  const rangePriority = toRangePriority(priority);
   // fileId with no cached entry is undefined at runtime — guard it.
   // Size-aware (A2): the same guard shape as api.getTrackMetadata — an entry
   // stored for a different byte size cannot describe this version of the file.
@@ -255,6 +285,7 @@ async function getTrackMetadataImpl(
     let tokenizer = new DriveRangeTokenizer(fileId, parseSize, {
       ...(signal ? { abortSignal: signal } : {}),
       authRefresh,
+      priority: rangePriority,
     });
 
     // 2. Head fetch (one blind range request — 1.5MB or the whole file when
@@ -275,6 +306,7 @@ async function getTrackMetadataImpl(
         parseSize,
         signal,
         authRefresh,
+        rangePriority,
       );
     }
 
@@ -375,6 +407,7 @@ async function getTrackMetadataImpl(
           budgetBytes: TAG_BUDGET_MAX,
           budgetUsedBytes: tokenizer.loadedBytesCount,
           authRefresh,
+          priority: rangePriority,
         });
         metadata = await parseFromTokenizer(retryTokenizer, {
           skipCovers: true,

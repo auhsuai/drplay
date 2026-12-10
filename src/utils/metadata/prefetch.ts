@@ -3,6 +3,7 @@ import {
   DriveRangeTokenizer,
   RANGE_CHUNK,
   TAIL_BYTES,
+  type RangeFetchPriority,
 } from "../driveRangeTokenizer";
 import {
   ID3V2_HEADER_LEN,
@@ -80,6 +81,7 @@ async function prepareMp3Tokenizer(
   parseSize: number,
   signal?: AbortSignal,
   authRefresh?: () => Promise<boolean>,
+  priority?: RangeFetchPriority,
 ): Promise<DriveRangeTokenizer> {
   // ID3v2 tags are read WHOLE by music-metadata (one readToken of the tag
   // body) — an unusually large tag (e.g. a 25MB cover) blows the default
@@ -111,6 +113,9 @@ async function prepareMp3Tokenizer(
       // hook — a tag-body read is as likely to meet a stale SW token as the
       // head read that created this tokenizer.
       ...(authRefresh ? { authRefresh } : {}),
+      // B5: the replacement tokenizer of the SAME op inherits its queue
+      // priority — dropping it here would demote a playback read mid-op.
+      ...(priority !== undefined ? { priority } : {}),
     });
     // Re-seed the head chunk cache the fresh tokenizer lost: the parser
     // would otherwise re-read [0, HEAD_TAG_FETCH_BYTES) as ~24 separate

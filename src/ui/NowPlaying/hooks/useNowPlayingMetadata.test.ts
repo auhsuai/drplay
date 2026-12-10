@@ -329,6 +329,9 @@ describe("useNowPlayingMetadata — metadata deferred (TASK-3)", () => {
       undefined,
       "test-song.mp3",
       expect.any(AbortSignal),
+      false,
+      // B5: NowPlaying is a player surface.
+      "playback",
     );
     expect(result.current.coverUrl).toBe(BLOB_URL);
   });

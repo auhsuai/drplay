@@ -26,6 +26,19 @@ export type MetadataOutcome =
   | "circuit_open"
   | "cancelled";
 
+/**
+ * Queue priority of one metadata read (Phase B5). The range layer dispatches
+ * at most CONCURRENCY (3) fetches app-wide, so the ORDER matters when a whole
+ * grid mounts at once:
+ * - "playback": the track the player is on (PlayerBar/TrackInfo, NowPlaying,
+ *   the player's own duration prefetch) — dispatched first.
+ * - "viewport": a visible card/rail (the default) — dispatched after playback.
+ * - "background": stale-while-revalidate, i.e. work nobody is waiting on.
+ * Priority only reorders dispatch; it never changes cache/cooldown/outcome
+ * rules, and no waiter can be starved (every op has a 60s deadline).
+ */
+export type MetadataFetchPriority = "playback" | "viewport" | "background";
+
 export interface CachedMetadata {
   title: string;
   artist: string;

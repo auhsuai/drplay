@@ -3,7 +3,7 @@ import { raceWithAbortSignal } from "../apiClientShared";
 import { getMemCacheEntry, mergeFullPicture } from "./cache";
 import { INFLIGHT_TIMEOUT, META_MODULE } from "./constants";
 import { getTrackMetadataImpl } from "./fetchPipeline";
-import type { CachedMetadata } from "./types";
+import type { CachedMetadata, MetadataFetchPriority } from "./types";
 
 // In-flight dedupe entry. The shared work is bound to the entry's OWN
 // AbortController — never to a caller's signal: one consumer unmounting must
@@ -53,7 +53,17 @@ function scheduleStaleRevalidate(
   const key = inflightKey(fileId, size, name);
   if (staleRevalidating.has(key)) return;
   staleRevalidating.add(key);
-  void getTrackMetadata(fileId, token, size, name, undefined, true).then(
+  // B5: nobody is waiting on a revalidation of an entry the caller already
+  // has, so its range ops must never overtake a playback/viewport read.
+  void getTrackMetadata(
+    fileId,
+    token,
+    size,
+    name,
+    undefined,
+    true,
+    "background",
+  ).then(
     () => {
       staleRevalidating.delete(key);
     },
@@ -79,6 +89,12 @@ export async function getTrackMetadata(
   name?: string,
   signal?: AbortSignal,
   forceNetwork: boolean = false,
+  /**
+   * Queue priority of this read's range ops (B5): "playback" for the track the
+   * player is on, "viewport" (default) for a visible card, "background" for
+   * work nobody waits on. Order only — cache/cooldown rules are unchanged.
+   */
+  priority: MetadataFetchPriority = "viewport",
 ): Promise<CachedMetadata> {
   if (!forceNetwork) {
     // fileId with no cached entry is undefined at runtime — guard it.
@@ -129,6 +145,7 @@ export async function getTrackMetadata(
       }
       scheduleStaleRevalidate(fileId, token, size, name);
     },
+    priority,
   );
   const entry: InflightEntry = { promise, controller, refs: 1 };
   owner = entry;

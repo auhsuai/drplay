@@ -89,6 +89,9 @@ describe("PremiumCard metadata render", () => {
       1000,
       "my song.mp3",
       expect.any(Object),
+      false,
+      // B5: a card is a viewport consumer.
+      "viewport",
     );
     expect(container.querySelector("img")).toBeNull();
   });
