@@ -24,6 +24,11 @@ export const TOKEN_TIME_KEY = "drplay_token_time";
 // must serve the fallback before consulting the stale vault value — see
 // refreshTokenStore.readRefreshToken.
 export const REFRESH_TOKEN_NEWER_KEY = "drplay_refresh_token_newer";
+// Upload queue settings (P4): how many files upload at once, and the size of
+// one resumable-upload chunk in MiB. Both are plain numbers in storage and are
+// clamped on read — a hand-edited or stale value must never break an upload.
+export const UPLOAD_STREAMS_KEY = "drplay_upload_streams";
+export const UPLOAD_CHUNK_MIB_KEY = "drplay_upload_chunk_mib";
 
 export function getCurrentUserEmail(): string {
   try {
