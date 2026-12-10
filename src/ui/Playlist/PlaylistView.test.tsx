@@ -241,7 +241,7 @@ describe("PlaylistView debug empty trigger", () => {
     dispatchPlaylistEmpty();
 
     expect(screen.getByText("This playlist is empty")).not.toBeNull();
-    expect(screen.getByText("Songs you add will show up here.")).not.toBeNull();
+    expect(screen.getByText("Items you add will show up here.")).not.toBeNull();
     expect(screen.queryByText("Track 1")).toBeNull();
   });
 
@@ -789,13 +789,13 @@ describe("PlaylistView arrange mode + group drag reorder (Phase 4)", () => {
     const arrange = screen.getByRole("button", { name: "Arrange" });
     expect(arrange).toBeDisabled();
     fireEvent.click(arrange);
-    expect(screen.queryByText("Reorder songs")).toBeNull();
+    expect(screen.queryByText("Reorder items")).toBeNull();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Track 1" }));
     expect(screen.getByRole("button", { name: "Arrange" })).not.toBeDisabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Arrange" }));
-    expect(screen.getByText("Reorder songs")).not.toBeNull();
+    expect(screen.getByText("Reorder items")).not.toBeNull();
     expect(screen.getByTestId("playlist-arrange-toolbar")).not.toBeNull();
     // Giữ nguyên selection khi vào arrange mode.
     expect(screen.getByRole("checkbox", { name: "Track 1" })).toBeChecked();
@@ -825,7 +825,7 @@ describe("PlaylistView arrange mode + group drag reorder (Phase 4)", () => {
       ]);
     });
     // Vẫn ở arrange mode, indicator đã sạch, playback không bị đụng.
-    expect(screen.getByText("Reorder songs")).not.toBeNull();
+    expect(screen.getByText("Reorder items")).not.toBeNull();
     expect(screen.queryByTestId("playlist-drop-indicator")).toBeNull();
     expect(onPlay).not.toHaveBeenCalled();
   });
@@ -872,7 +872,7 @@ describe("PlaylistView arrange mode + group drag reorder (Phase 4)", () => {
         "Track 5",
       ]);
     });
-    expect(screen.getByText("Reorder songs")).not.toBeNull();
+    expect(screen.getByText("Reorder items")).not.toBeNull();
     expect(screen.getByRole("checkbox", { name: "Track 2" })).toBeChecked();
   });
 
@@ -927,7 +927,7 @@ describe("PlaylistView arrange mode + group drag reorder (Phase 4)", () => {
 
     expect(mocks.updatePlaylist).not.toHaveBeenCalled();
     expect(renderedTitles()).toEqual(["Track 1"]);
-    expect(screen.getByText("Reorder songs")).not.toBeNull();
+    expect(screen.getByText("Reorder items")).not.toBeNull();
   });
 
   it("kéo từ row không nằm trong group → không có drag, không persist", async () => {
@@ -955,7 +955,7 @@ describe("PlaylistView arrange mode + group drag reorder (Phase 4)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
 
-    expect(screen.queryByText("Reorder songs")).toBeNull();
+    expect(screen.queryByText("Reorder items")).toBeNull();
     expect(screen.queryByTestId("playlist-arrange-toolbar")).toBeNull();
     // Về select mode, selection giữ nguyên (convention: user có thể Remove/Arrange tiếp).
     expect(screen.getByTestId("queue-selection-toolbar")).not.toBeNull();
@@ -997,7 +997,7 @@ describe("PlaylistView arrange mode + group drag reorder (Phase 4)", () => {
       "Track 5",
     ]);
     expect(screen.getByRole("checkbox", { name: "Track 2" })).toBeChecked();
-    expect(screen.getByText("Reorder songs")).not.toBeNull();
+    expect(screen.getByText("Reorder items")).not.toBeNull();
   });
 
   it("order mới sống sót qua reload (playlists-updated) (Case 12)", async () => {

@@ -28,7 +28,7 @@
   "sidebar": {
     "home": "Trang chủ",
     "my_drive": "Drive của tôi",
-    "liked_songs": "Bài hát đã thích",
+    "liked_songs": "Đã thích",
     "create_playlist": "Tạo danh sách phát",
     "create_playlist_error": "Không tạo được danh sách phát. Thử lại nhé.",
     "settings": "Cài đặt",
@@ -139,32 +139,32 @@
     "col_size": "Kích thước"
   },
   "liked_songs": {
-    "title": "Bài hát đã thích",
-    "empty_title": "Bạn chưa thích bài hát nào",
-    "empty_subtitle": "Chạm vào biểu tượng trái tim ở bài hát để lưu vào đây.",
-    "add_failed": "Không thêm được bài hát vào Bài hát đã thích. Thử lại nhé.",
-    "remove_failed": "Không bỏ được bài hát khỏi Bài hát đã thích. Thử lại nhé."
+    "title": "Đã thích",
+    "empty_title": "Bạn chưa thích mục nào",
+    "empty_subtitle": "Chạm vào biểu tượng trái tim ở một mục để lưu vào đây.",
+    "add_failed": "Không thêm được mục này vào Đã thích. Thử lại nhé.",
+    "remove_failed": "Không bỏ được mục này khỏi Đã thích. Thử lại nhé."
   },
   "now_playing": {
     "progress": "Tiến độ phát"
   },
   "playlist_name": "Danh sách phát",
-  "song_one": "1 bài hát",
-  "song_other": "{{count}} bài hát",
+  "song_one": "1 mục",
+  "song_other": "{{count}} mục",
   "title": "Tiêu đề",
   "unknown_artist": "Chưa rõ nghệ sĩ",
   "view_all": "Xem tất cả",
   "playlist": {
     "delete_error": "Không xóa được danh sách phát. Thử lại nhé.",
-    "add_track_error": "Không thêm được bài hát vào danh sách phát. Thử lại nhé.",
-    "remove_track_error": "Không bỏ được bài hát khỏi danh sách phát. Thử lại nhé.",
+    "add_track_error": "Không thêm được mục này vào danh sách phát. Thử lại nhé.",
+    "remove_track_error": "Không bỏ được mục này khỏi danh sách phát. Thử lại nhé.",
     "update_error": "Không cập nhật được danh sách phát. Thử lại nhé.",
     "empty_state_title": "Danh sách phát chưa có bài nào",
-    "empty_state_subtitle": "Những bài bạn thêm sẽ xuất hiện ở đây.",
+    "empty_state_subtitle": "Những mục bạn thêm sẽ xuất hiện ở đây.",
     "select": "Chọn",
     "arrange": "Sắp xếp",
-    "arrange_mode": "Sắp xếp bài hát",
-    "arrange_hint": "Kéo các bài đã chọn đến vị trí bạn muốn.",
+    "arrange_mode": "Sắp xếp mục",
+    "arrange_hint": "Kéo các mục đã chọn đến vị trí bạn muốn.",
     "arrange_done": "Xong",
     "arrange_cancel": "Hủy",
     "change_cover": "Đổi ảnh bìa",
@@ -174,7 +174,7 @@
     "close": "Đóng",
     "prev": "Trang trước",
     "next": "Trang sau",
-    "remove_error": "Không bỏ được bài hát khỏi danh sách phát. Thử lại.",
+    "remove_error": "Không bỏ được mục này khỏi danh sách phát. Thử lại.",
     "load_error": "Không tải được danh sách phát. Thử lại.",
     "cover_invalid_type": "Hãy chọn một tệp ảnh.",
     "cover_too_large": "Ảnh phải có dung lượng từ 5 MB trở xuống.",
@@ -194,8 +194,8 @@
     "stream_unplayable": "Không thể phát trực tuyến tệp này theo cách thông thường. Nhấn Phát lần nữa để thử tiếp.",
     "advance_stopped": "Google Drive đang bận hoặc tạm thời hạn chế truy cập nên tính năng tự chuyển bài đã tạm dừng. Thử lại sau ít phút nhé.",
     "view_now_playing": "Mở màn hình đang phát",
-    "add_favorite": "Thêm vào Bài hát đã thích",
-    "remove_favorite": "Bỏ khỏi Bài hát đã thích",
+    "add_favorite": "Thêm vào Đã thích",
+    "remove_favorite": "Bỏ khỏi Đã thích",
     "exception_toast": "Đã xảy ra lỗi khi phát. Bạn có thể xem chi tiết trong Nhật ký lỗi ở phần Cài đặt.",
     "playback_failed": "Không phát được tệp này. Thử phát tệp khác nhé.",
     "reload_failed": "Trình phát chưa dừng được nên DrPlay không thể tải lại. Thử lại nhé.",
@@ -379,7 +379,7 @@
     "folder_item_count_other": "{{count}} mục"
   },
   "menu": {
-    "remove_from_liked": "Bỏ khỏi Bài hát đã thích",
+    "remove_from_liked": "Bỏ khỏi Đã thích",
     "add_to_playlist": "Thêm vào danh sách phát",
     "add_to_playlist_error": "Không thêm được mục này vào danh sách phát. Thử lại nhé.",
     "no_playlists": "Chưa có danh sách phát nào",
@@ -466,7 +466,7 @@
     "dark_mode": "Tối",
     "system_mode": "Theo hệ thống",
     "minimize_to_tray": "Thu nhỏ xuống khay hệ thống",
-    "metadata_fetch": "Lấy thông tin bài hát",
+    "metadata_fetch": "Lấy thông tin media",
     "skip_segments": "Đoạn bỏ qua",
     "data_management": "Quản lý dữ liệu",
     "trash": "Thùng rác",
@@ -614,14 +614,14 @@
   },
   "cache": {
     "label": {
-      "metadata": "Bộ nhớ đệm thông tin bài hát",
+      "metadata": "Bộ nhớ đệm thông tin media",
       "files": "Bộ nhớ đệm danh sách tệp",
       "covers": "Ảnh bìa và hình thu nhỏ",
       "prefetch": "Dữ liệu tải trước",
       "fallback_engine": "Trình phát dự phòng mpv.exe"
     }
   },
-  "song": "{{count}} bài hát",
+  "song": "{{count}} mục",
   "skip_segments": {
     "menu_open": "Đoạn bỏ qua…",
     "settings": {

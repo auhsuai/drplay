@@ -14,7 +14,7 @@ export const MY_DRIVE_TAB = "My Drive";
 export const TABS = {
   home: "Home",
   myDrive: MY_DRIVE_TAB,
-  likedSongs: "Liked Songs",
+  likedSongs: "Liked",
   settings: "Settings",
 } as const;
 

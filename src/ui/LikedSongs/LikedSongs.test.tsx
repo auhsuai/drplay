@@ -98,7 +98,7 @@ describe("LikedSongs debug empty trigger", () => {
     mocks.getFavorites.mockResolvedValue([TRACK]);
     renderView();
     expect(await screen.findByText("Liked Track 1")).not.toBeNull();
-    expect(screen.queryByText("No liked songs yet")).toBeNull();
+    expect(screen.queryByText("No liked items yet")).toBeNull();
   });
 
   it("dispatches LIKED_EMPTY -> empty state replaces the loaded list", async () => {
@@ -108,9 +108,9 @@ describe("LikedSongs debug empty trigger", () => {
 
     dispatchLikedEmpty();
 
-    expect(screen.getByText("No liked songs yet")).not.toBeNull();
+    expect(screen.getByText("No liked items yet")).not.toBeNull();
     expect(
-      screen.getByText("Tap the heart on a song to save it here."),
+      screen.getByText("Tap the heart on an item to save it here."),
     ).not.toBeNull();
     expect(screen.queryByText("Liked Track 1")).toBeNull();
   });
@@ -125,11 +125,11 @@ describe("LikedSongs debug empty trigger", () => {
     });
     // favorites starts empty (no skeleton branch exists), so the empty state
     // is already on screen while the real load is pending.
-    expect(screen.getByText("No liked songs yet")).not.toBeNull();
+    expect(screen.getByText("No liked items yet")).not.toBeNull();
 
     dispatchLikedEmpty();
 
-    expect(screen.getByText("No liked songs yet")).not.toBeNull();
+    expect(screen.getByText("No liked items yet")).not.toBeNull();
   });
 
   it("unmount -> dispatching LIKED_EMPTY is a no-op (listener cleaned up)", async () => {
@@ -184,7 +184,7 @@ describe("LikedSongs hover-reveal controls (P2-13a-7)", () => {
     renderView();
     await screen.findByText("Liked Track 1");
 
-    const unlike = screen.getByTitle("Remove from Liked Songs");
+    const unlike = screen.getByTitle("Remove from Liked");
     expect(unlike.parentElement?.className).toContain(
       "group-focus-within:opacity-100",
     );

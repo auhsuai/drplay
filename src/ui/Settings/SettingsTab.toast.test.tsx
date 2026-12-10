@@ -105,7 +105,7 @@ describe("Clear Cache flow renders a real success toast", () => {
     // Settings trigger → modal opens (all categories default-checked).
     fireEvent.click(screen.getByRole("button", { name: "Clear app data" }));
     const modal = await screen.findByTestId("cache-manager-modal");
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     fireEvent.click(
       within(modal).getByRole("button", { name: "Clear app data" }),
     );

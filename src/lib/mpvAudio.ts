@@ -664,7 +664,7 @@ export class MpvAudioController {
     e: unknown,
     trackIdOverride?: string,
     code: string = "network_interrupted",
-    message: string = "Không phát được bài hát này, hãy thử lại.",
+    message: string = "Không phát được tệp này, hãy thử lại.",
   ): void {
     // Why (F8-6): one failure surface per attempt — a crash mid-loadfile
     // fires both onEngineClosed and the command-rejection catch, and only

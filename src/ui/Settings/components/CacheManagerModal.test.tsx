@@ -123,7 +123,7 @@ describe("CacheManagerModal", () => {
 
   it("lists all 4 categories with formatted sizes and all checked by default", async () => {
     renderOpen();
-    expect(await screen.findByText("Song information cache")).toBeTruthy();
+    expect(await screen.findByText("Media information cache")).toBeTruthy();
     expect(screen.getByText("File list cache")).toBeTruthy();
     expect(screen.getByText("Covers and thumbnails")).toBeTruthy();
     expect(screen.getByText("Preloaded data")).toBeTruthy();
@@ -156,7 +156,7 @@ describe("CacheManagerModal", () => {
     renderOpen();
 
     // Rows render from CACHE_CATEGORY_LABELS right away, no "Loading…" row.
-    expect(screen.getByText("Song information cache")).toBeTruthy();
+    expect(screen.getByText("Media information cache")).toBeTruthy();
     expect(screen.getByText("File list cache")).toBeTruthy();
     expect(screen.getByText("Covers and thumbnails")).toBeTruthy();
     expect(screen.getByText("Preloaded data")).toBeTruthy();
@@ -179,7 +179,7 @@ describe("CacheManagerModal", () => {
 
   it("uses a custom checkbox with a visible unchecked border (Material-style)", async () => {
     renderOpen();
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     const first = screen.getAllByRole("checkbox")[0] as HTMLInputElement;
     // appearance-none + gray border are the contract that makes the unchecked
     // state visible instead of the native accent color.
@@ -189,7 +189,7 @@ describe("CacheManagerModal", () => {
 
   it("disables the Clear button when every category is unchecked", async () => {
     renderOpen();
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     const checkboxes = screen.getAllByRole("checkbox");
     checkboxes.forEach((cb) => fireEvent.click(cb));
     expect(
@@ -202,7 +202,7 @@ describe("CacheManagerModal", () => {
   it("calls clearAppCache with only the still-checked categories", async () => {
     vi.mocked(clearAppCache).mockResolvedValue(undefined);
     renderOpen();
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     const checkboxes = screen.getAllByRole("checkbox");
     const coversCheckbox = checkboxes[1];
     if (coversCheckbox === undefined) throw new Error("expected checkbox");
@@ -220,7 +220,7 @@ describe("CacheManagerModal", () => {
   it("Cancel closes the modal without clearing anything", async () => {
     const onClose = vi.fn();
     renderOpen(onClose);
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(clearAppCache).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe("CacheManagerModal", () => {
     vi.mocked(clearAppCache).mockResolvedValue(undefined);
     const onClose = vi.fn();
     renderOpen(onClose);
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     fireEvent.click(screen.getByRole("button", { name: "Clear app data" }));
     await waitFor(() => {
       expect(showSuccessToast).toHaveBeenCalledWith("App data cleared.");
@@ -242,7 +242,7 @@ describe("CacheManagerModal", () => {
   it("shows an error toast and stays open when clearing fails", async () => {
     vi.mocked(clearAppCache).mockRejectedValue(new Error("boom"));
     renderOpen();
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     fireEvent.click(screen.getByRole("button", { name: "Clear app data" }));
     await waitFor(() => {
       expect(showErrorToast).toHaveBeenCalledWith(
@@ -258,7 +258,7 @@ describe("CacheManagerModal", () => {
   it("closes on Escape keydown", async () => {
     const onClose = vi.fn();
     renderOpen(onClose);
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -266,14 +266,14 @@ describe("CacheManagerModal", () => {
   it("closes on overlay click", async () => {
     const onClose = vi.fn();
     renderOpen(onClose);
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     fireEvent.click(screen.getByTestId("cache-manager-overlay"));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("exposes the visible title as the dialog's accessible name", async () => {
     renderOpen();
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
     expect(screen.getByRole("dialog", { name: "Clear app data" })).toBeTruthy();
   });
 
@@ -285,7 +285,7 @@ describe("CacheManagerModal", () => {
     const onClose = vi.fn();
     try {
       const { rerender } = renderOpen(onClose);
-      await screen.findByText("Song information cache");
+      await screen.findByText("Media information cache");
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: "Cancel" }),
       );
@@ -334,7 +334,7 @@ describe("CacheManagerModal — mpv.exe fallback engine row", () => {
   it("does NOT render the fallback row when the fallback is not installed", async () => {
     vi.mocked(getFallbackEngineSize).mockResolvedValue(null);
     renderOpen();
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
 
     expect(screen.queryByText("mpv.exe fallback engine")).toBeNull();
     expect(screen.queryByTestId("fallback-engine-checkbox")).toBeNull();
@@ -477,7 +477,7 @@ describe("CacheManagerModal — mpv.exe fallback engine row", () => {
   // (7) Title/confirm copy, localized from the en resources.
   it("renders the renamed dialog title and confirm button", async () => {
     renderOpen();
-    await screen.findByText("Song information cache");
+    await screen.findByText("Media information cache");
 
     expect(screen.getByRole("dialog", { name: "Clear app data" })).toBeTruthy();
     expect(

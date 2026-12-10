@@ -336,7 +336,7 @@ describe("SettingsTab metadata fetch toggle", () => {
   it("renders the toggle checked by default when storage is empty", () => {
     render(<SettingsTab {...baseProps} />);
     const checkbox = screen.getByRole<HTMLInputElement>("checkbox", {
-      name: "Fetch song information",
+      name: "Fetch media information",
     });
     expect(checkbox.checked).toBe(true);
   });
@@ -344,7 +344,7 @@ describe("SettingsTab metadata fetch toggle", () => {
   it("persists OFF to localStorage when toggled off", () => {
     render(<SettingsTab {...baseProps} />);
     const checkbox = screen.getByRole<HTMLInputElement>("checkbox", {
-      name: "Fetch song information",
+      name: "Fetch media information",
     });
 
     fireEvent.click(checkbox);
@@ -356,7 +356,7 @@ describe("SettingsTab metadata fetch toggle", () => {
     localStorage.setItem(KEY, "false");
     render(<SettingsTab {...baseProps} />);
     const checkbox = screen.getByRole<HTMLInputElement>("checkbox", {
-      name: "Fetch song information",
+      name: "Fetch media information",
     });
     expect(checkbox.checked).toBe(false);
   });
