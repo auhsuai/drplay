@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 
 import { createSemaphore, type Semaphore } from "./asyncLimit";
 import { captureError } from "./errorLog";
@@ -7,41 +7,22 @@ import {
   resetUploadEventsForTests,
   subscribeUploads,
 } from "./uploadEvents";
+import { markCancelled, markPaused, markUploading } from "./uploadJobState";
 import {
-  applyUploadProgress,
-  failJob,
-  markCancelled,
-  markPaused,
-  markSucceeded,
-  markUploading,
-} from "./uploadJobState";
-import {
-  buildUploadRequest,
   createUploadJob,
-  isJobCancelled,
   isTerminalStatus,
   snapshotJob,
-  toUploadJobError,
   validateFileInput,
   type UploadFileInput,
   type UploadJob,
-  type UploadProgressEvent,
-  type UploadResultEvent,
 } from "./uploadJobTypes";
-import {
-  ensurePathRegistered,
-  resetPathGatesForTests,
-  resolveToken,
-} from "./uploadPathGate";
+import { resetPathGatesForTests } from "./uploadPathGate";
 import {
   adoptUploadSession,
   resetUploadSessionPersistForTests,
 } from "./uploadSessionPersist";
-import {
-  effectiveChunkBytes,
-  getUploadChunkMib,
-  getUploadStreams,
-} from "./uploadSettings";
+import { getUploadStreams } from "./uploadSettings";
+import { runUploadJob } from "./uploadRunJob";
 
 // Upload queue / scheduler (P4): the public entry point for uploads.
 //
@@ -62,8 +43,8 @@ import {
 // - `invoke` never escapes: every call is caught and folded into the job.
 //
 // Job vocabulary (types, validation, error mapping) lives in uploadJobTypes.ts,
-// the per-job fs-scope + token preflight in uploadPathGate.ts, and every status
-// write in uploadJobState.ts.
+// the per-file worker body in uploadRunJob.ts, the per-job fs-scope + token
+// preflight in uploadPathGate.ts, and every status write in uploadJobState.ts.
 
 const LOG_SOURCE = "uploadQueue";
 
@@ -96,57 +77,6 @@ function semaphoreFor(size: number): Semaphore {
   return created;
 }
 
-/** Runs ONE upload to completion. Never throws: every outcome is folded into
- *  the job, so the pool can always move on. */
-async function runJob(job: UploadJob): Promise<void> {
-  try {
-    await ensurePathRegistered(job);
-    if (isJobCancelled(job)) return;
-
-    const tokenOutcome = await resolveToken();
-    if (isJobCancelled(job)) return;
-    if (!tokenOutcome.ok) {
-      failJob(job, tokenOutcome.error);
-      return;
-    }
-
-    // One Channel per job: a stale event from a previous upload can never
-    // update this one (same contract as the download hooks).
-    const channel = new Channel<UploadProgressEvent>((event) => {
-      applyUploadProgress(job, event);
-    });
-
-    // chunk x streams is the queue's RAM ceiling; effectiveChunkBytes lowers
-    // the chunk when the user's combination would exceed it. A restored session
-    // keeps the chunk size it was persisted with (0/undefined = decide now).
-    const chunkSize =
-      job.chunkSize && job.chunkSize > 0
-        ? job.chunkSize
-        : effectiveChunkBytes(getUploadStreams(), getUploadChunkMib());
-    job.chunkSize = chunkSize;
-
-    // Status is already "uploading": `pump` set it before handing the job
-    // over, so a re-entrant pass can never pick the same file twice. The
-    // invoke lasts for the whole transfer, not just the start.
-    await invoke<UploadResultEvent>("start_file_upload", {
-      request: buildUploadRequest(job, tokenOutcome.token, chunkSize),
-      onProgress: channel,
-    });
-
-    if (isJobCancelled(job)) return;
-    markSucceeded(job);
-  } catch (err: unknown) {
-    const error = toUploadJobError(err);
-    if (isJobCancelled(job) || error.code === "cancelled") {
-      // A cancelled upload is not a failure: the user asked for it, and the
-      // Rust command reports the cancellation through this same error path.
-      markCancelled(job);
-      return;
-    }
-    failJob(job, error);
-  }
-}
-
 /** Next job the pool may start: first queued entry in enqueue order. */
 function nextQueuedJob(): UploadJob | null {
   for (const id of order) {
@@ -177,18 +107,18 @@ function pump(): void {
       const job = nextQueuedJob();
       if (!job) return;
 
-      // Remove it from the queue BEFORE the worker starts: `runJob` awaits the
-      // fs scope and the token first, and until the status changes this job
-      // still reads as `queued` - a later pass would dispatch the same file
-      // twice.
+      // Remove it from the queue BEFORE the worker starts: `runUploadJob`
+      // awaits the fs scope and the token first, and until the status changes
+      // this job still reads as `queued` - a later pass would dispatch the same
+      // file twice.
       markUploading(job);
       // Reserve synchronously, so this loop can never overshoot even though
       // `semaphore.run` hands out its slot on a microtask.
       activeCount += 1;
       void semaphore
-        .run(() => runJob(job))
+        .run(() => runUploadJob(job))
         .catch((err: unknown) => {
-          // runJob folds its own failures; this is belt-and-braces so a
+          // runUploadJob folds its own failures; this is belt-and-braces so a
           // surprise throw can never leak a slot.
           void captureError({
             level: "error",
@@ -318,6 +248,42 @@ export async function cancelJob(id: string): Promise<boolean> {
   // file; a running job's own finally does the same when it settles.
   pump();
   return true;
+}
+
+/**
+ * Forgets every job that FINISHED — uploaded (`succeeded`) or abandoned
+ * (`cancelled`) — and tells the UI once.
+ *
+ * P10: the panel used to keep a row per finished file forever, so eleven
+ * uploads left eleven dead rows. The two statuses dropped here are exactly the
+ * ones with nothing left to do: a `succeeded` row only holds a check mark, and a
+ * `cancelled` row cannot be resumed (the queue forgot its session on the way
+ * out), so both are pure history.
+ *
+ * Deliberately NOT dropped:
+ * - `failed` — its row is the only route back to a retry (`retryInput`);
+ * - `queued` / `uploading` / `paused` — the bytes are still owed.
+ *
+ * Idempotent: with nothing finished it returns before notifying, so a caller
+ * may fire it blindly.
+ */
+export function clearFinishedJobs(): void {
+  const finished = new Set(
+    order.filter((id) => {
+      const status = jobs.get(id)?.status;
+      return status === "succeeded" || status === "cancelled";
+    }),
+  );
+  if (finished.size === 0) return;
+  for (const id of finished) {
+    jobs.delete(id);
+  }
+  // Rebuild `order` instead of splicing per id: one pass, and the surviving jobs
+  // keep their enqueue order.
+  const kept = order.filter((id) => !finished.has(id));
+  order.length = 0;
+  order.push(...kept);
+  notifyUploadsNow();
 }
 
 export { subscribeUploads };

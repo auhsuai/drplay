@@ -16,6 +16,7 @@ import type { TFunction } from "i18next";
 import { UploadPanel } from "./UploadPanel";
 import {
   cancelJob,
+  clearFinishedJobs,
   enqueueUploads,
   pauseJob,
   resumeJob,
@@ -28,6 +29,7 @@ vi.mock("../../../utils/uploadQueue", () => ({
   resumeJob: vi.fn(() => Promise.resolve(true)),
   cancelJob: vi.fn(() => Promise.resolve(true)),
   enqueueUploads: vi.fn(() => []),
+  clearFinishedJobs: vi.fn(),
 }));
 
 // Resolve keys against the shipped English copy (same stub as
@@ -92,6 +94,12 @@ function job(over: Partial<UploadJob>): UploadJob {
 
 type PanelProps = Parameters<typeof UploadPanel>[0];
 
+/** P10: a settled panel collapses to one sentence, so row-level behaviour is
+ *  asserted with the list opened first — exactly the path a user takes. */
+function expandDetails(): void {
+  fireEvent.click(screen.getByTestId("upload-panel-details-toggle"));
+}
+
 function renderPanel(over: Partial<PanelProps> = {}) {
   const props: PanelProps = {
     open: true,
@@ -115,6 +123,7 @@ beforeEach(() => {
   vi.mocked(resumeJob).mockClear();
   vi.mocked(cancelJob).mockClear();
   vi.mocked(enqueueUploads).mockClear();
+  vi.mocked(clearFinishedJobs).mockClear();
 });
 
 afterEach(() => {
@@ -210,6 +219,8 @@ describe("UploadPanel", () => {
         job({ id: "gone", status: "cancelled", uploaded: 400, total }),
       ],
     });
+    // P10: a settled panel collapses; the row is still one click away.
+    expandDetails();
 
     const done = screen.getByTestId("upload-job-ok-size");
     expect(done.textContent).toBe("44.9 MB");
@@ -350,6 +361,8 @@ describe("UploadPanel", () => {
 
   it("shows a check instead of controls for a finished job", () => {
     renderPanel({ jobs: [job({ id: "ok", status: "succeeded" })] });
+    // P10: settled -> collapsed; the row itself is unchanged once opened.
+    expandDetails();
 
     const row = screen.getByTestId("upload-job-ok");
     expect(within(row).getByTestId("upload-job-ok-done")).toBeTruthy();
@@ -614,5 +627,125 @@ describe("UploadPanel", () => {
     expect(live().textContent).toBe(
       copy("upload.title_done", { done: 1, total: 1 }),
     );
+  });
+});
+
+describe("UploadPanel - collapse when finished (P10)", () => {
+  /** The case the user reported: eleven uploads, eleven permanent rows. */
+  function elevenSucceeded(): UploadJob[] {
+    return Array.from({ length: 11 }, (_unused, index) =>
+      job({
+        id: `ok-${String(index)}`,
+        status: "succeeded",
+        uploaded: 1000,
+      }),
+    );
+  }
+
+  const rows = () => screen.queryAllByRole("listitem");
+
+  it("replaces eleven finished rows with one sentence", () => {
+    renderPanel({ jobs: elevenSucceeded() });
+
+    expect(screen.getByTestId("upload-panel-summary").textContent).toBe(
+      copy("upload.summary_done", { count: 11 }),
+    );
+    expect(screen.getByTestId("upload-panel-details-toggle").textContent).toBe(
+      en.upload.show_details,
+    );
+    // Not one row is rendered: this is what used to grow forever.
+    expect(rows()).toHaveLength(0);
+    expect(screen.queryByTestId("upload-job-ok-0")).toBeNull();
+  });
+
+  it("opens the full list on 'Show details' and folds it back", () => {
+    renderPanel({ jobs: elevenSucceeded() });
+
+    fireEvent.click(screen.getByTestId("upload-panel-details-toggle"));
+
+    expect(rows()).toHaveLength(11);
+    expect(screen.getByTestId("upload-panel-details-toggle").textContent).toBe(
+      en.upload.hide_details,
+    );
+
+    fireEvent.click(screen.getByTestId("upload-panel-details-toggle"));
+
+    expect(rows()).toHaveLength(0);
+    expect(screen.getByTestId("upload-panel-details-toggle").textContent).toBe(
+      en.upload.show_details,
+    );
+  });
+
+  it("comes back collapsed after the panel is closed and reopened", () => {
+    const { rerender } = renderPanel({ jobs: elevenSucceeded() });
+    expandDetails();
+    expect(rows()).toHaveLength(11);
+
+    // Closing only hides the panel (the transfer must survive); reopening it
+    // must NOT resume an expansion the user has already left behind.
+    rerender({ open: false });
+    rerender({ open: true });
+
+    expect(rows()).toHaveLength(0);
+    expect(screen.getByTestId("upload-panel-details-toggle").textContent).toBe(
+      en.upload.show_details,
+    );
+  });
+
+  it("keeps the failed rows on screen even while collapsed", () => {
+    const failed = job({ id: "bad", status: "failed", uploaded: 0 });
+    renderPanel({ jobs: [...elevenSucceeded().slice(0, 10), failed] });
+
+    expect(screen.getByTestId("upload-panel-summary").textContent).toBe(
+      copy("upload.summary_partial", { done: 10, total: 11, failed: 1 }),
+    );
+    // A collapsed failure would hide the only route to a retry.
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId("upload-job-bad").dataset.status).toBe("failed");
+    expect(screen.getByTestId("upload-job-bad-retry")).toBeTruthy();
+    expect(screen.queryByTestId("upload-job-ok-0")).toBeNull();
+  });
+
+  it("shows every row again when the queue is still running", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "run", status: "uploading" }),
+        job({ id: "ok", status: "succeeded" }),
+      ],
+    });
+
+    expect(screen.queryByTestId("upload-panel-summary")).toBeNull();
+    expect(screen.queryByTestId("upload-panel-details-toggle")).toBeNull();
+    expect(rows()).toHaveLength(2);
+  });
+
+  it("offers 'Clear completed' only once a job has finished", () => {
+    const { rerender } = renderPanel({
+      jobs: [job({ id: "run", status: "uploading" })],
+    });
+    expect(screen.queryByTestId("upload-panel-clear-finished")).toBeNull();
+
+    rerender({
+      jobs: [
+        job({ id: "run", status: "uploading" }),
+        job({ id: "ok", status: "succeeded" }),
+      ],
+    });
+    const button = screen.getByTestId("upload-panel-clear-finished");
+    expect(button.textContent).toBe(en.upload.clear_finished);
+    // A plain action, not a destructive one: no red paint.
+    expect(button.className).not.toContain("text-red");
+
+    fireEvent.click(button);
+
+    expect(clearFinishedJobs).toHaveBeenCalledTimes(1);
+    // It never cancels anything on the way out.
+    expect(cancelJob).not.toHaveBeenCalled();
+  });
+
+  it("counts a cancelled job as something to clear", () => {
+    renderPanel({ jobs: [job({ id: "gone", status: "cancelled" })] });
+
+    expect(screen.getByTestId("upload-panel-clear-finished")).toBeTruthy();
   });
 });

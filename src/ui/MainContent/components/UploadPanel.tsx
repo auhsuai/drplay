@@ -1,22 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
-import { RotateCcw, Upload, X } from "lucide-react";
+import { Upload, X } from "lucide-react";
 
 import { formatBytes } from "../../../utils/formatBytes";
-import {
-  cancelJob,
-  enqueueUploads,
-  type UploadJob,
-} from "../../../utils/uploadQueue";
+import type { UploadJob } from "../../../utils/uploadQueue";
 import { formatUploadEta } from "../../../utils/uploadThroughput";
-import { UploadJobRow } from "./upload/UploadJobRow";
+import { UploadPanelBody } from "./upload/UploadPanelBody";
+import { UploadPanelFooter } from "./upload/UploadPanelFooter";
 import {
-  CANCEL_ALL_CONFIRM_MS,
   areAllTerminal,
   hasLiveJobs,
-  isCancelableStatus,
   panelTitleState,
-  retryInput,
   totalProgress,
 } from "./upload/uploadPanelModel";
 
@@ -38,6 +32,12 @@ import {
  * What it deliberately does NOT mirror: the download panel's preview/tick mode.
  * An upload has nothing to preview (the files are already on disk and the queue
  * has accepted them), so this panel opens straight onto live jobs.
+ *
+ * P10: once the queue settles the body collapses to one summary line (plus any
+ * failed rows) behind a "Show details" toggle — a finished session used to leave
+ * one permanent row per file. The collapse is a per-visit view: reopening the
+ * panel always starts folded. The queue-wide buttons live in
+ * `UploadPanelFooter.tsx`.
  */
 interface UploadPanelProps {
   open: boolean;
@@ -70,6 +70,9 @@ export function UploadPanel({
     };
   }, [open, onClose]);
 
+  // P10: the "Show details" flag lives in `UploadPanelBody`, which unmounts with
+  // the panel — every reopening starts folded, with no effect to reset it here.
+
   const title = panelTitleState(jobs);
   const titleText =
     title.kind === "uploading"
@@ -99,33 +102,9 @@ export function UploadPanel({
     wasAllTerminalRef.current = allTerminal;
   }, [open, allTerminal, titleText]);
 
-  // "Cancel all" is a two-step action, armed in place instead of behind a modal:
-  // the panel is not modal (B1), and cancelling cannot resume — the bytes already
-  // sent are gone. Arm, flip the label, disarm on its own after 3s / on blur /
-  // on Escape.
-  //
-  // The arm is stored against the SET of cancellable job ids, not a boolean: if
-  // those jobs finish (or new ones arrive) while the button is armed, the
-  // signature no longer matches and the button silently falls back to its safe
-  // label — no effect needed to clean up stale state.
-  const cancelable = jobs.filter((job) => isCancelableStatus(job.status));
-  const cancelableKey = cancelable.map((job) => job.id).join("|");
-  const [armedKey, setArmedKey] = useState<string | null>(null);
-  const isCancelAllArmed = armedKey !== null && armedKey === cancelableKey;
-  useEffect(() => {
-    if (armedKey === null) return;
-    const timer = window.setTimeout(() => {
-      setArmedKey(null);
-    }, CANCEL_ALL_CONFIRM_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [armedKey]);
-
   if (!open) return null;
 
   const doneCount = jobs.filter((job) => job.status === "succeeded").length;
-  const failed = jobs.filter((job) => job.status === "failed");
   // Bytes still owed by jobs that are not finished: a cancelled or failed row
   // no longer contributes to "time left".
   const remainingBytes = jobs.reduce((sum, job) => {
@@ -137,15 +116,6 @@ export function UploadPanel({
   // Byte-weighted across the queue, and only while something is moving: a
   // finished panel must be free of bars.
   const progress = hasLiveJobs(jobs) ? totalProgress(jobs) : null;
-
-  const handleCancelAll = () => {
-    if (!isCancelAllArmed) {
-      setArmedKey(cancelableKey);
-      return;
-    }
-    setArmedKey(null);
-    for (const job of cancelable) void cancelJob(job.id);
-  };
 
   // The shell declares `role="region"` explicitly, mirroring DownloadPanel's
   // explicit `role="dialog"` and giving the tests a role in the DOM instead of
@@ -241,65 +211,11 @@ export function UploadPanel({
             {t("upload.queue_empty")}
           </p>
         ) : (
-          <ul>
-            {jobs.map((job) => (
-              <UploadJobRow key={job.id} job={job} t={t} />
-            ))}
-          </ul>
+          <UploadPanelBody jobs={jobs} t={t} />
         )}
       </div>
 
-      <div className="flex items-center gap-3 px-4 py-3 border-t border-gray-200 dark:border-white/10">
-        {cancelable.length > 0 && (
-          <button
-            type="button"
-            data-testid="upload-panel-cancel-all"
-            aria-label={
-              isCancelAllArmed
-                ? t("upload.cancel_all_confirm")
-                : t("upload.cancel_all")
-            }
-            onClick={handleCancelAll}
-            onBlur={() => {
-              setArmedKey(null);
-            }}
-            onKeyDown={(e) => {
-              // Esc disarms the button (the panel's own Esc handler still
-              // closes the panel — that contract is unchanged).
-              if (e.key === "Escape") setArmedKey(null);
-            }}
-            className="mr-auto px-3 py-2 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-xl transition-colors"
-          >
-            {isCancelAllArmed
-              ? t("upload.cancel_all_confirm")
-              : t("upload.cancel_all")}
-          </button>
-        )}
-        {failed.length > 0 && (
-          <button
-            type="button"
-            data-testid="upload-panel-retry-all"
-            aria-label={t("upload.retry_all")}
-            onClick={() => {
-              for (const job of failed) {
-                enqueueUploads([retryInput(job)], job.parentId);
-              }
-            }}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
-          >
-            <RotateCcw className="w-4 h-4" />
-            {t("upload.retry_all")}
-          </button>
-        )}
-        <button
-          type="button"
-          aria-label={t("common.close")}
-          onClick={onClose}
-          className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
-        >
-          {t("common.close")}
-        </button>
-      </div>
+      <UploadPanelFooter jobs={jobs} onClose={onClose} t={t} />
     </section>
   );
 }

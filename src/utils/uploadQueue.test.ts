@@ -10,6 +10,7 @@ import {
 import {
   MAX_UPLOAD_FILE_BYTES,
   cancelJob,
+  clearFinishedJobs,
   enqueueUploads,
   getUploadJobs,
   pauseJob,
@@ -329,7 +330,99 @@ describe("uploadQueue — controls", () => {
   });
 });
 
-describe("uploadQueue — path scope + token", () => {
+describe("uploadQueue - clearFinishedJobs (P10)", () => {
+  /** Builds one queue holding every status at once: 3 files in flight, then one
+   *  of them uploaded, one failed, one cancelled, one paused, and the rest
+   *  spread over `uploading`/`queued`. */
+  async function seedEveryStatus(): Promise<void> {
+    setUploadStreams(3);
+    const ids = enqueueUploads(
+      Array.from({ length: 7 }, (_unused, index) =>
+        file(`f${String(index)}.mp3`),
+      ),
+      "folder-1",
+    );
+    await settle();
+    // 0,1,2 uploading — 3..6 queued.
+    await resolveStart(ids[0] ?? ""); // 0 succeeded, 3 takes the slot
+    await rejectStart(ids[1] ?? "", {
+      code: "network",
+      message: "network: a network error occurred", // 1 failed, 4 takes the slot
+    });
+    await cancelJob(ids[2] ?? ""); // 2 cancelled (its slot frees when it settles)
+    await pauseJob(ids[3] ?? ""); // 3 paused (keeps its slot)
+    expect(statuses()).toEqual([
+      "succeeded",
+      "failed",
+      "cancelled",
+      "paused",
+      "uploading",
+      "queued",
+      "queued",
+    ]);
+  }
+
+  it("drops the finished jobs and keeps every job that still has work", async () => {
+    await seedEveryStatus();
+
+    clearFinishedJobs();
+
+    // The failed row survives because it is the only route back to a retry; the
+    // paused/uploading/queued rows survive because their bytes are still owed.
+    const remaining = getUploadJobs();
+    expect(remaining.length).toBe(5);
+    expect(remaining.map((job) => job.status)).toEqual([
+      "failed",
+      "paused",
+      "uploading",
+      "queued",
+      "queued",
+    ]);
+    expect(statuses()).not.toContain("succeeded");
+    expect(statuses()).not.toContain("cancelled");
+    // Order survived for the rows that stayed: enqueue order, not Map order.
+    expect(remaining.map((job) => job.fileName)).toEqual([
+      "f1.mp3",
+      "f3.mp3",
+      "f4.mp3",
+      "f5.mp3",
+      "f6.mp3",
+    ]);
+  });
+
+  it("notifies once, and not at all when nothing is finished", async () => {
+    await seedEveryStatus();
+    const listener = vi.fn();
+    subscribeUploads(listener);
+
+    clearFinishedJobs();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // Idempotent: the second call has nothing to remove, so it must stay quiet.
+    clearFinishedJobs();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("is a no-op on an empty queue and on a queue with only live jobs", async () => {
+    const listener = vi.fn();
+    subscribeUploads(listener);
+
+    clearFinishedJobs();
+    expect(listener).not.toHaveBeenCalled();
+
+    setUploadStreams(1);
+    enqueueUploads([file("a.mp3")], "folder-1");
+    await settle();
+    listener.mockClear();
+
+    clearFinishedJobs();
+    expect(listener).not.toHaveBeenCalled();
+    expect(getUploadJobs()).toHaveLength(1);
+    expect(getUploadJobs()[0]?.status).toBe("uploading");
+  });
+});
+
+describe("uploadQueue - path scope + token", () => {
   it("registers a file path once, even across enqueues", async () => {
     // 4 streams so all three jobs are in flight at once: the dedupe has to
     // hold for concurrent uploads of the same path, not just sequential ones.

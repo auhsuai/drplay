@@ -169,3 +169,82 @@ export function panelTitleState(jobs: UploadJob[]): PanelTitle {
   if (failed > 0) return { kind: "partial", done, total, failed };
   return { kind: "done", done, total };
 }
+
+/** A job that is finished and will never move again: uploaded, or abandoned by
+ *  the user. Both are pure history — a cancelled upload cannot even be resumed,
+ *  since the queue forgets its session — so both may be hidden by the collapse
+ *  and deleted by "Clear completed". */
+export function isFinishedStatus(status: UploadJobStatus): boolean {
+  return status === "succeeded" || status === "cancelled";
+}
+
+export type PanelSummary = "done" | "partial";
+
+export interface PanelDisplayModel {
+  /** `null` while anything can still move: the panel then keeps its full list.
+   *  Otherwise the panel shows one sentence instead of the finished rows. */
+  summary: PanelSummary | null;
+  /** Files that reached Drive (the same count the title uses). */
+  done: number;
+  failed: number;
+  total: number;
+  /** The rows to render when the panel is collapsed. Never contains a failure. */
+  listJobs: UploadJob[];
+  /** How many rows the summary stands in for. */
+  hiddenCount: number;
+}
+
+/**
+ * What the panel bodies down to once the queue settles (P10).
+ *
+ * Eleven finished uploads used to leave eleven permanent rows, so the panel grew
+ * with the session and pushed the footer (and "Retry all") out of reach. The
+ * rule below keeps the list only where it carries information:
+ *
+ * - anything still `queued`/`uploading`/`paused` -> no summary, full list. A
+ *   collapsing panel mid-flight would hide the row the user is watching.
+ * - everything settled, no failure -> `"done"`: the summary alone.
+ * - everything settled, at least one failure -> `"partial"`: the summary PLUS
+ *   the failed rows. A failure is never hidden: its row owns the retry button,
+ *   and it is the only record of which file did not make it.
+ *
+ * `done` counts `succeeded` only (matching `panelTitleState`), while
+ * `hiddenCount` also counts `cancelled` rows — those are hidden too, but the app
+ * must not claim it uploaded them.
+ */
+export function panelDisplayModel(jobs: UploadJob[]): PanelDisplayModel {
+  const total = jobs.length;
+  const done = jobs.filter((job) => job.status === "succeeded").length;
+  const failedJobs = jobs.filter((job) => job.status === "failed");
+  const finished = jobs.filter((job) => isFinishedStatus(job.status)).length;
+
+  // An empty queue is not a finished one: the panel shows its empty state.
+  if (total === 0 || !jobs.every((job) => isTerminalStatus(job.status))) {
+    return {
+      summary: null,
+      done,
+      failed: failedJobs.length,
+      total,
+      listJobs: jobs,
+      hiddenCount: 0,
+    };
+  }
+  if (failedJobs.length > 0) {
+    return {
+      summary: "partial",
+      done,
+      failed: failedJobs.length,
+      total,
+      listJobs: failedJobs,
+      hiddenCount: finished,
+    };
+  }
+  return {
+    summary: "done",
+    done,
+    failed: 0,
+    total,
+    listJobs: [],
+    hiddenCount: finished,
+  };
+}
