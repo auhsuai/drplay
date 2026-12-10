@@ -661,6 +661,38 @@ function makeFetchMock(
   return { mock, calls };
 }
 
+// A server/proxy that IGNORES the Range header: every request — with or without
+// a Range header — answers 200 carrying the WHOLE fixture. This is what
+// /drive-stream/ does when a proxy strips Range, and it is why the pipeline must
+// not treat a 200 as "this file is unsupported".
+// Records `canceled` per call so a test can prove the fetcher DROPS the
+// unconsumed 200 body (otherwise the whole file downloads twice: once in the
+// background of the abandoned head response, once in the explicit full GET).
+function makeRangeIgnoredFetchMock(fileBytes: Uint8Array) {
+  const calls: Array<{ url: string; range: string | null; canceled: boolean }> =
+    [];
+  const mock = vi.fn((url: RequestInfo | URL, init?: RequestInit) => {
+    const range = new Headers(init?.headers).get("Range");
+    const record = { url: urlName(url), range, canceled: false };
+    calls.push(record);
+    return Promise.resolve({
+      status: 200,
+      ok: true,
+      body: {
+        cancel: () => {
+          record.canceled = true;
+          return Promise.resolve();
+        },
+      },
+      // Every 200 response carries the full file; only the non-Range request's
+      // body is actually read.
+      arrayBuffer: () => Promise.resolve(fileBytes.slice().buffer),
+    });
+  });
+  vi.stubGlobal("fetch", mock);
+  return { mock, calls };
+}
+
 // Total payload bytes over the wire for a call list (each Range is inclusive).
 // C13 uses it to prove that ONE metadata op (head tokenizer + raised-budget /
 // cover-salvage tokenizer) never spends more than TAG_BUDGET_MAX in total.
@@ -1161,12 +1193,19 @@ describe("getTrackMetadata real metadata fetch", () => {
     );
   });
 
-  it("non-206 response falls back to a v:9 placeholder", async () => {
-    makeFetchMock(new Uint8Array(0), { forceStatus: 200 });
+  // A 200 to a Range request means the server/proxy DROPPED the Range header.
+  // The pipeline now answers that by buffering the file with ONE plain GET and
+  // parsing it from memory; this mock returns a 200 with an EMPTY body, so the
+  // full GET yields zero bytes and the parse is what fails (deterministic →
+  // v:9 pinned placeholder with a warn), not the Range refusal.
+  it("200 with an empty body (Range ignored, nothing to parse) falls back to a v:9 placeholder", async () => {
+    const { mock } = makeFetchMock(new Uint8Array(0), { forceStatus: 200 });
     const { getTrackMetadata } = await fresh();
 
     const r = await getTrackMetadata("no206-id", "tok", 2048, "no206.mp3");
     expect(r.v).toBe(V_PLACEHOLDER);
+    // Head (Range, ignored) + full GET (no Range).
+    expect(mock).toHaveBeenCalledTimes(2);
     expect(vi.mocked(captureError)).toHaveBeenCalledWith(
       expect.objectContaining({ level: "warn" }),
     );
@@ -1312,6 +1351,118 @@ describe("getTrackMetadata real metadata fetch", () => {
     expect(r.title).toBe("My Song");
     expect(r.artist).toBe("Unknown Artist");
     expect(r.v).toBe(8);
+  });
+});
+
+// ---- Server/proxy ignores the Range header (answers 200 instead of 206).
+//
+// Before B6 a 200 response was classified as "unsupported" and PINNED a v:9
+// placeholder for the session. For a file inside the whole-file cap the bytes
+// are still deliverable: ONE plain GET is buffered and parsed from memory, so
+// the outcome stays "success". Above the cap the label stays "unsupported" (the
+// server refused to honor Range) but the result must NOT be pinned — the server
+// config can change, and a pinned placeholder would survive it.
+describe("getTrackMetadata when the server ignores Range (200)", () => {
+  const fresh = () => import("./metadata");
+
+  it("small MP3: ONE full GET without Range, body of the ignored 200 canceled, parsed v:8", async () => {
+    const fixture = buildMp3Fixture(
+      "Ignored Title",
+      "Ignored Artist",
+      "Ignored Album",
+    );
+    const { mock, calls } = makeRangeIgnoredFetchMock(fixture);
+    const { getTrackMetadata } = await fresh();
+
+    const r = await getTrackMetadata(
+      "range-ignored-id",
+      "tok",
+      2048,
+      "ignored.mp3",
+    );
+
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    expect(r.title).toBe("Ignored Title");
+    expect(r.artist).toBe("Ignored Artist");
+    expect(r.outcome).toBe("success");
+    // Exactly two requests: the head range (answered 200) + the full GET.
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(calls[0]?.range).toBe("bytes=0-2047");
+    // The abandoned 200 body must be dropped, not left downloading.
+    expect(calls[0]?.canceled).toBe(true);
+    // The fallback GET sends NO Range header at all.
+    expect(calls[1]?.range).toBeNull();
+    expect(calls[1]?.url).toContain("/drive-stream/range-ignored-id");
+  });
+
+  it("m4a faststart: parsed whole from bytes, still streamable, no files.update", async () => {
+    const fixture = buildM4aFaststart(200_000);
+    const { mock } = makeRangeIgnoredFetchMock(fixture);
+    const { getTrackMetadata } = await fresh();
+
+    const r = await getTrackMetadata(
+      "range-ignored-m4a",
+      "tok",
+      200_000,
+      "ok.m4a",
+    );
+
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    expect(r.title).toBe("ok");
+    expect(r.streamUnplayable).toBeUndefined();
+    expect(filesUpdate).not.toHaveBeenCalled();
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it("above the whole-file cap: v:9 unsupported but NOT pinned, cooldown gates the re-mount", async () => {
+    const fixture = buildMp3Fixture("Big", "Big Artist", "Big Album");
+    // The declared size is what decides: no full GET is even attempted.
+    const size = 30 * 1024 * 1024;
+    const { mock } = makeRangeIgnoredFetchMock(fixture);
+    const { getTrackMetadata, metadataCache } = await fresh();
+
+    const r = await getTrackMetadata(
+      "range-ignored-big",
+      "tok",
+      size,
+      "big.mp3",
+    );
+
+    expect(r.v).toBe(V_PLACEHOLDER);
+    expect(r.outcome).toBe("unsupported");
+    expect(r.size).toBe(size);
+    // ONE request only: the head range. No whole-file download was attempted.
+    expect(mock).toHaveBeenCalledTimes(1);
+    // NOT pinned: a server/proxy that starts honoring Range again must recover.
+    expect(metadataCache.get("range-ignored-big")).toBeUndefined();
+    // A cooldown was set, so a re-mount inside the window issues no request.
+    const again = await getTrackMetadata(
+      "range-ignored-big",
+      "tok",
+      size,
+      "big.mp3",
+    );
+    expect(again.v).toBe(V_PLACEHOLDER);
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
+
+  it("a normal 206 server keeps the single-request head fetch (no full GET)", async () => {
+    const fixture = buildMp3Fixture(
+      "Range Title",
+      "Range Artist",
+      "Range Album",
+    );
+    const { mock, calls } = makeFetchMock(fixture);
+    const { getTrackMetadata } = await fresh();
+
+    const r = await getTrackMetadata("normal-range-id", "tok", 2048, "n.mp3");
+
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    expect(r.title).toBe("Range Title");
+    // Pinned guard against the fallback firing on a healthy server: the small
+    // file is fully served by the head request, so there is no second GET.
+    expect(mock).toHaveBeenCalledTimes(1);
+    expect(calls.every((c) => c.range !== null)).toBe(true);
   });
 });
 

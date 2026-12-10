@@ -1,4 +1,4 @@
-import { parseFromTokenizer } from "music-metadata";
+import { parseBuffer, parseFromTokenizer } from "music-metadata";
 import type { IAudioMetadata } from "music-metadata";
 import { db } from "../../db/db";
 import { captureError } from "../errorLog";
@@ -65,6 +65,7 @@ import {
   prefetchM4aTailRange,
   prepareMp3Tokenizer,
 } from "./prefetch";
+import { fetchWholeFileBytes, FULL_GET_MAX_BYTES } from "./wholeFileBytes";
 
 /**
  * Maps a thrown pipeline error to the explicit lifecycle outcome.
@@ -75,6 +76,10 @@ import {
  *   deterministic failure: provisional + short auth cooldown.
  * - Everything else deterministic (unsupported/http_error/parse/budget) is
  *   final.
+ * Exception to "final" for `unsupported`: a Range request answered with 200
+ * (server/proxy dropped the Range header) still LABELS the outcome
+ * "unsupported", but it is the SERVER's behavior, not this file's — the catch in
+ * getTrackMetadataImpl gives it a cooldown instead of a pin.
  */
 function outcomeForError(err: unknown): MetadataOutcome {
   if (err instanceof RangeFetchNetworkError) {
@@ -108,6 +113,17 @@ function outcomeForError(err: unknown): MetadataOutcome {
  */
 function isAuthError(err: unknown): boolean {
   return err instanceof RangeNotSupportedError && err.status === 401;
+}
+
+/**
+ * True when the server/proxy answered a Range request with 200, i.e. it DROPPED
+ * the Range header and started sending the whole file. That is a statement about
+ * the SERVER, not about this file: for a small file the bytes are still there
+ * (see wholeFileBytes), and even above the buffer cap the result must not be
+ * pinned forever — the server/proxy config can change under a stable fileId.
+ */
+function isRangeIgnored(err: unknown): boolean {
+  return err instanceof RangeNotSupportedError && err.status === 200;
 }
 
 /**
@@ -292,12 +308,30 @@ async function getTrackMetadataImpl(
     //    smaller): format detection + m4a box walk + a typical ID3v2 tag
     //    body in the SAME request. The old 128KB head made every file whose
     //    tag spilled past it re-fetch the head region from byte 0.
-    const head = await tokenizer.prefetchHead(
-      Math.min(HEAD_TAG_FETCH_BYTES, parseSize),
-    );
+    //
+    //    Range-ignored fallback: a 200 answer means the server/proxy dropped
+    //    the Range header and sent the WHOLE file. For a file inside the
+    //    whole-file cap that is not a failure — the bytes are already here, so
+    //    ONE plain GET (no Range) is buffered and everything below parses from
+    //    memory instead of through the tokenizer. Above the cap the outcome
+    //    stays "unsupported" (see the catch below), just never pinned.
+    let wholeFileBytes: Uint8Array | null = null;
+    let head: Uint8Array;
+    try {
+      head = await tokenizer.prefetchHead(
+        Math.min(HEAD_TAG_FETCH_BYTES, parseSize),
+      );
+    } catch (e: unknown) {
+      if (!isRangeIgnored(e) || size > FULL_GET_MAX_BYTES) throw e;
+      wholeFileBytes = await fetchWholeFileBytes(fileId, signal);
+      head = wholeFileBytes.subarray(
+        0,
+        Math.min(HEAD_TAG_FETCH_BYTES, wholeFileBytes.length),
+      );
+    }
     format = detectFormat(head, name);
 
-    if (format === "mp3") {
+    if (format === "mp3" && wholeFileBytes === null) {
       tokenizer = await prepareMp3Tokenizer(
         tokenizer,
         fileId,
@@ -310,7 +344,7 @@ async function getTrackMetadataImpl(
       );
     }
 
-    if (format === "flac") {
+    if (format === "flac" && wholeFileBytes === null) {
       await prefetchFlacPictureRemainder(
         tokenizer,
         fileId,
@@ -323,6 +357,9 @@ async function getTrackMetadataImpl(
     if (format === "aac") {
       // ADTS has no embedded tags and music-metadata would scan the whole
       // stream for duration — skip parsing entirely, no further fetch.
+      // Unchanged by the whole-file fallback: an ADTS file has nothing to parse
+      // even from memory, so the placeholder stays (the byte buffer already
+      // spent by the fallback is accepted, not re-fetched).
       const placeholder = makePlaceholder(safeName, size, "unsupported");
       setMetadataCache(fileId, placeholder);
       return placeholder;
@@ -342,7 +379,9 @@ async function getTrackMetadataImpl(
         size,
       );
       m4aNonFaststart = walk.mdatBeforeMoov && !walk.moovBeforeMdat;
-      if (m4aNonFaststart) {
+      // The tail prewarm only serves the parser's EOF probe through the
+      // tokenizer; a whole-file buffer (below) needs no range warm-up at all.
+      if (m4aNonFaststart && wholeFileBytes === null) {
         await prefetchM4aTailRange(tokenizer, fileId, size);
       }
     }
@@ -360,68 +399,81 @@ async function getTrackMetadataImpl(
     // exceeded (text salvaged by the skipCovers re-parse) — surfaces as the
     // explicit "partial" outcome instead of a silent success.
     let coverDegraded = false;
-    try {
-      metadata = await parseFromTokenizer(tokenizer, {
-        skipCovers: false,
-        // duration:false: music-metadata only stream-scans frames for a
-        // duration when this flag is set (MpegParser.js:419-421) — that scan
-        // is the 51-request/255s range-fetch storm on VBR-no-Xing MP3s.
-        // Durations still arrive without it: Xing/LAME are set
-        // unconditionally (MpegParser.js:544-551) and CBR is derived from the
-        // file size in finalize() (MpegParser.js:298-307, quit at 407-414).
-        // Accepted loss: VBR-no-Xing MP3s (and Ogg tail-page scans) report
-        // duration 0 / estimated instead of a scan-derived value.
-        duration: false,
-        // Skips the ID3v1/APE post-header EOF probe (AbstractID3Parser skips
-        // it when tags were already found, hasAny()) — the probe range-fetched
-        // the REAL file tail (fileInfo.size is the real size on non-clamped
-        // files): one extra request per parse, gone. ID3v1-only files (no
-        // ID3v2 tag → hasAny() false) still probe and parse their tag.
-        skipPostHeaders: true,
-      });
-    } catch (e: unknown) {
-      if (e instanceof BudgetExceededError) {
-        coverDegraded = true;
-        // Expected degradation, not a failure: the skipCovers retry below
-        // salvages the text metadata, so this is informational by design
-        // (logMetaWarn pins level "warn" — this site deliberately logs lower).
-        await captureError({
-          level: "info",
-          source: META_MODULE,
-          message: `cover-degraded-budget (fileId=${fileId}, size=${String(size)}): cover read exceeded range budget, cover skipped, text metadata kept (entry v:8): ${classifyMetaError(e).message}`,
-          kind: "BudgetExceededError",
-        });
-        // Re-parse with covers skipped on a FRESH tokenizer: the old one has
-        // exhausted its fetch budget (even its tail-scan would throw again).
-        // A fresh budget plus ignore()-advancing past the cover reads only the
-        // tag region — no full-file download. The retry needs the raised
-        // TAG_BUDGET_MAX (32MB) budget: skipCovers still parses the whole
-        // ID3v2 tag up-front, so a 20-32MB tag blows the 20MB default on the
-        // second attempt too and falls to the placeholder.
-        // C13: the retry INHERITS what this op already spent, so the whole op
-        // stays under TAG_BUDGET_MAX (a fresh 32MB on top of the ~20MB the
-        // first tokenizer just burned let one op push ~52MB through the
-        // network and thrash the 8MB chunk LRU).
-        const retryTokenizer = new DriveRangeTokenizer(fileId, parseSize, {
-          ...(signal ? { abortSignal: signal } : {}),
-          budgetBytes: TAG_BUDGET_MAX,
-          budgetUsedBytes: tokenizer.loadedBytesCount,
-          authRefresh,
-          priority: rangePriority,
-        });
-        metadata = await parseFromTokenizer(retryTokenizer, {
-          skipCovers: true,
-          // Same duration:false rationale as the initial parse above — the
-          // retry must not re-introduce the audio-region scan.
+    if (wholeFileBytes !== null) {
+      // Range ignored ⇒ the WHOLE file is already in RAM: parse the buffer
+      // directly instead of walking a tokenizer over a server that would keep
+      // answering 200. No tokenizer means no range read and no fetch budget, so
+      // coverDegraded can never be true here (there is no budget to degrade):
+      // the covers come straight out of the same buffer.
+      metadata = await parseBuffer(
+        wholeFileBytes,
+        { size: wholeFileBytes.length },
+        { skipCovers: false, duration: false, skipPostHeaders: true },
+      );
+    } else {
+      try {
+        metadata = await parseFromTokenizer(tokenizer, {
+          skipCovers: false,
+          // duration:false: music-metadata only stream-scans frames for a
+          // duration when this flag is set (MpegParser.js:419-421) — that scan
+          // is the 51-request/255s range-fetch storm on VBR-no-Xing MP3s.
+          // Durations still arrive without it: Xing/LAME are set
+          // unconditionally (MpegParser.js:544-551) and CBR is derived from the
+          // file size in finalize() (MpegParser.js:298-307, quit at 407-414).
+          // Accepted loss: VBR-no-Xing MP3s (and Ogg tail-page scans) report
+          // duration 0 / estimated instead of a scan-derived value.
           duration: false,
+          // Skips the ID3v1/APE post-header EOF probe (AbstractID3Parser skips
+          // it when tags were already found, hasAny()) — the probe range-fetched
+          // the REAL file tail (fileInfo.size is the real size on non-clamped
+          // files): one extra request per parse, gone. ID3v1-only files (no
+          // ID3v2 tag → hasAny() false) still probe and parse their tag.
           skipPostHeaders: true,
         });
-        // C14: every later step must use the tokenizer that still HAS budget.
-        // The exhausted one would throw on its next range op (the m4a tail
-        // scan below), turning a degraded cover into a failed fetch.
-        tokenizer = retryTokenizer;
-      } else {
-        throw e;
+      } catch (e: unknown) {
+        if (e instanceof BudgetExceededError) {
+          coverDegraded = true;
+          // Expected degradation, not a failure: the skipCovers retry below
+          // salvages the text metadata, so this is informational by design
+          // (logMetaWarn pins level "warn" — this site deliberately logs lower).
+          await captureError({
+            level: "info",
+            source: META_MODULE,
+            message: `cover-degraded-budget (fileId=${fileId}, size=${String(size)}): cover read exceeded range budget, cover skipped, text metadata kept (entry v:8): ${classifyMetaError(e).message}`,
+            kind: "BudgetExceededError",
+          });
+          // Re-parse with covers skipped on a FRESH tokenizer: the old one has
+          // exhausted its fetch budget (even its tail-scan would throw again).
+          // A fresh budget plus ignore()-advancing past the cover reads only the
+          // tag region — no full-file download. The retry needs the raised
+          // TAG_BUDGET_MAX (32MB) budget: skipCovers still parses the whole
+          // ID3v2 tag up-front, so a 20-32MB tag blows the 20MB default on the
+          // second attempt too and falls to the placeholder.
+          // C13: the retry INHERITS what this op already spent, so the whole op
+          // stays under TAG_BUDGET_MAX (a fresh 32MB on top of the ~20MB the
+          // first tokenizer just burned let one op push ~52MB through the
+          // network and thrash the 8MB chunk LRU).
+          const retryTokenizer = new DriveRangeTokenizer(fileId, parseSize, {
+            ...(signal ? { abortSignal: signal } : {}),
+            budgetBytes: TAG_BUDGET_MAX,
+            budgetUsedBytes: tokenizer.loadedBytesCount,
+            authRefresh,
+            priority: rangePriority,
+          });
+          metadata = await parseFromTokenizer(retryTokenizer, {
+            skipCovers: true,
+            // Same duration:false rationale as the initial parse above — the
+            // retry must not re-introduce the audio-region scan.
+            duration: false,
+            skipPostHeaders: true,
+          });
+          // C14: every later step must use the tokenizer that still HAS budget.
+          // The exhausted one would throw on its next range op (the m4a tail
+          // scan below), turning a degraded cover into a failed fetch.
+          tokenizer = retryTokenizer;
+        } else {
+          throw e;
+        }
       }
     }
 
@@ -520,7 +572,10 @@ async function getTrackMetadataImpl(
         // and running it on a tokenizer that just salvaged itself out of
         // BudgetExceededError can only re-throw into a noisy
         // `m4a-tail-scan-failed` warn.
-        if (!coverDegraded) {
+        // Whole-file buffer: the file was parsed COMPLETE from RAM, so the scan
+        // (a log-only moov confirmation) has nothing left to confirm and would
+        // only talk to a server that ignores Range again.
+        if (!coverDegraded && wholeFileBytes === null) {
           await prefetchAndScanM4aTail(tokenizer, fileId, size);
         }
       }
@@ -573,6 +628,17 @@ async function getTrackMetadataImpl(
       `metadata-fetch-failed (fileId=${fileId}, size=${String(size)}, format=${format}, outcome=${outcome}): ${classifyMetaError(e).message}`,
       classifyMetaError(e).name,
     );
+    // Range ignored AND the file is above the whole-file cap: the server/
+    // proxy dropped the Range header, so a range fetch cannot work — but the
+    // label stays "unsupported" while the result must NOT be pinned. The
+    // refusal belongs to the SERVER config, not to this file: a proxy that
+    // starts honoring Range again (or a smaller re-upload under the same
+    // fileId) must be able to recover. A cooldown gives that recovery a later
+    // attempt without re-hanging every re-mount in the meantime.
+    if (isRangeIgnored(e) && size > FULL_GET_MAX_BYTES) {
+      setNetworkCooldown(fileId, Date.now() + METADATA_NETWORK_COOLDOWN_MS);
+      return placeholder;
+    }
     // Phase A4 — cooldown policy:
     // - transient_failure (timeout/network/rate_limited): genuine transient
     //   problem → per-file cooldown so re-mounts do not re-hang the card.

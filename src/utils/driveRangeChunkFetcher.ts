@@ -655,6 +655,17 @@ export class RangeChunkFetcher {
         );
       }
       driveRangeStats.httpErrors += 1;
+      // 200 = the server/proxy IGNORED the Range header and started streaming
+      // the WHOLE file into this response. Nothing below reads this body (the
+      // pipeline decides whether to re-fetch the file whole), so drop it now —
+      // an unconsumed body keeps downloading in the background and would eat
+      // the user's bandwidth twice. Only 200 carries a full-file body; a 4xx/416
+      // body is small and left untouched. `cancel()` can reject on an
+      // already-locked/errored stream, and that rejection is not actionable —
+      // the classification below is what the caller needs.
+      if (response.status === 200) {
+        void response.body?.cancel().catch(() => undefined);
+      }
       void captureError({
         level: "warn",
         source: TOKENIZER_MODULE,
