@@ -11,6 +11,7 @@ import {
   patchUploadSession,
   pruneExpiredUploadSessions,
   putUploadSession,
+  wipeUploadSessionsForUser,
 } from "./uploadSessionStore";
 
 // The store is called from the scheduler's synchronous paths (progress events,
@@ -239,5 +240,56 @@ describe("uploadSessionStore — failure containment", () => {
     ).resolves.toBeUndefined();
     await expect(deleteUploadSession("up-1")).resolves.toBeUndefined();
     expect(captureError).toHaveBeenCalledTimes(2);
+  });
+});
+
+// Logout account-boundary wipe (P11): a row holds the resumable session URI — a
+// WRITE CREDENTIAL for one Drive file — so it must not outlive the account that
+// created it. Account-scoped like every other path here, never rejects on a
+// Dexie failure (logout is fire-and-forget), and never logs the URI.
+describe("uploadSessionStore — wipeUploadSessionsForUser (logout)", () => {
+  it("removes every row of the logged-out account and keeps other accounts' rows", async () => {
+    await db.uploadSessions.bulkPut([
+      row(),
+      row({ uploadId: "up-2", status: "paused" }),
+      row({ uploadId: "up-3", status: "failed" }),
+      row({ uploadId: "up-b1", userEmail: ACCOUNT_B }),
+    ]);
+
+    await expect(wipeUploadSessionsForUser(ACCOUNT_A)).resolves.toBeUndefined();
+
+    expect(await db.uploadSessions.get([ACCOUNT_A, "up-1"])).toBeUndefined();
+    expect(await db.uploadSessions.get([ACCOUNT_A, "up-2"])).toBeUndefined();
+    expect(await db.uploadSessions.get([ACCOUNT_A, "up-3"])).toBeUndefined();
+    // The other account's write credential is untouched.
+    expect(await db.uploadSessions.get([ACCOUNT_B, "up-b1"])).toBeDefined();
+    expect(await db.uploadSessions.count()).toBe(1);
+  });
+
+  it("rejects a blank email BEFORE touching any row", async () => {
+    await db.uploadSessions.bulkPut([row()]);
+
+    await expect(wipeUploadSessionsForUser("")).rejects.toThrow(TypeError);
+    await expect(wipeUploadSessionsForUser("   ")).rejects.toThrow(/userEmail/);
+
+    expect(await db.uploadSessions.count()).toBe(1);
+  });
+
+  it("never rejects when Dexie fails: logs a warn without the session URI", async () => {
+    vi.spyOn(db.uploadSessions, "where").mockImplementationOnce(() => {
+      throw new Error("DatabaseClosedError");
+    });
+
+    await expect(wipeUploadSessionsForUser(ACCOUNT_A)).resolves.toBeUndefined();
+    expect(captureError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        source: "uploadSessionStore",
+      }),
+    );
+    // The credential must never reach a log line.
+    expect(JSON.stringify(vi.mocked(captureError).mock.calls)).not.toContain(
+      "SECRET",
+    );
   });
 });

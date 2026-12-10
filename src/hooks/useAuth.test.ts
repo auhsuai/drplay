@@ -56,12 +56,18 @@ const {
   mockedSyncStateDelete,
   mockedWipeFileRowsForUser,
   mockedWipePersistedMetadataCache,
+  mockedWipeUploadSessionsForUser,
+  mockedDiscardAllUploads,
 } = vi.hoisted(() => ({
   mockedSyncStateDelete: vi.fn(() => Promise.resolve()),
   mockedWipeFileRowsForUser: vi.fn<(email: string) => Promise<void>>(() =>
     Promise.resolve(),
   ),
   mockedWipePersistedMetadataCache: vi.fn(() => Promise.resolve()),
+  mockedWipeUploadSessionsForUser: vi.fn<(email: string) => Promise<void>>(() =>
+    Promise.resolve(),
+  ),
+  mockedDiscardAllUploads: vi.fn(),
 }));
 
 vi.mock("../db/db", () => ({
@@ -73,6 +79,16 @@ vi.mock("../db/db", () => ({
 
 vi.mock("../db/fileRows", () => ({
   wipeFileRowsForUser: mockedWipeFileRowsForUser,
+}));
+
+// P11: db.uploadSessions holds the resumable session URI (a write credential),
+// so logout wipes it per account; the queue's in-memory jobs go away with it.
+vi.mock("../utils/uploadSessionStore", () => ({
+  wipeUploadSessionsForUser: mockedWipeUploadSessionsForUser,
+}));
+
+vi.mock("../utils/uploadQueue", () => ({
+  discardAllUploads: mockedDiscardAllUploads,
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -638,6 +654,67 @@ describe("useAuth logout DB wipes (per-user files + sync cursor)", () => {
   });
 });
 
+// P11: the previous account's resumable session URI is a write credential for
+// one Drive file, and its jobs are still in the panel/badge, so logout must
+// wipe the DB rows AND drop the in-memory queue.
+describe("useAuth logout upload teardown (sessions + in-memory queue)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.removeItem(USER_EMAIL_KEY);
+  });
+
+  it("wipes the logged-out account's upload sessions and discards the queue", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, "out@example.com");
+    const { result } = renderHook(() => useAuth());
+
+    await act(async () => {
+      await result.current.handleLogout();
+    });
+
+    expect(mockedWipeUploadSessionsForUser).toHaveBeenCalledWith(
+      "out@example.com",
+    );
+    expect(mockedDiscardAllUploads).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards the queue even when no account email was known (panel must not keep old jobs)", async () => {
+    // No USER_EMAIL_KEY: there is no scoped wipe to run, but the in-memory jobs
+    // belong to the account that just logged out no matter what.
+    const { result } = renderHook(() => useAuth());
+
+    await act(async () => {
+      await result.current.handleLogout();
+    });
+
+    expect(mockedWipeUploadSessionsForUser).not.toHaveBeenCalled();
+    expect(mockedDiscardAllUploads).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps discarding the queue when the sessions wipe fails (independence)", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, "out@example.com");
+    mockedWipeUploadSessionsForUser.mockRejectedValueOnce(
+      new Error("idb down"),
+    );
+    const onLogoutExt = vi.fn();
+    const { result } = renderHook(() => useAuth(onLogoutExt));
+
+    await expect(
+      act(async () => {
+        await result.current.handleLogout();
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(mockedDiscardAllUploads).toHaveBeenCalledTimes(1);
+    expect(mockedSyncStateDelete).toHaveBeenCalledWith("startPageToken");
+    expect(onLogoutExt).toHaveBeenCalled();
+    expect(
+      mockedCaptureError.mock.calls.some(([c]) =>
+        c.message.includes("Upload sessions wipe failed"),
+      ),
+    ).toBe(true);
+  });
+});
+
 describe("useAuth profile fetch abort handling (isAbortError unified)", () => {
   const renderLoggedIn = () => {
     authState.isLoggedIn = true;
@@ -926,6 +1003,13 @@ describe("useAuth full logout step order (refactor guard)", () => {
       calls.push("wipeFiles");
       return Promise.resolve();
     });
+    mockedWipeUploadSessionsForUser.mockImplementationOnce(() => {
+      calls.push("wipeUploads");
+      return Promise.resolve();
+    });
+    mockedDiscardAllUploads.mockImplementationOnce(() => {
+      calls.push("discardUploads");
+    });
     mockedSyncStateDelete.mockImplementationOnce(() => {
       calls.push("cursorDelete");
       return Promise.resolve();
@@ -963,6 +1047,8 @@ describe("useAuth full logout step order (refactor guard)", () => {
       "clearCache",
       "wipeMeta",
       "wipeFiles",
+      "wipeUploads",
+      "discardUploads",
       "cursorDelete",
       "revokeAccess",
       "revokeRefresh",

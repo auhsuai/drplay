@@ -286,6 +286,32 @@ export function clearFinishedJobs(): void {
   notifyUploadsNow();
 }
 
+/**
+ * Drops EVERY job (and its order) from memory, in one shot, and tells the UI
+ * once. Called by the logout teardown.
+ *
+ * Deliberately NOT a cancellation: the spec is memory only.
+ * - No command goes to Rust (`pause_upload`/`cancel_upload`). An in-flight
+ *   transfer is the engine's to finish or fail; logout must not wait on a
+ *   socket, and the access token it would need is already gone.
+ * - No Dexie row is deleted here. `db.uploadSessions` is wiped by the logout
+ *   cleanup, which is the only code that knows which ACCOUNT is leaving.
+ *
+ * The slot bookkeeping (`activeCount`) is left alone on purpose: workers that
+ * are still settling hold their slots, and their own `finally` in `pump()`
+ * releases them. Resetting the counter here would let the next enqueue
+ * overshoot the stream limit.
+ *
+ * Idempotent and quiet when there is nothing to drop, so a caller may fire it
+ * blindly.
+ */
+export function discardAllUploads(): void {
+  if (jobs.size === 0 && order.length === 0) return;
+  jobs.clear();
+  order.length = 0;
+  notifyUploadsNow();
+}
+
 export { subscribeUploads };
 
 /** Test hook: forgets jobs, slots, semaphores, the path cache and subscribers. */

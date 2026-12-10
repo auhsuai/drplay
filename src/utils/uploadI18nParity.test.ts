@@ -105,3 +105,50 @@ describe("upload locale parity (en vs vi)", () => {
     }
   });
 });
+
+// English needs a singular form; Vietnamese does not inflect for number, so its
+// two variants must read the same. i18next picks `_one`/`_other` from the
+// `count` option, so a key whose call site forgets `count` silently renders the
+// `_other` sentence ("Uploaded 1 files") — the exact bug this pins.
+describe("upload plural copy (en vs vi)", () => {
+  const PLURAL_KEYS = [
+    "upload.summary_done",
+    "upload.title_done",
+    "upload.summary_partial",
+    "upload.count",
+  ] as const;
+
+  it("has both variants, including the {{count}} placeholder, in both locales", () => {
+    for (const key of PLURAL_KEYS) {
+      for (const [name, locale] of [
+        ["en", en as Json],
+        ["vi", vi as Json],
+      ] as const) {
+        for (const suffix of ["_one", "_other"] as const) {
+          const value = readAt(locale, `${key}${suffix}`);
+          expect(`${name}:${key}${suffix}:${typeof value}`).toBe(
+            `${name}:${key}${suffix}:string`,
+          );
+          expect((value as string).includes("{{count}}")).toBe(true);
+        }
+      }
+    }
+  });
+
+  it("keeps Vietnamese number-neutral: _one and _other are the same sentence", () => {
+    for (const key of PLURAL_KEYS) {
+      expect(readAt(vi as Json, `${key}_one`)).toBe(
+        readAt(vi as Json, `${key}_other`),
+      );
+    }
+  });
+
+  it("uses the English singular only for a count of one", () => {
+    expect(readAt(en as Json, "upload.summary_done_one")).toBe(
+      "Uploaded {{count}} file",
+    );
+    expect(readAt(en as Json, "upload.summary_done_other")).toBe(
+      "Uploaded {{count}} files",
+    );
+  });
+});

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { db } from "../db/db";
+import { db, type UploadSessionRow } from "../db/db";
 import { DEFAULT_USER_EMAIL } from "./storageKeys";
 import {
   UPLOAD_SESSION_PERSIST_MS,
@@ -11,6 +11,7 @@ import {
   MAX_UPLOAD_FILE_BYTES,
   cancelJob,
   clearFinishedJobs,
+  discardAllUploads,
   enqueueUploads,
   getUploadJobs,
   pauseJob,
@@ -419,6 +420,62 @@ describe("uploadQueue - clearFinishedJobs (P10)", () => {
     expect(listener).not.toHaveBeenCalled();
     expect(getUploadJobs()).toHaveLength(1);
     expect(getUploadJobs()[0]?.status).toBe("uploading");
+  });
+});
+
+// Logout teardown (P11): the next account must not see the previous one's rows
+// in the panel or its badge. Discarding is MEMORY ONLY — the engine still owns
+// the running transfer, and the Dexie row is the logout cleanup's wipe — so this
+// must not issue a cancel/pause command and must not delete the session row.
+describe("uploadQueue - discardAllUploads (logout)", () => {
+  function sessionRow(): UploadSessionRow {
+    return {
+      uploadId: "up-left-behind",
+      userEmail: DEFAULT_USER_EMAIL,
+      filePath: "C:\\music\\left.mp3",
+      parentId: "folder-1",
+      fileName: "left.mp3",
+      mimeType: "audio/mpeg",
+      totalSize: 2048,
+      chunkSize: 8 * 1024 * 1024,
+      sessionUri: "https://upload.example/session/SECRET",
+      uploadedBytes: 512,
+      status: "paused",
+      updatedAt: Date.now(),
+    };
+  }
+
+  it("empties the queue, notifies once, and leaves Rust and Dexie alone", async () => {
+    setUploadStreams(2);
+    enqueueUploads([file("a.mp3"), file("b.mp3"), file("c.mp3")], "folder-1");
+    await settle();
+    expect(getUploadJobs()).toHaveLength(3);
+    // A row on disk stands in for the wipe logout cleanup still owes.
+    await db.uploadSessions.put(sessionRow());
+    const controlCommandsBefore = calls.control.length;
+
+    const listener = vi.fn();
+    subscribeUploads(listener);
+
+    discardAllUploads();
+
+    expect(getUploadJobs()).toEqual([]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    // Nothing was sent to the engine: dropping memory is not a cancellation.
+    expect(calls.control).toHaveLength(controlCommandsBefore);
+    expect(
+      await db.uploadSessions.get([DEFAULT_USER_EMAIL, "up-left-behind"]),
+    ).toBeDefined();
+  });
+
+  it("is a no-op on an empty queue (no notify)", () => {
+    const listener = vi.fn();
+    subscribeUploads(listener);
+
+    discardAllUploads();
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(getUploadJobs()).toEqual([]);
   });
 });
 

@@ -39,10 +39,12 @@ export function UploadPanelSummary({
   onToggle,
   t,
 }: UploadPanelSummaryProps) {
+  // `count` is what i18next uses to pick `_one`/`_other`; the sentence counts
+  // files, so the total (not the done tally) drives the singular form.
   const text =
     summary === "done"
       ? t("upload.summary_done", { count: done })
-      : t("upload.summary_partial", { done, total, failed });
+      : t("upload.summary_partial", { done, count: total, failed });
 
   return (
     <div className="flex items-center gap-2 px-4 py-3">

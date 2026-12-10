@@ -137,6 +137,40 @@ export async function listResumableUploadSessions(): Promise<
 }
 
 /**
+ * Account-boundary wipe (logout): deletes EVERY session row owned by
+ * `userEmail`, whatever its status — the row holds the resumable session URI,
+ * a write credential for one Drive file, so it must not outlive the account
+ * that created it. Rows of OTHER accounts are never touched (the `userEmail`
+ * index scopes the delete).
+ *
+ * Invalid email REJECTS eagerly with a named TypeError BEFORE touching the
+ * database: unlike the helpers above, the caller asked for a wipe it cannot
+ * scope, and silence would look like success. A Dexie failure, by contrast, is
+ * logged and RESOLVED — logout is fire-and-forget, so it treats resolution as
+ * "wipe finished" and must never be blocked by IDB. Mirrors
+ * `wipeFileRowsForUser`. Never logs the URI: the message names the failure only.
+ */
+export async function wipeUploadSessionsForUser(
+  userEmail: string,
+): Promise<void> {
+  if (typeof userEmail !== "string" || userEmail.trim().length === 0) {
+    throw new TypeError(
+      `Expected wipeUploadSessionsForUser userEmail to be a non-empty account email identifying the rows to wipe, got \`${userEmail}\``,
+    );
+  }
+
+  try {
+    await db.uploadSessions.where("userEmail").equals(userEmail).delete();
+  } catch (err: unknown) {
+    void captureError({
+      level: "warn",
+      source: LOG_SOURCE,
+      message: `upload-session-wipe-failed:${describe(err)}`,
+    });
+  }
+}
+
+/**
  * Deletes the current account's expired rows and returns how many went away.
  * Called once per restore (app start), where a table read already happens.
  */

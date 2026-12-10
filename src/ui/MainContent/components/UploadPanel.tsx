@@ -74,11 +74,15 @@ export function UploadPanel({
   // the panel — every reopening starts folded, with no effect to reset it here.
 
   const title = panelTitleState(jobs);
+  // A plural key is chosen by the `count` OPTION, not by the placeholder name:
+  // i18next looks up `title_done_one`/`title_done_other` only when `count` is
+  // passed. The sentence pluralises on the TOTAL (one of one file), so that is
+  // what goes in `count`.
   const titleText =
     title.kind === "uploading"
       ? t("upload.title_uploading")
       : title.kind === "done"
-        ? t("upload.title_done", { done: title.done, total: title.total })
+        ? t("upload.title_done", { done: title.done, count: title.total })
         : t("upload.title_partial", {
             done: title.done,
             total: title.total,
@@ -157,7 +161,7 @@ export function UploadPanel({
           data-testid="upload-panel-count"
           className="shrink-0 whitespace-nowrap"
         >
-          {t("upload.count", { done: doneCount, total: jobs.length })}
+          {t("upload.count", { done: doneCount, count: jobs.length })}
         </span>
         {aggregateBytesPerSec > 0 && (
           <span

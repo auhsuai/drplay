@@ -14,6 +14,8 @@ import {
 } from "../../utils/metadata";
 import { invalidateCurrentSession } from "../../utils/sessionGuard";
 import { stopProSyncWorker } from "../../utils/proSyncManager";
+import { discardAllUploads } from "../../utils/uploadQueue";
+import { wipeUploadSessionsForUser } from "../../utils/uploadSessionStore";
 import {
   ACCESS_TOKEN_KEY,
   DEFAULT_USER_EMAIL,
@@ -144,7 +146,25 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
         `Files persisted-wipe failed — continuing logout: ${classifyError(e)}`,
       );
     });
+
+    // Account-boundary wipe #3 (P11): an `uploadSessions` row holds the
+    // resumable session URI — a WRITE CREDENTIAL for one Drive file — so it
+    // must not outlive the account that created it. Same fire-and-forget
+    // contract as the two wipes above; the error message never carries the URI.
+    void wipeUploadSessionsForUser(loggingOutEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Upload sessions wipe failed — continuing logout: ${classifyError(e)}`,
+      );
+    });
   }
+
+  // In-memory upload queue: the previous account's jobs must not keep showing
+  // in the panel or the badge. Memory only — no command is sent to Rust (its
+  // in-flight transfers are simply abandoned) and the session rows above own
+  // the DB wipe. Runs even when no email was known, since those jobs belong to
+  // whoever just logged out regardless.
+  discardAllUploads();
 
   // Sync-cursor teardown: the Drive changes startPageToken in db.syncState
   // is account-scoped state — left behind, the NEXT login would delta-sync

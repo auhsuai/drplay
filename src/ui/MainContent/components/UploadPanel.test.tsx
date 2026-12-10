@@ -34,31 +34,12 @@ vi.mock("../../../utils/uploadQueue", () => ({
 
 // Resolve keys against the shipped English copy (same stub as
 // DownloadPanel.test.tsx): asserting on real strings catches a wrong key.
-const t = ((key: string, options?: Record<string, unknown>) => {
-  const lookup = (k: string): unknown => {
-    let acc: unknown = en;
-    for (const part of k.split(".")) {
-      if (typeof acc !== "object" || acc === null) return undefined;
-      acc = (acc as Record<string, unknown>)[part];
-    }
-    return acc;
-  };
-  let template: unknown = lookup(key);
-  if (typeof template !== "string" && typeof options?.count === "number") {
-    template = lookup(`${key}_${options.count === 1 ? "one" : "other"}`);
-  }
-  if (typeof template !== "string") return key;
-  return template.replace(/\{\{(\w+)\}\}/g, (_m, name: string) => {
-    const value = options?.[name];
-    return typeof value === "string" || typeof value === "number"
-      ? String(value)
-      : "";
-  });
-}) as unknown as TFunction;
-
-/** Same interpolation the stub above does, for expected strings in assertions. */
-function copy(key: string, options: Record<string, number> = {}): string {
-  const raw = key
+//
+// Plural selection mirrors i18next's order: when `count` is a number the
+// `_one`/`_other` variant WINS over the bare key. That is what the real
+// library does, so a key that only exists in singular form cannot pass here.
+function lookup(key: string): unknown {
+  return key
     .split(".")
     .reduce<unknown>(
       (acc, part) =>
@@ -67,10 +48,43 @@ function copy(key: string, options: Record<string, number> = {}): string {
           : undefined,
       en,
     );
-  if (typeof raw !== "string") throw new Error(`missing copy: ${key}`);
-  return raw.replace(/\{\{(\w+)\}\}/g, (_m, name: string) =>
-    String(options[name] ?? ""),
-  );
+}
+
+function resolveTemplate(
+  key: string,
+  options?: Record<string, unknown>,
+): string | undefined {
+  let template: unknown = lookup(key);
+  if (typeof options?.count === "number") {
+    const plural = lookup(`${key}_${options.count === 1 ? "one" : "other"}`);
+    if (typeof plural === "string") template = plural;
+  }
+  return typeof template === "string" ? template : undefined;
+}
+
+function interpolate(
+  template: string,
+  options?: Record<string, unknown>,
+): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_m, name: string) => {
+    const value = options?.[name];
+    return typeof value === "string" || typeof value === "number"
+      ? String(value)
+      : "";
+  });
+}
+
+const t = ((key: string, options?: Record<string, unknown>) => {
+  const template = resolveTemplate(key, options);
+  return template === undefined ? key : interpolate(template, options);
+}) as unknown as TFunction;
+
+/** Same resolution + interpolation as the stub above, for expected strings in
+ *  assertions (throws instead of echoing the key, so a typo is loud). */
+function copy(key: string, options: Record<string, number> = {}): string {
+  const template = resolveTemplate(key, options);
+  if (template === undefined) throw new Error(`missing copy: ${key}`);
+  return interpolate(template, options);
 }
 
 const MB = 1024 * 1024;
@@ -157,7 +171,7 @@ describe("UploadPanel", () => {
     expect(screen.getByTestId("upload-job-bad").dataset.status).toBe("failed");
     // The header count carries its unit instead of a bare "1 of 3".
     expect(screen.getByTestId("upload-panel-count").textContent).toBe(
-      copy("upload.count", { done: 1, total: 3 }),
+      copy("upload.count", { done: 1, count: 3 }),
     );
   });
 
@@ -525,7 +539,7 @@ describe("UploadPanel", () => {
       ],
     });
     expect(screen.getByTestId("upload-panel-title").textContent).toBe(
-      copy("upload.title_done", { done: 2, total: 2 }),
+      copy("upload.title_done", { done: 2, count: 2 }),
     );
 
     rerender({
@@ -617,7 +631,7 @@ describe("UploadPanel", () => {
       jobs: [job({ id: "run", status: "succeeded", uploaded: 1000 })],
     });
     expect(live().textContent).toBe(
-      copy("upload.title_done", { done: 1, total: 1 }),
+      copy("upload.title_done", { done: 1, count: 1 }),
     );
 
     // ...and it does not repeat itself while the panel sits there.
@@ -625,7 +639,7 @@ describe("UploadPanel", () => {
       jobs: [job({ id: "run", status: "succeeded", uploaded: 1000 })],
     });
     expect(live().textContent).toBe(
-      copy("upload.title_done", { done: 1, total: 1 }),
+      copy("upload.title_done", { done: 1, count: 1 }),
     );
   });
 });
@@ -697,7 +711,7 @@ describe("UploadPanel - collapse when finished (P10)", () => {
     renderPanel({ jobs: [...elevenSucceeded().slice(0, 10), failed] });
 
     expect(screen.getByTestId("upload-panel-summary").textContent).toBe(
-      copy("upload.summary_partial", { done: 10, total: 11, failed: 1 }),
+      copy("upload.summary_partial", { done: 10, count: 11, failed: 1 }),
     );
     // A collapsed failure would hide the only route to a retry.
     expect(rows()).toHaveLength(1);
@@ -747,5 +761,59 @@ describe("UploadPanel - collapse when finished (P10)", () => {
     renderPanel({ jobs: [job({ id: "gone", status: "cancelled" })] });
 
     expect(screen.getByTestId("upload-panel-clear-finished")).toBeTruthy();
+  });
+});
+
+// "Uploaded 1 files" was the visible bug: the English copy has a singular form
+// for exactly one file, and i18next only picks it when the call passes `count`.
+describe("UploadPanel - plural copy (P11)", () => {
+  it("says 'file' for one file and 'files' for many", () => {
+    const { rerender } = renderPanel({
+      jobs: [job({ id: "one", status: "succeeded", uploaded: 1000 })],
+    });
+
+    const summary = () => screen.getByTestId("upload-panel-summary");
+    const title = () => screen.getByTestId("upload-panel-title");
+
+    expect(summary().textContent).toBe("Uploaded 1 file");
+    expect(summary().textContent).not.toContain("files");
+    // The title pluralises on the total, which equals the done count here.
+    expect(title().textContent).toBe("Uploaded 1 of 1 file");
+
+    rerender({
+      jobs: [
+        job({ id: "one", status: "succeeded", uploaded: 1000 }),
+        job({ id: "two", status: "succeeded", uploaded: 1000 }),
+      ],
+    });
+
+    expect(summary().textContent).toBe("Uploaded 2 files");
+    expect(title().textContent).toBe("Uploaded 2 of 2 files");
+  });
+
+  it("pluralises the partial summary and the header count on the total", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "one", status: "succeeded", uploaded: 1000 }),
+        job({ id: "bad", status: "failed", uploaded: 0 }),
+      ],
+    });
+
+    expect(screen.getByTestId("upload-panel-summary").textContent).toBe(
+      "Uploaded 1 of 2 files · 1 failed",
+    );
+    expect(screen.getByTestId("upload-panel-count").textContent).toBe(
+      "1 of 2 files",
+    );
+  });
+
+  it("keeps the singular header count without a total to pluralise", () => {
+    renderPanel({
+      jobs: [job({ id: "one", status: "uploading", uploaded: 250 })],
+    });
+
+    expect(screen.getByTestId("upload-panel-count").textContent).toBe(
+      "0 of 1 file",
+    );
   });
 });
