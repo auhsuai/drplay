@@ -248,3 +248,97 @@ export function panelDisplayModel(jobs: UploadJob[]): PanelDisplayModel {
     hiddenCount: finished,
   };
 }
+
+// ---------------------------------------------------------------------------
+// P12c2: folder grouping
+// ---------------------------------------------------------------------------
+
+export interface UploadFolderGroup {
+  batchId: string;
+  folderName: string;
+  jobs: UploadJob[];
+  /** `succeeded` only: the same count the panel title and summary use. */
+  done: number;
+  /** Every job in the group, i.e. what the header's "3/12" denominator says. */
+  total: number;
+  failed: number;
+  /** Failure is never hidden behind a fold (P10 rule, applied per group). */
+  hasFailure: boolean;
+}
+
+/** One row of the rendered body, in the order the queue received them. */
+export type UploadPanelEntry =
+  | { kind: "folder"; group: UploadFolderGroup }
+  | { kind: "job"; job: UploadJob };
+
+export interface UploadPanelGroups {
+  /** Folder groups, in the order their batch first appeared. */
+  folders: UploadFolderGroup[];
+  /** Jobs without a folder name (loose files), in list order. */
+  loose: UploadJob[];
+  /**
+   * `folders` + `loose` flattened back into ONE sequence, so the body can render
+   * without reordering: folder, loose file, another folder is a story the panel
+   * must keep telling in order. A group sits at its FIRST job's position.
+   */
+  entries: UploadPanelEntry[];
+}
+
+/**
+ * Folds a flat job list into "one entry per folder pick" + "loose files".
+ *
+ * Fifty rows from one folder said nothing about which pick they came from. The
+ * queue already knows (`batchId` = one pick, `folderName` = the folder's
+ * basename), so the grouping is a pure projection, not new state:
+ *
+ * - a job WITH a folder name joins the group of its `batchId`;
+ * - a job WITHOUT one is a loose file, even when it shares a `batchId` with a
+ *   folder pick (a single file cannot be named after a folder);
+ * - an empty folder name is treated as loose, so a restored row can never
+ *   produce an unlabelled header;
+ * - the group's `folderName` is the FIRST job's (one pick = one folder);
+ * - nothing is sorted and the input is never mutated: the same job objects come
+ *   back, so a row keeps tracking the object the queue mutates.
+ */
+export function groupUploadJobs(jobs: UploadJob[]): UploadPanelGroups {
+  const folders: UploadFolderGroup[] = [];
+  const loose: UploadJob[] = [];
+  const entries: UploadPanelEntry[] = [];
+  const byBatch = new Map<string, UploadFolderGroup>();
+
+  for (const job of jobs) {
+    const folderName = job.folderName;
+    if (folderName === undefined || folderName.length === 0) {
+      loose.push(job);
+      entries.push({ kind: "job", job });
+      continue;
+    }
+    let group = byBatch.get(job.batchId);
+    if (group === undefined) {
+      group = {
+        batchId: job.batchId,
+        folderName,
+        jobs: [],
+        done: 0,
+        total: 0,
+        failed: 0,
+        hasFailure: false,
+      };
+      byBatch.set(job.batchId, group);
+      folders.push(group);
+      entries.push({ kind: "folder", group });
+    }
+    group.jobs.push(job);
+  }
+
+  // Tallies in a second pass: counting while building would double-count the
+  // first job of every group (it is both the group's creator and a member).
+  for (const group of folders) {
+    group.total = group.jobs.length;
+    group.done = group.jobs.filter((job) => job.status === "succeeded").length;
+    group.failed = group.jobs.filter((job) => job.status === "failed").length;
+    group.hasFailure = group.failed > 0;
+  }
+
+  return { folders, loose, entries };
+}

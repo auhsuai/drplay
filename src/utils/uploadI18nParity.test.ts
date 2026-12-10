@@ -118,6 +118,7 @@ describe("upload plural copy (en vs vi)", () => {
     "upload.count",
     "upload.folder_queued",
     "upload.folder_skipped",
+    "upload.group_failed",
   ] as const;
 
   it("has both variants, including the {{count}} placeholder, in both locales", () => {

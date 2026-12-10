@@ -2,9 +2,10 @@ import type { TFunction } from "i18next";
 import { useState } from "react";
 
 import type { UploadJob } from "../../../../utils/uploadQueue";
+import { UploadFolderGroup } from "./UploadFolderGroup";
 import { UploadJobRow } from "./UploadJobRow";
 import { UploadPanelSummary } from "./UploadPanelSummary";
-import { panelDisplayModel } from "./uploadPanelModel";
+import { groupUploadJobs, panelDisplayModel } from "./uploadPanelModel";
 
 /**
  * The upload panel's scrollable body (P10): the summary line, then either the
@@ -19,6 +20,11 @@ import { panelDisplayModel } from "./uploadPanelModel";
  * Which rows: with the queue still moving, all of them (`summary === null`).
  * Once it settles, the panel collapses and only the failed rows stay — a
  * failure is never hidden, because its row owns the retry button.
+ *
+ * P12c2: the rows are folded by folder pick first (`groupUploadJobs`). The
+ * grouping preserves the queue's own order and is applied to whatever rows this
+ * body decided to show, so "partial" (failed rows only) keeps its meaning: a
+ * failed file that came from a folder is grouped, and its group auto-opens.
  */
 interface UploadPanelBodyProps {
   jobs: UploadJob[];
@@ -30,6 +36,9 @@ export function UploadPanelBody({ jobs, t }: UploadPanelBodyProps) {
   const display = panelDisplayModel(jobs);
   const listJobs =
     display.summary === null || showAll ? jobs : display.listJobs;
+  // Folder picks first-class: one header per `batchId` instead of fifty rows
+  // that cannot say which pick they came from. Loose files stay loose.
+  const groups = groupUploadJobs(listJobs);
 
   return (
     <>
@@ -46,11 +55,22 @@ export function UploadPanelBody({ jobs, t }: UploadPanelBodyProps) {
           t={t}
         />
       )}
-      {listJobs.length > 0 && (
+      {groups.entries.length > 0 && (
         <ul>
-          {listJobs.map((job) => (
-            <UploadJobRow key={job.id} job={job} t={t} />
-          ))}
+          {/* Entries, not "folders then loose": the body renders the recorded
+              order of picks, so a folder uploaded between two loose files does
+              not jump to the top of the panel. */}
+          {groups.entries.map((entry) =>
+            entry.kind === "folder" ? (
+              <UploadFolderGroup
+                key={`folder-${entry.group.batchId}`}
+                group={entry.group}
+                t={t}
+              />
+            ) : (
+              <UploadJobRow key={entry.job.id} job={entry.job} t={t} />
+            ),
+          )}
         </ul>
       )}
     </>
