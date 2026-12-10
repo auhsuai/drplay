@@ -30,6 +30,14 @@
 //!   everything it was sent: assuming that is the classic silent-corruption bug
 //!   (bytes get skipped or replayed). A buffer read ahead for the abandoned
 //!   offset is thrown away, never sent.
+//! * A session the frontend persisted is handed back as
+//!   [`UploadRequest::resume_session_uri`](types::UploadRequest) (P5a). The
+//!   engine asks that session how far it got *before* sending anything,
+//!   continues from the offset it reports, and never replaces it with a fresh
+//!   one: an expired session surfaces as [`UploadError::SessionExpired`] so the
+//!   caller decides, instead of a second copy of the file appearing on Drive.
+//!   Every session — created or resumed — is announced with
+//!   [`UploadProgress::Session`] so the UI can persist the URI.
 //! * `404`/`410` on the session means the session expired (Google drops a
 //!   resumable session after a week); the only correct recovery is a fresh
 //!   session from byte 0, which is what the file-level attempt loop does.
@@ -64,6 +72,7 @@
 //! | `retry` | backoff and [`UploadTuning`] |
 //! | `progress` | throttling and the speed estimate |
 //! | `reader` | reading chunks off disk, one chunk ahead |
+//! | `resume` | resolving a persisted session before the first chunk (P5a) |
 //! | `engine` | the upload loop itself |
 //! | `redact` | making a server error body safe to quote |
 
@@ -74,6 +83,7 @@ mod engine;
 mod progress;
 mod reader;
 mod redact;
+mod resume;
 mod retry;
 mod transport;
 mod types;

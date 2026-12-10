@@ -65,6 +65,8 @@ async fn single_chunk_upload_completes_with_honest_progress() {
                 ..
             } => Some((*uploaded, *total, *percent, *paused)),
             UploadProgress::Finalizing { .. } => None,
+            // P5a added a session event; it carries no byte count.
+            UploadProgress::Session { .. } => None,
         })
         .expect("a final uploading report must exist");
     assert_eq!(last, (size, size, Some(100), false));

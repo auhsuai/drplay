@@ -12,6 +12,7 @@ use super::constants::MAX_FILE_BYTES;
 use super::control::{sleep_with_cancel, wait_for_resume, UploadControl};
 use super::progress::{uploading_event, ProgressThrottle};
 use super::reader::{ChunkPrefetch, ChunkReader, ChunkSource};
+use super::resume::{self, SessionStart};
 use super::retry::{upload_backoff_delay_ms, UploadTuning};
 use super::transport::{refresh_token, UploadTokenSource, UploadTransport};
 use super::types::{
@@ -21,7 +22,7 @@ use super::types::{
 /// Wrap one transport call in the "never resolves" guard. `call` is a whole
 /// request (connect + send + response), so the guard is deliberately generous;
 /// byte-level stalls are the transport's own timeout.
-async fn with_request_guard<T, F>(guard: Duration, call: F) -> Result<T, UploadError>
+pub(crate) async fn with_request_guard<T, F>(guard: Duration, call: F) -> Result<T, UploadError>
 where
     F: std::future::Future<Output = Result<T, UploadError>>,
 {
@@ -131,19 +132,60 @@ pub(crate) async fn upload_with_source(
     let mut throttle = ProgressThrottle::new();
     on_progress(uploading_event(&req.upload_id, 0, total, None, false));
 
+    // The session is resolved before the chunk loop. When the frontend handed
+    // one back (P5a) its answer decides both where the first byte comes from and
+    // whether a session may be created at all: an expired resumed session is
+    // terminal, because a fresh one from byte 0 would put the file on Drive
+    // twice. `pending` carries that session into the first attempt only.
+    let mut pending: Option<SessionStart> = match resume::begin(
+        transport,
+        token_source,
+        &mut current,
+        &mut token_refreshed,
+        control,
+        tuning,
+    )
+    .await?
+    {
+            resume::Begin::Complete(file) => {
+                let file = finished_file(file, total)?;
+                on_progress(uploading_event(&req.upload_id, total, total, None, false));
+                on_progress(UploadProgress::Finalizing {
+                    upload_id: req.upload_id.clone(),
+                });
+                return Ok(file);
+            }
+            resume::Begin::Start(start) => Some(start),
+        };
+
     for file_attempt in 1..=tuning.max_file_attempts {
-        // A new session always starts at byte 0: an expired session cannot be
+        // A fresh session always starts at byte 0: an expired session cannot be
         // resumed, so the body really is sent again from the beginning.
-        let mut offset: u64 = 0;
-        let session = initiate_session(
-            transport,
-            &mut current,
-            token_source,
-            &mut token_refreshed,
-            control,
-            tuning,
-        )
-        .await?;
+        let start = match pending.take() {
+            Some(start) => start,
+            None => {
+                resume::new_session(
+                    transport,
+                    token_source,
+                    &mut current,
+                    &mut token_refreshed,
+                    control,
+                    tuning,
+                )
+                .await?
+            }
+        };
+        let resumed = start.resumed;
+        // Reported before the first chunk: the UI persists this URI so the
+        // upload can be resumed after a restart, and refreshes the shifted
+        // offset when it is a resumed one.
+        on_progress(UploadProgress::Session {
+            upload_id: req.upload_id.clone(),
+            session_uri: start.session_uri.clone(),
+            total,
+        });
+        let session = start.session_uri;
+        let mut offset: u64 = start.offset;
 
         let mut attempt: u32 = 0;
         // Only one read-ahead is ever armed, and it dies with this attempt: a
@@ -183,22 +225,12 @@ pub(crate) async fn upload_with_source(
 
             match outcome {
                 Ok(ChunkOutcome::Complete { file }) => {
-                    if file.size != 0 && file.size != total {
-                        return Err(UploadError::InvalidResponse {
-                            detail: format!(
-                                "Drive reported {} bytes for a {total} byte upload",
-                                file.size
-                            ),
-                        });
-                    }
+                    let file = finished_file(file, total)?;
                     on_progress(throttle.report(&req.upload_id, total, total));
                     on_progress(UploadProgress::Finalizing {
                         upload_id: req.upload_id.clone(),
                     });
-                    return Ok(UploadResult {
-                        size: if file.size == 0 { total } else { file.size },
-                        ..file
-                    });
+                    return Ok(file);
                 }
                 Ok(ChunkOutcome::Incomplete { next_offset }) => {
                     match chunk_advance(offset, sent_through, next_offset) {
@@ -236,11 +268,15 @@ pub(crate) async fn upload_with_source(
                     }
                 }
                 Err(UploadError::SessionExpired) => {
-                    if file_attempt < tuning.max_file_attempts {
-                        // Out to the file loop: a fresh session from byte 0.
-                        break;
+                    // A session the frontend handed back is never replaced by a
+                    // fresh one: the file is already partly on Drive, so
+                    // starting over would upload it a second time. That
+                    // decision belongs to the caller.
+                    if resumed || file_attempt >= tuning.max_file_attempts {
+                        return Err(UploadError::SessionExpired);
                     }
-                    return Err(UploadError::SessionExpired);
+                    // Out to the file loop: a fresh session from byte 0.
+                    break;
                 }
                 Err(UploadError::Auth { .. }) if !token_refreshed => {
                     refresh_token(token_source, &mut current, &mut token_refreshed).await?;
@@ -262,6 +298,21 @@ pub(crate) async fn upload_with_source(
     }
 
     Err(UploadError::SessionExpired)
+}
+
+/// The `File` Drive returns once the bytes are all there, with a size that must
+/// agree with the upload. `size: 0` means Drive did not honour `fields`, not
+/// that the file is empty, so the known total replaces it.
+fn finished_file(file: UploadResult, total: u64) -> Result<UploadResult, UploadError> {
+    if file.size != 0 && file.size != total {
+        return Err(UploadError::InvalidResponse {
+            detail: format!("Drive reported {} bytes for a {total} byte upload", file.size),
+        });
+    }
+    Ok(UploadResult {
+        size: if file.size == 0 { total } else { file.size },
+        ..file
+    })
 }
 
 /// Take the buffer that was read ahead for this chunk, or read it now when there
@@ -303,7 +354,7 @@ fn arm_read(
 }
 
 /// Create a session, retrying the transient failures and the one 401.
-async fn initiate_session(
+pub(crate) async fn initiate_session(
     transport: &dyn UploadTransport,
     current: &mut UploadRequest,
     token_source: Option<&dyn UploadTokenSource>,

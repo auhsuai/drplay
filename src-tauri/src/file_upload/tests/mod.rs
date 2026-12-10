@@ -29,6 +29,8 @@ mod protocol;
 mod prefetch;
 // P2 command boundary: error DTO, signal commands, scope classifier, registry guard.
 mod commands;
+// P5a resume: a persisted session URI is continued, never restarted.
+mod resume;
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -64,6 +66,8 @@ fn request(path: &Path, total: u64) -> UploadRequest {
         total_size: total,
         chunk_size: 0,
         token: "tok".to_string(),
+        // No session handed back: every pre-P5a test uploads from scratch.
+        resume_session_uri: None,
     }
 }
 
@@ -92,6 +96,9 @@ enum Step {
     AcceptPartial(u64),
     /// Accept every byte but still answer `308` with the full offset.
     AcceptAllButIncomplete,
+    /// Answer `308` with exactly this next offset (what a session that already
+    /// holds some bytes reports).
+    Incomplete(u64),
     /// Answer with this HTTP status, mapped exactly as the real transport maps
     /// it.
     Status(u16),
@@ -140,6 +147,8 @@ struct FakeTransport {
     default_step: Step,
     total: u64,
     puts: Mutex<Vec<PutCall>>,
+    /// The session URI each `put_chunk` was addressed to, in call order.
+    put_sessions: Mutex<Vec<String>>,
     initiations: AtomicUsize,
     queries: AtomicUsize,
     violation: Mutex<Option<String>>,
@@ -157,11 +166,19 @@ impl FakeTransport {
             default_step: Step::AcceptAll,
             total,
             puts: Mutex::new(Vec::new()),
+            put_sessions: Mutex::new(Vec::new()),
             initiations: AtomicUsize::new(0),
             queries: AtomicUsize::new(0),
             violation: Mutex::new(None),
             hook: None,
         }
+    }
+
+    /// Pretend the session already holds the first `bytes` bytes of the file —
+    /// the state a resumed session is in after the app restarted.
+    fn with_held(self, bytes: u64) -> Self {
+        *self.received.lock().unwrap() = pattern(bytes as usize);
+        self
     }
 
     fn with_script(mut self, steps: Vec<Step>) -> Self {
@@ -190,6 +207,11 @@ impl FakeTransport {
 
     fn put_calls(&self) -> Vec<PutCall> {
         self.puts.lock().unwrap().clone()
+    }
+
+    /// Every session URI a chunk was addressed to, in call order.
+    fn put_session_uris(&self) -> Vec<String> {
+        self.put_sessions.lock().unwrap().clone()
     }
 
     fn received_bytes(&self) -> Vec<u8> {
@@ -266,7 +288,7 @@ impl UploadTransport for FakeTransport {
 
     fn put_chunk<'a>(
         &'a self,
-        _session_uri: &'a str,
+        session_uri: &'a str,
         range: ByteRange,
         data: Bytes,
         token: &'a str,
@@ -281,6 +303,7 @@ impl UploadTransport for FakeTransport {
             len: data.len(),
             token: token.to_string(),
         });
+        self.put_sessions.lock().unwrap().push(session_uri.to_string());
         let step = self.next_step();
         Box::pin(async move {
             match step {
@@ -292,6 +315,7 @@ impl UploadTransport for FakeTransport {
                     retry_after_secs,
                 }),
                 Step::Transport(error) => Err(error),
+                Step::Incomplete(next_offset) => Ok(ChunkOutcome::Incomplete { next_offset }),
                 Step::AcceptAll => Ok(self.accept(range, &data, data.len())),
                 Step::AcceptPartial(limit) => {
                     let take = usize::try_from(limit.min(data.len() as u64)).unwrap_or(0);
@@ -326,6 +350,7 @@ impl UploadTransport for FakeTransport {
                     retry_after_secs,
                 }),
                 Step::Transport(error) => Err(error),
+                Step::Incomplete(next_offset) => Ok(ChunkOutcome::Incomplete { next_offset }),
                 _ if held >= self.total => Ok(ChunkOutcome::Complete {
                     file: UploadResult {
                         file_id: "drive-file-1".to_string(),

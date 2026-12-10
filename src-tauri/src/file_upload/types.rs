@@ -33,6 +33,13 @@ pub struct UploadRequest {
     #[serde(default)]
     pub chunk_size: u64,
     pub token: String,
+    /// A resumable session the frontend persisted before the app closed. P5a.
+    ///
+    /// `Some` means "do not create a new session": the engine asks this session
+    /// how many bytes it holds and continues from there. `#[serde(default)]`
+    /// keeps every older caller working — the field is simply absent.
+    #[serde(default)]
+    pub resume_session_uri: Option<String>,
 }
 
 /// What the engine reports once Drive has accepted the file.
@@ -67,6 +74,18 @@ pub enum UploadProgress {
     /// resolved.
     #[serde(rename_all = "camelCase")]
     Finalizing { upload_id: String },
+    /// The resumable session exists (created now, or resumed from the URI the
+    /// frontend handed back). Emitted before the first chunk, so the UI can
+    /// persist the URI and resume this upload after a restart.
+    ///
+    /// `session_uri` is a signed write credential for this one file: nothing
+    /// logs it, and it is never put into an error message.
+    #[serde(rename_all = "camelCase")]
+    Session {
+        upload_id: String,
+        session_uri: String,
+        total: u64,
+    },
 }
 
 /// An inclusive byte range of the file, plus the total size — everything a

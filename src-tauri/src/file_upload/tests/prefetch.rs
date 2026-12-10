@@ -266,6 +266,12 @@ struct RecordingTransport {
     /// Runs when the first chunk is already on the wire, so a test can cancel
     /// at exactly that moment.
     on_first_put: Option<Box<dyn Fn() + Send + Sync>>,
+    /// `Some(n)` stands in for a session that already holds the first `n` bytes
+    /// and reports exactly that on a status query (a resumed upload).
+    resume_at: Option<u64>,
+    /// The offset and first byte of the first chunk that reached the "server":
+    /// proof that a resumed upload started at the right byte of the file.
+    first_sent_byte: Mutex<Option<(u64, u8)>>,
 }
 
 impl RecordingTransport {
@@ -279,7 +285,20 @@ impl RecordingTransport {
             puts: Mutex::new(Vec::new()),
             violation: Mutex::new(None),
             on_first_put: None,
+            resume_at: None,
+            first_sent_byte: Mutex::new(None),
         }
+    }
+
+    /// Pretend the session already holds the first `bytes` bytes.
+    fn with_held(mut self, bytes: u64) -> Self {
+        self.received = Mutex::new(pattern(bytes as usize));
+        self.resume_at = Some(bytes);
+        self
+    }
+
+    fn first_sent_byte(&self) -> Option<(u64, u8)> {
+        *self.first_sent_byte.lock().unwrap()
     }
 
     fn with_put_duration(mut self, duration: Duration) -> Self {
@@ -354,6 +373,13 @@ impl UploadTransport for RecordingTransport {
                 tokio::time::sleep(self.put_duration).await;
             }
 
+            if let Some(byte) = data.first() {
+                let mut first = self.first_sent_byte.lock().unwrap();
+                if first.is_none() {
+                    *first = Some((range.start, *byte));
+                }
+            }
+
             let mut received = self.received.lock().unwrap();
             if range.start != received.len() as u64 {
                 let detail = format!(
@@ -390,16 +416,20 @@ impl UploadTransport for RecordingTransport {
         _token: &'a str,
     ) -> BoxFuture<'a, Result<ChunkOutcome, UploadError>> {
         let total = if total == 0 { self.total } else { total };
-        Box::pin(async move {
-            Ok(ChunkOutcome::Complete {
+        // A resumed session answers with the offset it really holds; everything
+        // else (the pre-P5a path) is finished as far as this fake is concerned.
+        let answer = match self.resume_at {
+            Some(held) if held < total => ChunkOutcome::Incomplete { next_offset: held },
+            _ => ChunkOutcome::Complete {
                 file: UploadResult {
                     file_id: "drive-file-1".to_string(),
                     name: "song.mp3".to_string(),
                     size: total,
                     md5_checksum: None,
                 },
-            })
-        })
+            },
+        };
+        Box::pin(async move { Ok(answer) })
     }
 }
 
@@ -455,6 +485,73 @@ async fn the_next_chunk_is_read_while_the_current_one_is_on_the_wire() {
     assert_eq!(transport.put_calls().len(), 4, "one put per chunk");
     assert_eq!(source.completed(), 4);
     assert_eq!(transport.received(), pattern(size as usize));
+}
+
+// ---------------------------------------------------------------------------
+// 1b. Read-ahead and resume together: the first read is the server's offset
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_resumed_upload_reads_ahead_from_the_server_offset() {
+    // Resuming must not degrade into "read from 0 and throw it away": the first
+    // read is the byte the session asked for, and the read-ahead still runs
+    // while that chunk is on the wire.
+    let size = 4 * MIN_CHUNK_SIZE;
+    let held = 100_000u64;
+    let source = FakeSource::with_delay(size, |_| Duration::from_millis(20));
+    let transport = RecordingTransport::new(size, source.clone())
+        .with_held(held)
+        .with_put_duration(Duration::from_millis(40))
+        .with_overlap_probe();
+    let control = Arc::new(UploadControl::new());
+    let (_seen, mut record) = recorder();
+    let mut req = fake_request(size);
+    req.resume_session_uri = Some("https://upload.example/session-resumed".to_string());
+
+    upload_with_source(
+        &source,
+        &transport,
+        None,
+        &req,
+        &control,
+        &mut record,
+        &fast_tuning(),
+    )
+    .await
+    .expect("a resumed read-ahead upload must finish");
+
+    let read_offsets = source.offsets();
+    assert_eq!(
+        read_offsets[0], held,
+        "the first read must be the offset the session reported, not 0: {read_offsets:?}"
+    );
+    assert!(
+        read_offsets.iter().all(|offset| *offset >= held),
+        "the bytes the session already holds must never be read again: {read_offsets:?}"
+    );
+    let (offset, byte) = transport
+        .first_sent_byte()
+        .expect("a resumed upload must send the missing chunks");
+    assert_eq!(offset, held, "the first chunk starts at the server offset");
+    assert_eq!(
+        byte,
+        pattern(size as usize)[held as usize],
+        "the first byte on the wire must be byte {held} of the source file"
+    );
+    // The probe already asserted that the next read was running while this
+    // chunk was unanswered; a violation here is the sequential pipeline.
+    assert_eq!(
+        transport.violation(),
+        None,
+        "{}",
+        transport.violation().unwrap_or_default()
+    );
+    assert_eq!(transport.put_calls()[0].0, held);
+    assert_eq!(
+        transport.received(),
+        pattern(size as usize),
+        "the assembled file must be byte-identical to the source"
+    );
 }
 
 // ---------------------------------------------------------------------------
