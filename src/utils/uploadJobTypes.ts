@@ -77,6 +77,17 @@ export interface UploadFileInput {
    * offset with 0 before the engine reports the authoritative one.
    */
   uploaded?: number | undefined;
+  /**
+   * One pick action = one batch (P9): `enqueueUploads` mints ONE id for the
+   * whole call, and the restore path carries it over. A grouping key, not a
+   * credential.
+   */
+  batchId?: string | undefined;
+  /** Folder name of a folder upload (P9); undefined for loose files. */
+  folderName?: string | undefined;
+  /** Path inside the upload root (P9): the file name for a loose file, which is
+   *  what `createUploadJob` defaults it to. */
+  relativePath?: string | undefined;
 }
 
 export interface UploadJob {
@@ -89,6 +100,15 @@ export interface UploadJob {
   status: UploadJobStatus;
   uploaded: number;
   total: number;
+  /**
+   * One pick action = one batch (P9): every file of the same pick shares this
+   * id, so multi-select/folder uploads can be grouped later.
+   */
+  batchId: string;
+  /** Folder name for a folder upload (P9); undefined for loose files. */
+  folderName?: string | undefined;
+  /** Path inside the upload root; for a loose file this is `fileName`. */
+  relativePath: string;
   speedBytesPerSec?: number | undefined;
   error?: UploadJobError | undefined;
   /** Chunk size in bytes actually used for this transfer (0 = not decided yet). */
@@ -176,6 +196,10 @@ export function snapshotJob(job: UploadJob): UploadJob {
     status: job.status,
     uploaded: job.uploaded,
     total: job.total,
+    // P9: plain grouping data, not a credential, so subscribers may read it.
+    batchId: job.batchId,
+    folderName: job.folderName,
+    relativePath: job.relativePath,
     speedBytesPerSec: job.speedBytesPerSec,
     error: job.error ? { ...job.error } : undefined,
     chunkSize: job.chunkSize,
@@ -194,6 +218,7 @@ export function createUploadJob(
   input: UploadFileInput,
   parentId: string,
   error: UploadJobError | null,
+  batchId: string,
 ): UploadJob {
   return {
     id,
@@ -205,6 +230,11 @@ export function createUploadJob(
     status: error ? "failed" : "queued",
     uploaded: input.uploaded ?? 0,
     total: input.totalSize,
+    // P9: the batch belongs to the PICK, so `enqueueUploads` passes one id in.
+    batchId,
+    folderName: input.folderName,
+    // A loose file's "path inside the upload" is simply its name.
+    relativePath: input.relativePath ?? input.fileName,
     speedBytesPerSec: undefined,
     error: error ?? undefined,
     chunkSize: input.chunkSize,

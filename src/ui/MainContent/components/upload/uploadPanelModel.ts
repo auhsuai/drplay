@@ -9,6 +9,7 @@
 
 import {
   isTerminalStatus,
+  type UploadFileInput,
   type UploadJob,
   type UploadJobStatus,
 } from "../../../../utils/uploadJobTypes";
@@ -119,6 +120,36 @@ export type PanelTitle =
   | { kind: "uploading" }
   | { kind: "done"; done: number; total: number }
   | { kind: "partial"; done: number; total: number; failed: number };
+
+/**
+ * What a retry re-queues: the SAME file, handed back with the Drive file id it
+ * already owns so a second `files.create` cannot happen (P6). The session URI
+ * stays inside the queue — it is a write credential and the UI never sees it, so
+ * a retry restarts the bytes but cannot duplicate the file.
+ *
+ * P9: the pick batch and the folder shape travel with it too. A retry is the
+ * same file from the same pick — if the input carried no `batchId`,
+ * `enqueueUploads` would mint a fresh one and silently split the file out of its
+ * group, and a dropped `relativePath` would collapse `folder/sub/file.mp3` into
+ * a loose file once the folder-upload UI groups by path. Plain data, not
+ * credentials.
+ *
+ * ONE copy for both retry paths (`UploadJobRow` per row, `Retry all` in
+ * `UploadPanel`): the two used to hold separate copies of this mapping, so
+ * teaching one about P9 left the other silently behind.
+ */
+export function retryInput(job: UploadJob): UploadFileInput {
+  return {
+    filePath: job.filePath,
+    fileName: job.fileName,
+    mimeType: job.mimeType,
+    totalSize: job.totalSize,
+    clientGeneratedId: job.fileId,
+    batchId: job.batchId,
+    folderName: job.folderName,
+    relativePath: job.relativePath,
+  };
+}
 
 /**
  * Which sentence the header shows.

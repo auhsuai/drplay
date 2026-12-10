@@ -85,6 +85,11 @@ export function noteUploadSession(
     // after a restart hands it back instead of minting a second file. Not a
     // credential: the URI above never leaves this function in a log or a message.
     fileId: job.fileId,
+    // P9: the pick batch + folder-upload shape ride along with the session, so a
+    // restored job is grouped exactly like the pick that created it.
+    batchId: job.batchId,
+    folderName: job.folderName,
+    relativePath: job.relativePath,
     updatedAt: now,
   });
 }

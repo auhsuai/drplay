@@ -99,6 +99,21 @@ export interface UploadSessionRow {
    * P6 simply have no value here.
    */
   fileId?: string | undefined;
+  /**
+   * The pick batch this upload belongs to (P9), plus the folder-upload shape:
+   * `folderName` (undefined for loose files) and `relativePath` (equal to
+   * `fileName` for a loose file, `folder/sub/file.mp3` for a folder upload).
+   * Persisted so a restarted job keeps the grouping and the path it was picked
+   * with.
+   *
+   * Not indexed and NOT a version bump — same precedent as `fileId` above:
+   * Dexie stores plain properties as they are and only a new INDEX needs a new
+   * schema version. Rows written before P9 have no values here; the restore
+   * derives `relativePath` from `fileName` for them.
+   */
+  batchId?: string | undefined;
+  folderName?: string | undefined;
+  relativePath?: string | undefined;
   uploadedBytes: number;
   status: "uploading" | "paused" | "failed";
   updatedAt: number;

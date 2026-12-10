@@ -84,6 +84,8 @@ function job(over: Partial<UploadJob>): UploadJob {
     status: "uploading",
     uploaded: 250,
     total: 1000,
+    batchId: "batch-1",
+    relativePath: "a.mp3",
     ...over,
   };
 }
@@ -243,6 +245,10 @@ describe("UploadPanel", () => {
       status: "failed",
       uploaded: 0,
       error: { code: "network", message: "network: dropped" },
+      // P9: a retried file must stay in the pick it came from.
+      batchId: "b1",
+      folderName: "Album",
+      relativePath: "Album/a.mp3",
     });
     renderPanel({ jobs: [failed] });
 
@@ -253,7 +259,8 @@ describe("UploadPanel", () => {
     fireEvent.click(screen.getByTestId("upload-job-bad-retry"));
 
     // Retry re-queues the SAME file, handing the Drive id back so a second
-    // creation cannot happen.
+    // creation cannot happen — and the batch/folder shape back so the retry is
+    // not silently split into a new batch (P9).
     expect(enqueueUploads).toHaveBeenCalledWith(
       [
         {
@@ -262,7 +269,58 @@ describe("UploadPanel", () => {
           mimeType: failed.mimeType,
           totalSize: failed.totalSize,
           clientGeneratedId: undefined,
+          batchId: "b1",
+          folderName: "Album",
+          relativePath: "Album/a.mp3",
         },
+      ],
+      "FOLDER-1",
+    );
+  });
+
+  it("retries every failed job through the same input mapping (batch kept)", () => {
+    const first = job({
+      id: "bad-1",
+      status: "failed",
+      uploaded: 0,
+      batchId: "b1",
+      folderName: "Album",
+      relativePath: "Album/a.mp3",
+    });
+    const second = job({
+      id: "bad-2",
+      status: "failed",
+      uploaded: 0,
+      batchId: "b2",
+      folderName: undefined,
+      relativePath: "b.mp3",
+    });
+    renderPanel({ jobs: [first, second] });
+
+    fireEvent.click(screen.getByTestId("upload-panel-retry-all"));
+
+    // One enqueue call per failed row, each carrying its OWN pick identity —
+    // `retry_all` shares `retryInput` with the per-row retry, so it cannot drift.
+    expect(enqueueUploads).toHaveBeenCalledTimes(2);
+    expect(enqueueUploads).toHaveBeenNthCalledWith(
+      1,
+      [
+        expect.objectContaining({
+          batchId: "b1",
+          folderName: "Album",
+          relativePath: "Album/a.mp3",
+        }),
+      ],
+      "FOLDER-1",
+    );
+    expect(enqueueUploads).toHaveBeenNthCalledWith(
+      2,
+      [
+        expect.objectContaining({
+          batchId: "b2",
+          folderName: undefined,
+          relativePath: "b.mp3",
+        }),
       ],
       "FOLDER-1",
     );

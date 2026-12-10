@@ -6,7 +6,6 @@ import { formatBytes } from "../../../utils/formatBytes";
 import {
   cancelJob,
   enqueueUploads,
-  type UploadFileInput,
   type UploadJob,
 } from "../../../utils/uploadQueue";
 import { formatUploadEta } from "../../../utils/uploadThroughput";
@@ -17,6 +16,7 @@ import {
   hasLiveJobs,
   isCancelableStatus,
   panelTitleState,
+  retryInput,
   totalProgress,
 } from "./upload/uploadPanelModel";
 
@@ -46,19 +46,6 @@ interface UploadPanelProps {
   /** Sum of the per-job engine speeds, 0 while nothing is measured. */
   aggregateBytesPerSec: number;
   t: TFunction;
-}
-
-/** What a retry re-queues: the same file, handed back with the Drive file id it
- *  already owns so a second `files.create` cannot happen (P6). The session URI
- *  stays inside the queue — it is a write credential and the UI never sees it. */
-function retryInput(job: UploadJob): UploadFileInput {
-  return {
-    filePath: job.filePath,
-    fileName: job.fileName,
-    mimeType: job.mimeType,
-    totalSize: job.totalSize,
-    clientGeneratedId: job.fileId,
-  };
 }
 
 export function UploadPanel({

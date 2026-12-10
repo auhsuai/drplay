@@ -152,6 +152,13 @@ function enqueueRestored(row: UploadSessionRow): void {
         // id and a lost answer would leave the file on Drive twice. Rows written
         // before P6 have no id, and the engine mints one as it always did.
         clientGeneratedId: row.fileId,
+        // P9: restore the pick batch and the folder-upload shape the row was
+        // written with. A pre-P9 row has none of them: `batchId` is then minted
+        // by `enqueueUploads` for this one-file call, and a loose file's
+        // relative path is its name.
+        batchId: row.batchId,
+        folderName: row.folderName,
+        relativePath: row.relativePath ?? row.fileName,
       },
     ],
     row.parentId,

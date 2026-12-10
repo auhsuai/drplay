@@ -214,10 +214,16 @@ export function enqueueUploads(
   parentId: string,
 ): string[] {
   const ids: string[] = [];
+  // P9: ONE batch for the whole call — a 10-file multi-select is one batch, not
+  // ten. A caller that already owns the id (the restore path, which persists it)
+  // keeps it, so a restarted job does not land in a brand-new group.
+  const batchId =
+    files.find((input) => input.batchId !== undefined)?.batchId ??
+    newUploadId();
   for (const input of files) {
     const id = input.uploadId ?? newUploadId();
     const invalid = validateFileInput(input);
-    const job = createUploadJob(id, input, parentId, invalid);
+    const job = createUploadJob(id, input, parentId, invalid, batchId);
     // Memory-only echo of the stored URI: a pause/failure right after a restore
     // must update THAT row before the engine re-reports the session.
     if (input.resumeSessionUri) {

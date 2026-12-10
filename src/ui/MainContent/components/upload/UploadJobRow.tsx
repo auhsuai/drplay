@@ -18,7 +18,6 @@ import {
   enqueueUploads,
   pauseJob,
   resumeJob,
-  type UploadFileInput,
   type UploadJob,
   type UploadJobStatus,
 } from "../../../../utils/uploadQueue";
@@ -26,6 +25,7 @@ import { iconForMime } from "./uploadFileIcon";
 import {
   isFinalizing,
   percentOf,
+  retryInput,
   showsRowProgress,
   showsSentOfTotal,
 } from "./uploadPanelModel";
@@ -63,20 +63,6 @@ function statusLabel(t: TFunction, status: UploadJobStatus): string {
     case "cancelled":
       return t("upload.status.cancelled");
   }
-}
-
-/** What a retry re-queues: the same file, handed back with the Drive file id it
- *  already owns so a second `files.create` cannot happen (P6). The session URI
- *  stays inside the queue — it is a write credential and the UI never sees it,
- *  so a retry restarts the bytes but cannot duplicate the file. */
-function retryInput(job: UploadJob): UploadFileInput {
-  return {
-    filePath: job.filePath,
-    fileName: job.fileName,
-    mimeType: job.mimeType,
-    totalSize: job.totalSize,
-    clientGeneratedId: job.fileId,
-  };
 }
 
 interface UploadJobRowProps {

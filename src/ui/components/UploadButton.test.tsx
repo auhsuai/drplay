@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-// UploadButton: the header action next to "New Folder". It opens the native
-// file picker, probes every picked path on disk (the queue needs the real
-// size), maps it to the queue's input shape and enqueues the batch into the
-// folder that is open.
+// UploadButton: the split header action next to "New Folder".
+//
+// Left half = the picker the button always opened (one click, unchanged).
+// Right half = a menu with the two real upload actions. The two halves are two
+// separate `<button>`s on purpose: a single button branching on the click
+// coordinates is neither keyboard-reachable nor two hit targets.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -16,9 +18,14 @@ import { invoke } from "@tauri-apps/api/core";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { enqueueUploads } from "../../utils/uploadQueue";
+import { requestUploadPanel } from "../../utils/uploadPanelRequest";
 import { showErrorToast } from "../../utils/simpleToast";
 import { UploadButton } from "./UploadButton";
 import en from "../../locales/en/translation.json";
+
+const { counts } = vi.hoisted(() => ({
+  counts: { activeCount: 0, failedCount: 0 },
+}));
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 
@@ -26,6 +33,17 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: vi.fn() }));
 
 vi.mock("../../utils/uploadQueue", () => ({
   enqueueUploads: vi.fn(() => []),
+}));
+
+vi.mock("../../hooks/useUploadCounts", () => ({
+  useUploadCounts: () => ({
+    activeCount: counts.activeCount,
+    failedCount: counts.failedCount,
+  }),
+}));
+
+vi.mock("../../utils/uploadPanelRequest", () => ({
+  requestUploadPanel: vi.fn(),
 }));
 
 vi.mock("../../store/driveStore", () => ({
@@ -64,13 +82,28 @@ const PATH_B = "C:\\music\\sub\\b.flac";
  *  stat answer (missing file). A `null` size means the call rejects. */
 let statSizes: Map<string, number | null>;
 
+function counts_set(active: number, failed: number): void {
+  counts.activeCount = active;
+  counts.failedCount = failed;
+}
+
+function pickerButton(): HTMLButtonElement {
+  return screen.getByTestId<HTMLButtonElement>("upload-button");
+}
+
+function menuTrigger(): HTMLButtonElement {
+  return screen.getByTestId<HTMLButtonElement>("upload-menu-trigger");
+}
+
 beforeEach(() => {
+  counts_set(0, 0);
   statSizes = new Map([
     [PATH_A, 1024],
     [PATH_B, 2048],
   ]);
   vi.mocked(open).mockReset();
   vi.mocked(enqueueUploads).mockClear();
+  vi.mocked(requestUploadPanel).mockClear();
   vi.mocked(showErrorToast).mockClear();
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockImplementation((command: string, args?: InvokeArgs) => {
@@ -93,15 +126,11 @@ afterEach(() => {
   vi.mocked(open).mockReset();
 });
 
-describe("UploadButton", () => {
-  it("is icon-only and keeps an accessible name plus a hover tooltip", () => {
+describe("UploadButton — picker half", () => {
+  it("keeps an accessible name plus a hover tooltip on the icon-only half", () => {
     render(<UploadButton />);
 
-    const button = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Add files",
-    });
-    // The visible label is gone on purpose (two labelled primary buttons in one
-    // toolbar read as two competing actions).
+    const button = pickerButton();
     expect(button.textContent).toBe("");
     expect(button.querySelector("svg")).not.toBeNull();
     expect(button.getAttribute("aria-label")).toBe("Add files");
@@ -112,7 +141,7 @@ describe("UploadButton", () => {
     vi.mocked(open).mockResolvedValue(null);
     render(<UploadButton />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    fireEvent.click(pickerButton());
 
     await waitFor(() => {
       expect(vi.mocked(open)).toHaveBeenCalledTimes(1);
@@ -126,13 +155,15 @@ describe("UploadButton", () => {
     );
     expect(enqueueUploads).not.toHaveBeenCalled();
     expect(showErrorToast).not.toHaveBeenCalled();
+    // One click on the picker must never open the menu as a side effect.
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("probes every picked file and enqueues them into the open folder", async () => {
     vi.mocked(open).mockResolvedValue([PATH_A, PATH_B]);
     render(<UploadButton />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    fireEvent.click(pickerButton());
 
     await waitFor(() => {
       expect(enqueueUploads).toHaveBeenCalledTimes(1);
@@ -162,7 +193,7 @@ describe("UploadButton", () => {
     vi.mocked(open).mockResolvedValue([PATH_A, PATH_B]);
     render(<UploadButton />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    fireEvent.click(pickerButton());
 
     await waitFor(() => {
       expect(enqueueUploads).toHaveBeenCalledTimes(1);
@@ -178,7 +209,7 @@ describe("UploadButton", () => {
     vi.mocked(open).mockResolvedValue([PATH_A]);
     render(<UploadButton />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
+    fireEvent.click(pickerButton());
 
     await waitFor(() => {
       expect(showErrorToast).toHaveBeenCalledWith(en.upload.errors.empty_file);
@@ -195,9 +226,7 @@ describe("UploadButton", () => {
         }),
     );
     render(<UploadButton />);
-    const button = screen.getByRole<HTMLButtonElement>("button", {
-      name: "Add files",
-    });
+    const button = pickerButton();
 
     fireEvent.click(button);
     fireEvent.click(button);
@@ -214,5 +243,142 @@ describe("UploadButton", () => {
     await waitFor(() => {
       expect(button.disabled).toBe(false);
     });
+  });
+});
+
+describe("UploadButton — menu half", () => {
+  it("is two separate buttons sharing one pill, each with its own label", () => {
+    render(<UploadButton />);
+
+    expect(pickerButton().getAttribute("aria-label")).toBe("Add files");
+    expect(menuTrigger().getAttribute("aria-label")).toBe(
+      "Open upload options",
+    );
+    expect(menuTrigger().getAttribute("aria-haspopup")).toBe("menu");
+    expect(menuTrigger().getAttribute("aria-expanded")).toBe("false");
+    // Different elements: the arrow is NOT a branch inside the picker button.
+    expect(pickerButton()).not.toBe(menuTrigger());
+  });
+
+  it("opens the menu from the arrow without opening the picker", () => {
+    render(<UploadButton />);
+
+    fireEvent.click(menuTrigger());
+
+    expect(screen.getByRole("menu")).toBeTruthy();
+    expect(menuTrigger().getAttribute("aria-expanded")).toBe("true");
+    expect(vi.mocked(open)).not.toHaveBeenCalled();
+  });
+
+  it("lists exactly the two real actions, separated, with no folder upload", () => {
+    render(<UploadButton />);
+    fireEvent.click(menuTrigger());
+
+    const items = screen.getAllByRole("menuitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]?.textContent).toContain("Upload files");
+    expect(items[1]?.textContent).toContain("View upload progress");
+    expect(screen.getByRole("separator")).toBeTruthy();
+    expect(screen.queryByText(/folder/i)).toBeNull();
+  });
+
+  it("opens the picker from the menu item and closes the menu", () => {
+    vi.mocked(open).mockResolvedValue(null);
+    render(<UploadButton />);
+    fireEvent.click(menuTrigger());
+
+    fireEvent.click(screen.getByRole("menuitem", { name: /Upload files/ }));
+
+    expect(vi.mocked(open)).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("asks for the panel from the progress item and closes the menu", () => {
+    counts_set(2, 1);
+    render(<UploadButton />);
+    fireEvent.click(menuTrigger());
+
+    const progress = screen.getByRole("menuitem", {
+      name: /View upload progress/,
+    });
+    // The counts ride along as plain text, so the row is not colour-only.
+    expect(progress.textContent).toContain("2 uploading");
+    expect(progress.textContent).toContain("1 failed");
+
+    fireEvent.click(progress);
+
+    expect(vi.mocked(requestUploadPanel)).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("closes on Escape and on a click outside", () => {
+    render(<UploadButton />);
+
+    fireEvent.click(menuTrigger());
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(menuTrigger());
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+});
+
+describe("UploadButton — always-on badge", () => {
+  it("renders no badge with an empty queue", () => {
+    render(<UploadButton />);
+
+    expect(screen.queryByTestId("upload-badge")).toBeNull();
+    expect(pickerButton().getAttribute("aria-label")).toBe("Add files");
+  });
+
+  it("shows the number of active jobs and says so in the accessible name", () => {
+    counts_set(2, 0);
+    render(<UploadButton />);
+
+    const badge = screen.getByTestId("upload-badge");
+    expect(badge.textContent).toBe("2");
+    expect(badge.getAttribute("aria-hidden")).toBe("true");
+    expect(pickerButton().getAttribute("aria-label")).toBe(
+      "Upload files — 2 uploading, 0 failed",
+    );
+  });
+
+  it("counts active and failed together and announces both", () => {
+    counts_set(1, 1);
+    render(<UploadButton />);
+
+    expect(screen.getByTestId("upload-badge").textContent).toBe("2");
+    const label = pickerButton().getAttribute("aria-label") ?? "";
+    expect(label).toContain("1 uploading");
+    expect(label).toContain("1 failed");
+  });
+
+  it("only turns red when failures are all that is left", () => {
+    counts_set(0, 1);
+    render(<UploadButton />);
+    expect(screen.getByTestId("upload-badge").className).toContain(
+      "bg-red-600",
+    );
+
+    cleanup();
+    counts_set(1, 1);
+    render(<UploadButton />);
+    expect(screen.getByTestId("upload-badge").className).not.toContain(
+      "bg-red-600",
+    );
+  });
+
+  it("updates when the counts change (no byte-level re-render involved)", () => {
+    const { rerender } = render(<UploadButton />);
+    expect(screen.queryByTestId("upload-badge")).toBeNull();
+
+    counts_set(3, 0);
+    rerender(<UploadButton />);
+
+    expect(screen.getByTestId("upload-badge").textContent).toBe("3");
+    expect(pickerButton().getAttribute("aria-label")).toContain("3 uploading");
   });
 });

@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { TFunction } from "i18next";
 
 import { useUploads } from "../../../../hooks/useUploads";
+import { subscribeUploadPanelRequest } from "../../../../utils/uploadPanelRequest";
 import { UploadPanel } from "../UploadPanel";
 import { UploadFab } from "./UploadFab";
 
@@ -18,7 +19,13 @@ import { UploadFab } from "./UploadFab";
  *
  * The panel's open flag is local for the same reason it is local in the
  * download pair: closing the panel (or unmounting it) must never touch a
- * running job.
+ * running job. The header menu cannot reach a local flag through props, so it
+ * publishes `requestUploadPanel()` on a one-line bus (see `uploadPanelRequest`);
+ * the subscription below is the only listener.
+ *
+ * The bubble is visible while ANY job needs attention — in flight OR failed.
+ * P8's rule ("only while active") left a dead end: close the panel with one
+ * failed file left and there was no way back to the retry button.
  */
 interface UploadSurfacesProps {
   t: TFunction;
@@ -28,14 +35,27 @@ export function UploadSurfaces({ t }: UploadSurfacesProps) {
   const { jobs, activeCount, aggregateBytesPerSec } = useUploads();
   const [isPanelOpen, setIsPanelOpen] = useState(false);
 
+  // `useUploads` already hands over the rows, so the failed count is a filter
+  // here instead of a second queue subscription.
+  const failedCount = jobs.filter((job) => job.status === "failed").length;
+  const attentionCount = activeCount + failedCount;
+
+  useEffect(
+    () =>
+      subscribeUploadPanelRequest(() => {
+        setIsPanelOpen(true);
+      }),
+    [],
+  );
+
   return (
     <>
       <UploadFab
-        visible={activeCount > 0 && !isPanelOpen}
+        visible={attentionCount > 0 && !isPanelOpen}
         onClick={() => {
           setIsPanelOpen(true);
         }}
-        badge={activeCount > 0 ? String(activeCount) : undefined}
+        badge={attentionCount > 0 ? String(attentionCount) : undefined}
         label={t("upload.title")}
       />
       <UploadPanel
