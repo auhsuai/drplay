@@ -20,9 +20,16 @@
 //!   directory (same filesystem, so the final `rename` is atomic). The whole
 //!   file is never held in memory.
 //! * The `.part` file is kept on network/timeout/disk errors so a later run
-//!   can resume it with `Range`; it is deleted only when the user cancels
-//!   outright, or when a *completed* stream fails verification (a retry then
-//!   starts clean instead of re-verifying the same bad bytes forever).
+//!   can resume it with `Range`; it is deleted when the bytes cannot be
+//!   trusted (no usable sidecar, a changed validator, a server that ignored
+//!   the range), or when a *completed* stream fails verification (a retry then
+//!   starts clean instead of re-verifying the same bad bytes forever). A user
+//!   cancel keeps it for a later resume.
+//! * Resume state is a checkpoint, not a mirror: the sidecar is refreshed
+//!   every [`SIDECAR_PERSIST_BYTES`] of new data, so after a process kill the
+//!   `.part` can be longer than the recorded length. The next run trims the
+//!   part back to the checkpoint — the only bytes known to be fully flushed —
+//!   and re-fetches the tail.
 //! * Timeouts are idle timeouts (no byte for [`IDLE_TIMEOUT`]), never an
 //!   absolute deadline for the whole file.
 //! * Retries cover only 429 / 5xx and 403-with-a-rate-limit-reason, with
@@ -79,6 +86,15 @@ const MAX_REDIRECTS: u32 = 10;
 /// Buffered writer capacity for the `.part` file. 64 KiB keeps syscalls low
 /// without holding a meaningful amount of memory.
 const WRITE_BUF_CAPACITY: usize = 64 * 1024;
+/// How much *new* streamed data may land in the `.part` file before the
+/// resume sidecar is refreshed. A process kill (app closed, crash, OS kill)
+/// drops the download future without running the cancel / pause / retry
+/// branches, so without a periodic checkpoint the `.part` bytes are orphaned
+/// and the next run discards them and restarts from zero. The writer is
+/// flushed first and the persisted `downloaded` is the real file length, so
+/// each checkpoint is a flushed prefix the next run can safely trim back to
+/// rather than a buffered count a kill could lose.
+const SIDECAR_PERSIST_BYTES: u64 = 8 * 1024 * 1024;
 /// Bytes read at a time when re-hashing a resumed `.part` prefix.
 const HASH_READ_CHUNK: usize = 1024 * 1024;
 /// Rename retries on Windows: antivirus/indexer can briefly hold a fresh
@@ -497,7 +513,10 @@ pub fn backoff_delay_ms(attempt: u32, retry_after_secs: Option<u64>) -> u64 {
 }
 
 /// Sidecar written next to the `.part` file (`<dest>.part.json`) so a resume
-/// survives an app restart. The ETag / Last-Modified pair is the *only*
+/// survives an app restart. `downloaded` is the last flushed checkpoint, not
+/// necessarily the whole part: after a kill the `.part` can be longer (those
+/// bytes were never recorded and are re-fetched), so the next run trims the
+/// part back to this length. The ETag / Last-Modified pair is the *only*
 /// validator sent back as `If-Range` (one validator, never both).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct PartSidecar {
@@ -529,6 +548,22 @@ fn write_sidecar(path: &Path, sidecar: &PartSidecar) {
 fn read_sidecar(path: &Path) -> Option<PartSidecar> {
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
+}
+
+/// Cuts a `.part` file back to `len` bytes before a resume appends to it.
+///
+/// Used when the last recorded checkpoint is behind the part: the bytes past
+/// the checkpoint were never persisted (a kill, or a flush that did not reach
+/// the disk) and the final chunk may be half written, so they are re-fetched
+/// instead of trusted. Returns `false` when the file cannot be opened for
+/// writing or trimmed — appending over bytes that could not be removed would
+/// splice unknown data into the middle of the file, so the caller then treats
+/// the part as unusable and restarts from zero.
+async fn truncate_part_to(part: &Path, len: u64) -> bool {
+    let Ok(file) = tokio::fs::OpenOptions::new().write(true).open(part).await else {
+        return false;
+    };
+    file.set_len(len).await.is_ok()
 }
 
 /// Free bytes available on the volume holding `path`, or `None` when the
@@ -1132,7 +1167,8 @@ pub async fn download_file(
 
     // --- Resume state -------------------------------------------------------
     // The sidecar is consumed here and dropped: from this point on the only
-    // resume state is (offset, etag, last_modified, total).
+    // resume state is (offset, etag, last_modified, total). `offset` is the
+    // recorded checkpoint, which is a prefix of the part — see the trim below.
     let part_len = tokio::fs::metadata(&part)
         .await
         .map(|m| m.len())
@@ -1143,28 +1179,51 @@ pub async fn download_file(
     let mut etag: Option<String> = None;
     let mut last_modified: Option<String> = None;
     if part_len > 0 {
-        let s = read_sidecar(&sidecar_path);
-        let valid = s.as_ref().map_or(false, |s| {
-            s.file_id == req.file_id
-                && s.downloaded == part_len
-                && s.total.map_or(true, |t| part_len <= t)
-                && req
-                    .expected_size
-                    .map_or(true, |e| s.total.map_or(true, |t| t == e))
-        });
-        if valid {
-            let s = s.expect("sidecar is Some in the valid branch");
-            offset = part_len;
-            resumed = true;
-            total = s.total.or(total);
-            etag = s.etag;
-            last_modified = s.last_modified;
-        } else {
-            // A part without a matching sidecar cannot be trusted (wrong
-            // file, or a stale prefix): drop it rather than appending to
-            // bytes that belong to something else.
-            let _ = tokio::fs::remove_file(&part).await;
-            let _ = tokio::fs::remove_file(&sidecar_path).await;
+        let recorded = match read_sidecar(&sidecar_path) {
+            // The recorded length is the last *flushed* checkpoint, so it must
+            // be a prefix of the part, never past it, never past the total, and
+            // non-zero (a zero checkpoint resumed from would report
+            // `resumed: true` while reusing nothing, and it would keep a stale
+            // sidecar around instead of starting clean).
+            Some(s)
+                if s.file_id == req.file_id
+                    && s.downloaded > 0
+                    && s.downloaded <= part_len
+                    && s.total.map_or(true, |t| s.downloaded <= t)
+                    && req
+                        .expected_size
+                        .map_or(true, |e| s.total.map_or(true, |t| t == e)) =>
+            {
+                // A part longer than the checkpoint is normal after a kill or
+                // a lost flush: the bytes past the checkpoint were never
+                // recorded and the last chunk may be half written, so trim
+                // back to the checkpoint and re-fetch that tail. Appending to
+                // a tail that cannot be trimmed would leave unknown bytes in
+                // the middle of the file, so that case restarts instead.
+                if s.downloaded == part_len || truncate_part_to(&part, s.downloaded).await {
+                    Some(s)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        match recorded {
+            Some(s) => {
+                offset = s.downloaded;
+                resumed = true;
+                total = s.total.or(total);
+                etag = s.etag;
+                last_modified = s.last_modified;
+            }
+            None => {
+                // A part without a matching, usable sidecar cannot be trusted
+                // (wrong file, stale prefix, or unrecorded bytes that could not
+                // be trimmed away): drop it rather than appending to bytes that
+                // belong to something else.
+                let _ = tokio::fs::remove_file(&part).await;
+                let _ = tokio::fs::remove_file(&sidecar_path).await;
+            }
         }
     }
 
@@ -1428,10 +1487,52 @@ async fn sleep_with_cancel(
     }
 }
 
+/// Flushes the buffered `.part` writer and refreshes the resume sidecar with
+/// the length that is actually on disk, so every caller records the same
+/// thing: the end of the last fully flushed prefix, never a buffered count.
+/// Bytes written after the checkpoint are deliberately left unrecorded — the
+/// next run trims the part back to this length and re-fetches the tail.
+///
+/// The sidecar write is best-effort *by design*: it is a resume hint, and a
+/// missing hint costs a restart but can never corrupt the file, so it must not
+/// fail an otherwise healthy transfer — the same contract [`write_sidecar`]
+/// has for its other callers. A failed *flush* is not a hint: the bytes never
+/// reached the file, so it surfaces as the usual write error. Nothing is
+/// logged here on purpose (this module has no logging), and the next run
+/// reports the consequence of a missing sidecar through its own error path.
+async fn flush_and_persist_sidecar(
+    writer: &mut tokio::io::BufWriter<tokio::fs::File>,
+    part: &Path,
+    sidecar_path: &Path,
+    sidecar: &mut PartSidecar,
+) -> Result<(), FileDownloadError> {
+    writer
+        .flush()
+        .await
+        .map_err(|e| map_io_error("flush the partial download file", e))?;
+    // The recorded length must be the end of the bytes that are definitely on
+    // disk: the next run trims the part back to exactly this length, so a
+    // larger number would throw away good data and a buffered count would
+    // claim bytes a kill could still lose.
+    let Ok(meta) = tokio::fs::metadata(part).await else {
+        // The part was just written through this very handle, so an
+        // unreadable length is unexpected rather than fatal. Recording a
+        // guessed value would only make the next run trust or discard the
+        // wrong bytes, so skip the update instead of persisting a number we
+        // cannot stand behind.
+        return Ok(());
+    };
+    sidecar.downloaded = meta.len();
+    write_sidecar(sidecar_path, sidecar);
+    Ok(())
+}
+
 /// Streams one response body into the `.part` file, appending at `offset`.
 ///
 /// Pausing flushes the writer and waits (without holding the stream open in
 /// a busy loop); cancelling keeps the part + sidecar for a later resume.
+/// The sidecar is also refreshed every [`SIDECAR_PERSIST_BYTES`] of new data
+/// so a killed process (no branch of this loop runs) still resumes.
 /// The MD5 is NOT folded in here: the finish step re-hashes the completed
 /// part file from disk, which is the only way the hash can cover a resumed
 /// prefix as well as the bytes of this attempt.
@@ -1456,6 +1557,20 @@ async fn stream_into_part(
         .map_err(|e| map_io_error("open the partial download file", e))?;
     let mut writer = tokio::io::BufWriter::with_capacity(WRITE_BUF_CAPACITY, file);
 
+    // Identity fields are fixed for the whole attempt; only `downloaded` is
+    // refreshed, and only from the real file length (see
+    // [`flush_and_persist_sidecar`]).
+    let mut sidecar = PartSidecar {
+        file_id: req.file_id.clone(),
+        total,
+        etag,
+        last_modified,
+        downloaded: offset,
+    };
+    // Length already recorded in the sidecar, so the checkpoint below measures
+    // *new* streamed bytes rather than the running total.
+    let mut persisted_at: u64 = offset;
+
     let mut throttle = ProgressThrottle::new();
     let mut downloaded: u64 = offset;
     let mut paused_reported = false;
@@ -1470,32 +1585,23 @@ async fn stream_into_part(
 
     loop {
         if control.cancelled.load(Ordering::SeqCst) {
-            let _ = writer.flush().await;
-            write_sidecar(
-                sidecar_path,
-                &PartSidecar {
-                    file_id: req.file_id.clone(),
-                    total,
-                    etag: etag.clone(),
-                    last_modified: last_modified.clone(),
-                    downloaded,
-                },
-            );
+            // A cancel must stay a cancel: the caller maps an `Io` error here
+            // to a fatal job failure, so a flush that fails must not replace
+            // the user's `Cancelled` outcome. The part keeps whatever the OS
+            // accepted, and the next run re-reads its real length and trims it
+            // back to the recorded checkpoint, so nothing is trusted by
+            // accident.
+            let _ = flush_and_persist_sidecar(&mut writer, part, sidecar_path, &mut sidecar).await;
             return Ok(StreamOutcome::Retryable(FileDownloadError::Cancelled));
         }
 
         if control.paused.load(Ordering::SeqCst) {
-            let _ = writer.flush().await;
-            write_sidecar(
-                sidecar_path,
-                &PartSidecar {
-                    file_id: req.file_id.clone(),
-                    total,
-                    etag: etag.clone(),
-                    last_modified: last_modified.clone(),
-                    downloaded,
-                },
-            );
+            // Same reasoning as cancel: a pause is not a write failure, so a
+            // failed flush (or a failed sidecar write) must not turn it into a
+            // job-fatal error. The checkpoint below simply stays where it was;
+            // the part length is re-read on the next run either way.
+            let _ = flush_and_persist_sidecar(&mut writer, part, sidecar_path, &mut sidecar).await;
+            persisted_at = downloaded;
             if !paused_reported {
                 on_progress(FileDownloadProgress::Downloading {
                     download_id: req.download_id.clone(),
@@ -1549,6 +1655,18 @@ async fn stream_into_part(
             .await
             .map_err(|e| map_io_error("write the partial download file", e))?;
         downloaded += chunk.len() as u64;
+
+        // Resume checkpoint: a process kill drops this future with no branch
+        // of this loop to run, so the sidecar is the only thing that keeps the
+        // bytes on disk meaningful to the next run. It records the last
+        // flushed prefix, not the running count: whatever lands after it is
+        // trimmed and re-fetched. Local disk only — no extra network request,
+        // and no progress event (the throttle below still sees exactly one
+        // update per byte).
+        if downloaded.saturating_sub(persisted_at) >= SIDECAR_PERSIST_BYTES {
+            flush_and_persist_sidecar(&mut writer, part, sidecar_path, &mut sidecar).await?;
+            persisted_at = downloaded;
+        }
 
         if let Some(progress) = throttle.should_emit(&req.download_id, downloaded, total, false) {
             on_progress(progress);
@@ -1913,6 +2031,39 @@ mod tests {
     impl TokenRefresher for FixedToken {
         fn refresh<'a>(&'a self) -> BoxFuture<'a, Result<String, FileDownloadError>> {
             Box::pin(async move { Ok("fresh-tok".to_string()) })
+        }
+    }
+
+    /// A transport that hands back one small chunk and then never yields
+    /// again: the worker parks until it is cancelled (the 30 s idle timeout is
+    /// the only other exit, and every caller cancels first).
+    struct OneChunkThenStall {
+        first: Bytes,
+        total: u64,
+    }
+
+    impl FileTransport for OneChunkThenStall {
+        fn fetch<'a>(
+            &'a self,
+            _req: &'a FetchRequest,
+        ) -> BoxFuture<'a, Result<FetchedFile, FileDownloadError>> {
+            let first = self.first.clone();
+            let total = self.total;
+            let stream: BoxByteStream =
+                Box::pin(stream::iter([Ok(first)]).chain(stream::pending()));
+            Box::pin(async move {
+                Ok(FetchedFile {
+                    status: 200,
+                    total: Some(total),
+                    etag: Some("\"etag-1\"".to_string()),
+                    last_modified: None,
+                    content_range_start: None,
+                    rate_limited: false,
+                    retry_after_secs: None,
+                    error_detail: None,
+                    stream: Some(stream),
+                })
+            })
         }
     }
 
@@ -2509,37 +2660,10 @@ mod tests {
         let mut r = req(&dest);
         r.expected_size = Some(64);
 
-        // A transport whose stream yields one chunk and then never yields
-        // another: the worker parks until it is cancelled (the 30 s idle
-        // timeout is the only other exit, and the test cancels first).
-        struct HangingTransport {
-            body: Vec<u8>,
-        }
-        impl FileTransport for HangingTransport {
-            fn fetch<'a>(
-                &'a self,
-                _req: &'a FetchRequest,
-            ) -> BoxFuture<'a, Result<FetchedFile, FileDownloadError>> {
-                let first = Bytes::copy_from_slice(&self.body[..4]);
-                let stream: BoxByteStream =
-                    Box::pin(stream::iter([Ok(first)]).chain(stream::pending()));
-                Box::pin(async move {
-                    Ok(FetchedFile {
-                        status: 200,
-                        total: Some(64),
-                        etag: Some("\"etag-1\"".to_string()),
-                        last_modified: None,
-                        content_range_start: None,
-                        rate_limited: false,
-                        retry_after_secs: None,
-                        error_detail: None,
-                        stream: Some(stream),
-                    })
-                })
-            }
-        }
-
-        let transport = Arc::new(HangingTransport { body });
+        let transport = Arc::new(OneChunkThenStall {
+            first: Bytes::copy_from_slice(&body[..4]),
+            total: 64,
+        });
         let control = Arc::new(DownloadControl::new());
         let control2 = control.clone();
         let handle = tokio::spawn(async move {
@@ -2566,6 +2690,237 @@ mod tests {
             std::fs::read(part_path_for(&dest)).unwrap().len(),
             4,
             "one 4-byte chunk landed"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A cancel must stay a cancel: the flush + sidecar refresh is best-effort
+    /// there, because an `Io` outcome is a fatal job error for the caller and
+    /// the user asked to stop, not to report a disk problem.
+    ///
+    /// The flush-failure half of that contract cannot be faked in this test
+    /// module — the writer's sink is a real `tokio::fs::File` on the test
+    /// fixture volume and there is no injectable writer, so a failing flush
+    /// would need a genuinely full disk or an unmounted volume. This pins the
+    /// neighbouring, testable half: a sidecar that cannot be written (here its
+    /// path is a directory, so `std::fs::write` fails the way an unwritable or
+    /// full volume would) leaves the cancel outcome and the kept `.part`
+    /// untouched.
+    #[tokio::test]
+    async fn a_sidecar_write_failure_does_not_change_the_cancel_outcome() {
+        let dir = temp_dir("cancel_sidecar_fail");
+        let dest = dir.join("song.mp3");
+        let body: Vec<u8> = (0..64u8).collect();
+        let mut r = req(&dest);
+        r.expected_size = Some(64);
+
+        let part = part_path_for(&dest);
+        std::fs::create_dir_all(sidecar_path_for(&part))
+            .expect("the unwritable sidecar fixture must be creatable");
+
+        let transport = Arc::new(OneChunkThenStall {
+            first: Bytes::copy_from_slice(&body[..4]),
+            total: 64,
+        });
+        let control = Arc::new(DownloadControl::new());
+        let control2 = control.clone();
+        let handle = tokio::spawn(async move {
+            download_file(&*transport, &FixedToken, &r, &control2, &mut no_progress).await
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        control.cancelled.store(true, Ordering::SeqCst);
+        control.notify.notify_waiters();
+        let err = handle
+            .await
+            .expect("the task must join")
+            .expect_err("cancel must fail the download");
+        assert!(
+            matches!(err, FileDownloadError::Cancelled),
+            "a sidecar write failure must not turn a cancel into a write error, got {err:?}"
+        );
+        assert!(part.exists(), "cancel must keep the .part file");
+        assert_eq!(
+            std::fs::read(&part).unwrap().len(),
+            4,
+            "one 4-byte chunk landed"
+        );
+        assert!(
+            sidecar_path_for(&part).is_dir(),
+            "the fixture must keep the sidecar path unwritable"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Chunk size and full size for the kill-resume test. Three 4 MiB chunks
+    /// are streamed before the body stalls, so the part holds 12 MiB while the
+    /// last checkpoint is at 8 MiB: the kill lands *between* checkpoints,
+    /// which is the only case that matters (a kill on the exact boundary is
+    /// already handled by writing the sidecar at the same instant).
+    const KILL_CHUNK: usize = 4 * 1024 * 1024;
+    const KILL_TOTAL: usize = 12 * 1024 * 1024;
+
+    /// A process kill (app closed, crash, OS kill) drops the download future
+    /// with no chance to run the cancel / pause / retry branches. The resume
+    /// sidecar therefore has to be refreshed while the stream advances, or the
+    /// `.part` bytes are orphaned and the next run silently restarts the whole
+    /// file from zero.
+    ///
+    /// The recorded checkpoint is necessarily *behind* the part after a kill
+    /// (the bytes written after the last checkpoint were never recorded, and
+    /// the last chunk may be half written), so the next run must resume from
+    /// the checkpoint and re-fetch the tail instead of demanding an exact
+    /// length match.
+    #[tokio::test]
+    async fn a_killed_stream_is_resumable_from_the_persisted_sidecar() {
+        let dir = temp_dir("killed_resume");
+        let dest = dir.join("song.bin");
+        let body: Vec<u8> = (0..KILL_TOTAL).map(|i| (i % 251) as u8).collect();
+        let mut r = req(&dest);
+        r.expected_size = Some(KILL_TOTAL as u64);
+
+        // First run: three 4 MiB chunks arrive, then the body stops arriving
+        // while the stream stays open. The server already declared the full
+        // 12 MiB total, so this is an in-flight download, not a short one.
+        struct KilledTransport {
+            body: Vec<u8>,
+        }
+        impl FileTransport for KilledTransport {
+            fn fetch<'a>(
+                &'a self,
+                _req: &'a FetchRequest,
+            ) -> BoxFuture<'a, Result<FetchedFile, FileDownloadError>> {
+                let chunks: Vec<Result<Bytes, FileDownloadError>> = self
+                    .body
+                    .chunks(KILL_CHUNK)
+                    .map(|c| Ok(Bytes::copy_from_slice(c)))
+                    .collect();
+                let stream: BoxByteStream = Box::pin(stream::iter(chunks).chain(stream::pending()));
+                let total = self.body.len() as u64;
+                Box::pin(async move {
+                    Ok(FetchedFile {
+                        status: 200,
+                        total: Some(total),
+                        etag: Some("\"etag-1\"".to_string()),
+                        last_modified: None,
+                        content_range_start: None,
+                        rate_limited: false,
+                        retry_after_secs: None,
+                        error_detail: None,
+                        stream: Some(stream),
+                    })
+                })
+            }
+        }
+
+        let killing = Arc::new(KilledTransport { body: body.clone() });
+        let control = Arc::new(DownloadControl::new());
+        let killed = tokio::time::timeout(
+            Duration::from_secs(3),
+            download_file(&*killing, &FixedToken, &r, &control, &mut no_progress),
+        )
+        .await;
+        assert!(
+            killed.is_err(),
+            "the stalled stream must be dropped by the test timeout, like a process kill"
+        );
+
+        let part = part_path_for(&dest);
+        let part_len = std::fs::metadata(&part)
+            .expect("the killed stream must leave the .part file behind")
+            .len();
+        assert!(
+            part_len >= SIDECAR_PERSIST_BYTES,
+            "at least one persist window must be on disk, got {part_len} bytes"
+        );
+        let sidecar_file = sidecar_path_for(&part);
+        assert!(
+            sidecar_file.exists(),
+            "a killed stream must leave a resume sidecar behind, or the next run restarts from zero"
+        );
+        let sidecar = read_sidecar(&sidecar_file).expect("the persisted sidecar must parse");
+        assert!(
+            sidecar.downloaded <= part_len,
+            "the checkpoint must never be ahead of the part ({} > {part_len})",
+            sidecar.downloaded
+        );
+        assert!(
+            sidecar.downloaded >= SIDECAR_PERSIST_BYTES,
+            "the periodic checkpoint must have recorded a real persist window, got {}",
+            sidecar.downloaded
+        );
+        assert!(
+            part_len > sidecar.downloaded,
+            "the kill must land between checkpoints: part {part_len} vs checkpoint {}",
+            sidecar.downloaded
+        );
+        assert_eq!(sidecar.file_id, r.file_id, "the sidecar must name the file");
+        assert_eq!(
+            sidecar.total,
+            Some(KILL_TOTAL as u64),
+            "the sidecar must keep the declared total"
+        );
+
+        // Second run: the server records the Range start it is asked for and
+        // serves only the bytes after the recorded checkpoint. Nothing may be
+        // fetched from zero, and the unrecorded tail must be re-fetched rather
+        // than left in place and appended to.
+        struct RangeRecordingTransport {
+            body: Vec<u8>,
+            seen: Arc<Mutex<Vec<Option<u64>>>>,
+        }
+        impl FileTransport for RangeRecordingTransport {
+            fn fetch<'a>(
+                &'a self,
+                req: &'a FetchRequest,
+            ) -> BoxFuture<'a, Result<FetchedFile, FileDownloadError>> {
+                self.seen
+                    .lock()
+                    .expect("the range log is not poisoned")
+                    .push(req.range_start);
+                let start = req.range_start.unwrap_or(0) as usize;
+                let tail = self.body[start..].to_vec();
+                let chunks: Vec<Result<Bytes, FileDownloadError>> = tail
+                    .chunks(KILL_CHUNK)
+                    .map(|c| Ok(Bytes::copy_from_slice(c)))
+                    .collect();
+                let stream: BoxByteStream = Box::pin(stream::iter(chunks));
+                let total = self.body.len() as u64;
+                let content_range_start = Some(start as u64);
+                Box::pin(async move {
+                    Ok(FetchedFile {
+                        status: 206,
+                        total: Some(total),
+                        etag: Some("\"etag-1\"".to_string()),
+                        last_modified: None,
+                        content_range_start,
+                        rate_limited: false,
+                        retry_after_secs: None,
+                        error_detail: None,
+                        stream: Some(stream),
+                    })
+                })
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let resuming = Arc::new(RangeRecordingTransport {
+            body: body.clone(),
+            seen: seen.clone(),
+        });
+        let out = download_file(&*resuming, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("the resumed run must finish");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![Some(sidecar.downloaded)],
+            "the resume must ask the server for exactly the bytes after the checkpoint"
+        );
+        assert!(out.resumed, "the second run must resume, not restart");
+        assert_eq!(
+            std::fs::read(&dest).expect("the finished download must be published"),
+            body,
+            "the published bytes must be the full 12 MiB pattern: appending after the 12 MiB \
+             part instead of trimming it back to the checkpoint would leave a duplicated tail"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
