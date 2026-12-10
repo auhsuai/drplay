@@ -1,6 +1,7 @@
 import MiniSearch from "minisearch";
 import { normalizeText } from "../utils/normalizeText";
-import { compareNatural } from "../utils/naturalSortCollator";
+import { sortByFields } from "./hitSort";
+import type { SearchSortSpec, SortableHitFields } from "./hitSort";
 import { metadataRowPrefix } from "../utils/metadata/cacheKeys";
 import type { CachedMetadata } from "../utils/metadata/types";
 import {
@@ -75,11 +76,11 @@ export interface SearchQueryScope {
   inRootIds?: Set<string>;
 }
 
-// Sort spec for query results; default (undefined) = relevance (score desc).
-export interface SearchSortSpec {
-  field: "relevance" | "name" | "modifiedTime" | "size";
-  dir: "asc" | "desc";
-}
+// Sort spec for query results; the type + comparator live in ./hitSort so the
+// worker's MiniSearch results and the main-thread Drive results share ONE
+// ordering. Re-exported here so every existing importer (search.worker.ts, the
+// hooks, the tests) keeps its import path unchanged.
+export type { SearchSortSpec } from "./hitSort";
 
 // The no-spec default. Equal to what the hook sends, so the engine's default
 // ordering and an explicit relevance request can never disagree.
@@ -321,95 +322,32 @@ function docsByIdFromIndex(
 
 // ---- Sorting (B3) ----------------------------------------------------------
 // Sorts the FULL filtered result set BEFORE the caller slices to the limit.
-// Folders-first always (never flipped by dir); direction only affects the
-// chosen field. No mutation: returns a fresh array (MiniSearch returns a
-// fresh results array per search, but the copy keeps that assumption local).
+// The ordering rules themselves live in ./hitSort (shared with the Drive
+// results merged on the main thread); this adapter only maps MiniSearch's
+// stored fields onto the sorter's shape. Folders-first, direction, invalid-pin
+// and stability semantics are all the shared sorter's.
 function sortResults(
   results: SearchResultLike[],
   index: MiniSearch<SearchDoc>,
   sort: SearchSortSpec,
 ): SearchResultLike[] {
-  if (sort.field === "relevance") {
-    // Relevance keeps MiniSearch's byScore order but partitions folders first
-    // (B4). Stable partition: no re-sort, so the score order inside each
-    // group is exactly the engine's, and equal scores never wobble.
-    const folders: SearchResultLike[] = [];
-    const files: SearchResultLike[] = [];
-    for (const result of results) {
+  return sortByFields(
+    results,
+    (result): SortableHitFields => {
+      // MiniSearch types stored fields as Record<string, unknown> (v7.2.0), so
+      // each field is narrowed here; the sorter then stays type-safe.
       const stored = index.getStoredFields(result.id);
-      if (stored?.isFolder === true) folders.push(result);
-      else files.push(result);
-    }
-    return [...folders, ...files];
-  }
-  const storedById = new Map<string, Record<string, unknown>>();
-  const storedOf = (id: string): Record<string, unknown> => {
-    const cached = storedById.get(id);
-    if (cached) return cached;
-    const stored = index.getStoredFields(id) ?? {};
-    storedById.set(id, stored);
-    return stored;
-  };
-  return [...results].sort((a, b) => {
-    const aId = String(a.id);
-    const bId = String(b.id);
-    const aStored = storedOf(aId);
-    const bStored = storedOf(bId);
-    // Folders first in EVERY direction.
-    const aFolder = aStored.isFolder === true;
-    const bFolder = bStored.isFolder === true;
-    if (aFolder !== bFolder) return aFolder ? -1 : 1;
-    const dirFactor = sort.dir === "desc" ? -1 : 1;
-    switch (sort.field) {
-      case "name": {
-        const nameA = typeof aStored.name === "string" ? aStored.name : "";
-        const nameB = typeof bStored.name === "string" ? bStored.name : "";
-        return compareNatural(nameA, nameB) * dirFactor;
-      }
-      case "modifiedTime": {
-        // Invalid/missing dates pin to the bottom in BOTH directions; the
-        // direction multiplies only the delta between two valid dates (same
-        // direction-aware pattern as FullRecentView.sortRecentTracks).
-        const aValid = isFiniteDateString(aStored.modifiedTime);
-        const bValid = isFiniteDateString(bStored.modifiedTime);
-        if (!aValid && !bValid) return 0;
-        if (!aValid) return 1;
-        if (!bValid) return -1;
-        const aTime = new Date(aStored.modifiedTime as string).getTime();
-        const bTime = new Date(bStored.modifiedTime as string).getTime();
-        return (aTime - bTime) * dirFactor;
-      }
-      case "size": {
-        // Valid = a real, finite, non-negative byte count (B6). Missing rows,
-        // NaN, ±Infinity and negatives are all "invalid" — they pin to the
-        // bottom in BOTH directions instead of corrupting the comparator with
-        // a NaN delta.
-        const aSize = validSize(aStored.size);
-        const bSize = validSize(bStored.size);
-        // Missing/invalid sizes pin to the bottom in BOTH directions.
-        if (aSize === null && bSize === null) return 0;
-        if (aSize === null) return 1;
-        if (bSize === null) return -1;
-        return (aSize - bSize) * dirFactor;
-      }
-      default:
-        return 0;
-    }
-  });
-}
-
-function isFiniteDateString(value: unknown): boolean {
-  if (typeof value !== "string") return false;
-  const parsed = new Date(value).getTime();
-  return Number.isFinite(parsed);
-}
-
-// Size is sortable only when it is a real, finite, non-negative number. Zero
-// IS valid (an empty file); NaN/±Infinity/negatives are not.
-function validSize(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0
-    ? value
-    : null;
+      const fields: SortableHitFields = {
+        isFolder: stored?.isFolder === true,
+        name: typeof stored?.name === "string" ? stored.name : "",
+      };
+      if (typeof stored?.size === "number") fields.size = stored.size;
+      if (typeof stored?.modifiedTime === "string")
+        fields.modifiedTime = stored.modifiedTime;
+      return fields;
+    },
+    sort,
+  );
 }
 
 export function queryIndex(
