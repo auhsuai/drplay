@@ -14,6 +14,11 @@ import {
   folderUploadErrorKey,
   folderUploadMessage,
 } from "../../utils/uploadFolderFeedback";
+import {
+  DROP_REGION_SELECTOR,
+  measureDropRegion,
+  type DropRegionRect,
+} from "./uploadDropRegion";
 
 // Drag files from Windows onto the app and upload them (P7).
 //
@@ -29,7 +34,9 @@ import {
 //    whole app was the target: sidebar, player bar and title bar included. The
 //    region's rect is measured on `enter`/`over` (throttled, see
 //    DRAG_OVER_MEASURE_MS) and again on `resize`, then applied as inline
-//    top/left/width/height. If the region swallows pointer events the drop
+//    top/left/width/height. `measureDropRegion` clips that rect to the list's
+//    own scrollport, so the border stays put while the list scrolls under it
+//    (see `uploadDropRegion`). If the region swallows pointer events the drop
 //    itself would target the overlay instead of the folder card underneath, and
 //    every click during a stray drag would die on it - hence pointer-events-none.
 // 2. A view with NO `[data-drop-region]` (Home, Liked, Settings, a playlist:
@@ -56,8 +63,6 @@ interface DragDropPayload {
 
 /** Attribute SongCard sets on folder cards only (the drop target list). */
 const FOLDER_HIT_SELECTOR = "[data-folder-id]";
-/** The list container MainContent marks as the one visible drop target. */
-const DROP_REGION_SELECTOR = "[data-drop-region]";
 /** Probe radius: the cursor often sits in the gap between two cards, where a
  *  single elementFromPoint misses. 8px is wider than half of that gap. */
 const HOVER_PROBE_OFFSET_PX = 8;
@@ -70,14 +75,6 @@ const DRAG_OVER_MEASURE_MS = 100;
 
 const LOG_SOURCE = "UploadDropZone";
 
-/** The drop region's box, in CSS pixels, for the overlay's inline style. */
-interface DropRegionRect {
-  top: number;
-  left: number;
-  width: number;
-  height: number;
-}
-
 /**
  * True once the effect that owns `ref` has been cleaned up.
  *
@@ -88,24 +85,6 @@ interface DropRegionRect {
  */
 function isCancelled(ref: { readonly current: boolean }): boolean {
   return ref.current;
-}
-
-/**
- * The box the drop would land in, or null when this view has no file list.
- *
- * A missing region is a NORMAL state (Home / Liked / Settings / playlist), not a
- * failure: the caller renders no overlay and ignores the drop.
- */
-function measureDropRegion(): DropRegionRect | null {
-  const region = document.querySelector(DROP_REGION_SELECTOR);
-  if (!region) return null;
-  const rect = region.getBoundingClientRect();
-  return {
-    top: rect.top,
-    left: rect.left,
-    width: rect.width,
-    height: rect.height,
-  };
 }
 
 /** Resolves the folder card under the cursor, or null when there is none. */

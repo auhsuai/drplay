@@ -130,6 +130,27 @@ function mountDropRegion(rect: RectLike = REGION_RECT): HTMLDivElement {
   return region;
 }
 
+/** The `overflow-y-auto` <main> the real list lives in. */
+function mountScrollport(rect: RectLike): HTMLDivElement {
+  const scrollport = document.createElement("div");
+  scrollport.style.overflowY = "auto";
+  setRegionRect(scrollport, rect);
+  document.body.appendChild(scrollport);
+  scrollports.push(scrollport);
+  return scrollport;
+}
+
+/** Moves the current region inside a scrollport (the My Drive / list case). */
+function moveRegionInto(
+  scrollport: HTMLElement,
+  rect: RectLike,
+): HTMLDivElement {
+  if (!dropRegion) throw new Error("drop region was not mounted");
+  setRegionRect(dropRegion, rect);
+  scrollport.appendChild(dropRegion);
+  return dropRegion;
+}
+
 function dragEvent(
   type: "enter" | "over" | "leave" | "drop",
   paths: string[] = [],
@@ -145,6 +166,9 @@ async function flush(): Promise<void> {
 
 /** The region mounted for the current test (null when the test removed it). */
 let dropRegion: HTMLDivElement | null = null;
+
+/** Scrollports created by `mountScrollport`, torn down after each test. */
+const scrollports: HTMLDivElement[] = [];
 
 beforeEach(() => {
   tauri.handler = null;
@@ -193,6 +217,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   dropRegion?.remove();
   dropRegion = null;
+  for (const scrollport of scrollports) scrollport.remove();
+  scrollports.length = 0;
 });
 
 describe("UploadDropZone", () => {
@@ -299,6 +325,85 @@ describe("UploadDropZone", () => {
     const overlay = screen.getByTestId("upload-drop-overlay");
     expect(overlay.style.top).toBe("300px");
     expect(overlay.style.height).toBe("400px");
+  });
+
+  it("clips the overlay to the part of the list that is on screen", async () => {
+    const scrollport = mountScrollport({
+      top: 0,
+      left: 0,
+      width: 1000,
+      height: 600,
+    });
+    moveRegionInto(scrollport, { top: 40, left: 12, width: 800, height: 3000 });
+
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("enter"));
+    });
+
+    // The list is as tall as the whole folder; the border must stop at the
+    // scrollport's lower edge instead of running off the screen.
+    const overlay = screen.getByTestId("upload-drop-overlay");
+    expect(overlay.style.top).toBe("40px");
+    expect(overlay.style.height).toBe("560px");
+  });
+
+  it("keeps the box steady when the list scrolls under a hovering drag", async () => {
+    let clock = 1_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => clock);
+
+    const scrollport = mountScrollport({
+      top: 0,
+      left: 0,
+      width: 1000,
+      height: 600,
+    });
+    const region = moveRegionInto(scrollport, {
+      top: 0,
+      left: 12,
+      width: 800,
+      height: 3000,
+    });
+
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("enter"));
+    });
+    const before = screen.getByTestId("upload-drop-overlay");
+    const box = {
+      top: before.style.top,
+      left: before.style.left,
+      width: before.style.width,
+      height: before.style.height,
+    };
+    expect(box.top).toBe("0px");
+    expect(box.height).toBe("600px");
+
+    // The user scrolls: the region's own rect now starts 1200px above the
+    // viewport, while the visible part of the list has not moved at all.
+    setRegionRect(region, { top: -1200, left: 12, width: 800, height: 3000 });
+    clock += 500;
+    act(() => {
+      tauri.handler?.(dragEvent("over"));
+    });
+
+    const after = screen.getByTestId("upload-drop-overlay");
+    expect({
+      top: after.style.top,
+      left: after.style.left,
+      width: after.style.width,
+      height: after.style.height,
+    }).toEqual(box);
+
+    nowSpy.mockRestore();
   });
 
   it("draws nothing when the view has no drop region (Home / Liked / Settings)", async () => {

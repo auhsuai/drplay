@@ -509,78 +509,88 @@ export const MainContent = React.memo(function MainContent({
     listingPendingField === true && !hasSearchQuery && !listingError;
 
   return (
-    <main
-      ref={mainRef}
-      className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto overscroll-none relative transition-colors duration-300"
+    // Non-scrolling column around the list. The floating surfaces are
+    // `absolute`, so they anchor to this `relative` box: inside <main> they
+    // anchored to the SCROLL CONTAINER and rode the content off screen as the
+    // user scrolled the list.
+    <div
+      data-testid="content-column"
+      className="relative flex-1 min-h-0 flex flex-col"
     >
-      {showBulkMoveScreen && token && (
-        <FolderSelectionScreen
-          token={token}
-          onCancel={() => {
-            setShowBulkMoveScreen(false);
-          }}
-          onSelectFolder={(destId) => {
-            void explorer.handleBulkMove(destId, () => {
-              setShowBulkMoveScreen(false);
-            });
-          }}
-          title={t("folder_selection.bulk_move_title")}
-        />
-      )}
-
-      <div
-        data-testid="main-header-chrome"
-        data-view-header
-        className="sticky top-0 pl-8 pr-4 pt-8 pb-4 shrink-0 z-20 bg-white/95 dark:bg-[#121212]/95 shadow-[0_4px_20px_rgba(0,0,0,0.02)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.1)] transition-opacity duration-200"
+      <main
+        data-testid="main-scroll"
+        ref={mainRef}
+        className="flex-1 min-h-0 bg-white dark:bg-[#121212] overflow-y-auto overscroll-none relative transition-colors duration-300"
       >
-        <TopNavigationBar
-          isSelectionMode={explorer.isSelectionMode}
-          selectedCount={explorer.selectedIds.size}
-          onClearSelection={() => {
-            explorer.setIsSelectionMode(false);
-            explorer.setSelectedIds(new Set());
-          }}
-          onBack={onBack}
-          hasHistory={hasHistory}
-          folderHistory={folderHistory}
-          currentFolderName={currentFolderName}
-          onBreadcrumbClick={onBreadcrumbClick}
-          searchQuery={explorer.searchQuery}
-          onSearchChange={explorer.setSearchQuery}
-          searchMode={explorer.searchMode}
-          onToggleSearchMode={handleToggleSearchMode}
-          sortOption={sortOption}
-          onSortChange={onSortChange}
-          token={token}
-          onNewFolderClick={() => {
-            setShowNewFolderModal(true);
-          }}
-          showNewFolderButton={!isVirtualRoot}
-          isInitialMount={isInitialMount}
-          searchInputRef={searchInputRef}
-        />
+        {showBulkMoveScreen && token && (
+          <FolderSelectionScreen
+            token={token}
+            onCancel={() => {
+              setShowBulkMoveScreen(false);
+            }}
+            onSelectFolder={(destId) => {
+              void explorer.handleBulkMove(destId, () => {
+                setShowBulkMoveScreen(false);
+              });
+            }}
+            title={t("folder_selection.bulk_move_title")}
+          />
+        )}
 
-        <SelectionToolbar
-          isSelectionMode={explorer.isSelectionMode}
-          selectedCount={explorer.selectedIds.size}
-          totalCount={explorer.filteredItems.length}
-          isBulkOperating={explorer.isBulkOperating}
-          onToggleSelectAll={() => {
-            explorer.setSelectedIds((prev) => {
-              if (prev.size === explorer.filteredItems.length) return new Set();
-              return new Set(explorer.filteredItems.map((i) => i.id));
-            });
-          }}
-          onBulkMoveClick={handleBulkMoveClick}
-          onBulkDeleteClick={handleBulkDeleteClick}
-          onBulkDownloadClick={handleBulkDownloadClick}
-          onBulkDownloadCancel={() => {
-            void bulkDownload.cancelBulkDownload();
-          }}
-          isBulkDownloading={bulkDownload.isBulkDownloading}
-        />
+        <div
+          data-testid="main-header-chrome"
+          data-view-header
+          className="sticky top-0 pl-8 pr-4 pt-8 pb-4 shrink-0 z-20 bg-white/95 dark:bg-[#121212]/95 shadow-[0_4px_20px_rgba(0,0,0,0.02)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.1)] transition-opacity duration-200"
+        >
+          <TopNavigationBar
+            isSelectionMode={explorer.isSelectionMode}
+            selectedCount={explorer.selectedIds.size}
+            onClearSelection={() => {
+              explorer.setIsSelectionMode(false);
+              explorer.setSelectedIds(new Set());
+            }}
+            onBack={onBack}
+            hasHistory={hasHistory}
+            folderHistory={folderHistory}
+            currentFolderName={currentFolderName}
+            onBreadcrumbClick={onBreadcrumbClick}
+            searchQuery={explorer.searchQuery}
+            onSearchChange={explorer.setSearchQuery}
+            searchMode={explorer.searchMode}
+            onToggleSearchMode={handleToggleSearchMode}
+            sortOption={sortOption}
+            onSortChange={onSortChange}
+            token={token}
+            onNewFolderClick={() => {
+              setShowNewFolderModal(true);
+            }}
+            showNewFolderButton={!isVirtualRoot}
+            isInitialMount={isInitialMount}
+            searchInputRef={searchInputRef}
+          />
 
-        {/* Trash-style sortable column header, living INSIDE the sticky
+          <SelectionToolbar
+            isSelectionMode={explorer.isSelectionMode}
+            selectedCount={explorer.selectedIds.size}
+            totalCount={explorer.filteredItems.length}
+            isBulkOperating={explorer.isBulkOperating}
+            onToggleSelectAll={() => {
+              explorer.setSelectedIds((prev) => {
+                if (prev.size === explorer.filteredItems.length)
+                  return new Set();
+                return new Set(explorer.filteredItems.map((i) => i.id));
+              });
+            }}
+            onBulkMoveClick={handleBulkMoveClick}
+            onBulkDeleteClick={handleBulkDeleteClick}
+            onBulkDownloadClick={handleBulkDownloadClick}
+            onBulkDownloadCancel={() => {
+              void bulkDownload.cancelBulkDownload();
+            }}
+            isBulkDownloading={bulkDownload.isBulkDownloading}
+          />
+
+          {/* Trash-style sortable column header, living INSIDE the sticky
             chrome so it inherits stickiness with zero offset math (a second
             sticky band would double the sticky offset for rows). Guards,
             each mirroring an existing precedent:
@@ -602,265 +612,272 @@ export const MainContent = React.memo(function MainContent({
             sortOption is untouched by search sorting (B2-3).
             Changing the sort clears selection and resets the page — the
             existing useDriveExplorer contract. */}
-        {!explorer.isSelectionMode &&
-          headerOnSortChange !== undefined &&
-          (isSearchActive || !isVirtualRoot) && (
-            <>
-              {/* Toolbar divider. Edges are pinned to the toolbar's own
+          {!explorer.isSelectionMode &&
+            headerOnSortChange !== undefined &&
+            (isSearchActive || !isVirtualRoot) && (
+              <>
+                {/* Toolbar divider. Edges are pinned to the toolbar's own
                   elements, not to the chrome padding: the Back icon starts
                   6px inside its p-1.5 button, so ml-[6px] lands the divider's
                   left edge exactly on the icon; the New Folder button is the
                   toolbar's last child (justify-between) and its right edge is
                   the chrome's pr-4, so mr-0 is exact. Change this if the
                   toolbar's leading/trailing furniture changes. */}
+                <div
+                  aria-hidden="true"
+                  className="mt-2 ml-[6px] h-px shrink-0 bg-gray-200 dark:bg-[#2A2A2A]"
+                />
+                <FileListHeader
+                  sortOption={headerSortOption}
+                  onSortChange={headerOnSortChange}
+                />
+              </>
+            )}
+        </div>
+
+        <div
+          data-drop-region
+          className="pl-8 pr-4 pb-6 pt-4"
+          style={{
+            minHeight: `calc(100% - ${String(HEADER_CHROME_HEIGHT_PX)}px)`,
+          }}
+        >
+          {activeTab === TABS.settings ? (
+            <div className="text-gray-500">{t("settings.coming_soon")}</div>
+          ) : isLoading ? (
+            // Deterministic skeleton: SkeletonRowList keeps its natural row
+            // height (72px) + 12px gap and useSkeletonRows() already returns
+            // enough rows to cover the region. No percentage-derived wrapper
+            // and no flex-1 stretching — that relied on the WebView resolving
+            // min-height:calc(100% - 140px) inside the auto-height
+            // [data-drop-region] container.
+            <div role="status" aria-label={t("loading")}>
+              <SkeletonRowList rows={skeletonRows} />
+            </div>
+          ) : isSearchPending ? (
+            // In-flight search: the result set is unknown yet, so neither
+            // "no results" nor "no audio" is truthful (S-03). Mirrors the
+            // skeleton's role="status" precedent.
+            <div
+              role="status"
+              aria-label={t("drive.searching")}
+              className="flex items-center justify-center gap-2 text-gray-500 py-10 text-center"
+            >
+              <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
+              {t("drive.searching")}
+            </div>
+          ) : isListingPending ? (
+            // The Dexie mirror has not answered for this folder yet, so
+            // `filteredItems` is empty because nothing is known — NOT because the
+            // folder holds no playable file. Rendering the empty copy here was the
+            // intermittent "No playable files in this folder." defect: on a tab
+            // remount the store's isLoadingTracks is still the `false` a previous
+            // mount left behind, while the fresh liveQuery needs at least one
+            // IndexedDB round trip (Dexie schedules the querier from
+            // setTimeout(doQuery, 0)). Same skeleton contract as `isLoading`, so
+            // the two loading windows are indistinguishable to the user.
+            <div role="status" aria-label={t("loading")}>
+              <SkeletonRowList rows={skeletonRows} />
+            </div>
+          ) : explorer.filteredItems.length === 0 ? (
+            <div className="text-gray-500 py-10 text-center">
+              {hasSearchQuery ? (
+                t("drive.no_search_results")
+              ) : listingError ? (
+                <div className="flex flex-col items-center gap-3">
+                  <p className="flex items-center gap-2 text-red-500">
+                    <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
+                    {t("drive.listing_error")}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onRefresh}
+                    className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+                  >
+                    {t("common.retry")}
+                  </button>
+                </div>
+              ) : (
+                t("drive.no_audio")
+              )}
+            </div>
+          ) : (
+            <>
+              {isSearchTruncated ? (
+                // S-05: the cap is deliberate (perf), so the counter above is NOT
+                // a total. Say so explicitly instead of letting "10 pages" read
+                // as "everything". `filteredItems.length` is the number of hits
+                // that actually arrived (the capped set).
+                <div
+                  data-testid="search-truncated-notice"
+                  role="status"
+                  className="text-gray-500 pb-3 text-center text-sm"
+                >
+                  {t("drive.results_truncated", {
+                    shown: explorer.filteredItems.length,
+                    total: searchTotalMatchesField,
+                    count: searchTotalMatchesField,
+                  })}
+                </div>
+              ) : null}
+              <VirtualizedSongList
+                ref={virtualizedListRef}
+                scrollElementRef={mainRef}
+                items={explorer.currentItems}
+                onPlay={handlePlay}
+                onOpenFolder={onOpenFolder}
+                token={token}
+                currentFolderId={currentFolderId}
+                currentFolderName={currentFolderName}
+                folderHistory={folderHistory}
+                highlightedFileId={highlightedFileId}
+                currentTrackId={currentTrack?.id}
+                isPlaying={isPlaying}
+                onRefresh={onRefresh}
+                onRemoveItem={onRemoveItem}
+                restorePosition={restoreForList}
+                onPositionChange={handlePositionChange}
+                isSelectionMode={explorer.isSelectionMode}
+                selectedIds={explorer.selectedIds}
+                setSelectedIds={explorer.setSelectedIds}
+                setIsSelectionMode={explorer.setIsSelectionMode}
+                onBulkMoveClick={handleBulkMoveClick}
+                onBulkDeleteClick={handleBulkDeleteClick}
+                onBulkDownloadClick={handleBulkDownloadClick}
+                hideRowMenus={isVirtualRoot}
+                hideRowColumns={isVirtualRoot}
+              />
+
               <div
-                aria-hidden="true"
-                className="mt-2 ml-[6px] h-px shrink-0 bg-gray-200 dark:bg-[#2A2A2A]"
-              />
-              <FileListHeader
-                sortOption={headerSortOption}
-                onSortChange={headerOnSortChange}
-              />
+                data-testid="main-pagination-chrome"
+                className="sticky bottom-0 py-1 transition-opacity duration-200"
+              >
+                <PaginationControls
+                  currentPage={explorer.currentPage}
+                  totalPages={debugTotalPages ?? explorer.totalPages}
+                  setCurrentPage={explorer.setCurrentPage}
+                  onScrollTop={() =>
+                    virtualizedListRef.current?.scrollToIndex(0, {
+                      align: "start",
+                    })
+                  }
+                />
+              </div>
             </>
           )}
-      </div>
+        </div>
 
-      <div
-        data-drop-region
-        className="pl-8 pr-4 pb-6 pt-4"
-        style={{
-          minHeight: `calc(100% - ${String(HEADER_CHROME_HEIGHT_PX)}px)`,
-        }}
-      >
-        {activeTab === TABS.settings ? (
-          <div className="text-gray-500">{t("settings.coming_soon")}</div>
-        ) : isLoading ? (
-          // Deterministic skeleton: SkeletonRowList keeps its natural row
-          // height (72px) + 12px gap and useSkeletonRows() already returns
-          // enough rows to cover the region. No percentage-derived wrapper
-          // and no flex-1 stretching — that relied on the WebView resolving
-          // min-height:calc(100% - 140px) inside the auto-height
-          // [data-drop-region] container.
-          <div role="status" aria-label={t("loading")}>
-            <SkeletonRowList rows={skeletonRows} />
-          </div>
-        ) : isSearchPending ? (
-          // In-flight search: the result set is unknown yet, so neither
-          // "no results" nor "no audio" is truthful (S-03). Mirrors the
-          // skeleton's role="status" precedent.
-          <div
-            role="status"
-            aria-label={t("drive.searching")}
-            className="flex items-center justify-center gap-2 text-gray-500 py-10 text-center"
-          >
-            <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
-            {t("drive.searching")}
-          </div>
-        ) : isListingPending ? (
-          // The Dexie mirror has not answered for this folder yet, so
-          // `filteredItems` is empty because nothing is known — NOT because the
-          // folder holds no playable file. Rendering the empty copy here was the
-          // intermittent "No playable files in this folder." defect: on a tab
-          // remount the store's isLoadingTracks is still the `false` a previous
-          // mount left behind, while the fresh liveQuery needs at least one
-          // IndexedDB round trip (Dexie schedules the querier from
-          // setTimeout(doQuery, 0)). Same skeleton contract as `isLoading`, so
-          // the two loading windows are indistinguishable to the user.
-          <div role="status" aria-label={t("loading")}>
-            <SkeletonRowList rows={skeletonRows} />
-          </div>
-        ) : explorer.filteredItems.length === 0 ? (
-          <div className="text-gray-500 py-10 text-center">
-            {hasSearchQuery ? (
-              t("drive.no_search_results")
-            ) : listingError ? (
-              <div className="flex flex-col items-center gap-3">
-                <p className="flex items-center gap-2 text-red-500">
-                  <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-                  {t("drive.listing_error")}
-                </p>
-                <button
-                  type="button"
-                  onClick={onRefresh}
-                  className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
-                >
-                  {t("common.retry")}
-                </button>
-              </div>
-            ) : (
-              t("drive.no_audio")
-            )}
-          </div>
-        ) : (
-          <>
-            {isSearchTruncated ? (
-              // S-05: the cap is deliberate (perf), so the counter above is NOT
-              // a total. Say so explicitly instead of letting "10 pages" read
-              // as "everything". `filteredItems.length` is the number of hits
-              // that actually arrived (the capped set).
-              <div
-                data-testid="search-truncated-notice"
-                role="status"
-                className="text-gray-500 pb-3 text-center text-sm"
-              >
-                {t("drive.results_truncated", {
-                  shown: explorer.filteredItems.length,
-                  total: searchTotalMatchesField,
-                  count: searchTotalMatchesField,
-                })}
-              </div>
-            ) : null}
-            <VirtualizedSongList
-              ref={virtualizedListRef}
-              scrollElementRef={mainRef}
-              items={explorer.currentItems}
-              onPlay={handlePlay}
-              onOpenFolder={onOpenFolder}
-              token={token}
-              currentFolderId={currentFolderId}
-              currentFolderName={currentFolderName}
-              folderHistory={folderHistory}
-              highlightedFileId={highlightedFileId}
-              currentTrackId={currentTrack?.id}
-              isPlaying={isPlaying}
-              onRefresh={onRefresh}
-              onRemoveItem={onRemoveItem}
-              restorePosition={restoreForList}
-              onPositionChange={handlePositionChange}
-              isSelectionMode={explorer.isSelectionMode}
-              selectedIds={explorer.selectedIds}
-              setSelectedIds={explorer.setSelectedIds}
-              setIsSelectionMode={explorer.setIsSelectionMode}
-              onBulkMoveClick={handleBulkMoveClick}
-              onBulkDeleteClick={handleBulkDeleteClick}
-              onBulkDownloadClick={handleBulkDownloadClick}
-              hideRowMenus={isVirtualRoot}
-              hideRowColumns={isVirtualRoot}
-            />
-
-            <div
-              data-testid="main-pagination-chrome"
-              className="sticky bottom-0 py-1 transition-opacity duration-200"
-            >
-              <PaginationControls
-                currentPage={explorer.currentPage}
-                totalPages={debugTotalPages ?? explorer.totalPages}
-                setCurrentPage={explorer.setCurrentPage}
-                onScrollTop={() =>
-                  virtualizedListRef.current?.scrollToIndex(0, {
-                    align: "start",
-                  })
-                }
-              />
-            </div>
-          </>
-        )}
-      </div>
-
-      <BulkDeleteConfirmModal
-        isOpen={showBulkDeleteConfirm}
-        onClose={() => {
-          setShowBulkDeleteConfirm(false);
-        }}
-        onConfirm={() => {
-          void explorer.handleBulkDelete(() => {
+        <BulkDeleteConfirmModal
+          isOpen={showBulkDeleteConfirm}
+          onClose={() => {
             setShowBulkDeleteConfirm(false);
-          });
-        }}
-        isOperating={explorer.isBulkOperating}
-        selectedCount={explorer.selectedIds.size}
-      />
+          }}
+          onConfirm={() => {
+            void explorer.handleBulkDelete(() => {
+              setShowBulkDeleteConfirm(false);
+            });
+          }}
+          isOperating={explorer.isBulkOperating}
+          selectedCount={explorer.selectedIds.size}
+        />
 
-      {/* Bulk-download feedback reuses the single-file DownloadToast: one
+        {/* Bulk-download feedback reuses the single-file DownloadToast: one
           line (progress, then the final counts), auto-dismissed after 5 s.
           The kind picks the icon: progress/cancelled are neutral, a fatal
           or partial finish is the red "!", a clean finish the check. */}
-      {bulkDownload.bulkMessage && (
-        <DownloadToast
-          message={bulkDownload.bulkMessage}
-          kind={bulkDownload.bulkMessageKind}
-        />
-      )}
+        {bulkDownload.bulkMessage && (
+          <DownloadToast
+            message={bulkDownload.bulkMessage}
+            kind={bulkDownload.bulkMessageKind}
+          />
+        )}
 
-      {/* Floating download bubble: only while a bulk job runs (hidden
-          otherwise). Dragging is clamped to this <main> — the content
-          area inside the sidebar's inner edge — and the panel below is
-          where the job is watched/cancelled per file. */}
-      <DownloadFab
-        visible={bulkDownload.isBulkDownloading && !isDownloadPanelOpen}
-        onClick={() => {
-          setIsDownloadPanelOpen(true);
-        }}
-        badge={`${String(bulkDownload.bulkProgress.completed)}/${String(bulkDownload.bulkProgress.total)}`}
-        label={t("menu.download_panel_title")}
-      />
-
-      {/* Upload bubble + panel. Mounted here (not in App) for the same reason
-          the download pair is: the panel is positioned inside the content
-          area, and it must outlive a folder change — the surfaces read the
-          queue, not the listing. `t` is threaded through so the panel renders
-          with the same instance the rest of this tree uses. */}
-      <UploadSurfaces t={t} />
-
-      <DownloadPanel
-        open={isDownloadPanelOpen}
-        onClose={closeDownloadPanel}
-        isDownloading={bulkDownload.isBulkDownloading}
-        previewPlan={bulkDownload.previewPlan}
-        isPreviewing={bulkDownload.isPreviewing}
-        previewError={bulkDownload.previewError}
-        fileStates={bulkDownload.bulkFileStates}
-        selectedIndices={panelSelected}
-        onToggleFile={(index) => {
-          setPanelSelected(
-            new Set(
-              panelSelected.has(index)
-                ? [...panelSelected].filter((i) => i !== index)
-                : [...panelSelected, index],
-            ),
-          );
-        }}
-        onToggleFolder={(fileIndices) => {
-          const allTicked = fileIndices.every((i) => panelSelected.has(i));
-          setPanelSelected(
-            new Set(
-              allTicked
-                ? [...panelSelected].filter((i) => !fileIndices.includes(i))
-                : [...panelSelected, ...fileIndices],
-            ),
-          );
-        }}
-        onSelectAll={() => {
-          const plan = bulkDownload.previewPlan;
-          if (plan) {
-            setPanelSelected(new Set(plan.files.map((_, index) => index)));
-          }
-        }}
-        onSelectNone={() => {
-          setPanelSelected(new Set());
-        }}
-        onDownloadSelected={handlePanelDownload}
-        onCancelJob={() => {
-          void bulkDownload.cancelBulkDownload();
-        }}
-        onCancelFile={(index) => {
-          void bulkDownload.cancelBulkFile(index);
-        }}
-        t={t}
-      />
-
-      <NewFolderModal
-        isOpen={showNewFolderModal}
-        onClose={() => {
-          setShowNewFolderModal(false);
-        }}
-        onCreate={(name) => {
-          void explorer.handleCreateFolder(name, () => {
+        <NewFolderModal
+          isOpen={showNewFolderModal}
+          onClose={() => {
             setShowNewFolderModal(false);
-          });
-        }}
-        isCreating={explorer.isCreatingFolder}
-      />
-    </main>
+          }}
+          onCreate={(name) => {
+            void explorer.handleCreateFolder(name, () => {
+              setShowNewFolderModal(false);
+            });
+          }}
+          isCreating={explorer.isCreatingFolder}
+        />
+      </main>
+
+      {/* `contents` so this group owns no box: the `absolute` children anchor
+          to `content-column` above, not to the scroller. It exists to keep the
+          four surfaces in one place that can be asserted to be outside the
+          scroll container. */}
+      <div data-testid="floating-surfaces" className="contents">
+        {/* Floating download bubble: only while a bulk job runs (hidden
+            otherwise). Dragging is clamped to the content column — the area
+            inside the sidebar's inner edge - and the panel below is where the
+            job is watched/cancelled per file. */}
+        <DownloadFab
+          visible={bulkDownload.isBulkDownloading && !isDownloadPanelOpen}
+          onClick={() => {
+            setIsDownloadPanelOpen(true);
+          }}
+          badge={`${String(bulkDownload.bulkProgress.completed)}/${String(bulkDownload.bulkProgress.total)}`}
+          label={t("menu.download_panel_title")}
+        />
+
+        {/* Upload bubble + panel. Mounted here (not in App) for the same reason
+            the download pair is: the panel is positioned inside the content
+            area, and it must outlive a folder change — the surfaces read the
+            queue, not the listing. `t` is threaded through so the panel renders
+            with the same instance the rest of this tree uses. */}
+        <UploadSurfaces t={t} />
+
+        <DownloadPanel
+          open={isDownloadPanelOpen}
+          onClose={closeDownloadPanel}
+          isDownloading={bulkDownload.isBulkDownloading}
+          previewPlan={bulkDownload.previewPlan}
+          isPreviewing={bulkDownload.isPreviewing}
+          previewError={bulkDownload.previewError}
+          fileStates={bulkDownload.bulkFileStates}
+          selectedIndices={panelSelected}
+          onToggleFile={(index) => {
+            setPanelSelected(
+              new Set(
+                panelSelected.has(index)
+                  ? [...panelSelected].filter((i) => i !== index)
+                  : [...panelSelected, index],
+              ),
+            );
+          }}
+          onToggleFolder={(fileIndices) => {
+            const allTicked = fileIndices.every((i) => panelSelected.has(i));
+            setPanelSelected(
+              new Set(
+                allTicked
+                  ? [...panelSelected].filter((i) => !fileIndices.includes(i))
+                  : [...panelSelected, ...fileIndices],
+              ),
+            );
+          }}
+          onSelectAll={() => {
+            const plan = bulkDownload.previewPlan;
+            if (plan) {
+              setPanelSelected(new Set(plan.files.map((_, index) => index)));
+            }
+          }}
+          onSelectNone={() => {
+            setPanelSelected(new Set());
+          }}
+          onDownloadSelected={handlePanelDownload}
+          onCancelJob={() => {
+            void bulkDownload.cancelBulkDownload();
+          }}
+          onCancelFile={(index) => {
+            void bulkDownload.cancelBulkFile(index);
+          }}
+          t={t}
+        />
+      </div>
+    </div>
   );
 });
