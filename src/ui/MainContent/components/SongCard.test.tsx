@@ -1321,6 +1321,163 @@ describe("SongCard hideColumns (virtual root rows)", () => {
   });
 });
 
+// B7: a RETRYABLE placeholder (transient network failure / app-wide circuit
+// rejection) is provisional — the metadata can still arrive without a remount.
+// SongCard therefore exposes an in-cover "Refresh metadata" affordance that
+// calls the hook's retry() (which ALWAYS goes to the network, A3). Final
+// placeholders (unsupported / no_metadata / disabled) and real entries must
+// never show it.
+describe("SongCard retry affordance for a RETRYABLE metadata placeholder (B7)", () => {
+  const RETRY_TESTID = "song-card-metadata-retry";
+
+  function placeholder(outcome: string | undefined): never {
+    return {
+      title: "my song.mp3",
+      artist: "Unknown Artist",
+      duration: 0,
+      durationEstimated: true,
+      size: 1000,
+      pictureData: null,
+      pictureDataFull: null,
+      v: 9,
+      outcome,
+      provisional:
+        outcome === "transient_failure" || outcome === "circuit_open",
+    } as never;
+  }
+
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it.each(["transient_failure", "circuit_open"])(
+    "shows the retry overlay for the retryable outcome %s",
+    async (outcome) => {
+      mockedFetch.mockResolvedValue(placeholder(outcome));
+      render(<SongCard {...baseProps} item={makeItem()} />);
+
+      const button = await screen.findByTestId(RETRY_TESTID);
+      expect(button.tagName).toBe("BUTTON");
+      // The i18n mock returns the key itself (see the react-i18next stub).
+      expect(button.getAttribute("aria-label")).toBe("common.retry");
+      expect(button.getAttribute("title")).toBe("common.retry");
+    },
+  );
+
+  it("clicking the overlay retries with forceNetwork=true and never plays the track", async () => {
+    const onPlay = vi.fn();
+    mockedFetch.mockResolvedValue(placeholder("transient_failure"));
+    render(<SongCard {...baseProps} item={makeItem()} onPlay={onPlay} />);
+
+    const button = await screen.findByTestId(RETRY_TESTID);
+    fireEvent.click(button);
+
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(2);
+    });
+    // getTrackMetadata(fileId, token, size, originalName, signal, forceNetwork, priority)
+    expect(mockedFetch.mock.calls[1]?.[5]).toBe(true);
+    // The button lives inside the card's activation surface: its click must
+    // not bubble into onPlay.
+    expect(onPlay).not.toHaveBeenCalled();
+  });
+
+  it.each(["unsupported", "no_metadata", "disabled"])(
+    "never shows the overlay for the FINAL placeholder %s",
+    async (outcome) => {
+      mockedFetch.mockResolvedValue(placeholder(outcome));
+      render(<SongCard {...baseProps} item={makeItem()} />);
+
+      await waitFor(() => {
+        expect(mockedFetch).toHaveBeenCalledTimes(1);
+      });
+      expect(screen.queryByTestId(RETRY_TESTID)).toBeNull();
+    },
+  );
+
+  it("the badge is a small always-visible corner control, never a cover-sized overlay", async () => {
+    mockedFetch.mockResolvedValue(placeholder("transient_failure"));
+    render(<SongCard {...baseProps} item={makeItem()} />);
+
+    const badge = await screen.findByTestId(RETRY_TESTID);
+    // Pause-badge parity (same file): small opaque dot in the tile's corner.
+    for (const cls of [
+      "absolute",
+      "bottom-1",
+      "right-1",
+      "rounded-full",
+      "bg-black/60",
+      "p-1",
+      "text-white",
+    ]) {
+      expect(badge.className).toContain(cls);
+    }
+    // S9 regression guards: a full-cover overlay (inset-0) would swallow the
+    // card's play click, and hover-gated visibility is unreachable on touch —
+    // the badge must be always visible and never cover the tile.
+    expect(badge.className).not.toContain("inset-0");
+    expect(badge.className).not.toContain("opacity-0");
+    expect(badge.className).not.toContain("group-hover");
+  });
+
+  it("clicking the COVER area still plays the track (the badge never blocks it)", async () => {
+    const onPlay = vi.fn();
+    mockedFetch.mockResolvedValue(placeholder("transient_failure"));
+    const { container } = render(
+      <SongCard {...baseProps} item={makeItem()} onPlay={onPlay} />,
+    );
+
+    const badge = await screen.findByTestId(RETRY_TESTID);
+    // No cover bytes in a placeholder → the tile hosts the Music icon; the
+    // badge is only its small corner child.
+    const coverTile = container.querySelector(".lucide-music")
+      ?.parentElement as HTMLElement;
+    expect(coverTile).not.toBeNull();
+    expect(coverTile.contains(badge)).toBe(true);
+
+    fireEvent.click(coverTile);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+    // A cover click is a PLAY, never an accidental retry.
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+
+    // The title row keeps activating the card as well.
+    fireEvent.click(screen.getByText("my song.mp3"));
+    expect(onPlay).toHaveBeenCalledTimes(2);
+  });
+
+  it("never shows the overlay for REAL metadata (v:8)", async () => {
+    mockedFetch.mockResolvedValue({
+      title: "my song.mp3",
+      artist: "Artist",
+      duration: 123,
+      durationEstimated: false,
+      size: 1000,
+      pictureData: null,
+      pictureDataFull: null,
+      v: 8,
+      outcome: "success",
+    } as never);
+    render(<SongCard {...baseProps} item={makeItem()} />);
+
+    expect(await screen.findByText("2:03")).not.toBeNull();
+    expect(screen.queryByTestId(RETRY_TESTID)).toBeNull();
+  });
+
+  it("folder rows never render the overlay (no metadata fetch at all)", () => {
+    render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({ isFolder: true, trackInfo: undefined })}
+      />,
+    );
+    expect(screen.queryByTestId(RETRY_TESTID)).toBeNull();
+  });
+});
+
 describe("SongCard watch-progress bar (Recent Files resume position)", () => {
   const WATCH_PROGRESS_TESTID = "song-card-watch-progress";
   const TRACK_TESTID = "song-card-watch-progress-track";

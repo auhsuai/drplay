@@ -21,8 +21,22 @@ import { PremiumCard } from "./PremiumCard";
 import { getTrackMetadata } from "../../../utils/metadata";
 import type { Track } from "../../../types";
 
+// react-i18next has no initialized instance in this test env; stub the hook so
+// a missing artist resolves to the key (deterministic, no i18n bootstrap).
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, fallback?: string) =>
+      typeof fallback === "string" ? fallback : key,
+  }),
+  // Defensive: any transitive src/i18n import calls i18n.use(initReactI18next).
+  initReactI18next: { type: "3rdParty", init: () => {} },
+}));
+
 vi.mock("../../../utils/metadata", () => ({
   getTrackMetadata: vi.fn(),
+  // Mirrors src/utils/metadata/constants.ts — PremiumCard's guard compares the
+  // fetched/initial artist against this exact literal.
+  UNKNOWN_ARTIST: "Unknown Artist",
 }));
 
 vi.mock("../../../utils/errorLog", () => ({
@@ -253,6 +267,58 @@ describe("PremiumCard blob cover URL (picture bytes, no drplay://)", () => {
     // the page, so an unrevoked URL would pin its bytes until the app closes.
     expect(revokeObjectURLSpy).toHaveBeenCalledTimes(1);
     expect(revokeObjectURLSpy).toHaveBeenCalledWith("blob:mock-premium-cover");
+  });
+});
+
+// D22: UNKNOWN_ARTIST is the metadata layer's placeholder LITERAL, never UI
+// copy — the card must render t("unknown_artist") instead, both when the track
+// arrives with the literal and when the fetched metadata carries it.
+describe("PremiumCard never renders the metadata UNKNOWN_ARTIST literal (D22)", () => {
+  function metadata(artist: string): never {
+    return {
+      title: "Fetched Title",
+      artist,
+      duration: 0,
+      pictureData: null,
+      pictureFormat: undefined,
+      v: 8,
+    } as never;
+  }
+
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it.each(["", "Unknown Artist"])(
+    "keeps the i18n label (initial artist %j, fetched artist 'Unknown Artist')",
+    async (initialArtist) => {
+      mockedFetch.mockResolvedValue(metadata("Unknown Artist"));
+      render(
+        <PremiumCard
+          {...baseProps({ track: makeTrack({ artist: initialArtist }) })}
+        />,
+      );
+
+      await screen.findByText("Fetched Title");
+      expect(screen.getByText("unknown_artist")).not.toBeNull();
+      expect(screen.queryByText("Unknown Artist")).toBeNull();
+    },
+  );
+
+  it("a real artist still wins over the placeholder label", async () => {
+    mockedFetch.mockResolvedValue(metadata("Fetched Artist"));
+    render(
+      <PremiumCard
+        {...baseProps({ track: makeTrack({ artist: "Unknown Artist" }) })}
+      />,
+    );
+
+    expect(await screen.findByText("Fetched Artist")).not.toBeNull();
+    expect(screen.queryByText("Unknown Artist")).toBeNull();
   });
 });
 

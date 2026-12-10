@@ -1,5 +1,12 @@
 import React, { useState } from "react";
-import { Folder, Music, Pause, Square, SquareCheckBig } from "lucide-react";
+import {
+  Folder,
+  Music,
+  Pause,
+  RefreshCw,
+  Square,
+  SquareCheckBig,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
@@ -172,7 +179,7 @@ export const SongCard = React.memo(
     const { t } = useTranslation();
     const cardRef = React.useRef<HTMLDivElement>(null);
     const imgRef = React.useRef<HTMLImageElement>(null);
-    const { meta, coverUrl, clearCover } = useSongCardMetadata({
+    const { meta, coverUrl, clearCover, retry } = useSongCardMetadata({
       item,
       token,
       imgRef,
@@ -232,6 +239,18 @@ export const SongCard = React.memo(
       e.preventDefault();
       handleCardActivate();
     };
+
+    // B7/S9: a RETRYABLE placeholder — a transient network failure or an
+    // app-wide circuit-breaker rejection — is PROVISIONAL: the metadata layer
+    // never pins it, so a fresh network read can still succeed for this same
+    // mount. The card therefore offers an explicit "Refresh metadata" badge
+    // whose click calls the hook's retry() (the ONLY allowed caller: retry()
+    // always bypasses the cache/cooldown, A3). Final placeholders (unsupported /
+    // no_metadata / disabled) and real entries never show it — retrying them
+    // cannot change the answer. Folders never fetch, so never qualify.
+    const isRetryablePlaceholder =
+      !item.isFolder &&
+      (meta.outcome === "transient_failure" || meta.outcome === "circuit_open");
 
     return (
       <div className="relative w-full">
@@ -331,6 +350,29 @@ export const SongCard = React.memo(
                 <FilmIcon />
               ) : (
                 <Music className="w-6 h-6 opacity-80" />
+              )}
+              {isRetryablePlaceholder && (
+                // S9 fix: a SMALL corner BADGE, not a full-cover overlay. The
+                // first cut used `absolute inset-0 opacity-0 group-hover:*`,
+                // which still received clicks while invisible — so tapping the
+                // cover of a placeholder card retried instead of playing, and
+                // touch (no hover) saw nothing yet got blocked. The badge is
+                // ALWAYS visible (that is also what distinguishes this card
+                // from a permanently-failed one), never covers the play area,
+                // and borrows the pause badge's exact visual language below.
+                <button
+                  type="button"
+                  aria-label={t("common.retry")}
+                  title={t("common.retry")}
+                  data-testid="song-card-metadata-retry"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    retry();
+                  }}
+                  className="absolute bottom-1 right-1 z-10 rounded-full bg-black/60 p-1 text-white transition-colors hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-white/80"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
               )}
               {isCurrent && !isPlaying && (
                 <span

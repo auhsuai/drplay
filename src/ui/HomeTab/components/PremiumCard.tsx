@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback } from "react";
 import type { Track } from "../../../types";
+import { UNKNOWN_ARTIST } from "../../../utils/metadata";
 import type { CachedMetadata } from "../../../utils/metadata";
 import { Play, Music, Ellipsis } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -32,14 +33,25 @@ export function PremiumCard({
   const imgRef = useRef<HTMLImageElement>(null);
   const fillColor = getFillColor(track.id);
   const [title, setTitle] = useState(track.title);
-  const [artist, setArtist] = useState(track.artist);
+  // D22: `UNKNOWN_ARTIST` is the metadata layer's placeholder LITERAL, never
+  // display copy. Seeding the state with it (HomeTab tracks can arrive without
+  // an artist) would bypass the `artist ||` fallback below and paint the
+  // English literal instead of the translated label — so a literal artist is
+  // normalised to "empty" here, exactly like a missing one.
+  const [artist, setArtist] = useState(
+    track.artist === UNKNOWN_ARTIST ? "" : track.artist,
+  );
   const { t } = useTranslation();
 
   const onMetadata = useCallback((metadata: CachedMetadata) => {
     // Truthy-guard: never overwrite the placeholder title/artist with empty
-    // values from a metadata entry that lacks them.
+    // values from a metadata entry that lacks them. The artist additionally
+    // ignores the UNKNOWN_ARTIST literal (same normalisation as the initial
+    // state) so a real entry can never re-introduce the raw English label.
     if (metadata.title) setTitle(metadata.title);
-    if (metadata.artist) setArtist(metadata.artist);
+    if (metadata.artist && metadata.artist !== UNKNOWN_ARTIST) {
+      setArtist(metadata.artist);
+    }
   }, []);
 
   const onError = useCallback((error: unknown) => {

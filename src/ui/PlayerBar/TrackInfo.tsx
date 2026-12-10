@@ -79,7 +79,13 @@ export function TrackInfo({
   // Music icon. The track box carries no token prop, so it reads the store
   // (the login gate mounts the player only after auth, so the token is
   // already set by the time the first track renders).
-  const authToken = useAuthStore.getState().accessToken;
+  //
+  // B9: the token is a REACTIVE selector, never a getState() snapshot. A
+  // snapshot froze the bearer the effect was created with, so a rotated token
+  // (silent refresh after a 401) never re-ran the fetch and the 401-pinned
+  // placeholder survived the refresh. As a selector it is an effect dep: a new
+  // token aborts the stale run and re-fetches with the new bearer.
+  const authToken = useAuthStore((s) => s.accessToken);
   const onCoverError = useCallback(
     (error: unknown) => {
       // onError only fires while the fetch effect is enabled, i.e. when

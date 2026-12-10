@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Check, Music } from "lucide-react";
 import type { Track } from "../../types";
+import { V_PLACEHOLDER } from "../../utils/metadata";
 import type { CachedMetadata } from "../../utils/metadata";
 import { formatBytes } from "../../utils/formatBytes";
 import { useAuthStore } from "../../store/authStore";
@@ -81,10 +82,12 @@ export function QueueRow({
   onRemoveFolderFromQueue,
 }: QueueRowProps) {
   const imgRef = useRef<HTMLImageElement>(null);
-  // Token via the store snapshot — the TrackInfo path (PlayerBar reads the
-  // store because the login gate mounts the player only after auth). No prop
-  // drilling through QueuePanel/QueueList needed.
-  const authToken = useAuthStore.getState().accessToken;
+  // Token via the store (the TrackInfo path: the login gate mounts the player
+  // only after auth, so no prop drilling through QueuePanel/QueueList is
+  // needed) — as a REACTIVE selector, not a getState() snapshot (B9): the
+  // token is an effect dep, so a rotated token aborts the stale run and
+  // re-fetches with the new bearer instead of keeping a 401-pinned placeholder.
+  const authToken = useAuthStore((s) => s.accessToken);
   const [meta, setMeta] = useState({
     duration: 0,
     durationEstimated: false,
@@ -94,13 +97,19 @@ export function QueueRow({
 
   const onMetadata = useCallback(
     (metadata: CachedMetadata) => {
+      // D23: parity with SongCard — `loaded` means "REAL metadata resolved".
+      // A v:9 placeholder still resolves (filename title, "–" duration) but is
+      // NOT a completed load, so the duration/size line must stay hidden
+      // instead of claiming a load it never had.
+      const isPlaceholder =
+        typeof metadata.v === "number" && metadata.v >= V_PLACEHOLDER;
       const next = {
         duration: metadata.duration || 0,
         durationEstimated: metadata.durationEstimated,
         // Old cached placeholders carry no size — fall back to the Track
         // size (SongCard adapter parity); a true 0-byte file keeps "0 B".
         size: metadata.size ?? track.size ?? 0,
-        loaded: true,
+        loaded: !isPlaceholder,
       };
       setMeta((prev) =>
         prev.duration === next.duration &&

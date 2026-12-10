@@ -1761,6 +1761,55 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
   });
 });
 
+// B9: TrackInfo used to read the token with useAuthStore.getState() — a
+// snapshot taken at render. A rotated token never re-ran the fetch effect, so
+// a 401-pinned placeholder survived the refresh. The token must be a reactive
+// selector dep: a new token re-arms the fetch (with the NEW bearer).
+describe("PlayerBar TrackInfo re-fetches when the access token rotates (B9)", () => {
+  beforeEach(() => {
+    mockedGetTrackMetadata.mockReset();
+    mockedGetTrackMetadata.mockResolvedValue({
+      title: "Song",
+      artist: "Artist",
+      duration: 0,
+      durationEstimated: false,
+      pictureData: null,
+      pictureDataFull: null,
+      size: 1000,
+      v: 8,
+    });
+    useAuthStore.setState({ accessToken: "tok" });
+  });
+
+  afterEach(() => {
+    useAuthStore.setState({ accessToken: null });
+    usePlayerStore.setState({ currentTrack: null });
+    vi.restoreAllMocks();
+  });
+
+  it("token rotation re-runs the fetch with the NEW token (no stale snapshot)", async () => {
+    renderPlayer();
+    emitFirstAudio("track-1");
+    await waitFor(() => {
+      expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
+    });
+    expect(mockedGetTrackMetadata.mock.calls[0]?.[1]).toBe("tok");
+
+    act(() => {
+      useAuthStore.setState({ accessToken: "tok-2" });
+    });
+    // The re-armed effect defers again (TASK-3), so the engine's proof for the
+    // same track re-opens the gate. Without the reactive token the effect
+    // would never re-run and this event would trigger nothing.
+    emitFirstAudio("track-1");
+
+    await waitFor(() => {
+      expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(2);
+    });
+    expect(mockedGetTrackMetadata.mock.calls[1]?.[1]).toBe("tok-2");
+  });
+});
+
 describe("PlayerBar deferred metadata (TASK-3: out of the first-byte window)", () => {
   beforeEach(() => {
     mockedGetTrackMetadata.mockReset();
