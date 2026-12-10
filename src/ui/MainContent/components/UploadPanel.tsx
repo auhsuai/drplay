@@ -1,48 +1,43 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
-import {
-  CircleAlert,
-  Check,
-  File,
-  Pause,
-  Play,
-  RotateCcw,
-  Upload,
-  X,
-} from "lucide-react";
+import { RotateCcw, Upload, X } from "lucide-react";
 
 import { formatBytes } from "../../../utils/formatBytes";
-import { uploadErrorKey } from "../../../utils/uploadErrors";
 import {
   cancelJob,
   enqueueUploads,
-  pauseJob,
-  resumeJob,
   type UploadFileInput,
   type UploadJob,
-  type UploadJobStatus,
 } from "../../../utils/uploadQueue";
 import { formatUploadEta } from "../../../utils/uploadThroughput";
+import { UploadJobRow } from "./upload/UploadJobRow";
+import {
+  CANCEL_ALL_CONFIRM_MS,
+  areAllTerminal,
+  hasLiveJobs,
+  isCancelableStatus,
+  panelTitleState,
+  totalProgress,
+} from "./upload/uploadPanelModel";
 
 /**
- * The upload panel: the per-file list behind the upload bubble (P7).
+ * The upload panel: the per-file list behind the upload bubble (P7/P8).
  *
- * Mirrors `DownloadPanel` on purpose — same `role="dialog"` shell, same
- * floating card, same header/close/esc affordances, same "closing never stops
- * the job" rule — so the two transfer panels read as one family instead of two
- * designs. The one geometric difference is the edge it is anchored to: uploads
- * take the LEFT column and downloads keep the right one, so a running download
- * panel and a running upload panel can be open at the same time without one
- * covering the other (and neither covers the other's bubble).
+ * Mirrors `DownloadPanel` on purpose — same floating card, same
+ * header/close/esc affordances, same "closing never stops the job" rule — so the
+ * two transfer panels read as one family instead of two designs. The one
+ * geometric difference is the edge it is anchored to: uploads take the LEFT
+ * column and downloads keep the right one, so a running download panel and a
+ * running upload panel can be open at the same time without one covering the
+ * other (and neither covers the other's bubble).
+ *
+ * It is a `role="region"`, not a dialog: there is no backdrop, no focus trap
+ * and no `aria-modal` — nothing here takes focus away from the app, and calling
+ * it a dialog would promise a modal contract this panel does not implement.
  *
  * What it deliberately does NOT mirror: the download panel's preview/tick mode.
  * An upload has nothing to preview (the files are already on disk and the queue
  * has accepted them), so this panel opens straight onto live jobs.
- *
- * Row controls follow the job's own state machine, never the reverse:
- * `uploading` -> pause + cancel, `paused` -> resume + cancel, `queued` -> cancel,
- * `failed` -> retry, `succeeded`/`cancelled` -> no control at all. Every handler
- * calls the queue's public API; the panel never mutates a job.
  */
 interface UploadPanelProps {
   open: boolean;
@@ -53,37 +48,9 @@ interface UploadPanelProps {
   t: TFunction;
 }
 
-/** Status text, one literal key per state (i18next checks keys at compile
- *  time, so a template-literal key would not type-check). */
-function statusLabel(t: TFunction, status: UploadJobStatus): string {
-  switch (status) {
-    case "queued":
-      return t("upload.status.queued");
-    case "uploading":
-      return t("upload.status.uploading");
-    case "paused":
-      return t("upload.status.paused");
-    case "succeeded":
-      return t("upload.status.succeeded");
-    case "failed":
-      return t("upload.status.failed");
-    case "cancelled":
-      return t("upload.status.cancelled");
-  }
-}
-
-/** 0..100, and 0 for a job whose total is not known yet (a 0/0 NaN would be an
- *  invalid style value and leave the bar at its previous width). */
-function percentOf(job: UploadJob): number {
-  if (job.total <= 0) return 0;
-  const ratio = (job.uploaded / job.total) * 100;
-  return Math.max(0, Math.min(100, Math.round(ratio)));
-}
-
 /** What a retry re-queues: the same file, handed back with the Drive file id it
  *  already owns so a second `files.create` cannot happen (P6). The session URI
- *  stays inside the queue — it is a write credential and the UI never sees it,
- *  so a retry restarts the bytes but cannot duplicate the file. */
+ *  stays inside the queue — it is a write credential and the UI never sees it. */
 function retryInput(job: UploadJob): UploadFileInput {
   return {
     filePath: job.filePath,
@@ -116,6 +83,58 @@ export function UploadPanel({
     };
   }, [open, onClose]);
 
+  const title = panelTitleState(jobs);
+  const titleText =
+    title.kind === "uploading"
+      ? t("upload.title_uploading")
+      : title.kind === "done"
+        ? t("upload.title_done", { done: title.done, total: title.total })
+        : t("upload.title_partial", {
+            done: title.done,
+            total: title.total,
+            failed: title.failed,
+          });
+
+  // Announce the panel's SETTLED verdict once, when the last job finishes.
+  // Announcing on every byte would turn a progress bar into a chatty live
+  // region; the visible title already updates, this is for the ears that never
+  // see it.
+  const allTerminal = areAllTerminal(jobs);
+  const wasAllTerminalRef = useRef(false);
+  const [announcement, setAnnouncement] = useState("");
+  useEffect(() => {
+    if (!open) {
+      // Remember where we left off so reopening does not replay old news.
+      wasAllTerminalRef.current = allTerminal;
+      return;
+    }
+    if (allTerminal && !wasAllTerminalRef.current) setAnnouncement(titleText);
+    wasAllTerminalRef.current = allTerminal;
+  }, [open, allTerminal, titleText]);
+
+  // "Cancel all" is a two-step action, armed in place instead of behind a modal:
+  // the panel is not modal (B1), and cancelling cannot resume — the bytes already
+  // sent are gone. Arm, flip the label, disarm on its own after 3s / on blur /
+  // on Escape.
+  //
+  // The arm is stored against the SET of cancellable job ids, not a boolean: if
+  // those jobs finish (or new ones arrive) while the button is armed, the
+  // signature no longer matches and the button silently falls back to its safe
+  // label — no effect needed to clean up stale state.
+  const cancelable = jobs.filter((job) => isCancelableStatus(job.status));
+  const cancelableKey = cancelable.map((job) => job.id).join("|");
+  const [armedKey, setArmedKey] = useState<string | null>(null);
+  const isCancelAllArmed = armedKey !== null && armedKey === cancelableKey;
+  useEffect(() => {
+    if (armedKey === null) return;
+    const timer = window.setTimeout(() => {
+      setArmedKey(null);
+    }, CANCEL_ALL_CONFIRM_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [armedKey]);
+
   if (!open) return null;
 
   const doneCount = jobs.filter((job) => job.status === "succeeded").length;
@@ -128,18 +147,38 @@ export function UploadPanel({
     return sum + Math.max(0, job.total - job.uploaded);
   }, 0);
   const eta = formatUploadEta(remainingBytes, aggregateBytesPerSec);
+  // Byte-weighted across the queue, and only while something is moving: a
+  // finished panel must be free of bars.
+  const progress = hasLiveJobs(jobs) ? totalProgress(jobs) : null;
 
+  const handleCancelAll = () => {
+    if (!isCancelAllArmed) {
+      setArmedKey(cancelableKey);
+      return;
+    }
+    setArmedKey(null);
+    for (const job of cancelable) void cancelJob(job.id);
+  };
+
+  // The shell declares `role="region"` explicitly, mirroring DownloadPanel's
+  // explicit `role="dialog"` and giving the tests a role in the DOM instead of
+  // one the browser infers. A named <section> computes to the same role, which
+  // is why the a11y rule calls it redundant; declaring it is the point.
   return (
+    // eslint-disable-next-line jsx-a11y/no-redundant-roles
     <section
-      role="dialog"
+      role="region"
       aria-label={t("upload.title")}
       data-testid="upload-panel"
       className="absolute left-4 bottom-4 z-40 w-[min(92vw,26rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl border border-gray-200 dark:border-white/10 overflow-hidden"
     >
       <div className="flex items-center gap-2 px-4 pt-3 pb-1">
         <Upload className="w-5 h-5 shrink-0 text-brand-primary" />
-        <h2 className="flex-1 min-w-0 truncate text-lg font-bold text-gray-900 dark:text-white">
-          {t("upload.title")}
+        <h2
+          data-testid="upload-panel-title"
+          className="flex-1 min-w-0 truncate text-lg font-bold text-gray-900 dark:text-white"
+        >
+          {titleText}
         </h2>
         <button
           type="button"
@@ -152,20 +191,57 @@ export function UploadPanel({
         </button>
       </div>
 
-      <div className="flex items-center gap-x-3 gap-y-1 flex-wrap px-4 pb-2 text-sm text-gray-600 dark:text-gray-300">
-        <span data-testid="upload-panel-count">
-          {`${String(doneCount)} ${t("upload.of")} ${String(jobs.length)}`}
+      {/* Height is locked to one 1.5rem line: the speed and the time left come
+          and go, and a wrapping meta block used to shove the whole list down
+          mid-upload. The bar zone below reserves its 3px the same way, so the
+          list never jumps when the aggregate bar appears or disappears. */}
+      <div className="flex items-center gap-x-3 h-6 px-4 overflow-hidden text-sm text-gray-600 dark:text-gray-300">
+        <span
+          data-testid="upload-panel-count"
+          className="shrink-0 whitespace-nowrap"
+        >
+          {t("upload.count", { done: doneCount, total: jobs.length })}
         </span>
         {aggregateBytesPerSec > 0 && (
-          <span data-testid="upload-panel-speed">
+          <span
+            data-testid="upload-panel-speed"
+            className="shrink-0 whitespace-nowrap"
+          >
             {`${t("upload.speed")}: ${formatBytes(aggregateBytesPerSec)}/s`}
           </span>
         )}
         {eta !== null && (
-          <span data-testid="upload-panel-eta">
+          <span
+            data-testid="upload-panel-eta"
+            className="shrink-0 whitespace-nowrap"
+          >
             {`${t("upload.eta")}: ${eta}`}
           </span>
         )}
+      </div>
+
+      <div className="h-[3px] shrink-0">
+        {progress !== null && (
+          <div
+            data-testid="upload-panel-progress"
+            role="progressbar"
+            aria-label={t("upload.total_progress")}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress.percent}
+            className="h-full bg-brand-primary/60 transition-all duration-200"
+            style={{ width: `${String(progress.percent)}%` }}
+          />
+        )}
+      </div>
+
+      <div
+        data-testid="upload-panel-live"
+        role="status"
+        aria-live="polite"
+        className="sr-only"
+      >
+        {announcement}
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto pb-2">
@@ -180,142 +256,43 @@ export function UploadPanel({
         ) : (
           <ul>
             {jobs.map((job) => (
-              <li
-                key={job.id}
-                data-testid={`upload-job-${job.id}`}
-                data-status={job.status}
-                className="relative"
-              >
-                <div className="flex items-center gap-2 px-3 py-2">
-                  <File className="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-400" />
-                  <span
-                    className="flex-1 min-w-0 truncate text-sm text-gray-900 dark:text-white"
-                    title={job.fileName}
-                  >
-                    {job.fileName}
-                  </span>
-                  <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
-                    {`${formatBytes(job.uploaded)} / ${formatBytes(job.total)}`}
-                  </span>
-                  {job.status === "uploading" ? (
-                    <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
-                      {`${String(percentOf(job))}%`}
-                    </span>
-                  ) : (
-                    <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400">
-                      {statusLabel(t, job.status)}
-                    </span>
-                  )}
-                  {job.status === "uploading" &&
-                    job.speedBytesPerSec !== undefined &&
-                    job.speedBytesPerSec > 0 && (
-                      <span className="shrink-0 text-xs text-gray-500 dark:text-gray-400 tabular-nums">
-                        {`${formatBytes(job.speedBytesPerSec)}/s`}
-                      </span>
-                    )}
-                  {job.status === "succeeded" && (
-                    <Check
-                      data-testid={`upload-job-${job.id}-done`}
-                      aria-hidden="true"
-                      className="w-4 h-4 shrink-0 text-green-600 dark:text-green-400"
-                    />
-                  )}
-                  {job.status === "uploading" && (
-                    <button
-                      type="button"
-                      data-testid={`upload-job-${job.id}-pause`}
-                      aria-label={t("upload.pause")}
-                      onClick={() => {
-                        void pauseJob(job.id);
-                      }}
-                      className="p-1 rounded-full text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors shrink-0"
-                    >
-                      <Pause className="w-4 h-4" />
-                    </button>
-                  )}
-                  {job.status === "paused" && (
-                    <button
-                      type="button"
-                      data-testid={`upload-job-${job.id}-resume`}
-                      aria-label={t("upload.resume")}
-                      onClick={() => {
-                        void resumeJob(job.id);
-                      }}
-                      className="p-1 rounded-full text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors shrink-0"
-                    >
-                      <Play className="w-4 h-4" />
-                    </button>
-                  )}
-                  {job.status === "failed" && (
-                    <button
-                      type="button"
-                      data-testid={`upload-job-${job.id}-retry`}
-                      aria-label={t("upload.retry")}
-                      onClick={() => {
-                        enqueueUploads([retryInput(job)], job.parentId);
-                      }}
-                      className="p-1 rounded-full text-gray-400 hover:text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors shrink-0"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                    </button>
-                  )}
-                  {(job.status === "uploading" ||
-                    job.status === "paused" ||
-                    job.status === "queued") && (
-                    <button
-                      type="button"
-                      data-testid={`upload-job-${job.id}-cancel`}
-                      aria-label={t("upload.cancel")}
-                      onClick={() => {
-                        void cancelJob(job.id);
-                      }}
-                      className="p-1 rounded-full text-gray-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors shrink-0"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-
-                {job.status === "failed" && (
-                  <p
-                    data-testid={`upload-job-${job.id}-error`}
-                    role="alert"
-                    className="flex items-start gap-1 px-3 pb-2 -mt-1 text-xs text-red-600 dark:text-red-400"
-                  >
-                    <CircleAlert
-                      aria-hidden="true"
-                      className="w-3.5 h-3.5 shrink-0 mt-px"
-                    />
-                    <span>
-                      {t(uploadErrorKey(job.error?.code ?? "unknown"))}
-                    </span>
-                  </p>
-                )}
-
-                {/* Progress bar under the row's bottom edge, the same 3px rail
-                    the download panel uses. `role="progressbar"` carries the
-                    number so the bar is not colour-only. */}
-                <div
-                  data-testid={`upload-job-${job.id}-progress`}
-                  role="progressbar"
-                  aria-label={job.fileName}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={percentOf(job)}
-                  className="absolute bottom-0 left-0 h-[3px] bg-brand-primary transition-all duration-200"
-                  style={{ width: `${String(percentOf(job))}%` }}
-                />
-              </li>
+              <UploadJobRow key={job.id} job={job} t={t} />
             ))}
           </ul>
         )}
       </div>
 
-      <div className="flex items-center justify-end gap-3 px-4 py-3 border-t border-gray-200 dark:border-white/10">
+      <div className="flex items-center gap-3 px-4 py-3 border-t border-gray-200 dark:border-white/10">
+        {cancelable.length > 0 && (
+          <button
+            type="button"
+            data-testid="upload-panel-cancel-all"
+            aria-label={
+              isCancelAllArmed
+                ? t("upload.cancel_all_confirm")
+                : t("upload.cancel_all")
+            }
+            onClick={handleCancelAll}
+            onBlur={() => {
+              setArmedKey(null);
+            }}
+            onKeyDown={(e) => {
+              // Esc disarms the button (the panel's own Esc handler still
+              // closes the panel — that contract is unchanged).
+              if (e.key === "Escape") setArmedKey(null);
+            }}
+            className="mr-auto px-3 py-2 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-xl transition-colors"
+          >
+            {isCancelAllArmed
+              ? t("upload.cancel_all_confirm")
+              : t("upload.cancel_all")}
+          </button>
+        )}
         {failed.length > 0 && (
           <button
             type="button"
             data-testid="upload-panel-retry-all"
+            aria-label={t("upload.retry_all")}
             onClick={() => {
               for (const job of failed) {
                 enqueueUploads([retryInput(job)], job.parentId);
@@ -329,6 +306,7 @@ export function UploadPanel({
         )}
         <button
           type="button"
+          aria-label={t("common.close")}
           onClick={onClose}
           className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
         >

@@ -753,6 +753,13 @@
   },
   "upload": {
     "title": "Uploads",
+    "title_uploading": "Uploading…",
+    "title_done": "Uploaded {{done}} of {{total}} files",
+    "title_partial": "Uploaded {{done}} of {{total}} files, {{failed}} failed",
+    "count": "{{done}} of {{total}} files",
+    "cancel_all": "Cancel all",
+    "cancel_all_confirm": "Click again to cancel",
+    "total_progress": "Overall upload progress",
     "add_files": "Add files",
     "drop_hint": "Drop files here to upload them",
     "queue_empty": "Nothing is uploading.",
@@ -771,7 +778,8 @@
       "paused": "Paused",
       "succeeded": "Uploaded",
       "failed": "Failed",
-      "cancelled": "Cancelled"
+      "cancelled": "Cancelled",
+      "finalizing": "Finishing"
     },
     "errors": {
       "cancelled": "Upload cancelled.",

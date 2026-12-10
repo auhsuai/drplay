@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-// UploadPanel mirrors DownloadPanel: one row per job, a live bar, per-job
-// controls, and closing the panel NEVER stops the transfer (both FABs reopen
-// it while the queue keeps draining).
+// UploadPanel: one row per job, a live bar, per-job controls, and closing the
+// panel NEVER stops the transfer (both FABs reopen it while the queue keeps
+// draining). P8 also pinned the panel to a non-modal `role="region"`, made the
+// bars meaningful (only while bytes move), and added the armed "Cancel all".
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -52,6 +54,25 @@ const t = ((key: string, options?: Record<string, unknown>) => {
   });
 }) as unknown as TFunction;
 
+/** Same interpolation the stub above does, for expected strings in assertions. */
+function copy(key: string, options: Record<string, number> = {}): string {
+  const raw = key
+    .split(".")
+    .reduce<unknown>(
+      (acc, part) =>
+        typeof acc === "object" && acc !== null
+          ? (acc as Record<string, unknown>)[part]
+          : undefined,
+      en,
+    );
+  if (typeof raw !== "string") throw new Error(`missing copy: ${key}`);
+  return raw.replace(/\{\{(\w+)\}\}/g, (_m, name: string) =>
+    String(options[name] ?? ""),
+  );
+}
+
+const MB = 1024 * 1024;
+
 function job(over: Partial<UploadJob>): UploadJob {
   return {
     id: "a",
@@ -67,8 +88,10 @@ function job(over: Partial<UploadJob>): UploadJob {
   };
 }
 
-function renderPanel(over: Partial<Parameters<typeof UploadPanel>[0]> = {}) {
-  const props = {
+type PanelProps = Parameters<typeof UploadPanel>[0];
+
+function renderPanel(over: Partial<PanelProps> = {}) {
+  const props: PanelProps = {
     open: true,
     onClose: vi.fn(),
     jobs: [] as UploadJob[],
@@ -76,8 +99,13 @@ function renderPanel(over: Partial<Parameters<typeof UploadPanel>[0]> = {}) {
     t,
     ...over,
   };
-  render(<UploadPanel {...props} />);
-  return props;
+  const utils = render(<UploadPanel {...props} />);
+  return {
+    props,
+    rerender: (next: Partial<PanelProps>) => {
+      utils.rerender(<UploadPanel {...props} {...next} />);
+    },
+  };
 }
 
 beforeEach(() => {
@@ -89,6 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("UploadPanel", () => {
@@ -115,8 +144,9 @@ describe("UploadPanel", () => {
       "succeeded",
     );
     expect(screen.getByTestId("upload-job-bad").dataset.status).toBe("failed");
-    expect(screen.getByTestId("upload-panel-count").textContent).toContain(
-      `1 ${en.upload.of} 3`,
+    // The header count carries its unit instead of a bare "1 of 3".
+    expect(screen.getByTestId("upload-panel-count").textContent).toBe(
+      copy("upload.count", { done: 1, total: 3 }),
     );
   });
 
@@ -129,6 +159,82 @@ describe("UploadPanel", () => {
     const row = screen.getByTestId("upload-job-run");
     expect(within(row).getByText("50%")).toBeTruthy();
     expect(within(row).getByText("500 B / 1000 B")).toBeTruthy();
+  });
+
+  it("renders a row progressbar only while the job can still move", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "run", status: "uploading", uploaded: 500 }),
+        job({ id: "hold", status: "paused", uploaded: 500 }),
+        job({ id: "wait", status: "queued", uploaded: 0 }),
+        job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+        job({ id: "bad", status: "failed", uploaded: 0 }),
+        job({ id: "gone", status: "cancelled", uploaded: 100 }),
+      ],
+    });
+
+    expect(screen.getByTestId("upload-job-run-progress")).toBeTruthy();
+    expect(screen.getByTestId("upload-job-hold-progress")).toBeTruthy();
+    // A settled row used to keep a full-width rail that read as a divider.
+    for (const id of ["wait", "ok", "bad", "gone"]) {
+      expect(screen.queryByTestId(`upload-job-${id}-progress`)).toBeNull();
+    }
+  });
+
+  it("picks each row's icon from the file's MIME type", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "song", mimeType: "audio/mpeg" }),
+        job({ id: "clip", mimeType: "video/mp4" }),
+        job({ id: "doc", mimeType: "application/pdf" }),
+      ],
+    });
+
+    const glyph = (id: string) =>
+      screen.getByTestId(`upload-job-${id}`).querySelector("svg");
+
+    expect(glyph("song")?.getAttribute("class")).toContain("lucide-music");
+    expect(glyph("clip")?.getAttribute("class")).toContain("lucide-film");
+    expect(glyph("doc")?.getAttribute("class")).toContain("lucide-file");
+    // Decorative: the file name next to it is the accessible text.
+    expect(glyph("song")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("states a finished row's size once instead of 'X / X'", () => {
+    const total = Math.round(44.9 * MB);
+    renderPanel({
+      jobs: [
+        job({ id: "ok", status: "succeeded", uploaded: total, total }),
+        job({ id: "gone", status: "cancelled", uploaded: 400, total }),
+      ],
+    });
+
+    const done = screen.getByTestId("upload-job-ok-size");
+    expect(done.textContent).toBe("44.9 MB");
+    expect(done.textContent).not.toContain(" / ");
+    // The old row printed "44.9 MB / 44.9 MB", which reads as a glitch.
+    expect(screen.queryByText("44.9 MB / 44.9 MB")).toBeNull();
+    // A cancelled row reports what the file was worth, not the bytes it managed
+    // to send before the user pulled the plug.
+    expect(screen.getByTestId("upload-job-gone-size").textContent).toBe(
+      "44.9 MB",
+    );
+  });
+
+  it("says 'finalizing' once every byte is sent but the server is not done", () => {
+    renderPanel({
+      jobs: [job({ id: "run", status: "uploading", uploaded: 1000 })],
+    });
+
+    expect(screen.getByTestId("upload-job-run-status").textContent).toBe(
+      en.upload.status.finalizing,
+    );
+    // The bar is still there (the row is not settled) and reads 100%.
+    expect(
+      screen
+        .getByTestId("upload-job-run-progress")
+        .getAttribute("aria-valuenow"),
+    ).toBe("100");
   });
 
   it("shows the localized message for a failed job and retries it", () => {
@@ -193,8 +299,47 @@ describe("UploadPanel", () => {
     expect(screen.queryByTestId("upload-job-ok-cancel")).toBeNull();
   });
 
+  it("keeps the size and status columns fixed and drops the per-row speed", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "run", uploaded: 500, speedBytesPerSec: 2 * MB }),
+        job({ id: "short", uploaded: 10, total: 1000 }),
+      ],
+    });
+
+    const size = screen.getByTestId("upload-job-run-size");
+    expect(size.className).toContain("tabular-nums");
+    expect(size.className).toContain("w-24");
+    expect(size.className).toContain("shrink-0");
+
+    const status = screen.getByTestId("upload-job-run-status");
+    expect(status.className).toContain("w-[4.75rem]");
+    expect(status.className).toContain("truncate");
+
+    // The controls sit in their own fixed slot, so a row with two buttons and a
+    // row with none keep the columns above in the same place.
+    expect(screen.getByTestId("upload-job-run-controls").className).toContain(
+      "w-14",
+    );
+    expect(screen.getByTestId("upload-job-short-controls").className).toContain(
+      "w-14",
+    );
+
+    // The name keeps every leftover pixel, which is why the speed column left.
+    const name = within(screen.getByTestId("upload-job-run")).getByTitle(
+      "a.mp3",
+    );
+    expect(name.className).toContain("flex-1");
+    expect(name.className).toContain("min-w-0");
+
+    // The total speed still shows in the header, so nothing was lost.
+    expect(
+      within(screen.getByTestId("upload-job-run")).queryByText(/\/s$/),
+    ).toBeNull();
+  });
+
   it("closes without cancelling anything", () => {
-    const props = renderPanel({
+    const { props } = renderPanel({
       jobs: [job({ id: "run", status: "uploading" })],
     });
 
@@ -205,7 +350,7 @@ describe("UploadPanel", () => {
   });
 
   it("closes on Escape", () => {
-    const props = renderPanel({ jobs: [job({ id: "run" })] });
+    const { props } = renderPanel({ jobs: [job({ id: "run" })] });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(props.onClose).toHaveBeenCalledTimes(1);
   });
@@ -221,6 +366,195 @@ describe("UploadPanel", () => {
     );
     expect(screen.getByTestId("upload-panel-eta").textContent).toContain(
       `${en.upload.eta}: 0:10`,
+    );
+  });
+
+  it("is a non-modal region, not a dialog", () => {
+    renderPanel({ jobs: [job({ id: "run" })] });
+
+    const panel = screen.getByTestId("upload-panel");
+    expect(panel.getAttribute("role")).toBe("region");
+    expect(panel.getAttribute("aria-label")).toBe(en.upload.title);
+    // No backdrop, no focus trap, no aria-modal: calling it a dialog would lie.
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("renders the aggregate bar only while a job is still moving", () => {
+    const { rerender } = renderPanel({
+      jobs: [
+        job({ id: "run", status: "uploading", uploaded: 500, total: 1000 }),
+      ],
+    });
+
+    const bar = screen.getByTestId("upload-panel-progress");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(bar.getAttribute("aria-label")).toBe(en.upload.total_progress);
+    expect(bar.getAttribute("aria-valuenow")).toBe("50");
+
+    rerender({
+      jobs: [
+        job({ id: "run", status: "uploading", uploaded: 500, total: 1000 }),
+        job({ id: "ok", status: "succeeded", uploaded: 1000, total: 1000 }),
+      ],
+    });
+    // Still live (25 MB of 50 MB), so the bar stays.
+    expect(
+      screen.getByTestId("upload-panel-progress").getAttribute("aria-valuenow"),
+    ).toBe("75");
+
+    // All terminal: a finished panel carries no bar at all.
+    rerender({
+      jobs: [
+        job({ id: "run", status: "succeeded", uploaded: 1000, total: 1000 }),
+        job({ id: "ok", status: "succeeded", uploaded: 1000, total: 1000 }),
+      ],
+    });
+    expect(screen.queryByTestId("upload-panel-progress")).toBeNull();
+  });
+
+  it("computes the aggregate bar over bytes, not files", () => {
+    // 100 MB file at 10% + nine 1 MB files at 100%: 19 MB of 109 MB.
+    // Counting files would say 90%.
+    renderPanel({
+      jobs: [
+        job({
+          id: "big",
+          status: "uploading",
+          uploaded: 10 * MB,
+          total: 100 * MB,
+        }),
+        ...Array.from({ length: 9 }, (_unused, index) =>
+          job({
+            id: `small-${String(index)}`,
+            status: "succeeded",
+            uploaded: MB,
+            total: MB,
+          }),
+        ),
+      ],
+    });
+
+    expect(
+      screen.getByTestId("upload-panel-progress").getAttribute("aria-valuenow"),
+    ).toBe("17");
+  });
+
+  it("titles the panel by state and counts with its unit", () => {
+    const { rerender } = renderPanel({
+      jobs: [job({ id: "run", status: "uploading" })],
+    });
+    expect(screen.getByTestId("upload-panel-title").textContent).toBe(
+      en.upload.title_uploading,
+    );
+
+    rerender({
+      jobs: [
+        job({ id: "one", status: "succeeded" }),
+        job({ id: "two", status: "succeeded" }),
+      ],
+    });
+    expect(screen.getByTestId("upload-panel-title").textContent).toBe(
+      copy("upload.title_done", { done: 2, total: 2 }),
+    );
+
+    rerender({
+      jobs: [
+        job({ id: "one", status: "succeeded" }),
+        job({ id: "two", status: "failed" }),
+      ],
+    });
+    expect(screen.getByTestId("upload-panel-title").textContent).toBe(
+      copy("upload.title_partial", { done: 1, total: 2, failed: 1 }),
+    );
+  });
+
+  it("requires a second click before cancelling everything", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "run", status: "uploading" }),
+        job({ id: "hold", status: "paused" }),
+        job({ id: "wait", status: "queued", uploaded: 0 }),
+        job({ id: "ok", status: "succeeded" }),
+      ],
+    });
+
+    const button = screen.getByTestId("upload-panel-cancel-all");
+    expect(button.textContent).toBe(en.upload.cancel_all);
+
+    fireEvent.click(button);
+
+    // Armed, not executed: cancelling throws away the bytes already sent.
+    expect(button.textContent).toBe(en.upload.cancel_all_confirm);
+    expect(button.getAttribute("aria-label")).toBe(
+      en.upload.cancel_all_confirm,
+    );
+    expect(cancelJob).not.toHaveBeenCalled();
+
+    fireEvent.click(button);
+
+    expect(cancelJob).toHaveBeenCalledTimes(3);
+    expect(cancelJob).toHaveBeenCalledWith("run");
+    expect(cancelJob).toHaveBeenCalledWith("hold");
+    expect(cancelJob).toHaveBeenCalledWith("wait");
+    // A finished job is not "active" and must not be cancelled again.
+    expect(cancelJob).not.toHaveBeenCalledWith("ok");
+    expect(button.textContent).toBe(en.upload.cancel_all);
+  });
+
+  it("disarms 'Cancel all' by itself after the confirm window", () => {
+    vi.useFakeTimers();
+    renderPanel({ jobs: [job({ id: "run", status: "uploading" })] });
+
+    const button = screen.getByTestId("upload-panel-cancel-all");
+    fireEvent.click(button);
+    expect(button.textContent).toBe(en.upload.cancel_all_confirm);
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+
+    expect(button.textContent).toBe(en.upload.cancel_all);
+    // The next click arms again instead of cancelling: the window had closed.
+    fireEvent.click(button);
+    expect(button.textContent).toBe(en.upload.cancel_all_confirm);
+    expect(cancelJob).not.toHaveBeenCalled();
+  });
+
+  it("hides 'Cancel all' when nothing is left to cancel", () => {
+    renderPanel({ jobs: [job({ id: "ok", status: "succeeded" })] });
+    expect(screen.queryByTestId("upload-panel-cancel-all")).toBeNull();
+  });
+
+  it("announces the settled verdict once, and not on every progress tick", () => {
+    const { rerender } = renderPanel({
+      jobs: [job({ id: "run", status: "uploading", uploaded: 100 })],
+    });
+
+    const live = () => screen.getByTestId("upload-panel-live");
+    expect(live().getAttribute("aria-live")).toBe("polite");
+    expect(live().getAttribute("role")).toBe("status");
+    expect(live().className).toContain("sr-only");
+    expect(live().textContent).toBe("");
+
+    // Bytes moved, status did not: the live region stays silent.
+    rerender({
+      jobs: [job({ id: "run", status: "uploading", uploaded: 900 })],
+    });
+    expect(live().textContent).toBe("");
+
+    rerender({
+      jobs: [job({ id: "run", status: "succeeded", uploaded: 1000 })],
+    });
+    expect(live().textContent).toBe(
+      copy("upload.title_done", { done: 1, total: 1 }),
+    );
+
+    // ...and it does not repeat itself while the panel sits there.
+    rerender({
+      jobs: [job({ id: "run", status: "succeeded", uploaded: 1000 })],
+    });
+    expect(live().textContent).toBe(
+      copy("upload.title_done", { done: 1, total: 1 }),
     );
   });
 });

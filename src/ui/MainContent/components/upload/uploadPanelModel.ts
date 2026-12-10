@@ -1,0 +1,140 @@
+// Upload panel arithmetic (P8): everything the header, the aggregate bar and a
+// row need, expressed as pure functions over the job list.
+//
+// Split out of `UploadPanel.tsx` for two reasons: the component is bounded by
+// the 350-line rule, and "how much is uploaded" has edge cases worth their own
+// tests — cancelled jobs must not sit in the denominator, an unknown total must
+// not divide by zero, and a file at byte 100% is "finalizing", not "100%" — all
+// of which are unreadable as JSX conditionals.
+
+import {
+  isTerminalStatus,
+  type UploadJob,
+  type UploadJobStatus,
+} from "../../../../utils/uploadJobTypes";
+
+/**
+ * How long the "Cancel all" button stays armed before it disarms itself.
+ *
+ * Cancelling throws away the bytes already sent (a cancelled upload cannot be
+ * resumed by the queue), so a single stray click must not end the transfer.
+ * Three seconds is long enough to read the flipped label and press again, short
+ * enough that a forgotten button does not stay dangerous.
+ */
+export const CANCEL_ALL_CONFIRM_MS = 3000;
+
+/** 0..100, and 0 for a job whose total is not known yet (a 0/0 NaN would be an
+ *  invalid style value and leave the bar at its previous width). */
+export function percentOf(job: UploadJob): number {
+  if (job.total <= 0) return 0;
+  const ratio = (job.uploaded / job.total) * 100;
+  return Math.max(0, Math.min(100, Math.round(ratio)));
+}
+
+/** A job that is moving bytes (or paused mid-flight). Only these two states
+ *  have a meaningful percentage to show; `queued` has nothing to report yet and
+ *  a terminal row would keep a dead 100% rail on screen. */
+export function isLiveStatus(status: UploadJobStatus): boolean {
+  return status === "uploading" || status === "paused";
+}
+
+/** A job whose row shows a progress bar. One rule for "the bar means
+ *  something", used by both the row and the tests. */
+export function showsRowProgress(status: UploadJobStatus): boolean {
+  return isLiveStatus(status);
+}
+
+/** A job whose row shows "sent / total". Once a row is settled, the sent value
+ *  equals the total ("44.9 MB / 44.9 MB"): saying the size twice reads as a
+ *  glitch, so settled rows show the single total instead. */
+export function showsSentOfTotal(status: UploadJobStatus): boolean {
+  return isLiveStatus(status);
+}
+
+/** A job the engine is still working on: it can be paused. */
+export function isActiveStatus(status: UploadJobStatus): boolean {
+  return isLiveStatus(status);
+}
+
+/** A job "Cancel all" may end: anything the queue has not finished with. */
+export function isCancelableStatus(status: UploadJobStatus): boolean {
+  return status === "uploading" || status === "paused" || status === "queued";
+}
+
+/** An upload that has sent every byte but has not finished: Drive still has to
+ *  commit the file, so the row must say "finalizing" instead of parking at
+ *  100% forever.
+ *
+ *  Compared in BYTES, not percent: the displayed percentage is rounded, so
+ *  99.9% already reads "100%" and would claim "finalizing" with a chunk left. */
+export function isFinalizing(job: UploadJob): boolean {
+  return (
+    job.status === "uploading" && job.total > 0 && job.uploaded >= job.total
+  );
+}
+
+export interface TotalProgress {
+  uploaded: number;
+  total: number;
+  /** 0..100 over BYTES, not files: one large file dominates, as it should. */
+  percent: number;
+}
+
+/**
+ * Byte-weighted progress of the whole queue.
+ *
+ * Cancelled jobs are dropped from BOTH sides: their bytes are never coming, so
+ * leaving them in the denominator would freeze the bar short of 100% forever.
+ * `null` means "nothing to add up" (no jobs, or every job cancelled).
+ */
+export function totalProgress(jobs: UploadJob[]): TotalProgress | null {
+  const counted = jobs.filter((job) => job.status !== "cancelled");
+  if (counted.length === 0) return null;
+  let uploaded = 0;
+  let total = 0;
+  for (const job of counted) {
+    uploaded += Math.max(0, Math.min(job.uploaded, job.total));
+    total += Math.max(0, job.total);
+  }
+  const percent =
+    total > 0
+      ? Math.max(0, Math.min(100, Math.round((uploaded / total) * 100)))
+      : 0;
+  return { uploaded, total, percent };
+}
+
+/** At least one job is actually moving: the only case where the aggregate bar
+ *  carries information. A fully settled panel shows no bar at all. */
+export function hasLiveJobs(jobs: UploadJob[]): boolean {
+  return jobs.some((job) => isLiveStatus(job.status));
+}
+
+/** Every job reached a terminal state. `false` for an empty queue: there is
+ *  nothing to announce, and "0 of 0 files uploaded" is noise. */
+export function areAllTerminal(jobs: UploadJob[]): boolean {
+  return jobs.length > 0 && jobs.every((job) => isTerminalStatus(job.status));
+}
+
+export type PanelTitle =
+  | { kind: "uploading" }
+  | { kind: "done"; done: number; total: number }
+  | { kind: "partial"; done: number; total: number; failed: number };
+
+/**
+ * Which sentence the header shows.
+ *
+ * The panel has three truths, not one: work in flight ("Uploading…"), a clean
+ * finish ("Uploaded 4 of 4 files"), and a finish with casualties ("Uploaded 3
+ * of 4 files, 1 failed"). Collapsing them into one static "Uploads" title hides
+ * the failure count exactly when the user needs it.
+ */
+export function panelTitleState(jobs: UploadJob[]): PanelTitle {
+  const total = jobs.length;
+  const done = jobs.filter((job) => job.status === "succeeded").length;
+  const failed = jobs.filter((job) => job.status === "failed").length;
+  if (!jobs.every((job) => isTerminalStatus(job.status))) {
+    return { kind: "uploading" };
+  }
+  if (failed > 0) return { kind: "partial", done, total, failed };
+  return { kind: "done", done, total };
+}

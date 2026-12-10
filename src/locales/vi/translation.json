@@ -753,6 +753,13 @@
   },
   "upload": {
     "title": "Tải lên",
+    "title_uploading": "Đang tải lên…",
+    "title_done": "Đã tải lên {{done}} trên {{total}} tệp",
+    "title_partial": "Đã tải lên {{done}} trên {{total}} tệp, {{failed}} tệp lỗi",
+    "count": "{{done}} trên {{total}} tệp",
+    "cancel_all": "Huỷ tất cả",
+    "cancel_all_confirm": "Bấm lần nữa để huỷ",
+    "total_progress": "Tiến trình tải lên tổng",
     "add_files": "Thêm tệp",
     "drop_hint": "Thả tệp vào đây để tải lên",
     "queue_empty": "Chưa có tệp nào đang tải lên.",
@@ -771,7 +778,8 @@
       "paused": "Tạm dừng",
       "succeeded": "Đã tải lên",
       "failed": "Thất bại",
-      "cancelled": "Đã huỷ"
+      "cancelled": "Đã huỷ",
+      "finalizing": "Đang hoàn tất"
     },
     "errors": {
       "cancelled": "Đã huỷ tải lên.",
