@@ -1,0 +1,254 @@
+//! The upload loop: pre-flight gates, then "send a chunk, obey the answer".
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::chunk::{chunk_advance, normalize_chunk_size, ChunkAdvance};
+use super::constants::MAX_FILE_BYTES;
+use super::control::{sleep_with_cancel, wait_for_resume, UploadControl};
+use super::progress::{uploading_event, ProgressThrottle};
+use super::reader::ChunkReader;
+use super::retry::{upload_backoff_delay_ms, UploadTuning};
+use super::transport::{refresh_token, UploadTokenSource, UploadTransport};
+use super::types::{
+    ByteRange, ChunkOutcome, UploadError, UploadProgress, UploadRequest, UploadResult,
+};
+
+/// Wrap one transport call in the "never resolves" guard. `call` is a whole
+/// request (connect + send + response), so the guard is deliberately generous;
+/// byte-level stalls are the transport's own timeout.
+async fn with_request_guard<T, F>(guard: Duration, call: F) -> Result<T, UploadError>
+where
+    F: std::future::Future<Output = Result<T, UploadError>>,
+{
+    match tokio::time::timeout(guard, call).await {
+        Ok(result) => result,
+        Err(_elapsed) => Err(UploadError::Network {
+            detail: format!("the upload made no progress for {guard:?}"),
+        }),
+    }
+}
+
+/// Uploads one file, default [`UploadTuning`].
+pub async fn upload_file(
+    transport: &dyn UploadTransport,
+    token_source: Option<&dyn UploadTokenSource>,
+    req: &UploadRequest,
+    control: &Arc<UploadControl>,
+    on_progress: &mut (dyn FnMut(UploadProgress) + Send),
+) -> Result<UploadResult, UploadError> {
+    upload_file_with_tuning(
+        transport,
+        token_source,
+        req,
+        control,
+        on_progress,
+        &UploadTuning::default(),
+    )
+    .await
+}
+
+/// Uploads one file to completion (or a terminal error), driving `transport`.
+///
+/// Pure with respect to the network and the clock: every request goes through
+/// `transport`, every token refresh through `token_source`, and every timing
+/// constant through `tuning`.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub async fn upload_file_with_tuning(
+    transport: &dyn UploadTransport,
+    token_source: Option<&dyn UploadTokenSource>,
+    req: &UploadRequest,
+    control: &Arc<UploadControl>,
+    on_progress: &mut (dyn FnMut(UploadProgress) + Send),
+    tuning: &UploadTuning,
+) -> Result<UploadResult, UploadError> {
+    // --- Pre-flight: no request, no read ------------------------------------
+    // The protocol has no `Content-Range` for an empty body, and a file beyond
+    // Drive's ceiling cannot succeed, so both fail before anything moves.
+    if req.total_size == 0 {
+        return Err(UploadError::EmptyFile);
+    }
+    if req.total_size > MAX_FILE_BYTES {
+        return Err(UploadError::TooLarge {
+            total: req.total_size,
+            max: MAX_FILE_BYTES,
+        });
+    }
+    let total = req.total_size;
+    let chunk_size = normalize_chunk_size(req.chunk_size);
+
+    // --- Source file --------------------------------------------------------
+    let path = PathBuf::from(&req.file_path);
+    let mut reader = ChunkReader::open(&path).await?;
+    let on_disk = reader.len().await?;
+    if on_disk != total {
+        // Sending a `Content-Range` for bytes the file does not have would
+        // either truncate the far end or upload someone else's data.
+        return Err(UploadError::Io {
+            detail: format!("the file is {on_disk} bytes but the upload was sized at {total}"),
+        });
+    }
+
+    // `current` exists only so a 401 can swap the token: everything else in the
+    // request is immutable for the whole upload.
+    let mut current = req.clone();
+    let mut token_refreshed = false;
+    let mut throttle = ProgressThrottle::new();
+    on_progress(uploading_event(&req.upload_id, 0, total, None, false));
+
+    for file_attempt in 1..=tuning.max_file_attempts {
+        // A new session always starts at byte 0: an expired session cannot be
+        // resumed, so the body really is sent again from the beginning.
+        let mut offset: u64 = 0;
+        let session = initiate_session(
+            transport,
+            &mut current,
+            token_source,
+            &mut token_refreshed,
+            control,
+            tuning,
+        )
+        .await?;
+
+        let mut attempt: u32 = 0;
+        loop {
+            if control.cancelled.load(Ordering::SeqCst) {
+                return Err(UploadError::Cancelled);
+            }
+            wait_for_resume(control, &req.upload_id, offset, total, on_progress).await?;
+
+            // Either send the next chunk, or — when the server already holds
+            // every byte but has not confirmed completion — ask the session for
+            // its status. Both answer with the same `ChunkOutcome`; only the
+            // status query can turn a "308 with everything received" into the
+            // file id.
+            let mut sent_through = total;
+            let call = if offset < total {
+                let len = chunk_size.min(total - offset);
+                let data = reader.read_at(offset, len).await?;
+                let range = ByteRange {
+                    start: offset,
+                    end: offset + len - 1,
+                    total,
+                };
+                sent_through = range.end + 1;
+                transport.put_chunk(&session, range, data, &current.token)
+            } else {
+                transport.query_status(&session, total, &current.token)
+            };
+            let outcome = with_request_guard(tuning.request_guard, call).await;
+
+            match outcome {
+                Ok(ChunkOutcome::Complete { file }) => {
+                    if file.size != 0 && file.size != total {
+                        return Err(UploadError::InvalidResponse {
+                            detail: format!(
+                                "Drive reported {} bytes for a {total} byte upload",
+                                file.size
+                            ),
+                        });
+                    }
+                    on_progress(throttle.report(&req.upload_id, total, total));
+                    on_progress(UploadProgress::Finalizing {
+                        upload_id: req.upload_id.clone(),
+                    });
+                    return Ok(UploadResult {
+                        size: if file.size == 0 { total } else { file.size },
+                        ..file
+                    });
+                }
+                Ok(ChunkOutcome::Incomplete { next_offset }) => {
+                    match chunk_advance(offset, sent_through, next_offset) {
+                        ChunkAdvance::Forward => {
+                            // The server may have kept less than it was sent:
+                            // seek to exactly what it asks for, never assume.
+                            offset = next_offset;
+                            attempt = 0;
+                            if let Some(progress) =
+                                throttle.should_emit(&req.upload_id, offset, total)
+                            {
+                                on_progress(progress);
+                            }
+                        }
+                        ChunkAdvance::NoProgress => {
+                            attempt += 1;
+                            if attempt < tuning.max_chunk_attempts {
+                                let delay = upload_backoff_delay_ms(attempt, None, tuning);
+                                sleep_with_cancel(control, delay).await?;
+                            } else {
+                                return Err(UploadError::InvalidResponse {
+                                    detail: format!(
+                                        "the session kept none of the bytes starting at {offset}"
+                                    ),
+                                });
+                            }
+                        }
+                        ChunkAdvance::Impossible => {
+                            return Err(UploadError::InvalidResponse {
+                                detail: format!(
+                                    "the session asked for byte {next_offset} after a chunk from {offset} to {sent_through}"
+                                ),
+                            })
+                        }
+                    }
+                }
+                Err(UploadError::SessionExpired) => {
+                    if file_attempt < tuning.max_file_attempts {
+                        // Out to the file loop: a fresh session from byte 0.
+                        break;
+                    }
+                    return Err(UploadError::SessionExpired);
+                }
+                Err(UploadError::Auth { .. }) if !token_refreshed => {
+                    refresh_token(token_source, &mut current, &mut token_refreshed).await?;
+                    // A refresh is not a network attempt: the loop repeats the
+                    // same chunk with the new token.
+                }
+                Err(error) => {
+                    attempt += 1;
+                    if error.is_retryable() && attempt < tuning.max_chunk_attempts {
+                        let delay =
+                            upload_backoff_delay_ms(attempt, error.retry_after_secs(), tuning);
+                        sleep_with_cancel(control, delay).await?;
+                    } else {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+
+    Err(UploadError::SessionExpired)
+}
+
+/// Create a session, retrying the transient failures and the one 401.
+async fn initiate_session(
+    transport: &dyn UploadTransport,
+    current: &mut UploadRequest,
+    token_source: Option<&dyn UploadTokenSource>,
+    token_refreshed: &mut bool,
+    control: &Arc<UploadControl>,
+    tuning: &UploadTuning,
+) -> Result<String, UploadError> {
+    let mut attempt: u32 = 0;
+    loop {
+        let call = with_request_guard(tuning.request_guard, transport.initiate(current));
+        match call.await {
+            Ok(session) => return Ok(session),
+            Err(UploadError::Auth { .. }) if !*token_refreshed => {
+                refresh_token(token_source, current, token_refreshed).await?;
+            }
+            Err(error) => {
+                attempt += 1;
+                if error.is_retryable() && attempt < tuning.max_chunk_attempts {
+                    let delay = upload_backoff_delay_ms(attempt, error.retry_after_secs(), tuning);
+                    sleep_with_cancel(control, delay).await?;
+                } else {
+                    return Err(error);
+                }
+            }
+        }
+    }
+}

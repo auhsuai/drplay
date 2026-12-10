@@ -1,0 +1,92 @@
+//! Resumable single-file upload to Google Drive.
+//!
+//! P1 of the upload rework: the engine (transport + control + progress) only.
+//! No Tauri command is registered yet — P2 wires `start_file_upload` /
+//! `pause_file_upload` / `resume_file_upload` / `cancel_file_upload` and the
+//! channel; the frontend has no knowledge of this module.
+//!
+//! ## Pipeline
+//!
+//! ```text
+//! upload_file (transport-injected core, testable without the network)
+//!     |
+//!   POST /upload/drive/v3/files?uploadType=resumable&fields=...  -> session URI
+//!     |
+//!   PUT <session>   Content-Range: bytes <start>-<end>/<total>   -> 308 | 200
+//!     |
+//!   PUT <session>   Content-Range: bytes */<total> (status query) -> 200
+//! ```
+//!
+//! Rules that must not be reordered or weakened:
+//!
+//! * The file is never read whole into memory: at most one chunk
+//!   ([`MAX_CHUNK_SIZE`], 32 MiB) is alive at a time. The chunk size is a
+//!   *request parameter* (a Settings value), not a constant — see
+//!   [`normalize_chunk_size`].
+//! * A `308` answer carries the server's real offset in `Range`. The engine
+//!   seeks there before the next chunk and never assumes the server accepted
+//!   everything it was sent: assuming that is the classic silent-corruption bug
+//!   (bytes get skipped or replayed).
+//! * `404`/`410` on the session means the session expired (Google drops a
+//!   resumable session after a week); the only correct recovery is a fresh
+//!   session from byte 0, which is what the file-level attempt loop does.
+//! * Retries cover only 429 / 5xx / network / a stalled transfer, with
+//!   exponential backoff + jitter and `Retry-After` honoured. A 401 refreshes
+//!   the token once (when a [`UploadTokenSource`] is wired up); any other 4xx
+//!   (403 permission, 409 overlapping chunk) is terminal — retrying it can only
+//!   repeat the same answer.
+//! * Pause is a *level*: the worker stops before the next chunk, keeps the
+//!   session URI and the offset, so resume continues exactly where it left off.
+//!   Cancel stops immediately and deletes nothing on Drive (an unfinished
+//!   resumable session is garbage-collected by Google).
+//! * Nothing logs or displays the access token: [`UploadError`] carries only
+//!   redacted, one-line server detail.
+//!
+//! Deliberately out of scope for P1: multipart upload for files <=
+//! [`UPLOAD_CUTOFF`] (one round-trip instead of two), and read-ahead priming of
+//! the next chunk while the current one is on the wire (`reader::ChunkReader`
+//! is the seam for it).
+//!
+//! ## Layout
+//!
+//! | module | responsibility |
+//! |---|---|
+//! | `constants` | every tunable number, in one place |
+//! | `types` | wire types, the error enum, its slugs |
+//! | `chunk` | chunk-size normalisation, `308` offset arithmetic |
+//! | `control` | pause / cancel registry, the waiting loops |
+//! | `transport` | the network boundary and its HTTP implementation |
+//! | `retry` | backoff and [`UploadTuning`] |
+//! | `progress` | throttling and the speed estimate |
+//! | `reader` | reading chunks off disk |
+//! | `engine` | the upload loop itself |
+//! | `redact` | making a server error body safe to quote |
+
+mod chunk;
+mod constants;
+mod control;
+mod engine;
+mod progress;
+mod reader;
+mod redact;
+mod retry;
+mod transport;
+mod types;
+
+#[cfg(test)]
+mod tests;
+
+pub use chunk::normalize_chunk_size;
+pub use constants::{
+    DEFAULT_CHUNK_SIZE, MAX_CHUNK_SIZE, MAX_FILE_BYTES, MIN_CHUNK_SIZE, UPLOAD_CUTOFF,
+};
+pub use control::{release, signal_upload, try_register, UploadAction, UploadControl};
+pub use engine::{upload_file, upload_file_with_tuning};
+pub use retry::{upload_backoff_delay_ms, UploadTuning};
+pub use transport::{
+    parse_range_next_offset, HttpUploadTransport, UploadTokenSource, UploadTransport,
+};
+pub use types::{
+    upload_error_message, ByteRange, ChunkOutcome, UploadError, UploadProgress, UploadRequest,
+    UploadResult,
+};

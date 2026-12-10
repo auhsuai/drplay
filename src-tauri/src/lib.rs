@@ -31,6 +31,12 @@ mod pip_window_aspect;
 mod stream_proxy;
 mod path_scope;
 mod file_download;
+// Resumable upload engine (P1): transport + control + progress only. The Tauri
+// commands that drive it land in P2, so nothing registers this module yet.
+// `pub` (like `protocol`) keeps the engine reachable while it has no caller: a
+// private `mod` makes every `pub` item inside it unreachable and buries the
+// build in `dead_code` warnings. P2 can tighten this once it consumes them.
+pub mod file_upload;
 // Embedded chapter metadata reader (Matroska `Chapters`, MP4 `chpl`): reads a
 // few KB of the streaming file through the localhost proxy. Cross-platform on
 // purpose — it parses bytes, so it has nothing to say about the OS.
