@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { MY_DRIVE_TAB, VIRTUAL_ROOT_NAME } from "../../../utils/driveConstants";
 import { useHorizontalScroll } from "../../../hooks/useHorizontalScroll";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
+import { UploadButton } from "../../components/UploadButton";
 
 interface TopNavigationBarProps {
   isSelectionMode: boolean;
@@ -246,6 +247,13 @@ export function TopNavigationBar({
           {/* Sorting lives in the FileListHeader column row now — the old
               SortDropdown was removed app-wide (My Drive and the Recent full
               views both sort through their FileListHeader instances). */}
+          {/* Action cluster, right to left by frequency: New Folder, then the
+              icon-only Upload. Both share ONE visibility rule (`token &&
+              showNewFolderButton`): in the virtual root there is no real
+              parent folder, so neither "create a folder here" nor "upload into
+              this folder" has a target — hiding one and showing the other
+              would advertise a dead action. The existing `gap-3` on the
+              cluster is the spacing between them; no layout change is needed. */}
           {token && showNewFolderButton && (
             <button
               onClick={onNewFolderClick}
@@ -256,6 +264,7 @@ export function TopNavigationBar({
               <span className="hidden sm:inline">{t("drive.new_folder")}</span>
             </button>
           )}
+          {token && showNewFolderButton && <UploadButton />}
         </div>
       )}
     </div>

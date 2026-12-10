@@ -21,6 +21,7 @@ import { useBulkDownload } from "../../hooks/useBulkDownload";
 import { DownloadToast } from "../components/MoreMenu/DownloadToast";
 import { DownloadFab } from "./components/DownloadFab";
 import { DownloadPanel } from "./components/DownloadPanel";
+import { UploadSurfaces } from "./components/upload/UploadSurfaces";
 import { LoaderCircle, CircleAlert } from "lucide-react";
 import { useDriveStore } from "../../store/driveStore";
 import type { SearchSort } from "../../hooks/useDriveSearch";
@@ -793,6 +794,13 @@ export const MainContent = React.memo(function MainContent({
         badge={`${String(bulkDownload.bulkProgress.completed)}/${String(bulkDownload.bulkProgress.total)}`}
         label={t("menu.download_panel_title")}
       />
+
+      {/* Upload bubble + panel. Mounted here (not in App) for the same reason
+          the download pair is: the panel is positioned inside the content
+          area, and it must outlive a folder change — the surfaces read the
+          queue, not the listing. `t` is threaded through so the panel renders
+          with the same instance the rest of this tree uses. */}
+      <UploadSurfaces t={t} />
 
       <DownloadPanel
         open={isDownloadPanelOpen}

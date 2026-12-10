@@ -3,7 +3,6 @@ import {
   Globe,
   Moon,
   MonitorDown,
-  Download,
   Eraser,
   Cloud,
   Tag,
@@ -18,11 +17,10 @@ import { CacheManagerModal } from "./components/CacheManagerModal";
 import { FallbackEngineSection } from "./components/FallbackEngineSection";
 import { ShortcutsSection } from "./components/ShortcutsSection";
 import { SkipSegmentsSection } from "./components/SkipSegmentsSection";
+import { UploadSettingsSection } from "./components/UploadSettingsSection";
 
 import type { ThemeType } from "../../hooks/useTheme";
-import { truncatePathMiddle } from "../../utils/truncatePath";
 import { useState } from "react";
-import { useDownloadPathSetting } from "./useDownloadPathSetting";
 import {
   isMetadataFetchEnabled,
   setMetadataFetchEnabled,
@@ -61,8 +59,6 @@ export function SettingsTab({
   const [metadataFetchEnabled, setMetadataFetchEnabledState] = useState(
     isMetadataFetchEnabled,
   );
-  const { downloadPath, isPicking, handlePickDownloadPath } =
-    useDownloadPathSetting();
 
   return (
     <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto px-8 py-10 relative transition-colors duration-300">
@@ -193,37 +189,9 @@ export function SettingsTab({
               </label>
             </div>
 
-            {/* Download Location Setting */}
-            <div className="flex items-center justify-between pt-4 pb-6">
-              <div className="flex items-center gap-4 min-w-0">
-                <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
-                  <Download className="w-6 h-6 text-brand-text" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-base font-semibold text-gray-900 dark:text-gray-100">
-                    {t("settings.download_location")}
-                  </p>
-                  <p
-                    title={downloadPath}
-                    className="text-sm text-gray-500 dark:text-gray-400 truncate max-w-[280px] sm:max-w-[400px]"
-                  >
-                    {truncatePathMiddle(downloadPath)}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  onClick={() => {
-                    void handlePickDownloadPath();
-                  }}
-                  disabled={isPicking}
-                  className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-all transform active:scale-95 shadow-sm border border-transparent flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <FolderOpen className="w-4 h-4" />
-                  {t("settings.change_path")}
-                </button>
-              </div>
-            </div>
+            {/* Download Location: moved into the "Uploads" section, which owns
+                every transfer setting now (see UploadSettingsSection). One
+                instance only — the row is not duplicated here. */}
 
             {/* Metadata Fetch Setting */}
             <div className="flex items-center justify-between pt-4 pb-6">
@@ -260,6 +228,8 @@ export function SettingsTab({
 
             <ShortcutsSection />
           </div>
+
+          <UploadSettingsSection />
 
           {/* Data Management */}
           <div className="flex flex-col gap-2">

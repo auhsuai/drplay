@@ -113,6 +113,30 @@ vi.mock("./components/FallbackEngineSection", () => ({
   FallbackEngineSection: () => null,
 }));
 
+// Upload transfer settings: wrap the REAL module (so a click still writes
+// localStorage) and expose the two writers, because the acceptance criterion is
+// "the row commits through setUploadStreams/setUploadChunkMib".
+const uploadSettingsMocks = vi.hoisted(() => ({
+  setUploadStreams: vi.fn(),
+  setUploadChunkMib: vi.fn(),
+}));
+vi.mock("../../utils/uploadSettings", async () => {
+  const actual = await vi.importActual<
+    typeof import("../../utils/uploadSettings")
+  >("../../utils/uploadSettings");
+  return {
+    ...actual,
+    setUploadStreams: (n: number) => {
+      uploadSettingsMocks.setUploadStreams(n);
+      actual.setUploadStreams(n);
+    },
+    setUploadChunkMib: (n: number) => {
+      uploadSettingsMocks.setUploadChunkMib(n);
+      actual.setUploadChunkMib(n);
+    },
+  };
+});
+
 const LONG_PATH = "C:\\Users\\thinkpad\\Desktop\\Antigravity\\drplay\\Music";
 const SHORT_PATH = "C:\\Music";
 
@@ -410,5 +434,187 @@ describe("SettingsTab config sync retry row", () => {
 
     expect(screen.queryByTestId("config-sync-unsaved")).toBeNull();
     expect(screen.queryByTestId("config-sync-retry")).toBeNull();
+  });
+});
+
+describe("SettingsTab upload transfer settings", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  beforeEach(() => {
+    localStorage.clear();
+    getEffectiveDownloadPath.mockReset();
+    getEffectiveDownloadPath.mockResolvedValue("");
+    captureErrorMocks.captureError.mockReset();
+    uploadSettingsMocks.setUploadStreams.mockClear();
+    uploadSettingsMocks.setUploadChunkMib.mockClear();
+  });
+
+  function streamsInput(): HTMLInputElement {
+    return screen.getByTestId<HTMLInputElement>("upload-streams-input");
+  }
+
+  it("renders the section title and NO hint copy under the rows", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    expect(screen.getByText(en.settings.uploads_section)).toBeTruthy();
+    // The user asked for the hints to go away; the keys stay in the locale
+    // files, they are simply not rendered anywhere.
+    expect(screen.queryByText(en.settings.upload_streams_hint)).toBeNull();
+    expect(screen.queryByText(en.settings.upload_chunk_size_hint)).toBeNull();
+    expect(screen.queryByText(en.settings.upload_ram_hint)).toBeNull();
+  });
+
+  it("starts at the default stream count and commits 6 after two steps up", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    expect(streamsInput().value).toBe("4");
+
+    fireEvent.click(screen.getByTestId("upload-streams-increase"));
+    fireEvent.click(screen.getByTestId("upload-streams-increase"));
+
+    expect(uploadSettingsMocks.setUploadStreams).toHaveBeenLastCalledWith(6);
+    expect(streamsInput().value).toBe("6");
+  });
+
+  it("clamps the stream stepper at its bounds", () => {
+    render(<SettingsTab {...baseProps} />);
+    const decrease = screen.getByTestId<HTMLButtonElement>(
+      "upload-streams-decrease",
+    );
+
+    for (let i = 0; i < 8; i += 1) {
+      fireEvent.click(decrease);
+    }
+
+    // MIN_UPLOAD_STREAMS is 1: the stepper cannot reach 0 or below.
+    expect(streamsInput().value).toBe("1");
+  });
+
+  it("accepts typed digits only, then clamps 12 down to 8 on blur", () => {
+    render(<SettingsTab {...baseProps} />);
+    const input = streamsInput();
+
+    fireEvent.change(input, { target: { value: "1a0x" } });
+    // Letters are stripped as they are typed, so only digits survive.
+    expect(input.value).toBe("10");
+
+    fireEvent.change(input, { target: { value: "12" } });
+    fireEvent.blur(input);
+
+    expect(uploadSettingsMocks.setUploadStreams).toHaveBeenLastCalledWith(8);
+    expect(streamsInput().value).toBe("8");
+  });
+
+  it("clamps 9 down to 8", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    fireEvent.change(streamsInput(), { target: { value: "9" } });
+    fireEvent.blur(streamsInput());
+
+    expect(uploadSettingsMocks.setUploadStreams).toHaveBeenLastCalledWith(8);
+    expect(streamsInput().value).toBe("8");
+  });
+
+  it("commits 0 as 1 (the floor)", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    fireEvent.change(streamsInput(), { target: { value: "0" } });
+    fireEvent.blur(streamsInput());
+
+    expect(uploadSettingsMocks.setUploadStreams).toHaveBeenLastCalledWith(1);
+    expect(streamsInput().value).toBe("1");
+  });
+
+  it("strips letters while typing and commits an emptied field as 1", () => {
+    render(<SettingsTab {...baseProps} />);
+    const input = streamsInput();
+
+    fireEvent.change(input, { target: { value: "abc" } });
+    // Every non-digit is gone as it arrives: the draft is empty, and nothing is
+    // written while the user is still in the field.
+    expect(input.value).toBe("");
+    expect(uploadSettingsMocks.setUploadStreams).not.toHaveBeenCalled();
+
+    fireEvent.blur(input);
+
+    // The chosen contract for an empty commit is the floor (1), not "keep the
+    // previous value": the user deliberately emptied the field.
+    expect(uploadSettingsMocks.setUploadStreams).toHaveBeenLastCalledWith(1);
+    expect(streamsInput().value).toBe("1");
+  });
+
+  it("lets the user select-all, clear and retype a new value", () => {
+    render(<SettingsTab {...baseProps} />);
+    const input = streamsInput();
+
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    fireEvent.change(input, { target: { value: "6" } });
+    fireEvent.blur(input);
+
+    expect(uploadSettingsMocks.setUploadStreams).toHaveBeenLastCalledWith(6);
+    expect(streamsInput().value).toBe("6");
+  });
+
+  it("commits a typed value on Enter too", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    fireEvent.change(streamsInput(), { target: { value: "2" } });
+    fireEvent.keyDown(streamsInput(), { key: "Enter" });
+
+    expect(uploadSettingsMocks.setUploadStreams).toHaveBeenLastCalledWith(2);
+    expect(streamsInput().value).toBe("2");
+  });
+
+  it("keeps the download-location row inside the Uploads section, above the stream row", async () => {
+    getEffectiveDownloadPath.mockResolvedValue(SHORT_PATH);
+    render(<SettingsTab {...baseProps} />);
+
+    const section = screen.getByTestId("upload-settings-section");
+    const path = await screen.findByTitle(SHORT_PATH);
+    expect(section.contains(path)).toBe(true);
+
+    const streamInput = screen.getByTestId("upload-streams-input");
+    // DOM order: the download location is the section's FIRST row.
+    expect(
+      path.compareDocumentPosition(streamInput) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // Exactly one row/instance: two would fight over the same hook state and
+    // open the picker twice.
+    expect(screen.getAllByText(en.settings.download_location)).toHaveLength(1);
+  });
+
+  it("renders the chunk size as the shared OptionDropdown, not a native select", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    // The native select is gone: the trigger is the shared dropdown button.
+    const section = screen.getByTestId("upload-settings-section");
+    expect(section.querySelector("select")).toBeNull();
+    expect(screen.queryByTestId("upload-chunk-select")).toBeNull();
+
+    const trigger = screen.getByRole("button", {
+      name: en.settings.upload_chunk_size,
+    });
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.textContent).toContain("8 MiB");
+  });
+
+  it("saves the chunk size picked from the dropdown", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.upload_chunk_size }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "16 MiB" }));
+
+    expect(uploadSettingsMocks.setUploadChunkMib).toHaveBeenCalledWith(16);
+    expect(
+      screen.getByRole("button", { name: en.settings.upload_chunk_size })
+        .textContent,
+    ).toContain("16 MiB");
   });
 });

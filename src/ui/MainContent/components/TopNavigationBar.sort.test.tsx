@@ -187,4 +187,31 @@ describe("TopNavigationBar virtual root (multi-root)", () => {
 
     expect(screen.getByText("New Folder")).toBeTruthy();
   });
+
+  it("puts the Upload action AFTER New Folder (last in the action cluster)", () => {
+    render(<TopNavigationBar {...makeProps()} />);
+
+    const newFolder = screen.getByRole("button", { name: "New Folder" });
+    const upload = screen.getByRole("button", { name: "Add files" });
+
+    // DOM order === visual order (the cluster is a plain flex row).
+    expect(
+      newFolder.compareDocumentPosition(upload) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("hides BOTH folder actions together in the virtual root", () => {
+    render(<TopNavigationBar {...makeProps({ showNewFolderButton: false })} />);
+
+    expect(screen.queryByRole("button", { name: "New Folder" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
+  });
+
+  it("hides BOTH folder actions when there is no token", () => {
+    render(<TopNavigationBar {...makeProps({ token: null })} />);
+
+    expect(screen.queryByRole("button", { name: "New Folder" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add files" })).toBeNull();
+  });
 });

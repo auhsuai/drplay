@@ -55,6 +55,7 @@ import { onPlayerUi } from "./player/playerUiBus";
 import type { PlayerCommandContext } from "./player/commands";
 import { MediaInfoDialog } from "./ui/NowPlaying/components/MediaInfoDialog";
 import { SkipSegmentsDialog } from "./ui/components/SkipSegmentsDialog";
+import { UploadDropZone } from "./ui/components/UploadDropZone";
 import { AudioController } from "./lib/AudioController";
 import { ensureVideoHostAcquired } from "./lib/videoHost";
 import { classifyMediaKind, MEDIA_KIND_VIDEO } from "./utils/mediaKind";
@@ -690,6 +691,12 @@ function App() {
           null while closed), which keeps its bus subscription alive for the
           whole session instead of being re-created per open. */}
       <SkipSegmentsDialog />
+
+      {/* OS drag-and-drop upload. Mounted at app level, not inside MainContent:
+          a drop must keep working on every tab (Liked Songs, a playlist), and
+          MainContent is unmounted by TabContentRouter when the user leaves My
+          Drive. Renders only the overlay while a drag is in flight. */}
+      <UploadDropZone token={accessToken} />
     </div>
   );
 }
