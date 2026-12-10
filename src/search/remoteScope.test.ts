@@ -218,6 +218,34 @@ describe("filterHitsToRootScope", () => {
     expect(cache.get("folder-x")).toBeNull();
   });
 
+  it("treats an undefined Drive answer as unresolved (not out of scope) and caches null", async () => {
+    // The caller's contract: undefined = "could not look it up" (403, network,
+    // malformed body). It is NOT proof that the folder has no parent, so it must
+    // never be cached as an empty parent list nor counted as outOfScope.
+    const local = localLookup({});
+    const drive = vi.fn((): Promise<string[] | undefined> =>
+      Promise.resolve(undefined),
+    );
+    const cache = new Map<string, string[] | null>();
+
+    const result = await filterHitsToRootScope(
+      [makeHit("hit-1", "folder-x"), makeHit("hit-2", "folder-x")],
+      {
+        rootIds: ["root-a"],
+        lookups: { getLocalParent: local, fetchDriveParents: drive },
+        driveParentsCache: cache,
+      },
+    );
+
+    expect(result.inScope).toEqual([]);
+    expect(result.unresolved).toBe(2);
+    expect(result.outOfScope).toBe(0);
+    // Failure is remembered, but as "failed" — never as "no parent".
+    expect(cache.get("folder-x")).toBeNull();
+    // Second hit reuses the cached failure instead of re-asking Drive.
+    expect(drive).toHaveBeenCalledTimes(1);
+  });
+
   it("does not spend Drive budget on cache hits", async () => {
     const local = localLookup({});
     const drive = driveLookup({ "folder-x": ["root-a"] });

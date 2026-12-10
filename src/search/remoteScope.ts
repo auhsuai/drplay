@@ -33,7 +33,7 @@ import type { SearchHit } from "./searchEngine";
 export interface RemoteScopeLookups {
   /** Mirror row lookup for the current account. undefined = not in the mirror. */
   getLocalParent: (id: string) => Promise<string | undefined>;
-  /** Drive parents lookup for a folder the mirror does not know. undefined = could not look it up. */
+  /** Drive parents lookup for a folder the mirror does not know. `undefined` = could not look it up (unresolved, nothing proven); `[]` = the folder is a root (proven outside every root). */
   fetchDriveParents?: (id: string) => Promise<string[] | undefined>;
 }
 
@@ -139,16 +139,29 @@ async function readDriveStep(
 
   try {
     const raw: unknown = await fetchDriveParents(id);
+    // The caller's contract (S5's hook): a non-array answer — `undefined` for any
+    // failure (403, network, abort/JSON error), or a malformed body — means "could
+    // not look it up". That proves NOTHING about the folder, so it must never be
+    // cached as an empty parent list and must never be read as outOfScope.
+    if (!Array.isArray(raw)) {
+      cache.set(id, null);
+      return { kind: "unknown" };
+    }
     const parents = toParentIds(raw);
     // `parents[0]` is the repo's canonical parent rule (db/fileRows.ts
     // canonicalParent); the rest of the list is only kept for the cache.
     const first = parents[0];
     if (first === undefined) {
-      // Proven terminal: Drive answered, and the answer is "no parent". Cache it
-      // as an empty list (NOT null — null means the lookup failed) so a repeat
-      // query does not pay for the same answer.
-      cache.set(id, []);
-      return { kind: "terminal" };
+      if (raw.length === 0) {
+        // A REAL empty array is the proof: Drive answered, and the folder has no
+        // parent at all. Cache it as an empty list (NOT null — null means the
+        // lookup failed) so a repeat query does not pay for the same answer.
+        cache.set(id, []);
+        return { kind: "terminal" };
+      }
+      // Entries existed but none was a usable id: a malformed answer, not a proof.
+      cache.set(id, null);
+      return { kind: "unknown" };
     }
     cache.set(id, parents);
     return { kind: "parent", id: first };
