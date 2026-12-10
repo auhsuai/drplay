@@ -23,7 +23,9 @@ export interface DriveChange {
   changeType?: string;
 }
 
-function toSize(raw: string | undefined | null): number | undefined {
+// Exported for the server-side search layer (driveSearchQuery) so a Drive int64
+// string is converted in exactly one place; logic intentionally unchanged.
+export function toSize(raw: string | undefined | null): number | undefined {
   if (raw === undefined || raw === null || raw === "") return undefined;
   const n = parseInt(raw, 10);
   return Number.isFinite(n) ? n : undefined;
