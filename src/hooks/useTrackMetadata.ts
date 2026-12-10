@@ -7,7 +7,7 @@ import {
   deferMetadataFetch,
 } from "./player/metadataDefer";
 import { getTrackMetadata } from "../utils/metadata";
-import { metadataCache } from "../utils/metadata/cache";
+import { hasCachedRow, metadataCache } from "../utils/metadata/cache";
 import type { CachedMetadata } from "../utils/metadata";
 import { METADATA_NETWORK_COOLDOWN_MS } from "../utils/metadata/constants";
 import {
@@ -238,7 +238,13 @@ export function useTrackMetadata({
 
     let timerId: ReturnType<typeof setTimeout> | undefined;
     let deferCleanup: (() => void) | undefined;
-    if (!deferUntilPlayback) {
+    // C17: invalidates an IDB probe that is still in flight when this effect is
+    // torn down (unmount / track change / retry). Only the probe path sets it.
+    let cancelPendingProbe: (() => void) | undefined;
+
+    // One "fetch now" exit shared by every non-deferred branch: the debounce
+    // window (and its 0-ms shortcut) is identical for all of them.
+    const scheduleFetch = (): void => {
       if (debounceMs > 0) {
         timerId = setTimeout(() => {
           void fetchMetadata();
@@ -246,51 +252,76 @@ export function useTrackMetadata({
       } else {
         void fetchMetadata();
       }
-    } else if (metadataCache.has(fileId)) {
-      // TASK-3: a MEM-CACHE hit is not a network request (getTrackMetadata
-      // serves it before any range fetch), so it must NOT wait for audio —
-      // re-opening an already-heard track has to paint its cover at once.
-      if (debounceMs > 0) {
-        timerId = setTimeout(() => {
-          void fetchMetadata();
-        }, debounceMs);
-      } else {
-        void fetchMetadata();
-      }
-    } else {
-      // TASK-3: the fetch below would issue a ~1.5MB Drive head range read,
-      // which used to compete with mpv's own first stream request for the same
-      // file right when its cache was empty. Wait for the engine's proof that
-      // audio flows (or the shared fallback window) instead. The defer is
-      // bound to THIS effect's controller, so a track change/retry/unmount
-      // aborts it (drop) and the superseded file never fetches.
-      // getInstance() is resolved here, not at hook entry: a disabled or
-      // cache-served consumer never touches the engine.
+    };
+
+    // TASK-3 deferral: the fetch below would issue a ~1.5MB Drive head range
+    // read, which used to compete with mpv's own first stream request for the
+    // same file right when its cache was empty. Wait for the engine's proof
+    // that audio flows (or the shared fallback window) instead. The defer is
+    // bound to THIS effect's controller, so a track change/retry/unmount
+    // aborts it (drop) and the superseded file never fetches.
+    // getInstance() is resolved here, not at hook entry: a disabled or
+    // cache-served consumer never touches the engine.
+    const startDefer = (): void => {
       deferCleanup = deferMetadataFetch(
         AudioController.getInstance(),
         controller.signal,
         {
           trackId: fileId,
           fallbackMs: METADATA_DEFER_FALLBACK_MS,
-          onFire: () => {
-            if (debounceMs > 0) {
-              timerId = setTimeout(() => {
-                void fetchMetadata();
-              }, debounceMs);
-            } else {
-              void fetchMetadata();
-            }
-          },
+          onFire: scheduleFetch,
           // Why: a failed playback must not spend Drive quota on display-only
           // metadata for a dead track. Track change and unmount arrive here too,
           // through the controller abort in this effect's cleanup.
           onDrop: () => {},
         },
       );
+    };
+
+    if (!deferUntilPlayback) {
+      scheduleFetch();
+    } else if (metadataCache.has(fileId)) {
+      // TASK-3: a MEM-CACHE hit is not a network request (getTrackMetadata
+      // serves it before any range fetch), so it must NOT wait for audio —
+      // re-opening an already-heard track has to paint its cover at once.
+      scheduleFetch();
+    } else {
+      // C17: a mem MISS does not mean "no metadata yet". After a restart the
+      // parsed row lives in IDB only, and waiting for first-audio (or the 9s
+      // fallback) repaints a cover/title that is already on disk. The probe is
+      // a primary-key existence check — no payload parse — and it must NOT
+      // block this effect: it runs async and either fetches (row exists, the
+      // debounce window still applies) or installs the SAME defer as before.
+      let probeSettled = false;
+      cancelPendingProbe = () => {
+        probeSettled = true;
+      };
+      const afterProbe = (hasRow: boolean): void => {
+        // Cleanup already ran while the probe was in flight: this effect is
+        // gone (unmount) or superseded (track change / retry), so neither a
+        // fetch nor a defer may start from the late answer.
+        if (probeSettled || !isMounted || controller.signal.aborted) return;
+        if (hasRow) {
+          scheduleFetch();
+          return;
+        }
+        startDefer();
+      };
+      void hasCachedRow(fileId).then(afterProbe, () => {
+        // hasCachedRow already resolves `false` on its own DB failure; a
+        // rejection here is unexpected, and the conservative answer is the
+        // defer (it still fires on first-audio/the fallback) rather than a
+        // consumer left with no fetch at all.
+        afterProbe(false);
+      });
     }
 
     return () => {
       isMounted = false;
+      // Must run BEFORE anything the late probe could start: it flips the flag
+      // the probe callback checks, so a promise resolving after unmount cannot
+      // fetch or attach engine listeners.
+      cancelPendingProbe?.();
       deferCleanup?.();
       if (timerId !== undefined) clearTimeout(timerId);
       if (autoRetryTimerId !== undefined) clearTimeout(autoRetryTimerId);

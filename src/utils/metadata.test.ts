@@ -4264,3 +4264,114 @@ describe("C16 + B8: cache TTL, size guard and stale-while-revalidate", () => {
     expect(mock).toHaveBeenCalled();
   });
 });
+
+// ---- A2: an unknown size must never PIN; the mem cache is size-aware -------
+//
+// Both halves guard the same rule: a caller's MISSING/DIFFERENT size is not a
+// property of the file. A v:9 placeholder stored by fileId made the file
+// unparseable for every later caller (including one that knows the real size),
+// and a mem entry stored for another byte size describes another upload.
+describe("A2: unknown size is not pinned + size-aware memory cache", () => {
+  const fresh = () => import("./metadata");
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it("size 0 / undefined returns the placeholder WITHOUT pinning it; a later real-size call fetches", async () => {
+    const mod = await fresh();
+    const { mock } = makeFetchMock(
+      buildMp3Fixture("Later Title", "Later Artist", "Later Album"),
+    );
+
+    const noSize = await mod.getTrackMetadata(
+      "a2-nosize",
+      "tok",
+      0,
+      "nosize.mp3",
+    );
+    expect(noSize.v).toBe(V_PLACEHOLDER);
+    expect(noSize.outcome).toBe("unsupported");
+    expect(noSize.title).toBe("nosize");
+    expect(mock).not.toHaveBeenCalled();
+    // The whole point of A2: no pin, so the file is still fetchable.
+    expect(mod.metadataCache.get("a2-nosize")).toBeUndefined();
+
+    const undefinedSize = await mod.getTrackMetadata(
+      "a2-nosize",
+      "tok",
+      undefined,
+      "nosize.mp3",
+    );
+    expect(undefinedSize.v).toBe(V_PLACEHOLDER);
+    expect(mock).not.toHaveBeenCalled();
+    expect(mod.metadataCache.get("a2-nosize")).toBeUndefined();
+
+    // A caller that DOES know the size must not be blocked by the earlier
+    // placeholder: real network fetch, real v:8 entry.
+    const real = await mod.getTrackMetadata(
+      "a2-nosize",
+      "tok",
+      2048,
+      "nosize.mp3",
+    );
+    expect(mock).toHaveBeenCalled();
+    expect(real.v).toBe(REAL_METADATA_VERSION);
+    expect(real.title).toBe("Later Title");
+    expect(real.artist).toBe("Later Artist");
+    expect(mod.metadataCache.get("a2-nosize")?.title).toBe("Later Title");
+  });
+
+  it("a mem entry stored for size 1000 is a MISS for a size-2000 caller (re-upload)", async () => {
+    const mod = await fresh();
+    mod.cacheTrackMetadata(
+      "a2-mem-mm",
+      makeRealEntry({ title: "Old Size Title", size: 1000 }),
+    );
+    // Sanity: the entry IS in the mem map under the bare fileId (readers
+    // outside the pipeline keep working).
+    expect(mod.metadataCache.get("a2-mem-mm")?.title).toBe("Old Size Title");
+
+    const { mock } = makeFetchMock(
+      buildMp3Fixture("New Size Title", "N Artist", "N Album"),
+    );
+    const r = await mod.getTrackMetadata("a2-mem-mm", "tok", 2000, "v.mp3");
+    expect(mock).toHaveBeenCalled();
+    expect(r.title).toBe("New Size Title");
+    expect(r.v).toBe(REAL_METADATA_VERSION);
+    // The refreshed entry now describes the version the caller asked for.
+    expect(mod.metadataCache.get("a2-mem-mm")?.size).toBe(2000);
+  });
+
+  it("a size-less caller is still served by the mem entry (unchanged behavior)", async () => {
+    const mod = await fresh();
+    mod.cacheTrackMetadata(
+      "a2-mem-unknown-caller",
+      makeRealEntry({ title: "Mem Title", size: 1000 }),
+    );
+    const { mock } = makeFetchMock(buildMp3Fixture("Net Title", "X", "X"));
+
+    const r = await mod.getTrackMetadata(
+      "a2-mem-unknown-caller",
+      "tok",
+      undefined,
+      "u.mp3",
+    );
+    expect(r.title).toBe("Mem Title");
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it("a mem entry WITHOUT a size (legacy placeholder) is still served (tolerance kept)", async () => {
+    const mod = await fresh();
+    mod.metadataCache.set(
+      "a2-mem-legacy",
+      makeRealEntry({ title: "Legacy Title" }),
+    );
+    const { mock } = makeFetchMock(buildMp3Fixture("Net Title", "X", "X"));
+
+    const r = await mod.getTrackMetadata("a2-mem-legacy", "tok", 2048, "g.mp3");
+    expect(r.title).toBe("Legacy Title");
+    expect(mock).not.toHaveBeenCalled();
+  });
+});

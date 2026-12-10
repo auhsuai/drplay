@@ -115,6 +115,37 @@ export async function getCacheEntry(
   return undefined;
 }
 
+/**
+ * True when a persisted metadata row exists for `fileId` (current account).
+ *
+ * Primary-KEY existence only: `count()` on the `:id` index answers "is there a
+ * row" without deserializing the entry payload (no cover bytes, no JSON
+ * clone), so it is cheap enough for a per-mount gate. It deliberately does NOT
+ * validate the envelope version / TTL / size — the real read
+ * (parse.readCachedEntry) owns those decisions; this probe only answers
+ * "worth fetching without waiting for playback?".
+ *
+ * A DB failure resolves to `false`: the caller then takes its conservative
+ * path (wait for first-audio / the fallback window) instead of losing the
+ * fetch entirely. Never throws.
+ */
+export async function hasCachedRow(fileId: string): Promise<boolean> {
+  try {
+    const count = await db.metadataCache
+      .where(":id")
+      .equals(metadataRowKey(fileId))
+      .count();
+    return count > 0;
+  } catch (e: unknown) {
+    // fileId only — the account email lives inside the row key, never logged.
+    logMeta(
+      "warn",
+      `idb-has-row-failed (fileId=${fileId}): ${classifyMetaError(e).message}`,
+    );
+    return false;
+  }
+}
+
 // Shape guard for a cached row: a row whose version happens to match but whose
 // payload is garbage (e.g. data: {} or a string from a partial write) is a
 // MISS, not a hit — validates the full entry before trusting it. The optional
@@ -147,8 +178,37 @@ const memCacheKeys: string[] = [];
 
 // Map.get carries the true nullability in its type (CachedMetadata | undefined)
 // so guards below are checked by the compiler instead of by comment.
-export function getMemCacheEntry(fileId: string): CachedMetadata | undefined {
-  return metadataCache.get(fileId);
+//
+// The memory map stays keyed by the BARE fileId (see cacheTrackMetadata): many
+// readers outside the pipeline (playback's streamUnplayable gate, the
+// useTrackMetadata defer gate, the public `metadataCache` export) read it
+// directly by fileId, so switching the key to `fileId|size` would silently
+// drop the flag they rely on. The SIZE problem is solved on the read side
+// instead (A2): a caller that knows the real byte size must not be served an
+// entry that was stored for a DIFFERENT size — Drive can replace a file's
+// content under the same id (re-upload), and that entry's title/cover/duration
+// belong to another version. Such a read is a MISS, so the caller re-fetches.
+//
+// Tolerance is deliberate and mirrors parse.readCachedEntry:
+// - caller size unknown (undefined / 0) -> serve whatever is cached;
+// - entry without a size (legacy/placeholder row) -> serve it (it cannot
+//   prove a version either, but the IDB size guard owns that decision);
+// - entry size !== caller size -> MISS.
+export function getMemCacheEntry(
+  fileId: string,
+  size?: number,
+): CachedMetadata | undefined {
+  const entry = metadataCache.get(fileId);
+  if (!entry) return undefined;
+  if (
+    size !== undefined &&
+    size > 0 &&
+    entry.size !== undefined &&
+    entry.size !== size
+  ) {
+    return undefined;
+  }
+  return entry;
 }
 
 export function setMetadataCache(fileId: string, entry: CachedMetadata) {

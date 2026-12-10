@@ -16,10 +16,23 @@ import {
   revokeCoverBlobUrl,
 } from "../utils/coverStore";
 import type { CachedMetadata } from "../utils/metadata";
+import { hasCachedRow } from "../utils/metadata/cache";
 
 vi.mock("../utils/metadata", () => ({
   getTrackMetadata: vi.fn(),
 }));
+
+// C17: the defer gate probes IDB via hasCachedRow. These consumers do not use
+// deferUntilPlayback, so the probe is never reached — but the partial mock
+// keeps the suite off Dexie entirely (an accidental probe would otherwise run a
+// real IndexedDB query in jsdom instead of failing loudly here).
+const { hasCachedRowMock } = vi.hoisted(() => ({ hasCachedRowMock: vi.fn() }));
+
+vi.mock("../utils/metadata/cache", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../utils/metadata/cache")>();
+  return { ...actual, hasCachedRow: hasCachedRowMock };
+});
 
 vi.mock("../utils/coverStore", () => ({
   buildCoverBlobUrl: vi.fn(),
@@ -85,6 +98,9 @@ beforeEach(() => {
   mockedBuildCoverUrl.mockReset();
   mockedBuildCoverUrl.mockReturnValue("drplay:mock-cover-url");
   mockedRevokeBlob.mockReset();
+  // Default: no persisted row (see the partial mock above).
+  vi.mocked(hasCachedRow).mockReset();
+  vi.mocked(hasCachedRow).mockResolvedValue(false);
 });
 
 afterEach(() => {

@@ -140,7 +140,9 @@ async function getTrackMetadataImpl(
   onStaleEntry?: (fileId: string) => void,
 ): Promise<CachedMetadata> {
   // fileId with no cached entry is undefined at runtime — guard it.
-  const memEntry = getMemCacheEntry(fileId);
+  // Size-aware (A2): the same guard shape as api.getTrackMetadata — an entry
+  // stored for a different byte size cannot describe this version of the file.
+  const memEntry = getMemCacheEntry(fileId, _size);
   if (!forceNetwork && memEntry) {
     return mergeFullPicture(fileId, memEntry);
   }
@@ -175,9 +177,14 @@ async function getTrackMetadataImpl(
   if (size <= 0) {
     // Size unknown: a range fetch is impossible — placeholder without touching
     // the network (Drive does not report a size for this file).
-    const placeholder = makePlaceholder(safeName, undefined, "unsupported");
-    setMetadataCache(fileId, placeholder);
-    return placeholder;
+    //
+    // NOT pinned in the memory cache (A2): the missing size belongs to THIS
+    // caller's view of the file, not to the file. Pinning a placeholder by
+    // fileId made every later caller — one that DOES know the real size —
+    // treat the file as unparseable until a clear/restart. The placeholder is
+    // still returned to this caller (0 network, outcome "unsupported"), so its
+    // own render is unchanged; the next caller with a real size fetches.
+    return makePlaceholder(safeName, undefined, "unsupported");
   }
 
   // Settings toggle OFF: no NEW network fetch — the mem/IDB cache reads

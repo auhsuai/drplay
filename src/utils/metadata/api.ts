@@ -22,9 +22,10 @@ const inflightMetadata = new Map<string, InflightEntry>();
 
 // Dedupe identity includes the arguments the pipeline is built from. Keying on
 // fileId alone let a joiner inherit a result computed for DIFFERENT args: a
-// caller with size<=0 pins its placeholder in the memory cache by fileId
-// (fetchPipeline), so every later caller — real size included — was served
-// that placeholder until a clear/forceNetwork. Same args still dedupe.
+// caller with size<=0 used to pin its placeholder in the memory cache by
+// fileId (fetchPipeline — A2 removed the pin and made the mem read
+// size-aware), so every later caller — real size included — was served that
+// placeholder until a clear/forceNetwork. Same args still dedupe.
 function inflightKey(fileId: string, size?: number, name?: string): string {
   return `${fileId}|${String(size ?? 0)}|${name ?? ""}`;
 }
@@ -81,7 +82,11 @@ export async function getTrackMetadata(
 ): Promise<CachedMetadata> {
   if (!forceNetwork) {
     // fileId with no cached entry is undefined at runtime — guard it.
-    const cached = getMemCacheEntry(fileId);
+    // Size-aware (A2): an entry stored for a different byte size is a MISS, so
+    // a caller that knows the real size is never served another version's tags
+    // (re-upload under the same id). Unknown size (undefined/0) still reads
+    // whatever is cached.
+    const cached = getMemCacheEntry(fileId, size);
     if (cached) return mergeFullPicture(fileId, cached);
   }
 

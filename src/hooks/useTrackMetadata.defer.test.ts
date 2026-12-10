@@ -21,16 +21,30 @@
  */
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useTrackMetadata } from "./useTrackMetadata";
+import {
+  TRACK_METADATA_DEBOUNCE_MS,
+  useTrackMetadata,
+} from "./useTrackMetadata";
 import type { TrackMetadataOptions } from "./useTrackMetadata";
 import { getTrackMetadata } from "../utils/metadata";
-import { metadataCache } from "../utils/metadata/cache";
+import { hasCachedRow, metadataCache } from "../utils/metadata/cache";
 import { buildCoverBlobUrl, buildCoverUrl } from "../utils/coverStore";
 import type { CachedMetadata } from "../utils/metadata";
 
 vi.mock("../utils/metadata", () => ({
   getTrackMetadata: vi.fn(),
 }));
+
+// C17: the defer gate now probes IDB through hasCachedRow. Only that function
+// is replaced — the REAL cache module stays in place so metadataCache is the
+// genuine Map the mem-hit path reads (and the test keeps clearing it).
+const { hasCachedRowMock } = vi.hoisted(() => ({ hasCachedRowMock: vi.fn() }));
+
+vi.mock("../utils/metadata/cache", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../utils/metadata/cache")>();
+  return { ...actual, hasCachedRow: hasCachedRowMock };
+});
 
 vi.mock("../utils/coverStore", () => ({
   buildCoverBlobUrl: vi.fn(() => "blob:mock-cover"),
@@ -157,6 +171,10 @@ beforeEach(() => {
   metadataCache.clear();
   mockedFetch.mockReset();
   mockedFetch.mockResolvedValue(makeMetadata());
+  // Default: no persisted row. Every pre-C17 test therefore keeps the exact
+  // deferral behavior it locked (0 fetch before first-audio, 9s fallback).
+  vi.mocked(hasCachedRow).mockReset();
+  vi.mocked(hasCachedRow).mockResolvedValue(false);
   vi.mocked(buildCoverBlobUrl).mockReturnValue("blob:mock-cover");
   vi.mocked(buildCoverUrl).mockReturnValue("drplay:mock-cover");
 });
@@ -346,5 +364,75 @@ describe("useTrackMetadata — metadata deferred out of the first-byte window", 
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  // ---- C17: the defer gate also reads IDB (a mem miss after a restart is not
+  // "no metadata" — the parsed row is on disk, so waiting 9s repaints a cover
+  // that is already available).
+  it("(9) IDB HIT (mem miss): the fetch runs at once — no first-audio wait, no 9s fallback", async () => {
+    vi.mocked(hasCachedRow).mockResolvedValue(true);
+    renderMetadata();
+    await flush();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+    // Same 5-arg call the deferred path makes.
+    expect(mockedFetch).toHaveBeenCalledWith(
+      "file-1",
+      "tok",
+      1024,
+      "song.mp3",
+      expect.any(AbortSignal),
+    );
+    // No deferral was installed at all: the engine was never consulted, and a
+    // later first-audio / the fallback window must not add a second fetch.
+    expect(audioMock.on).not.toHaveBeenCalled();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("(9b) IDB HIT still respects the consumer's debounce window", async () => {
+    vi.mocked(hasCachedRow).mockResolvedValue(true);
+    renderMetadata({ debounceMs: TRACK_METADATA_DEBOUNCE_MS });
+    await flush();
+    expect(mockedFetch).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(TRACK_METADATA_DEBOUNCE_MS - 1);
+    });
+    expect(mockedFetch).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("(9c) IDB HIT answered AFTER unmount: the late probe neither fetches nor installs a defer", async () => {
+    let resolveProbe!: (value: boolean) => void;
+    vi.mocked(hasCachedRow).mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        resolveProbe = resolve;
+      }),
+    );
+    const { unmount } = renderMetadata();
+    await flush();
+    // Nothing may start while the probe is still pending.
+    expect(mockedFetch).not.toHaveBeenCalled();
+
+    unmount();
+    await act(async () => {
+      resolveProbe(true);
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(mockedFetch).not.toHaveBeenCalled();
+    // The late answer did not resurrect engine listeners either.
+    expect(audioMock.handlers.get("first-audio")?.size ?? 0).toBe(0);
   });
 });
