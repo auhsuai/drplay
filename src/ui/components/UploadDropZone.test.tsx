@@ -5,8 +5,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { enqueueUploads } from "../../utils/uploadQueue";
-import { toUploadFileInputs } from "../../utils/uploadPicker";
-import { showErrorToast } from "../../utils/simpleToast";
+import { probeUploadPath, toUploadFileInputs } from "../../utils/uploadPicker";
+import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
+import { startFolderUpload } from "../../utils/uploadFolderBatch";
 import { UploadDropZone } from "./UploadDropZone";
 import en from "../../locales/en/translation.json";
 
@@ -33,10 +34,15 @@ vi.mock("../../store/driveStore", () => ({
 
 vi.mock("../../utils/uploadPicker", () => ({
   toUploadFileInputs: vi.fn(),
+  probeUploadPath: vi.fn(),
 }));
 
 vi.mock("../../utils/uploadQueue", () => ({
   enqueueUploads: vi.fn(() => []),
+}));
+
+vi.mock("../../utils/uploadFolderBatch", () => ({
+  startFolderUpload: vi.fn(),
 }));
 
 vi.mock("../../utils/simpleToast", () => ({
@@ -47,17 +53,34 @@ vi.mock("../../utils/simpleToast", () => ({
 
 vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
+/** Plural-aware English lookup: several upload sentences exist only as
+ *  `_one`/`_other`, and a dumb `t` would return the raw key instead of the
+ *  sentence the user reads. */
+function translate(key: string, options?: Record<string, unknown>): string {
+  const lookup = (path: string): unknown => {
+    let acc: unknown = en;
+    for (const part of path.split(".")) {
+      if (typeof acc !== "object" || acc === null) return undefined;
+      acc = (acc as Record<string, unknown>)[part];
+    }
+    return acc;
+  };
+  const count = options?.count;
+  let value = lookup(key);
+  if (typeof value !== "string" && typeof count === "number") {
+    value = lookup(`${key}${count === 1 ? "_one" : "_other"}`);
+  }
+  if (typeof value !== "string") return key;
+  return value.replace(/\{\{(\w+)\}\}/g, (_m, name: string) => {
+    const option = options?.[name];
+    return typeof option === "string" || typeof option === "number"
+      ? String(option)
+      : "";
+  });
+}
+
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({
-    t: (key: string) => {
-      let acc: unknown = en;
-      for (const part of key.split(".")) {
-        if (typeof acc !== "object" || acc === null) return key;
-        acc = (acc as Record<string, unknown>)[part];
-      }
-      return typeof acc === "string" ? acc : key;
-    },
-  }),
+  useTranslation: () => ({ t: translate }),
 }));
 
 const input = (filePath: string) => ({
@@ -66,6 +89,15 @@ const input = (filePath: string) => ({
   mimeType: "audio/mpeg",
   totalSize: 1024,
 });
+
+const FOLDER_PATH = "C:\\music\\Live 2024";
+const FOLDER_OUTCOME = {
+  enqueued: 2,
+  skippedFiles: 0,
+  skippedEntries: 0,
+  truncated: false,
+  createdFolders: 0,
+};
 
 function dragEvent(
   type: "enter" | "over" | "leave" | "drop",
@@ -84,13 +116,40 @@ beforeEach(() => {
   tauri.handler = null;
   tauri.registered = 0;
   tauri.unlisten.mockClear();
+  // jsdom has no hit test; the default is "no folder card under the cursor", so
+  // every drop lands in the open folder unless a test aims at a card explicitly.
+  // Defined per test on purpose: the hovered-card test replaces it, and a value
+  // left behind would make the NEXT test resolve a detached card.
+  Object.defineProperty(document, "elementFromPoint", {
+    value: () => null,
+    configurable: true,
+    writable: true,
+  });
   vi.mocked(enqueueUploads).mockClear();
+  vi.mocked(enqueueUploads).mockReturnValue([]);
   vi.mocked(showErrorToast).mockClear();
+  vi.mocked(showInfoToast).mockClear();
+  vi.mocked(startFolderUpload).mockReset();
+  vi.mocked(startFolderUpload).mockResolvedValue(FOLDER_OUTCOME);
   vi.mocked(toUploadFileInputs).mockReset();
   vi.mocked(toUploadFileInputs).mockImplementation((paths) =>
     Promise.resolve({ files: paths.map(input), rejection: null }),
   );
+  // Drop one path: it is a file unless a test says otherwise.
+  vi.mocked(probeUploadPath).mockReset();
+  vi.mocked(probeUploadPath).mockResolvedValue({ kind: "file", size: 1024 });
 });
+
+/** Classifies a path as a directory when it is the folder constant. */
+function probeWithFolder(folderPath: string): void {
+  vi.mocked(probeUploadPath).mockImplementation((path: string) =>
+    Promise.resolve(
+      path === folderPath
+        ? { kind: "not-a-file" }
+        : { kind: "file", size: 1024 },
+    ),
+  );
+}
 
 afterEach(() => {
   cleanup();
@@ -188,6 +247,101 @@ describe("UploadDropZone", () => {
 
     expect(enqueueUploads).not.toHaveBeenCalled();
     expect(showErrorToast).toHaveBeenCalledWith(en.upload.errors.io);
+  });
+
+  it("uploads a dropped folder as a folder batch instead of skipping it", async () => {
+    probeWithFolder(FOLDER_PATH);
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", [FOLDER_PATH]));
+    });
+    await flush();
+
+    expect(startFolderUpload).toHaveBeenCalledWith(FOLDER_PATH, "FOLDER-1");
+    // The file path never runs for a directory: the queue is file-only.
+    expect(toUploadFileInputs).not.toHaveBeenCalled();
+    expect(enqueueUploads).not.toHaveBeenCalled();
+    expect(showInfoToast).toHaveBeenCalledWith("Added 2 files from the folder");
+  });
+
+  it("still sends a dropped file down the file path, with no folder work", async () => {
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", ["C:\\music\\a.mp3"]));
+    });
+    await flush();
+
+    expect(startFolderUpload).not.toHaveBeenCalled();
+    expect(enqueueUploads).toHaveBeenCalledWith(
+      [input("C:\\music\\a.mp3")],
+      "FOLDER-1",
+    );
+  });
+
+  it("handles a mixed drop: file and folder in one gesture", async () => {
+    probeWithFolder(FOLDER_PATH);
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", ["C:\\music\\a.mp3", FOLDER_PATH]));
+    });
+    await flush();
+
+    // The file goes through the existing probe/gate path...
+    expect(toUploadFileInputs).toHaveBeenCalledWith(["C:\\music\\a.mp3"]);
+    expect(enqueueUploads).toHaveBeenCalledWith(
+      [input("C:\\music\\a.mp3")],
+      "FOLDER-1",
+    );
+    // ...and the folder is its own batch, into the same target.
+    expect(startFolderUpload).toHaveBeenCalledWith(FOLDER_PATH, "FOLDER-1");
+  });
+
+  it("keeps the rest of a mixed drop when one folder fails", async () => {
+    const failingFolder = "C:\\music\\Broken";
+    vi.mocked(probeUploadPath).mockImplementation((path: string) =>
+      Promise.resolve(
+        path === FOLDER_PATH || path === failingFolder
+          ? { kind: "not-a-file" }
+          : { kind: "file", size: 1024 },
+      ),
+    );
+    vi.mocked(startFolderUpload).mockImplementation((path: string) =>
+      path === failingFolder
+        ? Promise.reject(
+            Object.assign(new Error("scan"), { code: "folder_scan_failed" }),
+          )
+        : Promise.resolve(FOLDER_OUTCOME),
+    );
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(
+        dragEvent("drop", [failingFolder, "C:\\music\\a.mp3", FOLDER_PATH]),
+      );
+    });
+    await flush();
+
+    // Every path was attempted: the failure of one folder does not swallow the
+    // file, nor the folder after it.
+    expect(startFolderUpload).toHaveBeenCalledTimes(2);
+    expect(enqueueUploads).toHaveBeenCalledTimes(1);
+    expect(showErrorToast).toHaveBeenCalledWith(en.upload.folder_scan_failed);
+    expect(showInfoToast).toHaveBeenCalledWith("Added 2 files from the folder");
   });
 
   it("releases the Tauri listener on unmount", async () => {

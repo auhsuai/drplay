@@ -5,10 +5,15 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 import { useDriveStore } from "../../store/driveStore";
 import { captureError } from "../../utils/errorLog";
-import { showErrorToast } from "../../utils/simpleToast";
-import { toUploadFileInputs } from "../../utils/uploadPicker";
+import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
+import { probeUploadPath, toUploadFileInputs } from "../../utils/uploadPicker";
 import { enqueueUploads } from "../../utils/uploadQueue";
 import { uploadErrorKey } from "../../utils/uploadErrors";
+import { startFolderUpload } from "../../utils/uploadFolderBatch";
+import {
+  folderUploadErrorKey,
+  folderUploadMessage,
+} from "../../utils/uploadFolderFeedback";
 
 // Drag files from Windows onto the app and upload them (P7).
 //
@@ -28,6 +33,10 @@ import { uploadErrorKey } from "../../utils/uploadErrors";
 //    rendered with, and the user can navigate mid-drag.
 // 3. A failed hit test (no `elementFromPoint`, jsdom, a non-folder pixel) is not
 //    an error: it means "the open folder", which is the common drop.
+// 4. A drop is a MIXED list: Windows hands over files and directories together.
+//    Each path is classified with `stat` first, so a dropped folder becomes a
+//    folder batch (`startFolderUpload`) instead of being skipped as "not a file",
+//    which is what happened while only single files could be uploaded.
 
 /** The four payload shapes Tauri sends on this channel (`DragDropEvent`). */
 interface DragDropPayload {
@@ -112,11 +121,46 @@ export function UploadDropZone({ token }: UploadDropZoneProps) {
       if (isCancelled(cancelledRef) || paths.length === 0) return;
       const parentId =
         hitTestFolderId(position) ?? useDriveStore.getState().currentFolderId;
-      const { files, rejection } = await toUploadFileInputs(paths);
+
+      // A drop carries files and DIRECTORIES in one list, and the queue is
+      // file-only: `stat` (through `probeUploadPath`) is the one call that says
+      // which is which. A path that cannot be read stays on the file side on
+      // purpose - `toUploadFileInputs` owns the read/size gate and already turns
+      // that into one "could not read" toast instead of a silent skip.
+      const filePaths: string[] = [];
+      const folderPaths: string[] = [];
+      for (const path of paths) {
+        const probe = await probeUploadPath(path);
+        if (probe.kind === "not-a-file") folderPaths.push(path);
+        else filePaths.push(path);
+      }
       if (isCancelled(cancelledRef)) return;
-      if (rejection) showErrorToast(t(uploadErrorKey(rejection.code)));
-      if (files.length === 0) return;
-      enqueueUploads(files, parentId);
+
+      if (filePaths.length > 0) {
+        const { files, rejection } = await toUploadFileInputs(filePaths);
+        if (isCancelled(cancelledRef)) return;
+        if (rejection) showErrorToast(t(uploadErrorKey(rejection.code)));
+        if (files.length > 0) enqueueUploads(files, parentId);
+      }
+
+      // Folders one at a time: a scan/folder-create failure must not swallow the
+      // rest of the drop, and `startFolderUpload` refuses overlapping runs anyway.
+      for (const folderPath of folderPaths) {
+        if (isCancelled(cancelledRef)) return;
+        try {
+          const outcome = await startFolderUpload(folderPath, parentId);
+          if (isCancelled(cancelledRef)) return;
+          showInfoToast(folderUploadMessage(outcome, t));
+        } catch (err: unknown) {
+          if (isCancelled(cancelledRef)) return;
+          void captureError({
+            level: "warn",
+            source: LOG_SOURCE,
+            message: `drop-folder-upload-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
+          });
+          showErrorToast(t(folderUploadErrorKey(err)));
+        }
+      }
     };
 
     const register = async (): Promise<void> => {

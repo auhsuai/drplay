@@ -6,7 +6,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useUploadCounts } from "../../hooks/useUploadCounts";
 import { useDriveStore } from "../../store/driveStore";
 import { captureError } from "../../utils/errorLog";
-import { showErrorToast } from "../../utils/simpleToast";
+import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
 import {
   UPLOAD_DIALOG_FILTERS,
   toUploadFileInputs,
@@ -14,6 +14,11 @@ import {
 import { enqueueUploads } from "../../utils/uploadQueue";
 import { requestUploadPanel } from "../../utils/uploadPanelRequest";
 import { uploadErrorKey } from "../../utils/uploadErrors";
+import { startFolderUpload } from "../../utils/uploadFolderBatch";
+import {
+  folderUploadErrorKey,
+  folderUploadMessage,
+} from "../../utils/uploadFolderFeedback";
 import { UploadMenu } from "./upload/UploadMenu";
 
 /**
@@ -26,10 +31,10 @@ import { UploadMenu } from "./upload/UploadMenu";
  *
  * - A opens the picker (one click, exactly what the old single button did) and
  *   carries the always-on badge.
- * - B opens a menu with the two real upload actions. It is a SEPARATE `<button>`
- *   with its own 28x32 hit target, not a branch inside A that reads the click
- *   coordinates: a coordinate branch is neither keyboard reachable nor two
- *   targets for a screen reader.
+ * - B opens a menu with the two upload actions (files, folder) and the progress
+ *   row. It is a SEPARATE `<button>` with its own 28x32 hit target, not a
+ *   branch inside A that reads the click coordinates: a coordinate branch is
+ *   neither keyboard reachable nor two targets for a screen reader.
  *
  * Geometry: A stays the 32x32 New Folder height (`w-8 h-8` + a 16px icon), B is
  * 28x32 — above the WCAG 2.2 SC 2.5.8 floor of 24x24 while keeping the pill
@@ -96,6 +101,40 @@ export function UploadButton() {
     }
   }, [isPicking, t]);
 
+  /**
+   * Folder upload (P12c1): one native directory dialog, then the batch is
+   * prepared and queued by `startFolderUpload` (scan -> plan -> Drive folders ->
+   * enqueue). The same `isPicking` flag guards it: two native dialogs at once on
+   * Windows is a second dialog, and two folder batches would race the busy guard
+   * inside `startFolderUpload` for no reason.
+   */
+  const handlePickFolder = useCallback(async (): Promise<void> => {
+    if (isPicking) return;
+    setIsPicking(true);
+    try {
+      const picked = await open({ directory: true, multiple: false });
+      // `open` answers with a string for a single pick, or null on cancel.
+      const path = typeof picked === "string" ? picked : picked?.[0];
+      if (!path) return;
+      const outcome = await startFolderUpload(
+        path,
+        useDriveStore.getState().currentFolderId,
+      );
+      // Info, not success: an empty/partial folder is a truthful answer, not an
+      // achievement, and a folder of 200 files is not "done" - it is queued.
+      showInfoToast(folderUploadMessage(outcome, t));
+    } catch (err: unknown) {
+      void captureError({
+        level: "error",
+        source: "UploadButton",
+        message: `upload-folder-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
+      });
+      showErrorToast(t(folderUploadErrorKey(err)));
+    } finally {
+      setIsPicking(false);
+    }
+  }, [isPicking, t]);
+
   return (
     <div className="relative flex items-stretch">
       <button
@@ -150,6 +189,9 @@ export function UploadButton() {
           failedCount={failedCount}
           onPickFiles={() => {
             void handleClick();
+          }}
+          onPickFolder={() => {
+            void handlePickFolder();
           }}
           onOpenProgress={requestUploadPanel}
           onClose={() => {

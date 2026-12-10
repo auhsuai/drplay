@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent, RefObject } from "react";
-import { ListChecks, Upload } from "lucide-react";
+import { FolderUp, ListChecks, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useClickOutside } from "../../../hooks/useClickOutside";
@@ -17,11 +17,12 @@ import { MoreMenuItem } from "../MoreMenu/MoreMenuItem";
  * menus use. `OptionDropdown` was deliberately NOT reused — it is a value
  * picker with a checkmark, so it would announce "selected option" for actions.
  *
- * Two rows only:
+ * Three rows, in the order the user thinks of them:
  *   1. Upload files — the same picker the left half opens.
- *   2. View upload progress — the panel, with the live counts inline.
- * There is no "Upload folder" row: the backend does not have one yet, and a row
- * that cannot work is worse than a row that is not there.
+ *   2. Upload folder — a directory picker; the whole tree becomes one batch.
+ *      It sits ABOVE the separator so the two "start an upload" actions read as
+ *      one group, with "View progress" below it as the status action.
+ *   3. View upload progress — the panel, with the live counts inline.
  *
  * Empty queue: the progress row stays VISIBLE but `aria-disabled` (APG keeps
  * disabled items in the list so the menu's shape is stable and discoverable);
@@ -41,6 +42,8 @@ interface UploadMenuProps {
   activeCount: number;
   failedCount: number;
   onPickFiles: () => void;
+  /** Folder upload: a directory picker, then one batch for the whole tree. */
+  onPickFolder: () => void;
   onOpenProgress: () => void;
   onClose: () => void;
 }
@@ -51,6 +54,7 @@ export function UploadMenu({
   activeCount,
   failedCount,
   onPickFiles,
+  onPickFolder,
   onOpenProgress,
   onClose,
 }: UploadMenuProps) {
@@ -146,6 +150,15 @@ export function UploadMenu({
         className={MENU_ITEM_BASE_CLASS}
         onClick={() => {
           onPickFiles();
+          onClose();
+        }}
+      />
+      <MoreMenuItem
+        icon={FolderUp}
+        label={t("upload.menu_folder")}
+        className={MENU_ITEM_BASE_CLASS}
+        onClick={() => {
+          onPickFolder();
           onClose();
         }}
       />
