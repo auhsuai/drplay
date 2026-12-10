@@ -25,6 +25,7 @@ import { UploadSurfaces } from "./components/upload/UploadSurfaces";
 import { LoaderCircle, CircleAlert } from "lucide-react";
 import { useDriveStore } from "../../store/driveStore";
 import type { SearchSort } from "../../hooks/useDriveSearch";
+import type { DriveSearchStatus } from "../../hooks/useDriveRemoteSearch";
 import {
   useSkeletonRows,
   HEADER_CHROME_HEIGHT_PX,
@@ -468,6 +469,39 @@ export const MainContent = React.memo(function MainContent({
     hasSearchQuery &&
     searchTruncatedField === true &&
     typeof searchTotalMatchesField === "number";
+  // S6: the result list must say WHICH source answered. The Drive half is a
+  // separate lifecycle from the local one (pending / error / idle), plus two
+  // loss counters — all runtime-guarded (`as X | undefined`) so mocked
+  // explorers that predate them render exactly as today.
+  const driveSearchStatus = explorer.driveSearchStatus as
+    DriveSearchStatus | undefined;
+  const driveSearchHiddenField = explorer.driveSearchHidden as
+    number | undefined;
+  const driveSearchCountField = explorer.driveSearchCount as number | undefined;
+  const driveSearchIncompleteField = explorer.driveSearchIncomplete as
+    boolean | undefined;
+  const driveSearchHiddenCount =
+    typeof driveSearchHiddenField === "number" ? driveSearchHiddenField : 0;
+  // "Includes Drive matches" only when Drive actually ADDED a visible row
+  // (dedupe already excluded by the hook) — a settled Drive half that matched
+  // nothing but local rows must not claim credit for them.
+  const driveSearchIncludesDrive =
+    driveSearchStatus === "success" &&
+    typeof driveSearchCountField === "number" &&
+    driveSearchCountField > 0;
+  const driveSearchIsPending = driveSearchStatus === "pending";
+  // One band, never more than one headline (pending > error > included), and it
+  // shows for the two disclosures even when the headline list has nothing to
+  // say (all Drive matches hidden, or a partial page) — that is exactly the
+  // case where staying silent would misrepresent the result set. No query means
+  // no search: the listing owns the screen then.
+  const showDriveSearchBand =
+    hasSearchQuery &&
+    (driveSearchIsPending ||
+      driveSearchStatus === "error" ||
+      driveSearchIncludesDrive ||
+      driveSearchHiddenCount > 0 ||
+      driveSearchIncompleteField === true);
   const headerSortOption = isSearchActive
     ? searchSortToString(searchSort)
     : sortOption;
@@ -665,6 +699,45 @@ export const MainContent = React.memo(function MainContent({
             minHeight: `calc(100% - ${String(HEADER_CHROME_HEIGHT_PX)}px)`,
           }}
         >
+          {/* S6 source band: sits ABOVE the loading/pending/no-results ternary
+            so it survives every one of those frames (including the empty
+            list). Its pending line is a "status" like the search skeleton; the
+            error line is gray, not red — the local results above it are still
+            correct, this is information about a missing half, not a failure of
+            the search. */}
+          {showDriveSearchBand ? (
+            <div data-testid="drive-search-status" className="pb-3 text-center">
+              {driveSearchIsPending ? (
+                <div
+                  role="status"
+                  className="flex items-center justify-center gap-2 text-gray-500 text-sm"
+                >
+                  <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
+                  {t("drive.searching_drive")}
+                </div>
+              ) : driveSearchStatus === "error" ? (
+                <div className="text-gray-500 text-sm">
+                  {t("drive.search_drive_error")}
+                </div>
+              ) : driveSearchIncludesDrive ? (
+                <div className="text-gray-500 text-sm">
+                  {t("drive.search_drive_included")}
+                </div>
+              ) : null}
+              {driveSearchHiddenCount > 0 ? (
+                <div className="text-xs text-gray-500">
+                  {t("drive.search_drive_hidden", {
+                    count: driveSearchHiddenCount,
+                  })}
+                </div>
+              ) : null}
+              {driveSearchIncompleteField === true ? (
+                <div className="text-xs text-gray-500">
+                  {t("drive.search_drive_incomplete")}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {activeTab === TABS.settings ? (
             <div className="text-gray-500">{t("settings.coming_soon")}</div>
           ) : isLoading ? (

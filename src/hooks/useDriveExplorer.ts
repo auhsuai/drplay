@@ -101,6 +101,7 @@ export function useDriveExplorer(
     setSearchSort,
     driveSearchStatus,
     driveSearchHidden,
+    driveSearchCount,
     driveSearchIncomplete,
   } = useDriveSearch(currentFolderId, token, accountEmail);
   const { items, isListingPending } = useDriveListing({
@@ -295,10 +296,12 @@ export function useDriveExplorer(
     setSearchMode,
     searchSort,
     setSearchSort,
-    // Remote (Drive) half of hybrid search (S5): the view needs its lifecycle
-    // and its honest loss counters to say what the list actually contains.
+    // Remote (Drive) half of hybrid search (S5/S6): the view needs its
+    // lifecycle, its honest loss counters and its visible contribution to say
+    // what the list actually contains.
     driveSearchStatus,
     driveSearchHidden,
+    driveSearchCount,
     driveSearchIncomplete,
     currentPage,
     setCurrentPage,

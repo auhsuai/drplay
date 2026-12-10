@@ -87,6 +87,9 @@ export function useDriveSearch(
   /** Drive matches hidden because they could not be proven to be inside a
    * configured root (unresolved + out of scope). */
   driveSearchHidden: number;
+  /** Drive hits that actually joined the visible list (dedupe excluded), i.e.
+   * the Drive contribution the user can see in this result set. */
+  driveSearchCount: number;
   /** Drive reported more pages / an incomplete search. */
   driveSearchIncomplete: boolean;
 } {
@@ -161,9 +164,15 @@ export function useDriveSearch(
     items: DriveItem[];
     totalMatches: number | undefined;
     truncated: boolean;
+    addedFromRemote: number;
   }>(() => {
     if (searchQuery.trim() === "") {
-      return { items: [], totalMatches: undefined, truncated: false };
+      return {
+        items: [],
+        totalMatches: undefined,
+        truncated: false,
+        addedFromRemote: 0,
+      };
     }
     const result = mergeSearchHits(
       hits,
@@ -181,6 +190,7 @@ export function useDriveSearch(
           ? undefined
           : result.totalMatches,
       truncated: result.truncated,
+      addedFromRemote: result.addedFromRemote,
     };
   }, [
     hits,
@@ -212,6 +222,10 @@ export function useDriveSearch(
     // Drive matches", "couldn't search Drive", "N matches hidden").
     driveSearchStatus: remote.status,
     driveSearchHidden: remote.hiddenCount,
+    // Drive's OWN contribution to the merged list: hits that survived the
+    // dedupe against the local half, so "includes Drive matches" cannot claim
+    // credit for a hit the local index already supplied.
+    driveSearchCount: merged.addedFromRemote,
     driveSearchIncomplete: remote.incomplete,
   };
 }
