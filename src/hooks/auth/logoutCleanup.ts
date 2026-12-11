@@ -20,16 +20,13 @@ import { wipeUploadFolderMapsForUser } from "../../utils/uploadFolderMapStore";
 import { wipeUploadSessionsForUser } from "../../utils/uploadSessionStore";
 import { clearFullSyncCheckpoint } from "../../workers/fullSyncCheckpoint";
 import {
-  ACCESS_TOKEN_KEY,
   DEFAULT_USER_EMAIL,
-  REFRESH_TOKEN_KEY,
-  TOKEN_TIME_KEY,
-  USER_EMAIL_KEY,
   getCurrentUserEmail,
 } from "../../utils/storageKeys";
 import { PLAYER_STOP_EVENT } from "../usePlayer";
 import { classifyError } from "../useDriveShared";
 import { logAuth } from "./authLog";
+import { clearStoredCredentials } from "./credentialStorage";
 
 // Dexie syncState key holding the Drive changes start-page token. Must stay
 // byte-identical to START_PAGE_TOKEN_KEY in src/workers/syncState.ts (the
@@ -110,15 +107,13 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
     );
   }
 
-  let tokenToRevoke: string | null = null;
-  try {
-    tokenToRevoke = localStorage.getItem(ACCESS_TOKEN_KEY);
-
-    localStorage.removeItem(ACCESS_TOKEN_KEY);
-    localStorage.removeItem(REFRESH_TOKEN_KEY);
-    localStorage.removeItem(TOKEN_TIME_KEY);
-    localStorage.removeItem(USER_EMAIL_KEY);
-  } catch {
+  // clearStoredCredentials reads the token and removes all four credential keys
+  // with per-key guards: a throwing getItem (SecurityError) no longer skips the
+  // removals, which used to leave the access token behind and let the next
+  // start silently restore the session.
+  const clearedCredentials = clearStoredCredentials();
+  const tokenToRevoke = clearedCredentials.token;
+  if (clearedCredentials.readFailed) {
     void logAuth("warn", "auth-storage-clear-failed");
   }
   deps.clearLoginState();
