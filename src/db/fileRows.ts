@@ -47,39 +47,47 @@ export interface UpsertFileRowsResult {
 type OwnedDriveFile = DriveFile & { userEmail: string };
 
 /**
- * Single write path for `db.files`: maps each raw response row into its
- * stored shape (parentId via canonicalParent, stamped with ownerEmail, every
- * other field passed through untouched) and writes them with ONE bulkPut —
- * idempotent by primary key (writing the same id twice overwrites, it never
- * duplicates). Rows are mapped explicitly instead of spread so the raw
- * `parents` array is not leaked into IndexedDB rows.
+ * Per-call options of the row writer.
  *
- * `knownParents` is the fallback parent source for responses that do NOT echo
- * a `parents[]` back (e.g. resumable-upload completions narrowed by
- * asDriveFileItem, or an on-demand folder listing whose query already proves
- * direct membership): the caller passes the parents ITSELF sent in the very
- * request that produced the row (e.g. the upload request's target folder).
- * A row's own non-empty `parents` always wins; a row with neither source is
- * SKIPPED (never written under a sentinel parent) and the whole call reports
- * ONE summary warning with the skipped/total counts.
- *
- * Error contract: only parentless rows are dropped (non-fatal). Dexie failures
- * (quota, aborted transaction, invalid key) propagate to the caller — each
- * writer owns its own error path (worker SYNC_ERROR vs UI error surface).
- *
- * Returns the per-call counts so a caller can tell a written row from an
- * intentionally skipped one (see UpsertFileRowsResult).
+ * `seenPassId` is the full-sync pass stamp (slice 3A): when the writing pass
+ * provides its id, every row it writes carries it, which is what lets the
+ * completion sweep tell "this pass saw the file" apart from "nobody has seen
+ * it yet". Omitting the option PRESERVES a stored stamp (writers that do not
+ * know about passes — delta sync, on-demand folder listing, upload completion —
+ * must never erase it), exactly like `metadata`.
  */
-export async function upsertFileRows(
-  rows: readonly UpsertableFileRow[],
-  ownerEmail: string,
-  knownParents?: readonly string[],
-): Promise<UpsertFileRowsResult> {
+export interface UpsertFileRowsOptions {
+  seenPassId?: string | undefined;
+}
+
+/** The single owner-email precondition, shared by both write entry points. */
+function assertOwnerEmail(ownerEmail: string): void {
   if (typeof ownerEmail !== "string" || ownerEmail.trim().length === 0) {
     throw new TypeError(
       `Expected upsertFileRows ownerEmail to be a non-empty account email identifying the row owner, got \`${ownerEmail}\``,
     );
   }
+}
+
+/**
+ * THE write path of `db.files`, but WITHOUT opening the transaction: the
+ * caller must already be inside one that covers `db.files` (and every other
+ * store the call touches). Only Dexie promises are awaited, so it participates
+ * in the caller's transaction instead of committing on its own.
+ *
+ * `upsertFileRows` is the public, self-contained version; full sync calls this
+ * one so a page's rows and its resume checkpoint commit together (slice 3A:
+ * row + cursor are one atomic page). It deliberately does NOT log: a log sink
+ * touches the errorLogs table, which is outside a caller's transaction scope —
+ * the caller emits its summary lines after the commit instead.
+ */
+export async function upsertFileRowsInTransaction(
+  rows: readonly UpsertableFileRow[],
+  ownerEmail: string,
+  knownParents?: readonly string[],
+  options?: UpsertFileRowsOptions,
+): Promise<UpsertFileRowsResult> {
+  assertOwnerEmail(ownerEmail);
 
   const ownedRows: OwnedDriveFile[] = [];
   let skippedCount = 0;
@@ -101,55 +109,112 @@ export async function upsertFileRows(
       isFolder: row.isFolder,
       metadata: row.metadata,
       userEmail: ownerEmail,
+      seenPassId: options?.seenPassId,
     });
   }
 
   // Storage invariant: no verified parent -> no row. Dropping is not an error
   // (the whole-library query can surface shared items whose parents Drive
-  // omits), but it must never be silent — one summary line per call, no ids.
-  if (skippedCount > 0) {
-    void captureError({
-      level: "warn",
-      source: FILE_ROWS_MODULE,
-      message: `parentless-rows-skipped: skippedCount=${String(skippedCount)} total=${String(rows.length)}`,
-    });
-  }
-  // Same object on BOTH paths: nothing-to-write is a successful zero-write
-  // call, not a missing result. The Dexie rejection below deliberately
-  // propagates instead of resolving with a partial count.
+  // omits); the caller reports the count, never the ids.
+  // Nothing-to-write is a successful zero-write call, not a missing result. The
+  // Dexie rejection below deliberately propagates instead of resolving with a
+  // partial count.
   if (ownedRows.length === 0) {
     return { writtenCount: 0, skippedParentlessCount: skippedCount };
   }
 
-  // Metadata is app-local state: a pre-existing schema field that NEVER comes
-  // from a Drive response (app code writes it with db.files.update), so
-  // sync-mapped rows always arrive without it. bulkPut replaces WHOLE rows,
-  // which would erase the stored metadata on every sync — re-attach the
-  // existing metadata when the incoming row carries none. bulkGet fetches all
-  // prior rows in one round trip (never an N+1 per row); it resolves to
-  // undefined for missing keys, so brand-new rows keep metadata undefined.
+  // Metadata and the pass stamp are app-local state: they NEVER come from a
+  // Drive response, so sync-mapped rows always arrive without them. bulkPut
+  // replaces WHOLE rows, which would erase both on every sync — re-attach the
+  // stored values when the incoming row carries none. bulkGet fetches all prior
+  // rows in one round trip (never an N+1 per row); it resolves to undefined for
+  // missing keys, so brand-new rows keep both fields undefined.
   const keys = ownedRows.map(
     (row) => [row.userEmail, row.id] as [string, string],
   );
-  // The read-modify-write MUST be atomic: as two auto-committing table calls
-  // (bulkGet, then bulkPut) a competing writer can land between them and be
-  // overwritten by the stale snapshot — e.g. a local mirror db.files.update
-  // (MoreMenu/useMenuMove). ONE readwrite transaction keeps the
-  // snapshot and the write-back under the same store lock; only Dexie promises
-  // may be awaited inside it (a non-Dexie await drops out of the zone).
-  await db.transaction("rw", db.files, async () => {
-    const existingRows = await db.files.bulkGet(keys);
-    ownedRows.forEach((row, i) => {
-      if (row.metadata === undefined) row.metadata = existingRows[i]?.metadata;
-    });
-
-    await db.files.bulkPut(ownedRows);
+  const existingRows = await db.files.bulkGet(keys);
+  ownedRows.forEach((row, i) => {
+    const existing = existingRows[i];
+    if (row.metadata === undefined) row.metadata = existing?.metadata;
+    if (row.seenPassId === undefined) row.seenPassId = existing?.seenPassId;
   });
+
+  await db.files.bulkPut(ownedRows);
 
   return {
     writtenCount: ownedRows.length,
     skippedParentlessCount: skippedCount,
   };
+}
+
+/**
+ * Single write path for `db.files`: maps each raw response row into its stored
+ * shape (parentId via canonicalParent, stamped with ownerEmail, every other
+ * field passed through untouched) and writes them with ONE bulkPut — idempotent
+ * by primary key (writing the same id twice overwrites, it never duplicates).
+ * Rows are mapped explicitly instead of spread so the raw `parents` array is
+ * not leaked into IndexedDB rows.
+ *
+ * `knownParents` is the fallback parent source for responses that do NOT echo
+ * a `parents[]` back (e.g. resumable-upload completions narrowed by
+ * asDriveFileItem, or an on-demand folder listing whose query already proves
+ * direct membership): the caller passes the parents ITSELF sent in the very
+ * request that produced the row (e.g. the upload request's target folder).
+ * A row's own non-empty `parents` always wins; a row with neither source is
+ * SKIPPED (never written under a sentinel parent) and the whole call reports
+ * ONE summary warning with the skipped/total counts.
+ *
+ * Error contract: only parentless rows are dropped (non-fatal). Dexie failures
+ * (quota, aborted transaction, invalid key) propagate to the caller — each
+ * writer owns its own error path (worker SYNC_ERROR vs UI error surface).
+ *
+ * Returns the per-call counts so a caller can tell a written row from an
+ * intentionally skipped one (see UpsertFileRowsResult).
+ */
+export async function upsertFileRows(
+  rows: readonly UpsertableFileRow[],
+  ownerEmail: string,
+  knownParents?: readonly string[],
+  options?: UpsertFileRowsOptions,
+): Promise<UpsertFileRowsResult> {
+  assertOwnerEmail(ownerEmail);
+
+  // Empty input never opens a transaction: the shared mapper returns the zero
+  // result without reading or writing a single row.
+  if (rows.length === 0) {
+    return upsertFileRowsInTransaction([], ownerEmail, knownParents, options);
+  }
+
+  // The read-modify-write MUST be atomic: as two auto-committing table calls
+  // (bulkGet, then bulkPut) a competing writer can land between them and be
+  // overwritten by the stale snapshot — e.g. a local mirror db.files.update
+  // (MoreMenu/useMenuMove). ONE readwrite transaction keeps the snapshot and
+  // the write-back under the same store lock; only Dexie promises may be
+  // awaited inside it (a non-Dexie await drops out of the zone).
+  let result: UpsertFileRowsResult = {
+    writtenCount: 0,
+    skippedParentlessCount: 0,
+  };
+  await db.transaction("rw", db.files, async () => {
+    result = await upsertFileRowsInTransaction(
+      rows,
+      ownerEmail,
+      knownParents,
+      options,
+    );
+  });
+
+  // After the commit, outside the transaction: the log sink writes to the
+  // errorLogs table, which is not part of this transaction's store scope.
+  if (result.skippedParentlessCount > 0) {
+    void captureError({
+      level: "warn",
+      source: FILE_ROWS_MODULE,
+      message: `parentless-rows-skipped: skippedCount=${String(result.skippedParentlessCount)} total=${String(rows.length)}`,
+    });
+  }
+
+  return result;
 }
 
 /**

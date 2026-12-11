@@ -333,6 +333,87 @@ describe("upsertFileRows", () => {
     });
   });
 
+  // Sync-pass stamp: the completion sweep deletes rows the CURRENT pass did not
+  // see, so every row a pass writes must carry that pass's id. A writer that
+  // does not know about passes (delta sync, on-demand folder listing, upload
+  // completion) must not erase an existing stamp — same contract as metadata.
+  describe("seenPassId stamping", () => {
+    it("writes the provided pass id onto the row", async () => {
+      await upsertFileRows(
+        [makeRow({ id: "stamped", parents: ["folder-A"] })],
+        "user@example.com",
+        undefined,
+        { seenPassId: "pass-1" },
+      );
+
+      expect(
+        (await db.files.get(["user@example.com", "stamped"]))?.seenPassId,
+      ).toBe("pass-1");
+    });
+
+    it("keeps the stored stamp when the writer omits the option", async () => {
+      await upsertFileRows(
+        [makeRow({ id: "keep-stamp", parents: ["folder-A"] })],
+        "user@example.com",
+        undefined,
+        { seenPassId: "pass-old" },
+      );
+
+      await upsertFileRows(
+        [makeRow({ id: "keep-stamp", parents: ["folder-B"] })],
+        "user@example.com",
+      );
+
+      const row = await db.files.get(["user@example.com", "keep-stamp"]);
+      expect(row?.parentId).toBe("folder-B");
+      expect(row?.seenPassId).toBe("pass-old");
+    });
+
+    it("replaces the stamp when a newer pass writes the row", async () => {
+      await upsertFileRows(
+        [makeRow({ id: "restamp", parents: ["folder-A"] })],
+        "user@example.com",
+        undefined,
+        { seenPassId: "pass-old" },
+      );
+
+      await upsertFileRows(
+        [makeRow({ id: "restamp", parents: ["folder-A"] })],
+        "user@example.com",
+        undefined,
+        { seenPassId: "pass-new" },
+      );
+
+      expect(
+        (await db.files.get(["user@example.com", "restamp"]))?.seenPassId,
+      ).toBe("pass-new");
+    });
+
+    it("preserves metadata AND the old stamp in the same sync upsert", async () => {
+      await upsertFileRows(
+        [
+          makeRow({
+            id: "both",
+            parents: ["folder-A"],
+            metadata: { format: "m4a" },
+          }),
+        ],
+        "user@example.com",
+        undefined,
+        { seenPassId: "pass-old" },
+      );
+
+      await upsertFileRows(
+        [makeRow({ id: "both", parents: ["folder-C"] })],
+        "user@example.com",
+      );
+
+      const row = await db.files.get(["user@example.com", "both"]);
+      expect(row?.metadata).toEqual({ format: "m4a" });
+      expect(row?.seenPassId).toBe("pass-old");
+    });
+  });
+
   // Upload-completion rows: the resumable-upload response is narrowed by
   // asDriveFileItem and never carries `parents[]`, so the caller passes the
   // parent ITSELF sent in the upload request as a fallback source of truth.

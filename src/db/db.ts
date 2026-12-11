@@ -13,6 +13,18 @@ export interface DriveFile {
   isFolder: boolean;
   metadata?: unknown; // For future ID3 tag caching
   userEmail: string; // Owning account (schema v10 per-user scoping)
+  /**
+   * Id of the full-sync pass that last saw this file (stamping sweep, slice
+   * 3A). The completion sweep deletes a row only when this value is NOT the
+   * running pass's id, so "the pass never listed it" can be distinguished from
+   * "the pass listed it but could not classify it".
+   *
+   * Plain optional property with NO index and therefore NO schema version bump:
+   * Dexie persists any property of a stored object and only a new INDEX needs a
+   * version (same precedent as `RecentTrackRow.watchPosition` and
+   * `UploadSessionRow.fileId`). Rows written before this field simply lack it.
+   */
+  seenPassId?: string | undefined;
 }
 
 export interface SyncState {

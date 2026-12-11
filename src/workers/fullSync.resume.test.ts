@@ -7,7 +7,6 @@ import { performFullSync } from "./fullSync";
 import {
   FULL_SYNC_CHECKPOINT_VERSION,
   FULL_SYNC_META_KEY,
-  MAX_PERSISTED_UNCLASSIFIABLE_IDS,
   createPassId,
   fullSyncChainKey,
   newChainCheckpoint,
@@ -393,7 +392,11 @@ describe("full-sync parallel chains", () => {
     expect(requestsFor(harness, "audio")).toEqual([null, null, "r2"]);
   });
 
-  it("carries unclassifiable ids across a resume so the cleanup sweep still spares the legacy row", async () => {
+  // Stamping (slice 3A): rows this pass wrote carry its id, and a row whose
+  // file the pass could not CLASSIFY is stamped too — without an upsert, so
+  // the value must survive independently of the page payload. Both survive a
+  // resume because they live on the row, not in the checkpoint id list.
+  it("stamps unclassifiable ids across a resume so the cleanup sweep still spares the legacy row", async () => {
     // A legacy row a pre-fix pass mislabeled as a non-playable file; its name
     // has no media extension, so an unguarded sweep would delete it.
     await db.files.put({
@@ -412,7 +415,7 @@ describe("full-sync parallel chains", () => {
         () =>
           jsonPage({
             // No name/mimeType: seen as unclassifiable in this pass.
-            files: [{ id: "ghost", parents: ["root"] }],
+            files: [{ id: "ghost", parents: ["root"] }, audioRow("a1")],
             nextPageToken: "g2",
           }),
         () => new Response("{}", { status: 404 }),
@@ -424,6 +427,12 @@ describe("full-sync parallel chains", () => {
 
     expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(1);
     expect(await db.files.get([EMAIL, "ghost"])).toBeDefined();
+    // The page that carried the unclassifiable id was still written in full.
+    expect(await db.files.get([EMAIL, "a1"])).toBeDefined();
+    const passId = (await readCheckpointMeta(EMAIL))?.passId;
+    expect(passId).toBeDefined();
+    // The stamp is the protection: no id list is checkpointed any more.
+    expect((await db.files.get([EMAIL, "ghost"]))?.seenPassId).toBe(passId);
 
     harness.posted.length = 0;
     await primeWorkerToken("tok-sweep-2");
@@ -431,14 +440,15 @@ describe("full-sync parallel chains", () => {
 
     expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(1);
     expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(0);
-    // Persisted through the checkpoint: the resumed pass never re-read the
-    // page that carried the id, yet the sweep still spares the row.
+    // Persisted on the ROW: the resumed pass never re-read the page that
+    // carried the id, yet the sweep still spares it.
     expect(await db.files.get([EMAIL, "ghost"])).toBeDefined();
+    expect(await db.files.get([EMAIL, "a1"])).toBeDefined();
     expect(await storedMetaToken()).toBe("start-1");
     expect(await db.syncState.get(FULL_SYNC_META_KEY)).toBeUndefined();
   });
 
-  it("skips the cleanup sweep when the unclassifiable id list overflowed its cap (incomplete protection list)", async () => {
+  it("skips the cleanup sweep when a chain checkpoint reports a truncated id list", async () => {
     await db.files.put({
       id: "legacy-sweep",
       name: "Legacy Folder",
@@ -449,29 +459,291 @@ describe("full-sync parallel chains", () => {
       isFolder: false,
       userEmail: EMAIL,
     });
-    // One id past the persisted cap: the checkpoint can no longer prove it
-    // holds EVERY id this pass could not classify.
-    const overflow = Array.from(
-      { length: MAX_PERSISTED_UNCLASSIFIABLE_IDS + 1 },
-      (_unused, index) => ({ id: `cap-${String(index)}`, parents: ["root"] }),
-    );
-    const harness = stubFullSync({
-      audio: [() => jsonPage({ files: overflow })],
+    // A checkpoint left by an older build can still claim its protection list
+    // was truncated. Every chain is finished ("" cursor), so the pass only has
+    // its tail left — and that tail must refuse to sweep.
+    const passId = createPassId();
+    await writeCheckpointMeta({
+      version: FULL_SYNC_CHECKPOINT_VERSION,
+      passId,
+      ownerEmail: EMAIL,
+      startToken: "start-old",
     });
+    for (const chain of getMediaListChains()) {
+      await writeChainCheckpoint(chain.id, {
+        ...newChainCheckpoint(passId),
+        pageToken: "",
+        idsTruncated: chain.id === "audio",
+      });
+    }
+    const harness = stubFullSync({});
 
     await primeWorkerToken("tok-truncated");
     await performFullSync(EMAIL);
 
     expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(1);
     expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(0);
+    // Every chain was already finished: no listing request at all.
+    expect(harness.requests).toEqual([]);
     // Deleting on an incomplete protection list could destroy a real folder;
     // keeping one stale row is the safe, honest trade-off.
     expect(await db.files.get([EMAIL, "legacy-sweep"])).toBeDefined();
+    expect(await storedMetaToken()).toBe("start-old");
     const sweepSkipLogs = vi
       .mocked(captureError)
       .mock.calls.map((call) => call[0].message)
       .filter((message) => message.includes("sweep-skipped-id-truncated"));
     expect(sweepSkipLogs).toHaveLength(1);
+  });
+});
+
+describe("full-sync page-token rules (slice 3A)", () => {
+  // A resume cursor left by an earlier pass: the ONLY token this pass did not
+  // mint itself, and therefore the only one whose rejection may restart.
+  async function seedStaleAudioCursor(): Promise<string> {
+    const passId = createPassId();
+    await writeCheckpointMeta({
+      version: FULL_SYNC_CHECKPOINT_VERSION,
+      passId,
+      ownerEmail: EMAIL,
+      startToken: "start-old",
+    });
+    await writeChainCheckpoint("audio", {
+      ...newChainCheckpoint(passId),
+      pageToken: "stale",
+      pagesWritten: 1,
+      filesWritten: 1,
+    });
+    return passId;
+  }
+
+  function loggedMessages(): string[] {
+    return vi.mocked(captureError).mock.calls.map((call) => call[0].message);
+  }
+
+  it("restarts a rejected checkpoint token exactly once, then fails the pass when the restart fails too", async () => {
+    const passId = await seedStaleAudioCursor();
+    const harness = stubFullSync({
+      audio: [
+        () => new Response("{}", { status: 400 }),
+        // The restart (page 1, no token) fails as well: no second restart.
+        () => new Response("{}", { status: 400 }),
+      ],
+    });
+
+    await primeWorkerToken("tok-restart-fail");
+    await performFullSync(EMAIL);
+
+    expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(1);
+    expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(0);
+    expect(requestsFor(harness, "audio")).toEqual(["stale", null]);
+    // The cursor of the unfinished chain is untouched: the pass never wrote a
+    // "" (finished) cursor for a chain it could not page to the end.
+    const chains = await readChainCheckpoints(passId, ["audio"]);
+    expect(chains.get("audio")?.pageToken).toBe("stale");
+    expect(await storedMetaToken()).toBeUndefined();
+    expect(loggedMessages().some((m) => m.includes("invalid-page-token"))).toBe(
+      true,
+    );
+  });
+
+  it("restarts a chain whose checkpoint token is rejected with a 405 (any non-401/403/429 4xx)", async () => {
+    await seedStaleAudioCursor();
+    const harness = stubFullSync({
+      audio: [
+        () => new Response("{}", { status: 405 }),
+        () => jsonPage({ files: [audioRow("z1")] }),
+      ],
+    });
+
+    await primeWorkerToken("tok-405");
+    await performFullSync(EMAIL);
+
+    expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(1);
+    expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(0);
+    expect(requestsFor(harness, "audio")).toEqual(["stale", null]);
+    expect(await db.files.get([EMAIL, "z1"])).toBeDefined();
+  });
+
+  it("treats a 403 permission refusal on a checkpoint token as a failure, never a restart", async () => {
+    const passId = await seedStaleAudioCursor();
+    const harness = stubFullSync({
+      audio: [
+        () =>
+          new Response(
+            JSON.stringify({
+              error: { errors: [{ reason: "accessNotConfigured" }] },
+            }),
+            { status: 403 },
+          ),
+      ],
+    });
+
+    await primeWorkerToken("tok-403-permission");
+    await performFullSync(EMAIL);
+
+    expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(1);
+    expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(0);
+    // One attempt: a permission problem is not a stale cursor.
+    expect(requestsFor(harness, "audio")).toEqual(["stale"]);
+    expect(
+      (await readChainCheckpoints(passId, ["audio"])).get("audio")?.pageToken,
+    ).toBe("stale");
+  });
+
+  it("treats a 403 rate-limit on a checkpoint token as a failure after the fetch retries, never a restart", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    await seedStaleAudioCursor();
+    const rateLimited = (): Response =>
+      new Response(
+        JSON.stringify({
+          error: { errors: [{ reason: "rateLimitExceeded" }] },
+        }),
+        { status: 403, headers: { "Retry-After": "0" } },
+      );
+    const harness = stubFullSync({
+      audio: [rateLimited, rateLimited, rateLimited],
+    });
+
+    await primeWorkerToken("tok-403-ratelimit");
+    await performFullSync(EMAIL);
+
+    expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(1);
+    expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(0);
+    // Three bounded attempts on the SAME page (fetchDrive's transient retry),
+    // then the failure — never a fall-back to page 1.
+    expect(requestsFor(harness, "audio")).toEqual(["stale", "stale", "stale"]);
+  });
+
+  it("treats a 429 on a checkpoint token as a failure after the fetch retries, never a restart", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    await seedStaleAudioCursor();
+    const rateLimited = (): Response =>
+      new Response("{}", { status: 429, headers: { "Retry-After": "0" } });
+    const harness = stubFullSync({
+      audio: [rateLimited, rateLimited, rateLimited],
+    });
+
+    await primeWorkerToken("tok-429-checkpoint");
+    await performFullSync(EMAIL);
+
+    expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(1);
+    expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(0);
+    expect(requestsFor(harness, "audio")).toEqual(["stale", "stale", "stale"]);
+  });
+
+  it("aborts the pass on incompleteSearch: keeps the page, drops the checkpoint and never sweeps", async () => {
+    // A legacy non-playable row: it must survive because the sweep is skipped.
+    await db.files.put({
+      id: "legacy-incomplete",
+      name: "Legacy Folder",
+      mimeType: "audio/x-wavpack",
+      parentId: "root",
+      size: 1,
+      trashed: false,
+      isFolder: false,
+      userEmail: EMAIL,
+    });
+    const harness = stubFullSync({
+      audio: [
+        () =>
+          jsonPage({
+            files: [audioRow("inc1")],
+            incompleteSearch: true,
+            nextPageToken: "inc2",
+          }),
+      ],
+    });
+
+    await primeWorkerToken("tok-incomplete-search");
+    await performFullSync(EMAIL);
+
+    // The rows of the partial page are kept (data is never thrown away) ...
+    expect(await db.files.get([EMAIL, "inc1"])).toBeDefined();
+    // ... but the pass is not a success in any sense.
+    expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(1);
+    expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(0);
+    expect(await storedMetaToken()).toBeUndefined();
+    expect(await db.syncState.get(FULL_SYNC_META_KEY)).toBeUndefined();
+    expect(await db.syncState.get(fullSyncChainKey("audio"))).toBeUndefined();
+    // No sweep ran on a partial listing.
+    expect(await db.files.get([EMAIL, "legacy-incomplete"])).toBeDefined();
+    expect(
+      loggedMessages().filter((m) => m.includes("incomplete-search")),
+    ).toHaveLength(1);
+  });
+
+  it("pages past an empty page that still carries a nextPageToken", async () => {
+    const harness = stubFullSync({
+      audio: [
+        () => jsonPage({ files: [], nextPageToken: "p2" }),
+        () => jsonPage({ files: [audioRow("p2-row")] }),
+      ],
+    });
+
+    await primeWorkerToken("tok-empty-page");
+    await performFullSync(EMAIL);
+
+    expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(1);
+    expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(0);
+    // An empty page is NOT the end of a chain: only a missing nextPageToken is.
+    expect(requestsFor(harness, "audio")).toEqual([null, "p2"]);
+    expect(await db.files.get([EMAIL, "p2-row"])).toBeDefined();
+  });
+
+  it("stops silently when the pass checkpoint stops naming this account mid-pass", async () => {
+    const passId = await seedStaleAudioCursor();
+    const harness = stubFullSync({
+      audio: [
+        async () => {
+          // Account switched (or the checkpoint was replaced) while the pass
+          // was already listing: the page transaction must notice and stop.
+          await writeCheckpointMeta({
+            version: FULL_SYNC_CHECKPOINT_VERSION,
+            passId,
+            ownerEmail: "another-account@example.com",
+            startToken: "start-old",
+          });
+          return jsonPage({ files: [audioRow("late1")] });
+        },
+      ],
+    });
+
+    await primeWorkerToken("tok-invalidated");
+    await performFullSync(EMAIL);
+
+    // Silent stop: the pass no longer owns the mirror, so it reports nothing
+    // and writes nothing (the base for the account-switch slice).
+    expect(harness.posted).toEqual([]);
+    expect(await db.files.get([EMAIL, "late1"])).toBeUndefined();
+  });
+
+  it("rolls the page back when its checkpoint cannot be written, leaving no row and no cursor", async () => {
+    const harness = stubFullSync({
+      audio: [() => jsonPage({ files: [audioRow("rb1")] })],
+    });
+    // Only the chain cursors fail: the pass meta must still be written.
+    const realPut = db.syncState.put.bind(db.syncState);
+    vi.spyOn(db.syncState, "put").mockImplementation((row) =>
+      row.key.startsWith("fullSyncChain:")
+        ? (Promise.reject(
+            new Error("simulated checkpoint failure"),
+          ) as ReturnType<typeof realPut>)
+        : realPut(row),
+    );
+
+    await primeWorkerToken("tok-atomic");
+    await performFullSync(EMAIL);
+
+    expect(countPosted(harness.posted, "SYNC_ERROR")).toBe(1);
+    expect(countPosted(harness.posted, "SYNC_COMPLETE")).toBe(0);
+    // Rows and cursor commit together or not at all: a page whose checkpoint
+    // was not persisted must not leave its rows behind (they would be swept as
+    // unseen by the next pass only after a full re-listing — this pass chooses
+    // the honest all-or-nothing page instead).
+    expect(await db.files.get([EMAIL, "rb1"])).toBeUndefined();
+    expect(await db.syncState.get(fullSyncChainKey("audio"))).toBeUndefined();
+    expect(await db.syncState.get(fullSyncChainKey("folders"))).toBeUndefined();
   });
 });
 

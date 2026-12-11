@@ -1,5 +1,5 @@
 import { db } from "../db/db";
-import { upsertFileRows } from "../db/fileRows";
+import { upsertFileRowsInTransaction } from "../db/fileRows";
 import {
   getMediaListChains,
   type MediaListChain,
@@ -12,14 +12,14 @@ import type { DriveFile as DriveFileItem } from "./driveMapping";
 import { partitionClassifiableFiles } from "./driveMapping";
 import { logWorkerError, WorkerAbortError } from "./workerError";
 import {
-  appendUnclassifiableIds,
   clearFullSyncCheckpoint,
   createPassId,
   FULL_SYNC_CHECKPOINT_VERSION,
+  FULL_SYNC_META_KEY,
+  fullSyncChainKey,
   newChainCheckpoint,
   readChainCheckpoints,
   readCheckpointMeta,
-  writeChainCheckpoint,
   writeCheckpointMeta,
   type FullSyncChainCheckpoint,
 } from "./fullSyncCheckpoint";
@@ -48,17 +48,59 @@ const FILES_PAGE_SIZE = "1000";
 // cursor a valid resume point.
 const MAX_CONCURRENT_CHAINS = 3;
 
-// Statuses Drive returns for a pageToken it no longer accepts. Only a token
-// RESTORED FROM A CHECKPOINT is retried from page 1: a token this pass created
-// itself returning one of these is a real failure (the response stream changed
-// under us), exactly as it was before the chains existed.
-const INVALID_CHECKPOINT_PAGE_TOKEN_STATUSES: ReadonlySet<number> = new Set([
-  400, 404, 410,
+// A page token Drive no longer accepts is a 4xx, but three 4xx classes are NOT
+// "this cursor is stale":
+// - 401 is the token-refresh path (fetchDriveWithAuthRetry owns it; it returns
+//   the 401 only after the refresh budget is spent),
+// - 403 and 429 are rate-limit/permission verdicts that fetchDrive already
+//   retried by policy (bounded), so restarting would silently turn a throttled
+//   or forbidden account into a full re-listing.
+// Any OTHER 4xx (400, 404, 405, 410, ...) on a token RESTORED FROM A CHECKPOINT
+// means the stored cursor expired, and only then may the chain restart once.
+const NON_RESTARTABLE_CLIENT_STATUSES: ReadonlySet<number> = new Set([
+  401, 403, 429,
 ]);
+
+function rejectsCheckpointPageToken(status: number): boolean {
+  return (
+    status >= 400 &&
+    status < 500 &&
+    !NON_RESTARTABLE_CLIENT_STATUSES.has(status)
+  );
+}
+
+// How many `files.get` confirmations the completion sweep keeps in flight. The
+// sweep is a one-time tail over a (usually tiny) candidate set; four keeps a
+// large legacy mirror from stalling the worker without hammering Drive.
+const SWEEP_CONFIRM_CONCURRENCY = 4;
+// Only the fields the sweep's verdict needs.
+const SWEEP_CONFIRM_FIELDS = "id,name,mimeType,trashed";
+
+/**
+ * The pass lost its right to write: the checkpoint meta is gone, or it names a
+ * different pass/account (logout, account switch, another run completing).
+ * Thrown INSIDE the page transaction so the page rolls back, and handled by
+ * stopping the pass silently — no terminal signal belongs to a pass that no
+ * longer owns the data.
+ */
+export class PassInvalidatedError extends Error {
+  constructor() {
+    super(
+      "full sync pass invalidated: the checkpoint no longer names this pass and account",
+    );
+    this.name = "PassInvalidatedError";
+  }
+}
 
 /** Chains that could not finish the pass (their cursors stay resumable). */
 interface SyncFailure {
   failedChains: Set<MediaListChainId>;
+  /** Drive admitted the listing was partial: the pass must not look complete. */
+  incompleteSearch: boolean;
+}
+
+function mustStopPass(failure: SyncFailure): boolean {
+  return failure.failedChains.size > 0 || failure.incompleteSearch;
 }
 
 function buildFilesUrl(query: string, pageToken: string): URL {
@@ -70,118 +112,200 @@ function buildFilesUrl(query: string, pageToken: string): URL {
   return url;
 }
 
-interface PageWriteResult {
-  /** Rows actually written (parentless skips excluded) — checkpoint counter. */
-  writtenCount: number;
-  unclassifiableIds: string[];
+function buildSweepConfirmUrl(fileId: string): URL {
+  const url = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`);
+  url.searchParams.append("fields", SWEEP_CONFIRM_FIELDS);
+  return url;
 }
 
-// Classification + persistence of ONE page, shared by every chain. Returns null
-// when the page must fail the pass (the Dexie write rejected); the caller owns
-// the terminal signal.
-async function persistPage(
-  rawFiles: DriveFileItem[],
+/** Diagnostics of ONE committed page. Logged AFTER the transaction commits. */
+interface PageStats {
+  totalCount: number;
+  writtenCount: number;
+  skippedParentlessCount: number;
+  /** Rows the mapper was asked to write (before parentless skips). */
+  upsertRowCount: number;
+  /** Files dropped for a missing id (historical "skip" log). */
+  missingIdCount: number;
+  unclassifiableCount: number;
+}
+
+interface PageCommit {
+  stats: PageStats;
+  /** Cursor to resume from: the page's nextPageToken, "" when finished. */
+  nextState: FullSyncChainCheckpoint;
+}
+
+// The pass meta read INSIDE the page transaction must still name this pass and
+// this account. Anything else (cleared by a completing run, replaced by another
+// account's pass) means this pass no longer owns the mirror.
+function isCurrentPassMeta(
+  value: unknown,
+  passId: string,
   ownerEmail: string,
-): Promise<PageWriteResult | null> {
+): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as { passId?: unknown; ownerEmail?: unknown };
+  return record.passId === passId && record.ownerEmail === ownerEmail;
+}
+
+// One page = ONE transaction over rows AND cursor (slice 3A). The cursor of a
+// page that was not persisted would skip that page forever, and rows written
+// without their cursor would be re-read on every resume — so both commit
+// together or neither does. Network and JSON parsing happen BEFORE this call:
+// nothing that is not a Dexie promise may be awaited inside the transaction.
+async function commitPage(
+  chain: MediaListChain,
+  state: FullSyncChainCheckpoint,
+  rawFiles: DriveFileItem[],
+  nextPageToken: string,
+  ownerEmail: string,
+  passId: string,
+): Promise<PageCommit> {
   // Classification precondition: a row is only ever built from a resource
   // whose name AND mimeType are usable. Without this, an absent/blank
-  // mimeType defaults `isFolder` to false and the completion sweep deletes
-  // the row as unsupported media (its name has no playable extension).
-  // `skippedCount` keeps its historical "missing id" meaning so the log
-  // below stays accurate.
-  const {
-    valid: validFiles,
-    skippedCount,
-    unclassifiable,
-  } = partitionClassifiableFiles(rawFiles);
-  // A page with unpersistable files is not a failure of this sync pass,
-  // but dropping them silently hides data-loss from the user; emit one
-  // summary line per page instead of spamming one line per file.
-  if (skippedCount > 0) {
+  // mimeType defaults `isFolder` to false and the completion sweep treats the
+  // row as unsupported media.
+  const { valid, skippedCount, unclassifiable } =
+    partitionClassifiableFiles(rawFiles);
+  const filesToUpsert = valid.map((f) =>
+    buildOwnerRow(f, f.mimeType === FOLDER_MIME, ownerEmail),
+  );
+  const unclassifiableIds = unclassifiable.map((f) => f.id);
+
+  const commit: PageCommit = {
+    stats: {
+      totalCount: rawFiles.length,
+      writtenCount: 0,
+      skippedParentlessCount: 0,
+      upsertRowCount: filesToUpsert.length,
+      missingIdCount: skippedCount,
+      unclassifiableCount: unclassifiable.length,
+    },
+    nextState: state,
+  };
+
+  // Dexie may wrap a thrown error when it aborts; the flag (kept on an object
+  // because the assignment happens inside the transaction closure) makes the
+  // sentinel unambiguous either way.
+  const passGuard = { invalidated: false };
+  try {
+    await db.transaction("rw", db.files, db.syncState, async () => {
+      const metaRow = await db.syncState.get(FULL_SYNC_META_KEY);
+      if (!isCurrentPassMeta(metaRow?.value, passId, ownerEmail)) {
+        passGuard.invalidated = true;
+        throw new PassInvalidatedError();
+      }
+
+      const upsert =
+        filesToUpsert.length > 0
+          ? await upsertFileRowsInTransaction(
+              filesToUpsert,
+              ownerEmail,
+              undefined,
+              { seenPassId: passId },
+            )
+          : { writtenCount: 0, skippedParentlessCount: 0 };
+
+      // Unclassifiable resources never reach the mapper, so their EXISTING row
+      // (e.g. a folder written before the classification precondition) is
+      // stamped here instead. That is the whole protection: the sweep deletes
+      // only rows the pass did not see. A missing row is a no-op.
+      for (const fileId of unclassifiableIds) {
+        await db.files.update([ownerEmail, fileId], { seenPassId: passId });
+      }
+
+      const nextState: FullSyncChainCheckpoint = {
+        ...state,
+        pageToken: nextPageToken,
+        pagesWritten: state.pagesWritten + 1,
+        filesWritten: state.filesWritten + upsert.writtenCount,
+      };
+      // Same transaction: a cursor without its rows (or the reverse) is exactly
+      // the inconsistency this commit exists to prevent.
+      await db.syncState.put({
+        key: fullSyncChainKey(chain.id),
+        value: nextState,
+      });
+
+      commit.stats.writtenCount = upsert.writtenCount;
+      commit.stats.skippedParentlessCount = upsert.skippedParentlessCount;
+      commit.nextState = nextState;
+    });
+  } catch (err) {
+    // Dexie may wrap a thrown error when it aborts; the flag makes the sentinel
+    // unambiguous either way.
+    if (passGuard.invalidated || err instanceof PassInvalidatedError) {
+      throw new PassInvalidatedError();
+    }
+    throw err;
+  }
+
+  return commit;
+}
+
+// One aggregate line per condition per page — never one line per file. Logging
+// happens after the page committed: the sink writes to the errorLogs table,
+// which is outside the page transaction's store scope.
+function logPageDiagnostics(stats: PageStats): void {
+  if (stats.missingIdCount > 0) {
     logWorkerError(
       LOG_MODULE_FILES,
-      { kind: "skip", skippedCount, total: rawFiles.length },
-      new Error(`${String(skippedCount)} file(s) skipped: missing id`),
+      {
+        kind: "skip",
+        skippedCount: stats.missingIdCount,
+        total: stats.totalCount,
+      },
+      new Error(`${String(stats.missingIdCount)} file(s) skipped: missing id`),
       "warn",
     );
   }
-
-  // One aggregate line per page for the unclassifiable bucket. NOT a
-  // failure: full sync keeps no cursor that could be protected (the next
-  // pass re-lists everything), and failing every pass would leave the
-  // library permanently unindexed. The ids are remembered (and checkpointed)
-  // so the sweep below never deletes one of these rows.
-  if (unclassifiable.length > 0) {
+  // Not a failure: the ids are stamped (not checkpointed) so the sweep below
+  // never deletes one of these rows.
+  if (stats.unclassifiableCount > 0) {
     logWorkerError(
       LOG_MODULE_FILES,
       {
         kind: "unclassifiable",
-        count: unclassifiable.length,
-        total: rawFiles.length,
+        count: stats.unclassifiableCount,
+        total: stats.totalCount,
       },
       new Error(
-        `${String(unclassifiable.length)} file(s) skipped: unusable name/mimeType`,
+        `${String(stats.unclassifiableCount)} file(s) skipped: unusable name/mimeType`,
       ),
       "warn",
     );
   }
-
-  // Canonical-parent rule: parentId is derived INSIDE upsertFileRows
-  // from parents[0] of this very response; buildOwnerRow stamps
-  // ownerEmail authoritatively. Only classifiable resources reach this
-  // map, so `isFolder` is never defaulted from a missing mimeType.
-  const filesToUpsert = validFiles.map((f) =>
-    buildOwnerRow(f, f.mimeType === FOLDER_MIME, ownerEmail),
-  );
-
-  let writtenCount = 0;
-  if (filesToUpsert.length > 0) {
-    try {
-      const result = await upsertFileRows(filesToUpsert, ownerEmail);
-      writtenCount = result.writtenCount;
-      // Telemetry only: a parentless row is an intentional skip (it stays
-      // out of db.files and therefore out of search), never a page failure.
-      // The next pass re-lists with parents, so this self-heals.
-      if (result.skippedParentlessCount > 0) {
-        logWorkerError(
-          LOG_MODULE_FILES,
-          {
-            kind: "parentless-skip",
-            skippedParentlessCount: result.skippedParentlessCount,
-            total: filesToUpsert.length,
-          },
-          new Error(
-            `${String(result.skippedParentlessCount)} file(s) skipped: no provable parent (not indexed)`,
-          ),
-          "warn",
-        );
-      }
-      self.postMessage({ type: "SYNC_PROGRESS" });
-    } catch (err) {
-      logWorkerError(
-        LOG_MODULE,
-        { phase: "upsertFileRows", count: filesToUpsert.length },
-        err,
-        "error",
-      );
-      return null;
-    }
+  // Telemetry only: a parentless row is an intentional skip (it stays out of
+  // db.files and therefore out of search), never a page failure. The next pass
+  // re-lists with parents, so this self-heals.
+  if (stats.skippedParentlessCount > 0) {
+    logWorkerError(
+      LOG_MODULE_FILES,
+      {
+        kind: "parentless-skip",
+        skippedParentlessCount: stats.skippedParentlessCount,
+        total: stats.upsertRowCount,
+      },
+      new Error(
+        `${String(stats.skippedParentlessCount)} file(s) skipped: no provable parent (not indexed)`,
+      ),
+      "warn",
+    );
   }
-
-  return {
-    writtenCount,
-    unclassifiableIds: unclassifiable.map((f) => f.id),
-  };
 }
 
 // One chain, paged sequentially from `initialState.pageToken` (a checkpoint
-// cursor on resume, "" on a fresh start). The final state is checkpointed after
-// EVERY persisted page, so the next pass continues at the unread page. Never
-// posts a terminal signal: the orchestrator owns the single SYNC_ERROR/COMPLETE.
+// cursor on resume, "" on a fresh start). Every page is committed with its
+// cursor, so the next pass continues at the first unread page. Never posts a
+// terminal signal: the orchestrator owns the single SYNC_ERROR/COMPLETE.
 async function runChain(
   chain: MediaListChain,
   initialState: FullSyncChainCheckpoint,
   ownerEmail: string,
+  passId: string,
   failure: SyncFailure,
 ): Promise<FullSyncChainCheckpoint> {
   let state = initialState;
@@ -190,9 +314,9 @@ async function runChain(
   let tokenFromCheckpoint = state.pageToken !== "";
 
   for (;;) {
-    // Another chain already failed: stop cleanly before spending a request on
-    // a page whose pass is about to be reported as failed anyway.
-    if (failure.failedChains.size > 0) return state;
+    // Another chain already failed (or Drive admitted a partial listing): stop
+    // cleanly before spending a request on a page the pass cannot use.
+    if (mustStopPass(failure)) return state;
 
     // Same-page 401 retry lives in fetchDriveWithAuthRetry — the retry
     // never advances pagination (Drive leaves its cursor untouched on 401).
@@ -203,14 +327,12 @@ async function runChain(
     );
 
     if (!res.ok) {
-      if (
-        tokenFromCheckpoint &&
-        INVALID_CHECKPOINT_PAGE_TOKEN_STATUSES.has(res.status)
-      ) {
-        // The stored cursor expired between passes (Drive drops page tokens
-        // after a while). Falling back to page 1 of THIS chain is safe: the
-        // upsert is idempotent, so re-listing costs requests but never a row.
-        // The token value itself is never logged.
+      if (tokenFromCheckpoint && rejectsCheckpointPageToken(res.status)) {
+        // The stored cursor expired between passes. Falling back to page 1 of
+        // THIS chain is safe: the upsert is idempotent, so re-listing costs
+        // requests but never a row. Exactly ONE restart: the flag is cleared
+        // here, so the restarted request failing ends the chain. The token
+        // value itself is never logged.
         logWorkerError(
           LOG_MODULE_FILES,
           {
@@ -227,12 +349,11 @@ async function runChain(
         tokenFromCheckpoint = false;
         continue;
       }
-      // Non-ok with no retry left (refresh refused/failed or a non-401
-      // status): flag the failure so the orchestrator reports SYNC_ERROR.
-      // logWorkerError here only records an error-log line, it is NOT a
-      // terminal signal — reporting success would persist the fresh
-      // startPageToken over a partially synced library (permanently skipping
-      // the un-fetched pages) AND brand the pass complete.
+      // Non-ok with no retry left (refresh refused/failed, a permission or
+      // rate-limit verdict, or a token this pass minted itself being rejected):
+      // flag the failure so the orchestrator reports SYNC_ERROR exactly once.
+      // Reporting success would persist the fresh startPageToken over a
+      // partially synced library AND brand the pass complete.
       logWorkerError(
         LOG_MODULE,
         { phase: "files", status: res.status, chain: chain.id },
@@ -249,38 +370,38 @@ async function runChain(
     const data = await parseDriveJson<{
       files?: DriveFileItem[];
       nextPageToken?: string;
+      incompleteSearch?: boolean;
     }>("files", res);
 
-    const page = await persistPage(data.files || [], ownerEmail);
-    if (page === null) {
-      // Partial failure: stop this chain; the orchestrator reports SYNC_ERROR
-      // and the cursor stays at the page that was never persisted.
-      failure.failedChains.add(chain.id);
-      return state;
-    }
+    const commit = await commitPage(
+      chain,
+      state,
+      data.files ?? [],
+      data.nextPageToken ?? "",
+      ownerEmail,
+      passId,
+    );
+    state = commit.nextState;
 
-    state = {
-      ...state,
-      pageToken: data.nextPageToken ?? "",
-      pagesWritten: state.pagesWritten + 1,
-      filesWritten: state.filesWritten + page.writtenCount,
-    };
-    if (page.unclassifiableIds.length > 0) {
-      state = appendUnclassifiableIds(state, page.unclassifiableIds);
+    if (commit.stats.upsertRowCount > 0) {
+      self.postMessage({ type: "SYNC_PROGRESS" });
     }
+    logPageDiagnostics(commit.stats);
 
-    // Rows are already written (bulkPut on [userEmail+id] is idempotent), so a
-    // failed checkpoint write must NOT fail the pass: the next resume simply
-    // replays at most one page, without losing or duplicating a row.
-    try {
-      await writeChainCheckpoint(chain.id, state);
-    } catch (err) {
+    if (data.incompleteSearch === true) {
+      // Drive's own admission that the listing is partial. The page was
+      // committed (its rows are real data), but nothing downstream may believe
+      // this pass mirrored the library: no sweep, no delta cursor, no COMPLETE.
       logWorkerError(
-        LOG_MODULE,
-        { kind: "checkpoint-write", chain: chain.id },
-        err,
+        LOG_MODULE_FILES,
+        { kind: "incomplete-search", chain: chain.id },
+        new Error(
+          "Drive returned an incomplete listing; the pass cannot be trusted as a full mirror",
+        ),
         "warn",
       );
+      failure.incompleteSearch = true;
+      return state;
     }
 
     if (state.pageToken === "") return state;
@@ -288,17 +409,19 @@ async function runChain(
 }
 
 // Wraps one chain so a throw is converted into a failed chain, except a worker
-// abort → the pass stops silently (the orchestrator posts nothing).
+// abort or an invalidated pass → the pass stops silently (no terminal signal).
 async function runChainGuarded(
   chain: MediaListChain,
   initialState: FullSyncChainCheckpoint,
   ownerEmail: string,
+  passId: string,
   failure: SyncFailure,
 ): Promise<FullSyncChainCheckpoint> {
   try {
-    return await runChain(chain, initialState, ownerEmail, failure);
+    return await runChain(chain, initialState, ownerEmail, passId, failure);
   } catch (err) {
     if (err instanceof WorkerAbortError) throw err;
+    if (err instanceof PassInvalidatedError) throw err;
     logWorkerError(
       LOG_MODULE,
       { phase: "files", chain: chain.id },
@@ -307,6 +430,157 @@ async function runChainGuarded(
     );
     failure.failedChains.add(chain.id);
     return initialState;
+  }
+}
+
+/**
+ * Verdict of ONE confirmation response. Deletion requires POSITIVE proof from
+ * Drive that the row no longer belongs in the mirror: an untrashed, existing,
+ * non-folder file whose CURRENT name is not playable media. Anything else — a
+ * folder (the stored name never proves a file is not a container), a trashed
+ * file, a response missing a field, an unparseable body, an unexpected status —
+ * is a "keep": a stale row costs one more full-sync cycle, a wrongly deleted
+ * folder orphans its whole subtree.
+ */
+function shouldDeleteProbedRow(probe: unknown): boolean {
+  if (typeof probe !== "object" || probe === null || Array.isArray(probe)) {
+    return false;
+  }
+  const { name, mimeType, trashed } = probe as {
+    name?: unknown;
+    mimeType?: unknown;
+    trashed?: unknown;
+  };
+  if (trashed === true) return false;
+  if (mimeType === FOLDER_MIME) return false;
+  if (typeof name !== "string") return false;
+  return !isPlayableMediaFile(name);
+}
+
+// One `files.get` confirmation for one candidate row. Returns true ONLY when
+// Drive proves the row is stale (404, or a resource that no longer qualifies).
+// Every failure keeps the row and is logged (file id is fine; token/email never).
+async function isStaleMirrorRow(fileId: string): Promise<boolean> {
+  let res: Response;
+  try {
+    res = await fetchDriveWithAuthRetry(
+      "files",
+      "full-sync/sweep-confirm",
+      buildSweepConfirmUrl(fileId),
+    );
+  } catch (err) {
+    logWorkerError(
+      LOG_MODULE,
+      { phase: "sweep-confirm", fileId, kind: "request" },
+      err,
+      "warn",
+    );
+    return false;
+  }
+
+  if (res.status === 404) return true;
+  if (!res.ok) {
+    logWorkerError(
+      LOG_MODULE,
+      { phase: "sweep-confirm", fileId, status: res.status },
+      new Error(
+        `sweep confirmation refused (${String(res.status)}), keeping the row`,
+      ),
+      "warn",
+    );
+    return false;
+  }
+
+  try {
+    const probe: unknown = await res.json();
+    return shouldDeleteProbedRow(probe);
+  } catch (err) {
+    logWorkerError(
+      LOG_MODULE,
+      { phase: "sweep-confirm", fileId, kind: "parse" },
+      err,
+      "warn",
+    );
+    return false;
+  }
+}
+
+/**
+ * Completion sweep, fail-closed (slice 3A). A row is a candidate when THIS pass
+ * never saw it (`seenPassId` is not this pass) and its name has no playable
+ * extension. Candidates are then CONFIRMED one by one against Drive, at most
+ * SWEEP_CONFIRM_CONCURRENCY at a time, and only positively-stale ones are
+ * deleted. Best-effort: a failure anywhere keeps rows and never fails the pass.
+ */
+async function sweepUnseenUnplayableRows(
+  ownerEmail: string,
+  passId: string,
+  truncation: { idsTruncated: boolean; persistedIds: number },
+): Promise<void> {
+  if (truncation.idsTruncated) {
+    // A checkpoint left by an older build says its protection list was
+    // dropped past a cap. Skipping one cleanup is recoverable; deleting a real
+    // folder is not.
+    logWorkerError(
+      LOG_MODULE,
+      {
+        kind: "sweep-skipped-id-truncated",
+        persistedIds: truncation.persistedIds,
+      },
+      new Error(
+        "cleanup sweep skipped: the unclassifiable id list was truncated",
+      ),
+      "warn",
+    );
+    return;
+  }
+
+  let candidateKeys: Array<[string, string]>;
+  try {
+    candidateKeys = await db.files
+      .filter(
+        (f) =>
+          f.userEmail === ownerEmail &&
+          f.seenPassId !== passId &&
+          !f.isFolder &&
+          !isPlayableMediaFile(f.name),
+      )
+      .primaryKeys();
+  } catch (err) {
+    logWorkerError(LOG_MODULE, { phase: "cleanupNonPlayable" }, err, "warn");
+    return;
+  }
+  // Nothing to confirm: no row of this account is a candidate, so this sweep
+  // spends no network request at all.
+  if (candidateKeys.length === 0) return;
+
+  const staleKeys: Array<[string, string]> = [];
+  let nextIndex = 0;
+  const pool = Array.from(
+    { length: Math.min(SWEEP_CONFIRM_CONCURRENCY, candidateKeys.length) },
+    async () => {
+      for (;;) {
+        const key = candidateKeys[nextIndex];
+        nextIndex += 1;
+        if (key === undefined) return;
+        if (await isStaleMirrorRow(key[1])) staleKeys.push(key);
+      }
+    },
+  );
+  await Promise.all(pool);
+
+  if (staleKeys.length === 0) return;
+  try {
+    await db.files.bulkDelete(staleKeys);
+  } catch (err) {
+    // Best-effort by contract: a failed delete leaves stale rows for the next
+    // pass and must not brand an otherwise complete sync as failed.
+    logWorkerError(
+      LOG_MODULE,
+      { phase: "cleanupNonPlayable", count: staleKeys.length },
+      err,
+      "warn",
+    );
   }
 }
 
@@ -390,7 +664,10 @@ export async function performFullSync(ownerEmail: string) {
     passId,
     chains.map((chain) => chain.id),
   );
-  const failure: SyncFailure = { failedChains: new Set() };
+  const failure: SyncFailure = {
+    failedChains: new Set(),
+    incompleteSearch: false,
+  };
   const chainStates = new Map<MediaListChainId, FullSyncChainCheckpoint>();
   const pending: Array<{
     chain: MediaListChain;
@@ -400,8 +677,8 @@ export async function performFullSync(ownerEmail: string) {
   for (const chain of chains) {
     const restored = stored.get(chain.id);
     if (restored !== undefined && restored.pageToken === "") {
-      // Finished in an earlier run of the SAME pass: no request, but its
-      // unclassifiable ids still participate in the sweep below.
+      // Finished in an earlier run of the SAME pass: no request. Its rows are
+      // already stamped, so the sweep below still spares them.
       chainStates.set(chain.id, restored);
       continue;
     }
@@ -422,6 +699,7 @@ export async function performFullSync(ownerEmail: string) {
           entry.chain,
           entry.state,
           ownerEmail,
+          passId,
           failure,
         );
         chainStates.set(entry.chain.id, finalState);
@@ -430,14 +708,27 @@ export async function performFullSync(ownerEmail: string) {
   );
 
   // allSettled: one rejected slot must not hide the outcome of the others. A
-  // rejection here can only be a WorkerAbortError (runChainGuarded converts
-  // every other throw into a failed chain).
+  // rejection here can only be a WorkerAbortError (worker cancelled) or a
+  // PassInvalidatedError (the checkpoint no longer names this pass/account) —
+  // runChainGuarded converts every other throw into a failed chain. Both mean
+  // "stop silently": the orchestrator posts nothing.
   const settled = await Promise.allSettled(pool);
   if (settled.some((result) => result.status === "rejected")) return;
 
   // ---------------------------------------------------------------------
   // Phase C — terminal outcome of the whole pass.
   // ---------------------------------------------------------------------
+  if (failure.incompleteSearch) {
+    // Drive told us the listing itself is partial. The pages that were read
+    // are committed (data is never thrown away), but the pass cannot claim to
+    // mirror the library: no delta cursor, no sweep, no COMPLETE. The
+    // checkpoint is dropped so the next run starts a fresh pass from page 1
+    // instead of resuming a listing whose holes are permanent.
+    await clearFullSyncCheckpoint();
+    self.postMessage({ type: "SYNC_ERROR" });
+    return;
+  }
+
   if (failure.failedChains.size > 0) {
     // Exactly one terminal signal per exit path. No startPageToken save, no
     // sweep, no checkpoint clear: each failed chain keeps the cursor of the
@@ -478,20 +769,25 @@ export async function performFullSync(ownerEmail: string) {
   // throws), and it must not run before the cursor is saved.
   await clearFullSyncCheckpoint();
 
-  // Union of the ids this pass could not classify, across every chain.
-  const unclassifiableIds = new Set<string>();
+  // Union of the ids an OLDER checkpoint recorded as unclassifiable, across
+  // every chain. Only its count is used now: the protection itself is the
+  // per-row `seenPassId` stamp, and `idsTruncated` is still honoured because a
+  // legacy checkpoint can claim its list was dropped past a cap.
+  const persistedIds = new Set<string>();
   let idsTruncated = false;
   for (const state of chainStates.values()) {
-    for (const id of state.unclassifiableIds) unclassifiableIds.add(id);
+    for (const id of state.unclassifiableIds) persistedIds.add(id);
     if (state.idsTruncated) idsTruncated = true;
   }
 
   // One-time cleanup (Task 1 — hide-unplayable-formats): rows synced before
   // this change may hold containers the shipped engine has never been verified
-  // against end to end (alac/ape/dsf/dff/wv/tak). Delete every non-folder row
-  // whose name has no playable extension (folders keep their rows — isFolder
-  // exempts them even though their names have no media extension). Runs only
-  // at full-sync completion (delta sync never mass-deletes) and is
+  // against end to end (alac/ape/dsf/dff/wv/tak). A candidate is a non-folder
+  // row of THIS account whose name has no playable extension AND which this
+  // pass never saw. "Never saw" is proven by the pass stamp written with every
+  // page (A4) — never by absence alone — and every candidate is CONFIRMED
+  // against Drive before it is deleted (see sweepUnseenUnplayableRows).
+  // Runs only at full-sync completion (delta sync never mass-deletes) and is
   // best-effort: a cleanup failure must not fail the whole sync.
   //
   // Phase A: "playable" is now BOTH kinds — isPlayableMediaFile, not
@@ -507,43 +803,10 @@ export async function performFullSync(ownerEmail: string) {
   // userEmail are deliberately KEPT (undefined never equals ownerEmail):
   // safer to leave an unknown-owner legacy row than to mass-delete rows whose
   // ownership cannot be proven.
-  //
-  // S-02: ids this pass could not classify are excluded. Such a file has no
-  // trustworthy `isFolder`, so a row already stored for it (e.g. a folder
-  // written before the classification precondition existed) is exempt: its
-  // name has no playable extension, so the sweep would delete a real folder
-  // and orphan its whole subtree. A cleanup failure must not fake a successful
-  // sweep — the catch below still logs it (unchanged).
-  if (idsTruncated) {
-    // The persisted id set overflowed its cap, so it is an INCOMPLETE
-    // protection list: sweeping now could delete a real folder whose id was
-    // dropped. Skipping one cleanup is recoverable; deleting a folder is not.
-    logWorkerError(
-      LOG_MODULE,
-      {
-        kind: "sweep-skipped-id-truncated",
-        persistedIds: unclassifiableIds.size,
-      },
-      new Error(
-        "cleanup sweep skipped: the unclassifiable id list was truncated",
-      ),
-      "warn",
-    );
-  } else {
-    try {
-      await db.files
-        .filter(
-          (f) =>
-            f.userEmail === ownerEmail &&
-            !unclassifiableIds.has(f.id) &&
-            !f.isFolder &&
-            !isPlayableMediaFile(f.name),
-        )
-        .delete();
-    } catch (err) {
-      logWorkerError(LOG_MODULE, { phase: "cleanupNonPlayable" }, err, "warn");
-    }
-  }
+  await sweepUnseenUnplayableRows(ownerEmail, passId, {
+    idsTruncated,
+    persistedIds: persistedIds.size,
+  });
 
   self.postMessage({ type: "SYNC_COMPLETE" });
 }

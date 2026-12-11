@@ -763,7 +763,12 @@ function fullSyncChainId(url: URL): MediaListChainId | undefined {
 
 function stubFullSyncRoutes(
   routes: Partial<Record<MediaListChainId, FullSyncReply[]>>,
-  options: { startToken?: string; freshToken?: string } = {},
+  options: {
+    startToken?: string;
+    freshToken?: string;
+    /** Verdict of the completion sweep's `files.get` confirmation. */
+    confirm?: (id: string) => Response;
+  } = {},
 ) {
   const posted: Array<{ type: string }> = [];
   const { startToken = "start-1", freshToken } = options;
@@ -793,6 +798,17 @@ function stubFullSyncRoutes(
         new Response(JSON.stringify({ startPageToken: startToken }), {
           status: 200,
         }),
+      );
+    }
+    // Completion-sweep confirmation: `GET /files/{id}?fields=...`. The default
+    // verdict is 404 ("the file is gone"), which is what a cleanup test expects
+    // for a row no listing returned. A test that needs another verdict (e.g.
+    // Drive still reporting the file) routes it through `options.confirm`.
+    const fileResource = /\/files\/([^/]+)$/.exec(url.pathname);
+    if (fileResource?.[1] !== undefined) {
+      return Promise.resolve(
+        options.confirm?.(decodeURIComponent(fileResource[1])) ??
+          new Response("{}", { status: 404 }),
       );
     }
     const chainId = fullSyncChainId(url);
@@ -2712,9 +2728,15 @@ describe("full-sync classification precondition (S-02)", () => {
       await primeWorkerToken("tok-s02");
       await performFullSync(S02_OWNER);
 
-      // Not written: the stored row is byte-identical to the seeded one (the
-      // page's own mimeType never reaches the DB) ...
-      expect(await db.files.get([S02_OWNER, "s02-folder"])).toEqual(seeded);
+      // Not written: apart from the pass stamp this row is byte-identical to
+      // the seeded one (the page's own mimeType never reaches the DB) ...
+      const { seenPassId, ...untouched } = (await db.files.get([
+        S02_OWNER,
+        "s02-folder",
+      ])) as DriveFile & { seenPassId?: string };
+      expect(untouched).toEqual(seeded);
+      // ... and the pass stamp (slice 3A) is what keeps it out of the sweep.
+      expect(seenPassId).toEqual(expect.any(String));
       // ... and not swept: the id was seen as unclassifiable in this pass.
       const stored = await db.files.get([S02_OWNER, "s02-folder"]);
       expect(stored).toBeDefined();
