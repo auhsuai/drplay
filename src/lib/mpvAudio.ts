@@ -13,7 +13,6 @@ import {
   buildProxyStreamUrl,
   classifyEndFileError,
   describeError,
-  freshThrottleClocks,
   LOADFILE_DEADLINE_MS,
   LOADFILE_RESTART_MAX_ATTEMPTS,
   MPV_BOOL,
@@ -48,11 +47,11 @@ import {
 } from "./mpvAudio/derive";
 import { detachListeners, EventHub } from "./mpvAudio/eventHub";
 import { EngineSession } from "./mpvAudio/engineSession";
-import { logError, logWarn, throttled } from "./mpvAudio/log";
+import { logError, logWarn } from "./mpvAudio/log";
+import { PlaybackTimers } from "./mpvAudio/playbackTimers";
 import type { ProxyErrorRecord } from "./mpvAudio/types";
 import { VolumeController } from "./mpvAudio/volume";
 import { TimeInterpolator } from "./timeInterpolator";
-import { TimerRegistry } from "./timerRegistry";
 import {
   finishPlaybackTimeline,
   isTimelineFinishedFor,
@@ -134,10 +133,6 @@ export class MpvAudioController {
   // pre-seek values in flight. Until a report lands within tolerance of the
   // requested target, every time-pos is either stale or unacknowledged.
   private seekTarget: number | null = null;
-  private seekFailsafe: ReturnType<typeof setTimeout> | null = null;
-  /** `file-loaded` deadline for the load in flight (H1: a wedged chain never
-   *  emits it) — see armLoadDeadline. */
-  private loadDeadline: ReturnType<typeof setTimeout> | null = null;
   /** Sidecar restarts spent on the current load (bounded by
    *  LOADFILE_RESTART_MAX_ATTEMPTS, reset per user/UI load attempt). */
   private loadRestarts = 0;
@@ -155,10 +150,6 @@ export class MpvAudioController {
    *  interpolator's synthetic clock never writes here, so a value > 0 is
    *  proof audio bytes are actually flowing). */
   private lastRealTimePos = 0;
-  /** One-shot video-output watchdog timer for the load in flight, armed in
-   *  beginTrack for video tracks only. Owned by the TimerRegistry, so
-   *  release() clears it with every other playback timer. */
-  private videoOutputWatchdog: ReturnType<typeof setTimeout> | null = null;
   /** What the armed watchdog belongs to: the track + load attempt + session
    *  epoch it was armed for. The fire-time checks compare against these so
    *  a superseded load can never retry (or fail) the track that replaced it. */
@@ -180,48 +171,17 @@ export class MpvAudioController {
   /** Shared reload-shutdown promise: concurrent reload requests join the
    *  first one instead of issuing a second `mpv_shutdown`. */
   private reloadShutdown: Promise<void> | null = null;
-  private readonly volumeCtrl = new VolumeController({
-    isEngineStarted: () => this.session.isStarted,
-    sendCommand: (cmd) => this.sendCommand(cmd),
-  });
-  private throttle = freshThrottleClocks();
   // Why: guards the once-per-track `first-audio` emit so interpolated
   // timeupdates (which bypass onTimeUpdate) can never fake it.
   private firstAudioEmitted = false;
-  // Why (R1.5): one registry owns every playback timer (engine arms + the 3
-  // machines + the interpolator) so `release()` can assert an empty registry
-  // instead of trusting five scattered clear sites.
-  private timers = new TimerRegistry();
-  private buffering = new BufferingTracker((isBuffering) => {
-    this.emit("buffering", { isBuffering });
-  }, this.timers);
-  private watchdog = new TimePosWatchdog(
-    // Why (RC1/RC5): the watchdog polls `time-pos` over IPC — it may only
-    // run once mpv's playback chain is UP for this attempt. `playing` alone
-    // is true from the loadfile on, so polling then queried a track that had
-    // not started yet.
-    () => this.playing && this.chainReady,
-    () =>
-      invoke(TAURI_COMMANDS.mpvGetProperty, { prop: MPV_PROPERTIES.timePos }),
-    (time) => {
-      this.events.onTimeUpdate(time);
-    },
-    this.timers,
-  );
-  private interpolator = new TimeInterpolator(
-    () => this.playing,
-    (time) => {
-      // Interpolated emit: clock + consumer event only — deliberately NOT
-      // watchdog.noteEmit/buffering.onTimeTick, so the watchdog keeps polling
-      // during a push gap (its poll is the truth resync that re-bases this).
-      this.currentTime = time;
-      this.emitTimeupdate(time);
-    },
-    // Why: paused-for-cache stalls keep isPlaying true — gate the synthetic
-    // clock on the spinner so fill/clock freeze instead of running blind.
-    () => this.buffering.isShown(),
-    this.timers,
-  );
+  private readonly volumeCtrl: VolumeController;
+  /** Owns the ONE playback timer registry (R1.5) and the two emit throttle
+   *  windows — assigned first in the constructor, before the machines that
+   *  arm their intervals through its registry. */
+  private readonly playbackTimers: PlaybackTimers;
+  private readonly buffering: BufferingTracker;
+  private readonly watchdog: TimePosWatchdog;
+  private readonly interpolator: TimeInterpolator;
   /**
    * Pinned-playhead self-heal (mpv can freeze time-pos with no end-file/error
    * ever arriving — the clock stops with zero logs and only an app restart
@@ -229,230 +189,279 @@ export class MpvAudioController {
    * spinner whose paused-for-cache=false was lost, reload the stream after a
    * bounded pin, then surface a bounded error the user can retry.
    */
-  private reconciler = new StallReconciler(
-    {
-      isActive: () => this.playing && !this.paused && !this.playbackFinished,
-      isBusy: () => this.seekTarget !== null,
-      queryTruth: () => this.queryStallTruth(),
-      onReconcileBuffering: (buffering) => {
-        this.buffering.reportMpvBuffering(buffering);
-      },
-      onStallRecover: (pinnedTime, attempt) => {
-        this.recoverFromStall(pinnedTime, attempt);
-      },
-      onStallExhausted: () => {
-        this.handleStallExhausted();
-      },
-    },
-    this.timers,
-  );
+  private readonly reconciler: StallReconciler;
+  private readonly events: MpvEventCallbacks;
+  /** Engine lifecycle/connection state (spawn dedupe, epochs, proxy port). */
+  private readonly session: EngineSession;
 
-  private readonly events: MpvEventCallbacks = {
-    onTimeUpdate: (time) => {
-      if (this.seekTarget !== null) {
-        // Seek ack (S1): drop every report that is not close to the target —
-        // queued pre-seek pushes and in-flight watchdog polls both land here,
-        // so this single filter protects the clock, the interpolator base,
-        // first-audio and the spinner tick from stale regressions.
-        if (!isSeekAckReport(time, this.seekTarget)) return;
-        this.clearSeekAck();
-      }
-      this.currentTime = time;
-      // Real time-pos only (see the field comment): the video-output
-      // watchdog reads this as its "audio is actually flowing" proof.
-      this.lastRealTimePos = time;
-      this.interpolator.noteRealTime(time);
-      this.watchdog.noteEmit();
-      this.reconciler.noteTick(time);
-      this.buffering.onTimeTick(time);
-      // Why: only the REAL mpv push path proves audio bytes flow — the
-      // interpolator calls emitTimeupdate directly and never lands here.
-      if (!this.firstAudioEmitted) {
-        this.firstAudioEmitted = true;
-        // Timing: the first REAL time-pos push is the only proof audio bytes
-        // are flowing (the interpolator never lands here), so this is the
-        // honest first-frame milestone — no new Rust event is needed.
-        markPlayback("firstFrame", {
+  /**
+   * Why the collaborators are built here and not as field initializers: they
+   * form a dependency chain — the timer registry must exist before the
+   * machines take it, and `events` must exist before the session that
+   * dispatches into it. Field order used to encode that chain implicitly;
+   * this constructor states it in one place.
+   */
+  constructor() {
+    this.playbackTimers = new PlaybackTimers();
+    this.buffering = new BufferingTracker((isBuffering) => {
+      this.emit("buffering", { isBuffering });
+    }, this.playbackTimers.timerRegistry);
+    this.watchdog = new TimePosWatchdog(
+      // Why (RC1/RC5): the watchdog polls `time-pos` over IPC — it may only
+      // run once mpv's playback chain is UP for this attempt. `playing` alone
+      // is true from the loadfile on, so polling then queried a track that had
+      // not started yet.
+      () => this.playing && this.chainReady,
+      () =>
+        invoke(TAURI_COMMANDS.mpvGetProperty, { prop: MPV_PROPERTIES.timePos }),
+      (time) => {
+        this.events.onTimeUpdate(time);
+      },
+      this.playbackTimers.timerRegistry,
+    );
+    this.interpolator = new TimeInterpolator(
+      () => this.playing,
+      (time) => {
+        // Interpolated emit: clock + consumer event only — deliberately NOT
+        // watchdog.noteEmit/buffering.onTimeTick, so the watchdog keeps
+        // polling during a push gap (its poll is the truth resync that
+        // re-bases this).
+        this.currentTime = time;
+        this.emitTimeupdate(time);
+      },
+      // Why: paused-for-cache stalls keep isPlaying true — gate the synthetic
+      // clock on the spinner so fill/clock freeze instead of running blind.
+      () => this.buffering.isShown(),
+      this.playbackTimers.timerRegistry,
+    );
+    this.reconciler = new StallReconciler(
+      {
+        isActive: () => this.playing && !this.paused && !this.playbackFinished,
+        isBusy: () => this.seekTarget !== null,
+        queryTruth: () => this.queryStallTruth(),
+        onReconcileBuffering: (buffering) => {
+          this.buffering.reportMpvBuffering(buffering);
+        },
+        onStallRecover: (pinnedTime, attempt) => {
+          this.recoverFromStall(pinnedTime, attempt);
+        },
+        onStallExhausted: () => {
+          this.handleStallExhausted();
+        },
+      },
+      this.playbackTimers.timerRegistry,
+    );
+    this.events = {
+      onTimeUpdate: (time) => {
+        if (this.seekTarget !== null) {
+          // Seek ack (S1): drop every report that is not close to the target —
+          // queued pre-seek pushes and in-flight watchdog polls both land here,
+          // so this single filter protects the clock, the interpolator base,
+          // first-audio and the spinner tick from stale regressions.
+          if (!isSeekAckReport(time, this.seekTarget)) return;
+          this.clearSeekAck();
+        }
+        this.currentTime = time;
+        // Real time-pos only (see the field comment): the video-output
+        // watchdog reads this as its "audio is actually flowing" proof.
+        this.lastRealTimePos = time;
+        this.interpolator.noteRealTime(time);
+        this.watchdog.noteEmit();
+        this.reconciler.noteTick(time);
+        this.buffering.onTimeTick(time);
+        // Why: only the REAL mpv push path proves audio bytes flow — the
+        // interpolator calls emitTimeupdate directly and never lands here.
+        if (!this.firstAudioEmitted) {
+          this.firstAudioEmitted = true;
+          // Timing: the first REAL time-pos push is the only proof audio bytes
+          // are flowing (the interpolator never lands here), so this is the
+          // honest first-frame milestone — no new Rust event is needed.
+          markPlayback("firstFrame", {
+            trackId: this.currentTrackId ?? undefined,
+          });
+          this.emit("first-audio", undefined);
+        }
+        this.emitTimeupdate(time);
+      },
+      onDuration: (dur) => {
+        this.duration = dur;
+        this.emit("durationchange", { duration: dur });
+      },
+      onPauseChange: (paused) => {
+        this.paused = paused;
+        // Why (R3): mpv's `pause` is process-global — an observe push can arrive
+        // with no track loaded (spawn), after end-file, or between tracks. Only
+        // an active track may drive the store or arm timers; this.paused above
+        // still records the engine truth unconditionally.
+        const active = this.currentTrackId !== null && !this.playbackFinished;
+        if (paused) {
+          // Stop unconditionally (idempotent): a stray pause=true must never
+          // leave orphan timers behind, even for an inactive engine.
+          // Drop the base: elapsed wall time during the pause must never drift
+          // into the interpolation when playback resumes.
+          this.interpolator.reset();
+          this.watchdog.stop();
+          this.reconciler.stop();
+          // Why (W14): a user pause is NOT buffering — the spinner must turn
+          // off, or the UI spins forever over a paused track.
+          this.buffering.settle();
+          // The user's pause takes over from mpv's cache state: forget the
+          // stall, so a stale "active" stall can neither block the tick-pair
+          // settle nor make the 8s net re-arm forever while the user is paused.
+          this.buffering.clearStall();
+          if (!active) return;
+          this.emit("pause", undefined);
+          this.playing = false;
+        } else {
+          if (!active) return;
+          // Re-sync the tracker with the RAW cache fact: after the resume it
+          // must know whether mpv is stalled NOW (a real stall after the resume
+          // has to show), not what it was when the user paused.
+          this.buffering.reportMpvBuffering(this.lastPausedForCache);
+          // v3: pause=false no longer settles the spinner (S3/S4) — it also
+          // follows a switch-while-paused clearing mpv's global flag, proving
+          // nothing about audio flow. Truth settles via ticks/end-file/mpv.
+          this.emit("play", undefined);
+          this.playing = true;
+          this.watchdog.start();
+          this.reconciler.start();
+          this.interpolator.start();
+        }
+      },
+      onBuffering: (isBuffering) => {
+        this.lastPausedForCache = isBuffering;
+        // Why: a user pause is NOT buffering. mpv computes `paused-for-cache`
+        // from the cache state alone — it does not depend on the user's pause —
+        // so a push can arrive while the user paused. Promoting the spinner
+        // there would misrepresent a deliberate pause as a wait for the cache,
+        // and the UI trusts this signal as the engine's single truth. The raw
+        // fact is kept and replayed on resume.
+        if (this.paused) return;
+        this.buffering.reportMpvBuffering(isBuffering);
+      },
+      onCacheState: (ranges) => {
+        this.cacheRanges = ranges;
+        this.emitProgress();
+      },
+      onFileLoaded: () => {
+        // The load completed: the wedged-chain deadline no longer applies.
+        this.clearLoadDeadline();
+        markPlayback("fileLoaded", {
           trackId: this.currentTrackId ?? undefined,
         });
-        this.emit("first-audio", undefined);
-      }
-      this.emitTimeupdate(time);
-    },
-    onDuration: (dur) => {
-      this.duration = dur;
-      this.emit("durationchange", { duration: dur });
-    },
-    onPauseChange: (paused) => {
-      this.paused = paused;
-      // Why (R3): mpv's `pause` is process-global — an observe push can arrive
-      // with no track loaded (spawn), after end-file, or between tracks. Only
-      // an active track may drive the store or arm timers; this.paused above
-      // still records the engine truth unconditionally.
-      const active = this.currentTrackId !== null && !this.playbackFinished;
-      if (paused) {
-        // Stop unconditionally (idempotent): a stray pause=true must never
-        // leave orphan timers behind, even for an inactive engine.
-        // Drop the base: elapsed wall time during the pause must never drift
-        // into the interpolation when playback resumes.
+        this.applyPendingSeek();
+        // Why: mpv's pause flag does not change across a loadfile replace, so
+        // track N>1 never gets a pause=false event — file-loaded is the moment
+        // the stall reconciler must be (re)armed. The time-pos watchdog is NOT
+        // armed here: only mpv's `playback-restart` proves the chain is up.
+        this.reconciler.start();
+      },
+      onPlaybackRestart: () => {
+        // Why (RC4/RC5): mpv's playback chain is UP for this attempt — the
+        // only proof that playback really started. It dismisses the startup
+        // loader (nothing else may) and arms the time-pos watchdog.
+        this.chainReady = true;
+        this.buffering.onPlaybackStart();
+        this.watchdog.start();
+      },
+      onEndFile: (outcome, mpvError) => {
+        // A reload shutdown is commandeered by the user, not a playback failure:
+        // mpv may report end-file while going down — never auto-advance or
+        // surface an error for it.
+        if (this.reloadInProgress) return;
+        this.playbackFinished = true;
+        this.playing = false;
+        this.clearLoadDeadline();
+        this.clearVideoOutputWatchdog();
         this.interpolator.reset();
+        // Why (S4): the track is terminal — no more ticks can confirm progress,
+        // so the spinner must not ride the 8s safety net (eof and error alike).
+        this.buffering.settle();
         this.watchdog.stop();
         this.reconciler.stop();
-        // Why (W14): a user pause is NOT buffering — the spinner must turn
-        // off, or the UI spins forever over a paused track.
-        this.buffering.settle();
-        // The user's pause takes over from mpv's cache state: forget the
-        // stall, so a stale "active" stall can neither block the tick-pair
-        // settle nor make the 8s net re-arm forever while the user is paused.
-        this.buffering.clearStall();
-        if (!active) return;
-        this.emit("pause", undefined);
-        this.playing = false;
-      } else {
-        if (!active) return;
-        // Re-sync the tracker with the RAW cache fact: after the resume it
-        // must know whether mpv is stalled NOW (a real stall after the resume
-        // has to show), not what it was when the user paused.
-        this.buffering.reportMpvBuffering(this.lastPausedForCache);
-        // v3: pause=false no longer settles the spinner (S3/S4) — it also
-        // follows a switch-while-paused clearing mpv's global flag, proving
-        // nothing about audio flow. Truth settles via ticks/end-file/mpv.
-        this.emit("play", undefined);
-        this.playing = true;
-        this.watchdog.start();
-        this.reconciler.start();
-        this.interpolator.start();
-      }
-    },
-    onBuffering: (isBuffering) => {
-      this.lastPausedForCache = isBuffering;
-      // Why: a user pause is NOT buffering. mpv computes `paused-for-cache`
-      // from the cache state alone — it does not depend on the user's pause —
-      // so a push can arrive while the user paused. Promoting the spinner
-      // there would misrepresent a deliberate pause as a wait for the cache,
-      // and the UI trusts this signal as the engine's single truth. The raw
-      // fact is kept and replayed on resume.
-      if (this.paused) return;
-      this.buffering.reportMpvBuffering(isBuffering);
-    },
-    onCacheState: (ranges) => {
-      this.cacheRanges = ranges;
-      this.emitProgress();
-    },
-    onFileLoaded: () => {
-      // The load completed: the wedged-chain deadline no longer applies.
-      this.clearLoadDeadline();
-      markPlayback("fileLoaded", { trackId: this.currentTrackId ?? undefined });
-      this.applyPendingSeek();
-      // Why: mpv's pause flag does not change across a loadfile replace, so
-      // track N>1 never gets a pause=false event — file-loaded is the moment
-      // the stall reconciler must be (re)armed. The time-pos watchdog is NOT
-      // armed here: only mpv's `playback-restart` proves the chain is up.
-      this.reconciler.start();
-    },
-    onPlaybackRestart: () => {
-      // Why (RC4/RC5): mpv's playback chain is UP for this attempt — the
-      // only proof that playback really started. It dismisses the startup
-      // loader (nothing else may) and arms the time-pos watchdog.
-      this.chainReady = true;
-      this.buffering.onPlaybackStart();
-      this.watchdog.start();
-    },
-    onEndFile: (outcome, mpvError) => {
-      // A reload shutdown is commandeered by the user, not a playback failure:
-      // mpv may report end-file while going down — never auto-advance or
-      // surface an error for it.
-      if (this.reloadInProgress) return;
-      this.playbackFinished = true;
-      this.playing = false;
-      this.clearLoadDeadline();
-      this.clearVideoOutputWatchdog();
-      this.interpolator.reset();
-      // Why (S4): the track is terminal — no more ticks can confirm progress,
-      // so the spinner must not ride the 8s safety net (eof and error alike).
-      this.buffering.settle();
-      this.watchdog.stop();
-      this.reconciler.stop();
-      if (outcome === "eof") {
-        this.emit("ended", undefined);
-        return;
-      }
-      const proxyStatus = this.proxyStatusForCurrentStream();
-      if (classifyEndFileError(mpvError, proxyStatus) === "network") {
-        // Why (R02-1): a transport failure is retryable — do NOT mark the
-        // track broken and do NOT auto-advance (same surface as a failed
-        // command), unlike the terminal format_error path below.
-        this.playbackFailure("end-file-network-error", mpvError);
-        return;
-      }
-      this.emitEndFileError();
-    },
-    onEngineClosed: (cause) => {
-      // The reload shutdown closes the engine on purpose — the "engine died"
-      // surface (log/error/reset) belongs to a real crash, not to the refresh.
-      if (this.reloadInProgress) return;
-      // Why (R02-2): mpv died without an end-file — nothing else tells the
-      // engine; reset lifecycle so the next playTrack respawns via mpv_spawn.
-      logError(`mpv engine closed: ${cause}`);
-      this.session.markEngineClosed();
-      this.clearLoadDeadline();
-      detachListeners(this.unlistenFns);
-      this.unlistenFns = [];
-      this.playbackFinished = true;
-      this.watchdog.stop();
-      this.reconciler.stop();
-      this.interpolator.reset();
-      // playbackFailure dedupes (F8-6): if the command-rejection catch
-      // surfaced this same crash already, this call is the no-op duplicate.
-      // Why `engine_closed`, not `network_interrupted`: the pipe EOF says
-      // nothing about the network — mpv can die on a wedged chain, an OOM or
-      // a sidecar crash mid-download. Labelling it a network loss told the
-      // user to check their connection for a failure that has none. Only the
-      // end-file classification path (classifyEndFileError) speaks about the
-      // network, so `engine_closed` is the honest code here. Recovery is
-      // untouched: the same resets + the next playTrack respawn apply.
-      this.playbackFailure(
-        "mpv-engine-closed",
-        cause,
-        undefined,
-        "engine_closed",
-      );
-    },
-    onMalformed: (detail) => {
-      logWarn(detail);
-    },
-    onVoConfigured: (configured) => {
-      this.voConfigured = configured;
-      if (configured) {
-        // Timing: mpv configures the VO before the first frame can present, so
-        // this observer push is the existing "vo-configured" milestone.
-        markPlayback("vo", { trackId: this.currentTrackId ?? undefined });
-        // The VO is live: the video-output watchdog has nothing left to
-        // watch for this load (a presented first frame implies this too —
-        // mpv configures the VO before the first frame can present — so no
-        // separate first-frame signal is needed here).
-        this.clearVideoOutputWatchdog();
-      }
-    },
-    onCurrentVo: (currentVo) => {
-      this.lastCurrentVo = currentVo;
-    },
-  };
-
-  /** Engine lifecycle/connection state (spawn dedupe, epochs, proxy port). */
-  private readonly session = new EngineSession({
-    events: this.events,
-    noteProxyError: (payload) => {
-      this.noteProxyError(payload);
-    },
-    applyVolume: () => {
-      this.volumeCtrl.apply();
-    },
-    getUnlistenFns: () => this.unlistenFns,
-    setUnlistenFns: (fns) => {
-      this.unlistenFns = fns;
-    },
-  });
+        if (outcome === "eof") {
+          this.emit("ended", undefined);
+          return;
+        }
+        const proxyStatus = this.proxyStatusForCurrentStream();
+        if (classifyEndFileError(mpvError, proxyStatus) === "network") {
+          // Why (R02-1): a transport failure is retryable — do NOT mark the
+          // track broken and do NOT auto-advance (same surface as a failed
+          // command), unlike the terminal format_error path below.
+          this.playbackFailure("end-file-network-error", mpvError);
+          return;
+        }
+        this.emitEndFileError();
+      },
+      onEngineClosed: (cause) => {
+        // The reload shutdown closes the engine on purpose — the "engine died"
+        // surface (log/error/reset) belongs to a real crash, not to the refresh.
+        if (this.reloadInProgress) return;
+        // Why (R02-2): mpv died without an end-file — nothing else tells the
+        // engine; reset lifecycle so the next playTrack respawns via mpv_spawn.
+        logError(`mpv engine closed: ${cause}`);
+        this.session.markEngineClosed();
+        this.clearLoadDeadline();
+        detachListeners(this.unlistenFns);
+        this.unlistenFns = [];
+        this.playbackFinished = true;
+        this.watchdog.stop();
+        this.reconciler.stop();
+        this.interpolator.reset();
+        // playbackFailure dedupes (F8-6): if the command-rejection catch
+        // surfaced this same crash already, this call is the no-op duplicate.
+        // Why `engine_closed`, not `network_interrupted`: the pipe EOF says
+        // nothing about the network — mpv can die on a wedged chain, an OOM or
+        // a sidecar crash mid-download. Labelling it a network loss told the
+        // user to check their connection for a failure that has none. Only the
+        // end-file classification path (classifyEndFileError) speaks about the
+        // network, so `engine_closed` is the honest code here. Recovery is
+        // untouched: the same resets + the next playTrack respawn apply.
+        this.playbackFailure(
+          "mpv-engine-closed",
+          cause,
+          undefined,
+          "engine_closed",
+        );
+      },
+      onMalformed: (detail) => {
+        logWarn(detail);
+      },
+      onVoConfigured: (configured) => {
+        this.voConfigured = configured;
+        if (configured) {
+          // Timing: mpv configures the VO before the first frame can present, so
+          // this observer push is the existing "vo-configured" milestone.
+          markPlayback("vo", { trackId: this.currentTrackId ?? undefined });
+          // The VO is live: the video-output watchdog has nothing left to
+          // watch for this load (a presented first frame implies this too —
+          // mpv configures the VO before the first frame can present — so no
+          // separate first-frame signal is needed here).
+          this.clearVideoOutputWatchdog();
+        }
+      },
+      onCurrentVo: (currentVo) => {
+        this.lastCurrentVo = currentVo;
+      },
+    };
+    this.session = new EngineSession({
+      events: this.events,
+      noteProxyError: (payload) => {
+        this.noteProxyError(payload);
+      },
+      applyVolume: () => {
+        this.volumeCtrl.apply();
+      },
+      getUnlistenFns: () => this.unlistenFns,
+      setUnlistenFns: (fns) => {
+        this.unlistenFns = fns;
+      },
+    });
+    this.volumeCtrl = new VolumeController({
+      isEngineStarted: () => this.session.isStarted,
+      sendCommand: (cmd) => this.sendCommand(cmd),
+    });
+  }
 
   /** Read-only observability bridge: the epoch/conn state lives in the
    *  session, but guard tests pin its resets through these property reads. */
@@ -499,13 +508,13 @@ export class MpvAudioController {
   }
 
   private emitTimeupdate(time: number): void {
-    throttled(this.throttle.lastTimeUpdate, () => {
+    this.playbackTimers.emitTimeUpdateThrottled(() => {
       this.emit("timeupdate", { currentTime: time, duration: this.duration });
     });
   }
 
   private emitProgress(): void {
-    throttled(this.throttle.lastProgressEmit, () => {
+    this.playbackTimers.emitProgressThrottled(() => {
       this.emit("progress", undefined);
     });
   }
@@ -592,7 +601,7 @@ export class MpvAudioController {
     this.pendingSeek = startTime ?? null;
     // Why: a new track invalidates any seek filter from the previous one.
     this.clearSeekAck();
-    this.throttle = freshThrottleClocks();
+    this.playbackTimers.resetForTrack();
     // Why: a new track has produced no audio yet — re-arm first-audio.
     this.firstAudioEmitted = false;
     // mpv's pause flag is process-global and a loadfile never resets it: a
@@ -623,7 +632,6 @@ export class MpvAudioController {
     // PREVIOUS track already awaiting its IPC reply can never land on this
     // one (onFileLoaded re-arms for the new track).
     this.watchdog.stop();
-    this.clearLoadDeadline();
     this.armLoadDeadline(track.id);
     // Video-output watchdog (audio -> video black screen): a new track gets
     // a fresh retry budget only when it is a DIFFERENT track — the retry
@@ -909,12 +917,12 @@ export class MpvAudioController {
 
   /** Live playback timers (R1.5) — 0 after release(), by invariant. */
   public activeTimerCount(): number {
-    return this.timers.activeTimerCount();
+    return this.playbackTimers.activeTimerCount();
   }
 
   /** Names of the live playback timers, for tests/diagnostics (R1.5). */
   public activeTimerNames(): string[] {
-    return this.timers.activeTimerNames();
+    return this.playbackTimers.activeTimerNames();
   }
 
   public release(): void {
@@ -1005,11 +1013,10 @@ export class MpvAudioController {
     // Stop first (kills the interval), then a clean slate for the next engine.
     this.reconciler.stop();
     this.reconciler.reset();
-    this.clearLoadDeadline();
+    this.playbackTimers.release();
     this.clearVideoOutputWatchdog();
     this.loadRestarts = 0;
     this.interpolator.reset();
-    this.throttle = freshThrottleClocks();
   }
 
   /**
@@ -1022,21 +1029,16 @@ export class MpvAudioController {
     this.currentTime = target;
     // Snap the UI immediately: `last === 0` is the throttle's force-emit
     // sentinel, so the clock never sits on the old position after a drag.
-    this.throttle.lastTimeUpdate.last = 0;
+    this.playbackTimers.forceNextTimeUpdate();
     this.emitTimeupdate(target);
     // Why: reset() drops the pre-seek interpolation base (E1); start() keeps
     // the synthetic clock alive afterwards, silent until the ack resyncs it
     // (same reset+start pattern as beginTrack).
     this.interpolator.reset();
     this.interpolator.start();
-    this.seekFailsafe = this.timers.setTimeout(
-      "seek-failsafe",
-      () => {
-        this.seekFailsafe = null;
-        this.seekTarget = null;
-      },
-      SEEK_ACK_TIMEOUT_MS,
-    );
+    this.playbackTimers.armSeekFailsafe(SEEK_ACK_TIMEOUT_MS, () => {
+      this.seekTarget = null;
+    });
     this.buffering.request();
     void this.sendCommand([
       MPV_COMMANDS.seek,
@@ -1053,10 +1055,7 @@ export class MpvAudioController {
   /** Drops the seek-ack filter + its failsafe (ack, new track, release). */
   private clearSeekAck(): void {
     this.seekTarget = null;
-    if (this.seekFailsafe !== null) {
-      this.timers.clearTimeout(this.seekFailsafe);
-      this.seekFailsafe = null;
-    }
+    this.playbackTimers.clearSeekFailsafe();
   }
 
   private applyPendingSeek(): void {
@@ -1149,27 +1148,21 @@ export class MpvAudioController {
    *  chain and restarts the sidecar (the only proven cure). */
   private armLoadDeadline(trackId: string): void {
     this.clearLoadDeadline();
+    // Why (F8-1): the epoch this deadline belongs to is captured BEFORE the
+    // arm — a fire must be attributed to the session it was armed under.
     const epoch = this.session.epoch;
-    this.loadDeadline = this.timers.setTimeout(
-      "load-deadline",
-      () => {
-        this.loadDeadline = null;
-        // Timing: the watchdog fired before any first frame — close the
-        // timeline now (this is the "watchdog fire" terminal event). A
-        // deadline restart that later succeeds cannot re-open it: the marks
-        // are gone, and the restart's own beginTrack saw the same track id.
-        finishPlaybackTimeline("load-deadline");
-        void this.onLoadDeadline(trackId, epoch);
-      },
-      LOADFILE_DEADLINE_MS,
-    );
+    this.playbackTimers.armLoadDeadline(LOADFILE_DEADLINE_MS, () => {
+      // Timing: the watchdog fired before any first frame — close the
+      // timeline now (this is the "watchdog fire" terminal event). A
+      // deadline restart that later succeeds cannot re-open it: the marks
+      // are gone, and the restart's own beginTrack saw the same track id.
+      finishPlaybackTimeline("load-deadline");
+      void this.onLoadDeadline(trackId, epoch);
+    });
   }
 
   private clearLoadDeadline(): void {
-    if (this.loadDeadline !== null) {
-      this.timers.clearTimeout(this.loadDeadline);
-      this.loadDeadline = null;
-    }
+    this.playbackTimers.clearLoadDeadline();
   }
 
   /** Arm the video-output watchdog for a video load (no-op for audio).
@@ -1187,20 +1180,13 @@ export class MpvAudioController {
       attempt: this.loadAttemptSeq,
       epoch: this.session.epoch,
     };
-    this.videoOutputWatchdog = this.timers.setTimeout(
-      "video-output-watchdog",
-      () => {
-        void this.onVideoOutputWatchdog();
-      },
-      VIDEO_OUTPUT_WATCHDOG_MS,
-    );
+    this.playbackTimers.armVideoOutputWatchdog(VIDEO_OUTPUT_WATCHDOG_MS, () => {
+      void this.onVideoOutputWatchdog();
+    });
   }
 
   private clearVideoOutputWatchdog(): void {
-    if (this.videoOutputWatchdog !== null) {
-      this.timers.clearTimeout(this.videoOutputWatchdog);
-      this.videoOutputWatchdog = null;
-    }
+    this.playbackTimers.clearVideoOutputWatchdog();
     this.videoOutputWatchdogArmed = null;
   }
 
@@ -1249,7 +1235,6 @@ export class MpvAudioController {
   private async onVideoOutputWatchdog(): Promise<void> {
     const armed = this.videoOutputWatchdogArmed;
     this.videoOutputWatchdogArmed = null;
-    this.videoOutputWatchdog = null;
     if (armed === null) return;
     if (
       !this.videoOutputWatchdogStillArmed(
