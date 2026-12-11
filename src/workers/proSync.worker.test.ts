@@ -17,6 +17,7 @@ import { syncRetry } from "./syncState";
 import { performDeltaSync } from "./deltaSync";
 import { performFullSync } from "./fullSync";
 import { partitionClassifiableFiles } from "./driveMapping";
+import { getMediaListChains, type MediaListChainId } from "../utils/audioQuery";
 import {
   buildParentToChildren,
   buildSearchIndex,
@@ -324,37 +325,26 @@ describe("full-sync cleanup of non-playable rows", () => {
       },
     ]);
 
-    const posted: Array<{ type: string }> = [];
-    vi.stubGlobal("self", {
-      postMessage: (msg: { type: string }) => {
-        posted.push(msg);
-      },
+    const { posted } = stubFullSyncRoutes({
+      audio: [
+        () =>
+          new Response(
+            JSON.stringify({
+              files: [
+                {
+                  id: "flac2",
+                  name: "new.flac",
+                  mimeType: "audio/flac",
+                  parents: ["root"],
+                  size: "3",
+                  modifiedTime: "2026-01-01T00:00:00.000Z",
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+      ],
     });
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-1" }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            files: [
-              {
-                id: "flac2",
-                name: "new.flac",
-                mimeType: "audio/flac",
-                parents: ["root"],
-                size: "3",
-                modifiedTime: "2026-01-01T00:00:00.000Z",
-              },
-            ],
-          }),
-          { status: 200 },
-        ),
-      );
-    vi.stubGlobal("fetch", fetchMock);
 
     await handleWorkerMessage({
       data: { type: "sync", token: "test-token", userEmail: FIXTURE_EMAIL },
@@ -410,20 +400,17 @@ describe("full-sync cleanup of non-playable rows", () => {
       },
     ]);
 
-    const posted = stubSelfWithTokenReply("fresh-token");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-scope" }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ files: [audioFileRow("flac-A")] }), {
-          status: 200,
-        }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
+    const { posted } = stubFullSyncRoutes(
+      {
+        audio: [
+          () =>
+            new Response(JSON.stringify({ files: [audioFileRow("flac-A")] }), {
+              status: 200,
+            }),
+        ],
+      },
+      { startToken: "start-scope" },
+    );
 
     await handleWorkerMessage({
       data: { type: "sync", token: "tok-scope", userEmail: FIXTURE_EMAIL },
@@ -757,6 +744,70 @@ function stubSelfWithRefreshFailedReply(): Array<{ type: string }> {
   return posted;
 }
 
+// A full-sync `files.list` request names its listing chain through `q`, so the
+// mock routes on that (exact match against getMediaListChains()) instead of on
+// call order: the three chains page in parallel, and an order-based queue would
+// hand one chain another chain's page. Each chain owns a queue of reply
+// factories; an exhausted queue answers an empty page, so a chain the test does
+// not care about simply finishes. The startPageToken endpoint is answered
+// separately (default "start-1").
+type FullSyncReply = () => Response;
+
+const FULL_SYNC_CHAIN_BY_QUERY = new Map(
+  getMediaListChains().map((chain) => [chain.query, chain.id]),
+);
+
+function fullSyncChainId(url: URL): MediaListChainId | undefined {
+  return FULL_SYNC_CHAIN_BY_QUERY.get(url.searchParams.get("q") ?? "");
+}
+
+function stubFullSyncRoutes(
+  routes: Partial<Record<MediaListChainId, FullSyncReply[]>>,
+  options: { startToken?: string; freshToken?: string } = {},
+) {
+  const posted: Array<{ type: string }> = [];
+  const { startToken = "start-1", freshToken } = options;
+  vi.stubGlobal("self", {
+    postMessage: (msg: { type: string }) => {
+      posted.push(msg);
+      if (freshToken !== undefined && msg.type === "TOKEN_EXPIRED") {
+        setTimeout(() => {
+          void handleWorkerMessage({
+            data: { type: "token", token: freshToken },
+          } as MessageEvent);
+        }, 0);
+      }
+    },
+  });
+
+  const queues = new Map<MediaListChainId, FullSyncReply[]>();
+  for (const chain of getMediaListChains()) {
+    const queue = routes[chain.id];
+    if (queue !== undefined) queues.set(chain.id, [...queue]);
+  }
+
+  const fetchMock = vi.fn().mockImplementation((input: string) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/startPageToken")) {
+      return Promise.resolve(
+        new Response(JSON.stringify({ startPageToken: startToken }), {
+          status: 200,
+        }),
+      );
+    }
+    const chainId = fullSyncChainId(url);
+    const reply =
+      chainId === undefined ? undefined : queues.get(chainId)?.shift();
+    return Promise.resolve(
+      reply
+        ? reply()
+        : new Response(JSON.stringify({ files: [] }), { status: 200 }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return { posted, fetchMock };
+}
+
 describe("full-sync retries the same page after a mid-sync 401 refresh", () => {
   afterEach(async () => {
     vi.unstubAllGlobals();
@@ -766,32 +817,28 @@ describe("full-sync retries the same page after a mid-sync 401 refresh", () => {
 
   it("syncs ALL pages when the FIRST page hits 401 and the token refresh succeeds", async () => {
     await resetSyncTables();
-    const posted = stubSelfWithTokenReply("fresh-token");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-1" }), {
-          status: 200,
-        }),
-      )
-      // First files page arrives stale — the main thread refreshes the token.
-      .mockResolvedValueOnce(new Response("{}", { status: 401 }))
-      // Same page retried with the fresh token; two pages total this run.
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            files: [audioFileRow("p1a")],
-            nextPageToken: "pg2",
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ files: [audioFileRow("p2a")] }), {
-          status: 200,
-        }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
+    const { posted, fetchMock } = stubFullSyncRoutes(
+      {
+        audio: [
+          // First files page arrives stale — the main thread refreshes the token.
+          () => new Response("{}", { status: 401 }),
+          // Same page retried with the fresh token; two pages total this run.
+          () =>
+            new Response(
+              JSON.stringify({
+                files: [audioFileRow("p1a")],
+                nextPageToken: "pg2",
+              }),
+              { status: 200 },
+            ),
+          () =>
+            new Response(JSON.stringify({ files: [audioFileRow("p2a")] }), {
+              status: 200,
+            }),
+        ],
+      },
+      { freshToken: "fresh-token" },
+    );
 
     await handleWorkerMessage({
       data: { type: "sync", token: "tok-a", userEmail: FIXTURE_EMAIL },
@@ -801,8 +848,13 @@ describe("full-sync retries the same page after a mid-sync 401 refresh", () => {
     expect(await db.files.get([FIXTURE_EMAIL, "p2a"])).toBeDefined();
     expect(posted).toContainEqual({ type: "SYNC_PROGRESS" });
     expect(posted).toContainEqual({ type: "SYNC_COMPLETE" });
-    // startPageToken lookup + page 1 twice (401 then same-page retry) + page 2.
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    // Page 1 twice (401 then same-page retry) carrying the SAME (absent) token,
+    // then page 2 with its own nextPageToken — the retry never skips a page.
+    const audioPages = fetchMock.mock.calls
+      .map((call) => new URL(String(call[0])))
+      .filter((url) => fullSyncChainId(url) === "audio")
+      .map((url) => url.searchParams.get("pageToken"));
+    expect(audioPages).toEqual([null, null, "pg2"]);
     expect(await db.syncState.get(START_PAGE_TOKEN_KEY_LOCAL)).toEqual(
       expect.objectContaining({ value: "start-1" }),
     );
@@ -866,30 +918,27 @@ describe("sync storage invariant (no root fallback for unverified parents)", () 
 
   it("does not persist a buildOwnerRow row whose Drive response omits parents", async () => {
     await resetSyncTables();
-    const posted = stubSelfWithTokenReply("fresh-token");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-inv" }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            files: [
-              {
-                id: "no-parent",
-                name: "no-parent.mp3",
-                mimeType: "audio/mpeg",
-              },
-              audioFileRow("with-parent"),
-            ],
-          }),
-          { status: 200 },
-        ),
-      );
-    vi.stubGlobal("fetch", fetchMock);
+    const { posted } = stubFullSyncRoutes(
+      {
+        audio: [
+          () =>
+            new Response(
+              JSON.stringify({
+                files: [
+                  {
+                    id: "no-parent",
+                    name: "no-parent.mp3",
+                    mimeType: "audio/mpeg",
+                  },
+                  audioFileRow("with-parent"),
+                ],
+              }),
+              { status: 200 },
+            ),
+        ],
+      },
+      { startToken: "start-inv" },
+    );
 
     await handleWorkerMessage({
       data: { type: "sync", token: "tok-inv", userEmail: FIXTURE_EMAIL },
@@ -1032,30 +1081,27 @@ describe("parentless-skip telemetry (intentional skip, not a failure)", () => {
   it("full-sync: emits ONE parentless-skip telemetry line per page and still completes", async () => {
     await resetSyncTables();
     vi.mocked(captureError).mockClear();
-    const posted = stubSelfWithTokenReply("fresh-token");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-s07-fs" }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            files: [
-              {
-                id: "s07-fs-orphan",
-                name: "fs-orphan.mp3",
-                mimeType: "audio/mpeg",
-              },
-              audioFileRow("s07-fs-parented"),
-            ],
-          }),
-          { status: 200 },
-        ),
-      );
-    vi.stubGlobal("fetch", fetchMock);
+    const { posted } = stubFullSyncRoutes(
+      {
+        audio: [
+          () =>
+            new Response(
+              JSON.stringify({
+                files: [
+                  {
+                    id: "s07-fs-orphan",
+                    name: "fs-orphan.mp3",
+                    mimeType: "audio/mpeg",
+                  },
+                  audioFileRow("s07-fs-parented"),
+                ],
+              }),
+              { status: 200 },
+            ),
+        ],
+      },
+      { startToken: "start-s07-fs" },
+    );
 
     await handleWorkerMessage({
       data: { type: "sync", token: "tok-s07-fs", userEmail: FIXTURE_EMAIL },
@@ -1077,20 +1123,17 @@ describe("parentless-skip telemetry (intentional skip, not a failure)", () => {
   it("emits NO parentless-skip line when every row has a provable parent", async () => {
     await resetSyncTables();
     vi.mocked(captureError).mockClear();
-    const posted = stubSelfWithTokenReply("fresh-token");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-s07-ok" }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ files: [audioFileRow("s07-ok")] }), {
-          status: 200,
-        }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
+    const { posted } = stubFullSyncRoutes(
+      {
+        audio: [
+          () =>
+            new Response(JSON.stringify({ files: [audioFileRow("s07-ok")] }), {
+              status: 200,
+            }),
+        ],
+      },
+      { startToken: "start-s07-ok" },
+    );
 
     await handleWorkerMessage({
       data: { type: "sync", token: "tok-s07-ok", userEmail: FIXTURE_EMAIL },
@@ -1188,25 +1231,21 @@ describe("full-sync reports SYNC_ERROR when a pagination page returns an HTTP fa
 
   it("mid-pagination 400: posts SYNC_ERROR (never COMPLETE), does NOT persist the fresh start token, keeps page-1 rows", async () => {
     await resetSyncTables();
-    const posted = stubSelfWithTokenReply("fresh-token");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-1" }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            files: [audioFileRow("p1a")],
-            nextPageToken: "pg2",
-          }),
-          { status: 200 },
-        ),
-      )
-      .mockResolvedValueOnce(new Response("{}", { status: 400 }));
-    vi.stubGlobal("fetch", fetchMock);
+    const { posted } = stubFullSyncRoutes({
+      folders: [
+        () =>
+          new Response(
+            JSON.stringify({
+              files: [audioFileRow("p1a")],
+              nextPageToken: "pg2",
+            }),
+            { status: 200 },
+          ),
+        // Mid-chain token issued by THIS pass: a 400 here is a failure, not a
+        // stale-checkpoint restart.
+        () => new Response("{}", { status: 400 }),
+      ],
+    });
 
     await handleWorkerMessage({
       data: { type: "sync", token: "tok-mid400", userEmail: FIXTURE_EMAIL },
@@ -1235,19 +1274,19 @@ describe("full-sync reports SYNC_ERROR when a pagination page returns an HTTP fa
         userEmail: FIXTURE_EMAIL,
       },
     ]);
-    const posted = stubSelfWithTokenReply("fresh-token");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-2" }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(new Response("{}", { status: 400 }));
-    vi.stubGlobal("fetch", fetchMock);
+    const { posted } = stubFullSyncRoutes(
+      {
+        audio: [() => new Response("{}", { status: 400 })],
+      },
+      { startToken: "start-2" },
+    );
 
     await handleWorkerMessage({
-      data: { type: "sync", token: "tok-first400" },
+      data: {
+        type: "sync",
+        token: "tok-first400",
+        userEmail: FIXTURE_EMAIL,
+      },
     } as MessageEvent);
 
     expect(posted).toContainEqual({ type: "SYNC_ERROR" });
@@ -1657,20 +1696,17 @@ describe("sync stamps every row with the userEmail from the wire frame", () => {
 
   it("full-sync persists rows under [userEmail+id] from the message, never under 'default'", async () => {
     await resetSyncTables();
-    const posted = stubSelfWithTokenReply("fresh-token");
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ startPageToken: "start-a" }), {
-          status: 200,
-        }),
-      )
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ files: [audioFileRow("ua1")] }), {
-          status: 200,
-        }),
-      );
-    vi.stubGlobal("fetch", fetchMock);
+    const { posted } = stubFullSyncRoutes(
+      {
+        audio: [
+          () =>
+            new Response(JSON.stringify({ files: [audioFileRow("ua1")] }), {
+              status: 200,
+            }),
+        ],
+      },
+      { startToken: "start-a" },
+    );
 
     await handleWorkerMessage({
       data: { type: "sync", token: "tok-owner", userEmail: WIRE_EMAIL },
@@ -2616,22 +2652,16 @@ describe("full-sync classification precondition (S-02)", () => {
     vi.clearAllMocks();
   });
 
-  // Full-sync pass with one files page: the start-page token, then the page.
-  function stubFullSyncPages(files: Array<Record<string, unknown>>): void {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockImplementation((url: string) => {
-        if (url.includes("startPageToken")) {
-          return Promise.resolve(
-            new Response(JSON.stringify({ startPageToken: "start-s02" }), {
-              status: 200,
-            }),
-          );
-        }
-        return Promise.resolve(
-          new Response(JSON.stringify({ files }), { status: 200 }),
-        );
-      }),
+  // Full-sync pass with one files page in the AUDIO chain (the other two
+  // chains answer empty pages). Routed by `q`, never by call order: the chains
+  // page in parallel, and the unclassifiable bucket must be logged exactly once
+  // per page (an order-based mock would feed the same page to all three).
+  function stubFullSyncPages(files: Array<Record<string, unknown>>) {
+    return stubFullSyncRoutes(
+      {
+        audio: [() => new Response(JSON.stringify({ files }), { status: 200 })],
+      },
+      { startToken: "start-s02" },
     );
   }
 
@@ -2664,8 +2694,7 @@ describe("full-sync classification precondition (S-02)", () => {
       await resetSyncTables();
       const seeded = legacyMalformedFolderRow("s02-folder", "Album");
       await db.files.put(seeded);
-      const posted = stubSelfWithTokenReply("fresh-token");
-      stubFullSyncPages([
+      const { posted } = stubFullSyncPages([
         {
           id: "s02-folder",
           name: "Album",
@@ -2715,8 +2744,7 @@ describe("full-sync classification precondition (S-02)", () => {
 
   it("never writes a row for an unclassifiable file with no prior row (absent mimeType)", async () => {
     await resetSyncTables();
-    const posted = stubSelfWithTokenReply("fresh-token");
-    stubFullSyncPages([
+    const { posted } = stubFullSyncPages([
       { id: "s02-ghost", name: "Ghost Folder", parents: ["root"] },
     ]);
 
@@ -2745,8 +2773,7 @@ describe("full-sync classification precondition (S-02)", () => {
         userEmail: S02_OWNER,
       },
     ]);
-    const posted = stubSelfWithTokenReply("fresh-token");
-    stubFullSyncPages([
+    const { posted } = stubFullSyncPages([
       { id: "s02-nameless", mimeType: "audio/mpeg", parents: ["root"] },
       {
         id: "s02-playable",

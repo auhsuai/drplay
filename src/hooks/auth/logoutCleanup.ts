@@ -17,6 +17,7 @@ import { stopProSyncWorker } from "../../utils/proSyncManager";
 import { discardAllUploads } from "../../utils/uploadQueue";
 import { wipeUploadFolderMapsForUser } from "../../utils/uploadFolderMapStore";
 import { wipeUploadSessionsForUser } from "../../utils/uploadSessionStore";
+import { clearFullSyncCheckpoint } from "../../workers/fullSyncCheckpoint";
 import {
   ACCESS_TOKEN_KEY,
   DEFAULT_USER_EMAIL,
@@ -194,6 +195,15 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
       `Failed to delete sync startPageToken — continuing logout: ${classifyError(e)}`,
     );
   });
+
+  // Full-sync resume data is account-scoped for the same reason: it holds the
+  // interrupted pass's start token and per-chain page cursors. Left behind,
+  // the NEXT login would resume the previous account's listing pass against
+  // its own fresh mirror. Same best-effort contract as the cursor delete above
+  // (clearFullSyncCheckpoint logs a warn itself and never rejects), so a
+  // Dexie hiccup cannot break logout. Imported from the checkpoint module only
+  // — the rest of the worker pipeline stays out of the main-thread bundle.
+  void clearFullSyncCheckpoint();
 
   if (tokenToRevoke) {
     try {
