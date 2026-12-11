@@ -3236,6 +3236,23 @@ async fn stream_into_part(
                 return Ok(StreamOutcome::Retryable(e));
             }
         };
+        // Hard cap on the body: a server is free to send more bytes than the
+        // length it declared (chunked, or a `Content-Length`/metadata that
+        // lies). Without this, the `.part` grows until the volume is full —
+        // and the part is kept on error by design, so the volume stays full.
+        // The over-limit chunk is never written. Retrying cannot fix a server
+        // that keeps sending, so this is fatal, not retryable.
+        let declared = req.expected_size.or(total);
+        if let Some(limit) = declared {
+            let grown = downloaded.saturating_add(chunk.len() as u64);
+            if grown > limit {
+                let _ = writer.flush().await;
+                return Err(FileDownloadError::SizeMismatch {
+                    expected: limit,
+                    actual: grown,
+                });
+            }
+        }
         writer
             .write_all(&chunk)
             .await
@@ -4449,6 +4466,82 @@ mod tests {
                 }
             ),
             "{err:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server that keeps sending bytes with no body-length field to stop it
+    /// must be cut off at the declared size instead of filling the volume: the
+    /// over-limit chunk is never written and the part is left at or below the
+    /// cap (the error contract keeps it, it is not deleted).
+    #[tokio::test]
+    async fn an_overlong_body_never_grows_the_part_past_the_declared_size() {
+        let dir = temp_dir("overlong_body");
+        let dest = dir.join("song.mp3");
+        let r = req(&dest);
+
+        // `total` is the only length known here (no `expected_size`).
+        let transport = Arc::new(StubTransport {
+            body: vec![b'x'; 20],
+            status: 200,
+            content_range_start: None,
+            total: Some(10),
+            fail_after_chunks: None,
+            error_detail: None,
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+        let control = Arc::new(DownloadControl::new());
+        let err = download_file(&*transport, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect_err("a body that outgrows the declared length must fail");
+        assert!(
+            matches!(err, FileDownloadError::SizeMismatch { expected: 10, .. }),
+            "{err:?}"
+        );
+        assert!(!dest.exists(), "an overlong body must never be published");
+        let part_len = std::fs::metadata(part_path_for(&dest))
+            .expect("the part survives the fatal size error")
+            .len();
+        assert!(
+            part_len <= 10,
+            "the over-limit chunk reached the volume: {part_len} bytes"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Same cap when the transport lies about the length (no `total` at all)
+    /// and only `expected_size` knows where the body has to stop.
+    #[tokio::test]
+    async fn an_overlong_body_is_capped_by_expected_size_alone() {
+        let dir = temp_dir("overlong_expected_size");
+        let dest = dir.join("song.mp3");
+        let mut r = req(&dest);
+        r.expected_size = Some(10);
+
+        let transport = Arc::new(StubTransport {
+            body: vec![b'x'; 20],
+            status: 200,
+            content_range_start: None,
+            total: None,
+            fail_after_chunks: None,
+            error_detail: None,
+            calls: Arc::new(AtomicUsize::new(0)),
+        });
+        let control = Arc::new(DownloadControl::new());
+        let err = download_file(&*transport, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect_err("a body that outgrows the expected size must fail");
+        assert!(
+            matches!(err, FileDownloadError::SizeMismatch { expected: 10, .. }),
+            "{err:?}"
+        );
+        assert!(!dest.exists(), "an overlong body must never be published");
+        let part_len = std::fs::metadata(part_path_for(&dest))
+            .expect("the part survives the fatal size error")
+            .len();
+        assert!(
+            part_len <= 10,
+            "the over-limit chunk reached the volume: {part_len} bytes"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
