@@ -24,6 +24,11 @@ and reported.
 
 ## Deliberately kept
 
+> Follow-up (2026-12-11, commits `35b361c` / `b3ede5f`): the timer/throttle and
+> seek-ack groups were later split by an **ownership** refactor — see
+> `docs/refactor-mpv-audio-ownership.md`. The analysis below records why the
+> move-only attempt had to stop, not the final state.
+
 **`src/lib/mpvAudio.ts` (timer/seek/stall group).** Two hard criteria fail:
 
 - `timers` is one registry shared by `buffering`, `watchdog`, `interpolator` and
