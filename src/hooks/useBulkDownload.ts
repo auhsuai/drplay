@@ -2,10 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
 import { getValidToken } from "../utils/apiClient";
-import {
-  getEffectiveDownloadPath,
-  getCustomDownloadPath,
-} from "../utils/downloadPath";
+import { getEffectiveDownloadPath } from "../utils/downloadPath";
 import {
   classifyDownloadError,
   downloadErrorMessage,
@@ -457,16 +454,19 @@ export function useBulkDownload(t: TFunction) {
       if (!freshToken) throw new Error("unauthorized: no valid token");
       const dir = await getEffectiveDownloadPath();
       destDirRef.current = dir;
-      if (getCustomDownloadPath()) {
-        try {
-          await invoke("register_download_path", { path: dir });
-        } catch (scopeErr: unknown) {
-          void captureError({
-            level: "warn",
-            source: "useBulkDownload",
-            message: `Failed to extend fs scope for custom download dir: ${scopeErr instanceof Error ? scopeErr.message : String(scopeErr)}`,
-          });
-        }
+      try {
+        // Always: the Rust commands confine writes to the root registered
+        // here, so a stale root must not be possible when the user switches
+        // back to the default folder. Also extends the fs scope for a custom
+        // dir (runtime scope extension, tauri_plugin_fs::FsExt); a failure
+        // surfaces at the start command, never blocks the job here.
+        await invoke("register_download_path", { path: dir });
+      } catch (scopeErr: unknown) {
+        void captureError({
+          level: "warn",
+          source: "useBulkDownload",
+          message: `Failed to extend fs scope for the download dir: ${scopeErr instanceof Error ? scopeErr.message : String(scopeErr)}`,
+        });
       }
       const plan = await resolvePlan(freshToken, controller.signal);
       planRef.current = plan;

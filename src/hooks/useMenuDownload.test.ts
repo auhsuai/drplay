@@ -260,12 +260,16 @@ describe("useMenuDownload custom download path", () => {
     );
   });
 
-  it("does NOT call register_download_path when using the default download dir", async () => {
+  it("registers the default download dir too, so the Rust root cannot go stale", async () => {
     await runDownload();
 
-    expect(
-      mockedInvoke.mock.calls.some((c) => c[0] === "register_download_path"),
-    ).toBe(false);
+    const registerCall = mockedInvoke.mock.calls.find(
+      (c) => c[0] === "register_download_path",
+    );
+    expect(registerCall).toEqual([
+      "register_download_path",
+      { path: "C:\\Downloads" },
+    ]);
     expect(
       mockedInvoke.mock.calls.some((c) => c[0] === "start_file_download"),
     ).toBe(true);

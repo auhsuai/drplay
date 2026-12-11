@@ -155,6 +155,10 @@ fn register_download_path(app: tauri::AppHandle, path: String) -> Result<(), Str
     scope
         .allow_directory(path, true)
         .map_err(|e| format!("failed to extend fs scope for download dir: {e}"))?;
+    // The fs scope only steers the fs plugin; the Rust download commands write
+    // through std/tokio fs, so they need the root itself. Keeping the canonical
+    // form here means a later symlink swap cannot move the comparison target.
+    crate::file_download::set_download_root(canonical);
     Ok(())
 }
 

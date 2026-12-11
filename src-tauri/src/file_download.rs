@@ -81,7 +81,7 @@
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -3354,6 +3354,288 @@ fn map_io_error(action: &str, err: std::io::Error) -> FileDownloadError {
 }
 
 // ---------------------------------------------------------------------------
+// Download root containment
+// ---------------------------------------------------------------------------
+
+/// The directory the user registered for downloads (`register_download_path`).
+///
+/// `None` until the frontend registers one. The tauri fs scope widened there is
+/// consulted only by the fs *plugin*; a plain `std::fs` / `tokio::fs` call in
+/// this module never sees it, so every command that creates a path keeps its
+/// own containment check against this root.
+static DOWNLOAD_ROOT: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+
+fn download_root_slot() -> &'static Mutex<Option<PathBuf>> {
+    DOWNLOAD_ROOT.get_or_init(|| Mutex::new(None))
+}
+
+/// Records the canonical download root the commands must stay inside.
+///
+/// A poisoned lock still holds the last written root; recovering it is safer
+/// than panicking inside a command that is only reading it.
+pub(crate) fn set_download_root(root: PathBuf) {
+    let mut slot = download_root_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *slot = Some(root);
+}
+
+/// Forgets the registered root (tests only: the process-wide root must not
+/// leak from one test into another).
+#[cfg(test)]
+pub(crate) fn clear_download_root() {
+    let mut slot = download_root_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *slot = None;
+}
+
+/// The download root registered by the frontend, if any.
+pub(crate) fn download_root() -> Option<PathBuf> {
+    download_root_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Device names Windows maps to something other than a file, with any
+/// extension (`CON.mp3` writes to the console). Reserved in every component,
+/// not just the last one: `CON\song.mp3` is refused by the OS too.
+const RESERVED_DEVICE_NAMES: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// Characters NTFS refuses in a name (`:` also covers the alternate-data-stream
+/// syntax) plus the wildcards a Windows API would expand.
+const FORBIDDEN_NAME_CHARS: &[char] = &['<', '>', ':', '"', '|', '?', '*'];
+
+/// Why one path component cannot be used as a name, if it cannot.
+fn invalid_component_reason(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("a path component is empty".to_string());
+    }
+    // Windows silently trims trailing spaces and dots, so "music " and "music"
+    // (or ".."-adjacent "..." forms) would collide with another entry.
+    if name.ends_with(' ') || name.ends_with('.') {
+        return Some(format!(
+            "a path component ends with a space or a dot: \"{name}\""
+        ));
+    }
+    if let Some(ch) = name
+        .chars()
+        .find(|c| FORBIDDEN_NAME_CHARS.contains(c) || c.is_control())
+    {
+        return Some(format!(
+            "a path component contains a reserved character ({ch:?}): \"{name}\""
+        ));
+    }
+    let stem = name.split('.').next().unwrap_or(name);
+    let stem = stem.trim_end_matches(|c| c == ' ' || c == '.');
+    if RESERVED_DEVICE_NAMES
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
+    {
+        return Some(format!(
+            "a path component is a reserved device name: \"{name}\""
+        ));
+    }
+    None
+}
+
+/// Shape half of the destination checks: absolute, no relative components, no
+/// component the OS cannot store. Shared by the file and folder commands so
+/// both refuse the same spellings.
+fn validate_download_path_shape(raw: &str) -> Result<PathBuf, String> {
+    if raw.trim().is_empty() {
+        return Err("the destination path is empty".to_string());
+    }
+    let path = PathBuf::from(raw);
+    // `Path::is_absolute` rejects drive-relative (`C:foo`) and rooted
+    // (`\foo`) forms on Windows, and any non-`/`-leading form on Unix.
+    if !path.is_absolute() {
+        return Err(format!("the destination path is not absolute: \"{raw}\""));
+    }
+    // `components()` drops interior `.` segments, so scan the raw string too.
+    // Backslash is only a separator on Windows: on Unix it is a legal filename
+    // character and must not be read as a traversal.
+    for segment in raw.split(|c: char| c == '/' || (cfg!(windows) && c == '\\')) {
+        if segment == "." || segment == ".." {
+            return Err(format!(
+                "the destination path contains a relative component: \"{raw}\""
+            ));
+        }
+    }
+    for component in path.components() {
+        match component {
+            Component::CurDir | Component::ParentDir => {
+                return Err(format!(
+                    "the destination path contains a relative component: \"{raw}\""
+                ))
+            }
+            Component::Normal(name) => {
+                if let Some(reason) = invalid_component_reason(&name.to_string_lossy()) {
+                    return Err(format!("{reason} (in \"{raw}\")"));
+                }
+            }
+            // A drive/UNC prefix and the root marker are structure, not names.
+            Component::Prefix(_) | Component::RootDir => {}
+        }
+    }
+    Ok(path)
+}
+
+/// The closest ancestor of `target` that exists, so a not-yet-created folder
+/// can still be resolved through symlinks/junctions before it is made.
+fn nearest_existing_ancestor(target: &Path) -> Option<PathBuf> {
+    let mut candidate = target;
+    loop {
+        if candidate.exists() {
+            return Some(candidate.to_path_buf());
+        }
+        candidate = candidate.parent()?;
+    }
+}
+
+/// Canonical form of the root the caller must stay inside.
+fn canonical_download_root(root: &Path) -> Result<PathBuf, String> {
+    std::fs::canonicalize(root).map_err(|e| {
+        format!(
+            "the download folder is not reachable: \"{}\": {e}",
+            root.display()
+        )
+    })
+}
+
+/// Refuses a target whose closest existing ancestor resolves outside `root`,
+/// and returns the canonical root the caller must re-check against after it
+/// creates the missing part of the tree.
+fn require_inside_root(target: &Path, root: &Path, raw: &str) -> Result<PathBuf, String> {
+    let canonical_root = canonical_download_root(root)?;
+    let ancestor = nearest_existing_ancestor(target)
+        .ok_or_else(|| format!("the destination has no existing parent folder: \"{raw}\""))?;
+    let canonical_ancestor = std::fs::canonicalize(&ancestor)
+        .map_err(|e| format!("the destination folder is not reachable: \"{raw}\": {e}"))?;
+    if !crate::path_scope::path_starts_with_ci(&canonical_ancestor, &canonical_root) {
+        return Err(format!(
+            "the destination folder is outside the download folder: \"{raw}\""
+        ));
+    }
+    Ok(canonical_root)
+}
+
+/// Validates a webview-supplied destination file against the registered root.
+///
+/// The parent folder is created here (after the containment check) because the
+/// destination is validated once, at the command boundary, before
+/// [`download_file`] writes anything. `root == None` is the legacy fallback for
+/// a process where the frontend never registered a folder: only the
+/// system-directory rules of [`crate::path_scope::validate_path_for_scope`]
+/// apply.
+pub(crate) fn validate_download_destination(
+    raw: &str,
+    root: Option<&Path>,
+) -> Result<PathBuf, FileDownloadError> {
+    let dest = validate_download_path_shape(raw)
+        .map_err(|detail| FileDownloadError::InvalidPath { detail })?;
+    let Some(file_name) = dest.file_name().map(|name| name.to_os_string()) else {
+        return Err(FileDownloadError::InvalidPath {
+            detail: "the destination has no file name".to_string(),
+        });
+    };
+    let parent = dest
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| FileDownloadError::InvalidPath {
+            detail: "the destination has no parent directory".to_string(),
+        })?;
+    let invalid = |detail: String| FileDownloadError::InvalidPath { detail };
+    match root {
+        Some(root) => {
+            let canonical_root = require_inside_root(parent, root, raw).map_err(invalid)?;
+            std::fs::create_dir_all(parent).map_err(|e| FileDownloadError::Io {
+                detail: format!("create the destination folder: {e}"),
+            })?;
+            let canonical_parent = std::fs::canonicalize(parent).map_err(|e| {
+                invalid(format!(
+                    "the destination folder is not reachable: \"{raw}\": {e}"
+                ))
+            })?;
+            // Re-check after creating the tree: a symlink or junction inside it
+            // could otherwise point the write outside the root.
+            if !crate::path_scope::path_starts_with_ci(&canonical_parent, &canonical_root) {
+                return Err(invalid(format!(
+                    "the destination folder is outside the download folder: \"{raw}\""
+                )));
+            }
+            // Refuses filesystem roots and system directories as well; it runs
+            // after `create_dir_all` because its canonicalize is the existence
+            // check, and before any file byte is written.
+            crate::path_scope::validate_path_for_scope(&canonical_parent.to_string_lossy())
+                .map_err(invalid)?;
+            Ok(canonical_parent.join(file_name))
+        }
+        None => {
+            log::warn!(
+                "no download folder is registered; validating \"{raw}\" against system-directory rules only"
+            );
+            std::fs::create_dir_all(parent).map_err(|e| FileDownloadError::Io {
+                detail: format!("create the destination folder: {e}"),
+            })?;
+            let canonical_parent =
+                crate::path_scope::validate_path_for_scope(&parent.to_string_lossy())
+                    .map_err(invalid)?;
+            if !canonical_parent.is_dir() {
+                return Err(invalid(
+                    "the destination parent is not a directory".to_string(),
+                ));
+            }
+            Ok(canonical_parent.join(file_name))
+        }
+    }
+}
+
+/// Validates a webview-supplied folder against the registered root, creating
+/// it (nested, like the command it serves) only after the containment check.
+pub(crate) fn validate_download_directory(
+    raw: &str,
+    root: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let dir = validate_download_path_shape(raw)?;
+    match root {
+        Some(root) => {
+            let canonical_root = require_inside_root(&dir, root, raw)?;
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("could not create the destination folder: {e}"))?;
+            let canonical = std::fs::canonicalize(&dir)
+                .map_err(|e| format!("could not resolve the destination folder: \"{raw}\": {e}"))?;
+            if !crate::path_scope::path_starts_with_ci(&canonical, &canonical_root) {
+                return Err(format!(
+                    "the destination folder is outside the download folder: \"{raw}\""
+                ));
+            }
+            if !canonical.is_dir() {
+                return Err(format!("the destination is not a directory: \"{raw}\""));
+            }
+            crate::path_scope::validate_path_for_scope(&canonical.to_string_lossy())?;
+            Ok(canonical)
+        }
+        None => {
+            log::warn!(
+                "no download folder is registered; validating \"{raw}\" against system-directory rules only"
+            );
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("could not create the destination folder: {e}"))?;
+            let canonical = crate::path_scope::validate_path_for_scope(&dir.to_string_lossy())?;
+            if !canonical.is_dir() {
+                return Err(format!("the destination is not a directory: \"{raw}\""));
+            }
+            Ok(canonical)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tauri commands
 // ---------------------------------------------------------------------------
 
@@ -3367,7 +3649,7 @@ fn map_io_error(action: &str, err: std::io::Error) -> FileDownloadError {
 /// racing the same `.part` file.
 #[tauri::command]
 pub async fn start_file_download(
-    request: FileDownloadRequest,
+    mut request: FileDownloadRequest,
     on_progress: Channel<FileDownloadProgress>,
 ) -> Result<FileDownloadResult, String> {
     let download_id = request.download_id.clone();
@@ -3379,6 +3661,19 @@ pub async fn start_file_download(
             &FileDownloadError::AlreadyInProgress,
         ));
     };
+    // The destination comes from the webview, so it is confined to the folder
+    // the user registered before `download_file` creates anything. The claim
+    // above must be released by hand on this early return: nothing else would
+    // unregister an id whose download never started.
+    match validate_download_destination(&request.dest_path, download_root().as_deref()) {
+        Ok(validated) => {
+            request.dest_path = validated.to_string_lossy().into_owned();
+        }
+        Err(error) => {
+            unregister(&download_id);
+            return Err(download_error_message(&error));
+        }
+    }
     let transport = HttpFileTransport::new().map_err(|e| download_error_message(&e))?;
     let token_source = ProductionTokenRefresher;
     let result = download_file(
@@ -3441,12 +3736,7 @@ pub fn file_download_free_space(dir: String) -> Result<Option<u64>, String> {
 /// it is skipped, so the user still sees the (empty) folder.
 #[tauri::command]
 pub fn ensure_download_directory(path: String) -> Result<(), String> {
-    let dir = PathBuf::from(&path);
-    if dir.as_os_str().is_empty() {
-        return Err("the destination path is empty".to_string());
-    }
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| format!("could not create the destination folder: {e}"))?;
+    let dir = validate_download_directory(&path, download_root().as_deref())?;
     if !dir.is_dir() {
         return Err(format!("the destination is not a directory: \"{path}\""));
     }
@@ -4482,8 +4772,38 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Serialises the tests that touch the process-wide download root: it is
+    /// shared state, so a root set by one test would otherwise change what
+    /// another test's command call is allowed to do.
+    fn download_root_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    #[test]
+    fn ensure_download_directory_refuses_a_path_that_escapes_the_registered_root() {
+        let _guard = download_root_lock();
+        let root = temp_dir("ensure_dir_escape_root");
+        let escape = root.join("..").join("ensure_dir_escape_target");
+        let _ = std::fs::remove_dir_all(&escape);
+        set_download_root(root.clone());
+        let result = ensure_download_directory(escape.to_string_lossy().into_owned());
+        // The root is process-wide: put it back before another test reads it.
+        clear_download_root();
+        assert!(
+            result.is_err(),
+            "a destination outside the registered download root must be refused"
+        );
+        assert!(
+            !escape.exists(),
+            "a refused destination must not be created on disk"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn ensure_download_directory_creates_nested_tree() {
+        let _guard = download_root_lock();
         let dir = temp_dir("ensure_dir");
         let nested = dir.join("Root").join("Sub").join("Deep");
         ensure_download_directory(nested.to_string_lossy().into_owned())
@@ -4494,6 +4814,116 @@ mod tests {
             .expect("re-creating an existing folder must succeed");
         assert!(ensure_download_directory(String::new()).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- download root containment ------------------------------------------
+
+    #[test]
+    fn validate_download_destination_accepts_a_path_inside_the_root() {
+        let root = temp_dir("validate_dest_ok");
+        let target = root.join("sub").join("name.mp3");
+        let validated = validate_download_destination(&target.to_string_lossy(), Some(&root))
+            .expect("a path inside the registered root must be accepted");
+        let canonical_root = std::fs::canonicalize(&root).expect("root must canonicalize");
+        assert_eq!(validated.file_name().unwrap(), "name.mp3");
+        assert!(
+            validated.starts_with(&canonical_root),
+            "the validated destination must stay inside the root: {}",
+            validated.display()
+        );
+        assert!(
+            validated
+                .parent()
+                .expect("destination has a parent")
+                .is_dir(),
+            "the parent folder is created before the write"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_download_destination_rejects_a_traversal() {
+        let root = temp_dir("validate_dest_traversal");
+        let target = root.join("..").join("escape.mp3");
+        let error = validate_download_destination(&target.to_string_lossy(), Some(&root))
+            .expect_err("a `..` component must be refused");
+        assert_eq!(error.code(), "invalid_path");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_download_destination_rejects_a_path_outside_the_root() {
+        let root = temp_dir("validate_dest_root");
+        let other = temp_dir("validate_dest_outside");
+        let target = other.join("song.mp3");
+        let error = validate_download_destination(&target.to_string_lossy(), Some(&root))
+            .expect_err("an absolute path outside the root must be refused");
+        assert_eq!(error.code(), "invalid_path");
+        assert!(
+            !other.join("song.mp3").exists(),
+            "a refused destination must not be created"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn validate_download_destination_rejects_a_destination_without_a_file_name() {
+        let root = temp_dir("validate_dest_noname");
+        let canonical_root = std::fs::canonicalize(&root).expect("root must canonicalize");
+        // A volume root has no file name at all: "the downloads folder" itself
+        // is never a file destination.
+        let volume_root = canonical_root
+            .ancestors()
+            .last()
+            .expect("a canonical path has a root")
+            .to_path_buf();
+        assert_eq!(volume_root.file_name(), None);
+        let error = validate_download_destination(&volume_root.to_string_lossy(), Some(&root))
+            .expect_err("a destination without a file name must be refused");
+        assert_eq!(error.code(), "invalid_path");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn validate_download_destination_rejects_a_reserved_device_name() {
+        let root = temp_dir("validate_dest_con");
+        let target = root.join("CON.mp3");
+        let error = validate_download_destination(&target.to_string_lossy(), Some(&root))
+            .expect_err("a reserved device name must be refused");
+        assert_eq!(error.code(), "invalid_path");
+        assert!(!target.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_download_directory_confines_the_target_to_the_root() {
+        let root = temp_dir("validate_dir_root");
+        let other = temp_dir("validate_dir_outside");
+
+        let inside = root.join("sub").join("dir");
+        let validated = validate_download_directory(&inside.to_string_lossy(), Some(&root))
+            .expect("a folder inside the root must be accepted");
+        assert!(validated.is_dir());
+
+        let traversal = root.join("..").join("escape-dir");
+        let error = validate_download_directory(&traversal.to_string_lossy(), Some(&root))
+            .expect_err("a `..` component must be refused");
+        assert!(error.contains("relative component"), "unexpected: {error}");
+        assert!(!traversal.exists(), "a refused folder must not be created");
+
+        let outside = other.join("dir");
+        let error = validate_download_directory(&outside.to_string_lossy(), Some(&root))
+            .expect_err("a folder outside the root must be refused");
+        assert!(
+            error.contains("outside the download folder"),
+            "unexpected: {error}"
+        );
+        assert!(!outside.exists(), "a refused folder must not be created");
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&other);
     }
 
     // --- interval / planning helpers ----------------------------------------

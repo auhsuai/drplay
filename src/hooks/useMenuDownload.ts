@@ -2,10 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
 import { getValidToken } from "../utils/apiClient";
-import {
-  getEffectiveDownloadPath,
-  getCustomDownloadPath,
-} from "../utils/downloadPath";
+import { getEffectiveDownloadPath } from "../utils/downloadPath";
 import { sanitizeFilename } from "../utils/sanitizeFilename";
 import {
   classifyDownloadError,
@@ -184,20 +181,21 @@ export function useMenuDownload(t: TFunction) {
       if (!freshToken) throw new Error("unauthorized: no valid token");
 
       const dir = await getEffectiveDownloadPath();
-      if (getCustomDownloadPath()) {
-        try {
-          // Extend the fs scope so the Rust command may write outside the
-          // base $DOWNLOAD scope (runtime scope extension, tauri_plugin_fs::FsExt).
-          // If this fails the start command itself rejects with a scope
-          // error — do not block the main flow here, let it surface there.
-          await invoke("register_download_path", { path: dir });
-        } catch (scopeErr: unknown) {
-          void captureError({
-            level: "warn",
-            source: "useMenuDownload",
-            message: `Failed to extend fs scope for custom download dir: ${scopeErr instanceof Error ? scopeErr.message : String(scopeErr)}`,
-          });
-        }
+      try {
+        // Register the destination on every download, not just for a custom
+        // folder: the Rust start command confines writes to the root this call
+        // records, so a stale root (default dir restored after a custom one)
+        // would reject a legitimate download. Also extends the fs scope for a
+        // custom dir (runtime scope extension, tauri_plugin_fs::FsExt). If this
+        // fails the start command itself rejects — do not block the main flow
+        // here, let it surface there.
+        await invoke("register_download_path", { path: dir });
+      } catch (scopeErr: unknown) {
+        void captureError({
+          level: "warn",
+          source: "useMenuDownload",
+          message: `Failed to extend fs scope for the download dir: ${scopeErr instanceof Error ? scopeErr.message : String(scopeErr)}`,
+        });
       }
 
       // Metadata for the Rust gates: the size feeds the pre-flight

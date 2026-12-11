@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
 import type { DriveItem } from "../types";
 import { invoke } from "@tauri-apps/api/core";
+import type { InvokeArgs } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
 import { getValidToken } from "../utils/apiClient";
 import {
@@ -276,6 +277,39 @@ describe("useBulkDownload", () => {
       "a.mp3",
     ]);
     expect(mockedJoin.mock.calls).toContainEqual(["/Downloads", "My Folder"]);
+  });
+
+  it("registers the default download dir too, so the Rust root cannot go stale", async () => {
+    const hook = renderHook(() => useBulkDownload(t));
+    await act(async () => {
+      await hook.result.current.handleBulkDownload([looseItem]);
+    });
+    const registerIdx = mockedInvoke.mock.calls.findIndex(
+      (c) => c[0] === "register_download_path",
+    );
+    const startIdx = mockedInvoke.mock.calls.findIndex(
+      (c) => c[0] === "start_file_download",
+    );
+    expect(mockedInvoke.mock.calls[registerIdx]).toEqual([
+      "register_download_path",
+      { path: "/Downloads" },
+    ]);
+    expect(startIdx).toBeGreaterThan(registerIdx);
+  });
+
+  it("still runs the job when register_download_path fails (scope extend must not block the flow)", async () => {
+    const base = mockedInvoke.getMockImplementation();
+    mockedInvoke.mockImplementation((cmd: string, args?: InvokeArgs) => {
+      if (cmd === "register_download_path") {
+        return Promise.reject(new Error("scope denied"));
+      }
+      return base ? base(cmd, args) : Promise.resolve(undefined);
+    });
+    const hook = renderHook(() => useBulkDownload(t));
+    await act(async () => {
+      await hook.result.current.handleBulkDownload([looseItem]);
+    });
+    expect(hook.result.current.summary?.completed).toBe(1);
   });
 
   it("a rejected join fails only that file, exactly like any other error", async () => {
