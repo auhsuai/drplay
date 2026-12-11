@@ -25,14 +25,20 @@ const WORKER_MSG_TYPES = {
   // REFRESH_FAILED_TYPE literal in src/workers/tokenRefresh.ts so the runtime
   // protocol stays identical on both ends.
   refreshFailed: "refresh_failed",
+  // Worker ACK that the running pass stopped (slice 3B). stopProSyncWorker
+  // waits for it before terminating, so the main thread knows the in-flight
+  // Drive request and its Dexie writes are over.
+  aborted: "SYNC_ABORTED",
 } as const;
 
 // Main->worker request types (the worker's isWorkerRequestMessage matches
 // these literals): "sync" triggers a delta/full sync pass, "token" pushes a
-// refreshed token into the running worker.
+// refreshed token into the running worker, "abort" asks the running pass to
+// stop (carries no token — logout must be able to cancel first).
 const WORKER_REQUEST_TYPES = {
   sync: "sync",
   token: "token",
+  abort: "abort",
 } as const;
 
 // Value union of the wire-level strings the worker can post (the switch
@@ -41,6 +47,11 @@ export type WorkerMsgType =
   (typeof WORKER_MSG_TYPES)[keyof typeof WORKER_MSG_TYPES];
 // Union of the CustomEvent names dispatched to the UI layer.
 type SyncEventName = (typeof SYNC_EVENT_NAMES)[keyof typeof SYNC_EVENT_NAMES];
+
+// How long stopProSyncWorker waits for the worker's SYNC_ABORTED ack before
+// terminating anyway. Bounded on purpose: logout must never hang on a worker
+// that is wedged in a synchronous step (a Dexie transaction commit).
+const ABORT_ACK_TIMEOUT_MS = 1000;
 
 let globalWorker: Worker | null = null;
 let onTokenRefreshRequest: (() => Promise<string | null>) | null = null;
@@ -185,6 +196,11 @@ export async function handleWorkerMessage(
       deps.logError("pro-sync: worker sync failed");
       deps.dispatch(SYNC_EVENT_NAMES.error);
       break;
+    case WORKER_MSG_TYPES.aborted:
+      // Silent ack of a cancellation request (logout / worker restart). It is
+      // not a failure and backs no UI state: the only consumer is
+      // stopProSyncWorker's handshake, which listens for it on the worker.
+      break;
     default:
       // Unknown message types are ignored safely (forward compatibility).
       break;
@@ -258,9 +274,80 @@ export function startProSyncWorker(token: string) {
   });
 }
 
-export function stopProSyncWorker() {
-  if (globalWorker) {
-    globalWorker.terminate();
-    globalWorker = null;
-  }
+/**
+ * Stops the sync worker asynchronously (slice 3B). Terminating a worker with a
+ * Drive request in flight left that fetch and its Dexie writes racing the
+ * logout wipe, so the stop is now a bounded handshake:
+ *
+ * 1. tell the running pass to abort (it aborts its fetch, commits no new page
+ *    and posts no terminal signal);
+ * 2. wait for its SYNC_ABORTED ack, at most ABORT_ACK_TIMEOUT_MS;
+ * 3. terminate — whether or not the ack arrived.
+ *
+ * Never rejects: a dead/unresponsive worker must not be able to block logout,
+ * and a second call resolves immediately (the worker handle is dropped up
+ * front).
+ */
+export function stopProSyncWorker(): Promise<void> {
+  const worker = globalWorker;
+  if (!worker) return Promise.resolve();
+  // Dropped first so a concurrent stop/start cannot address the dying worker.
+  globalWorker = null;
+
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        worker.terminate();
+      } catch (err) {
+        // A terminate() that throws must not reject the promise: the worker is
+        // gone either way and logout continues.
+        void captureError({
+          level: "warn",
+          source: "proSyncManager",
+          message: `pro-sync: worker terminate failed: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+      resolve();
+    };
+
+    const timer = setTimeout(finish, ABORT_ACK_TIMEOUT_MS);
+
+    // Chain the existing router so messages that arrive during the wait (e.g.
+    // a final SYNC_PROGRESS) are still handled exactly as before.
+    const previousOnMessage = worker.onmessage;
+    worker.onmessage = (e) => {
+      if (isAbortedAck(e.data)) {
+        finish();
+        return;
+      }
+      previousOnMessage?.call(worker, e);
+    };
+
+    try {
+      worker.postMessage({ type: WORKER_REQUEST_TYPES.abort });
+    } catch (err) {
+      // The worker was already gone (terminated elsewhere / never started
+      // properly): nothing can acknowledge, so stop now instead of waiting the
+      // full window.
+      void captureError({
+        level: "warn",
+        source: "proSyncManager",
+        message: `pro-sync: abort delivery failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      finish();
+    }
+  });
+}
+
+/** True for the worker's SYNC_ABORTED acknowledgement. */
+function isAbortedAck(data: unknown): boolean {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as { type?: unknown }).type === WORKER_MSG_TYPES.aborted
+  );
 }

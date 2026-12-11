@@ -320,6 +320,11 @@ describe("useAuth post-logout continuation guards (B11)", () => {
     expect(authState.setAccessToken).not.toHaveBeenCalled();
     expect(mockedUpdateWorkerToken).not.toHaveBeenCalled();
 
+    // Slice 3B: the teardown now awaits the worker abort handshake before it
+    // reaches readRefreshToken, so the deferred read is installed one
+    // microtask after handleLogout() starts. Let that continuation run before
+    // resolving it (otherwise resolveRead is still the no-op placeholder).
+    await Promise.resolve();
     resolveRead(null);
     await act(async () => {
       await logoutPromise;
@@ -1003,6 +1008,7 @@ describe("useAuth full logout step order (refactor guard)", () => {
     });
     mockedStopProSyncWorker.mockImplementationOnce(() => {
       calls.push("stopWorker");
+      return Promise.resolve();
     });
     mockedReadRefreshToken.mockImplementationOnce(() => {
       calls.push("readRefresh");

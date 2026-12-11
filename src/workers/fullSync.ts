@@ -31,6 +31,7 @@ import {
   FILES_FIELDS,
   hasCurrentToken,
   START_PAGE_TOKEN_KEY,
+  throwIfSyncAborted,
 } from "./syncState";
 
 const LOG_MODULE = "proSync/full-sync";
@@ -297,6 +298,33 @@ function logPageDiagnostics(stats: PageStats): void {
   }
 }
 
+// Between pages the pass re-reads the meta it is writing under (slice 3B). The
+// read inside the page transaction (commitPage) is the authoritative gate; this
+// earlier check exists so a pass that lost its right to write stops BEFORE
+// spending another Drive request on a page it cannot commit.
+//
+// It reads db.syncState directly — deliberately NOT readCheckpointMeta, whose
+// contract is to DELETE a checkpoint owned by another account. A pass that is
+// merely out of date must never destroy another account's resume data.
+async function assertPassOwnership(
+  passId: string,
+  ownerEmail: string,
+): Promise<void> {
+  let metaValue: unknown;
+  try {
+    const row = await db.syncState.get(FULL_SYNC_META_KEY);
+    metaValue = row?.value;
+  } catch (err) {
+    // Fail-open: the transaction-level check still guards every write, and a
+    // transient read failure must not fail an otherwise healthy pass.
+    logWorkerError(LOG_MODULE, { phase: "pass-ownership" }, err, "warn");
+    return;
+  }
+  if (!isCurrentPassMeta(metaValue, passId, ownerEmail)) {
+    throw new PassInvalidatedError();
+  }
+}
+
 // One chain, paged sequentially from `initialState.pageToken` (a checkpoint
 // cursor on resume, "" on a fresh start). Every page is committed with its
 // cursor, so the next pass continues at the first unread page. Never posts a
@@ -317,6 +345,13 @@ async function runChain(
     // Another chain already failed (or Drive admitted a partial listing): stop
     // cleanly before spending a request on a page the pass cannot use.
     if (mustStopPass(failure)) return state;
+
+    // Cancellation and ownership are checked BEFORE every request: an aborted
+    // pass (logout) or an invalidated one (checkpoint gone / other account)
+    // must neither spend a request nor write. Both are silent stops — the
+    // orchestrator posts no terminal signal for them.
+    throwIfSyncAborted("files/" + chain.id);
+    await assertPassOwnership(passId, ownerEmail);
 
     // Same-page 401 retry lives in fetchDriveWithAuthRetry — the retry
     // never advances pagination (Drive leaves its cursor untouched on 401).
@@ -517,6 +552,7 @@ async function sweepUnseenUnplayableRows(
   passId: string,
   truncation: { idsTruncated: boolean; persistedIds: number },
 ): Promise<void> {
+  throwIfSyncAborted("full-sync/sweep");
   if (truncation.idsTruncated) {
     // A checkpoint left by an older build says its protection list was
     // dropped past a cap. Skipping one cleanup is recoverable; deleting a real
@@ -563,6 +599,9 @@ async function sweepUnseenUnplayableRows(
         const key = candidateKeys[nextIndex];
         nextIndex += 1;
         if (key === undefined) return;
+        // One abort check per confirmation: a logout during the sweep stops it
+        // before the next `files.get` instead of after the whole candidate set.
+        throwIfSyncAborted("full-sync/sweep-confirm");
         if (await isStaleMirrorRow(key[1])) staleKeys.push(key);
       }
     },
@@ -715,6 +754,12 @@ export async function performFullSync(ownerEmail: string) {
   const settled = await Promise.allSettled(pool);
   if (settled.some((result) => result.status === "rejected")) return;
 
+  // An abort that landed while the LAST page of each chain was committing is
+  // not visible to any loop above (every chain already returned normally). It
+  // must still end the pass silently instead of saving the delta cursor and
+  // posting COMPLETE for a pass the caller cancelled.
+  throwIfSyncAborted("full-sync/tail");
+
   // ---------------------------------------------------------------------
   // Phase C — terminal outcome of the whole pass.
   // ---------------------------------------------------------------------
@@ -803,10 +848,19 @@ export async function performFullSync(ownerEmail: string) {
   // userEmail are deliberately KEPT (undefined never equals ownerEmail):
   // safer to leave an unknown-owner legacy row than to mass-delete rows whose
   // ownership cannot be proven.
-  await sweepUnseenUnplayableRows(ownerEmail, passId, {
-    idsTruncated,
-    persistedIds: persistedIds.size,
-  });
+  //
+  // Slice 3B: an abort during the sweep stops it silently. The delta cursor is
+  // already saved at this point, so nothing is lost — but a COMPLETE for a pass
+  // the caller aborted would be a second, contradictory terminal signal.
+  try {
+    await sweepUnseenUnplayableRows(ownerEmail, passId, {
+      idsTruncated,
+      persistedIds: persistedIds.size,
+    });
+  } catch (err) {
+    if (err instanceof WorkerAbortError) return;
+    throw err;
+  }
 
   self.postMessage({ type: "SYNC_COMPLETE" });
 }

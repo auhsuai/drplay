@@ -186,11 +186,24 @@ describe("handleWorkerMessage", () => {
 
 class FakeWorker {
   static instances: FakeWorker[] = [];
+  /**
+   * When true, an "abort" request is acknowledged with SYNC_ABORTED on the next
+   * microtask — the production worker's behaviour, which lets
+   * stopProSyncWorker() terminate immediately instead of waiting the full
+   * ack timeout. A test that pins the timeout turns this off.
+   */
+  static ackAbort = true;
 
   onmessage: ((e: { data: unknown }) => void) | null = null;
   onerror: ((e: ErrorEvent) => void) | null = null;
   onmessageerror: ((e: MessageEvent) => void) | null = null;
-  postMessage = vi.fn();
+  postMessage = vi.fn((msg: { type?: string }) => {
+    if (FakeWorker.ackAbort && msg.type === "abort") {
+      queueMicrotask(() => {
+        this.onmessage?.({ data: { type: "SYNC_ABORTED" } });
+      });
+    }
+  });
   terminate = vi.fn();
 
   constructor(_url: string | URL, _options?: WorkerOptions) {
@@ -205,6 +218,7 @@ describe("startProSyncWorker", () => {
 
   beforeEach(() => {
     FakeWorker.instances = [];
+    FakeWorker.ackAbort = true;
     dispatchEvent = vi.fn();
     vi.stubGlobal("Worker", FakeWorker);
     vi.stubGlobal("window", { dispatchEvent });
@@ -220,8 +234,8 @@ describe("startProSyncWorker", () => {
     vi.mocked(captureError).mockReset();
   });
 
-  afterEach(() => {
-    stopProSyncWorker();
+  afterEach(async () => {
+    await stopProSyncWorker();
     vi.unstubAllGlobals();
   });
 
@@ -299,7 +313,7 @@ describe("startProSyncWorker", () => {
     setTokenRefreshHandler(() => Promise.resolve("stale-token"));
     startProSyncWorker("token");
     setTokenRefreshHandler(null);
-    stopProSyncWorker();
+    await stopProSyncWorker();
     startProSyncWorker("token");
     const worker = lastWorker();
 
@@ -339,6 +353,7 @@ describe("triggerProSync", () => {
 
   beforeEach(() => {
     FakeWorker.instances = [];
+    FakeWorker.ackAbort = true;
     dispatchEvent = vi.fn();
     vi.stubGlobal("Worker", FakeWorker);
     vi.stubGlobal("window", { dispatchEvent });
@@ -354,8 +369,8 @@ describe("triggerProSync", () => {
     vi.mocked(captureError).mockReset();
   });
 
-  afterEach(() => {
-    stopProSyncWorker();
+  afterEach(async () => {
+    await stopProSyncWorker();
     // Restore the default real-account email so the sentinel override in
     // individual tests never leaks into the next test.
     mockedGetCurrentUserEmail.mockImplementation(
@@ -370,8 +385,8 @@ describe("triggerProSync", () => {
     return worker;
   }
 
-  it("is a no-op (no throw, no message, no worker created) when the worker was never started", () => {
-    stopProSyncWorker();
+  it("is a no-op (no throw, no message, no worker created) when the worker was never started", async () => {
+    await stopProSyncWorker();
 
     expect(() => {
       triggerProSync();
@@ -379,8 +394,8 @@ describe("triggerProSync", () => {
     expect(FakeWorker.instances).toHaveLength(0);
   });
 
-  it("logs a distinct warn when the worker was never started (observable no-op)", () => {
-    stopProSyncWorker();
+  it("logs a distinct warn when the worker was never started (observable no-op)", async () => {
+    await stopProSyncWorker();
 
     triggerProSync();
 
@@ -455,5 +470,107 @@ describe("triggerProSync", () => {
       token: "tok-2",
       userEmail: "sync-owner@example.com",
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Slice 3B: stopProSyncWorker becomes an abort HANDSHAKE instead of an
+// immediate terminate(). Terminating a worker mid-request used to leave the
+// in-flight Drive fetch and the local Dexie writes racing the logout wipe; the
+// handshake gives the running pass a bounded chance to stop at a safe point
+// (abort the network call, commit nothing new) before the worker is killed.
+// ---------------------------------------------------------------------------
+describe("stopProSyncWorker abort handshake (slice 3B)", () => {
+  beforeEach(() => {
+    FakeWorker.instances = [];
+    FakeWorker.ackAbort = true;
+    vi.stubGlobal("Worker", FakeWorker);
+    vi.stubGlobal("window", { dispatchEvent: vi.fn() });
+    vi.stubGlobal(
+      "CustomEvent",
+      class {
+        type: string;
+        constructor(type: string) {
+          this.type = type;
+        }
+      },
+    );
+    vi.mocked(captureError).mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    FakeWorker.ackAbort = true;
+    void stopProSyncWorker();
+    vi.unstubAllGlobals();
+  });
+
+  function lastWorker(): FakeWorker {
+    const worker = FakeWorker.instances[FakeWorker.instances.length - 1];
+    if (worker === undefined) throw new Error("expected a FakeWorker instance");
+    return worker;
+  }
+
+  it("resolves without creating or posting anything when no worker is running", async () => {
+    await expect(stopProSyncWorker()).resolves.toBeUndefined();
+    expect(FakeWorker.instances).toHaveLength(0);
+  });
+
+  it("posts abort and does NOT terminate until the worker acknowledges", async () => {
+    startProSyncWorker("tok-1");
+    const worker = lastWorker();
+    worker.postMessage.mockClear();
+    FakeWorker.ackAbort = false;
+
+    const stopping = stopProSyncWorker();
+
+    expect(worker.postMessage).toHaveBeenCalledTimes(1);
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: "abort" });
+    // Still alive: the running pass has not confirmed it stopped.
+    expect(worker.terminate).not.toHaveBeenCalled();
+
+    worker.onmessage?.({ data: { type: "SYNC_ABORTED" } });
+    await stopping;
+
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("terminates after the ack timeout when the worker never answers (never rejects)", async () => {
+    vi.useFakeTimers();
+    startProSyncWorker("tok-1");
+    const worker = lastWorker();
+    FakeWorker.ackAbort = false;
+
+    const stopping = stopProSyncWorker();
+    expect(worker.terminate).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(stopping).resolves.toBeUndefined();
+
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("still terminates when delivering the abort throws (worker already gone)", async () => {
+    startProSyncWorker("tok-1");
+    const worker = lastWorker();
+    FakeWorker.ackAbort = false;
+    worker.postMessage.mockImplementationOnce(() => {
+      throw new Error("worker is already terminated");
+    });
+
+    const stopping = stopProSyncWorker();
+    worker.onmessage?.({ data: { type: "SYNC_ABORTED" } });
+
+    await expect(stopping).resolves.toBeUndefined();
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("routes SYNC_ABORTED as a silent ack (no UI event, no error log)", async () => {
+    const { deps, dispatch, logError } = makeDeps();
+
+    await handleWorkerMessage({ type: "SYNC_ABORTED" }, deps);
+
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(logError).not.toHaveBeenCalled();
   });
 });

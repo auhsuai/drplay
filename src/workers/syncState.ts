@@ -7,7 +7,7 @@ import { fetchDrive } from "./driveFetch";
 import { refreshTokenAndRetry, syncRetryDeps } from "./tokenRefresh";
 import type { DriveFile as DriveFileItem } from "./driveMapping";
 import { toUpsertableFileRow } from "./driveMapping";
-import { logWorkerError } from "./workerError";
+import { logWorkerError, WorkerAbortError } from "./workerError";
 
 // Dexie syncState key holding the Drive changes start-page token.
 export const START_PAGE_TOKEN_KEY = "startPageToken";
@@ -36,6 +36,33 @@ export function hasCurrentToken(): boolean {
   return currentToken !== null;
 }
 
+// Abort signal of the RUNNING sync pass, installed by runSync (syncRunner) for
+// the duration of one pass and cleared in its finally. It is a holder rather
+// than a parameter so fullSync/deltaSync keep their public shapes: every fetch
+// below reads it at call time, exactly like the token.
+let currentAbortSignal: AbortSignal | null = null;
+
+export function setCurrentAbortSignal(signal: AbortSignal | null): void {
+  currentAbortSignal = signal;
+}
+
+export function getCurrentAbortSignal(): AbortSignal | null {
+  return currentAbortSignal;
+}
+
+/**
+ * Cooperative cancellation checkpoint. Every loop that is about to spend a
+ * Drive request (or a confirmation for the completion sweep) calls this first,
+ * so an aborted pass stops at the next page boundary instead of after the next
+ * network round trip. Silent by contract: callers turn the typed error into
+ * "stop, post nothing".
+ */
+export function throwIfSyncAborted(ctx: string): void {
+  if (currentAbortSignal?.aborted === true) {
+    throw new WorkerAbortError(`sync pass aborted before ${ctx}`);
+  }
+}
+
 // Retry budget shared by all 401 paths of one sync pass; reset on successful
 // refresh (inside refreshTokenAndRetry) and on a 410 delta reset.
 const MAX_SYNC_RETRIES = 3;
@@ -61,7 +88,12 @@ export async function fetchDriveWithAuthRetry(
   retryCtx: string,
   url: URL,
 ): Promise<Response> {
-  let res = await fetchDrive(fetchCtx, currentToken as string, url);
+  let res = await fetchDrive(
+    fetchCtx,
+    currentToken as string,
+    url,
+    currentAbortSignal ?? undefined,
+  );
   let authAttempts = 0;
   let lastRefreshOk = false;
   while (
@@ -78,7 +110,14 @@ export async function fetchDriveWithAuthRetry(
     if (!lastRefreshOk) {
       break;
     }
-    res = await fetchDrive(fetchCtx, currentToken as string, url);
+    // The refetch carries the same pass signal: an abort between the 401 and
+    // the retry must stop the pass instead of refreshing and trying again.
+    res = await fetchDrive(
+      fetchCtx,
+      currentToken as string,
+      url,
+      currentAbortSignal ?? undefined,
+    );
   }
   if (
     !res.ok &&

@@ -1,4 +1,4 @@
-import { pushToken, runSync } from "./syncRunner";
+import { abortCurrentSync, pushToken, runSync } from "./syncRunner";
 import {
   REFRESH_FAILED_TYPE,
   refreshTokenAndRetry,
@@ -39,6 +39,20 @@ if (typeof self !== "undefined") {
 }
 
 export async function handleWorkerMessage(e: MessageEvent): Promise<void> {
+  // Cancellation request (slice 3B). It carries no token on purpose — a logout
+  // must be able to stop the worker before the credentials are gone — so it can
+  // never pass isWorkerRequestMessage and needs its own branch. When no pass
+  // owns a controller, no pass will ever acknowledge: ack here instead.
+  if (
+    typeof e.data === "object" &&
+    e.data !== null &&
+    (e.data as { type?: unknown }).type === "abort"
+  ) {
+    if (!abortCurrentSync()) {
+      self.postMessage({ type: "SYNC_ABORTED" });
+    }
+    return;
+  }
   // Main-thread "cannot refresh" reply: release any pending 401 wait
   // immediately (resolveTokenRefresh(false) → the sync pass gives up through
   // its normal retry budget). This message carries no token field, so it can

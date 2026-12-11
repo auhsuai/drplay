@@ -46,7 +46,11 @@ export function useAuthBackgroundSync(deps: AuthBackgroundSyncDeps): void {
       startProSyncWorker(accessToken);
 
       return () => {
-        stopProSyncWorker();
+        // Fire-and-forget by design: a React effect cleanup cannot await, and
+        // routing the abort to a worker that is being unmounted needs no
+        // ordering guarantee here (logout, which does own the ordering, awaits
+        // the same call).
+        void stopProSyncWorker();
         setTokenRefreshHandler(null);
       };
     }

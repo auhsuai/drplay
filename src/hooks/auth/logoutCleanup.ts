@@ -74,7 +74,20 @@ export interface LogoutCleanupDeps {
  */
 export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
   invalidateCurrentSession();
-  stopProSyncWorker();
+  // Await the abort handshake: the worker's in-flight Drive request must be
+  // cancelled (and its page transaction settled) BEFORE the token and the
+  // checkpoints below are torn down, otherwise a page could still be written
+  // for an account that is already logging out. stopProSyncWorker never
+  // rejects and is bounded by its own ack timeout, so logout cannot hang here.
+  try {
+    await stopProSyncWorker();
+  } catch (e: unknown) {
+    // Unreachable by contract, kept so the teardown below always runs.
+    void logAuth(
+      "warn",
+      `Failed to stop the sync worker — continuing logout: ${classifyError(e)}`,
+    );
+  }
 
   // Account identity for the per-user DB wipe below must be captured BEFORE
   // the localStorage clear that follows (same reason refreshTokenToRevoke is

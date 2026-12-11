@@ -8,7 +8,11 @@ import {
   DRIVE_RATE_LIMIT_REASONS,
   isTransientDriveStatus,
 } from "../utils/driveTypes";
-import { backoffDelay, sleep } from "../utils/retryDelay";
+import {
+  backoffDelay,
+  mergeWithTimeoutSignal,
+  sleep,
+} from "../utils/retryDelay";
 
 const SYNC_FETCH_TIMEOUT_MS = 30000;
 // Transient HTTP errors (429 rate-limit, 5xx server errors, and 403 whose
@@ -82,31 +86,50 @@ async function isDriveRateLimitResponse(
   }
 }
 
+// True when the caller's pass signal is already aborted. A helper (not an
+// inline `signal?.aborted === true`) on purpose: `aborted` is a live getter, and
+// an inline check would let the type checker narrow it to `false` for the rest
+// of the function after the first guard.
+function isSignalAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
 // fetch() wrapper that applies the shared timeout and classifies transport
 // failures (network / timeout / abort). HTTP status is still the caller's job.
-// Transient statuses (429 / 5xx, plus 403 whose body reports a Drive rate
-// limit) are retried with bounded exponential backoff + jitter, honoring the
-// Retry-After header (capped at MAX_RETRY_DELAY_MS), max 3 attempts; 401 is
-// returned untouched so the call site's token-refresh flow
-// (refreshTokenAndRetry) keeps working, and aborted/timeout fetches are never
-// retried.
+// An optional caller `signal` (the sync pass's abort signal) is merged with the
+// per-call timeout, so logout can cancel an in-flight request while a stalled
+// network still fails after SYNC_FETCH_TIMEOUT_MS. Transient statuses (429 /
+// 5xx, plus 403 whose body reports a Drive rate limit) are retried with bounded
+// exponential backoff + jitter, honoring the Retry-After header (capped at
+// MAX_RETRY_DELAY_MS), max 3 attempts; 401 is returned untouched so the call
+// site's token-refresh flow (refreshTokenAndRetry) keeps working, and
+// aborted/timeout fetches are never retried.
 export async function fetchDrive(
   ctx: string,
   token: string,
   url: URL,
+  signal?: AbortSignal,
 ): Promise<Response> {
   let attempt = 0;
   for (;;) {
+    // An aborted pass must reject at once, before the request is even built.
+    if (isSignalAborted(signal)) {
+      throw new WorkerAbortError(`aborted before ${ctx}`);
+    }
+
     let res: Response;
     try {
       res = await fetch(url.toString(), {
         headers: authHeaders(token),
-        signal: AbortSignal.timeout(SYNC_FETCH_TIMEOUT_MS),
+        signal: mergeWithTimeoutSignal(signal, SYNC_FETCH_TIMEOUT_MS),
       });
     } catch (err) {
       const kind = classifyWorkerError(err);
-      if (kind === "abort") {
-        logWorkerError("proSync/" + ctx, { kind }, err, "warn");
+      // The caller's signal state is authoritative: an aborted pass can surface
+      // as a runtime-specific error object (or as the merged timeout winning a
+      // race), so check the flag before trusting the error's shape.
+      if (kind === "abort" || isSignalAborted(signal)) {
+        logWorkerError("proSync/" + ctx, { kind: "abort" }, err, "warn");
         throw new WorkerAbortError(`aborted during ${ctx}`);
       }
       if (kind === "timeout") {
@@ -158,7 +181,19 @@ export async function fetchDrive(
       ),
       "warn",
     );
-    await sleep(delayMs);
+    // The backoff wait is cancellable too: a 8s Retry-After delay must not
+    // keep a logout waiting, and an abort during the wait is the same abort.
+    try {
+      await sleep(delayMs, signal);
+    } catch (err) {
+      logWorkerError(
+        "proSync/" + ctx,
+        { kind: "abort", stage: "backoff" },
+        err,
+        "warn",
+      );
+      throw new WorkerAbortError(`aborted during ${ctx} backoff`);
+    }
     attempt += 1;
   }
 }
