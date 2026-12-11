@@ -135,6 +135,22 @@ impl Default for DriveTokenSource {
     }
 }
 
+impl DriveTokenSource {
+    /// Drops the cached access token so the next request must mint a fresh one.
+    /// Best-effort on a poisoned lock (never panic in a teardown path); the
+    /// generation bump invalidates a `force=true` dedupe that observed the old state.
+    pub(crate) fn clear_cached(&self) {
+        if let Ok(mut guard) = self.cached.lock() {
+            *guard = None;
+        }
+        // Bump AFTER dropping the token: a `force=true` caller that observed the
+        // old generation and then finds a newer one aborts its dedupe, sees
+        // `current() == None` and mints a fresh token instead of reusing the
+        // pre-logout one.
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 impl TokenSource for DriveTokenSource {
     fn current(&self) -> Option<String> {
         self.cached.lock().ok().and_then(|guard| guard.clone())
@@ -265,6 +281,9 @@ impl TokenSource for DriveTokenSource {
 struct StartedProxy {
     port: u16,
     capability: String,
+    /// The exact token source the running server holds (as `Arc<dyn TokenSource>`),
+    /// kept concrete so logout can drop its cached access token.
+    tokens: Arc<DriveTokenSource>,
 }
 
 /// Serialized shape of `stream_proxy_start`: the frontend needs the capability
@@ -310,6 +329,9 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
     // Generated once per process (this branch runs once thanks to the guard
     // above) and deliberately NEVER logged — the log only names the port.
     let capability = uuid::Uuid::new_v4().simple().to_string();
+    // One token source per started proxy. The concrete handle stays in
+    // `StartedProxy`; the server receives a clone of the same Arc.
+    let tokens = Arc::new(DriveTokenSource::default());
     use tauri::Emitter;
     let event_app = app.clone();
     let sink: server::ErrorSink = Arc::new(move |file_id, status| {
@@ -318,7 +340,10 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
     let port = server::spawn_proxy(
         sink,
         DRIVE_BASE_URL.to_string(),
-        Arc::new(DriveTokenSource::default()),
+        // Hand the server one clone as the trait object while keeping the
+        // concrete Arc here: both point at the SAME instance, so the logout
+        // command below clears exactly what the running server serves from.
+        Arc::clone(&tokens) as Arc<dyn TokenSource>,
         UPSTREAM_HEADERS_TIMEOUT,
         UPSTREAM_BODY_IDLE_TIMEOUT,
         capability.clone(),
@@ -326,9 +351,24 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
     *guard = Some(StartedProxy {
         port,
         capability: capability.clone(),
+        tokens,
     });
     log::info!("[stream-proxy] started on 127.0.0.1:{port}");
     Ok(StreamProxyInfo { port, capability })
+}
+
+/// Drop the proxy's cached Drive access token (logout teardown).
+///
+/// No-op (Ok) when the proxy was never started: there is no server holding a
+/// token, so logout must not fail on a machine that never played a stream.
+#[tauri::command]
+pub fn stream_proxy_clear_token(app: tauri::AppHandle) -> Result<(), String> {
+    let state = proxy_state(&app);
+    let guard = lock_state(&state)?;
+    if let Some(started) = guard.as_ref() {
+        started.tokens.clear_cached();
+    }
+    Ok(())
 }
 
 #[cfg(test)]

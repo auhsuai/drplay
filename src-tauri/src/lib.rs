@@ -354,6 +354,7 @@ pub fn run() {
             token_store::get_refresh_token,
             token_store::delete_refresh_token,
             stream_proxy::stream_proxy_start,
+            stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track
             // the player is streaming, through the same proxy URL.
             chapters::read_chapters,

@@ -132,6 +132,21 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
     );
   }
 
+  // Drop the stream proxy's cached Drive access token. The proxy is a separate
+  // backend process holding an in-memory copy for the token's ~1h lifetime, so
+  // without this a later GET /stream/... (possibly from the next account on the
+  // same machine) keeps streaming with the pre-logout token. Independent block:
+  // it must run even if clear_local_cache above threw. The revoke stays
+  // best-effort, so this is defence in depth, not a substitute for it.
+  try {
+    await invoke("stream_proxy_clear_token");
+  } catch (e: unknown) {
+    void logAuth(
+      "warn",
+      `Failed to clear the stream-proxy token — continuing logout: ${classifyError(e)}`,
+    );
+  }
+
   // Account-boundary wipe #0: the SW's durable media-byte cache (`drplay-bytes`)
   // is keyed by account namespace, but the previous account's rows must not
   // survive logout on disk either — the helper posts PURGE_BYTE_CACHE to the SW

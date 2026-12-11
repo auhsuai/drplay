@@ -472,6 +472,9 @@ describe("useAuth handleLogout backend cleanup", () => {
 
     expect(invokedCommands()).not.toContain("clear_stream_token");
     expect(invokedCommands()).toContain("clear_local_cache");
+    // F12: the proxy keeps its own cached access token, so logout must drop it
+    // or stream URLs keep working with the pre-logout token.
+    expect(invokedCommands()).toContain("stream_proxy_clear_token");
     expect(mockedClearAllMetadataCache).toHaveBeenCalled();
     expect(mockedWipePersistedMetadataCacheHoisted).toHaveBeenCalled();
     expect(mockedInvalidateCurrentSession).toHaveBeenCalled();
@@ -517,6 +520,31 @@ describe("useAuth handleLogout backend cleanup", () => {
     expect(
       mockedCaptureError.mock.calls.some(([c]) =>
         c.message.includes("Failed to clear backend cache"),
+      ),
+    ).toBe(true);
+  });
+
+  it("logs a warn and continues logout when stream_proxy_clear_token fails (independent block)", async () => {
+    mockedInvoke.mockImplementation((cmd: string) => {
+      if (cmd === "stream_proxy_clear_token") {
+        return Promise.reject(new Error("proxy not running"));
+      }
+      return Promise.resolve(undefined);
+    });
+    const onLogoutExt = vi.fn();
+    const { result } = renderHook(() => useAuth(onLogoutExt));
+
+    await act(async () => {
+      await result.current.handleLogout();
+    });
+
+    // A failed token clear must not abort logout nor skip the later steps.
+    expect(onLogoutExt).toHaveBeenCalled();
+    expect(invokedCommands()).toContain("clear_local_cache");
+    expect(mockedDeleteRefreshToken).toHaveBeenCalledTimes(1);
+    expect(
+      mockedCaptureError.mock.calls.some(([c]) =>
+        c.message.includes("Failed to clear the stream-proxy token"),
       ),
     ).toBe(true);
   });

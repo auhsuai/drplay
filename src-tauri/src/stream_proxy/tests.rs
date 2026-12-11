@@ -725,6 +725,36 @@ async fn concurrent_401_refresh_mints_once_and_shares_the_token() {
     assert_eq!(calls.load(Ordering::SeqCst), 1, "the stampede must collapse to one mint");
 }
 
+/// F12: `clear_cached` (used by `stream_proxy_clear_token` on logout) must
+/// drop the cached token, so the next `refresh(false)` mints a NEW one instead
+/// of serving the pre-logout token for the rest of its lifetime.
+#[tokio::test(flavor = "multi_thread")]
+async fn clear_cached_drops_the_token_so_the_next_refresh_mints() {
+    let (source, calls) = stub_source(Duration::from_secs(5), Duration::ZERO);
+
+    let first = Arc::clone(&source).refresh(false).await.expect("first mint");
+    assert_eq!(first, "fresh-0");
+    assert_eq!(source.current().as_deref(), Some("fresh-0"));
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "the first refresh mints once");
+
+    source.clear_cached();
+
+    assert_eq!(
+        source.current(),
+        None,
+        "clear_cached must drop the cached token (it kept serving it before the fix)"
+    );
+    let mints_before = calls.load(Ordering::SeqCst);
+
+    let second = Arc::clone(&source).refresh(false).await.expect("second mint");
+    assert_eq!(second, "fresh-1");
+    assert!(
+        calls.load(Ordering::SeqCst) > mints_before,
+        "the next refresh after clear_cached must mint a fresh token, not reuse the dropped one"
+    );
+    assert_eq!(source.current().as_deref(), Some("fresh-1"));
+}
+
 /// R04-6 guard: a 401 observed AFTER a completed mint is a real second
 /// rejection; the next `force=true` refresh must mint again.
 #[tokio::test(flavor = "multi_thread")]
