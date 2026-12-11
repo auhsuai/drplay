@@ -151,17 +151,44 @@ async fn fetch_stream(
     timing: &SharedTiming,
 ) -> Result<Response<ProxyBody>, (u16, String)> {
     // Seed a token up front (single-flight when several requests start cold).
+    // A refresh failure is reported as a fixed message: `auth::refresh_google_token`
+    // Debug-formats `oauth2`'s `RequestTokenError`, whose `Parse` variant prints
+    // the raw token-endpoint body — which can contain `access_token` /
+    // `refresh_token` (audit V1). That text is both the 502 body here and the
+    // warn log line in `handle_request`, so it is never interpolated.
     let token = match context.tokens.current() {
         Some(token) => token,
-        None => Arc::clone(&context.tokens).refresh(false).await
-            .map_err(|e| (502u16, format!("failed to obtain access token: {e}")))?,
+        None => Arc::clone(&context.tokens)
+            .refresh(false)
+            .await
+            .map_err(|error| {
+                (
+                    502u16,
+                    format!(
+                        "failed to obtain access token (token refresh failed: {})",
+                        refresh_failure_reason(&error)
+                    ),
+                )
+            })?,
     };
     let url = build_upstream_url(&context.base_url, file_id)?;
     let mut upstream = fetch_upstream(context, url.clone(), Some(&token), range.as_deref()).await?;
     if upstream.response.status() == reqwest::StatusCode::UNAUTHORIZED {
         // Exactly one refresh, then one retry; a second 401 is terminal (502).
-        let fresh = Arc::clone(&context.tokens).refresh(true).await
-            .map_err(|e| (502u16, format!("token refresh failed after upstream 401: {e}")))?;
+        // The failure reason is classified, never echoed (see the cold-start
+        // comment above).
+        let fresh = Arc::clone(&context.tokens)
+            .refresh(true)
+            .await
+            .map_err(|error| {
+                (
+                    502u16,
+                    format!(
+                        "token refresh failed after upstream 401 ({})",
+                        refresh_failure_reason(&error)
+                    ),
+                )
+            })?;
         upstream = fetch_upstream(context, url.clone(), Some(&fresh), range.as_deref()).await?;
         if upstream.response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err((502, "upstream rejected the request again after a token refresh".to_string()));
@@ -174,6 +201,27 @@ async fn fetch_stream(
         record.note_headers(upstream.hops);
     }
     Ok(stream_response(context, file_id, upstream.response, Arc::clone(timing)))
+}
+
+/// Classify a token-refresh failure without echoing it. The error string comes
+/// from `mod::DriveTokenSource::refresh` / `auth::refresh_google_token`, and the
+/// latter embeds `oauth2` 5.0.0's `RequestTokenError` Debug output — which can
+/// print the token-endpoint response body (audit V1). Only the known,
+/// non-secret prefixes produced by our own code are matched; anything else
+/// collapses to one generic label, so no part of the original string, digit run
+/// or URL can reach a log or a response body.
+fn refresh_failure_reason(error: &str) -> &'static str {
+    if error.starts_with("not signed in") {
+        "not signed in"
+    } else if error.starts_with("token refresh timed out") {
+        "token endpoint timed out"
+    } else if error.starts_with("token vault read timed out")
+        || error.starts_with("reading the refresh token from the OS vault failed")
+    {
+        "credential vault unavailable"
+    } else {
+        "token endpoint rejected the refresh"
+    }
 }
 
 #[cfg(test)]
