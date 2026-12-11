@@ -19,6 +19,11 @@ mod upstream;
 mod response;
 mod timing;
 
+// The credential policy for one upstream hop is shared with the download
+// transport (src/file_download.rs): both follow redirects manually, and both
+// must send the Bearer token only to the origin the URL was configured with.
+pub(crate) use upstream::{plan_redirect_hop, HopPlan};
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};

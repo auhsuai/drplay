@@ -96,6 +96,11 @@ use tauri::ipc::Channel;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
+// The redirect-hop credential policy is owned by the stream proxy: a download
+// follows the same rule (Bearer to the configured origin only, non-https hops
+// refused), so the token can never be handed to a redirect target.
+use crate::stream_proxy::{plan_redirect_hop, HopPlan};
+
 /// No byte for this long mid-stream: the network is dead, not slow. The
 /// header phase has its own (shorter) deadline in the transport; this only
 /// bounds gaps between body chunks, so a multi-GB file is never cut off for
@@ -106,8 +111,8 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// not consume an attempt.
 const MAX_ATTEMPTS: u32 = 3;
 /// Drive redirects `files/{id}?alt=media` to a signed host; each hop is
-/// followed manually so `Authorization` can be re-applied (reqwest strips it
-/// on cross-origin redirects).
+/// followed manually so the credential policy can be applied per hop
+/// (`Authorization` only to the start URL's origin, never cross-origin).
 const MAX_REDIRECTS: u32 = 10;
 /// Buffered writer capacity for the `.part` file. 64 KiB keeps syscalls low
 /// without holding a meaningful amount of memory.
@@ -1136,7 +1141,8 @@ pub type BoxByteStream =
 
 /// Injected network boundary. One method: open the download URL and hand
 /// back its headers + body. Implementations must follow redirects manually
-/// (re-applying `Authorization` on every hop) and must map 404/410 to a
+/// and attach `Authorization` only to the origin of the URL they were given
+/// (`plan_redirect_hop` is the shared policy), and must map 404/410 to a
 /// `FileMissing`-shaped response (status 404/410, no stream), never panic.
 pub trait FileTransport: Send + Sync {
     fn fetch<'a>(
@@ -1187,7 +1193,7 @@ impl TokenRefresher for ProductionTokenRefresher {
 }
 
 /// Real transport: `reqwest` over rustls (already in the graph), redirects
-/// followed manually so the Bearer token survives cross-origin hops.
+/// followed manually so the Bearer token goes only to the start URL's origin.
 pub struct HttpFileTransport {
     client: reqwest::Client,
 }
@@ -1210,13 +1216,21 @@ impl FileTransport for HttpFileTransport {
         req: &'a FetchRequest,
     ) -> BoxFuture<'a, Result<FetchedFile, FileDownloadError>> {
         Box::pin(async move {
-            let mut url = req.url.clone();
+            // Parsed once: this URL's origin is the only one ever trusted with
+            // the Bearer token (see `plan_redirect_hop`). The client does not
+            // auto-follow redirects, so every hop is planned here.
+            let base = url::Url::parse(&req.url).map_err(|_| FileDownloadError::Network {
+                detail: "the download URL is invalid".to_string(),
+            })?;
+            let mut current = base.clone();
             let mut hops = 0u32;
             loop {
-                let mut builder = self
-                    .client
-                    .get(&url)
-                    .header("Authorization", format!("Bearer {}", req.token));
+                let plan = plan_redirect_hop(&base, &current)
+                    .map_err(|refusal| FileDownloadError::Network { detail: refusal })?;
+                let mut builder = self.client.get(current.clone());
+                if plan == HopPlan::WithCredentials {
+                    builder = builder.header("Authorization", format!("Bearer {}", req.token));
+                }
                 if let Some(start) = req.range_start {
                     builder = builder.header("Range", format!("bytes={start}-"));
                     if let Some(validator) = &req.if_range {
@@ -1232,10 +1246,10 @@ impl FileTransport for HttpFileTransport {
 
                 let status = response.status();
                 // Manual redirect: resolve (possibly relative) Location
-                // against the current URL and re-apply Authorization on the
-                // next hop. Google signs the redirect target, but re-applying
-                // costs nothing and keeps the behaviour identical for every
-                // hop instead of depending on the signature.
+                // against the current URL, then check the hop against the
+                // start URL before following it. A cross-origin target (the
+                // signed host Drive redirects to) is followed WITHOUT the
+                // token; a non-https target is refused.
                 if status.is_redirection() {
                     if hops >= MAX_REDIRECTS {
                         return Err(FileDownloadError::Network {
@@ -1255,15 +1269,16 @@ impl FileTransport for HttpFileTransport {
                             detail: None,
                         });
                     };
-                    let base = url::Url::parse(&url).map_err(|_| FileDownloadError::Network {
-                        detail: "the download URL is invalid".to_string(),
-                    })?;
-                    url = base
-                        .join(&location)
-                        .map_err(|_| FileDownloadError::Network {
-                            detail: "the download redirect is invalid".to_string(),
-                        })?
-                        .to_string();
+                    let target =
+                        current
+                            .join(&location)
+                            .map_err(|_| FileDownloadError::Network {
+                                detail: "the download redirect is invalid".to_string(),
+                            })?;
+                    if let Err(refusal) = plan_redirect_hop(&base, &target) {
+                        return Err(FileDownloadError::Network { detail: refusal });
+                    }
+                    current = target;
                     hops += 1;
                     continue;
                 }
@@ -5268,6 +5283,148 @@ mod tests {
             "recording the validator must not change the downloaded bytes"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One tiny_http fixture standing in for a Drive host: answers every
+    /// request with a fixed status/body (plus an optional `Location`), records
+    /// the `Authorization` header it saw, and stops with the test scope.
+    struct FixtureServer {
+        port: u16,
+        authorization: Arc<Mutex<Option<String>>>,
+        server: Arc<tiny_http::Server>,
+        worker: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl FixtureServer {
+        fn spawn(status: u16, body: &'static [u8], location: Option<String>) -> Self {
+            let server = Arc::new(
+                tiny_http::Server::http("127.0.0.1:0").expect("fixture transport must bind"),
+            );
+            let port = server
+                .server_addr()
+                .to_ip()
+                .expect("fixture transport address")
+                .port();
+            let authorization = Arc::new(Mutex::new(None));
+            let worker = {
+                let server = Arc::clone(&server);
+                let authorization = Arc::clone(&authorization);
+                std::thread::spawn(move || loop {
+                    let request = match server.recv() {
+                        Ok(request) => request,
+                        // `unblock` (the fixture's shutdown) is the only
+                        // reason `recv` fails here.
+                        Err(_) => break,
+                    };
+                    let seen = request
+                        .headers()
+                        .iter()
+                        .find(|header| {
+                            header
+                                .field
+                                .as_str()
+                                .as_str()
+                                .eq_ignore_ascii_case("authorization")
+                        })
+                        .map(|header| header.value.as_str().to_string());
+                    *authorization.lock().expect("fixture auth lock") = seen;
+                    let mut response =
+                        tiny_http::Response::from_data(body.to_vec()).with_status_code(status);
+                    if let Some(location) = &location {
+                        response.add_header(
+                            tiny_http::Header::from_bytes(&b"Location"[..], location.as_bytes())
+                                .expect("fixture Location header must be valid"),
+                        );
+                    }
+                    let _ = request.respond(response);
+                })
+            };
+            Self {
+                port,
+                authorization,
+                server,
+                worker: Some(worker),
+            }
+        }
+
+        fn url(&self, path: &str) -> String {
+            format!("http://127.0.0.1:{}{path}", self.port)
+        }
+
+        fn authorization(&self) -> Option<String> {
+            self.authorization
+                .lock()
+                .expect("fixture auth lock")
+                .clone()
+        }
+    }
+
+    impl Drop for FixtureServer {
+        fn drop(&mut self) {
+            // The worker parks in `recv`; `unblock` makes it return an error
+            // so it can break out, and the join keeps the fixture from leaking
+            // a thread (also on the panic path of a failed assertion).
+            self.server.unblock();
+            if let Some(worker) = self.worker.take() {
+                let _ = worker.join();
+            }
+        }
+    }
+
+    /// F1: a redirect to another origin must be followed WITHOUT the Bearer
+    /// token. The token belongs to the URL the download started from; handing
+    /// it to whatever host a 3xx names (here a second port on 127.0.0.1) is
+    /// exactly the leak this test pins.
+    #[tokio::test]
+    async fn a_cross_origin_redirect_is_followed_without_the_bearer_token() {
+        const TOKEN: &str = "fake-token-not-a-real-credential";
+        let final_host = FixtureServer::spawn(200, b"small body", None);
+        let redirecting_host = FixtureServer::spawn(302, b"", Some(final_host.url("/final")));
+        let transport = HttpFileTransport::new().expect("transport must build");
+        let fetched = transport
+            .fetch(&FetchRequest {
+                url: redirecting_host.url("/start"),
+                token: TOKEN.to_string(),
+                range_start: None,
+                if_range: None,
+            })
+            .await
+            .expect("the redirect chain must be followed");
+        assert_eq!(fetched.status, 200, "the last hop's status is the result");
+        assert_eq!(
+            final_host.authorization(),
+            None,
+            "the start origin's bearer token must never reach a redirect target"
+        );
+        assert_eq!(
+            redirecting_host.authorization(),
+            Some(format!("Bearer {TOKEN}")),
+            "the origin the URL was given for still gets its token"
+        );
+    }
+
+    /// The credential policy must not cost the normal path its auth: a
+    /// same-origin request (no redirect) still sends the Bearer token.
+    #[tokio::test]
+    async fn a_same_origin_request_keeps_the_bearer_token() {
+        const TOKEN: &str = "fake-token-not-a-real-credential";
+        let host = FixtureServer::spawn(200, b"small body", None);
+        let transport = HttpFileTransport::new().expect("transport must build");
+        let fetched = transport
+            .fetch(&FetchRequest {
+                url: host.url("/file"),
+                token: TOKEN.to_string(),
+                range_start: None,
+                if_range: None,
+            })
+            .await
+            .expect("a 200 must succeed");
+        assert_eq!(fetched.status, 200);
+        assert_eq!(
+            host.authorization(),
+            Some(format!("Bearer {TOKEN}")),
+            "a same-origin request must keep the bearer token"
+        );
     }
 
     /// A fatal error is run-level, not segment-level: the peers must stop at

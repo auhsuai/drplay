@@ -144,7 +144,7 @@ pub(super) struct UpstreamResponse {
 
 /// What to do with the URL of the next upstream request.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum HopPlan {
+pub(crate) enum HopPlan {
     /// Same origin as the configured base URL: resend the Bearer token.
     WithCredentials,
     /// Another origin (e.g. the signed `*.googleusercontent.com` URL a Drive
@@ -159,7 +159,7 @@ pub(super) enum HopPlan {
 /// is refused outright unless it is a plain-http test/dev base redirecting
 /// within its own host (production base is https, so non-https is always
 /// refused there).
-pub(super) fn plan_redirect_hop(base: &url::Url, target: &url::Url) -> Result<HopPlan, String> {
+pub(crate) fn plan_redirect_hop(base: &url::Url, target: &url::Url) -> Result<HopPlan, String> {
     if target.scheme() != "https" {
         let same_host = target.host_str() == base.host_str();
         if base.scheme() == "https" || !same_host {
