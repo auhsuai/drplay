@@ -1,17 +1,23 @@
 //! Streaming single-file download from Google Drive to disk.
 //!
-//! Step 1 of the download rework: replaces the old frontend
-//! `fetch` + `arrayBuffer()` path (whole file buffered in RAM, absolute
-//! 5-minute timeout, no progress, no resume) with a Rust-first streamer.
-//!
-//! ## Pipeline
+//! Two engines share one pipeline, and the file's own total picks the engine
+//! (never a failed request, so the same file always takes the same path):
 //!
 //! ```text
 //! start_file_download (Tauri command, Channel progress)
 //!     |
 //! download_file (transport-injected core, testable without the network)
 //!     |
-//!   .part file (+ .part.json sidecar) -> size gate -> MD5 gate -> rename
+//!     +-- total known and >= MIN_PARALLEL_TOTAL
+//!     |      -> download_segmented
+//!     |         .part at full length (sparse on Windows) + v2 sidecar
+//!     |         up to MAX_SEGMENT_CONNECTIONS concurrent Range requests
+//!     |
+//!     +-- otherwise
+//!            -> download_single_stream
+//!               appended .part + v1 sidecar, one Range request at a time
+//!     |
+//!   size gate -> MD5 gate -> rename
 //! ```
 //!
 //! Rules that must not be reordered or weakened:
@@ -25,27 +31,47 @@
 //!   the range), or when a *completed* stream fails verification (a retry then
 //!   starts clean instead of re-verifying the same bad bytes forever). A user
 //!   cancel keeps it for a later resume.
-//! * Resume state is a checkpoint, not a mirror: the sidecar is refreshed
-//!   every [`SIDECAR_PERSIST_BYTES`] of new data, so after a process kill the
-//!   `.part` can be longer than the recorded length. The next run trims the
-//!   part back to the checkpoint — the only bytes known to be fully flushed —
-//!   and re-fetches the tail.
+//! * Resume state is a checkpoint, not a mirror. The single-stream engine
+//!   appends at the part length, so it records one flushed prefix in a v1
+//!   sidecar (`downloaded`) every [`SIDECAR_PERSIST_BYTES`] and trims the part
+//!   back to it on the next run. The segmented engine writes at absolute
+//!   offsets, so it records every flushed interval in a v2 sidecar (sorted,
+//!   merged `ranges`) and the next run re-fetches exactly the gaps. Both
+//!   formats are read by [`load_resume_state`]: a part whose sidecar is
+//!   another version is migrated, never deleted.
+//! * Segmented planning: `total` minus the trusted intervals, split into
+//!   pieces of `max(MIN_SEGMENT_BYTES, ceil(remaining / MAX_SEGMENT_CONNECTIONS))`
+//!   and run in waves of at most [`MAX_SEGMENT_CONNECTIONS`] requests. Every
+//!   worker owns one segment, writes at its own offset, and retries from its
+//!   own flushed offset — never from zero, never from another segment.
+//! * Failure handling: a segment cut, a wrong `Content-Range` start, 429 and
+//!   5xx are retried per segment with the same bounded backoff as before. A
+//!   200 answer to a ranged request means the server ignored `Range`: the
+//!   whole segmented run aborts, drops the part, and re-runs the single-stream
+//!   path from zero. A changed ETag drops the part and restarts the run once.
+//!   A fatal error in one worker aborts the others through a shared flag +
+//!   `Notify`, so a doomed run never keeps downloading in the background.
 //! * Timeouts are idle timeouts (no byte for [`IDLE_TIMEOUT`]), never an
-//!   absolute deadline for the whole file.
+//!   absolute deadline for the whole file. Every worker's body wait also
+//!   selects on the run-local abort and the pause/cancel notification, so a
+//!   blocked read is never only interruptible by the idle timeout.
 //! * Retries cover only 429 / 5xx and 403-with-a-rate-limit-reason, with
 //!   exponential backoff + jitter and `Retry-After` honoured. A 401 refreshes
 //!   the access token once (through the same vault + `auth.rs` path the
-//!   stream proxy uses) and continues with a fresh `Range` request.
-//! * Resume follows the status table in [`decide_resume`]: 206 with the
-//!   expected offset appends; 200 after a `Range` request means the server
-//!   ignored the range and the part must be truncated first — appending a
-//!   200 body to a partial file would corrupt it; 416 with a complete part
-//!   goes straight to verification.
+//!   stream proxy uses, single-flight across workers) and continues with a
+//!   fresh `Range` request.
+//! * Single-stream resume follows the status table in [`decide_resume`]: 206
+//!   with the expected offset appends; 200 after a `Range` request means the
+//!   server ignored the range and the part must be truncated first —
+//!   appending a 200 body to a partial file would corrupt it; 416 with a
+//!   complete part goes straight to verification.
 //! * Integrity: the length gate runs first, then the MD5 gate against the
-//!   `md5Checksum` Drive reports for binary files. Drive does NOT report a
-//!   SHA-256 for user files, so no SHA-256 is ever invented here. When no
-//!   MD5 is available the size gate is the only check, and that is reported
-//!   honestly (no fabricated checksum).
+//!   `md5Checksum` Drive reports for binary files. Before either gate the
+//!   segmented engine proves every byte of `[0, total)` is covered by a
+//!   flushed interval, so an in-memory file with holes can never be
+//!   published. Drive does NOT report a SHA-256 for user files, so no SHA-256
+//!   is ever invented here. When no MD5 is available the size gate is the only
+//!   check, and that is reported honestly (no fabricated checksum).
 //!
 //! Out of scope for this step (deliberately): multi-file queues, speed
 //! limiting, Google Docs export, Drive shortcuts. Folder downloads (Step 2)
@@ -54,20 +80,20 @@
 //! the single-file path already uses.
 
 use std::collections::HashMap;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use futures_util::future::BoxFuture;
+use futures_util::future::{join_all, BoxFuture};
 use futures_util::Stream;
 use futures_util::StreamExt;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::Notify;
 
 /// No byte for this long mid-stream: the network is dead, not slow. The
@@ -93,8 +119,26 @@ const WRITE_BUF_CAPACITY: usize = 64 * 1024;
 /// and the next run discards them and restarts from zero. The writer is
 /// flushed first and the persisted `downloaded` is the real file length, so
 /// each checkpoint is a flushed prefix the next run can safely trim back to
-/// rather than a buffered count a kill could lose.
+/// rather than a buffered count a kill could lose. The segmented engine uses
+/// it as the *upper bound* for its own per-segment interval
+/// ([`segment_persist_bytes`]), because a segment is often shorter than this.
 const SIDECAR_PERSIST_BYTES: u64 = 8 * 1024 * 1024;
+/// How many HTTP Range requests one segmented file may have in flight at
+/// once. Drive tolerates a handful of parallel ranges per file; eight keeps
+/// a single file moving without looking like a scrape or multiplying the
+/// per-user rate limit.
+const MAX_SEGMENT_CONNECTIONS: usize = 8;
+/// Below this total the segmented engine is not worth its bookkeeping (a
+/// short file arrives in one round trip anyway), so the single-stream engine
+/// runs unchanged: same request shape, same v1 sidecar, same resume rules.
+const MIN_PARALLEL_TOTAL: u64 = 32 * 1024 * 1024;
+/// Never slice a segment thinner than this, even when that produces fewer
+/// than [`MAX_SEGMENT_CONNECTIONS`] segments: tiny ranges cost a full HTTP
+/// round trip each and can trip Drive's per-request rate limit.
+const MIN_SEGMENT_BYTES: u64 = 4 * 1024 * 1024;
+/// Floor for a segmented checkpoint interval, so a short segment is still
+/// checkpointed at a useful granularity instead of on every chunk.
+const MIN_SEGMENT_PERSIST_BYTES: u64 = 1024 * 1024;
 /// Bytes read at a time when re-hashing a resumed `.part` prefix.
 const HASH_READ_CHUNK: usize = 1024 * 1024;
 /// Rename retries on Windows: antivirus/indexer can briefly hold a fresh
@@ -545,10 +589,372 @@ fn write_sidecar(path: &Path, sidecar: &PartSidecar) {
     }
 }
 
+/// Reads a v1 sidecar. Production reads both versions through
+/// [`read_sidecar_any`]; this stricter helper is what the v1 resume tests
+/// assert against, so it stays test-only instead of claiming a production
+/// caller it no longer has.
+#[cfg(test)]
 fn read_sidecar(path: &Path) -> Option<PartSidecar> {
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
+
+// ---------------------------------------------------------------------------
+// Segmented resume bookkeeping (v2 sidecar)
+// ---------------------------------------------------------------------------
+
+/// The version tag that separates a v2 sidecar from the v1 shape. v1 has no
+/// `version` field at all, so the tag is unambiguous.
+const PART_SIDECAR_VERSION_V2: u32 = 2;
+
+/// Half-open byte interval `[start, end)`.
+///
+/// Every range in a v2 sidecar means "these bytes are on disk and were
+/// flushed by the worker that owned them", which is exactly what makes them
+/// safe to trust on the next run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct ByteRange {
+    start: u64,
+    end: u64,
+}
+
+impl ByteRange {
+    fn len(self) -> u64 {
+        self.end.saturating_sub(self.start)
+    }
+}
+
+/// Resume record for the segmented engine.
+///
+/// Deliberately a different JSON shape (not a widened v1): the two engines
+/// checkpoint different things — a prefix versus a set of intervals — and a
+/// reader that mixed them up would either trust bytes it must re-fetch or
+/// throw away bytes it could keep.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+struct PartSidecarV2 {
+    version: u32,
+    file_id: String,
+    total: u64,
+    etag: Option<String>,
+    last_modified: Option<String>,
+    ranges: Vec<ByteRange>,
+}
+
+fn write_sidecar_v2(path: &Path, sidecar: &PartSidecarV2) {
+    if let Ok(json) = serde_json::to_string(sidecar) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+/// Either sidecar version, as found on disk.
+enum StoredSidecar {
+    V1(PartSidecar),
+    V2(PartSidecarV2),
+}
+
+/// Reads whichever sidecar version is on disk. The `version` tag is checked
+/// before the v1 parse: a v2 file has no `downloaded` field, so parsing it as
+/// v1 would fail and the part would be discarded for the wrong reason.
+fn read_sidecar_any(path: &Path) -> Option<StoredSidecar> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
+        if value.get("version").and_then(|v| v.as_u64()) == Some(PART_SIDECAR_VERSION_V2 as u64) {
+            return serde_json::from_value::<PartSidecarV2>(value)
+                .ok()
+                .map(StoredSidecar::V2);
+        }
+    }
+    serde_json::from_str::<PartSidecar>(&raw)
+        .ok()
+        .map(StoredSidecar::V1)
+}
+
+/// Sorts, drops empty intervals and merges overlapping *or adjacent* ones.
+///
+/// Adjacent ranges are merged on purpose: `[0, 4)` and `[4, 8)` are one
+/// contiguous run of trusted bytes, and keeping them apart would make the
+/// coverage check report a hole that is not there.
+fn merge_ranges(mut ranges: Vec<ByteRange>) -> Vec<ByteRange> {
+    ranges.retain(|r| r.end > r.start);
+    ranges.sort_by_key(|r| (r.start, r.end));
+    let mut merged: Vec<ByteRange> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => {
+                if range.end > last.end {
+                    last.end = range.end;
+                }
+            }
+            _ => merged.push(range),
+        }
+    }
+    merged
+}
+
+/// The complement of `ranges` inside `[0, total)`: exactly the bytes still
+/// missing, in order, with no overlap between them.
+fn missing_ranges(total: u64, ranges: &[ByteRange]) -> Vec<ByteRange> {
+    let mut missing = Vec::new();
+    let mut cursor = 0u64;
+    for range in merge_ranges(ranges.to_vec()) {
+        let start = range.start.min(total);
+        let end = range.end.min(total);
+        if start > cursor {
+            missing.push(ByteRange {
+                start: cursor,
+                end: start,
+            });
+        }
+        cursor = cursor.max(end);
+    }
+    if cursor < total {
+        missing.push(ByteRange {
+            start: cursor,
+            end: total,
+        });
+    }
+    missing
+}
+
+/// End of the contiguous trusted run that starts at byte 0 (0 when the first
+/// byte is not trusted). The single-stream engine appends at the part length,
+/// so only this prefix can survive a migration to it.
+fn contiguous_prefix(ranges: &[ByteRange]) -> u64 {
+    match merge_ranges(ranges.to_vec()).first() {
+        Some(first) if first.start == 0 => first.end,
+        _ => 0,
+    }
+}
+
+/// `true` when the merged ranges are one interval covering `[0, total)`.
+fn covers_whole_file(total: u64, ranges: &[ByteRange]) -> bool {
+    let merged = merge_ranges(ranges.to_vec());
+    merged.len() == 1 && merged[0].start == 0 && merged[0].end == total
+}
+
+fn covered_bytes(ranges: &[ByteRange]) -> u64 {
+    merge_ranges(ranges.to_vec())
+        .into_iter()
+        .map(ByteRange::len)
+        .sum()
+}
+
+/// Width of one planned segment: `max(MIN_SEGMENT_BYTES, ceil(remaining /
+/// MAX_SEGMENT_CONNECTIONS))`. The ceiling keeps a fresh download at or below
+/// one full wave; the floor keeps a resumed download from slicing the tail
+/// into many tiny requests.
+fn segment_width(remaining: u64) -> u64 {
+    let wave = MAX_SEGMENT_CONNECTIONS as u64;
+    let even = remaining.div_ceil(wave.max(1));
+    even.max(MIN_SEGMENT_BYTES).max(1)
+}
+
+/// One contiguous piece of the file that a single worker owns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Segment {
+    start: u64,
+    end: u64,
+}
+
+/// Splits the missing bytes into worker segments. Together the segments cover
+/// every missing byte exactly once and never touch a trusted interval.
+fn plan_segments(total: u64, flushed: &[ByteRange]) -> Vec<Segment> {
+    let missing = missing_ranges(total, flushed);
+    let remaining: u64 = missing.iter().map(|r| r.len()).sum();
+    if remaining == 0 {
+        return Vec::new();
+    }
+    let width = segment_width(remaining);
+    let mut segments = Vec::new();
+    for range in missing {
+        let mut cursor = range.start;
+        while cursor < range.end {
+            let end = cursor.saturating_add(width).min(range.end);
+            segments.push(Segment {
+                start: cursor,
+                end,
+            });
+            cursor = end;
+        }
+    }
+    segments
+}
+
+/// How much new data a segment may write before it refreshes its own flushed
+/// interval: `min(SIDECAR_PERSIST_BYTES, max(1 MiB, segment_len / 4))`.
+fn segment_persist_bytes(segment: Segment) -> u64 {
+    let len = segment.end.saturating_sub(segment.start);
+    let derived = (len / 4).max(MIN_SEGMENT_PERSIST_BYTES);
+    SIDECAR_PERSIST_BYTES.min(derived).max(1)
+}
+
+/// `true` when a v2 range list is structurally trustworthy: every interval is
+/// non-empty, inside the total, and no two overlap (merging must not change
+/// the list, which also rejects unsorted input).
+fn ranges_are_sane(ranges: &[ByteRange], total: u64) -> bool {
+    if ranges.iter().any(|r| r.start >= r.end || r.end > total) {
+        return false;
+    }
+    merge_ranges(ranges.to_vec()).len() == ranges.len()
+}
+
+/// Clamps recorded ranges to the bytes the part can actually hold and merges
+/// them. A range past the part length cannot be trusted: those bytes may
+/// never have reached the disk.
+fn clamp_ranges(ranges: &[ByteRange], part_len: u64, total: u64) -> Vec<ByteRange> {
+    let limit = part_len.min(total);
+    let clamped: Vec<ByteRange> = ranges
+        .iter()
+        .map(|r| ByteRange {
+            start: r.start.min(limit),
+            end: r.end.min(limit),
+        })
+        .filter(|r| r.end > r.start)
+        .collect();
+    merge_ranges(clamped)
+}
+
+/// Which sidecar the resume state came from. Only the mode decision needs it:
+/// a v2 total is authoritative even when the frontend could not fetch the
+/// metadata, while a v1 total must not promote a run to the segmented engine
+/// (a v1 checkpoint is a prefix and the single-stream path is what produced
+/// it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SidecarOrigin {
+    None,
+    V1,
+    V2,
+}
+
+/// Everything the two engines need from disk, read exactly once.
+struct ResumeState {
+    /// Real length of the `.part` after any trim/truncate done while loading.
+    part_len: u64,
+    total: Option<u64>,
+    /// Trusted, merged, non-overlapping intervals (empty on a fresh start).
+    ranges: Vec<ByteRange>,
+    etag: Option<String>,
+    last_modified: Option<String>,
+    origin: SidecarOrigin,
+}
+
+impl ResumeState {
+    fn empty(total: Option<u64>) -> Self {
+        Self {
+            part_len: 0,
+            total,
+            ranges: Vec::new(),
+            etag: None,
+            last_modified: None,
+            origin: SidecarOrigin::None,
+        }
+    }
+}
+
+/// Reads the resume state for `part`, repairing what it can and dropping what
+/// it cannot trust.
+///
+/// A part whose sidecar is merely the *other version* is migrated, never
+/// deleted — that is the whole point of keeping both formats. A part with no
+/// sidecar, the wrong `file_id`, or ranges that cannot be repaired is deleted
+/// together with its sidecar, exactly like the v1 rules always did: appending
+/// to bytes that belong to something else would corrupt the file.
+async fn load_resume_state(
+    part: &Path,
+    sidecar_path: &Path,
+    req: &FileDownloadRequest,
+) -> ResumeState {
+    let part_len = tokio::fs::metadata(part)
+        .await
+        .map(|m| m.len())
+        .unwrap_or(0);
+    if part_len == 0 {
+        // Nothing on disk to trust. A sidecar left over from an already
+        // published/removed part is simply overwritten by the next run.
+        return ResumeState::empty(req.expected_size);
+    }
+
+    let Some(stored) = read_sidecar_any(sidecar_path) else {
+        discard_part(part, sidecar_path).await;
+        return ResumeState::empty(req.expected_size);
+    };
+
+    match stored {
+        StoredSidecar::V1(sidecar) => {
+            // The v1 validity rules are unchanged from the single-stream era.
+            let total_ok = sidecar.total.map_or(true, |t| sidecar.downloaded <= t);
+            let size_ok = req
+                .expected_size
+                .map_or(true, |e| sidecar.total.map_or(true, |t| t == e));
+            let usable = sidecar.file_id == req.file_id
+                && sidecar.downloaded > 0
+                && sidecar.downloaded <= part_len
+                && total_ok
+                && size_ok;
+            if !usable {
+                discard_part(part, sidecar_path).await;
+                return ResumeState::empty(req.expected_size);
+            }
+            // A part longer than the checkpoint is normal after a kill or a
+            // lost flush: trim back to the checkpoint and re-fetch that tail.
+            let trimmed = sidecar.downloaded == part_len
+                || truncate_part_to(part, sidecar.downloaded).await;
+            if !trimmed {
+                discard_part(part, sidecar_path).await;
+                return ResumeState::empty(req.expected_size);
+            }
+            ResumeState {
+                part_len: sidecar.downloaded,
+                total: sidecar.total.or(req.expected_size),
+                ranges: vec![ByteRange {
+                    start: 0,
+                    end: sidecar.downloaded,
+                }],
+                etag: sidecar.etag,
+                last_modified: sidecar.last_modified,
+                origin: SidecarOrigin::V1,
+            }
+        }
+        StoredSidecar::V2(sidecar) => {
+            let size_ok = req.expected_size.map_or(true, |e| e == sidecar.total);
+            if sidecar.file_id != req.file_id
+                || !size_ok
+                || !ranges_are_sane(&sidecar.ranges, sidecar.total)
+            {
+                discard_part(part, sidecar_path).await;
+                return ResumeState::empty(req.expected_size);
+            }
+            // A part past the declared total is a leftover from a run that
+            // never finished sizing it: cut it to the total so no worker can
+            // write at an offset the plan does not know about.
+            let mut len = part_len;
+            if len > sidecar.total {
+                if !truncate_part_to(part, sidecar.total).await {
+                    discard_part(part, sidecar_path).await;
+                    return ResumeState::empty(req.expected_size);
+                }
+                len = sidecar.total;
+            }
+            // A part shorter than the total is left alone: the segmented
+            // engine extends it (`set_len`) before the first worker starts.
+            ResumeState {
+                part_len: len,
+                total: Some(sidecar.total),
+                ranges: clamp_ranges(&sidecar.ranges, len, sidecar.total),
+                etag: sidecar.etag,
+                last_modified: sidecar.last_modified,
+                origin: SidecarOrigin::V2,
+            }
+        }
+    }
+}
+
+/// Drops a part whose bytes cannot be trusted together with its sidecar.
+async fn discard_part(part: &Path, sidecar_path: &Path) {
+    let _ = tokio::fs::remove_file(part).await;
+    let _ = tokio::fs::remove_file(sidecar_path).await;
+}
+
 
 /// Cuts a `.part` file back to `len` bytes before a resume appends to it.
 ///
@@ -1166,67 +1572,132 @@ pub async fn download_file(
     let sidecar_path = sidecar_path_for(&part);
 
     // --- Resume state -------------------------------------------------------
-    // The sidecar is consumed here and dropped: from this point on the only
-    // resume state is (offset, etag, last_modified, total). `offset` is the
-    // recorded checkpoint, which is a prefix of the part — see the trim below.
-    let part_len = tokio::fs::metadata(&part)
-        .await
-        .map(|m| m.len())
-        .unwrap_or(0);
-    let mut offset: u64 = 0;
-    let mut resumed = false;
-    let mut total: Option<u64> = req.expected_size;
-    let mut etag: Option<String> = None;
-    let mut last_modified: Option<String> = None;
-    if part_len > 0 {
-        let recorded = match read_sidecar(&sidecar_path) {
-            // The recorded length is the last *flushed* checkpoint, so it must
-            // be a prefix of the part, never past it, never past the total, and
-            // non-zero (a zero checkpoint resumed from would report
-            // `resumed: true` while reusing nothing, and it would keep a stale
-            // sidecar around instead of starting clean).
-            Some(s)
-                if s.file_id == req.file_id
-                    && s.downloaded > 0
-                    && s.downloaded <= part_len
-                    && s.total.map_or(true, |t| s.downloaded <= t)
-                    && req
-                        .expected_size
-                        .map_or(true, |e| s.total.map_or(true, |t| t == e)) =>
+    // Read once, before choosing an engine: both engines resume from the same
+    // trust decision (which bytes on disk may be kept), they only differ in
+    // how they lay new bytes down.
+    let state = load_resume_state(&part, &sidecar_path, req).await;
+
+    // Mode selection depends only on the file's own total, so a run can never
+    // switch engines because a request failed: a `.part` written by one engine
+    // must always be resumed by that same engine's rules.
+    let mode_total = match state.origin {
+        SidecarOrigin::V2 => state.total,
+        _ => req.expected_size,
+    };
+    if let Some(total) = mode_total {
+        if total >= MIN_PARALLEL_TOTAL {
+            match download_segmented(
+                transport,
+                token_source,
+                req,
+                control,
+                on_progress,
+                &dest,
+                &part,
+                &sidecar_path,
+                total,
+                state.ranges.clone(),
+                state.etag.clone(),
+                state.last_modified.clone(),
+                !state.ranges.is_empty(),
+            )
+            .await?
             {
-                // A part longer than the checkpoint is normal after a kill or
-                // a lost flush: the bytes past the checkpoint were never
-                // recorded and the last chunk may be half written, so trim
-                // back to the checkpoint and re-fetch that tail. Appending to
-                // a tail that cannot be trimmed would leave unknown bytes in
-                // the middle of the file, so that case restarts instead.
-                if s.downloaded == part_len || truncate_part_to(&part, s.downloaded).await {
-                    Some(s)
-                } else {
-                    None
+                SegmentedOutcome::Finished(result) => return Ok(result),
+                SegmentedOutcome::FallbackToSingleStream => {
+                    // The segmented engine dropped the untrustworthy part
+                    // already, so the single stream starts from zero exactly
+                    // like a fresh download (that is the only global fallback:
+                    // a server that ignores `Range` cannot serve segments).
+                    return download_single_stream(
+                        transport,
+                        token_source,
+                        req,
+                        control,
+                        on_progress,
+                        &dest,
+                        &part,
+                        &sidecar_path,
+                        0,
+                        req.expected_size,
+                        None,
+                        None,
+                        false,
+                    )
+                    .await;
                 }
-            }
-            _ => None,
-        };
-        match recorded {
-            Some(s) => {
-                offset = s.downloaded;
-                resumed = true;
-                total = s.total.or(total);
-                etag = s.etag;
-                last_modified = s.last_modified;
-            }
-            None => {
-                // A part without a matching, usable sidecar cannot be trusted
-                // (wrong file, stale prefix, or unrecorded bytes that could not
-                // be trimmed away): drop it rather than appending to bytes that
-                // belong to something else.
-                let _ = tokio::fs::remove_file(&part).await;
-                let _ = tokio::fs::remove_file(&sidecar_path).await;
             }
         }
     }
 
+    // Single-stream mode. This engine appends at the part length, so only the
+    // contiguous prefix of the trusted ranges can be reused: a fragmented
+    // interval (a v2 part resumed below the threshold) has to give up its
+    // islands, because appending after a gap would silently splice them.
+    let mut prefix = contiguous_prefix(&state.ranges).min(state.part_len);
+    if state.part_len > prefix {
+        // Trim to the prefix so the append starts exactly at its end. Bytes
+        // that cannot be removed would be appended over, so drop the part.
+        if !truncate_part_to(&part, prefix).await {
+            discard_part(&part, &sidecar_path).await;
+            prefix = 0;
+        }
+    }
+    if state.origin == SidecarOrigin::V2 && prefix > 0 {
+        // Hand the file back to the v1 format this run checkpoints in, so a
+        // later load trims to the same trusted prefix instead of clamping a
+        // stale v2 range list onto bytes this engine appended.
+        write_sidecar(
+            &sidecar_path,
+            &PartSidecar {
+                file_id: req.file_id.clone(),
+                total: state.total.or(req.expected_size),
+                etag: state.etag.clone(),
+                last_modified: state.last_modified.clone(),
+                downloaded: prefix,
+            },
+        );
+    }
+    download_single_stream(
+        transport,
+        token_source,
+        req,
+        control,
+        on_progress,
+        &dest,
+        &part,
+        &sidecar_path,
+        prefix,
+        state.total.or(req.expected_size),
+        state.etag,
+        state.last_modified,
+        prefix > 0,
+    )
+    .await
+}
+
+/// The original single-stream engine: one `Range` request at a time, appending
+/// into `<dest>.part` and checkpointing the flushed prefix in a v1 sidecar.
+///
+/// Kept byte-for-byte in behaviour (status table, retry budget, 401 refresh,
+/// sidecar writes, progress events) because a short file, an unknown total and
+/// a migrated v1 checkpoint all still run through it.
+#[allow(clippy::too_many_arguments)]
+async fn download_single_stream(
+    transport: &dyn FileTransport,
+    token_source: &dyn TokenRefresher,
+    req: &FileDownloadRequest,
+    control: &Arc<DownloadControl>,
+    on_progress: &mut (dyn FnMut(FileDownloadProgress) + Send),
+    dest: &Path,
+    part: &Path,
+    sidecar_path: &Path,
+    mut offset: u64,
+    mut total: Option<u64>,
+    mut etag: Option<String>,
+    mut last_modified: Option<String>,
+    mut resumed: bool,
+) -> Result<FileDownloadResult, FileDownloadError> {
     let url = format!("{}/{}?alt=media", DRIVE_FILES_URL, req.file_id);
     let mut token = req.token.clone();
     let mut refreshed = false;
@@ -1235,7 +1706,7 @@ pub async fn download_file(
     loop {
         if control.cancelled.load(Ordering::SeqCst) {
             write_sidecar(
-                &sidecar_path,
+                sidecar_path,
                 &PartSidecar {
                     file_id: req.file_id.clone(),
                     total,
@@ -1346,8 +1817,8 @@ pub async fn download_file(
                     if server_etag != known_etag {
                         // The file on Drive changed since the part was
                         // written: the prefix is stale, restart clean.
-                        let _ = tokio::fs::remove_file(&part).await;
-                        let _ = tokio::fs::remove_file(&sidecar_path).await;
+                        let _ = tokio::fs::remove_file(part).await;
+                        let _ = tokio::fs::remove_file(sidecar_path).await;
                         offset = 0;
                         resumed = false;
                         etag = None;
@@ -1375,8 +1846,8 @@ pub async fn download_file(
         match action {
             ResumeAction::Restart => {
                 if offset > 0 {
-                    let _ = tokio::fs::remove_file(&part).await;
-                    let _ = tokio::fs::remove_file(&sidecar_path).await;
+                    let _ = tokio::fs::remove_file(part).await;
+                    let _ = tokio::fs::remove_file(sidecar_path).await;
                     offset = 0;
                     resumed = false;
                     etag = None;
@@ -1397,7 +1868,7 @@ pub async fn download_file(
                     downloaded: offset,
                     total,
                 });
-                return finish_download(&part, &sidecar_path, &dest, req, offset, true).await;
+                return finish_download(part, sidecar_path, dest, req, offset, true).await;
             }
             ResumeAction::Append => {}
         }
@@ -1411,8 +1882,8 @@ pub async fn download_file(
 
         match stream_into_part(
             stream,
-            &part,
-            &sidecar_path,
+            part,
+            sidecar_path,
             req,
             total,
             etag.clone(),
@@ -1430,19 +1901,19 @@ pub async fn download_file(
                     downloaded: offset,
                     total,
                 });
-                return finish_download(&part, &sidecar_path, &dest, req, offset, resumed).await;
+                return finish_download(part, sidecar_path, dest, req, offset, resumed).await;
             }
             Ok(StreamOutcome::Retryable(err)) => {
                 // The part on disk already holds the bytes written so far:
                 // persist the sidecar now so the next attempt resumes from
                 // there instead of restarting (a crash before this write
                 // would otherwise orphan the bytes).
-                offset = tokio::fs::metadata(&part)
+                offset = tokio::fs::metadata(part)
                     .await
                     .map(|m| m.len())
                     .unwrap_or(offset);
                 write_sidecar(
-                    &sidecar_path,
+                    sidecar_path,
                     &PartSidecar {
                         file_id: req.file_id.clone(),
                         total,
@@ -1460,6 +1931,1077 @@ pub async fn download_file(
             }
             Err(err) => return Err(err),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Segmented engine (one large file, several Range requests)
+// ---------------------------------------------------------------------------
+
+/// What one segmented run produced.
+enum SegmentedOutcome {
+    /// The file is verified and on disk at its destination.
+    Finished(FileDownloadResult),
+    /// The server answered 200 to a ranged request, so the whole run was
+    /// abandoned (part deleted) and the caller must use the single stream.
+    FallbackToSingleStream,
+}
+
+/// The progress callback shared by all workers of one segmented run.
+///
+/// It is a `FnMut`, so it cannot be cloned into the futures and every worker
+/// needs a mutable borrow. A `std::sync::Mutex` around the `&mut` makes that
+/// sound; [`emit_progress`] takes the guard, calls it, and drops it in one
+/// synchronous step, so a slow channel can never stall another worker's
+/// network loop (and no guard is ever held across an `await`).
+type ProgressFn<'a> = dyn FnMut(FileDownloadProgress) + Send + 'a;
+
+fn emit_progress(sink: &Mutex<&mut ProgressFn<'_>>, progress: FileDownloadProgress) {
+    let mut guard = sink.lock().unwrap_or_else(|e| e.into_inner());
+    let callback: &mut ProgressFn<'_> = &mut **guard;
+    callback(progress);
+}
+
+/// Unthrottled report (the initial event and the paused/resumed edges), with
+/// the shared running total so the number never goes backwards.
+fn emit_downloading_progress(run: &SegmentRun<'_>, sink: &Mutex<&mut ProgressFn<'_>>, paused: bool) {
+    let downloaded = run.downloaded.load(Ordering::SeqCst);
+    let total = Some(run.total);
+    emit_progress(
+        sink,
+        FileDownloadProgress::Downloading {
+            download_id: run.download_id.to_string(),
+            downloaded,
+            total,
+            percent: ProgressThrottle::percent_of(downloaded, total).map(|p| p as u8),
+            speed_bytes_per_sec: None,
+            paused,
+        },
+    );
+}
+
+/// Throttled report for a worker's chunk. The throttle is locked just long
+/// enough to decide, then the event is sent with the lock released.
+fn emit_segment_progress(run: &SegmentRun<'_>, sink: &Mutex<&mut ProgressFn<'_>>) {
+    let downloaded = run.downloaded.load(Ordering::SeqCst);
+    let emitted = {
+        let mut throttle = run.throttle.lock().unwrap_or_else(|e| e.into_inner());
+        throttle.should_emit(run.download_id, downloaded, Some(run.total), false)
+    };
+    if let Some(progress) = emitted {
+        emit_progress(sink, progress);
+    }
+}
+
+/// Everything the workers of one segmented run share.
+///
+/// Every field is atomic or behind a `std::sync::Mutex` whose critical
+/// sections are field reads and small vector merges — never an I/O wait — so
+/// eight workers do not serialise on each other.
+struct SegmentRun<'a> {
+    part: &'a Path,
+    sidecar_path: &'a Path,
+    download_id: &'a str,
+    file_id: &'a str,
+    total: u64,
+    /// The validator this run knows about. Interior-mutable because it is
+    /// learned from the response: a fresh run starts with `None` (nothing was
+    /// resumed), and the first accepted 206 fills it in so the sidecar records
+    /// it and the next run can send `If-Range`. Guards are only held for a
+    /// clone, never across an `await`.
+    etag: Mutex<Option<String>>,
+    last_modified: Mutex<Option<String>>,
+    /// Flushed, trustworthy intervals; merged on every insert.
+    ranges: Mutex<Vec<ByteRange>>,
+    /// Serialises the sidecar *file* write against the snapshot it records.
+    ///
+    /// Up to [`MAX_SEGMENT_CONNECTIONS`] workers persist from the same wave, and
+    /// two concurrent writes of the same path are not independent: they can tear
+    /// the JSON (a later run then rejects the sidecar and deletes a perfectly
+    /// good part), and the loser of a race can land an *older* snapshot after a
+    /// newer one, silently regressing the checkpoint. Holding this lock across
+    /// "merge, snapshot, write" makes the file always match one complete,
+    /// monotonically newer state.
+    ///
+    /// This is ordering between concurrent writers, not crash atomicity: a
+    /// process kill in the middle of `std::fs::write` can still tear the file,
+    /// which is the pre-existing trade-off of the v1 checkpoint too.
+    ///
+    /// Lock order (the only one used): `sidecar_lock` then `ranges`. `snapshot()`
+    /// takes only `ranges`, so it can never be part of a cycle.
+    sidecar_lock: Mutex<()>,
+    /// Bytes this run knows are on disk: the trusted bytes it started with plus
+    /// every byte a worker wrote. Only ever grows, so progress never regresses.
+    downloaded: AtomicU64,
+    throttle: Mutex<ProgressThrottle>,
+    /// Set between the single `paused: true` event and the single
+    /// `paused: false` event that follows it.
+    paused_reported: AtomicBool,
+    /// Set by the first worker to hit a run-fatal condition (a fatal error, a
+    /// validator change, a server that ignored `Range`). Peers stop at their
+    /// next chunk boundary instead of finishing a doomed download.
+    aborted: AtomicBool,
+    abort_notify: Notify,
+    token: Mutex<String>,
+    /// The single 401 refresh this run allows, shared by all workers.
+    token_refreshed: AtomicBool,
+    /// Serialises the refresh itself so eight 401s mint exactly one token.
+    refresh_lock: tokio::sync::Mutex<()>,
+}
+
+impl SegmentRun<'_> {
+    /// Records `[start, end)` as flushed and rewrites the v2 sidecar.
+    ///
+    /// Best-effort by design, like every other sidecar write in this module: a
+    /// missing record costs a re-fetch, never correctness. The sidecar lock is
+    /// taken *before* the merge so the interval and the snapshot that reaches
+    /// the file are one atomic step, and no second worker can interleave its
+    /// own write between them. Neither guard spans an `await`.
+    fn persist(&self, start: u64, end: u64) {
+        let _writing = self
+            .sidecar_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ranges = {
+            let mut ranges = self.ranges.lock().unwrap_or_else(|e| e.into_inner());
+            if end > start {
+                ranges.push(ByteRange { start, end });
+                *ranges = merge_ranges(std::mem::take(&mut *ranges));
+            }
+            ranges.clone()
+        };
+        self.write_sidecar_locked(&ranges);
+    }
+
+    /// Rewrites the sidecar from the current ranges and validators.
+    ///
+    /// Used by `record_validator` (the validator was just filled in) and for
+    /// the record written before the first request. Takes the sidecar lock
+    /// itself, so callers must not hold it.
+    fn write_sidecar(&self) {
+        let _writing = self
+            .sidecar_lock
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let ranges = self
+            .ranges
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        self.write_sidecar_locked(&ranges);
+    }
+
+    /// The file write itself; the caller must hold [`Self::sidecar_lock`].
+    ///
+    /// Deliberately private and lock-free with respect to the sidecar lock: a
+    /// `write_sidecar` that re-locked the same mutex would deadlock (a std
+    /// mutex is not reentrant).
+    fn write_sidecar_locked(&self, ranges: &[ByteRange]) {
+        let etag = self.etag.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let last_modified = self
+            .last_modified
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        write_sidecar_v2(
+            self.sidecar_path,
+            &PartSidecarV2 {
+                version: PART_SIDECAR_VERSION_V2,
+                file_id: self.file_id.to_string(),
+                total: self.total,
+                etag,
+                last_modified,
+                ranges: ranges.to_vec(),
+            },
+        );
+    }
+
+    /// The validator to send as `If-Range` and to compare against the server's:
+    /// ETag first, Last-Modified otherwise — one validator, never both.
+    fn validator_snapshot(&self) -> Option<String> {
+        let etag = self.etag.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if etag.is_some() {
+            return etag;
+        }
+        self.last_modified
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Stores the validators the server reported, on first sight only.
+    ///
+    /// Returns `true` when a previously empty slot was filled: the caller then
+    /// writes the sidecar immediately, so a kill one chunk later still has the
+    /// validator instead of leaving a whole checkpoint window recorded as
+    /// `null` (which would silently disable change detection on resume).
+    fn record_validator(&self, etag: Option<&str>, last_modified: Option<&str>) -> bool {
+        let mut recorded = false;
+        if let Some(value) = etag {
+            let mut slot = self.etag.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(value.to_string());
+                recorded = true;
+            }
+        }
+        if let Some(value) = last_modified {
+            let mut slot = self
+                .last_modified
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(value.to_string());
+                recorded = true;
+            }
+        }
+        recorded
+    }
+
+    /// `true` when the server's own validator contradicts the recorded one.
+    /// The ETag wins when it is known, otherwise Last-Modified is compared; a
+    /// response that carries no validator of the relevant kind cannot prove a
+    /// change.
+    fn validator_changed(&self, fetched: &FetchedFile) -> bool {
+        let recorded = self.etag.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(recorded) = recorded {
+            return matches!(fetched.etag.as_deref(), Some(server) if server != recorded);
+        }
+        let recorded = self
+            .last_modified
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        match (recorded, fetched.last_modified.as_deref()) {
+            (Some(recorded), Some(server)) => server != recorded,
+            _ => false,
+        }
+    }
+
+    fn snapshot(&self) -> Vec<ByteRange> {
+        self.ranges.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn abort(&self) {
+        self.aborted.store(true, Ordering::SeqCst);
+        self.abort_notify.notify_waiters();
+    }
+}
+
+/// Outcome of one worker's segment.
+enum SegmentOutcome {
+    Complete,
+    Cancelled,
+    /// A peer stopped the run; this worker's segment is unfinished but the
+    /// cause is reported by that peer.
+    Aborted,
+    /// The server ignored `Range`: the run cannot continue as segments.
+    FallbackFullBody,
+    /// The recorded validator no longer matches the file on Drive.
+    ValidatorChanged { etag: Option<String> },
+    Fatal(FileDownloadError),
+}
+
+/// A run-fatal error: stop every peer *before* reporting it.
+///
+/// `run_waves` only sees the outcome once the whole wave is joined, so a
+/// worker that merely returns would leave its peers streaming (or sleeping out
+/// a 32 s backoff) for a download that is already lost.
+fn fatal(run: &SegmentRun<'_>, err: FileDownloadError) -> SegmentOutcome {
+    run.abort();
+    SegmentOutcome::Fatal(err)
+}
+
+/// Outcome of the whole wave loop (all planned segments).
+enum WaveOutcome {
+    Finished,
+    Cancelled,
+    Fallback,
+    ValidatorChanged { etag: Option<String> },
+    Fatal(FileDownloadError),
+}
+
+/// Runs `segments` in waves of at most [`MAX_SEGMENT_CONNECTIONS`] concurrent
+/// futures and reports the first run-level condition.
+///
+/// Deliberately `join_all` over borrowed futures rather than `tokio::spawn`:
+/// the workers share the caller's progress callback and control handle by
+/// reference, and a dropped download future (a process kill) must drop them
+/// together with it.
+async fn run_waves(
+    segments: &[Segment],
+    transport: &dyn FileTransport,
+    token_source: &dyn TokenRefresher,
+    run: &SegmentRun<'_>,
+    control: &Arc<DownloadControl>,
+    url: &str,
+    sink: &Mutex<&mut ProgressFn<'_>>,
+) -> WaveOutcome {
+    let mut index = 0;
+    while index < segments.len() {
+        let end = (index + MAX_SEGMENT_CONNECTIONS).min(segments.len());
+        let wave = &segments[index..end];
+        let results = join_all(wave.iter().map(|segment| {
+            run_segment(*segment, transport, token_source, run, control, url, sink)
+        }))
+        .await;
+        index = end;
+
+        let mut cancelled = false;
+        let mut fallback = false;
+        let mut validator: Option<Option<String>> = None;
+        let mut fatal: Option<FileDownloadError> = None;
+        for result in results {
+            match result {
+                SegmentOutcome::Complete | SegmentOutcome::Aborted => {}
+                SegmentOutcome::Cancelled => cancelled = true,
+                SegmentOutcome::FallbackFullBody => fallback = true,
+                SegmentOutcome::ValidatorChanged { etag } => {
+                    if validator.is_none() {
+                        validator = Some(etag);
+                    }
+                }
+                SegmentOutcome::Fatal(err) => {
+                    if fatal.is_none() {
+                        fatal = Some(err);
+                    }
+                }
+            }
+        }
+
+        // A user cancel wins over every error a worker hit on its way out: the
+        // outcome the user asked for is `Cancelled`, not the write error that
+        // the cancel itself caused.
+        if cancelled || control.cancelled.load(Ordering::SeqCst) {
+            return WaveOutcome::Cancelled;
+        }
+        if let Some(etag) = validator {
+            return WaveOutcome::ValidatorChanged { etag };
+        }
+        if fallback {
+            return WaveOutcome::Fallback;
+        }
+        if let Some(err) = fatal {
+            return WaveOutcome::Fatal(err);
+        }
+    }
+    WaveOutcome::Finished
+}
+
+/// Downloads one segment `[start, end)` into the part at its absolute offsets.
+///
+/// Every retry re-asks for **this segment's** current offset, so a retry never
+/// re-downloads bytes another worker owns and never restarts from zero.
+async fn run_segment(
+    segment: Segment,
+    transport: &dyn FileTransport,
+    token_source: &dyn TokenRefresher,
+    run: &SegmentRun<'_>,
+    control: &Arc<DownloadControl>,
+    url: &str,
+    sink: &Mutex<&mut ProgressFn<'_>>,
+) -> SegmentOutcome {
+    // One handle per worker, positioned explicitly before every attempt: no
+    // append mode, because segments write out of order by definition.
+    let mut file = match tokio::fs::OpenOptions::new().write(true).open(run.part).await {
+        Ok(file) => file,
+        Err(err) => return fatal(run, map_io_error("open the partial download file", err)),
+    };
+    let persist_every = segment_persist_bytes(segment);
+    let mut cursor = segment.start;
+    let mut persisted_at = segment.start;
+    let mut attempt: u32 = 0;
+
+    loop {
+        // Every exit that leaves bytes behind records the flushed interval: a
+        // cancel costs at most the bytes in flight, never the whole segment.
+        if control.cancelled.load(Ordering::SeqCst) {
+            let _ = file.flush().await;
+            run.persist(segment.start, cursor);
+            return SegmentOutcome::Cancelled;
+        }
+        if run.aborted.load(Ordering::SeqCst) {
+            let _ = file.flush().await;
+            run.persist(segment.start, cursor);
+            return SegmentOutcome::Aborted;
+        }
+        if control.paused.load(Ordering::SeqCst) {
+            let _ = file.flush().await;
+            run.persist(segment.start, cursor);
+            persisted_at = cursor;
+            if let Some(outcome) = pause_gate(run, control, sink).await {
+                return outcome;
+            }
+            continue;
+        }
+
+        // The attempt counter is bumped before every request, exactly like the
+        // single stream: a 401 retry counts as a request too, while the
+        // refresh itself is bounded separately by `token_refreshed`.
+        attempt += 1;
+        let token = run
+            .token
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let fetch_req = FetchRequest {
+            url: url.to_string(),
+            token: token.clone(),
+            range_start: Some(cursor),
+            // Built from the *current* validator snapshot, so a resume (and
+            // every retry after the first response) carries `If-Range` and the
+            // server can refuse to splice a changed file.
+            if_range: run.validator_snapshot(),
+        };
+        let fetched = match transport.fetch(&fetch_req).await {
+            Ok(fetched) => fetched,
+            Err(err) => {
+                if !(err.is_retryable() && attempt < MAX_ATTEMPTS) {
+                    return fatal(run, err);
+                }
+                let _ = file.flush().await;
+                run.persist(segment.start, cursor);
+                match segment_backoff(
+                    run,
+                    control,
+                    backoff_delay_ms(attempt, err.retry_after_secs()),
+                )
+                .await
+                {
+                    SegmentSleep::Slept => continue,
+                    SegmentSleep::Cancelled => return SegmentOutcome::Cancelled,
+                    SegmentSleep::Aborted => return SegmentOutcome::Aborted,
+                }
+            }
+        };
+
+        match fetched.status {
+            401 => {
+                // One refresh per run, single-flight: the retry re-asks for
+                // this segment's own offset, so nothing is downloaded twice.
+                match refresh_segment_token(run, token_source, &token).await {
+                    Ok(()) => continue,
+                    Err(err) => return fatal(run, err),
+                }
+            }
+            404 | 410 => {
+                return fatal(
+                    run,
+                    FileDownloadError::FileMissing {
+                        status: fetched.status,
+                    },
+                )
+            }
+            403 if fetched.rate_limited => {
+                let err = FileDownloadError::RateLimited {
+                    retry_after_secs: fetched.retry_after_secs,
+                };
+                if attempt >= MAX_ATTEMPTS {
+                    return fatal(run, err);
+                }
+                let _ = file.flush().await;
+                run.persist(segment.start, cursor);
+                match segment_backoff(
+                    run,
+                    control,
+                    backoff_delay_ms(attempt, fetched.retry_after_secs),
+                )
+                .await
+                {
+                    SegmentSleep::Slept => continue,
+                    SegmentSleep::Cancelled => return SegmentOutcome::Cancelled,
+                    SegmentSleep::Aborted => return SegmentOutcome::Aborted,
+                }
+            }
+            403 => {
+                return fatal(run, FileDownloadError::Forbidden { status: 403 });
+            }
+            429 => {
+                if attempt >= MAX_ATTEMPTS {
+                    return fatal(
+                        run,
+                        FileDownloadError::RateLimited {
+                            retry_after_secs: fetched.retry_after_secs,
+                        },
+                    );
+                }
+                let _ = file.flush().await;
+                run.persist(segment.start, cursor);
+                match segment_backoff(
+                    run,
+                    control,
+                    backoff_delay_ms(attempt, fetched.retry_after_secs),
+                )
+                .await
+                {
+                    SegmentSleep::Slept => continue,
+                    SegmentSleep::Cancelled => return SegmentOutcome::Cancelled,
+                    SegmentSleep::Aborted => return SegmentOutcome::Aborted,
+                }
+            }
+            500..=599 => {
+                if attempt >= MAX_ATTEMPTS {
+                    return fatal(
+                        run,
+                        FileDownloadError::HttpStatus {
+                            status: fetched.status,
+                            detail: fetched.error_detail.clone(),
+                        },
+                    );
+                }
+                let _ = file.flush().await;
+                run.persist(segment.start, cursor);
+                match segment_backoff(run, control, backoff_delay_ms(attempt, None)).await {
+                    SegmentSleep::Slept => continue,
+                    SegmentSleep::Cancelled => return SegmentOutcome::Cancelled,
+                    SegmentSleep::Aborted => return SegmentOutcome::Aborted,
+                }
+            }
+            200 => {
+                // `Range` was ignored. A whole-file body cannot be placed into
+                // one segment of a segmented plan, so stop every worker and let
+                // the caller re-run the single stream from zero.
+                run.abort();
+                return SegmentOutcome::FallbackFullBody;
+            }
+            206 => {
+                // A 206 that starts anywhere else is not our bytes. Retrying
+                // this segment from its own flushed offset is the only answer
+                // that cannot splice foreign data into the file.
+                if fetched.content_range_start != Some(cursor) {
+                    let err = FileDownloadError::HttpStatus {
+                        status: 206,
+                        detail: Some(
+                            "the server answered a byte range that was not requested".to_string(),
+                        ),
+                    };
+                    if attempt >= MAX_ATTEMPTS {
+                        return fatal(run, err);
+                    }
+                    let _ = file.flush().await;
+                    run.persist(segment.start, cursor);
+                    match segment_backoff(run, control, backoff_delay_ms(attempt, None)).await {
+                        SegmentSleep::Slept => continue,
+                        SegmentSleep::Cancelled => return SegmentOutcome::Cancelled,
+                        SegmentSleep::Aborted => return SegmentOutcome::Aborted,
+                    }
+                }
+            }
+            other => {
+                return fatal(
+                    run,
+                    FileDownloadError::HttpStatus {
+                        status: other,
+                        detail: fetched.error_detail.clone(),
+                    },
+                )
+            }
+        }
+
+        // A different validator means the file itself changed: the whole part
+        // (not just this segment) is stale, so stop the run.
+        if run.validator_changed(&fetched) {
+            run.abort();
+            return SegmentOutcome::ValidatorChanged {
+                etag: fetched.etag.clone(),
+            };
+        }
+        // Record what the server reported on first sight, and persist it at
+        // once: waiting for the next checkpoint would leave a window in which
+        // the sidecar says `null` even though the run is already validated.
+        if run.record_validator(fetched.etag.as_deref(), fetched.last_modified.as_deref()) {
+            run.write_sidecar();
+        }
+        // The server's own total must agree with the plan: a different total is
+        // a different file, not a slow one.
+        if let Some(server_total) = fetched.total {
+            if server_total != run.total {
+                return fatal(
+                    run,
+                    FileDownloadError::SizeMismatch {
+                        expected: run.total,
+                        actual: server_total,
+                    },
+                );
+            }
+        }
+
+        let Some(stream) = fetched.stream else {
+            return fatal(
+                run,
+                FileDownloadError::HttpStatus {
+                    status: fetched.status,
+                    detail: fetched.error_detail.clone(),
+                },
+            );
+        };
+        if let Err(err) = file.seek(SeekFrom::Start(cursor)).await {
+            return fatal(run, map_io_error("seek the partial download file", err));
+        }
+
+        match stream_segment_body(
+            stream,
+            &mut file,
+            &mut cursor,
+            segment,
+            persist_every,
+            &mut persisted_at,
+            run,
+            control,
+            sink,
+        )
+        .await
+        {
+            SegmentBodyOutcome::Complete => {
+                if let Err(err) = file.flush().await {
+                    return fatal(
+                        run,
+                        map_io_error("flush the partial download file", err),
+                    );
+                }
+                // Durability before the publish gates, exactly like the single
+                // stream: the bytes must be on disk, not only in the page cache.
+                if let Err(err) = file.sync_all().await {
+                    return fatal(
+                        run,
+                        map_io_error("sync the partial download file", err),
+                    );
+                }
+                run.persist(segment.start, cursor);
+                return SegmentOutcome::Complete;
+            }
+            SegmentBodyOutcome::Retry(err) => {
+                let _ = file.flush().await;
+                run.persist(segment.start, cursor);
+                if attempt >= MAX_ATTEMPTS {
+                    return fatal(run, err);
+                }
+                match segment_backoff(run, control, backoff_delay_ms(attempt, err.retry_after_secs()))
+                    .await
+                {
+                    SegmentSleep::Slept => continue,
+                    SegmentSleep::Cancelled => return SegmentOutcome::Cancelled,
+                    SegmentSleep::Aborted => return SegmentOutcome::Aborted,
+                }
+            }
+            SegmentBodyOutcome::Stop(outcome) => return outcome,
+        }
+    }
+}
+
+/// Outcome of streaming one response body into one segment.
+enum SegmentBodyOutcome {
+    /// The segment's whole range is on disk.
+    Complete,
+    /// The body failed or ended early: retry this segment from its offset.
+    Retry(FileDownloadError),
+    /// A run-level stop (cancel, peer abort, disk error).
+    Stop(SegmentOutcome),
+}
+
+/// Copies one response body into `[cursor, segment.end)` at absolute offsets.
+///
+/// The wait for the next chunk selects on the run-local abort, the pause/cancel
+/// notification and the idle timeout, so a stream that stops producing bytes
+/// never pins a worker until the 30 s idle deadline when the user (or a peer
+/// that already failed) has asked it to stop.
+#[allow(clippy::too_many_arguments)]
+async fn stream_segment_body(
+    mut stream: BoxByteStream,
+    file: &mut tokio::fs::File,
+    cursor: &mut u64,
+    segment: Segment,
+    persist_every: u64,
+    persisted_at: &mut u64,
+    run: &SegmentRun<'_>,
+    control: &Arc<DownloadControl>,
+    sink: &Mutex<&mut ProgressFn<'_>>,
+) -> SegmentBodyOutcome {
+    loop {
+        if *cursor >= segment.end {
+            return SegmentBodyOutcome::Complete;
+        }
+        if control.cancelled.load(Ordering::SeqCst) {
+            let _ = file.flush().await;
+            run.persist(segment.start, *cursor);
+            return SegmentBodyOutcome::Stop(SegmentOutcome::Cancelled);
+        }
+        if run.aborted.load(Ordering::SeqCst) {
+            let _ = file.flush().await;
+            run.persist(segment.start, *cursor);
+            return SegmentBodyOutcome::Stop(SegmentOutcome::Aborted);
+        }
+        if control.paused.load(Ordering::SeqCst) {
+            // The pause boundary is a chunk boundary: the current chunk is
+            // already written (or was never read), so the checkpoint is exact.
+            if let Err(err) = file.flush().await {
+                return SegmentBodyOutcome::Stop(fatal(
+                    run,
+                    map_io_error("flush the partial download file", err),
+                ));
+            }
+            run.persist(segment.start, *cursor);
+            *persisted_at = *cursor;
+            if let Some(outcome) = pause_gate(run, control, sink).await {
+                return SegmentBodyOutcome::Stop(outcome);
+            }
+            continue;
+        }
+
+        let next = tokio::select! {
+            biased;
+            () = run.abort_notify.notified() => continue,
+            () = control.notify.notified() => continue,
+            next = tokio::time::timeout(IDLE_TIMEOUT, stream.next()) => next,
+        };
+        let chunk = match next {
+            Ok(Some(Ok(bytes))) => bytes,
+            Ok(Some(Err(err))) => {
+                let _ = file.flush().await;
+                run.persist(segment.start, *cursor);
+                return SegmentBodyOutcome::Retry(err);
+            }
+            Ok(None) => {
+                // The body ended before the planned end of this segment. That
+                // is a truncated response, never a complete segment.
+                let _ = file.flush().await;
+                run.persist(segment.start, *cursor);
+                return SegmentBodyOutcome::Retry(FileDownloadError::Network {
+                    detail: "the download stream ended before the requested range arrived"
+                        .to_string(),
+                });
+            }
+            Err(_elapsed) => {
+                let _ = file.flush().await;
+                run.persist(segment.start, *cursor);
+                return SegmentBodyOutcome::Retry(FileDownloadError::IdleTimeout);
+            }
+        };
+
+        // Never write past this segment: a server is free to answer a range
+        // request with more bytes than asked for.
+        let remaining = segment.end - *cursor;
+        let take = (chunk.len() as u64).min(remaining) as usize;
+        if take == 0 {
+            continue;
+        }
+        if let Err(err) = file.write_all(&chunk[..take]).await {
+            return SegmentBodyOutcome::Stop(fatal(
+                run,
+                map_io_error("write the partial download file", err),
+            ));
+        }
+        *cursor += take as u64;
+        // Only bytes that really reached the file count, so the percentage can
+        // never claim progress the disk does not have.
+        run.downloaded.fetch_add(take as u64, Ordering::SeqCst);
+
+        if *cursor - *persisted_at >= persist_every {
+            if let Err(err) = file.flush().await {
+                return SegmentBodyOutcome::Stop(fatal(
+                    run,
+                    map_io_error("flush the partial download file", err),
+                ));
+            }
+            run.persist(segment.start, *cursor);
+            *persisted_at = *cursor;
+        }
+        emit_segment_progress(run, sink);
+    }
+}
+
+/// Waits out a pause at a chunk boundary.
+///
+/// Callers must check `control.paused` first. Returns `Some` when the run must
+/// stop (cancel or a peer abort), `None` when it may continue.
+async fn pause_gate(
+    run: &SegmentRun<'_>,
+    control: &Arc<DownloadControl>,
+    sink: &Mutex<&mut ProgressFn<'_>>,
+) -> Option<SegmentOutcome> {
+    // One paused edge per run, not one per worker: eight identical events
+    // would be noise in the UI, not information.
+    if run
+        .paused_reported
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
+    {
+        emit_downloading_progress(run, sink, true);
+    }
+    loop {
+        if control.cancelled.load(Ordering::SeqCst) {
+            return Some(SegmentOutcome::Cancelled);
+        }
+        if run.aborted.load(Ordering::SeqCst) {
+            return Some(SegmentOutcome::Aborted);
+        }
+        if !control.paused.load(Ordering::SeqCst) {
+            break;
+        }
+        // A 250 ms cap keeps a missed notification from parking a worker
+        // forever, exactly like the single-stream pause.
+        tokio::select! {
+            () = control.notify.notified() => {}
+            () = run.abort_notify.notified() => {}
+            () = tokio::time::sleep(Duration::from_millis(250)) => {}
+        }
+    }
+    if run.paused_reported.swap(false, Ordering::SeqCst) {
+        emit_downloading_progress(run, sink, false);
+    }
+    None
+}
+
+/// How a per-segment backoff wait ended.
+enum SegmentSleep {
+    Slept,
+    Cancelled,
+    Aborted,
+}
+
+/// Per-segment backoff: like [`sleep_with_cancel`], but a peer's abort also
+/// ends the wait.
+///
+/// The single-stream helper is shared with the other engine (and pinned by its
+/// existing behaviour), so this lives separately instead of widening it: a
+/// segment waiting out a 32 s `Retry-After` must not keep a run alive when
+/// another worker already proved it is doomed.
+async fn segment_backoff(
+    run: &SegmentRun<'_>,
+    control: &Arc<DownloadControl>,
+    ms: u64,
+) -> SegmentSleep {
+    let sleep = tokio::time::sleep(Duration::from_millis(ms));
+    tokio::pin!(sleep);
+    loop {
+        if control.cancelled.load(Ordering::SeqCst) {
+            return SegmentSleep::Cancelled;
+        }
+        if run.aborted.load(Ordering::SeqCst) {
+            return SegmentSleep::Aborted;
+        }
+        tokio::select! {
+            () = control.notify.notified() => {}
+            () = run.abort_notify.notified() => {}
+            () = &mut sleep => return SegmentSleep::Slept,
+        }
+    }
+}
+
+/// Refreshes the access token once per run, coordinating all workers.
+///
+/// `stale` is the token the request that got the 401 was sent with: a worker
+/// whose peer already refreshed simply retries with the new token, so eight
+/// simultaneous 401s mint exactly one token and the run allows exactly one
+/// refresh (a second 401 after it means the sign-in is dead).
+async fn refresh_segment_token(
+    run: &SegmentRun<'_>,
+    token_source: &dyn TokenRefresher,
+    stale: &str,
+) -> Result<(), FileDownloadError> {
+    {
+        let current = run.token.lock().unwrap_or_else(|e| e.into_inner());
+        if current.as_str() != stale {
+            return Ok(());
+        }
+    }
+    let _refreshing = run.refresh_lock.lock().await;
+    {
+        let current = run.token.lock().unwrap_or_else(|e| e.into_inner());
+        if current.as_str() != stale {
+            return Ok(());
+        }
+    }
+    if run.token_refreshed.swap(true, Ordering::SeqCst) {
+        return Err(FileDownloadError::Unauthorized);
+    }
+    let fresh = token_source.refresh().await?;
+    *run.token.lock().unwrap_or_else(|e| e.into_inner()) = fresh;
+    Ok(())
+}
+
+/// Creates the `.part` at its final length before any worker starts.
+///
+/// On Windows the file is also marked sparse (best-effort): a 40 GiB download
+/// then does not reserve 40 GiB before the first byte lands, and every hole is
+/// still a hole if the download is abandoned. The attribute is an optimisation
+/// only — a failure is ignored, and the file stays as correct as before.
+async fn prepare_segmented_part(part: &Path, total: u64) -> Result<(), FileDownloadError> {
+    let file = tokio::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .open(part)
+        .await
+        .map_err(|e| map_io_error("open the partial download file", e))?;
+    mark_sparse_best_effort(&file);
+    file.set_len(total)
+        .await
+        .map_err(|e| map_io_error("size the partial download file", e))?;
+    Ok(())
+}
+
+/// Marks `file` sparse through `FSCTL_SET_SPARSE`, ignoring every failure.
+#[cfg(windows)]
+fn mark_sparse_best_effort(file: &tokio::fs::File) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
+
+    let handle = file.as_raw_handle() as HANDLE;
+    let mut returned: u32 = 0;
+    // FSCTL_SET_SPARSE with no input buffer is the documented "mark sparse"
+    // call. The result is intentionally discarded: on a filesystem without
+    // sparse support the file is still a correct, fully allocated download.
+    unsafe {
+        let _ = DeviceIoControl(
+            handle,
+            FSCTL_SET_SPARSE,
+            std::ptr::null(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn mark_sparse_best_effort(_file: &tokio::fs::File) {}
+
+/// Runs one large file through the segmented engine.
+///
+/// The part is sized to the whole file up front, the v2 sidecar is written
+/// before the first request, and each worker writes at its own absolute
+/// offsets. The only run-level fallback is a server that answers 200 to a
+/// ranged request; a changed validator restarts the run once.
+#[allow(clippy::too_many_arguments)]
+async fn download_segmented(
+    transport: &dyn FileTransport,
+    token_source: &dyn TokenRefresher,
+    req: &FileDownloadRequest,
+    control: &Arc<DownloadControl>,
+    on_progress: &mut (dyn FnMut(FileDownloadProgress) + Send),
+    dest: &Path,
+    part: &Path,
+    sidecar_path: &Path,
+    total: u64,
+    initial_ranges: Vec<ByteRange>,
+    etag: Option<String>,
+    mut last_modified: Option<String>,
+    mut resumed: bool,
+) -> Result<SegmentedOutcome, FileDownloadError> {
+    let url = format!("{}/{}?alt=media", DRIVE_FILES_URL, req.file_id);
+    let progress_sink: Mutex<&mut ProgressFn<'_>> = Mutex::new(on_progress);
+    let mut ranges = initial_ranges;
+    let mut etag = etag;
+    let mut restarted = false;
+
+    loop {
+        let run = SegmentRun {
+            part,
+            sidecar_path,
+            download_id: &req.download_id,
+            file_id: &req.file_id,
+            total,
+            etag: Mutex::new(etag.clone()),
+            last_modified: Mutex::new(last_modified.clone()),
+            ranges: Mutex::new(ranges.clone()),
+            sidecar_lock: Mutex::new(()),
+            // Only the bytes this run can already trust count as progress, so
+            // a resume starts where the part actually is and never regresses.
+            downloaded: AtomicU64::new(covered_bytes(&ranges)),
+            throttle: Mutex::new(ProgressThrottle::new()),
+            paused_reported: AtomicBool::new(false),
+            aborted: AtomicBool::new(false),
+            abort_notify: Notify::new(),
+            token: Mutex::new(req.token.clone()),
+            token_refreshed: AtomicBool::new(false),
+            refresh_lock: tokio::sync::Mutex::new(()),
+        };
+
+        // Size the part and record the resume state before the first byte: a
+        // kill between planning and the first checkpoint then still finds the
+        // right file, the right total, and the ranges it may trust.
+        prepare_segmented_part(part, total).await?;
+        run.write_sidecar();
+        emit_downloading_progress(&run, &progress_sink, false);
+
+        let segments = plan_segments(total, &ranges);
+        match run_waves(
+            &segments,
+            transport,
+            token_source,
+            &run,
+            control,
+            &url,
+            &progress_sink,
+        )
+        .await
+        {
+            WaveOutcome::Finished => {}
+            WaveOutcome::Cancelled => return Err(FileDownloadError::Cancelled),
+            WaveOutcome::Fallback => {
+                // `Range` does not work here: drop the untrustworthy part and
+                // let the caller own the single-stream retry from zero.
+                discard_part(part, sidecar_path).await;
+                return Ok(SegmentedOutcome::FallbackToSingleStream);
+            }
+            WaveOutcome::ValidatorChanged { etag: fresh } => {
+                if restarted {
+                    // Twice in one run: the file is being rewritten under us.
+                    // Failing is the honest answer, like the single stream did.
+                    return Err(FileDownloadError::HttpStatus {
+                        status: 206,
+                        detail: Some(
+                            "the file on Google Drive changed while it was downloading".to_string(),
+                        ),
+                    });
+                }
+                restarted = true;
+                discard_part(part, sidecar_path).await;
+                ranges.clear();
+                etag = fresh;
+                // The next attempt starts from zero bytes, so it did not use
+                // any of the part that was just dropped: reporting `resumed`
+                // would claim a prefix the published file does not contain.
+                resumed = false;
+                // The old Last-Modified described the replaced file; the fresh
+                // run records whatever the server reports for the new one.
+                last_modified = None;
+                continue;
+            }
+            WaveOutcome::Fatal(err) => {
+                if control.cancelled.load(Ordering::SeqCst) {
+                    return Err(FileDownloadError::Cancelled);
+                }
+                return Err(err);
+            }
+        }
+
+        // Coverage proof before any gate runs: publish nothing unless every
+        // byte of `[0, total)` is backed by a flushed interval. A hole here
+        // would mean a segment was counted done without writing its range,
+        // which must surface as a failure, never as a corrupt file.
+        let flushed = run.snapshot();
+        if !covers_whole_file(total, &flushed) {
+            return Err(FileDownloadError::SizeMismatch {
+                expected: total,
+                actual: covered_bytes(&flushed),
+            });
+        }
+
+        emit_progress(
+            &progress_sink,
+            FileDownloadProgress::Verifying {
+                download_id: req.download_id.clone(),
+                downloaded: total,
+                total: Some(total),
+            },
+        );
+        return finish_download(part, sidecar_path, dest, req, total, resumed)
+            .await
+            .map(SegmentedOutcome::Finished);
     }
 }
 
@@ -2936,6 +4478,839 @@ mod tests {
         ensure_download_directory(nested.to_string_lossy().into_owned())
             .expect("re-creating an existing folder must succeed");
         assert!(ensure_download_directory(String::new()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- interval / planning helpers ----------------------------------------
+
+    #[test]
+    fn interval_helpers_merge_cover_and_find_the_prefix() {
+        // Overlapping and adjacent intervals collapse into one run.
+        assert_eq!(
+            merge_ranges(vec![
+                ByteRange { start: 8, end: 12 },
+                ByteRange { start: 0, end: 4 },
+                ByteRange { start: 4, end: 8 },
+            ]),
+            vec![ByteRange { start: 0, end: 12 }]
+        );
+        // Empty intervals are dropped, a disjoint interval survives.
+        assert_eq!(
+            merge_ranges(vec![
+                ByteRange { start: 3, end: 3 },
+                ByteRange { start: 10, end: 14 },
+                ByteRange { start: 0, end: 4 },
+            ]),
+            vec![
+                ByteRange { start: 0, end: 4 },
+                ByteRange { start: 10, end: 14 }
+            ]
+        );
+        // The complement is exactly the holes, in order.
+        assert_eq!(
+            missing_ranges(
+                20,
+                &[
+                    ByteRange { start: 0, end: 4 },
+                    ByteRange { start: 10, end: 14 },
+                ]
+            ),
+            vec![
+                ByteRange { start: 4, end: 10 },
+                ByteRange {
+                    start: 14,
+                    end: 20
+                },
+            ]
+        );
+        assert!(missing_ranges(10, &[ByteRange { start: 0, end: 10 }]).is_empty());
+        // Only a run that starts at byte 0 is a usable append prefix.
+        assert_eq!(contiguous_prefix(&[ByteRange { start: 0, end: 6 }]), 6);
+        assert_eq!(contiguous_prefix(&[ByteRange { start: 2, end: 6 }]), 0);
+        assert!(covers_whole_file(
+            10,
+            &[
+                ByteRange { start: 0, end: 6 },
+                ByteRange { start: 6, end: 10 },
+            ]
+        ));
+        assert!(!covers_whole_file(10, &[ByteRange { start: 0, end: 9 }]));
+        assert_eq!(
+            covered_bytes(&[
+                ByteRange { start: 7, end: 9 },
+                ByteRange { start: 0, end: 3 },
+            ]),
+            5
+        );
+    }
+
+    #[test]
+    fn segment_plan_covers_the_gap_exactly_once() {
+        let total = MIN_PARALLEL_TOTAL;
+        let segments = plan_segments(total, &[]);
+        assert_eq!(
+            segments.len(),
+            MAX_SEGMENT_CONNECTIONS,
+            "a fresh 32 MiB file is one full wave: {segments:?}"
+        );
+        assert_eq!(segments.first().unwrap().start, 0);
+        assert_eq!(segments.last().unwrap().end, total);
+        for pair in segments.windows(2) {
+            assert_eq!(
+                pair[0].end, pair[1].start,
+                "segments must be contiguous: {segments:?}"
+            );
+        }
+        for segment in &segments {
+            assert!(
+                segment.end - segment.start >= MIN_SEGMENT_BYTES,
+                "a full wave never slices below MIN_SEGMENT_BYTES: {segment:?}"
+            );
+        }
+
+        // A resumed plan starts exactly at the flushed range's end and still
+        // covers the rest with no hole and no overlap.
+        let flushed = 6 * 1024 * 1024;
+        let resumed = plan_segments(total, &[ByteRange { start: 0, end: flushed }]);
+        assert_eq!(resumed.first().unwrap().start, flushed);
+        assert_eq!(resumed.last().unwrap().end, total);
+        for pair in resumed.windows(2) {
+            assert_eq!(pair[0].end, pair[1].start, "{resumed:?}");
+        }
+        for segment in &resumed {
+            let len = segment.end - segment.start;
+            assert!(
+                len >= MIN_SEGMENT_BYTES || segment.end == total,
+                "only a short tail may be under the minimum: {segment:?}"
+            );
+        }
+        assert!(
+            resumed.len() <= MAX_SEGMENT_CONNECTIONS,
+            "the remainder still fits one wave: {resumed:?}"
+        );
+    }
+
+    #[test]
+    fn v2_ranges_are_validated_and_clamped() {
+        let total = 100u64;
+        assert!(ranges_are_sane(&[], total));
+        assert!(ranges_are_sane(&[ByteRange { start: 0, end: 10 }], total));
+        assert!(
+            !ranges_are_sane(&[ByteRange { start: 5, end: 5 }], total),
+            "an empty range is not sane"
+        );
+        assert!(
+            !ranges_are_sane(&[ByteRange { start: 95, end: 101 }], total),
+            "a range past the total is not sane"
+        );
+        assert!(
+            !ranges_are_sane(
+                &[
+                    ByteRange { start: 10, end: 20 },
+                    ByteRange { start: 5, end: 12 },
+                ],
+                total
+            ),
+            "overlapping ranges are not sane"
+        );
+        assert!(
+            ranges_are_sane(
+                &[
+                    ByteRange { start: 30, end: 40 },
+                    ByteRange { start: 10, end: 20 },
+                ],
+                total
+            ),
+            "ordering is not required: the list is merged before it is used"
+        );
+
+        // A recorded range past the part length cannot be trusted: clamp it,
+        // and drop what collapses to nothing.
+        assert_eq!(
+            clamp_ranges(
+                &[
+                    ByteRange { start: 0, end: 50 },
+                    ByteRange { start: 80, end: 90 },
+                ],
+                60,
+                total
+            ),
+            vec![ByteRange { start: 0, end: 50 }]
+        );
+        assert_eq!(
+            clamp_ranges(&[ByteRange { start: 0, end: 50 }], 20, total),
+            vec![ByteRange { start: 0, end: 20 }]
+        );
+    }
+
+    #[tokio::test]
+    async fn load_resume_state_migrates_a_v1_checkpoint_into_one_range() {
+        let dir = temp_dir("v1_migration_state");
+        let dest = dir.join("song.bin");
+        let part = part_path_for(&dest);
+        std::fs::write(&part, vec![7u8; 4096]).expect("the part fixture must be writable");
+        let sidecar_file = sidecar_path_for(&part);
+        write_sidecar(
+            &sidecar_file,
+            &PartSidecar {
+                file_id: "file-1".to_string(),
+                total: Some(8192),
+                etag: Some("\"etag-1\"".to_string()),
+                last_modified: None,
+                downloaded: 1024,
+            },
+        );
+
+        let state = load_resume_state(&part, &sidecar_file, &req(&dest)).await;
+        assert_eq!(state.origin, SidecarOrigin::V1);
+        assert_eq!(state.ranges, vec![ByteRange { start: 0, end: 1024 }]);
+        assert_eq!(
+            state.part_len, 1024,
+            "a v1 sidecar trims the part back to its checkpoint"
+        );
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), 1024);
+        assert_eq!(state.total, Some(8192));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn load_resume_state_keeps_a_v2_part_and_clamps_its_ranges() {
+        let dir = temp_dir("v2_state");
+        let dest = dir.join("song.bin");
+        let part = part_path_for(&dest);
+        std::fs::write(&part, vec![9u8; 2048]).expect("the part fixture must be writable");
+        let sidecar_file = sidecar_path_for(&part);
+        write_sidecar_v2(
+            &sidecar_file,
+            &PartSidecarV2 {
+                version: PART_SIDECAR_VERSION_V2,
+                file_id: "file-1".to_string(),
+                total: 8192,
+                etag: None,
+                last_modified: None,
+                ranges: vec![
+                    ByteRange { start: 0, end: 1024 },
+                    // Past the part length: cannot be trusted, so it is clamped
+                    // away instead of being believed.
+                    ByteRange {
+                        start: 3000,
+                        end: 4000,
+                    },
+                ],
+            },
+        );
+
+        let state = load_resume_state(&part, &sidecar_file, &req(&dest)).await;
+        assert_eq!(state.origin, SidecarOrigin::V2);
+        assert_eq!(state.ranges, vec![ByteRange { start: 0, end: 1024 }]);
+        assert_eq!(state.total, Some(8192));
+        assert_eq!(
+            state.part_len, 2048,
+            "a part shorter than the total is left for the engine to extend"
+        );
+        assert!(
+            part.exists(),
+            "a sidecar of a different version must never delete the part"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // --- segmented engine (stub transports, no network) ---------------------
+
+    /// Exactly [`MIN_PARALLEL_TOTAL`], so these tests exercise the production
+    /// threshold and segment constants instead of shrinking them.
+    const SEGMENTED_TOTAL: usize = MIN_PARALLEL_TOTAL as usize;
+    /// Chunk size the segmented stubs deliver: 1 MiB gives a 32 MiB body 32
+    /// chunks, so a cut/stall lands mid-segment with real bytes on disk.
+    const SEGMENT_CHUNK: usize = 1024 * 1024;
+
+    fn pattern_body(len: usize) -> Arc<Vec<u8>> {
+        Arc::new((0..len).map(|i| (i % 251) as u8).collect())
+    }
+
+    /// How a stub answers the *first* request for one start offset.
+    #[derive(Clone, Copy)]
+    enum SegmentReply {
+        /// Serve `body[start..]` like a correct Drive range response.
+        Full,
+        /// Serve `n` chunks, then fail with a network error.
+        CutAfter(usize),
+        /// Serve `n` chunks, then never produce another item.
+        StallAfter(usize),
+        /// Answer 200 with the whole body, ignoring `Range`.
+        WholeBody200,
+        /// Refuse the range outright: 403 with no body, not a rate limit.
+        Forbidden,
+    }
+
+    #[derive(Clone, Copy)]
+    enum BodyPlan {
+        Full,
+        CutAfter(usize),
+        StallAfter(usize),
+    }
+
+    /// Lazily chunks `body[from..]`: only one chunk is in memory per request,
+    /// so a 32 MiB fixture costs 1 MiB per in-flight request, not a full copy.
+    fn ranged_stream(body: Arc<Vec<u8>>, from: usize, plan: BodyPlan) -> BoxByteStream {
+        Box::pin(stream::unfold(
+            (from, 0usize),
+            move |(pos, delivered)| {
+                let body = Arc::clone(&body);
+                async move {
+                    match plan {
+                        BodyPlan::CutAfter(limit) if delivered >= limit => Some((
+                            Err(FileDownloadError::Network {
+                                detail: "stub stream cut".to_string(),
+                            }),
+                            (pos, delivered + 1),
+                        )),
+                        BodyPlan::StallAfter(limit) if delivered >= limit => {
+                            std::future::pending::<()>().await;
+                            None
+                        }
+                        _ => {
+                            if pos >= body.len() {
+                                return None;
+                            }
+                            let end = (pos + SEGMENT_CHUNK).min(body.len());
+                            let bytes = Bytes::copy_from_slice(&body[pos..end]);
+                            Some((Ok(bytes), (end, delivered + 1)))
+                        }
+                    }
+                }
+            },
+        ))
+    }
+
+    /// A transport that answers byte ranges the way Drive does, with a per-
+    /// start behaviour for the failure scenarios, and records every start and
+    /// `If-Range` it was asked for (that log is the assertion surface of these
+    /// tests).
+    struct SegmentStub {
+        body: Arc<Vec<u8>>,
+        replies: Mutex<HashMap<u64, SegmentReply>>,
+        seen: Mutex<Vec<Option<u64>>>,
+        seen_if_range: Mutex<Vec<Option<String>>>,
+    }
+
+    impl SegmentStub {
+        fn new(body: Arc<Vec<u8>>) -> Self {
+            Self {
+                body,
+                replies: Mutex::new(HashMap::new()),
+                seen: Mutex::new(Vec::new()),
+                seen_if_range: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn reply(mut self, start: u64, reply: SegmentReply) -> Self {
+            self.replies
+                .get_mut()
+                .expect("the reply map is not poisoned")
+                .insert(start, reply);
+            self
+        }
+
+        fn starts(&self) -> Vec<Option<u64>> {
+            let mut starts = self.seen.lock().expect("the range log is not poisoned").clone();
+            starts.sort();
+            starts
+        }
+
+        fn if_ranges(&self) -> Vec<Option<String>> {
+            self.seen_if_range
+                .lock()
+                .expect("the validator log is not poisoned")
+                .clone()
+        }
+    }
+
+    impl FileTransport for SegmentStub {
+        fn fetch<'a>(
+            &'a self,
+            req: &'a FetchRequest,
+        ) -> BoxFuture<'a, Result<FetchedFile, FileDownloadError>> {
+            let start = req.range_start;
+            self.seen
+                .lock()
+                .expect("the range log is not poisoned")
+                .push(start);
+            self.seen_if_range
+                .lock()
+                .expect("the validator log is not poisoned")
+                .push(req.if_range.clone());
+            let reply = match start {
+                Some(offset) => self
+                    .replies
+                    .lock()
+                    .expect("the reply map is not poisoned")
+                    .remove(&offset)
+                    .unwrap_or(SegmentReply::Full),
+                None => SegmentReply::Full,
+            };
+            let body = Arc::clone(&self.body);
+            let total = body.len() as u64;
+            Box::pin(async move {
+                let (status, content_range_start, stream) = match reply {
+                    SegmentReply::WholeBody200 => {
+                        (200, None, Some(ranged_stream(body, 0, BodyPlan::Full)))
+                    }
+                    // A refused range: no body, so no stream and no total.
+                    SegmentReply::Forbidden => (403, None, None),
+                    other => {
+                        let from = start.unwrap_or(0) as usize;
+                        let plan = match other {
+                            SegmentReply::CutAfter(n) => BodyPlan::CutAfter(n),
+                            SegmentReply::StallAfter(n) => BodyPlan::StallAfter(n),
+                            _ => BodyPlan::Full,
+                        };
+                        let status = if start.is_some() { 206 } else { 200 };
+                        (status, start, Some(ranged_stream(body, from, plan)))
+                    }
+                };
+                let has_stream = stream.is_some();
+                Ok(FetchedFile {
+                    status,
+                    total: if has_stream { Some(total) } else { None },
+                    etag: if has_stream {
+                        Some("\"etag-1\"".to_string())
+                    } else {
+                        None
+                    },
+                    last_modified: None,
+                    content_range_start,
+                    rate_limited: false,
+                    retry_after_secs: None,
+                    error_detail: None,
+                    stream,
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn parallel_segments_join_into_the_exact_file() {
+        let dir = temp_dir("segmented_join");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+
+        let stub = Arc::new(SegmentStub::new(Arc::clone(&body)));
+        let control = Arc::new(DownloadControl::new());
+        let out = download_file(&*stub, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("a healthy ranged server must complete");
+
+        let expected: Vec<Option<u64>> = (0..MAX_SEGMENT_CONNECTIONS as u64)
+            .map(|i| Some(i * MIN_SEGMENT_BYTES))
+            .collect();
+        assert_eq!(
+            stub.starts(),
+            expected,
+            "eight segments of 4 MiB, each requested exactly once: one wave, so at most eight in flight"
+        );
+        assert_eq!(out.size, SEGMENTED_TOTAL as u64);
+        assert!(!out.resumed, "a fresh segmented download is not a resume");
+        assert_eq!(
+            std::fs::read(&dest).expect("the file must be published"),
+            *body,
+            "the joined segments must be byte-identical to the body"
+        );
+        assert!(!part_path_for(&dest).exists(), "no .part may survive success");
+        assert!(
+            !sidecar_path_for(&part_path_for(&dest)).exists(),
+            "a published file must not keep its sidecar"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_failed_segment_retries_only_that_segment() {
+        let dir = temp_dir("segmented_retry");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+
+        // The third segment (8..12 MiB) is cut after its first 1 MiB chunk.
+        let cut_at = 2 * MIN_SEGMENT_BYTES;
+        let stub = Arc::new(
+            SegmentStub::new(Arc::clone(&body)).reply(cut_at, SegmentReply::CutAfter(1)),
+        );
+        let control = Arc::new(DownloadControl::new());
+        let out = download_file(&*stub, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("a cut segment must be retried, not fail the download");
+
+        let starts = stub.starts();
+        assert!(
+            starts.contains(&Some(cut_at)),
+            "the doomed segment must be requested: {starts:?}"
+        );
+        assert!(
+            starts.contains(&Some(cut_at + SEGMENT_CHUNK as u64)),
+            "the retry must resume at that segment's own flushed offset: {starts:?}"
+        );
+        for i in 0..MAX_SEGMENT_CONNECTIONS as u64 {
+            let start = Some(i * MIN_SEGMENT_BYTES);
+            if start == Some(cut_at) {
+                continue;
+            }
+            assert_eq!(
+                starts.iter().filter(|s| **s == start).count(),
+                1,
+                "segment {start:?} must be requested exactly once: {starts:?}"
+            );
+        }
+        assert_eq!(
+            starts.len(),
+            MAX_SEGMENT_CONNECTIONS + 1,
+            "exactly one retry, nothing else re-requested: {starts:?}"
+        );
+        assert_eq!(out.size, SEGMENTED_TOTAL as u64);
+        assert_eq!(std::fs::read(&dest).unwrap(), *body);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_ignores_range_falls_back_to_one_stream() {
+        let dir = temp_dir("segmented_fallback");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+
+        // Every ranged request is answered 200 with the whole file.
+        let mut stub = SegmentStub::new(Arc::clone(&body));
+        for i in 0..MAX_SEGMENT_CONNECTIONS as u64 {
+            stub = stub.reply(i * MIN_SEGMENT_BYTES, SegmentReply::WholeBody200);
+        }
+        let stub = Arc::new(stub);
+        let control = Arc::new(DownloadControl::new());
+        let out = download_file(&*stub, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("the fallback single stream must complete");
+
+        let starts = stub.starts();
+        assert!(
+            starts.iter().any(|s| s.is_some()),
+            "the segmented attempt must happen first: {starts:?}"
+        );
+        assert!(
+            starts.contains(&None),
+            "the fallback must be one clean request without Range: {starts:?}"
+        );
+        assert_eq!(
+            std::fs::read(&dest).expect("the fallback must publish the file"),
+            *body,
+            "a 200 body appended to a partial file would duplicate bytes"
+        );
+        assert_eq!(out.size, SEGMENTED_TOTAL as u64);
+        assert!(!out.resumed, "the fallback restarts from zero");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_killed_segment_transfer_resumes_from_the_flushed_ranges() {
+        let dir = temp_dir("segmented_killed");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+
+        // Every segment delivers 2 MiB and then stalls, so the kill lands with
+        // real flushed bytes on disk and the rest of every segment missing.
+        let mut stub = SegmentStub::new(Arc::clone(&body));
+        for i in 0..MAX_SEGMENT_CONNECTIONS as u64 {
+            stub = stub.reply(i * MIN_SEGMENT_BYTES, SegmentReply::StallAfter(2));
+        }
+        let stub = Arc::new(stub);
+        let control = Arc::new(DownloadControl::new());
+        let killed = tokio::time::timeout(
+            Duration::from_secs(3),
+            download_file(&*stub, &FixedToken, &r, &control, &mut no_progress),
+        )
+        .await;
+        assert!(
+            killed.is_err(),
+            "the stalled segments must be dropped by the test timeout, like a process kill"
+        );
+
+        let part = part_path_for(&dest);
+        let part_len = std::fs::metadata(&part)
+            .expect("the killed run must leave the part behind")
+            .len();
+        assert_eq!(
+            part_len, SEGMENTED_TOTAL as u64,
+            "the part is sized to the whole file before the first request"
+        );
+        let sidecar_file = sidecar_path_for(&part);
+        let StoredSidecar::V2(sidecar) =
+            read_sidecar_any(&sidecar_file).expect("the killed run must leave a sidecar")
+        else {
+            panic!("a segmented part must checkpoint a v2 sidecar");
+        };
+        assert!(
+            !sidecar.ranges.is_empty(),
+            "every worker must have flushed its interval before stalling"
+        );
+        assert!(
+            sidecar.ranges.iter().all(|range| range.end <= part_len),
+            "a recorded range must never be past the part: {:?}",
+            sidecar.ranges
+        );
+
+        // Resume: the engine may only ask for the bytes after each flushed
+        // range, so every requested start is a recorded range end.
+        let resuming = Arc::new(SegmentStub::new(Arc::clone(&body)));
+        let out = download_file(&*resuming, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("the resumed run must finish");
+        let starts = resuming.starts();
+        let ends: Vec<u64> = sidecar.ranges.iter().map(|range| range.end).collect();
+        assert!(out.resumed, "a part with flushed ranges must resume");
+        assert!(!starts.is_empty(), "the resumed run must request the holes");
+        for start in &starts {
+            let start = start.unwrap_or_else(|| {
+                panic!("a resumed part must never be fetched as one whole body: {starts:?}")
+            });
+            assert!(
+                start > 0,
+                "no request may start at zero on a resumed part: {starts:?}"
+            );
+            assert!(
+                ends.contains(&start),
+                "every request must start at a recorded range end: {starts:?} vs {ends:?}"
+            );
+        }
+        assert_eq!(
+            std::fs::read(&dest).expect("the resumed file must be published"),
+            *body,
+            "resuming the holes must reproduce the body byte for byte"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_old_v1_sidecar_is_migrated_instead_of_restarting() {
+        let dir = temp_dir("segmented_v1_migration");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let part = part_path_for(&dest);
+        let checkpoint: u64 = 6 * 1024 * 1024;
+        // The commit-351c3652 shape: a part longer than its v1 checkpoint.
+        std::fs::write(&part, &body[..7 * 1024 * 1024]).expect("the part fixture must be writable");
+        write_sidecar(
+            &sidecar_path_for(&part),
+            &PartSidecar {
+                file_id: "file-1".to_string(),
+                total: Some(SEGMENTED_TOTAL as u64),
+                etag: Some("\"etag-1\"".to_string()),
+                last_modified: None,
+                downloaded: checkpoint,
+            },
+        );
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+
+        let stub = Arc::new(SegmentStub::new(Arc::clone(&body)));
+        let control = Arc::new(DownloadControl::new());
+        let out = download_file(&*stub, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("a v1 checkpoint must be migrated, not restarted");
+
+        let starts = stub.starts();
+        assert!(out.resumed, "the v1 checkpoint must count as a resume");
+        assert!(
+            !starts.is_empty(),
+            "a migrated part must still fetch the bytes after its checkpoint"
+        );
+        assert!(
+            starts.len() > 1,
+            "26 MiB left must be split across the segment planner, not fetched in one stream: {starts:?}"
+        );
+        for start in &starts {
+            let start = start.expect("a migrated part must be resumed with Range");
+            assert!(
+                start >= checkpoint,
+                "no request may start inside the trusted prefix: {starts:?}"
+            );
+        }
+        assert_eq!(out.size, SEGMENTED_TOTAL as u64);
+        assert_eq!(
+            std::fs::read(&dest).expect("the migrated file must be published"),
+            *body,
+            "trimming to the checkpoint and extending to the total must not corrupt the part"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancel_during_a_segmented_transfer_keeps_the_part_and_sidecar() {
+        let dir = temp_dir("segmented_cancel");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+
+        // Each segment writes one chunk and then blocks: the cancel must
+        // interrupt the blocked body read, not wait out the idle timeout.
+        let mut stub = SegmentStub::new(Arc::clone(&body));
+        for i in 0..MAX_SEGMENT_CONNECTIONS as u64 {
+            stub = stub.reply(i * MIN_SEGMENT_BYTES, SegmentReply::StallAfter(1));
+        }
+        let stub = Arc::new(stub);
+        let control = Arc::new(DownloadControl::new());
+        let control2 = Arc::clone(&control);
+        let handle = tokio::spawn(async move {
+            download_file(&*stub, &FixedToken, &r, &control2, &mut no_progress).await
+        });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        control.cancelled.store(true, Ordering::SeqCst);
+        control.notify.notify_waiters();
+        let err = handle
+            .await
+            .expect("the task must join")
+            .expect_err("cancel must fail the download");
+        assert!(matches!(err, FileDownloadError::Cancelled), "{err:?}");
+
+        let part = part_path_for(&dest);
+        assert!(part.exists(), "cancel must keep the .part file");
+        let sidecar_file = sidecar_path_for(&part);
+        assert!(sidecar_file.exists(), "cancel must keep the sidecar");
+        let StoredSidecar::V2(sidecar) =
+            read_sidecar_any(&sidecar_file).expect("the kept sidecar must parse")
+        else {
+            panic!("a cancelled segmented run must keep a v2 sidecar");
+        };
+        assert_eq!(sidecar.version, PART_SIDECAR_VERSION_V2);
+        assert_eq!(sidecar.total, SEGMENTED_TOTAL as u64);
+        let part_len = std::fs::metadata(&part).unwrap().len();
+        assert!(
+            sidecar.ranges.iter().all(|range| range.end <= part_len),
+            "a cancelled run must not record bytes it did not flush: {:?}",
+            sidecar.ranges
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A fresh segmented run starts with no validator (nothing was resumed).
+    /// If it never records the server's ETag, the next run cannot send
+    /// `If-Range`, so a file replaced on Drive with the same size would be
+    /// silently spliced into the old part. The single-stream engine has always
+    /// recorded it; segmented must too.
+    #[tokio::test]
+    async fn a_fresh_segmented_run_records_the_validator_in_its_sidecar() {
+        let dir = temp_dir("segmented_validator");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+
+        // Same stall pattern as the kill test: the run is dropped with real
+        // flushed bytes and no chance to finish.
+        let mut stub = SegmentStub::new(Arc::clone(&body));
+        for i in 0..MAX_SEGMENT_CONNECTIONS as u64 {
+            stub = stub.reply(i * MIN_SEGMENT_BYTES, SegmentReply::StallAfter(2));
+        }
+        let stub = Arc::new(stub);
+        let control = Arc::new(DownloadControl::new());
+        let killed = tokio::time::timeout(
+            Duration::from_secs(3),
+            download_file(&*stub, &FixedToken, &r, &control, &mut no_progress),
+        )
+        .await;
+        assert!(
+            killed.is_err(),
+            "the stalled segments must be dropped by the test timeout, like a process kill"
+        );
+
+        let part = part_path_for(&dest);
+        let sidecar_file = sidecar_path_for(&part);
+        let StoredSidecar::V2(sidecar) =
+            read_sidecar_any(&sidecar_file).expect("the killed run must leave a sidecar")
+        else {
+            panic!("a segmented part must checkpoint a v2 sidecar");
+        };
+        assert_eq!(
+            sidecar.etag,
+            Some("\"etag-1\"".to_string()),
+            "a fresh segmented run must record the server validator, or no resume can detect a changed file"
+        );
+        assert!(
+            !sidecar.ranges.is_empty(),
+            "the validator test needs flushed bytes to resume from"
+        );
+
+        // The resume must send that validator as `If-Range` on every request.
+        let resuming = Arc::new(SegmentStub::new(Arc::clone(&body)));
+        let out = download_file(&*resuming, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("the resumed run must finish");
+        let if_ranges = resuming.if_ranges();
+        assert!(
+            !if_ranges.is_empty(),
+            "the resumed run must request the holes"
+        );
+        for value in &if_ranges {
+            assert_eq!(
+                *value,
+                Some("\"etag-1\"".to_string()),
+                "every resumed request must carry the recorded validator: {if_ranges:?}"
+            );
+        }
+        assert!(out.resumed, "a part with flushed ranges must resume");
+        assert_eq!(
+            std::fs::read(&dest).expect("the resumed file must be published"),
+            *body,
+            "recording the validator must not change the downloaded bytes"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A fatal error is run-level, not segment-level: the peers must stop at
+    /// their next chunk boundary (or their backoff wait) instead of streaming
+    /// a doomed file until the idle deadline.
+    #[tokio::test]
+    async fn a_fatal_segment_error_stops_the_other_workers() {
+        let dir = temp_dir("segmented_fatal");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+
+        // One segment is refused outright; every peer produces one chunk and
+        // then blocks. A run that does not abort its peers can only finish via
+        // the 30 s idle deadline, so the 2 s budget is the real assertion.
+        let mut stub = SegmentStub::new(Arc::clone(&body)).reply(0, SegmentReply::Forbidden);
+        for i in 1..MAX_SEGMENT_CONNECTIONS as u64 {
+            stub = stub.reply(i * MIN_SEGMENT_BYTES, SegmentReply::StallAfter(1));
+        }
+        let stub = Arc::new(stub);
+        let control = Arc::new(DownloadControl::new());
+        let err = tokio::time::timeout(
+            Duration::from_secs(2),
+            download_file(&*stub, &FixedToken, &r, &control, &mut no_progress),
+        )
+        .await
+        .expect("a fatal segment error must abort its peers instead of waiting out the idle timeout")
+        .expect_err("a 403 must fail the download");
+        assert!(
+            matches!(err, FileDownloadError::Forbidden { status: 403 }),
+            "{err:?}"
+        );
+
+        let part = part_path_for(&dest);
+        assert!(
+            part.exists(),
+            "a fatal error must keep the .part file so a later run can resume"
+        );
+        assert!(
+            sidecar_path_for(&part).exists(),
+            "a fatal error must keep the sidecar so a later run can resume"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
