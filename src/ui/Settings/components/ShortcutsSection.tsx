@@ -7,14 +7,11 @@ import {
   Gauge,
   Keyboard,
   ListMusic,
-  Lock,
   Music,
   PictureInPicture2,
   Play,
-  Plus,
   Video,
   Volume2,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -29,29 +26,30 @@ import {
   getOverrides,
   subscribeOverrides,
 } from "../../../player/commands/shortcuts/activeOverrides";
+import { bindingFromEvent } from "../../../player/commands/shortcuts/binding";
 import {
-  bindingFromEvent,
-  formatBinding,
-  type KeyBinding,
-} from "../../../player/commands/shortcuts/binding";
-import {
-  MAX_BINDING_SLOTS,
   addBinding,
   removeBinding,
   resetAll,
-  resolveBindings,
   setBinding,
   type ShortcutChange,
-  type ShortcutOverrides,
   type ShortcutRejection,
 } from "../../../player/commands/shortcuts/override";
 import type { ReservedReason } from "../../../player/commands/shortcuts/reserved";
-import {
-  PLAYER_COMMAND_IDS,
-  type PlayerCommand,
-  type PlayerCommandId,
-} from "../../../player/commands/ids";
+import type { PlayerCommandId } from "../../../player/commands/ids";
 import { commandById } from "../../../player/commands/registry";
+import {
+  SHORTCUT_GROUP_COMMAND_IDS,
+  SHORTCUT_GROUP_KEYS,
+  type ShortcutGroupKey,
+} from "./shortcutGroups";
+import { ShortcutRow } from "./ShortcutRow";
+
+export {
+  SHORTCUT_GROUP_KEYS,
+  SHORTCUT_GROUP_COMMAND_IDS,
+} from "./shortcutGroups";
+export type { ShortcutGroupKey } from "./shortcutGroups";
 
 /**
  * The Settings section for user-rebindable chords.
@@ -74,17 +72,6 @@ const SOURCE = "Settings/ShortcutsSection";
 const INACTIVITY_CANCEL_MS = 5000;
 
 /**
- * The chord cell reuses `NewFolderModal`'s input look (`bg-gray-100
- * dark:bg-[#25262a] … rounded-xl px-4 py-3`), narrowed to a control width: a
- * `w-full` field would stretch across the right-hand column.
- */
-const CHORD_CELL_CLASS =
-  "min-w-[84px] max-w-[168px] truncate bg-gray-100 dark:bg-[#25262a] hover:bg-gray-200/70 dark:hover:bg-[#2c2d32] text-gray-900 dark:text-white text-sm font-medium rounded-xl px-4 py-2 outline-none transition-all duration-300";
-
-/** Recording emphasis: the same brand ring the app's focused inputs use. */
-const CHORD_CELL_RECORDING_CLASS = "ring-2 ring-brand-primary";
-
-/**
  * Trailing icon geometry, shared by the chevrons AND the icon buttons so the
  * whole right column shares ONE 24px box:
  * - icon buttons: 16px glyph + `p-1` (4px each side) = 24px
@@ -99,127 +86,6 @@ const CHORD_CELL_RECORDING_CLASS = "ring-2 ring-brand-primary";
  */
 const CHEVRON_ICON_SIZE_CLASS = "w-5 h-5";
 const CHEVRON_BOX_CLASS = "p-0.5";
-const ICON_SIZE_CLASS = "w-4 h-4";
-const ICON_BOX_CLASS = "p-1";
-
-/**
- * Icon-button language copied from `BulkDeleteConfirmModal`'s close button, so
- * the ✕/＋ affordances read as the same control family as every other dismiss
- * button in the app.
- */
-const ICON_BUTTON_CLASS = `text-gray-400 hover:text-gray-900 dark:hover:text-white ${ICON_BOX_CLASS} rounded-full transition-colors`;
-
-/**
- * Remove is destructive, so it is tinted red on hover AND at rest: a row can
- * hold up to three slots and the add/remove icons sit side by side, so the
- * neutral grey made "add another" and "remove this one" read as the same
- * control. Red is the app's existing destructive tone (`MENU_ITEM_DELETE_CLASS`).
- */
-const ICON_BUTTON_REMOVE_CLASS = `text-red-500 hover:text-red-600 dark:text-red-400 dark:hover:text-red-300 ${ICON_BOX_CLASS} rounded-full transition-colors`;
-
-/**
- * Hairline between slot groups. Same token the settings category grid uses
- * (`#2f3036` on dark), so the two separated grids read as one family.
- */
-const SLOT_DIVIDER_CLASS = "w-px h-6 shrink-0 bg-gray-200 dark:bg-[#2f3036]";
-
-/**
- * Fixed group order. Commands are grouped by ID (not by module) so the screen
- * stays stable when a definition file is split, and every id is listed exactly
- * once — `ShortcutsSection.test.tsx` asserts the union equals
- * `PLAYER_COMMAND_IDS`, so a new command cannot silently miss the screen.
- */
-export const SHORTCUT_GROUP_KEYS = [
-  "transport",
-  "seek",
-  "tracks",
-  "volume",
-  "speed",
-  "delay",
-  "video",
-  "queue",
-  "pip",
-  // Appended LAST on purpose: this array is the on-screen order, so the nine
-  // player groups keep the order users already know and the library chords
-  // (the newest family) land at the bottom instead of splitting playback.
-  "library",
-] as const;
-
-export type ShortcutGroupKey = (typeof SHORTCUT_GROUP_KEYS)[number];
-
-export const SHORTCUT_GROUP_COMMAND_IDS: Readonly<
-  Record<ShortcutGroupKey, readonly PlayerCommandId[]>
-> = {
-  transport: [
-    PLAYER_COMMAND_IDS.PLAYER_PLAY_PAUSE,
-    PLAYER_COMMAND_IDS.PLAYER_STOP,
-    PLAYER_COMMAND_IDS.PLAYER_PREVIOUS,
-    PLAYER_COMMAND_IDS.PLAYER_NEXT,
-  ],
-  seek: [
-    PLAYER_COMMAND_IDS.PLAYER_SEEK_FORWARD_5,
-    PLAYER_COMMAND_IDS.PLAYER_SEEK_BACKWARD_5,
-    PLAYER_COMMAND_IDS.PLAYER_SEEK_FORWARD_1,
-    PLAYER_COMMAND_IDS.PLAYER_SEEK_BACKWARD_1,
-    PLAYER_COMMAND_IDS.PLAYER_SEEK_FORWARD_60,
-    PLAYER_COMMAND_IDS.PLAYER_SEEK_BACKWARD_60,
-  ],
-  tracks: [
-    PLAYER_COMMAND_IDS.PLAYER_AUDIO_NEXT,
-    PLAYER_COMMAND_IDS.PLAYER_AUDIO_PREV,
-    PLAYER_COMMAND_IDS.PLAYER_SUBTITLE_NEXT,
-    PLAYER_COMMAND_IDS.PLAYER_SUBTITLE_VISIBLE,
-  ],
-  volume: [
-    PLAYER_COMMAND_IDS.PLAYER_MUTE,
-    PLAYER_COMMAND_IDS.PLAYER_VOLUME_UP,
-    PLAYER_COMMAND_IDS.PLAYER_VOLUME_DOWN,
-  ],
-  speed: [
-    PLAYER_COMMAND_IDS.PLAYER_SPEED_DOWN,
-    PLAYER_COMMAND_IDS.PLAYER_SPEED_UP,
-    PLAYER_COMMAND_IDS.PLAYER_SPEED_NORMAL,
-  ],
-  delay: [
-    PLAYER_COMMAND_IDS.PLAYER_SUB_DELAY_DOWN,
-    PLAYER_COMMAND_IDS.PLAYER_SUB_DELAY_UP,
-    PLAYER_COMMAND_IDS.PLAYER_SUB_DELAY_RESET,
-    PLAYER_COMMAND_IDS.PLAYER_AUDIO_DELAY_DOWN,
-    PLAYER_COMMAND_IDS.PLAYER_AUDIO_DELAY_UP,
-    PLAYER_COMMAND_IDS.PLAYER_AUDIO_DELAY_RESET,
-  ],
-  video: [
-    PLAYER_COMMAND_IDS.PLAYER_FULLSCREEN,
-    PLAYER_COMMAND_IDS.PLAYER_ASPECT_CYCLE,
-    PLAYER_COMMAND_IDS.PLAYER_DEINTERLACE_CYCLE,
-    PLAYER_COMMAND_IDS.PLAYER_FIT_WINDOW,
-    PLAYER_COMMAND_IDS.PLAYER_ZOOM_IN,
-    PLAYER_COMMAND_IDS.PLAYER_ZOOM_OUT,
-    PLAYER_COMMAND_IDS.PLAYER_SNAPSHOT,
-    PLAYER_COMMAND_IDS.PLAYER_MEDIA_INFO,
-    PLAYER_COMMAND_IDS.PLAYER_AB_LOOP,
-  ],
-  queue: [
-    PLAYER_COMMAND_IDS.PLAYER_QUEUE_TOGGLE,
-    PLAYER_COMMAND_IDS.PLAYER_PLAYMODE_CYCLE,
-    PLAYER_COMMAND_IDS.PLAYER_SHUFFLE,
-    // Skip-segment sits with the queue group because that group is where the
-    // PLAYBACK-adjustment chords live (queue visibility, play mode, shuffle):
-    // a skip command changes what the player does with the current track, not
-    // what it plays next, so it does not belong in transport/seek either. A
-    // group of its own would add a heading and an icon for a single,
-    // context-only chord, which reads as more important than it is.
-    PLAYER_COMMAND_IDS.PLAYER_SKIP_SEGMENT,
-  ],
-  pip: [PLAYER_COMMAND_IDS.PLAYER_PIP_TOGGLE],
-  // Library chords: they act on the file list, not the player bar, so they get
-  // their own heading — same icon tile, one level down, like every other group.
-  library: [
-    PLAYER_COMMAND_IDS.LIBRARY_NEW_FOLDER,
-    PLAYER_COMMAND_IDS.LIBRARY_PAGE_PREV,
-    PLAYER_COMMAND_IDS.LIBRARY_PAGE_NEXT,
-  ],
-};
 
 /** Group icons: existing lucide components, one per group heading tile. */
 const GROUP_ICONS: Readonly<Record<ShortcutGroupKey, LucideIcon>> = {
@@ -259,7 +125,7 @@ const RESERVED_REASON_KEYS: Readonly<Record<ReservedReason, string>> = {
  * yet, so accepting a chord must APPEND (`addBinding`) instead of replacing
  * (`setBinding`).
  */
-interface Recording {
+export interface Recording {
   commandId: PlayerCommandId;
   mode: "set" | "add";
   /** Index of the slot being replaced; equals the current length for `add`. */
@@ -311,188 +177,6 @@ function rejectionMessage(rejection: ShortcutRejection, t: TFunction): string {
       assertNever(rejection);
       return t("shortcuts.rejected.invalid_shape");
   }
-}
-
-/** How many leading slots came from the registry rather than the user. */
-function defaultSlotCount(command: PlayerCommand): number {
-  return command.defaultBindings?.length ?? 0;
-}
-
-/**
- * A slot is read-only when it is one of a `systemLocked` command's DEFAULT
- * chords: the floating PiP window runs its own Ctrl+P listener and never
- * consults this registry (`usePipViewLifecycle`). Slots the user APPENDED to
- * the same command are perfectly editable.
- */
-function isLockedSlot(command: PlayerCommand, slotIndex: number): boolean {
-  return command.systemLocked === true && slotIndex < defaultSlotCount(command);
-}
-
-interface ShortcutRowProps {
-  command: PlayerCommand;
-  overrides: ShortcutOverrides;
-  recording: Recording | null;
-  /** Attached to whichever cell is recording, so a click-away can cancel. */
-  recordingCellRef: React.RefObject<HTMLButtonElement | null>;
-  onStartRecording: (target: Recording) => void;
-  onRemove: (commandId: PlayerCommandId, slotIndex: number) => void;
-}
-
-/**
- * ONE command row. Every piece of state is derived from the override rules —
- * no slot arithmetic is re-derived here, so the screen cannot disagree with
- * what `setBinding`/`removeBinding` will accept.
- */
-function ShortcutRow({
-  command,
-  overrides,
-  recording,
-  recordingCellRef,
-  onStartRecording,
-  onRemove,
-}: ShortcutRowProps) {
-  const { t } = useTranslation();
-  const label = t(command.labelKey, { defaultValue: command.labelKey });
-  const bindings = resolveBindings(command.id, overrides);
-  const addingHere =
-    recording !== null &&
-    recording.mode === "add" &&
-    recording.commandId === command.id;
-
-  return (
-    <div
-      data-testid={`shortcut-row-${command.id}`}
-      // No left padding of its own: the group panel already indents it and owns
-      // the tree guide hairline, so adding a row indent here would double it.
-      className="flex items-center justify-between gap-4 py-2"
-    >
-      {/* min-w-0 + truncate: without them a long command label refuses to
-          shrink and pushes the controls, and the row cannot ellipsize.
-          Same text-base size as the group row: hierarchy is carried by the
-          indent, not by shrinking the type. Only the weight steps down. */}
-      <p className="text-base font-medium text-gray-900 dark:text-gray-100 min-w-0 truncate">
-        {label}
-      </p>
-
-      {/* NO flex-wrap: chords belong on ONE line beside their label. Wrapping
-          turned a three-slot row into a vertical stack of buttons with the
-          label collapsed to nothing. */}
-      <div className="flex items-center justify-end gap-2 shrink-0">
-        {/* The placeholder describes "no chord yet"; while the user is
-            recording the first one it would contradict the live recorder. */}
-        {bindings.length === 0 && !addingHere ? (
-          <span className="min-w-[84px] bg-gray-100 dark:bg-[#25262a] text-gray-400 dark:text-gray-500 text-sm rounded-xl px-4 py-2 text-center">
-            {t("shortcuts.not_set")}
-          </span>
-        ) : null}
-
-        {bindings.map((binding: KeyBinding, slotIndex) => {
-          const locked = isLockedSlot(command, slotIndex);
-          const recordingHere =
-            recording !== null &&
-            recording.mode === "set" &&
-            recording.commandId === command.id &&
-            recording.slotIndex === slotIndex;
-          const removable = !locked && bindings.length >= 2;
-
-          return (
-            <span
-              key={`slot-${String(slotIndex)}`}
-              className="flex items-center gap-1"
-            >
-              {/* Divider BEFORE every slot except the first: each chord + its ✕
-                  is one visual group, so the eye pairs them instead of reading
-                  across the whole row. */}
-              {slotIndex > 0 ? (
-                <span
-                  aria-hidden="true"
-                  className={`${SLOT_DIVIDER_CLASS} mx-1`}
-                />
-              ) : null}
-              {locked ? (
-                // A locked default is NOT a control: it renders as a static cell
-                // so there is nothing to click and nothing to focus.
-                <span
-                  title={t("shortcuts.locked")}
-                  className={`${CHORD_CELL_CLASS} opacity-50 flex items-center justify-center gap-1.5 cursor-default`}
-                >
-                  <Lock aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
-                  {formatBinding(binding)}
-                </span>
-              ) : (
-                <button
-                  ref={recordingHere ? recordingCellRef : undefined}
-                  type="button"
-                  aria-label={t("shortcuts.cell_label", {
-                    command: label,
-                    index: slotIndex + 1,
-                  })}
-                  onClick={() => {
-                    onStartRecording({
-                      commandId: command.id,
-                      mode: "set",
-                      slotIndex,
-                    });
-                  }}
-                  className={`${CHORD_CELL_CLASS} cursor-pointer ${
-                    recordingHere ? CHORD_CELL_RECORDING_CLASS : ""
-                  }`}
-                >
-                  {recordingHere
-                    ? t("shortcuts.press_keys")
-                    : formatBinding(binding)}
-                </button>
-              )}
-
-              {/* ✕ needs BOTH conditions: at least one slot would survive, and
-                  this slot is not a locked default. A locked command with two
-                  slots shows 🔒 on slot 0 and ✕ on slot 1. */}
-              {removable ? (
-                <button
-                  type="button"
-                  aria-label={t("shortcuts.remove_slot")}
-                  onClick={() => {
-                    onRemove(command.id, slotIndex);
-                  }}
-                  className={ICON_BUTTON_REMOVE_CLASS}
-                >
-                  <X aria-hidden="true" className={ICON_SIZE_CLASS} />
-                </button>
-              ) : null}
-            </span>
-          );
-        })}
-
-        {bindings.length < MAX_BINDING_SLOTS ? (
-          // While recording the append, the cell REPLACES the ＋ button: the
-          // recorder always looks like a chord cell, never like an icon.
-          <button
-            ref={addingHere ? recordingCellRef : undefined}
-            type="button"
-            aria-label={t("shortcuts.add_slot")}
-            onClick={() => {
-              onStartRecording({
-                commandId: command.id,
-                mode: "add",
-                slotIndex: bindings.length,
-              });
-            }}
-            className={
-              addingHere
-                ? `${CHORD_CELL_CLASS} cursor-pointer ${CHORD_CELL_RECORDING_CLASS}`
-                : ICON_BUTTON_CLASS
-            }
-          >
-            {addingHere ? (
-              t("shortcuts.press_keys")
-            ) : (
-              <Plus aria-hidden="true" className={ICON_SIZE_CLASS} />
-            )}
-          </button>
-        ) : null}
-      </div>
-    </div>
-  );
 }
 
 /**
