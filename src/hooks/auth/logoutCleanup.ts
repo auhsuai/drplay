@@ -14,6 +14,7 @@ import {
 } from "../../utils/metadata";
 import { invalidateCurrentSession } from "../../utils/sessionGuard";
 import { stopProSyncWorker } from "../../utils/proSyncManager";
+import { purgeServiceWorkerByteCache } from "../../utils/swByteCachePurge";
 import { discardAllUploads } from "../../utils/uploadQueue";
 import { wipeUploadFolderMapsForUser } from "../../utils/uploadFolderMapStore";
 import { wipeUploadSessionsForUser } from "../../utils/uploadSessionStore";
@@ -133,6 +134,21 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
     void logAuth(
       "warn",
       `Failed to clear backend cache (clear_local_cache) — continuing logout: ${classifyError(e)}`,
+    );
+  }
+
+  // Account-boundary wipe #0: the SW's durable media-byte cache (`drplay-bytes`)
+  // is keyed by account namespace, but the previous account's rows must not
+  // survive logout on disk either — the helper posts PURGE_BYTE_CACHE to the SW
+  // (or deletes the DB directly when no controller exists) and never throws.
+  // Kept in its own try/catch so the teardown below always runs even if that
+  // contract is ever broken.
+  try {
+    purgeServiceWorkerByteCache();
+  } catch (e: unknown) {
+    void logAuth(
+      "warn",
+      `auth-storage-clear-failed: byte-cache purge threw — continuing logout: ${classifyError(e)}`,
     );
   }
 

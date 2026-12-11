@@ -226,14 +226,24 @@ const BYTE_CHUNK_SIZE = 256 * 1024;
 const BYTE_CACHE_CAP_BYTES = self.DRPLAY_BYTE_CACHE_CAP || 512 * 1024 * 1024;
 const BYTE_CACHE_DB_NAME = 'drplay-bytes';
 const BYTE_CACHE_DB_VERSION = 1;
-// Store layout: "chunks" key `${fileId}:${chunkIndex}` -> ArrayBuffer holding
-// the chunk PREFIX stored so far (bytes are immutable file content, so a
-// longer prefix always dominates a shorter one); "meta" same key ->
-// { fileId, chunk, bytes, lastAccess }; "sizes" fileId -> total resource size
-// (durable twin of totalSizeByFileId, consulted when the in-memory LRU evicts).
+// Store layout: "chunks" key `${namespace}:${fileId}:${chunkIndex}` ->
+// ArrayBuffer holding the chunk PREFIX stored so far (bytes are immutable file
+// content, so a longer prefix always dominates a shorter one); "meta" same key
+// -> { fileId, chunk, namespace, bytes, lastAccess }; "sizes"
+// `${namespace}:${fileId}` -> total resource size (durable twin of
+// totalSizeByFileId, consulted when the in-memory LRU evicts). The namespace is
+// the account identity (email) so account B can never be served account A's
+// cached media bytes after a switch/logout; empty string is the legacy/anonymous
+// namespace used by tests and by token-only UPDATE_TOKEN messages.
 const BYTE_STORE_CHUNKS = 'chunks';
 const BYTE_STORE_META = 'meta';
 const BYTE_STORE_SIZES = 'sizes';
+
+// Account identity bound to every byte-cache key (empty = legacy/anonymous).
+let byteCacheNamespace = '';
+// Bumped on every purge; a write-through that started under an older
+// generation must not recreate the previous namespace's entry.
+let byteCacheGeneration = 0;
 
 let byteCacheDbPromise = null;
 // Chunk keys with a write currently in flight — coalesces parallel
@@ -321,8 +331,14 @@ function chunkIndexOf(offset) {
   return Math.floor(offset / BYTE_CHUNK_SIZE);
 }
 
-function chunkKey(fileId, index) {
-  return `${fileId}:${String(index)}`;
+function chunkKey(fileId, index, namespace = byteCacheNamespace) {
+  return `${namespace}:${fileId}:${String(index)}`;
+}
+
+// Durable total-size key for the "sizes" store — same namespace prefix as the
+// chunk keys so an account switch can never resurrect a stale total.
+function sizeKey(fileId, namespace = byteCacheNamespace) {
+  return `${namespace}:${fileId}`;
 }
 
 // Resolves an IDBRequest; rejections keep err.name intact for classification.
@@ -408,7 +424,7 @@ async function evictOverCap(db) {
     let over = total - BYTE_CACHE_CAP_BYTES;
     for (const meta of oldestFirst) {
       if (over <= 0) break;
-      const key = chunkKey(meta.fileId, meta.chunk);
+      const key = chunkKey(meta.fileId, meta.chunk, meta.namespace ?? '');
       tx.objectStore(BYTE_STORE_META).delete(key);
       tx.objectStore(BYTE_STORE_CHUNKS).delete(key);
       over -= meta.bytes;
@@ -427,6 +443,9 @@ async function evictOverCap(db) {
 // the synchronous source of truth; IDB is only the recovery copy consulted
 // when the in-memory entry has been evicted (byte-cache contract 3).
 function persistTotalSize(fileId, total) {
+  // Capture the namespace synchronously: the async body below may run after an
+  // account switch purge changed the module namespace.
+  const key = sizeKey(fileId);
   void (async () => {
     let db;
     try {
@@ -437,7 +456,7 @@ function persistTotalSize(fileId, total) {
     const rw = byteCacheRw(db, [BYTE_STORE_SIZES], 'persistTotalSize');
     if (!rw) return;
     try {
-      rw.tx.objectStore(BYTE_STORE_SIZES).put(total, fileId);
+      rw.tx.objectStore(BYTE_STORE_SIZES).put(total, key);
       const ok = await rw.done;
       if (!ok) byteCacheLog('warn', 'persistTotalSize failed', rw.tx.error);
     } catch (err) {
@@ -457,13 +476,77 @@ async function loadPersistedTotalSize(fileId) {
   }
   try {
     const tx = db.transaction([BYTE_STORE_SIZES], 'readonly');
-    const req = tx.objectStore(BYTE_STORE_SIZES).get(fileId);
+    const req = tx.objectStore(BYTE_STORE_SIZES).get(sizeKey(fileId));
     const value = await idbDone(req);
     return typeof value === 'number' && Number.isSafeInteger(value) ? value : undefined;
   } catch (err) {
     byteCacheLog('warn', 'loadPersistedTotalSize failed', err);
     return undefined;
   }
+}
+
+// Deletes the durable byte-cache database. Resolves on success, error OR
+// blocked so a caller's waitUntil can never hang; never rejects.
+function deleteByteCacheDatabase() {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') {
+      resolve();
+      return;
+    }
+    let request;
+    try {
+      request = indexedDB.deleteDatabase(BYTE_CACHE_DB_NAME);
+    } catch (err) {
+      byteCacheLog('warn', 'deleteDatabase failed to start', err);
+      resolve();
+      return;
+    }
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    request.onsuccess = settle;
+    request.onerror = () => {
+      byteCacheLog('warn', 'deleteDatabase failed', request.error);
+      settle();
+    };
+    // Blocked: another connection still holds the DB, so the rows stay on disk
+    // for now — they are unreachable (new namespace) and go away on next purge.
+    request.onblocked = () => {
+      byteCacheLog('warn', 'deleteDatabase blocked', new Error('blocked'));
+      settle();
+    };
+  });
+}
+
+// Drops the whole durable byte cache and invalidates every write-through that
+// started before it (generation bump), so an account switch/logout can never
+// leave the previous account's media bytes reachable — or be re-created by a
+// write racing the purge. `reason` is a static word only (never a file id,
+// token or email).
+async function purgeByteCache(reason) {
+  byteCacheGeneration += 1;
+  totalSizeByFileId.clear();
+  byteCachePendingWrites.clear();
+  const pendingDb = byteCacheDbPromise;
+  byteCacheDbPromise = null;
+  if (pendingDb) {
+    try {
+      const db = await pendingDb;
+      try {
+        db.close();
+      } catch (err) {
+        byteCacheLog('warn', 'purge close failed', err);
+      }
+    } catch (err) {
+      // The open promise had already failed — nothing to close.
+      byteCacheLog('warn', 'purge open failed', err);
+    }
+  }
+  await deleteByteCacheDatabase();
+  console.info(`SW byte-cache purged (${reason})`);
 }
 
 // Stores one aligned chunk PREFIX with an extend-only merge: a shorter body
@@ -475,7 +558,11 @@ async function loadPersistedTotalSize(fileId) {
 // eviction sweep after the batch (storeBodyChunks): one full-store getAll()
 // per stored chunk was O(entries) per chunk, i.e. 6 scans for a 1.5MB head.
 async function storeChunk(fileId, chunkIndex, bytes, evict = true) {
-  const key = chunkKey(fileId, chunkIndex);
+  // Capture identity + generation at entry: a purge that lands while this write
+  // is opening/waiting must invalidate it (see the guard below).
+  const namespace = byteCacheNamespace;
+  const generation = byteCacheGeneration;
+  const key = chunkKey(fileId, chunkIndex, namespace);
   if (byteCachePendingWrites.has(key)) return;
   byteCachePendingWrites.add(key);
   try {
@@ -486,6 +573,9 @@ async function storeChunk(fileId, chunkIndex, bytes, evict = true) {
       byteCacheLog('warn', 'storeChunk open failed', err);
       return;
     }
+    // A purge bumped the generation while this write was in flight: writing now
+    // would recreate the old namespace's entry and break the account boundary.
+    if (generation !== byteCacheGeneration) return;
     const rw = byteCacheRw(db, [BYTE_STORE_CHUNKS, BYTE_STORE_META], 'storeChunk');
     if (!rw) return;
     try {
@@ -507,6 +597,7 @@ async function storeChunk(fileId, chunkIndex, bytes, evict = true) {
         {
           fileId,
           chunk: chunkIndex,
+          namespace,
           bytes: bytes.byteLength,
           lastAccess: Date.now()
         },
@@ -743,9 +834,45 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('message', (event) => {
   // Lắng nghe token từ App.tsx gửi sang
   if (event.data && event.data.type === 'UPDATE_TOKEN') {
+    // The account identity rides along with the token so the byte cache is
+    // fenced per account. A token-only push (legacy callers/tests) leaves the
+    // namespace untouched — no account means no proven switch, no purge.
+    const account =
+      typeof event.data.account === 'string' ? event.data.account : '';
+    if (account !== byteCacheNamespace) {
+      // Switch the namespace BEFORE purging so every request that follows this
+      // message reads/writes under the new account: the previous account's rows
+      // become unreachable immediately, the delete only reclaims disk.
+      byteCacheNamespace = account;
+      const purgePromise = purgeByteCache('account');
+      if (typeof event.waitUntil === 'function') {
+        try {
+          event.waitUntil(purgePromise);
+        } catch (err) {
+          byteCacheLog('warn', 'purge waitUntil failed', err);
+        }
+      } else {
+        void purgePromise; // test sandbox: flushed explicitly by tests
+      }
+    }
     accessToken = event.data.token;
     // Wake every 401 waiter; each one checks whether ITS stale token changed.
     tokenWaiters.forEach((notify) => notify());
+  } else if (event.data && event.data.type === 'PURGE_BYTE_CACHE') {
+    // Explicit page-side teardown (logout): wipe the durable cache now. The
+    // namespace is left as-is — the logout UPDATE_TOKEN push (account "")
+    // performs the namespace switch/purge, and this call makes the wipe happen
+    // even if that push is lost or the SW is between accounts.
+    const purgePromise = purgeByteCache('message');
+    if (typeof event.waitUntil === 'function') {
+      try {
+        event.waitUntil(purgePromise);
+      } catch (err) {
+        byteCacheLog('warn', 'purge waitUntil failed', err);
+      }
+    } else {
+      void purgePromise; // test sandbox: flushed explicitly by tests
+    }
   } else if (event.data && event.data.type === 'REMEMBER_TOTAL_SIZES') {
     // Page-side seed: Drive listing `size` fills total-size MISSES so the
     // byte-cache serve gate works for files never streamed yet. A total

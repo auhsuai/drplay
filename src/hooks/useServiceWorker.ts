@@ -1,7 +1,11 @@
 import { useEffect, useRef } from "react";
 import { getValidToken } from "../utils/apiClient";
 import { captureError } from "../utils/errorLog";
-import { ACCESS_TOKEN_KEY, safeLocalStorageGet } from "../utils/storageKeys";
+import {
+  ACCESS_TOKEN_KEY,
+  getCurrentUserEmail,
+  safeLocalStorageGet,
+} from "../utils/storageKeys";
 
 const SW_SCOPE = "/sw.js";
 const MSG_UPDATE_TOKEN = "UPDATE_TOKEN";
@@ -13,7 +17,7 @@ const EVENT_SW_TOKEN_EXPIRED = "SW_TOKEN_EXPIRED";
 // failures are logged and swallowed.
 function safePost(
   target: ServiceWorker | null | undefined,
-  message: { type: string; token?: string },
+  message: { type: string; token?: string; account?: string },
 ): void {
   if (!target) return;
   try {
@@ -25,6 +29,13 @@ function safePost(
       message: `sw-post-failed: ${e instanceof Error ? e.message : String(e)}`,
     });
   }
+}
+
+// The account identity pushed with a token must describe the SAME session: an
+// empty token (logout) means "no account" (""), never the leftover email of
+// the account that just left — the SW keys its byte cache by this string.
+function accountForToken(token: string | null | undefined): string {
+  return token ? getCurrentUserEmail() : "";
 }
 
 // Token storage state (M1/M2): the refresh token is NOT in localStorage
@@ -85,6 +96,7 @@ export function useServiceWorker(token?: string | null) {
               safePost(readyReg.active, {
                 type: MSG_UPDATE_TOKEN,
                 token: t,
+                account: accountForToken(t),
               });
             })
             .catch((err: unknown) => {
@@ -107,6 +119,7 @@ export function useServiceWorker(token?: string | null) {
                   safePost(newWorker, {
                     type: MSG_UPDATE_TOKEN,
                     token: freshToken,
+                    account: accountForToken(freshToken),
                   });
                 }
               }
@@ -129,6 +142,7 @@ export function useServiceWorker(token?: string | null) {
         safePost(navigator.serviceWorker.controller, {
           type: MSG_UPDATE_TOKEN,
           token: t,
+          account: accountForToken(t),
         });
       }
     };
@@ -165,7 +179,11 @@ export function useServiceWorker(token?: string | null) {
       .then((reg) => {
         const target = navigator.serviceWorker.controller ?? reg.active;
         if (target)
-          safePost(target, { type: MSG_UPDATE_TOKEN, token: token ?? "" });
+          safePost(target, {
+            type: MSG_UPDATE_TOKEN,
+            token: token ?? "",
+            account: accountForToken(token),
+          });
       })
       .catch((err: unknown) => {
         void captureError({
@@ -184,6 +202,7 @@ export function useServiceWorker(token?: string | null) {
         safePost(navigator.serviceWorker.controller, {
           type: MSG_UPDATE_TOKEN,
           token: t,
+          account: accountForToken(t),
         });
       }
     };

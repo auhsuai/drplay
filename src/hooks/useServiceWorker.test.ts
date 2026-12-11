@@ -2,6 +2,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { captureError } from "../utils/errorLog";
+import { USER_EMAIL_KEY } from "../utils/storageKeys";
 import { useServiceWorker } from "./useServiceWorker";
 
 vi.mock("../utils/errorLog", () => ({
@@ -172,6 +173,9 @@ describe("useServiceWorker token watcher (login/refresh/logout push)", () => {
     expect(sw.worker.postMessage).toHaveBeenCalledWith({
       type: "UPDATE_TOKEN",
       token: "tok-A",
+      // No USER_EMAIL_KEY in this test → the storage sentinel, never "" (the
+      // token is non-empty, so the push must describe an account).
+      account: "default",
     });
   });
 
@@ -197,6 +201,7 @@ describe("useServiceWorker token watcher (login/refresh/logout push)", () => {
     expect(sw.worker.postMessage).toHaveBeenCalledWith({
       type: "UPDATE_TOKEN",
       token: "tok-B",
+      account: "default",
     });
   });
 
@@ -222,6 +227,43 @@ describe("useServiceWorker token watcher (login/refresh/logout push)", () => {
     expect(sw.worker.postMessage).toHaveBeenCalledWith({
       type: "UPDATE_TOKEN",
       token: "",
+      account: "",
+    });
+  });
+
+  it("carries the account of the SAME session: current email while logged in, empty on logout", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, "a@example.com");
+    const sw = installServiceWorkerMock();
+    gateRegister(sw);
+
+    const initialProps: { token: string | null } = { token: "tok-A" };
+    const { rerender } = renderHook(
+      (props: { token: string | null }) => {
+        useServiceWorker(props.token);
+      },
+      { initialProps },
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(sw.worker.postMessage).toHaveBeenCalledWith({
+      type: "UPDATE_TOKEN",
+      token: "tok-A",
+      account: "a@example.com",
+    });
+
+    // Logout: the email may still sit in storage for a beat, but an empty token
+    // must always push account "" — never the departing account's identity.
+    rerender({ token: null });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(sw.worker.postMessage).toHaveBeenCalledWith({
+      type: "UPDATE_TOKEN",
+      token: "",
+      account: "",
     });
   });
 
@@ -351,6 +393,7 @@ describe("useServiceWorker updatefound listener lifecycle (B15-2)", () => {
     expect(newWorker.postMessage).toHaveBeenCalledWith({
       type: "UPDATE_TOKEN",
       token: "tok-C",
+      account: "default",
     });
   });
 });
