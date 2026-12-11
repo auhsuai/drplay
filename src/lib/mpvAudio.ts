@@ -22,7 +22,6 @@ import {
   MPV_VIDEO,
   parseProxyError,
   RELOAD_SHUTDOWN_TIMEOUT_MS,
-  SEEK_ACK_TIMEOUT_MS,
   STALL_MIN_RESUME_SECS,
   TAURI_COMMANDS,
   toTimeRanges,
@@ -39,7 +38,6 @@ import {
 } from "./mpvPlaybackMachines";
 import {
   buildEventIdentity,
-  isSeekAckReport,
   parseStallTruth,
   proxyStatusForStream,
   tagPayload,
@@ -49,6 +47,7 @@ import { detachListeners, EventHub } from "./mpvAudio/eventHub";
 import { EngineSession } from "./mpvAudio/engineSession";
 import { logError, logWarn } from "./mpvAudio/log";
 import { PlaybackTimers } from "./mpvAudio/playbackTimers";
+import { SeekAckController } from "./mpvAudio/seekAck";
 import type { ProxyErrorRecord } from "./mpvAudio/types";
 import { VolumeController } from "./mpvAudio/volume";
 import { TimeInterpolator } from "./timeInterpolator";
@@ -128,11 +127,6 @@ export class MpvAudioController {
   private currentTime = 0;
   private duration = 0;
   private cacheRanges: MpvRange[] = [];
-  private pendingSeek: number | null = null;
-  // Why (S1): mpv's time-pos push chain + watchdog polls can still carry
-  // pre-seek values in flight. Until a report lands within tolerance of the
-  // requested target, every time-pos is either stale or unacknowledged.
-  private seekTarget: number | null = null;
   /** Sidecar restarts spent on the current load (bounded by
    *  LOADFILE_RESTART_MAX_ATTEMPTS, reset per user/UI load attempt). */
   private loadRestarts = 0;
@@ -182,6 +176,10 @@ export class MpvAudioController {
   private readonly buffering: BufferingTracker;
   private readonly watchdog: TimePosWatchdog;
   private readonly interpolator: TimeInterpolator;
+  /** Owns the S1 seek-ack filter + the resume position queued for the load
+   *  in flight (see seekAck.ts). Named `seekAck`, not `seek`: the public
+   *  `seek()` method already owns that identifier. */
+  private readonly seekAck: SeekAckController;
   /**
    * Pinned-playhead self-heal (mpv can freeze time-pos with no end-file/error
    * ever arriving — the clock stops with zero logs and only an app restart
@@ -234,10 +232,36 @@ export class MpvAudioController {
       () => this.buffering.isShown(),
       this.playbackTimers.timerRegistry,
     );
+    this.seekAck = new SeekAckController(this.playbackTimers, {
+      snapToTarget: (target) => {
+        this.currentTime = target;
+        // Snap the UI immediately: `last === 0` is the throttle's force-emit
+        // sentinel, so the clock never sits on the old position after a drag.
+        this.playbackTimers.forceNextTimeUpdate();
+        this.emitTimeupdate(target);
+        // Why: reset() drops the pre-seek interpolation base (E1); start() keeps
+        // the synthetic clock alive afterwards, silent until the ack resyncs it
+        // (same reset+start pattern as beginTrack).
+        this.interpolator.reset();
+        this.interpolator.start();
+      },
+      requestSpinner: () => {
+        this.buffering.request();
+      },
+      sendSeek: (target) =>
+        this.sendCommand([
+          MPV_COMMANDS.seek,
+          String(target),
+          MPV_COMMANDS.absolute,
+        ]),
+      onSeekFailed: (error) => {
+        logWarn(`seek-failed: ${describeError(error)}`);
+      },
+    });
     this.reconciler = new StallReconciler(
       {
         isActive: () => this.playing && !this.paused && !this.playbackFinished,
-        isBusy: () => this.seekTarget !== null,
+        isBusy: () => this.seekAck.isBusy(),
         queryTruth: () => this.queryStallTruth(),
         onReconcileBuffering: (buffering) => {
           this.buffering.reportMpvBuffering(buffering);
@@ -253,14 +277,8 @@ export class MpvAudioController {
     );
     this.events = {
       onTimeUpdate: (time) => {
-        if (this.seekTarget !== null) {
-          // Seek ack (S1): drop every report that is not close to the target —
-          // queued pre-seek pushes and in-flight watchdog polls both land here,
-          // so this single filter protects the clock, the interpolator base,
-          // first-audio and the spinner tick from stale regressions.
-          if (!isSeekAckReport(time, this.seekTarget)) return;
-          this.clearSeekAck();
-        }
+        // Seek ack (S1): the seek state drops stale pre-seek reports and acks.
+        if (!this.seekAck.acceptReport(time)) return;
         this.currentTime = time;
         // Real time-pos only (see the field comment): the video-output
         // watchdog reads this as its "audio is actually flowing" proof.
@@ -349,7 +367,7 @@ export class MpvAudioController {
         markPlayback("fileLoaded", {
           trackId: this.currentTrackId ?? undefined,
         });
-        this.applyPendingSeek();
+        this.seekAck.flushPending();
         // Why: mpv's pause flag does not change across a loadfile replace, so
         // track N>1 never gets a pause=false event — file-loaded is the moment
         // the stall reconciler must be (re)armed. The time-pos watchdog is NOT
@@ -598,9 +616,9 @@ export class MpvAudioController {
     this.currentTime = 0;
     this.duration = 0;
     this.cacheRanges = [];
-    this.pendingSeek = startTime ?? null;
+    this.seekAck.setPendingResume(startTime ?? null);
     // Why: a new track invalidates any seek filter from the previous one.
-    this.clearSeekAck();
+    this.seekAck.clear();
     this.playbackTimers.resetForTrack();
     // Why: a new track has produced no audio yet — re-arm first-audio.
     this.firstAudioEmitted = false;
@@ -855,7 +873,7 @@ export class MpvAudioController {
       logWarn(`seek dropped: no active track, requested=${String(time)}s`);
       return;
     }
-    this.sendSeek(time);
+    this.seekAck.request(time);
   }
 
   public setVolume(vol: number): void {
@@ -1003,8 +1021,7 @@ export class MpvAudioController {
     this.currentTime = 0;
     this.duration = 0;
     this.cacheRanges = [];
-    this.pendingSeek = null;
-    this.clearSeekAck();
+    this.seekAck.release();
     // Why: torn-down engine owns no track — stale flag must not suppress
     // the next track's first-audio after re-spawn.
     this.firstAudioEmitted = false;
@@ -1017,52 +1034,6 @@ export class MpvAudioController {
     this.clearVideoOutputWatchdog();
     this.loadRestarts = 0;
     this.interpolator.reset();
-  }
-
-  /**
-   * S1 seek-ack: snap the clock to the target, filter stale pre-seek reports
-   * until mpv confirms, and re-arm the spinner (display-delay anti-flash).
-   */
-  private sendSeek(target: number): void {
-    this.clearSeekAck();
-    this.seekTarget = target;
-    this.currentTime = target;
-    // Snap the UI immediately: `last === 0` is the throttle's force-emit
-    // sentinel, so the clock never sits on the old position after a drag.
-    this.playbackTimers.forceNextTimeUpdate();
-    this.emitTimeupdate(target);
-    // Why: reset() drops the pre-seek interpolation base (E1); start() keeps
-    // the synthetic clock alive afterwards, silent until the ack resyncs it
-    // (same reset+start pattern as beginTrack).
-    this.interpolator.reset();
-    this.interpolator.start();
-    this.playbackTimers.armSeekFailsafe(SEEK_ACK_TIMEOUT_MS, () => {
-      this.seekTarget = null;
-    });
-    this.buffering.request();
-    void this.sendCommand([
-      MPV_COMMANDS.seek,
-      String(target),
-      MPV_COMMANDS.absolute,
-    ]).catch((e: unknown) => {
-      // A failed seek cannot ack: unfilter at once instead of waiting out the
-      // failsafe timer.
-      this.clearSeekAck();
-      logWarn(`seek-failed: ${describeError(e)}`);
-    });
-  }
-
-  /** Drops the seek-ack filter + its failsafe (ack, new track, release). */
-  private clearSeekAck(): void {
-    this.seekTarget = null;
-    this.playbackTimers.clearSeekFailsafe();
-  }
-
-  private applyPendingSeek(): void {
-    if (this.pendingSeek === null) return;
-    const target = this.pendingSeek;
-    this.pendingSeek = null;
-    this.sendSeek(target);
   }
 
   /** Polled mpv truth for one reconcile round (each query bounded). */
@@ -1099,8 +1070,10 @@ export class MpvAudioController {
       `stall-recovery attempt=${String(attempt)} pinned=${pinnedTime.toFixed(1)}s`,
     );
     // Why: resume at the pinned position once the reloaded file reports ready
-    // — the existing file-loaded -> applyPendingSeek path does the seek.
-    this.pendingSeek = pinnedTime > STALL_MIN_RESUME_SECS ? pinnedTime : null;
+    // — the existing file-loaded -> flushPending path does the seek.
+    this.seekAck.setPendingResume(
+      pinnedTime > STALL_MIN_RESUME_SECS ? pinnedTime : null,
+    );
     void this.sendCommand([
       MPV_COMMANDS.loadfile,
       buildProxyStreamUrl(trackId, port),
@@ -1390,7 +1363,7 @@ export class MpvAudioController {
       // Why (F3-9): the wedged load never reached file-loaded, so its pending
       // resume position (the playTrack startTime) is still queued — replay it
       // after the recovery instead of restarting the track from the top.
-      const resumeAt = this.pendingSeek;
+      const resumeAt = this.seekAck.peekResume();
       await this.loadTrack(track, resumeAt ?? undefined, epoch, seq);
     } catch (e: unknown) {
       if (this.session.isStale(epoch)) return;

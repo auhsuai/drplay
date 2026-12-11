@@ -12,6 +12,7 @@ import mpvAudioEngineSessionSource from "../lib/mpvAudio/engineSession.ts?raw";
 import mpvAudioEventHubSource from "../lib/mpvAudio/eventHub.ts?raw";
 import mpvAudioLogSource from "../lib/mpvAudio/log.ts?raw";
 import mpvAudioPlaybackTimersSource from "../lib/mpvAudio/playbackTimers.ts?raw";
+import mpvAudioSeekAckSource from "../lib/mpvAudio/seekAck.ts?raw";
 import audioNativeEventsSource from "../lib/audioNativeEvents.ts?raw";
 
 const tauriMocks = vi.hoisted(() => ({
@@ -264,6 +265,7 @@ describe("guard: web audio path stays removed (mpv cutover)", () => {
       ["mpvAudio/eventHub.ts", mpvAudioEventHubSource],
       ["mpvAudio/log.ts", mpvAudioLogSource],
       ["mpvAudio/playbackTimers.ts", mpvAudioPlaybackTimersSource],
+      ["mpvAudio/seekAck.ts", mpvAudioSeekAckSource],
       ["audioNativeEvents.ts", audioNativeEventsSource],
     ] as const;
     for (const [file, source] of sources) {
