@@ -154,11 +154,45 @@ impl HttpUploadTransport {
             // read, so it is the byte-level idle guard. The engine's per-call
             // guard sits far above it.
             .read_timeout(IDLE_TIMEOUT)
+            // A redirect is never part of this protocol, and following one would
+            // replay the `Authorization` header to whatever host it names. The
+            // auth client (`auth.rs`) refuses redirects for the same reason.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| UploadError::Network {
                 detail: describe_reqwest(&e),
             })?;
         Ok(Self { client })
+    }
+}
+
+/// Whether `uri` may receive the bearer token: only a URI on the configured
+/// upload origin (scheme + host + port) may.
+///
+/// The session URI is a write credential for one file, but the token attached to
+/// it is not scoped to that file, so a URI from a `Location` header or from the
+/// frontend's `resume_session_uri` must never be trusted on its word. A URI that
+/// does not parse is refused: an unparseable URI cannot be proven to share the
+/// origin, and guessing is what this guard exists to stop.
+fn session_uri_shares_upload_origin(uri: &str) -> bool {
+    let Ok(candidate) = url::Url::parse(uri) else {
+        return false;
+    };
+    // `UPLOAD_URL` is a compile-time constant; a parse failure here means the
+    // constant was edited into something invalid, which can only be a refusal
+    // (never "allow everything").
+    let Ok(configured) = url::Url::parse(UPLOAD_URL) else {
+        return false;
+    };
+    candidate.origin() == configured.origin()
+}
+
+/// The one refusal returned when a session URI points somewhere other than the
+/// configured Drive origin. The message names neither the URI (a credential) nor
+/// the token nor the host it pointed at.
+fn off_origin_session_uri_error() -> UploadError {
+    UploadError::InvalidResponse {
+        detail: "the upload session URI is not on the configured Drive origin".to_string(),
     }
 }
 
@@ -210,6 +244,12 @@ impl UploadTransport for HttpUploadTransport {
                         status.as_u16()
                     ),
                 })?;
+            // The `Location` header is attacker-influenceable in the same way a
+            // frontend-supplied URI is: it is only kept when it points at the
+            // origin the token belongs to.
+            if !session_uri_shares_upload_origin(&session_uri) {
+                return Err(off_origin_session_uri_error());
+            }
             Ok(InitiateOutcome::Started { session_uri })
         })
     }
@@ -294,6 +334,12 @@ impl UploadTransport for HttpUploadTransport {
         token: &'a str,
     ) -> BoxFuture<'a, Result<ChunkOutcome, UploadError>> {
         Box::pin(async move {
+            // Before the request exists: a bad URI must never become a socket
+            // carrying the token. Covered for both the `Location`-derived URI
+            // and the frontend's `resume_session_uri`, which land here.
+            if !session_uri_shares_upload_origin(session_uri) {
+                return Err(off_origin_session_uri_error());
+            }
             let response = self
                 .client
                 .put(session_uri)
@@ -318,6 +364,11 @@ impl UploadTransport for HttpUploadTransport {
         token: &'a str,
     ) -> BoxFuture<'a, Result<ChunkOutcome, UploadError>> {
         Box::pin(async move {
+            // Same guard as `put_chunk`: this request also carries the token and
+            // the total, so an off-origin URI is refused before any socket opens.
+            if !session_uri_shares_upload_origin(session_uri) {
+                return Err(off_origin_session_uri_error());
+            }
             let response = self
                 .client
                 .put(session_uri)
@@ -457,4 +508,91 @@ async fn map_error_response(response: reqwest::Response) -> UploadError {
 /// rather than misread).
 fn parse_retry_after_secs(value: &str) -> Option<u64> {
     value.trim().parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A literal that is obviously not a credential: the refusal tests must
+    /// never carry a real token, and the message they assert must not echo it.
+    const FAKE_TOKEN: &str = "fake-token-not-a-real-credential";
+
+    /// Port 1 is closed locally, so a request that reaches the socket layer
+    /// fails as `Network`. Reaching that error is exactly the defect: the
+    /// bearer token was handed to a URI nobody validated.
+    const OFF_ORIGIN_SESSION_URI: &str = "http://127.0.0.1:1/upload";
+
+    #[tokio::test]
+    async fn put_chunk_refuses_a_session_uri_off_the_upload_origin() {
+        let transport = HttpUploadTransport::new().expect("the HTTP client should build");
+        let range = ByteRange {
+            start: 0,
+            end: 0,
+            total: 1,
+        };
+        let outcome = transport
+            .put_chunk(
+                OFF_ORIGIN_SESSION_URI,
+                range,
+                Bytes::from_static(b"x"),
+                FAKE_TOKEN,
+            )
+            .await;
+        assert!(
+            matches!(outcome, Err(UploadError::InvalidResponse { .. })),
+            "an off-origin session URI must be refused before any socket opens, got {outcome:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn query_status_refuses_a_session_uri_off_the_upload_origin() {
+        let transport = HttpUploadTransport::new().expect("the HTTP client should build");
+        let outcome = transport
+            .query_status(OFF_ORIGIN_SESSION_URI, 1, FAKE_TOKEN)
+            .await;
+        assert!(
+            matches!(outcome, Err(UploadError::InvalidResponse { .. })),
+            "an off-origin session URI must be refused before any socket opens, got {outcome:?}"
+        );
+    }
+
+    #[test]
+    fn the_upload_origin_accepts_a_real_drive_session_uri() {
+        // The shape Drive's `Location` header actually has, query string and all:
+        // the origin is scheme + host + port, so the session id plays no part.
+        assert!(session_uri_shares_upload_origin(
+            "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=abc"
+        ));
+    }
+
+    #[test]
+    fn the_upload_origin_rejects_another_host() {
+        assert!(!session_uri_shares_upload_origin(
+            "https://evil.example/upload"
+        ));
+    }
+
+    #[test]
+    fn the_upload_origin_rejects_a_scheme_downgrade() {
+        // Same host and port, weaker transport: the token must not travel in
+        // cleartext, so the scheme is part of the comparison.
+        assert!(!session_uri_shares_upload_origin(
+            "http://www.googleapis.com/upload/drive/v3/files"
+        ));
+    }
+
+    #[test]
+    fn the_upload_origin_rejects_a_different_port() {
+        assert!(!session_uri_shares_upload_origin(
+            "https://www.googleapis.com:444/upload"
+        ));
+    }
+
+    #[test]
+    fn the_upload_origin_rejects_an_unparseable_uri() {
+        // Not a URI at all: unprovable, so refused rather than guessed.
+        assert!(!session_uri_shares_upload_origin("not a uri"));
+        assert!(!session_uri_shares_upload_origin(""));
+    }
 }
