@@ -106,6 +106,12 @@ use crate::stream_proxy::{plan_redirect_hop, HopPlan};
 /// bounds gaps between body chunks, so a multi-GB file is never cut off for
 /// being large.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Bound on the wait for response *headers* (connect + TLS + the server's
+/// answer), applied per request in `HttpFileTransport::fetch`. The body is
+/// deliberately excluded: a large file is bounded by [`IDLE_TIMEOUT`] between
+/// chunks, never by total size. A peer that accepts the socket but never
+/// answers would otherwise wedge the attempt (and the claimed id) forever.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(15);
 /// How many network attempts (each a fresh request, resumed from the current
 /// `.part` length) before the download gives up. The 401 token refresh does
 /// not consume an attempt.
@@ -1196,17 +1202,31 @@ impl TokenRefresher for ProductionTokenRefresher {
 /// followed manually so the Bearer token goes only to the start URL's origin.
 pub struct HttpFileTransport {
     client: reqwest::Client,
+    header_timeout: Duration,
 }
 
 impl HttpFileTransport {
     pub fn new() -> Result<Self, FileDownloadError> {
+        Self::with_header_timeout(HEADER_TIMEOUT)
+    }
+
+    /// Same transport with an explicit header deadline. No production caller
+    /// yet: it exists so the deadline is testable without a 15 s test.
+    pub(crate) fn with_header_timeout(header_timeout: Duration) -> Result<Self, FileDownloadError> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            // Covers name resolution + TCP + TLS. The per-request deadline in
+            // `fetch` covers the server's answer on top; both are needed
+            // because a connect that hangs never reaches the request timer.
+            .connect_timeout(HEADER_TIMEOUT)
             .build()
             .map_err(|e| FileDownloadError::Network {
                 detail: describe_reqwest(&e),
             })?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            header_timeout,
+        })
     }
 }
 
@@ -1237,12 +1257,21 @@ impl FileTransport for HttpFileTransport {
                         builder = builder.header("If-Range", validator.clone());
                     }
                 }
-                let response = builder
-                    .send()
-                    .await
-                    .map_err(|e| FileDownloadError::Network {
-                        detail: describe_reqwest(&e),
-                    })?;
+                // Only the wait for headers is bounded here: a body that is
+                // slow but alive is `IDLE_TIMEOUT`'s job, so a multi-GB file
+                // is never cut for being large. `IdleTimeout` is retryable,
+                // which lets the attempt loop back off and re-read the cancel
+                // flag, so a mute peer cannot wedge the id or the socket.
+                let response = match tokio::time::timeout(self.header_timeout, builder.send()).await
+                {
+                    Err(_elapsed) => return Err(FileDownloadError::IdleTimeout),
+                    Ok(Err(e)) => {
+                        return Err(FileDownloadError::Network {
+                            detail: describe_reqwest(&e),
+                        })
+                    }
+                    Ok(Ok(response)) => response,
+                };
 
                 let status = response.status();
                 // Manual redirect: resolve (possibly relative) Location
@@ -5855,6 +5884,82 @@ mod tests {
             Some(format!("Bearer {TOKEN}")),
             "a same-origin request must keep the bearer token"
         );
+    }
+
+    /// F8: a peer that accepts the TCP connection but never writes the status
+    /// line or headers must not wedge the fetch. Without a header deadline the
+    /// future never resolves (`cancel_file_download` only sets a flag the loop
+    /// re-reads *after* the response arrives), so the outer budget below is
+    /// what fails: "the fetch future must be bounded".
+    #[tokio::test]
+    async fn a_silent_header_phase_returns_idle_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("the silent fixture must bind a local port");
+        let port = listener
+            .local_addr()
+            .expect("the silent fixture needs a local address")
+            .port();
+        // Accepts, then says nothing for long enough that only the transport's
+        // own deadline can end the wait. Detached on purpose: joining it would
+        // make this test slower than the deadline it pins.
+        let _silent = std::thread::spawn(move || {
+            if let Ok((socket, _)) = listener.accept() {
+                std::thread::sleep(Duration::from_secs(3));
+                // Held until the sleep ends: the socket stays open, so the
+                // client keeps waiting on a peer that is alive but mute.
+                drop(socket);
+            }
+        });
+
+        let transport = HttpFileTransport::with_header_timeout(Duration::from_millis(100))
+            .expect("transport must build");
+        let fetched = tokio::time::timeout(
+            Duration::from_secs(2),
+            transport.fetch(&FetchRequest {
+                url: format!("http://127.0.0.1:{port}/silent"),
+                token: "fake-token-not-a-real-credential".to_string(),
+                range_start: None,
+                if_range: None,
+            }),
+        )
+        .await
+        .expect("the fetch future must be bounded: a silent header phase wedged it");
+
+        match fetched {
+            Err(FileDownloadError::IdleTimeout) => {}
+            Ok(fetched) => panic!(
+                "a silent header phase must fail, got status {}",
+                fetched.status
+            ),
+            Err(other) => {
+                panic!("a silent header phase must be the retryable idle timeout, got {other:?}")
+            }
+        }
+    }
+
+    /// The new header deadline must not disturb the normal path: an immediate
+    /// 200 still completes under the default budget.
+    #[tokio::test]
+    async fn a_fast_response_still_succeeds_under_the_default_header_timeout() {
+        let host = FixtureServer::spawn(200, b"small body", None);
+        let transport = HttpFileTransport::new().expect("transport must build");
+        assert_eq!(
+            transport.header_timeout, HEADER_TIMEOUT,
+            "the production transport must use the module default"
+        );
+        let fetched = tokio::time::timeout(
+            Duration::from_secs(2),
+            transport.fetch(&FetchRequest {
+                url: host.url("/file"),
+                token: "fake-token-not-a-real-credential".to_string(),
+                range_start: None,
+                if_range: None,
+            }),
+        )
+        .await
+        .expect("an immediate header phase must not hit the deadline")
+        .expect("a 200 must succeed");
+        assert_eq!(fetched.status, 200);
     }
 
     /// A fatal error is run-level, not segment-level: the peers must stop at
