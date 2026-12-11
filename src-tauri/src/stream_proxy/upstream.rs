@@ -28,10 +28,13 @@ pub(super) fn build_upstream_url(base_url: &str, file_id: &str) -> Result<url::U
         .map_err(|e| (400u16, format!("failed to build upstream URL: {e}")))
 }
 
-/// Drive file ids are `[A-Za-z0-9_-]+`; rejecting anything else keeps hostile
-/// strings out of the upstream URL without needing percent-encoding.
+/// Drive file ids are `[A-Za-z0-9_-]{1,128}`; rejecting anything else keeps
+/// hostile strings out of the upstream URL without needing percent-encoding.
+/// The 128-byte ceiling matches `thumbnail::validate_file_id` and keeps a local
+/// caller from making the proxy build (and send) an unbounded upstream path.
 pub(super) fn is_valid_file_id(file_id: &str) -> bool {
     !file_id.is_empty()
+        && file_id.len() <= 128
         && file_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
