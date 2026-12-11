@@ -30,7 +30,7 @@ function describeWireValue(value: unknown): unknown {
  * ## Why CONTENT and not identity
  *
  * The publisher does reuse its flattened arrays between changes
- * (`usePipController`'s chapter cache), and identity comparison would be the
+ * (`pipStateReaders`'s chapter cache), and identity comparison would be the
  * cheapest possible test — but it would be WRONG here. `pip-state` crosses the
  * Tauri IPC boundary, which **structured-clones** the payload: the receiver
  * gets brand-new arrays on every single publish, no matter how faithfully main
@@ -41,7 +41,7 @@ function describeWireValue(value: unknown): unknown {
  * worst kind of fix: green in tests, dead in production.
  *
  * The arrays on this wire are tiny and bounded (a handful of skip segments, a
- * chapter list, one or two buffer ranges — all capped in `usePipController`),
+ * chapter list, one or two buffer ranges — all capped in `pipStateReaders`),
  * and this runs ~4/s on a window with no other work, so a value compare is
  * affordable where a per-publish re-render of the whole floating window is not.
  *

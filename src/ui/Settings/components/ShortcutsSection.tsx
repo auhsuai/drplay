@@ -54,12 +54,14 @@ export type { ShortcutGroupKey } from "./shortcutGroups";
 /**
  * The Settings section for user-rebindable chords.
  *
- * WHY everything lives in one file: the section is self-contained (it reads the
- * override store, renders the command table and owns the recorder), while
- * `SettingsTab.tsx` is already the app's largest UI module. Splitting the
- * recorder into its own component file would create a second place that knows
- * the slot rules, which is exactly the drift this feature must avoid — the
- * rules stay in `override.ts`, this file only renders their verdict.
+ * WHY the recorder still lives here: this module reads the override store,
+ * renders the command table and owns the recording state, while
+ * `SettingsTab.tsx` is already the app's largest UI module. The static pieces
+ * live next door (`shortcutGroups.ts` holds the group table, `ShortcutRow.tsx`
+ * renders one command row), but the recorder stays in this file so the slot
+ * rules keep exactly one consumer. Splitting it out would create a second place
+ * that knows them, which is the drift this feature must avoid. The rules
+ * themselves stay in `override.ts`; these files only render their verdict.
  */
 
 const SOURCE = "Settings/ShortcutsSection";

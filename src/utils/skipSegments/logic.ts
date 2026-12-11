@@ -1,3 +1,6 @@
+// Re-export barrel: the implementation lives in ./constants, ./validate,
+// ./chapters and ./decide. Add behaviour there, never in this file.
+
 /**
  * Pure decision logic for the "skip segments" feature.
  *
