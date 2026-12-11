@@ -1,7 +1,6 @@
 import React, { useRef, useEffect, useCallback, useState } from "react";
 import type { Track } from "../../types";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import { FolderSelectionScreen } from "../FolderSelection/FolderSelectionScreen";
 
@@ -20,10 +19,8 @@ import { useDriveExplorer } from "../../hooks/useDriveExplorer";
 import { useMyDriveScope } from "../../hooks/useMyDriveScope";
 import { useBulkDownload } from "../../hooks/useBulkDownload";
 import { DownloadToast } from "../components/MoreMenu/DownloadToast";
-import { DownloadFab } from "./components/DownloadFab";
-import { DownloadPanel } from "./components/DownloadPanel";
-import { UploadSurfaces } from "./components/upload/UploadSurfaces";
-import { LoaderCircle, CircleAlert } from "lucide-react";
+import { MainContentSurfaces } from "./components/MainContentSurfaces";
+import { CircleAlert } from "lucide-react";
 import { useDriveStore } from "../../store/driveStore";
 import type { SearchSort } from "../../hooks/useDriveSearch";
 import {
@@ -34,72 +31,15 @@ import { useHighlightScroll } from "./hooks/useHighlightScroll";
 import { useMainContentKeyboard } from "./hooks/useMainContentKeyboard";
 import { useLibraryCommandBridge } from "./hooks/useLibraryCommandBridge";
 
-import { TopNavigationBar } from "./components/TopNavigationBar";
-import { SelectionToolbar } from "./components/SelectionToolbar";
-import { FileListHeader } from "./components/FileListHeader";
+import { MainHeaderChrome } from "./components/MainHeaderChrome";
 import { PaginationControls } from "./components/PaginationControls";
 import { SkeletonRowList } from "../components/Skeleton";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
-
-// Search sort string mapping (Phase B2). Two-way adapter between the
-// FileListHeader sort-string contract and the search sort model — one source
-// of truth is the pin comment in useDriveSearch.ts:11-15:
-//   "relevance" ↔ {relevance}; "name" ↔ {name, asc}; "name desc" ↔ {name,
-//   desc}; "modifiedTime" ↔ {modifiedTime, asc}; "modifiedTime desc" ↔
-//   {modifiedTime, desc}; "size" ↔ {size, asc}; "size desc" ↔ {size, desc}.
-// The listing sortOption and the search sort NEVER cross (B2-3): while a
-// search is active the header sorts through searchSort only.
-type SearchSortString =
-  | "relevance"
-  | "name"
-  | "name desc"
-  | "modifiedTime"
-  | "modifiedTime desc"
-  | "size"
-  | "size desc";
-
-function searchSortToString(sort: SearchSort): SearchSortString {
-  return sort.field === "relevance"
-    ? "relevance"
-    : sort.dir === "desc"
-      ? `${sort.field} desc`
-      : sort.field;
-}
-
-function searchSortFromString(option: string): SearchSort {
-  if (option === "name") return { field: "name", dir: "asc" };
-  if (option === "modifiedTime") return { field: "modifiedTime", dir: "asc" };
-  if (option === "size") return { field: "size", dir: "asc" };
-  if (option === "name desc") return { field: "name", dir: "desc" };
-  if (option === "modifiedTime desc")
-    return { field: "modifiedTime", dir: "desc" };
-  if (option === "size desc") return { field: "size", dir: "desc" };
-  return { field: "relevance", dir: "desc" };
-}
-
-/**
- * The hybrid search's ONE spinner, as markup. Both places that can need it — an
- * empty result set while a half is still answering, and a list already showing
- * local hits while Drive is still answering — render this exact markup, and
- * those branches are mutually exclusive, so the DOM never carries two spinners
- * (and the list is never replaced by one). Same role="status" contract as the
- * skeleton.
- *
- * A plain render helper (not a component): the file already declares exactly
- * one component, and `t` is passed in so nothing here depends on hook order.
- */
-function searchLoadingIndicator(t: TFunction, padding: string) {
-  return (
-    <div
-      role="status"
-      aria-label={t("drive.searching")}
-      className={`flex items-center justify-center gap-2 text-gray-500 text-sm text-center ${padding}`}
-    >
-      <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
-      {t("drive.searching")}
-    </div>
-  );
-}
+import {
+  searchSortToString,
+  searchSortFromString,
+} from "./utils/searchSortWire";
+import { searchLoadingIndicator } from "./utils/searchStatus";
 
 interface MainContentProps {
   activeTab: TabKey;
@@ -587,103 +527,30 @@ export const MainContent = React.memo(function MainContent({
           />
         )}
 
-        <div
-          data-testid="main-header-chrome"
-          data-view-header
-          className="sticky top-0 pl-8 pr-4 pt-8 pb-4 shrink-0 z-20 bg-white/95 dark:bg-[#121212]/95 shadow-[0_4px_20px_rgba(0,0,0,0.02)] dark:shadow-[0_4px_20px_rgba(0,0,0,0.1)] transition-opacity duration-200"
-        >
-          <TopNavigationBar
-            isSelectionMode={explorer.isSelectionMode}
-            selectedCount={explorer.selectedIds.size}
-            onClearSelection={() => {
-              explorer.setIsSelectionMode(false);
-              explorer.setSelectedIds(new Set());
-            }}
-            onBack={onBack}
-            hasHistory={hasHistory}
-            folderHistory={folderHistory}
-            currentFolderName={currentFolderName}
-            onBreadcrumbClick={onBreadcrumbClick}
-            searchQuery={explorer.searchQuery}
-            onSearchChange={explorer.setSearchQuery}
-            searchMode={explorer.searchMode}
-            onToggleSearchMode={handleToggleSearchMode}
-            sortOption={sortOption}
-            onSortChange={onSortChange}
-            token={token}
-            onNewFolderClick={() => {
-              setShowNewFolderModal(true);
-            }}
-            showNewFolderButton={!isVirtualRoot}
-            isInitialMount={isInitialMount}
-            searchInputRef={searchInputRef}
-          />
-
-          <SelectionToolbar
-            isSelectionMode={explorer.isSelectionMode}
-            selectedCount={explorer.selectedIds.size}
-            totalCount={explorer.filteredItems.length}
-            isBulkOperating={explorer.isBulkOperating}
-            onToggleSelectAll={() => {
-              explorer.setSelectedIds((prev) => {
-                if (prev.size === explorer.filteredItems.length)
-                  return new Set();
-                return new Set(explorer.filteredItems.map((i) => i.id));
-              });
-            }}
-            onBulkMoveClick={handleBulkMoveClick}
-            onBulkDeleteClick={handleBulkDeleteClick}
-            onBulkDownloadClick={handleBulkDownloadClick}
-            onBulkDownloadCancel={() => {
-              void bulkDownload.cancelBulkDownload();
-            }}
-            isBulkDownloading={bulkDownload.isBulkDownloading}
-          />
-
-          {/* Trash-style sortable column header, living INSIDE the sticky
-            chrome so it inherits stickiness with zero offset math (a second
-            sticky band would double the sticky offset for rows). Guards,
-            each mirroring an existing precedent:
-            - isVirtualRoot (ONLY while no search is active): root rows are all
-              folders with no date/size (precedent: showNewFolderButton). A
-              search returns real files at any location, so the guard lifts and
-              the header also sorts the RESULTS there through searchSort
-              (global/recursive/0-results alike).
-            - isSelectionMode: selection checkboxes lead every row and would
-              misalign the columns, so the header hides (it is the only sort
-              control in this view now — the toolbar dropdown was removed).
-            - onSortChange: render only when a callback is wired (defensive,
-              mirrors the prop's optionality). The list-branch guards (not
-              loading skeleton, not empty) come from the render site below.
-            Phase B: the old `searchQuery.trim() === ""` guard is GONE —
-            during a search the header stays visible and sorts the RESULTS
-            through explorer.searchSort (relevance default → all aria-sort
-            "none" via the tolerant unknown-base path). The listing
-            sortOption is untouched by search sorting (B2-3).
-            Changing the sort clears selection and resets the page — the
-            existing useDriveExplorer contract. */}
-          {!explorer.isSelectionMode &&
-            headerOnSortChange !== undefined &&
-            (isSearchActive || !isVirtualRoot) && (
-              <>
-                {/* Toolbar divider. Edges are pinned to the toolbar's own
-                  elements, not to the chrome padding: the Back icon starts
-                  6px inside its p-1.5 button, so ml-[6px] lands the divider's
-                  left edge exactly on the icon; the New Folder button is the
-                  toolbar's last child (justify-between) and its right edge is
-                  the chrome's pr-4, so mr-0 is exact. Change this if the
-                  toolbar's leading/trailing furniture changes. */}
-                <div
-                  aria-hidden="true"
-                  className="mt-2 ml-[6px] h-px shrink-0 bg-gray-200 dark:bg-[#2A2A2A]"
-                />
-                <FileListHeader
-                  sortOption={headerSortOption}
-                  onSortChange={headerOnSortChange}
-                />
-              </>
-            )}
-        </div>
+        <MainHeaderChrome
+          explorer={explorer}
+          bulkDownload={bulkDownload}
+          onBack={onBack}
+          hasHistory={hasHistory}
+          folderHistory={folderHistory}
+          currentFolderName={currentFolderName}
+          onBreadcrumbClick={onBreadcrumbClick}
+          onToggleSearchMode={handleToggleSearchMode}
+          sortOption={sortOption}
+          onSortChange={onSortChange}
+          token={token}
+          onNewFolderClick={() => {
+            setShowNewFolderModal(true);
+          }}
+          isInitialMount={isInitialMount}
+          searchInputRef={searchInputRef}
+          onBulkMoveClick={handleBulkMoveClick}
+          onBulkDeleteClick={handleBulkDeleteClick}
+          onBulkDownloadClick={handleBulkDownloadClick}
+          headerSortOption={headerSortOption}
+          headerOnSortChange={headerOnSortChange}
+          isSearchActive={isSearchActive}
+        />
 
         <div
           data-drop-region
@@ -856,78 +723,23 @@ export const MainContent = React.memo(function MainContent({
         />
       </main>
 
-      {/* `contents` so this group owns no box: the `absolute` children anchor
-          to `content-column` above, not to the scroller. It exists to keep the
-          four surfaces in one place that can be asserted to be outside the
-          scroll container. */}
-      <div data-testid="floating-surfaces" className="contents">
-        {/* Floating download bubble: only while a bulk job runs (hidden
-            otherwise). Dragging is clamped to the content column — the area
-            inside the sidebar's inner edge - and the panel below is where the
-            job is watched/cancelled per file. */}
-        <DownloadFab
-          visible={bulkDownload.isBulkDownloading && !isDownloadPanelOpen}
-          onClick={() => {
-            setIsDownloadPanelOpen(true);
-          }}
-          badge={`${String(bulkDownload.bulkProgress.completed)}/${String(bulkDownload.bulkProgress.total)}`}
-          label={t("menu.download_panel_title")}
-        />
-
-        {/* Upload bubble + panel. Mounted here (not in App) for the same reason
-            the download pair is: the panel is positioned inside the content
-            area, and it must outlive a folder change — the surfaces read the
-            queue, not the listing. `t` is threaded through so the panel renders
-            with the same instance the rest of this tree uses. */}
-        <UploadSurfaces t={t} />
-
-        <DownloadPanel
-          open={isDownloadPanelOpen}
-          onClose={closeDownloadPanel}
-          isDownloading={bulkDownload.isBulkDownloading}
-          previewPlan={bulkDownload.previewPlan}
-          isPreviewing={bulkDownload.isPreviewing}
-          previewError={bulkDownload.previewError}
-          fileStates={bulkDownload.bulkFileStates}
-          selectedIndices={panelSelected}
-          onToggleFile={(index) => {
-            setPanelSelected(
-              new Set(
-                panelSelected.has(index)
-                  ? [...panelSelected].filter((i) => i !== index)
-                  : [...panelSelected, index],
-              ),
-            );
-          }}
-          onToggleFolder={(fileIndices) => {
-            const allTicked = fileIndices.every((i) => panelSelected.has(i));
-            setPanelSelected(
-              new Set(
-                allTicked
-                  ? [...panelSelected].filter((i) => !fileIndices.includes(i))
-                  : [...panelSelected, ...fileIndices],
-              ),
-            );
-          }}
-          onSelectAll={() => {
-            const plan = bulkDownload.previewPlan;
-            if (plan) {
-              setPanelSelected(new Set(plan.files.map((_, index) => index)));
-            }
-          }}
-          onSelectNone={() => {
-            setPanelSelected(new Set());
-          }}
-          onDownloadSelected={handlePanelDownload}
-          onCancelJob={() => {
-            void bulkDownload.cancelBulkDownload();
-          }}
-          onCancelFile={(index) => {
-            void bulkDownload.cancelBulkFile(index);
-          }}
-          t={t}
-        />
-      </div>
+      <MainContentSurfaces
+        isDownloadPanelOpen={isDownloadPanelOpen}
+        setIsDownloadPanelOpen={setIsDownloadPanelOpen}
+        isBulkDownloading={bulkDownload.isBulkDownloading}
+        bulkProgress={bulkDownload.bulkProgress}
+        panelSelected={panelSelected}
+        setPanelSelected={setPanelSelected}
+        previewPlan={bulkDownload.previewPlan}
+        isPreviewing={bulkDownload.isPreviewing}
+        previewError={bulkDownload.previewError}
+        bulkFileStates={bulkDownload.bulkFileStates}
+        closeDownloadPanel={closeDownloadPanel}
+        handlePanelDownload={handlePanelDownload}
+        cancelBulkDownload={bulkDownload.cancelBulkDownload}
+        cancelBulkFile={bulkDownload.cancelBulkFile}
+        t={t}
+      />
     </div>
   );
 });
