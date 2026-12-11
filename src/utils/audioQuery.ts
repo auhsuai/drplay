@@ -277,3 +277,41 @@ export function getFolderMediaQuery(folderId: string): string {
   const ext = `${buildExtCondition(AUDIO_SCOPE, true)} or ${buildExtCondition(VIDEO_SCOPE, true)}`;
   return `'${folderId}' in parents and ${TRASHED} and (mimeType='${FOLDER_MIME}' or ${ext})`;
 }
+
+// --- Full-sync list chains -----------------------------------------------------
+// The full sync spans the library with three INDEPENDENT `files.list` streams
+// (each paged on its own, so each can be resumed) instead of one getMediaQuery()
+// sweep. The split is a PARTITION of getMediaQuery()'s result set, not a
+// different library:
+//
+//   folders — every folder, whatever its name is;
+//   audio   — every NON-folder whose name carries a playable audio extension;
+//   video   — every NON-folder whose name carries a playable video extension.
+//
+// getMediaQuery() is `trashed=false and (folder or audio-ext or video-ext)`, so
+// the union of the three chains is that same set by construction. The folder mime
+// is excluded from the two file chains on purpose: a folder named `mixes.mp3`
+// must stay a folder and never be ingested as a track. A name carrying BOTH an
+// audio and a video extension (`mix.mp3.mp4`) matches both file chains — the one
+// intended overlap, resolved by the [userEmail+id] upsert downstream rather than
+// here.
+export type MediaListChainId = "folders" | "audio" | "video";
+
+export interface MediaListChain {
+  readonly id: MediaListChainId;
+  readonly query: string;
+}
+
+export function getMediaListChains(): readonly MediaListChain[] {
+  return [
+    { id: "folders", query: `${TRASHED} and mimeType='${FOLDER_MIME}'` },
+    {
+      id: "audio",
+      query: `${TRASHED} and mimeType!='${FOLDER_MIME}' and (${buildExtCondition(AUDIO_SCOPE, false)})`,
+    },
+    {
+      id: "video",
+      query: `${TRASHED} and mimeType!='${FOLDER_MIME}' and (${buildExtCondition(VIDEO_SCOPE, false)})`,
+    },
+  ];
+}

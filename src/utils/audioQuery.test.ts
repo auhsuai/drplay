@@ -5,6 +5,7 @@ import {
   buildNameOnlyClause,
   getAudioQuery,
   getFolderAudioQuery,
+  getMediaListChains,
   getMediaQuery,
   getFolderMediaQuery,
   getFolderVideoQuery,
@@ -14,6 +15,7 @@ import {
   isAudioFile,
   isVideoFile,
   isVideoNameNoise,
+  type MediaListChainId,
 } from "./audioQuery";
 import { classifyMediaKind, isPlayableMediaFile } from "./mediaKind";
 
@@ -644,6 +646,103 @@ describe("isVideoNameNoise", () => {
       "",
     ]) {
       expect(isVideoNameNoise(name), name).toBe(false);
+    }
+  });
+});
+
+// --- Full-sync list chains (three parallel `files.list` streams) ---------------
+// The full sync spans the library with three independent Drive queries instead
+// of one getMediaQuery() sweep. Their union MUST equal getMediaQuery()'s result
+// set (no file lost, no file invented): a folder — even one whose name contains
+// a media extension — belongs to `folders` only, every non-folder audio name to
+// `audio`, every non-folder video name to `video`. The one allowed overlap is a
+// name carrying BOTH an audio and a video extension (`mix.mp3.mp4`): it lands in
+// both chains and the primary-key upsert ([userEmail+id]) dedupes it downstream.
+const FOLDER_CLAUSE = "mimeType='application/vnd.google-apps.folder'";
+const NON_FOLDER_CLAUSE = "mimeType!='application/vnd.google-apps.folder'";
+
+function chainQuery(id: MediaListChainId): string {
+  const chain = getMediaListChains().find((entry) => entry.id === id);
+  if (!chain) throw new Error(`missing media list chain: ${id}`);
+  return chain.query;
+}
+
+// getAudioQuery()/getVideoQuery() are `<TRASHED> and (<folder> or (<ext cond>))`
+// — the same shape the old single-query sweep used. Both chains must emit that
+// extension condition byte-for-byte, so the audio/video halves of the result set
+// cannot drift when an extension is added.
+function extConditionOf(query: string): string {
+  const marker = " or (";
+  const start = query.indexOf(marker);
+  if (start < 0) throw new Error("query has no extension condition");
+  return query.slice(start + marker.length, query.length - 2);
+}
+
+describe("getMediaListChains", () => {
+  it("emits folders, audio, video in that order, each exactly once", () => {
+    expect(getMediaListChains().map((chain) => chain.id)).toEqual([
+      "folders",
+      "audio",
+      "video",
+    ]);
+  });
+
+  it("lists folders alone, with no name clause", () => {
+    expect(chainQuery("folders")).toBe(`trashed=false and ${FOLDER_CLAUSE}`);
+    expect(chainQuery("folders")).not.toContain("name contains");
+  });
+
+  it("excludes the folder mime from the audio and video chains", () => {
+    for (const id of ["audio", "video"] as const) {
+      expect(chainQuery(id)).toContain(NON_FOLDER_CLAUSE);
+      expect(chainQuery(id)).not.toContain(FOLDER_CLAUSE);
+    }
+  });
+
+  it("keeps the audio chain byte-identical to getAudioQuery's extension clause", () => {
+    expect(chainQuery("audio")).toBe(
+      `trashed=false and ${NON_FOLDER_CLAUSE} and (${extConditionOf(getAudioQuery())})`,
+    );
+  });
+
+  it("keeps the video chain byte-identical to getVideoQuery's extension clause", () => {
+    expect(chainQuery("video")).toBe(
+      `trashed=false and ${NON_FOLDER_CLAUSE} and (${extConditionOf(getVideoQuery())})`,
+    );
+  });
+
+  it("routes every playable audio extension into the audio chain", () => {
+    for (const ext of PLAYABLE_AUDIO_EXTENSIONS) {
+      expect(chainQuery("audio"), ext).toContain(`name contains '${ext}'`);
+    }
+  });
+
+  it("routes every playable video extension into the video chain", () => {
+    for (const ext of VIDEO_EXTENSIONS) {
+      expect(chainQuery("video"), ext).toContain(`name contains '${ext}'`);
+    }
+  });
+
+  it("never routes an audio name into the video chain (or the reverse)", () => {
+    // `x.mp3` matches only the audio chain: the video chain carries no '.mp3'
+    // clause at all. `x.mkv` is the mirror case.
+    expect(chainQuery("video")).not.toContain("name contains '.mp3'");
+    expect(chainQuery("audio")).not.toContain("name contains '.mkv'");
+    for (const ext of PLAYABLE_AUDIO_EXTENSIONS) {
+      expect(chainQuery("video"), ext).not.toContain(`name contains '${ext}'`);
+    }
+    for (const ext of VIDEO_EXTENSIONS) {
+      expect(chainQuery("audio"), ext).not.toContain(`name contains '${ext}'`);
+    }
+  });
+
+  it("keeps the '.tsx' exclusion inside the video chain", () => {
+    expect(chainQuery("video")).toContain("not name contains '.tsx'");
+  });
+
+  it("still excludes every non-playable audio extension from the audio chain", () => {
+    for (const ext of NON_PLAYABLE_EXTENSIONS) {
+      expect(chainQuery("audio"), ext).not.toContain(ext);
     }
   });
 });
