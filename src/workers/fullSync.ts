@@ -1,5 +1,4 @@
 import { db } from "../db/db";
-import { upsertFileRowsInTransaction } from "../db/fileRows";
 import {
   getMediaListChains,
   type MediaListChain,
@@ -9,14 +8,12 @@ import { isPlayableMediaFile } from "../utils/mediaKind";
 import { FOLDER_MIME } from "../utils/driveApi";
 import { parseDriveJson } from "./driveFetch";
 import type { DriveFile as DriveFileItem } from "./driveMapping";
-import { partitionClassifiableFiles } from "./driveMapping";
 import { logWorkerError, WorkerAbortError } from "./workerError";
 import {
   clearFullSyncCheckpoint,
   createPassId,
   FULL_SYNC_CHECKPOINT_VERSION,
   FULL_SYNC_META_KEY,
-  fullSyncChainKey,
   newChainCheckpoint,
   readChainCheckpoints,
   readCheckpointMeta,
@@ -24,20 +21,23 @@ import {
   type FullSyncChainCheckpoint,
 } from "./fullSyncCheckpoint";
 import {
-  buildOwnerRow,
-  DRIVE_FILES_URL,
   DRIVE_START_PAGE_TOKEN_URL,
   fetchDriveWithAuthRetry,
-  FILES_FIELDS,
   hasCurrentToken,
   START_PAGE_TOKEN_KEY,
   throwIfSyncAborted,
 } from "./syncState";
+import {
+  commitPage,
+  isCurrentPassMeta,
+  PassInvalidatedError,
+} from "./fullSyncCommit";
+import { LOG_MODULE_FILES, logPageDiagnostics } from "./fullSyncDiagnostics";
+import { buildFilesUrl, buildSweepConfirmUrl } from "./fullSyncRequests";
+
+export { PassInvalidatedError };
 
 const LOG_MODULE = "proSync/full-sync";
-const LOG_MODULE_FILES = "proSync/full-sync/files";
-
-const FILES_PAGE_SIZE = "1000";
 
 // The pass walks three INDEPENDENT listing chains (folders / audio / video) in
 // parallel, one page at a time each. Drive quota is not the constraint: one
@@ -74,24 +74,6 @@ function rejectsCheckpointPageToken(status: number): boolean {
 // sweep is a one-time tail over a (usually tiny) candidate set; four keeps a
 // large legacy mirror from stalling the worker without hammering Drive.
 const SWEEP_CONFIRM_CONCURRENCY = 4;
-// Only the fields the sweep's verdict needs.
-const SWEEP_CONFIRM_FIELDS = "id,name,mimeType,trashed";
-
-/**
- * The pass lost its right to write: the checkpoint meta is gone, or it names a
- * different pass/account (logout, account switch, another run completing).
- * Thrown INSIDE the page transaction so the page rolls back, and handled by
- * stopping the pass silently — no terminal signal belongs to a pass that no
- * longer owns the data.
- */
-export class PassInvalidatedError extends Error {
-  constructor() {
-    super(
-      "full sync pass invalidated: the checkpoint no longer names this pass and account",
-    );
-    this.name = "PassInvalidatedError";
-  }
-}
 
 /** Chains that could not finish the pass (their cursors stay resumable). */
 interface SyncFailure {
@@ -102,200 +84,6 @@ interface SyncFailure {
 
 function mustStopPass(failure: SyncFailure): boolean {
   return failure.failedChains.size > 0 || failure.incompleteSearch;
-}
-
-function buildFilesUrl(query: string, pageToken: string): URL {
-  const url = new URL(DRIVE_FILES_URL);
-  url.searchParams.append("q", query);
-  url.searchParams.append("fields", `nextPageToken,files(${FILES_FIELDS})`);
-  url.searchParams.append("pageSize", FILES_PAGE_SIZE);
-  if (pageToken) url.searchParams.append("pageToken", pageToken);
-  return url;
-}
-
-function buildSweepConfirmUrl(fileId: string): URL {
-  const url = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`);
-  url.searchParams.append("fields", SWEEP_CONFIRM_FIELDS);
-  return url;
-}
-
-/** Diagnostics of ONE committed page. Logged AFTER the transaction commits. */
-interface PageStats {
-  totalCount: number;
-  writtenCount: number;
-  skippedParentlessCount: number;
-  /** Rows the mapper was asked to write (before parentless skips). */
-  upsertRowCount: number;
-  /** Files dropped for a missing id (historical "skip" log). */
-  missingIdCount: number;
-  unclassifiableCount: number;
-}
-
-interface PageCommit {
-  stats: PageStats;
-  /** Cursor to resume from: the page's nextPageToken, "" when finished. */
-  nextState: FullSyncChainCheckpoint;
-}
-
-// The pass meta read INSIDE the page transaction must still name this pass and
-// this account. Anything else (cleared by a completing run, replaced by another
-// account's pass) means this pass no longer owns the mirror.
-function isCurrentPassMeta(
-  value: unknown,
-  passId: string,
-  ownerEmail: string,
-): boolean {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const record = value as { passId?: unknown; ownerEmail?: unknown };
-  return record.passId === passId && record.ownerEmail === ownerEmail;
-}
-
-// One page = ONE transaction over rows AND cursor (slice 3A). The cursor of a
-// page that was not persisted would skip that page forever, and rows written
-// without their cursor would be re-read on every resume — so both commit
-// together or neither does. Network and JSON parsing happen BEFORE this call:
-// nothing that is not a Dexie promise may be awaited inside the transaction.
-async function commitPage(
-  chain: MediaListChain,
-  state: FullSyncChainCheckpoint,
-  rawFiles: DriveFileItem[],
-  nextPageToken: string,
-  ownerEmail: string,
-  passId: string,
-): Promise<PageCommit> {
-  // Classification precondition: a row is only ever built from a resource
-  // whose name AND mimeType are usable. Without this, an absent/blank
-  // mimeType defaults `isFolder` to false and the completion sweep treats the
-  // row as unsupported media.
-  const { valid, skippedCount, unclassifiable } =
-    partitionClassifiableFiles(rawFiles);
-  const filesToUpsert = valid.map((f) =>
-    buildOwnerRow(f, f.mimeType === FOLDER_MIME, ownerEmail),
-  );
-  const unclassifiableIds = unclassifiable.map((f) => f.id);
-
-  const commit: PageCommit = {
-    stats: {
-      totalCount: rawFiles.length,
-      writtenCount: 0,
-      skippedParentlessCount: 0,
-      upsertRowCount: filesToUpsert.length,
-      missingIdCount: skippedCount,
-      unclassifiableCount: unclassifiable.length,
-    },
-    nextState: state,
-  };
-
-  // Dexie may wrap a thrown error when it aborts; the flag (kept on an object
-  // because the assignment happens inside the transaction closure) makes the
-  // sentinel unambiguous either way.
-  const passGuard = { invalidated: false };
-  try {
-    await db.transaction("rw", db.files, db.syncState, async () => {
-      const metaRow = await db.syncState.get(FULL_SYNC_META_KEY);
-      if (!isCurrentPassMeta(metaRow?.value, passId, ownerEmail)) {
-        passGuard.invalidated = true;
-        throw new PassInvalidatedError();
-      }
-
-      const upsert =
-        filesToUpsert.length > 0
-          ? await upsertFileRowsInTransaction(
-              filesToUpsert,
-              ownerEmail,
-              undefined,
-              { seenPassId: passId },
-            )
-          : { writtenCount: 0, skippedParentlessCount: 0 };
-
-      // Unclassifiable resources never reach the mapper, so their EXISTING row
-      // (e.g. a folder written before the classification precondition) is
-      // stamped here instead. That is the whole protection: the sweep deletes
-      // only rows the pass did not see. A missing row is a no-op.
-      for (const fileId of unclassifiableIds) {
-        await db.files.update([ownerEmail, fileId], { seenPassId: passId });
-      }
-
-      const nextState: FullSyncChainCheckpoint = {
-        ...state,
-        pageToken: nextPageToken,
-        pagesWritten: state.pagesWritten + 1,
-        filesWritten: state.filesWritten + upsert.writtenCount,
-      };
-      // Same transaction: a cursor without its rows (or the reverse) is exactly
-      // the inconsistency this commit exists to prevent.
-      await db.syncState.put({
-        key: fullSyncChainKey(chain.id),
-        value: nextState,
-      });
-
-      commit.stats.writtenCount = upsert.writtenCount;
-      commit.stats.skippedParentlessCount = upsert.skippedParentlessCount;
-      commit.nextState = nextState;
-    });
-  } catch (err) {
-    // Dexie may wrap a thrown error when it aborts; the flag makes the sentinel
-    // unambiguous either way.
-    if (passGuard.invalidated || err instanceof PassInvalidatedError) {
-      throw new PassInvalidatedError();
-    }
-    throw err;
-  }
-
-  return commit;
-}
-
-// One aggregate line per condition per page — never one line per file. Logging
-// happens after the page committed: the sink writes to the errorLogs table,
-// which is outside the page transaction's store scope.
-function logPageDiagnostics(stats: PageStats): void {
-  if (stats.missingIdCount > 0) {
-    logWorkerError(
-      LOG_MODULE_FILES,
-      {
-        kind: "skip",
-        skippedCount: stats.missingIdCount,
-        total: stats.totalCount,
-      },
-      new Error(`${String(stats.missingIdCount)} file(s) skipped: missing id`),
-      "warn",
-    );
-  }
-  // Not a failure: the ids are stamped (not checkpointed) so the sweep below
-  // never deletes one of these rows.
-  if (stats.unclassifiableCount > 0) {
-    logWorkerError(
-      LOG_MODULE_FILES,
-      {
-        kind: "unclassifiable",
-        count: stats.unclassifiableCount,
-        total: stats.totalCount,
-      },
-      new Error(
-        `${String(stats.unclassifiableCount)} file(s) skipped: unusable name/mimeType`,
-      ),
-      "warn",
-    );
-  }
-  // Telemetry only: a parentless row is an intentional skip (it stays out of
-  // db.files and therefore out of search), never a page failure. The next pass
-  // re-lists with parents, so this self-heals.
-  if (stats.skippedParentlessCount > 0) {
-    logWorkerError(
-      LOG_MODULE_FILES,
-      {
-        kind: "parentless-skip",
-        skippedParentlessCount: stats.skippedParentlessCount,
-        total: stats.upsertRowCount,
-      },
-      new Error(
-        `${String(stats.skippedParentlessCount)} file(s) skipped: no provable parent (not indexed)`,
-      ),
-      "warn",
-    );
-  }
 }
 
 // Between pages the pass re-reads the meta it is writing under (slice 3B). The
