@@ -21,7 +21,7 @@ import { USER_EMAIL_KEY } from "../storageKeys";
  */
 const { invokeMock, audioMock, captureErrorMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
-  audioMock: { getProxyPort: vi.fn() },
+  audioMock: { getProxyPort: vi.fn(), getProxyCapability: vi.fn() },
   captureErrorMock: vi.fn(async () => {}),
 }));
 
@@ -84,6 +84,8 @@ beforeEach(async () => {
   invokeMock.mockReset();
   audioMock.getProxyPort.mockReset();
   audioMock.getProxyPort.mockResolvedValue(45678);
+  audioMock.getProxyCapability.mockReset();
+  audioMock.getProxyCapability.mockResolvedValue("test-capability");
   captureErrorMock.mockReset();
   setUser(EMAIL);
   await db.chapters.clear();
@@ -104,6 +106,7 @@ describe("loadChaptersForTrack — cache behaviour", () => {
     expect(invokeMock).toHaveBeenCalledWith(READ_CHAPTERS_COMMAND, {
       trackId: TRACK_ID,
       port: 45678,
+      capability: "test-capability",
       fileSize: FILE_SIZE,
       containerHint: "mkv",
       // No duration supplied: null tells the Rust side to read the file's own

@@ -33,12 +33,17 @@ pub(crate) use super::types::ErrorSink;
 /// Pause before retrying after an accept() failure, to avoid a hot error loop.
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(200);
 
+/// Answer for every path that is not `/stream/{capability}/{fileId}`: it names
+/// the SHAPE only and never echoes the capability value.
+const UNKNOWN_PATH: &str = "unknown path; expected /stream/{capability}/{fileId}";
+
 pub(crate) fn spawn_proxy(
     sink: ErrorSink,
     drive_base_url: String,
     tokens: Arc<dyn TokenSource>,
     upstream_headers_timeout: Duration,
     upstream_body_idle_timeout: Duration,
+    capability: String,
 ) -> Result<u16, String> {
     // Bind synchronously so the port is live the moment spawn_proxy returns.
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -54,7 +59,7 @@ pub(crate) fn spawn_proxy(
         .build()
         .map_err(|e| format!("stream proxy: upstream client: {e}"))?;
     let context = Arc::new(ProxyContext {
-        client, base_url: drive_base_url, tokens, sink,
+        client, base_url: drive_base_url, capability, tokens, sink,
         headers_timeout: upstream_headers_timeout, body_idle_timeout: upstream_body_idle_timeout,
     });
     // Ambient runtime: callers (the Tauri command, tests) are always inside
@@ -93,10 +98,22 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
     if request.method() != Method::GET {
         return message_response(StatusCode::METHOD_NOT_ALLOWED, "only GET is supported");
     }
-    // uri().path() already excludes the query string.
-    let Some(file_id) = request.uri().path().strip_prefix("/stream/") else {
-        return message_response(StatusCode::NOT_FOUND, "unknown path; expected /stream/{fileId}");
+    // uri().path() already excludes the query string. A stream request must be
+    // `/stream/{capability}/{fileId}`: the capability is a random per-process
+    // secret, so a local process that only knows the (logged) port cannot ask
+    // this proxy for the owner's files. Anything else — including a legacy
+    // `/stream/{fileId}` path — is an unknown path, answered before any work.
+    let Some(rest) = request.uri().path().strip_prefix("/stream/") else {
+        return message_response(StatusCode::NOT_FOUND, UNKNOWN_PATH);
     };
+    let Some((capability, file_id)) = rest.split_once('/') else {
+        return message_response(StatusCode::NOT_FOUND, UNKNOWN_PATH);
+    };
+    // Never log or otherwise surface the presented capability: this equality
+    // test is its only use.
+    if capability != context.capability {
+        return message_response(StatusCode::NOT_FOUND, UNKNOWN_PATH);
+    }
     if !is_valid_file_id(file_id) {
         return message_response(StatusCode::BAD_REQUEST, "invalid file id");
     }

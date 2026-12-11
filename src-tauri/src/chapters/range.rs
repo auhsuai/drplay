@@ -389,7 +389,7 @@ mod tests {
                 let mut source = HttpRangeSource::new(
                     handle,
                     reqwest::Client::new(),
-                    super::super::stream_url("deadPortTrack", 1)
+                    super::super::stream_url("deadPortTrack", 1, "test-capability")
                         .expect("the id satisfies the proxy's rule"),
                     1024,
                     Duration::from_millis(50),

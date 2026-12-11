@@ -779,7 +779,7 @@ export class MpvAudioController {
     epoch: number,
     requestSeq?: number,
   ): Promise<void> {
-    const port = await this.session.ensureProxyPort();
+    const proxy = await this.session.ensureProxyInfo();
     if (this.session.isStale(epoch)) return;
     // Video-output watchdog: reset the VO signal BEFORE the load starts, so
     // a push for the previous load (delivered late, or the previous video's
@@ -810,7 +810,7 @@ export class MpvAudioController {
       MPV_COMMANDS.loadfile,
       // Same localhost Range proxy URL as audio — video needs no new scheme,
       // no token and no Drive URL.
-      buildProxyStreamUrl(track.id, port),
+      buildProxyStreamUrl(track.id, proxy.port, proxy.capability),
       MPV_COMMANDS.replace,
     ]);
     // Timing: the loadfile command has been accepted by mpv (the reply landed)
@@ -931,6 +931,13 @@ export class MpvAudioController {
    */
   public getProxyPort(): Promise<number> {
     return this.session.ensureProxyPort();
+  }
+
+  /** The capability segment of the started stream proxy (see `getProxyPort`).
+   *  Readers that build a stream URL need BOTH; both come from the same
+   *  idempotent start, so they always describe the same proxy. */
+  public async getProxyCapability(): Promise<string> {
+    return (await this.session.ensureProxyInfo()).capability;
   }
 
   /** Live playback timers (R1.5) — 0 after release(), by invariant. */
@@ -1060,7 +1067,8 @@ export class MpvAudioController {
   private recoverFromStall(pinnedTime: number, attempt: number): void {
     const trackId = this.currentTrackId;
     const port = this.session.port;
-    if (trackId === null || port === null) {
+    const capability = this.session.capability;
+    if (trackId === null || port === null || capability === null) {
       logWarn(
         `stall-recovery attempt=${String(attempt)} skipped: no active stream`,
       );
@@ -1076,7 +1084,7 @@ export class MpvAudioController {
     );
     void this.sendCommand([
       MPV_COMMANDS.loadfile,
-      buildProxyStreamUrl(trackId, port),
+      buildProxyStreamUrl(trackId, port, capability),
       MPV_COMMANDS.replace,
     ])
       .then((reply) => {

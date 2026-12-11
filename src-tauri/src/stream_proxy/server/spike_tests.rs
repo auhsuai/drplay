@@ -7,6 +7,9 @@
 use super::*;
 use crate::stream_proxy::DriveTokenSource;
 
+/// Fixed path capability for the manual spike; every request URL carries it.
+const TEST_CAPABILITY: &str = "test-capability";
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "spike against the real Google Drive API"]
 async fn real_drive_range_spike() {
@@ -65,12 +68,15 @@ async fn real_drive_range_spike() {
         tokens,
         Duration::from_secs(15),
         crate::stream_proxy::UPSTREAM_BODY_IDLE_TIMEOUT,
+        TEST_CAPABILITY.to_string(),
     )
     .expect("proxy must start");
 
     // Range request through the proxy, exactly like mpv will issue.
     let response = reqwest::Client::new()
-        .get(format!("http://127.0.0.1:{port}/stream/{file_id}"))
+        .get(format!(
+            "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/{file_id}"
+        ))
         .header(reqwest::header::RANGE, "bytes=0-1023")
         .send()
         .await

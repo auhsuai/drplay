@@ -28,7 +28,7 @@ import {
 } from "./mpvProtocol";
 
 const PROXY_PORT = 51234;
-const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/";
+const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/test-capability/";
 
 type TauriHandler = (event: { payload: unknown }) => void;
 
@@ -37,7 +37,7 @@ const tauriListeners = new Map<string, TauriHandler[]>();
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(
@@ -171,7 +171,11 @@ describe("MpvAudioController — load deadline + sidecar restart (H1)", () => {
     await ctrl.playTrack(trackA);
     // The sidecar swap works, the reload's loadfile rejects (mpv already gone).
     tauriMocks.invoke.mockImplementation((command: string) => {
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (command === "mpv_command")
         return Promise.reject(
           new Error("mpv is not running (call mpv_spawn first)"),
@@ -189,7 +193,11 @@ describe("MpvAudioController — load deadline + sidecar restart (H1)", () => {
   it("(H1) a hung restart IPC is bounded: the load ends in the bounded error, not a second silent wedge", async () => {
     await ctrl.playTrack(trackA);
     tauriMocks.invoke.mockImplementation((command: string) => {
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (command === "mpv_shutdown") return new Promise(() => {}); // never settles
       return Promise.resolve(undefined);
     });
@@ -251,10 +259,11 @@ describe("MpvAudioController — load deadline + sidecar restart (H1)", () => {
   it("(F5-6) a pause requested inside the load window pins the loaded track paused; play then resumes it", async () => {
     // Hold the proxy start open so playTrack is still inside the load window
     // when the user pauses: no track exists yet, pause() has nowhere to land.
-    let resolveProxy: ((port: number) => void) | undefined;
+    let resolveProxy:
+      ((info: { port: number; capability: string }) => void) | undefined;
     tauriMocks.invoke.mockImplementation((command: string) => {
       if (command === "stream_proxy_start") {
-        return new Promise<number>((resolve) => {
+        return new Promise<{ port: number; capability: string }>((resolve) => {
           resolveProxy = resolve;
         });
       }
@@ -264,7 +273,7 @@ describe("MpvAudioController — load deadline + sidecar restart (H1)", () => {
     const play = ctrl.playTrack(trackA);
     await vi.advanceTimersByTimeAsync(0); // spawn settles, proxy still pending
     ctrl.pause(); // user pause while currentTrackId is still null
-    resolveProxy?.(PROXY_PORT);
+    resolveProxy?.({ port: PROXY_PORT, capability: "test-capability" });
     await play;
 
     // The load comes up pinned: never pause=no, the pause intent wins.
@@ -388,7 +397,11 @@ describe("MpvAudioController — load-deadline supersede + resume (F8-1/F3-9)", 
     const shutdown = swapGate();
     const spawn = swapGate();
     tauriMocks.invoke.mockImplementation((command: string) => {
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (command === "mpv_shutdown") return shutdown.promise;
       if (command === "mpv_spawn") return spawn.promise;
       return Promise.resolve(undefined);

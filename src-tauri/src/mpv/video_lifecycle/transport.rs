@@ -82,7 +82,10 @@ macro_rules! container_test {
 
             // T14: the mpv-facing URL is localhost + file id. The Bearer is the
             // proxy's job, upstream, and never appears in a URL or the log.
-            assert_eq!(url, format!("http://127.0.0.1:{proxy}/stream/video-file"));
+            assert_eq!(
+                url,
+                format!("http://127.0.0.1:{proxy}/stream/harness-capability/video-file")
+            );
             for forbidden in ["googleapis", "access_token", "Bearer", "token="] {
                 assert!(!url.contains(forbidden), "the stream URL must not contain {forbidden}");
             }

@@ -242,14 +242,32 @@ export async function fetchChapterDtos(input: {
     return { status: "skipped", reason: "no-port" };
   }
 
+  // The URL is `/stream/{capability}/{fileId}`; a capability that cannot be
+  // resolved is the same "never asked" case as a missing port (same proxy
+  // start, same decoration-only consequence) — no new status is introduced.
+  let capability: string;
+  try {
+    capability = await AudioController.getInstance().getProxyCapability();
+  } catch (err: unknown) {
+    void captureError({
+      level: "warn",
+      source: SOURCE,
+      message: `capability-failed: ${err instanceof Error ? err.name : "unknown"}`,
+    });
+    return { status: "skipped", reason: "no-port" };
+  }
+
   try {
     const dtos = await invoke<ChapterDto[]>(READ_CHAPTERS_COMMAND, {
       // camelCase keys: Tauri v2 maps them onto the command's snake_case
-      // parameters (`track_id`, `port`, `file_size`, `container_hint`,
-      // `track_duration`), the same convention `start_file_download`'s
-      // `downloadId` uses.
+      // parameters (`track_id`, `port`, `capability`, `file_size`,
+      // `container_hint`, `track_duration`), the same convention
+      // `start_file_download`'s `downloadId` uses. `capability` is the random
+      // path segment the started proxy requires (see `getProxyCapability`);
+      // without it the Rust proxy answers 404.
       trackId: input.trackId,
       port,
+      capability,
       fileSize: input.fileSize,
       containerHint: input.containerHint ?? null,
       // `null`, not `undefined`: Tauri maps `Option<f64>` from an explicit null

@@ -210,9 +210,18 @@ export function maxRangeEnd(ranges: MpvRange[]): number | null {
   return max;
 }
 
-/** Single source of truth for a track's local stream-proxy URL. */
-export function buildProxyStreamUrl(trackId: string, port: number): string {
-  return `${PROXY_ORIGIN}:${String(port)}${STREAM_PATH}${trackId}`;
+/** Single source of truth for a track's local stream-proxy URL.
+ *
+ * The path is `/stream/{capability}/{trackId}`: `capability` is the random
+ * per-process segment `stream_proxy_start` returns. It must match the Rust
+ * side's `stream_url` construction and is what authorizes the request — the
+ * port alone is not a secret. */
+export function buildProxyStreamUrl(
+  trackId: string,
+  port: number,
+  capability: string,
+): string {
+  return `${PROXY_ORIGIN}:${String(port)}${STREAM_PATH}${capability}/${trackId}`;
 }
 
 /** Bound one promisified mpv IPC call to `timeoutMs` (default:

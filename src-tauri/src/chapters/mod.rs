@@ -267,15 +267,19 @@ impl std::fmt::Display for ChapterError {
 impl std::error::Error for ChapterError {}
 
 /// The player's stream URL for a track: the SAME construction as
-/// `buildProxyStreamUrl` in `src/lib/mpvProtocol.ts:211`
-/// (`PROXY_ORIGIN:port/stream/trackId`, with `PROXY_ORIGIN = http://127.0.0.1`
-/// and `STREAM_PATH = /stream/`).
+/// `buildProxyStreamUrl` in `src/lib/mpvProtocol.ts`
+/// (`PROXY_ORIGIN:port/stream/capability/trackId`, with
+/// `PROXY_ORIGIN = http://127.0.0.1` and `STREAM_PATH = /stream/`).
 ///
 /// Duplicated on purpose rather than shared: the frontend value arrives as a
-/// Tauri command argument, and re-deriving it here from (track id, port) keeps
-/// the Rust side authoritative about what it reads — a caller cannot point the
-/// reader at a different file than the player.
-pub fn stream_url(track_id: &str, port: u16) -> Result<String, ChapterError> {
+/// Tauri command argument, and re-deriving it here from (track id, port,
+/// capability) keeps the Rust side authoritative about what it reads — a caller
+/// cannot point the reader at a different file than the player.
+///
+/// `capability` is the random per-process path segment `stream_proxy_start`
+/// returns. Without it the proxy answers 404, so a reader that does not know it
+/// cannot read the file even when it knows the port.
+pub fn stream_url(track_id: &str, port: u16, capability: &str) -> Result<String, ChapterError> {
     // The proxy only accepts `[A-Za-z0-9_-]+` file ids (`is_valid_file_id`), so
     // an id that would need escaping is rejected here instead of being pasted
     // into a URL. This also keeps a hostile id out of the proxy's path.
@@ -288,7 +292,22 @@ pub fn stream_url(track_id: &str, port: u16) -> Result<String, ChapterError> {
             detail: format!("track id {track_id:?} is not a Drive file id ([A-Za-z0-9_-]+)"),
         });
     }
-    Ok(format!("http://127.0.0.1:{port}/stream/{track_id}"))
+    // The capability must satisfy the SAME rule as a file id (the proxy's
+    // `stream_proxy_start` mints a 32-char lowercase UUID, well inside it).
+    // Never include the value in the error: a mistake here must not leak it.
+    let capability_valid = !capability.is_empty()
+        && capability.len() <= 128
+        && capability
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !capability_valid {
+        return Err(ChapterError::UnsupportedContainer {
+            detail: "the stream proxy capability does not match [A-Za-z0-9_-]{1,128}".to_string(),
+        });
+    }
+    Ok(format!(
+        "http://127.0.0.1:{port}/stream/{capability}/{track_id}"
+    ))
 }
 
 /// Reads the chapter list of `track_id` through the local stream proxy.
@@ -419,6 +438,10 @@ fn to_dtos(chapters: Vec<Chapter>, duration_seconds: Option<f64>) -> Vec<Chapter
 /// the file read here is exactly the file being played. `fileSize` is the size
 /// the frontend already has from Drive metadata.
 ///
+/// `capability` is the random per-process path segment `stream_proxy_start`
+/// returned; `stream_url` refuses to build a URL without a well-shaped one, and
+/// the proxy answers 404 if it does not match the started proxy's.
+///
 /// `trackDuration` is the length the PLAYER already knows (`getDuration()`), in
 /// seconds. It is what the last chapter's `end` is computed from, and it is
 /// authoritative because it is the same number the player's own rail uses — so a
@@ -433,15 +456,17 @@ fn to_dtos(chapters: Vec<Chapter>, duration_seconds: Option<f64>) -> Vec<Chapter
 pub async fn read_chapters(
     track_id: String,
     port: u16,
+    capability: String,
     file_size: u64,
     container_hint: Option<String>,
     track_duration: Option<f64>,
 ) -> Result<Vec<ChapterDto>, String> {
-    let url = match stream_url(&track_id, port) {
+    let url = match stream_url(&track_id, port, &capability) {
         Ok(url) => url,
         Err(error) => {
             // Log the id (user file data, not a secret) with the reason, so a
-            // rejected id is diagnosable without a debugger.
+            // rejected id is diagnosable without a debugger. The capability is
+            // never part of this line: `stream_url`'s error names only its shape.
             log::warn!("[chapters] refusing track {track_id}: {error}");
             return Err(error.to_string());
         }
@@ -517,6 +542,7 @@ mod command_tests {
         let outcome = tauri::async_runtime::block_on(super::read_chapters(
             "deadPortTrack".to_string(),
             1,
+            "test-capability".to_string(),
             1024,
             Some("mkv".to_string()),
             None,
@@ -610,16 +636,35 @@ mod dto_tests {
     #[test]
     fn stream_url_matches_the_frontend_construction() {
         assert_eq!(
-            stream_url("1AbC_d-Ef", 45678).expect("url"),
-            "http://127.0.0.1:45678/stream/1AbC_d-Ef"
+            stream_url("1AbC_d-Ef", 45678, "cap_1-Ab").expect("url"),
+            "http://127.0.0.1:45678/stream/cap_1-Ab/1AbC_d-Ef"
         );
     }
 
     #[test]
     fn stream_url_rejects_ids_the_proxy_would_reject() {
         for bad in ["", "a/b", "a b", "../../etc/passwd", "a?x=1"] {
-            assert!(stream_url(bad, 1).is_err(), "{bad:?} must be refused");
+            assert!(
+                stream_url(bad, 1, "test-capability").is_err(),
+                "{bad:?} must be refused"
+            );
         }
+    }
+
+    #[test]
+    fn stream_url_rejects_capabilities_the_proxy_would_reject() {
+        // The shape rule is `[A-Za-z0-9_-]{1,128}`; the id is valid here so the
+        // only reason to fail is the capability. The error never carries the
+        // value (checked by the message assertion).
+        let too_long = "a".repeat(129);
+        for bad in ["", "a/b", "a b", "a?x=1", too_long.as_str()] {
+            let error = stream_url("1AbC_d-Ef", 1, bad).expect_err("capability must be refused");
+            assert!(
+                !error.to_string().contains(bad) || bad.is_empty(),
+                "the error must not echo the capability value"
+            );
+        }
+        assert!(stream_url("1AbC_d-Ef", 1, &"a".repeat(128)).is_ok());
     }
 
     #[test]

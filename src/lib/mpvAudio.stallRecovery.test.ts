@@ -38,7 +38,7 @@ import {
 } from "./mpvProtocol";
 
 const PROXY_PORT = 51234;
-const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/";
+const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/test-capability/";
 const PINNED_TIME_POS = 42;
 
 type TauriHandler = (event: { payload: unknown }) => void;
@@ -48,7 +48,7 @@ const tauriListeners = new Map<string, TauriHandler[]>();
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(
@@ -99,7 +99,11 @@ const loadfiles = (): string[][] =>
 function freezeTruth(pausedForCache: boolean): void {
   tauriMocks.invoke.mockImplementation(
     (command: string, args?: { prop?: string }) => {
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (command === "mpv_get_property") {
         if (args?.prop === "time-pos") return Promise.resolve(PINNED_TIME_POS);
         if (args?.prop === "paused-for-cache")
@@ -253,7 +257,10 @@ describe("MpvAudioController — stall reconciler (pinned-playhead self-heal)", 
     tauriMocks.invoke.mockImplementation(
       (command: string, args?: { prop?: string }) => {
         if (command === "stream_proxy_start")
-          return Promise.resolve(PROXY_PORT);
+          return Promise.resolve({
+            port: PROXY_PORT,
+            capability: "test-capability",
+          });
         if (command === "mpv_get_property") {
           if (args?.prop === "time-pos") return Promise.resolve(0);
           if (args?.prop === "paused-for-cache") return Promise.resolve(false);

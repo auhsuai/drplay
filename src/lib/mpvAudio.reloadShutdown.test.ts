@@ -60,7 +60,7 @@ function deferred<T>(): Deferred<T> {
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(

@@ -36,7 +36,7 @@ const tauriListeners = new Map<string, TauriHandler[]>();
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(
@@ -120,7 +120,7 @@ describe("AudioController facade over the mpv engine", () => {
       ["set_property", "video", "no"],
       [
         "loadfile",
-        `http://127.0.0.1:${String(PROXY_PORT)}/stream/A`,
+        `http://127.0.0.1:${String(PROXY_PORT)}/stream/test-capability/A`,
         "replace",
       ],
       // A fresh load always clears mpv's process-global pause flag (H2 fix).

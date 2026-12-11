@@ -40,7 +40,8 @@ function commandNames(): string[] {
 
 function mockInvoke(acquire: () => Promise<unknown>): void {
   tauriMocks.invoke.mockImplementation((command: string) => {
-    if (command === "stream_proxy_start") return Promise.resolve(51234);
+    if (command === "stream_proxy_start")
+      return Promise.resolve({ port: 51234, capability: "test-capability" });
     if (command === "video_host_acquire") return acquire();
     return Promise.resolve(undefined);
   });

@@ -50,7 +50,7 @@ const tauriListeners = new Map<string, TauriHandler[]>();
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(
@@ -196,7 +196,7 @@ describe("spinner/seek/settle investigation — engine level (S1 + S4)", () => {
         });
       }
       return command === "stream_proxy_start"
-        ? Promise.resolve(PROXY_PORT)
+        ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
         : Promise.resolve(undefined);
     });
     await vi.advanceTimersByTimeAsync(2200); // push stall -> poll in flight

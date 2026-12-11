@@ -21,7 +21,7 @@ import {
 import { BufferingTracker, TimePosWatchdog } from "./mpvPlaybackMachines";
 
 const PROXY_PORT = 51234;
-const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/";
+const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/test-capability/";
 
 type TauriHandler = (event: { payload: unknown }) => void;
 
@@ -30,7 +30,7 @@ const tauriListeners = new Map<string, TauriHandler[]>();
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(
@@ -116,6 +116,25 @@ describe("MpvAudioController — playback wiring (plan 2.3)", () => {
     vi.restoreAllMocks();
   });
 
+  it("the loadfile URL carries the capability returned by stream_proxy_start", async () => {
+    // F4 regression: the proxy is authorized by a random per-process path
+    // capability, not by the (logged) loopback port. The URL is
+    // `/stream/{capability}/{fileId}`, so the first loadfile must use BOTH
+    // halves of the `stream_proxy_start` reply.
+    tauriMocks.invoke.mockImplementation((command: string) =>
+      command === "stream_proxy_start"
+        ? Promise.resolve({ port: PROXY_PORT, capability: "reply-capability" })
+        : Promise.resolve(undefined),
+    );
+
+    await ctrl.playTrack(trackA);
+
+    const loadCmd = mpvCommands().find((c) => c[0] === "loadfile");
+    expect(loadCmd?.[1]).toBe(
+      `http://127.0.0.1:${String(PROXY_PORT)}/stream/reply-capability/A`,
+    );
+  });
+
   it("first playTrack: mpv_spawn + stream_proxy_start + loadfile replace with the proxy URL, in order", async () => {
     await ctrl.playTrack(trackA);
 
@@ -192,7 +211,7 @@ describe("MpvAudioController — playback wiring (plan 2.3)", () => {
     ]);
     const loadCmd = mpvCommands().find((c) => c[0] === "loadfile");
     expect(loadCmd?.[1]).toBe(
-      `http://127.0.0.1:${String(PROXY_PORT)}/stream/V`,
+      `http://127.0.0.1:${String(PROXY_PORT)}/stream/test-capability/V`,
     );
     expect(loadCmd?.join(" ")).not.toMatch(/googleapis|access_token|Bearer/i);
   });
@@ -303,7 +322,11 @@ describe("MpvAudioController — playback wiring (plan 2.3)", () => {
         return Promise.reject(
           new Error("mpv is not running (call mpv_spawn first)"),
         );
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       return Promise.resolve(undefined);
     });
 
@@ -1356,7 +1379,7 @@ describe("MpvAudioController — time-pos watchdog (push-stall backfill, mpv #13
       command === "mpv_get_property"
         ? Promise.resolve(90)
         : command === "stream_proxy_start"
-          ? Promise.resolve(PROXY_PORT)
+          ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
           : Promise.resolve(undefined),
     );
 
@@ -1429,7 +1452,7 @@ describe("MpvAudioController — time-pos watchdog (push-stall backfill, mpv #13
       command === "mpv_get_property"
         ? Promise.resolve(null)
         : command === "stream_proxy_start"
-          ? Promise.resolve(PROXY_PORT)
+          ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
           : Promise.resolve(undefined),
     );
 
@@ -1543,7 +1566,7 @@ describe("MpvAudioController — engine time interpolator (push-gap clock)", () 
       command === "mpv_get_property"
         ? Promise.resolve(1.9)
         : command === "stream_proxy_start"
-          ? Promise.resolve(PROXY_PORT)
+          ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
           : Promise.resolve(undefined),
     );
 
@@ -1633,10 +1656,13 @@ describe("MpvAudioController — lifecycle guard: onPauseChange (R3) + beginTrac
    * observe lands with currentTrackId still null.
    */
   async function parkBeforeFirstLoad(): Promise<() => Promise<void>> {
-    let releasePort: (port: number) => void = () => {};
+    let releasePort: (info: {
+      port: number;
+      capability: string;
+    }) => void = () => {};
     tauriMocks.invoke.mockImplementation((command: string) => {
       if (command === "stream_proxy_start") {
-        return new Promise<number>((resolve) => {
+        return new Promise<{ port: number; capability: string }>((resolve) => {
           releasePort = resolve;
         });
       }
@@ -1649,7 +1675,7 @@ describe("MpvAudioController — lifecycle guard: onPauseChange (R3) + beginTrac
     await vi.advanceTimersByTimeAsync(0);
     expect(tauriListeners.get("mpv-property") ?? []).toHaveLength(1);
     return async () => {
-      releasePort(PROXY_PORT);
+      releasePort({ port: PROXY_PORT, capability: "test-capability" });
       await play;
     };
   }
@@ -1795,7 +1821,10 @@ describe("MpvAudioController — engineEpoch stale-event guard (Fix B3)", () => 
     tauriMocks.invoke.mockImplementation(
       (command: string, payload?: Record<string, unknown>) => {
         if (command === "stream_proxy_start") {
-          return Promise.resolve(PROXY_PORT);
+          return Promise.resolve({
+            port: PROXY_PORT,
+            capability: "test-capability",
+          });
         }
         if (command === "mpv_command") {
           const cmd = (payload?.["cmd"] as string[] | undefined) ?? [];
@@ -1890,7 +1919,7 @@ describe("MpvAudioController — engineEpoch stale-event guard (Fix B3)", () => 
   it("a loadfile reply without a numeric tag leaves the base untouched", async () => {
     tauriMocks.invoke.mockImplementation((command: string) =>
       command === "stream_proxy_start"
-        ? Promise.resolve(PROXY_PORT)
+        ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
         : command === "mpv_command"
           ? Promise.resolve({ data: null })
           : Promise.resolve(undefined),

@@ -23,9 +23,16 @@ export interface EngineSessionDeps {
   setUnlistenFns(fns: UnlistenFn[]): void;
 }
 
+/** The started proxy's addressing info: the loopback port plus the random
+ *  per-process path capability every stream URL carries. */
+export interface ProxyInfo {
+  port: number;
+  capability: string;
+}
+
 /** Lifecycle/connection session extracted from MpvAudioController (Chặng B):
  *  spawn dedupe, lifecycle epoch, per-connection identity (Fix B3/R2.2),
- *  proxy port and the load-deadline sidecar swap. Playback state machines
+ *  proxy info and the load-deadline sidecar swap. Playback state machines
  *  stay in the controller. */
 export class EngineSession {
   private started = false;
@@ -52,15 +59,15 @@ export class EngineSession {
    *  new load request parks on it (ensureStarted) instead of issuing a
    *  loadfile into the dying process. */
   private restartInFlight: Promise<void> | null = null;
-  private proxyPort: number | null = null;
+  private proxyInfo: ProxyInfo | null = null;
   /** Shared in-flight `stream_proxy_start`, so concurrent callers join it.
    *
-   * Distinct from `proxyPort`: that holds the RESOLVED port, this holds the
-   * pending start. Both are needed because the port is only assigned once the
-   * invoke resolves, leaving a window in which every caller would otherwise
-   * issue its own start. The chapter reader lives in that window by design (it
-   * begins at load time, next to the player's own `loadTrack`). */
-  private portPromise: Promise<number> | null = null;
+   * Distinct from `proxyInfo`: that holds the RESOLVED port + capability, this
+   * holds the pending start. Both are needed because the info is only assigned
+   * once the invoke resolves, leaving a window in which every caller would
+   * otherwise issue its own start. The chapter reader lives in that window by
+   * design (it begins at load time, next to the player's own `loadTrack`). */
+  private infoPromise: Promise<ProxyInfo> | null = null;
   private readonly deps: EngineSessionDeps;
 
   constructor(deps: EngineSessionDeps) {
@@ -76,7 +83,12 @@ export class EngineSession {
   }
 
   public get port(): number | null {
-    return this.proxyPort;
+    return this.proxyInfo?.port ?? null;
+  }
+
+  /** The capability segment of the started proxy, or null before it starts. */
+  public get capability(): string | null {
+    return this.proxyInfo?.capability ?? null;
   }
 
   /** Read-only state for the controller's private observability bridge
@@ -113,11 +125,11 @@ export class EngineSession {
     // R2.2: and no connection — late events of the torn-down sidecar must not
     // revive timers/state (RC-1).
     this.engineConnValue = null;
-    this.proxyPort = null;
+    this.proxyInfo = null;
     // The in-flight start belongs to the teardown too: a caller that joined it
     // must not keep a reference after the engine is gone (the next play starts a
     // fresh one).
-    this.portPromise = null;
+    this.infoPromise = null;
   }
 
   /** onEngineClosed: mpv died without an end-file — reset lifecycle so the
@@ -227,42 +239,62 @@ export class EngineSession {
   }
 
   public async ensureProxyPort(): Promise<number> {
-    if (this.proxyPort !== null) return this.proxyPort;
-    // Why the in-flight promise is shared: `proxyPort` is only written AFTER the
-    // await resolves, so two concurrent callers used to both see `null` and both
-    // invoke `stream_proxy_start`. That is what the chapter reader meets now that
-    // it starts at load time instead of at `first-audio` — it races the player's
-    // own `loadTrack`, which is exactly the window this dedupe closes. The Rust
-    // command is idempotent (it returns the started port from a mutex-guarded
-    // slot), so the duplicate was never a correctness bug, but it was a wasted
-    // IPC round trip on every first play and a second lock contention against the
-    // very startup it was trying to join.
-    if (this.portPromise) return this.portPromise;
+    return (await this.ensureProxyInfo()).port;
+  }
+
+  /** Resolve the started proxy's `{port, capability}`. Both URL segments come
+   *  from ONE invoke, so the player's loadfile and the chapter reader can never
+   *  disagree about which proxy they mean. */
+  public async ensureProxyInfo(): Promise<ProxyInfo> {
+    if (this.proxyInfo !== null) return this.proxyInfo;
+    // Why the in-flight promise is shared: `proxyInfo` is only written AFTER
+    // the await resolves, so two concurrent callers used to both see `null` and
+    // both invoke `stream_proxy_start`. That is what the chapter reader meets
+    // now that it starts at load time instead of at `first-audio` — it races the
+    // player's own `loadTrack`, which is exactly the window this dedupe closes.
+    // The Rust command is idempotent (it returns the started port+capability
+    // from a mutex-guarded slot), so the duplicate was never a correctness bug,
+    // but it was a wasted IPC round trip on every first play and a second lock
+    // contention against the very startup it was trying to join.
+    if (this.infoPromise) return this.infoPromise;
     // Why (D8): a hung stream_proxy_start reply must not hold the playback
     // attempt open forever. The timeout throws before the assignment, so
-    // proxyPort stays null — the next attempt re-invokes (Rust side is
-    // idempotent) and a late reply can never write a stale port.
+    // proxyInfo stays null — the next attempt re-invokes (Rust side is
+    // idempotent) and a late reply can never write stale info.
     const attempt = withStallQueryTimeout(
-      invoke<number>(TAURI_COMMANDS.streamProxyStart),
+      invoke<unknown>(TAURI_COMMANDS.streamProxyStart),
       PROXY_START_TIMEOUT_MS,
     ).then(
-      (port) => {
-        this.proxyPort = port;
-        return port;
+      (reply) => {
+        // The reply is `StreamProxyInfo { port, capability }`; a malformed one
+        // is a failed start, not a URL with `undefined`/`[object Object]` in it.
+        if (
+          !isRecord(reply) ||
+          typeof reply["port"] !== "number" ||
+          typeof reply["capability"] !== "string"
+        ) {
+          throw new Error("stream_proxy_start replied without port/capability");
+        }
+        const info: ProxyInfo = {
+          port: reply["port"],
+          capability: reply["capability"],
+        };
+        this.proxyInfo = info;
+        return info;
       },
       (error: unknown) => {
         // A failed start is not memoized: the next caller must be allowed to try
-        // again (the comment above describes the same intent for `proxyPort`).
+        // again (the comment above describes the same intent for `proxyInfo`).
         throw error;
       },
     );
-    this.portPromise = attempt;
+    this.infoPromise = attempt;
     try {
       return await attempt;
     } finally {
       // Identity check: only this exact attempt owns the memo, so a release (or
       // a newer attempt after a failed start) is never clobbered here.
-      if (this.portPromise === attempt) this.portPromise = null;
+      if (this.infoPromise === attempt) this.infoPromise = null;
     }
   }
 

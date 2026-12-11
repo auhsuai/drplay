@@ -22,7 +22,7 @@ import { captureError } from "../utils/errorLog";
 import { WATCHDOG_INTERVAL_MS } from "./mpvProtocol";
 
 const PROXY_PORT = 51234;
-const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/";
+const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/test-capability/";
 
 type TauriHandler = (event: { payload: unknown }) => void;
 type UnlistenFn = () => void;
@@ -89,7 +89,11 @@ function attachMocks(): void {
         spawnGates.push(spawnGate);
         return spawnGate.promise;
       }
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (
         command === "mpv_command" &&
         args?.cmd?.[0] === "loadfile" &&

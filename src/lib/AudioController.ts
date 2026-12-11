@@ -87,6 +87,17 @@ export class AudioController {
     return this.engine.getProxyPort();
   }
 
+  /**
+   * The random path capability of that same stream proxy.
+   *
+   * A stream URL is `/stream/{capability}/{fileId}`, so a reader that builds
+   * one needs both halves. Same singleton start as `getProxyPort` — the two
+   * accessors resolve against ONE proxy instance, never a second one.
+   */
+  public getProxyCapability(): Promise<string> {
+    return this.engine.getProxyCapability();
+  }
+
   public release(): void {
     this.engine.release();
   }

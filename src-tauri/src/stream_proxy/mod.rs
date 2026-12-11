@@ -1,10 +1,14 @@
-//! Localhost stream proxy for mpv: mpv opens `http://127.0.0.1:{port}/stream/{fileId}`
-//! and this proxy forwards the request to Google Drive `files/{id}?alt=media`,
-//! attaching the Bearer access token, forwarding the client `Range` header and
-//! passing the upstream status (206/Content-Range) back untouched.
+//! Localhost stream proxy for mpv: mpv opens
+//! `http://127.0.0.1:{port}/stream/{capability}/{fileId}` and this proxy
+//! forwards the request to Google Drive `files/{id}?alt=media`, attaching the
+//! Bearer access token, forwarding the client `Range` header and passing the
+//! upstream status (206/Content-Range) back untouched.
 //!
 //! The proxy binds 127.0.0.1 on an ephemeral port, so it is reachable only
-//! from the local machine. Tokens are never logged (AGENTS.md Luật 4).
+//! from the local machine, but the port is not a secret (it is logged). The
+//! random per-process `capability` path segment is what authorizes a request:
+//! without it the proxy answers 404. Tokens and the capability are never
+//! logged (AGENTS.md Luật 4).
 //!
 //! Upstream redirects are NOT followed by reqwest (Policy::none): Google may
 //! 302 to a different origin and clients strip `Authorization` on cross-origin
@@ -254,30 +258,58 @@ impl TokenSource for DriveTokenSource {
     }
 }
 
-/// Lazily create / fetch the started-port slot (mirror of the mpv state pattern).
-type SharedPort = Arc<Mutex<Option<u16>>>;
-
-fn proxy_state(app: &tauri::AppHandle) -> SharedPort {
-    if let Some(existing) = app.try_state::<SharedPort>() {
-        return existing.inner().clone();
-    }
-    app.manage(Arc::new(Mutex::new(None::<u16>)));
-    app.state::<SharedPort>().inner().clone()
+/// Lazily created / fetched state of the started proxy: its port plus the
+/// random path capability every stream URL must carry. Both are minted once
+/// per process and returned unchanged on every later call, so the player and
+/// the chapter reader always agree on the same proxy.
+struct StartedProxy {
+    port: u16,
+    capability: String,
 }
 
-fn lock_port(state: &SharedPort) -> Result<std::sync::MutexGuard<'_, Option<u16>>, String> {
-    state.lock().map_err(|_| "stream proxy port state poisoned".to_string())
+/// Serialized shape of `stream_proxy_start`: the frontend needs the capability
+/// to build stream URLs; the port alone is not enough.
+#[derive(serde::Serialize)]
+pub struct StreamProxyInfo {
+    pub port: u16,
+    pub capability: String,
+}
+
+type SharedProxy = Arc<Mutex<Option<StartedProxy>>>;
+
+fn proxy_state(app: &tauri::AppHandle) -> SharedProxy {
+    if let Some(existing) = app.try_state::<SharedProxy>() {
+        return existing.inner().clone();
+    }
+    app.manage(Arc::new(Mutex::new(None::<StartedProxy>)));
+    app.state::<SharedProxy>().inner().clone()
+}
+
+fn lock_state(
+    state: &SharedProxy,
+) -> Result<std::sync::MutexGuard<'_, Option<StartedProxy>>, String> {
+    state
+        .lock()
+        .map_err(|_| "stream proxy state poisoned".to_string())
 }
 
 /// Bind the proxy on 127.0.0.1:0 and keep it running for the process lifetime.
-/// Idempotent: once started, the same port is returned without rebinding.
+/// Idempotent: once started, the same port AND capability are returned without
+/// rebinding.
 #[tauri::command]
-pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<u16, String> {
+pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo, String> {
     let state = proxy_state(&app);
-    let mut guard = lock_port(&state)?;
-    if let Some(port) = *guard {
-        return Ok(port);
+    let mut guard = lock_state(&state)?;
+    if let Some(started) = guard.as_ref() {
+        return Ok(StreamProxyInfo {
+            port: started.port,
+            capability: started.capability.clone(),
+        });
     }
+    // Path capability: a random, unguessable segment every stream URL carries.
+    // Generated once per process (this branch runs once thanks to the guard
+    // above) and deliberately NEVER logged — the log only names the port.
+    let capability = uuid::Uuid::new_v4().simple().to_string();
     use tauri::Emitter;
     let event_app = app.clone();
     let sink: server::ErrorSink = Arc::new(move |file_id, status| {
@@ -289,10 +321,14 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<u16, String> {
         Arc::new(DriveTokenSource::default()),
         UPSTREAM_HEADERS_TIMEOUT,
         UPSTREAM_BODY_IDLE_TIMEOUT,
+        capability.clone(),
     )?;
-    *guard = Some(port);
+    *guard = Some(StartedProxy {
+        port,
+        capability: capability.clone(),
+    });
     log::info!("[stream-proxy] started on 127.0.0.1:{port}");
-    Ok(port)
+    Ok(StreamProxyInfo { port, capability })
 }
 
 #[cfg(test)]

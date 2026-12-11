@@ -23,7 +23,7 @@ import { MpvAudioController } from "./mpvAudio";
 import { PROXY_START_TIMEOUT_MS } from "./mpvProtocol";
 
 const PROXY_PORT = 51234;
-const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/";
+const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/test-capability/";
 
 type TauriHandler = (event: { payload: unknown }) => void;
 
@@ -32,7 +32,7 @@ const tauriListeners = new Map<string, TauriHandler[]>();
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(
@@ -99,8 +99,11 @@ describe("MpvAudioController — stream_proxy_start timeout (D8)", () => {
       if (command === "stream_proxy_start") {
         proxyCalls += 1;
         return proxyCalls === 1
-          ? new Promise<number>(() => undefined)
-          : Promise.resolve(PROXY_PORT);
+          ? new Promise<{ port: number; capability: string }>(() => undefined)
+          : Promise.resolve({
+              port: PROXY_PORT,
+              capability: "test-capability",
+            });
       }
       return Promise.resolve(undefined);
     });
@@ -126,10 +129,10 @@ describe("MpvAudioController — stream_proxy_start timeout (D8)", () => {
   });
 
   it("late stream_proxy_start reply after the timeout never caches the stale port", async () => {
-    let lateResolve!: (port: number) => void;
+    let lateResolve!: (info: { port: number; capability: string }) => void;
     tauriMocks.invoke.mockImplementation((command: string) => {
       if (command === "stream_proxy_start") {
-        return new Promise<number>((resolve) => {
+        return new Promise<{ port: number; capability: string }>((resolve) => {
           lateResolve = resolve;
         });
       }
@@ -141,12 +144,12 @@ describe("MpvAudioController — stream_proxy_start timeout (D8)", () => {
     await flushMicrotasks();
     await expect(play).resolves.toBeUndefined();
 
-    lateResolve(9999); // the sidecar's reply arrives after the attempt failed
+    lateResolve({ port: 9999, capability: "late-capability" }); // the sidecar's reply arrives after the attempt failed
     await flushMicrotasks();
 
     tauriMocks.invoke.mockImplementation((command: string) =>
       command === "stream_proxy_start"
-        ? Promise.resolve(PROXY_PORT)
+        ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
         : Promise.resolve(undefined),
     );
     tauriMocks.invoke.mockClear();
@@ -169,10 +172,10 @@ describe("MpvAudioController — stream_proxy_start timeout (D8)", () => {
    * reader was trying to join. This test is the guard against that returning.
    */
   it("concurrent port requests share ONE stream_proxy_start (the chapter read joins the player)", async () => {
-    let resolveStart!: (port: number) => void;
+    let resolveStart!: (info: { port: number; capability: string }) => void;
     tauriMocks.invoke.mockImplementation((command: string) => {
       if (command === "stream_proxy_start") {
-        return new Promise<number>((resolve) => {
+        return new Promise<{ port: number; capability: string }>((resolve) => {
           resolveStart = resolve;
         });
       }
@@ -192,7 +195,7 @@ describe("MpvAudioController — stream_proxy_start timeout (D8)", () => {
     );
     expect(starts).toHaveLength(1);
 
-    resolveStart(PROXY_PORT);
+    resolveStart({ port: PROXY_PORT, capability: "test-capability" });
     await expect(readerPort).resolves.toBe(PROXY_PORT);
     await play;
 

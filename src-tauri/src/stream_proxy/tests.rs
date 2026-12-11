@@ -5,6 +5,10 @@ use std::time::{Duration, Instant};
 
 use server::{spawn_proxy, ErrorSink};
 
+/// Fixed path capability for tests: every request URL carries it, exactly like
+/// the frontend does with the capability `stream_proxy_start` returns.
+const TEST_CAPABILITY: &str = "test-capability";
+
 struct RecordedRequest {
     path: String,
     authorization: Option<String>,
@@ -215,6 +219,7 @@ async fn start_proxy(
         tokens,
         headers_timeout,
         body_idle_timeout,
+        TEST_CAPABILITY.to_string(),
     )
     .expect("proxy must start");
     (port, events)
@@ -238,7 +243,7 @@ const STALLED_TOTAL_LENGTH: usize = 4096;
 
 async fn get(port: u16, file_id: &str, range: Option<&str>) -> reqwest::Response {
     let client = reqwest::Client::new();
-    let url = format!("http://127.0.0.1:{port}/stream/{file_id}");
+    let url = format!("http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/{file_id}");
     let mut request = client.get(&url);
     if let Some(range) = range {
         request = request.header(reqwest::header::RANGE, range);
@@ -249,7 +254,7 @@ async fn get(port: u16, file_id: &str, range: Option<&str>) -> reqwest::Response
         .expect("client request failed")
 }
 
-/// (a) /stream/abc -> upstream receives GET files/abc?alt=media with Bearer.
+/// (a) /stream/{capability}/abc -> upstream receives GET files/abc?alt=media with Bearer.
 #[tokio::test(flavor = "multi_thread")]
 async fn proxies_file_path_bearer_and_body() {
     let (upstream_port, recorded) = spawn_fixture(vec![respond(
@@ -342,8 +347,16 @@ async fn two_parallel_requests_both_complete() {
     let client = reqwest::Client::new();
     let started = Instant::now();
     let (first, second) = tokio::join!(
-        client.get(format!("http://127.0.0.1:{port}/stream/p1")).send(),
-        client.get(format!("http://127.0.0.1:{port}/stream/p2")).send(),
+        client
+            .get(format!(
+                "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/p1"
+            ))
+            .send(),
+        client
+            .get(format!(
+                "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/p2"
+            ))
+            .send(),
     );
     let elapsed = started.elapsed();
 
@@ -403,7 +416,9 @@ async fn idle_upstream_body_aborts_response_instead_of_hanging() {
     // from the server side, so this exact scenario left mpv parked on a
     // silent socket — incident 2026-09-13.)
     let response = reqwest::Client::new()
-        .get(format!("http://127.0.0.1:{port}/stream/stalled"))
+        .get(format!(
+            "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/stalled"
+        ))
         .header(reqwest::header::RANGE, "bytes=0-4095")
         .send()
         .await
@@ -451,7 +466,9 @@ async fn proxy_still_serves_after_concurrent_idle_aborts() {
     for index in 0..CONCURRENT_STALLS {
         stalled.push(tokio::spawn(async move {
             let response = reqwest::Client::new()
-                .get(format!("http://127.0.0.1:{port}/stream/stalled-{index}"))
+                .get(format!(
+                    "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/stalled-{index}"
+                ))
                 .header(reqwest::header::RANGE, "bytes=0-4095")
                 .send()
                 .await
@@ -924,7 +941,9 @@ async fn timing_reports_idle_abort() {
     .await;
 
     let response = reqwest::Client::new()
-        .get(format!("http://127.0.0.1:{port}/stream/timingidlefile"))
+        .get(format!(
+            "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/timingidlefile"
+        ))
         .send()
         .await
         .expect("stalled request must get a response");

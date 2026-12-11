@@ -13,6 +13,9 @@ use super::super::upstream::{plan_redirect_hop, redact_urls, HopPlan};
 // `stream_proxy::tests`: that harness is private to `mod.rs`, which this
 // batch must not touch (scope lock), so this module carries its own.
 
+/// Fixed path capability for these tests (the proxy URL always carries it).
+const TEST_CAPABILITY: &str = "test-capability";
+
 #[derive(Clone)]
 struct FixtureResponse {
     status: u16,
@@ -185,8 +188,15 @@ async fn start_proxy(
         let events = Arc::clone(&events);
         Arc::new(move |file_id, status| events.lock().unwrap().push((file_id, status)))
     };
-    let port = spawn_proxy(sink, base_url, tokens, headers_timeout, body_idle_timeout)
-        .expect("proxy must start");
+    let port = spawn_proxy(
+        sink,
+        base_url,
+        tokens,
+        headers_timeout,
+        body_idle_timeout,
+        TEST_CAPABILITY.to_string(),
+    )
+    .expect("proxy must start");
     (port, events)
 }
 
@@ -195,7 +205,7 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
 async fn get(port: u16, file_id: &str, range: Option<&str>) -> reqwest::Response {
     let client = reqwest::Client::new();
-    let url = format!("http://127.0.0.1:{port}/stream/{file_id}");
+    let url = format!("http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/{file_id}");
     let mut request = client.get(&url);
     if let Some(range) = range {
         request = request.header(reqwest::header::RANGE, range);
@@ -343,7 +353,9 @@ async fn idle_abort_emits_single_499_event() {
     .await;
 
     let response = reqwest::Client::new()
-        .get(format!("http://127.0.0.1:{port}/stream/idle-file"))
+        .get(format!(
+            "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/idle-file"
+        ))
         .header(reqwest::header::RANGE, "bytes=0-4095")
         .send()
         .await
@@ -502,7 +514,9 @@ async fn method_not_allowed_carries_allow_and_synthesized_bodies_carry_content_t
     let client = reqwest::Client::new();
 
     let post = client
-        .post(format!("http://127.0.0.1:{port}/stream/whatever"))
+        .post(format!(
+            "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/whatever"
+        ))
         .send()
         .await
         .expect("POST must get a response");
@@ -522,5 +536,47 @@ async fn method_not_allowed_carries_allow_and_synthesized_bodies_carry_content_t
     assert_eq!(
         missing.headers().get("content-type").expect("404 body must be typed"),
         "text/plain; charset=utf-8"
+    );
+}
+
+/// F4: the random path capability is the ONLY thing that authorizes a stream
+/// request. A request that carries the wrong capability must be refused with
+/// 404 BEFORE the upstream is touched — knowing the port (which is logged) and
+/// the Drive file id is no longer enough for another local process to read the
+/// owner's files with the owner's credentials.
+#[tokio::test(flavor = "multi_thread")]
+async fn wrong_capability_is_refused_without_touching_upstream() {
+    let (upstream_port, recorded) =
+        spawn_fixture(vec![respond(200, vec![], b"must-not-be-served")]);
+    let tokens = StubTokens::new("stale-token-a", &[]);
+    let (port, events) = start_proxy(
+        format!("http://127.0.0.1:{upstream_port}"),
+        tokens,
+        IDLE_TIMEOUT,
+        IDLE_TIMEOUT,
+    )
+    .await;
+
+    let response = reqwest::Client::new()
+        .get(format!(
+            "http://127.0.0.1:{port}/stream/wrong-capability/valid-file-id"
+        ))
+        .send()
+        .await
+        .expect("a wrong capability must still get a response");
+
+    assert_eq!(
+        response.status(),
+        404,
+        "a wrong capability is an unknown path, not a file request"
+    );
+    assert_eq!(
+        recorded.lock().unwrap().len(),
+        0,
+        "the upstream must never be contacted for an unknown path"
+    );
+    assert!(
+        events.lock().unwrap().is_empty(),
+        "a refused path is not a file failure, so it emits no error event"
     );
 }

@@ -35,6 +35,10 @@ pub(crate) const IDLE_ABORT_STATUS: u16 = 499;
 pub(crate) struct ProxyContext {
     pub(super) client: reqwest::Client,
     pub(super) base_url: String,
+    /// Random per-process path capability: every stream URL must carry it
+    /// (`/stream/{capability}/{fileId}`), so knowing only the port does not
+    /// let another local process read the owner's Drive files. Never logged.
+    pub(super) capability: String,
     pub(super) tokens: Arc<dyn TokenSource>,
     pub(super) headers_timeout: Duration,
     pub(super) body_idle_timeout: Duration,

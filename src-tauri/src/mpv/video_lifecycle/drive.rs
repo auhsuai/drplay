@@ -10,7 +10,7 @@ use super::observe::cpu_secs;
 use super::observe::first_window;
 use super::observe::memory_mb;
 use super::observe::mpv_pids;
-use super::proxy::proxy_url;
+use super::proxy::{proxy_url, HARNESS_CAPABILITY};
 use super::session::Session;
 use super::PROXY_BODY_IDLE_TIMEOUT;
 use super::PROXY_HEADERS_TIMEOUT;
@@ -140,6 +140,7 @@ async fn real_drive_video_playback_and_switch_to_audio() {
         tokens,
         REAL_DRIVE_HEADERS_TIMEOUT,
         PROXY_BODY_IDLE_TIMEOUT,
+        HARNESS_CAPABILITY.to_string(),
     )
     .expect("proxy must start");
 
@@ -236,6 +237,7 @@ async fn real_drive_app_exit_during_playback() {
         tokens,
         REAL_DRIVE_HEADERS_TIMEOUT,
         PROXY_BODY_IDLE_TIMEOUT,
+        HARNESS_CAPABILITY.to_string(),
     )
     .expect("proxy must start");
 
@@ -352,6 +354,7 @@ async fn audio_baseline_through_the_real_proxy() {
         tokens,
         REAL_DRIVE_HEADERS_TIMEOUT,
         PROXY_BODY_IDLE_TIMEOUT,
+        HARNESS_CAPABILITY.to_string(),
     )
     .expect("proxy must start");
 

@@ -22,7 +22,7 @@ const { listMock, invokeMock, audioMock, sleepMock, captureErrorMock } =
   vi.hoisted(() => ({
     listMock: vi.fn(),
     invokeMock: vi.fn(),
-    audioMock: { getProxyPort: vi.fn() },
+    audioMock: { getProxyPort: vi.fn(), getProxyCapability: vi.fn() },
     sleepMock: vi.fn(async () => {}),
     captureErrorMock: vi.fn(async () => {}),
   }));
@@ -178,6 +178,8 @@ beforeEach(async () => {
   invokeMock.mockReset();
   audioMock.getProxyPort.mockReset();
   audioMock.getProxyPort.mockResolvedValue(PROXY_PORT);
+  audioMock.getProxyCapability.mockReset();
+  audioMock.getProxyCapability.mockResolvedValue("test-capability");
   sleepMock.mockClear();
   captureErrorMock.mockReset();
   localStorage.setItem(USER_EMAIL_KEY, EMAIL);

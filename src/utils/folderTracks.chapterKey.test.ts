@@ -24,7 +24,7 @@ import { USER_EMAIL_KEY } from "./storageKeys";
 const { listFolderAudioFilesMock, invokeMock, audioMock } = vi.hoisted(() => ({
   listFolderAudioFilesMock: vi.fn(),
   invokeMock: vi.fn(),
-  audioMock: { getProxyPort: vi.fn() },
+  audioMock: { getProxyPort: vi.fn(), getProxyCapability: vi.fn() },
 }));
 
 vi.mock("./drivePagination", () => ({
@@ -94,6 +94,8 @@ beforeEach(async () => {
   invokeMock.mockReset();
   audioMock.getProxyPort.mockReset();
   audioMock.getProxyPort.mockResolvedValue(45678);
+  audioMock.getProxyCapability.mockReset();
+  audioMock.getProxyCapability.mockResolvedValue("test-capability");
   localStorage.setItem(USER_EMAIL_KEY, EMAIL);
   await db.chapters.clear();
 });

@@ -42,7 +42,11 @@ let loadEpochs: number[] = [];
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation(
     (command: string, payload?: Record<string, unknown>) => {
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (command === "mpv_spawn") return Promise.resolve(spawnReplies.shift());
       if (command === "mpv_command") {
         const cmd = (payload?.["cmd"] as string[] | undefined) ?? [];

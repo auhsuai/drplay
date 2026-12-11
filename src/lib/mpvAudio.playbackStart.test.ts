@@ -41,7 +41,7 @@ const tauriListeners = new Map<string, TauriHandler[]>();
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(
@@ -137,7 +137,7 @@ describe("MpvAudioController — playback-start gate (watchdog arming)", () => {
       command === "mpv_get_property"
         ? Promise.resolve(90)
         : command === "stream_proxy_start"
-          ? Promise.resolve(PROXY_PORT)
+          ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
           : Promise.resolve(undefined),
     );
     firePlaybackRestart();
@@ -202,7 +202,7 @@ describe("MpvAudioController — playback-start gate (watchdog arming)", () => {
         });
       }
       return command === "stream_proxy_start"
-        ? Promise.resolve(PROXY_PORT)
+        ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
         : Promise.resolve(undefined);
     });
     firePlaybackRestart();
@@ -226,7 +226,7 @@ describe("MpvAudioController — playback-start gate (watchdog arming)", () => {
       command === "mpv_get_property"
         ? Promise.resolve(7)
         : command === "stream_proxy_start"
-          ? Promise.resolve(PROXY_PORT)
+          ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
           : Promise.resolve(undefined),
     );
 
@@ -336,7 +336,10 @@ describe("MpvAudioController — attempt identity (a late restart never arms the
     tauriMocks.invoke.mockImplementation(
       (command: string, payload?: Record<string, unknown>) => {
         if (command === "stream_proxy_start") {
-          return Promise.resolve(PROXY_PORT);
+          return Promise.resolve({
+            port: PROXY_PORT,
+            capability: "test-capability",
+          });
         }
         if (command === "mpv_command") {
           const cmd = (payload?.["cmd"] as string[] | undefined) ?? [];

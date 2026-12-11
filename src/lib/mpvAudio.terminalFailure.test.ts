@@ -25,7 +25,7 @@ vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
 import { MpvAudioController } from "./mpvAudio";
 
 const PROXY_PORT = 51234;
-const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/";
+const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/test-capability/";
 
 type TauriHandler = (event: { payload: unknown }) => void;
 
@@ -34,7 +34,7 @@ const tauriListeners = new Map<string, TauriHandler[]>();
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
-      ? Promise.resolve(PROXY_PORT)
+      ? Promise.resolve({ port: PROXY_PORT, capability: "test-capability" })
       : Promise.resolve(undefined),
   );
   tauriMocks.listen.mockImplementation(
@@ -127,7 +127,11 @@ describe("MpvAudioController — terminal failure semantics (F8-5/F8-6)", () => 
     // The resume command now fails (the engine died between the events): the
     // same-track branch rejects and playbackFailure surfaces.
     tauriMocks.invoke.mockImplementation((command: string) => {
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (command === "mpv_command")
         return Promise.reject(new Error("mpv is not running"));
       return Promise.resolve(undefined);
@@ -161,7 +165,11 @@ describe("MpvAudioController — terminal failure semantics (F8-5/F8-6)", () => 
     // The switch to B fails before the engine begins B (command rejected), so
     // the engine's currentTrackId is still A — the error must still carry B.
     tauriMocks.invoke.mockImplementation((command: string) => {
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (command === "mpv_command")
         return Promise.reject(new Error("mpv is not running"));
       return Promise.resolve(undefined);
@@ -182,7 +190,10 @@ describe("MpvAudioController — terminal failure semantics (F8-5/F8-6)", () => 
     tauriMocks.invoke.mockImplementation(
       (command: string, args?: { cmd?: string[] }) => {
         if (command === "stream_proxy_start")
-          return Promise.resolve(PROXY_PORT);
+          return Promise.resolve({
+            port: PROXY_PORT,
+            capability: "test-capability",
+          });
         if (command === "mpv_command") {
           if (args?.cmd?.[0] === "loadfile") {
             return new Promise<never>((_, reject) => {
@@ -217,7 +228,11 @@ describe("MpvAudioController — terminal failure semantics (F8-5/F8-6)", () => 
   it("(F8-6) the command rejection lands first: the later engine-closed event is suppressed, retry still reloads", async () => {
     let rejectLoad!: (e: Error) => void;
     tauriMocks.invoke.mockImplementation((command: string) => {
-      if (command === "stream_proxy_start") return Promise.resolve(PROXY_PORT);
+      if (command === "stream_proxy_start")
+        return Promise.resolve({
+          port: PROXY_PORT,
+          capability: "test-capability",
+        });
       if (command === "mpv_command")
         return new Promise<never>((_, reject) => {
           rejectLoad = reject;
