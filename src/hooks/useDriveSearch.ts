@@ -5,7 +5,6 @@ import type { DriveItem } from "../types";
 import { useSearchWorker } from "./useSearchWorker";
 import type { SearchStatus } from "./useSearchWorker";
 import { useDriveRemoteSearch } from "./useDriveRemoteSearch";
-import type { DriveSearchStatus } from "./useDriveRemoteSearch";
 import type { SearchHit } from "../search/searchEngine";
 import { mergeSearchHits } from "../search/mergeSearchHits";
 import { useDriveStore } from "../store/driveStore";
@@ -72,6 +71,12 @@ export function useDriveSearch(
   setSearchQuery: Dispatch<SetStateAction<string>>;
   globalSearchItems: DriveItem[];
   searchStatus: SearchStatus;
+  /** ONE loading flag for the search spinner: true while the local worker is
+   * pending OR the remote Drive half is pending. False once both settled, or
+   * when no remote request was ever issued (remote stays `idle` behind its
+   * gate: no token, recursive mode, no roots, query under 2 chars, account not
+   * hydrated). */
+  searchLoading: boolean;
   /** Matches BEFORE the result cap, for the current search lifecycle only.
    * `undefined` when the answering frame did not report it (old frame). */
   searchTotalMatches: number | undefined;
@@ -81,17 +86,6 @@ export function useDriveSearch(
   setSearchMode: (mode: SearchMode) => void;
   searchSort: SearchSort;
   setSearchSort: (sort: SearchSort) => void;
-  /** Lifecycle of the Drive (remote) half. `idle` when the gate is closed
-   * (no token, recursive mode, no roots, query under 2 chars). */
-  driveSearchStatus: DriveSearchStatus;
-  /** Drive matches hidden because they could not be proven to be inside a
-   * configured root (unresolved + out of scope). */
-  driveSearchHidden: number;
-  /** Drive hits that actually joined the visible list (dedupe excluded), i.e.
-   * the Drive contribution the user can see in this result set. */
-  driveSearchCount: number;
-  /** Drive reported more pages / an incomplete search. */
-  driveSearchIncomplete: boolean;
 } {
   const { t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
@@ -150,6 +144,12 @@ export function useDriveSearch(
     rootIds,
     account: account ?? "",
   });
+
+  // The ONLY loading signal the view consumes. Both halves feed the same
+  // spinner, so there is no provenance to report: an idle remote (gate closed)
+  // never holds it open, and a settled local half does not hide the fact that
+  // Drive is still answering.
+  const searchLoading = status === "pending" || remote.status === "pending";
 
   // ONE merge point for both sources (S4). It dedupes by id with the local hit
   // winning, then hands the combined list to the SAME sorter the engine uses,
@@ -210,6 +210,7 @@ export function useDriveSearch(
     // Pass-through of the worker lifecycle so the view can tell an in-flight
     // request apart from a settled zero-hit result (S-03).
     searchStatus: status,
+    searchLoading,
     // Cap bookkeeping (S-05). The 500-row cap is deliberate; these let the
     // view ADMIT the list is partial instead of presenting it as everything.
     searchTotalMatches: merged.totalMatches,
@@ -218,14 +219,5 @@ export function useDriveSearch(
     setSearchMode,
     searchSort,
     setSearchSort,
-    // Remote half bookkeeping (S6 renders it: "searching Drive", "includes
-    // Drive matches", "couldn't search Drive", "N matches hidden").
-    driveSearchStatus: remote.status,
-    driveSearchHidden: remote.hiddenCount,
-    // Drive's OWN contribution to the merged list: hits that survived the
-    // dedupe against the local half, so "includes Drive matches" cannot claim
-    // credit for a hit the local index already supplied.
-    driveSearchCount: merged.addedFromRemote,
-    driveSearchIncomplete: remote.incomplete,
   };
 }

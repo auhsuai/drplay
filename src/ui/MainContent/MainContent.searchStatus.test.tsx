@@ -145,7 +145,10 @@ describe("MainContent search status + trimmed empty state (S-03/S-04)", () => {
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState({
         searchQuery: "song",
+        // The view has ONE loading signal for the hybrid search: local worker
+        // pending OR remote Drive pending (see useDriveSearch.searchLoading).
         searchStatus: "pending",
+        searchLoading: true,
         hasSearchQuery: true,
         currentItems: [],
         filteredItems: [],

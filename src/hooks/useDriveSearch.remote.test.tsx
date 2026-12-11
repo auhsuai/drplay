@@ -212,7 +212,7 @@ describe("useDriveSearch + remote merge", () => {
     view.unmount();
   });
 
-  it("M5. remote idle -> results and cap bookkeeping are exactly the local-only behaviour", async () => {
+  it("M5. remote idle -> results, cap bookkeeping and the single loading flag are exactly the local-only behaviour", async () => {
     await db.files.bulkPut([
       makeFile("a1", "Song one.mp3", { parentId: FOLDER_A }),
       makeFile("a2", "Song two.mp3", { parentId: FOLDER_A }),
@@ -227,13 +227,16 @@ describe("useDriveSearch + remote merge", () => {
     ).toEqual(["a1", "a2"]);
     expect(view.result.current.searchTotalMatches).toBe(2);
     expect(view.result.current.searchTruncated).toBe(false);
-    expect(view.result.current.driveSearchStatus).toBe("idle");
-    expect(view.result.current.driveSearchHidden).toBe(0);
-    expect(view.result.current.driveSearchIncomplete).toBe(false);
+    // A remote half that never issued a request (idle gate) cannot hold the
+    // single spinner open: once the local worker settled, loading is over.
+    expect(view.result.current.searchLoading).toBe(false);
     view.unmount();
   });
 
-  it("M6. pass-through: status/hidden/incomplete from the remote half, and the wiring it was given", async () => {
+  it("M6. a failed remote half leaves the local results intact and stops the spinner", async () => {
+    await db.files.bulkPut([
+      makeFile("a1", "Song one.mp3", { parentId: FOLDER_A }),
+    ]);
     setRemote({
       hits: [],
       status: "error",
@@ -244,11 +247,12 @@ describe("useDriveSearch + remote merge", () => {
     const view = renderHook(() => useDriveSearch(ROOT_ID, TOKEN, ACCOUNT));
     await settle(view, "song");
 
-    expect(view.result.current.driveSearchStatus).toBe("error");
-    expect(view.result.current.driveSearchHidden).toBe(3);
-    expect(view.result.current.driveSearchIncomplete).toBe(true);
-    // Local results are untouched by a remote failure (fail soft, never blank).
+    // Fail soft: a remote error is a missing half, not a failed search.
+    expect(view.result.current.searchLoading).toBe(false);
     expect(view.result.current.searchStatus).toBe("success");
+    expect(view.result.current.globalSearchItems.map((i) => i.id)).toEqual([
+      "a1",
+    ]);
 
     const lastCall = lastRemoteCall();
     expect(lastCall?.[0]).toBe("song");
@@ -266,6 +270,81 @@ describe("useDriveSearch + remote merge", () => {
     const lastCall = lastRemoteCall();
     expect(lastCall?.[1].token).toBeNull();
     expect(lastCall?.[1].account).toBe("");
+    view.unmount();
+  });
+
+  it("M8. remote pending holds the single loading flag open while local hits are already shown", async () => {
+    await db.files.bulkPut([
+      makeFile("a1", "Song local.mp3", { parentId: FOLDER_A }),
+    ]);
+    setRemote({ hits: [], status: "pending" });
+
+    const view = renderHook(() => useDriveSearch(ROOT_ID, TOKEN, ACCOUNT));
+    await settle(view, "song");
+
+    // Local settled, remote still in flight: one flag, one spinner, and the
+    // local result is NOT withheld waiting for Drive.
+    expect(view.result.current.searchStatus).toBe("success");
+    expect(view.result.current.searchLoading).toBe(true);
+    expect(view.result.current.globalSearchItems.map((i) => i.id)).toEqual([
+      "a1",
+    ]);
+    view.unmount();
+  });
+
+  it("M9. the remote half settling later appends through the SAME merge and clears the flag", async () => {
+    await db.files.bulkPut([
+      makeFile("a1", "Song local.mp3", { parentId: FOLDER_A }),
+    ]);
+    setRemote({ hits: [], status: "pending" });
+
+    const view = renderHook(() => useDriveSearch(ROOT_ID, TOKEN, ACCOUNT));
+    await settle(view, "song");
+    expect(view.result.current.searchLoading).toBe(true);
+    expect(view.result.current.globalSearchItems.map((i) => i.id)).toEqual([
+      "a1",
+    ]);
+
+    setRemote({
+      hits: [remoteHit("r1", "Song remote.mp3")],
+      status: "success",
+    });
+    act(() => {
+      view.rerender();
+    });
+
+    expect(view.result.current.searchLoading).toBe(false);
+    expect(
+      view.result.current.globalSearchItems.map((i) => i.id).sort(),
+    ).toEqual(["a1", "r1"]);
+    view.unmount();
+  });
+
+  it("M10. merged hits keep ONE shared sort (name asc), never 'local first then remote appended'", async () => {
+    await db.files.bulkPut([
+      makeFile("zeta", "Zeta song.mp3", { parentId: FOLDER_A }),
+    ]);
+    setRemote({
+      hits: [remoteHit("alpha", "Alpha song.mp3")],
+      status: "success",
+    });
+
+    const view = renderHook(() => useDriveSearch(ROOT_ID, TOKEN, ACCOUNT));
+    await settle(view, "song");
+    act(() => {
+      view.result.current.setSearchSort({ field: "name", dir: "asc" });
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 350));
+    });
+
+    // The remote hit sorts BEFORE the local one: the merge re-ranks, it does
+    // not concatenate the two halves.
+    expect(view.result.current.globalSearchItems.map((i) => i.id)).toEqual([
+      "alpha",
+      "zeta",
+    ]);
+    expect(view.result.current.searchLoading).toBe(false);
     view.unmount();
   });
 });

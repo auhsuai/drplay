@@ -90,6 +90,7 @@ type ExplorerOverrides = {
   isListingPending?: boolean;
   searchQuery?: string;
   searchStatus?: "idle" | "pending" | "success" | "error";
+  searchLoading?: boolean;
   isVirtualRoot?: boolean;
 };
 
@@ -100,6 +101,8 @@ function makeExplorerState(over: ExplorerOverrides = {}) {
     searchQuery,
     setSearchQuery: vi.fn(),
     searchStatus: over.searchStatus ?? "idle",
+    // One flag for the hybrid search spinner (local pending OR remote pending).
+    searchLoading: over.searchLoading ?? false,
     hasSearchQuery: searchQuery.trim() !== "",
     searchTotalMatches: undefined,
     searchTruncated: false,
@@ -192,6 +195,7 @@ describe("MainContent listing-pending vs genuinely-empty", () => {
       isListingPending: true,
       searchQuery: "abc",
       searchStatus: "pending",
+      searchLoading: true,
     });
 
     expect(screen.getByText("drive.searching")).toBeTruthy();

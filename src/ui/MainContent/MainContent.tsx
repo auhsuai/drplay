@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useCallback, useState } from "react";
 import type { Track } from "../../types";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import type { VirtualItem } from "@tanstack/react-virtual";
 import { FolderSelectionScreen } from "../FolderSelection/FolderSelectionScreen";
 
@@ -25,7 +26,6 @@ import { UploadSurfaces } from "./components/upload/UploadSurfaces";
 import { LoaderCircle, CircleAlert } from "lucide-react";
 import { useDriveStore } from "../../store/driveStore";
 import type { SearchSort } from "../../hooks/useDriveSearch";
-import type { DriveSearchStatus } from "../../hooks/useDriveRemoteSearch";
 import {
   useSkeletonRows,
   HEADER_CHROME_HEIGHT_PX,
@@ -75,6 +75,30 @@ function searchSortFromString(option: string): SearchSort {
     return { field: "modifiedTime", dir: "desc" };
   if (option === "size desc") return { field: "size", dir: "desc" };
   return { field: "relevance", dir: "desc" };
+}
+
+/**
+ * The hybrid search's ONE spinner, as markup. Both places that can need it — an
+ * empty result set while a half is still answering, and a list already showing
+ * local hits while Drive is still answering — render this exact markup, and
+ * those branches are mutually exclusive, so the DOM never carries two spinners
+ * (and the list is never replaced by one). Same role="status" contract as the
+ * skeleton.
+ *
+ * A plain render helper (not a component): the file already declares exactly
+ * one component, and `t` is passed in so nothing here depends on hook order.
+ */
+function searchLoadingIndicator(t: TFunction, padding: string) {
+  return (
+    <div
+      role="status"
+      aria-label={t("drive.searching")}
+      className={`flex items-center justify-center gap-2 text-gray-500 text-sm text-center ${padding}`}
+    >
+      <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
+      {t("drive.searching")}
+    </div>
+  );
 }
 
 interface MainContentProps {
@@ -444,11 +468,13 @@ export const MainContent = React.memo(function MainContent({
   const searchSort = explorer.searchSort as SearchSort | undefined;
   const isSearchActive =
     explorer.searchQuery.trim() !== "" && searchSort !== undefined;
-  // S-03: a request in flight must not claim "no results" while the debounce
-  // and the worker round-trip are still running. Runtime guards (`===`-style
-  // comparisons, `??`) keep mocked explorers that predate these fields on
-  // today's behavior.
-  const isSearchPending = explorer.searchStatus === "pending";
+  // S-03 / hybrid search: ONE loading flag for the search spinner. The hook
+  // already collapsed "local worker pending OR remote Drive pending" into it,
+  // so the view needs no provenance (which source answered) and must never
+  // derive a second one. Runtime guard (`as boolean | undefined`, `=== true`)
+  // keeps mocked explorers that predate the field rendering as settled.
+  const searchLoadingField = explorer.searchLoading as boolean | undefined;
+  const isSearchLoading = searchLoadingField === true;
   // S-04: the empty-state label must use the SAME trimmed condition the data
   // selection uses — a whitespace-only query is not a search. The cast matches
   // the `searchSort` precedent above: typed always-present, sometimes absent
@@ -469,39 +495,6 @@ export const MainContent = React.memo(function MainContent({
     hasSearchQuery &&
     searchTruncatedField === true &&
     typeof searchTotalMatchesField === "number";
-  // S6: the result list must say WHICH source answered. The Drive half is a
-  // separate lifecycle from the local one (pending / error / idle), plus two
-  // loss counters — all runtime-guarded (`as X | undefined`) so mocked
-  // explorers that predate them render exactly as today.
-  const driveSearchStatus = explorer.driveSearchStatus as
-    DriveSearchStatus | undefined;
-  const driveSearchHiddenField = explorer.driveSearchHidden as
-    number | undefined;
-  const driveSearchCountField = explorer.driveSearchCount as number | undefined;
-  const driveSearchIncompleteField = explorer.driveSearchIncomplete as
-    boolean | undefined;
-  const driveSearchHiddenCount =
-    typeof driveSearchHiddenField === "number" ? driveSearchHiddenField : 0;
-  // "Includes Drive matches" only when Drive actually ADDED a visible row
-  // (dedupe already excluded by the hook) — a settled Drive half that matched
-  // nothing but local rows must not claim credit for them.
-  const driveSearchIncludesDrive =
-    driveSearchStatus === "success" &&
-    typeof driveSearchCountField === "number" &&
-    driveSearchCountField > 0;
-  const driveSearchIsPending = driveSearchStatus === "pending";
-  // One band, never more than one headline (pending > error > included), and it
-  // shows for the two disclosures even when the headline list has nothing to
-  // say (all Drive matches hidden, or a partial page) — that is exactly the
-  // case where staying silent would misrepresent the result set. No query means
-  // no search: the listing owns the screen then.
-  const showDriveSearchBand =
-    hasSearchQuery &&
-    (driveSearchIsPending ||
-      driveSearchStatus === "error" ||
-      driveSearchIncludesDrive ||
-      driveSearchHiddenCount > 0 ||
-      driveSearchIncompleteField === true);
   const headerSortOption = isSearchActive
     ? searchSortToString(searchSort)
     : sortOption;
@@ -554,8 +547,8 @@ export const MainContent = React.memo(function MainContent({
   // empty). Without this, the frame between a remount and the first liveQuery
   // answer rendered the empty-folder copy over a populated folder.
   // Three exclusions, each mirroring a state that owns its own copy:
-  // - isSearchPending / hasSearchQuery: a search answers from its own result
-  //   set, so the listing has nothing to add (and must not hide "no results").
+  // - hasSearchQuery: a search answers from its own result set, so the listing
+  //   has nothing to add (and must not hide "no results").
   // - listingError: a failed listing renders the retry UI, never a skeleton.
   const listingPendingField = explorer.isListingPending as boolean | undefined;
   const isListingPending =
@@ -699,45 +692,6 @@ export const MainContent = React.memo(function MainContent({
             minHeight: `calc(100% - ${String(HEADER_CHROME_HEIGHT_PX)}px)`,
           }}
         >
-          {/* S6 source band: sits ABOVE the loading/pending/no-results ternary
-            so it survives every one of those frames (including the empty
-            list). Its pending line is a "status" like the search skeleton; the
-            error line is gray, not red — the local results above it are still
-            correct, this is information about a missing half, not a failure of
-            the search. */}
-          {showDriveSearchBand ? (
-            <div data-testid="drive-search-status" className="pb-3 text-center">
-              {driveSearchIsPending ? (
-                <div
-                  role="status"
-                  className="flex items-center justify-center gap-2 text-gray-500 text-sm"
-                >
-                  <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
-                  {t("drive.searching_drive")}
-                </div>
-              ) : driveSearchStatus === "error" ? (
-                <div className="text-gray-500 text-sm">
-                  {t("drive.search_drive_error")}
-                </div>
-              ) : driveSearchIncludesDrive ? (
-                <div className="text-gray-500 text-sm">
-                  {t("drive.search_drive_included")}
-                </div>
-              ) : null}
-              {driveSearchHiddenCount > 0 ? (
-                <div className="text-xs text-gray-500">
-                  {t("drive.search_drive_hidden", {
-                    count: driveSearchHiddenCount,
-                  })}
-                </div>
-              ) : null}
-              {driveSearchIncompleteField === true ? (
-                <div className="text-xs text-gray-500">
-                  {t("drive.search_drive_incomplete")}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
           {activeTab === TABS.settings ? (
             <div className="text-gray-500">{t("settings.coming_soon")}</div>
           ) : isLoading ? (
@@ -749,18 +703,6 @@ export const MainContent = React.memo(function MainContent({
             // [data-drop-region] container.
             <div role="status" aria-label={t("loading")}>
               <SkeletonRowList rows={skeletonRows} />
-            </div>
-          ) : isSearchPending ? (
-            // In-flight search: the result set is unknown yet, so neither
-            // "no results" nor "no audio" is truthful (S-03). Mirrors the
-            // skeleton's role="status" precedent.
-            <div
-              role="status"
-              aria-label={t("drive.searching")}
-              className="flex items-center justify-center gap-2 text-gray-500 py-10 text-center"
-            >
-              <LoaderCircle className="w-4 h-4 animate-spin" aria-hidden />
-              {t("drive.searching")}
             </div>
           ) : isListingPending ? (
             // The Dexie mirror has not answered for this folder yet, so
@@ -776,29 +718,41 @@ export const MainContent = React.memo(function MainContent({
               <SkeletonRowList rows={skeletonRows} />
             </div>
           ) : explorer.filteredItems.length === 0 ? (
-            <div className="text-gray-500 py-10 text-center">
-              {hasSearchQuery ? (
-                t("drive.no_search_results")
-              ) : listingError ? (
-                <div className="flex flex-col items-center gap-3">
-                  <p className="flex items-center gap-2 text-red-500">
-                    <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-                    {t("drive.listing_error")}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={onRefresh}
-                    className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
-                  >
-                    {t("common.retry")}
-                  </button>
-                </div>
-              ) : (
-                t("drive.no_audio")
-              )}
-            </div>
+            // A search half still in flight owns this frame: the result set is
+            // unknown, so neither "no results" nor "no audio" is truthful
+            // (S-03) — one spinner instead (same markup as the one the
+            // populated branch renders, and the branches exclude each other).
+            isSearchLoading ? (
+              searchLoadingIndicator(t, "py-10")
+            ) : (
+              <div className="text-gray-500 py-10 text-center">
+                {hasSearchQuery ? (
+                  t("drive.no_search_results")
+                ) : listingError ? (
+                  <div className="flex flex-col items-center gap-3">
+                    <p className="flex items-center gap-2 text-red-500">
+                      <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
+                      {t("drive.listing_error")}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onRefresh}
+                      className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+                    >
+                      {t("common.retry")}
+                    </button>
+                  </div>
+                ) : (
+                  t("drive.no_audio")
+                )}
+              </div>
+            )
           ) : (
             <>
+              {/* Local hits never wait for Drive: the merged list renders right
+                away and the remaining half only keeps this single spinner
+                alive. */}
+              {isSearchLoading ? searchLoadingIndicator(t, "pb-3") : null}
               {isSearchTruncated ? (
                 // S-05: the cap is deliberate (perf), so the counter above is NOT
                 // a total. Say so explicitly instead of letting "10 pages" read

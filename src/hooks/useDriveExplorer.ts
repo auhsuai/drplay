@@ -93,16 +93,13 @@ export function useDriveExplorer(
     setSearchQuery,
     globalSearchItems,
     searchStatus,
+    searchLoading,
     searchTotalMatches,
     searchTruncated,
     searchMode,
     setSearchMode,
     searchSort,
     setSearchSort,
-    driveSearchStatus,
-    driveSearchHidden,
-    driveSearchCount,
-    driveSearchIncomplete,
   } = useDriveSearch(currentFolderId, token, accountEmail);
   const { items, isListingPending } = useDriveListing({
     currentFolderId,
@@ -286,6 +283,11 @@ export function useDriveExplorer(
     // Search lifecycle (S-03) + trimmed-query flag (S-04) re-exported for the
     // view's empty state.
     searchStatus,
+    // The hybrid search's ONE loading flag (local pending OR remote Drive
+    // pending) re-exported as-is: the view renders a single spinner and needs
+    // no provenance (which source answered, how many Drive rows joined, how
+    // many were hidden) to do it.
+    searchLoading,
     hasSearchQuery,
     // Cap bookkeeping (S-05): the result cap is deliberate, so the view needs
     // to say the list is partial instead of implying totalPages is everything.
@@ -296,13 +298,6 @@ export function useDriveExplorer(
     setSearchMode,
     searchSort,
     setSearchSort,
-    // Remote (Drive) half of hybrid search (S5/S6): the view needs its
-    // lifecycle, its honest loss counters and its visible contribution to say
-    // what the list actually contains.
-    driveSearchStatus,
-    driveSearchHidden,
-    driveSearchCount,
-    driveSearchIncomplete,
     currentPage,
     setCurrentPage,
     totalPages,
