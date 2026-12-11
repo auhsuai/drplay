@@ -98,6 +98,40 @@ saved.
   after upgrade performs one confirmation `files.get` per legacy non-playable
   candidate.
 
+## Lifecycle: logout abort, cross-tab lock, resume ordering (slice 3B)
+
+- **Abort**: each pass owns an `AbortController`; its signal reaches every
+  `fetchDrive` (merged with the 30s timeout, and the backoff `sleep` is
+  cancellable), so a logout rejects the in-flight request instead of leaving it
+  racing the wipe. `handleWorkerMessage` accepts `{type:"abort"}` without a
+  token; a pass that is running acks `SYNC_ABORTED` from `runSync`'s finally,
+  a worker with no pass acks immediately. `stopProSyncWorker()` is now async:
+  post `abort`, wait up to 1000ms for the ack, then `terminate()`. Logout awaits
+  it before deleting the token/checkpoint. An abort keeps the checkpoint (the
+  next run resumes) and posts no terminal signal. Accepted race: a page already
+  committing at abort time may land; it is account-scoped and the next sync
+  reconciles it.
+- **Cross-tab lock**: the worker runs a pass inside
+  `navigator.locks.request("drplay-prosync:<ownerEmail>", {mode:"exclusive",
+  ifAvailable:true})`. Lock held elsewhere → `SYNC_BUSY`, no request (the 60s
+  poller retries). API missing → run with the same-tab `isBusy` guard and warn
+  once; `request` throwing → warn and run (fail-safe). Note: the fallback lives
+  in the worker, not `proSyncManager`; a runtime without Web Locks in the worker
+  also lacks it on the main thread, so a main-thread fallback would not add
+  cross-tab exclusion.
+- **Resume before delta**: `startProSync` checks for a full-sync checkpoint
+  first; only when there is none does it read `startPageToken` and delta. The
+  resumed pass saves its own pinned `startToken` at the tail (replaying the
+  delta window is idempotent).
+- **Ownership between pages**: before each request the chain re-reads
+  `fullSyncCheckpoint` directly (not `readCheckpointMeta`, which deletes other
+  accounts' data) and stops silently on a `passId`/owner mismatch; the page
+  transaction is the final gate.
+- **Prefix-match probe**: `src/utils/driveQuery.probe.test.ts` (skipped without
+  `DRPLAY_PROBE_ACCESS_TOKEN`) and
+  `docs/drive-query-prefix-smoke-test.md`; never run in CI, no query change
+  until its result is reviewed.
+
 ## Tests
 
 - `src/workers/fullSync.resume.test.ts` — resume after a mid-chain failure
@@ -110,6 +144,11 @@ saved.
 - `src/workers/fullSyncSweep.test.ts` — confirmation verdicts (404, 5xx,
   network, playable, folder, trashed, nameless), account scoping, concurrency
   cap and no-network fast path.
+- `src/workers/proSync.worker.test.ts` (slice 3B additions) — abort signal
+  propagation, no write/terminal signal after abort, lock granted/held/throwing
+  and the warn-once fallback; `proSyncManager.test.ts` pins the abort handshake
+  (ack, timeout, delivery failure); `fullSync.resume.test.ts` pins
+  resume-before-delta and reload/resume sweeping.
 - `src/workers/fullSyncCheckpoint.test.ts`, `src/utils/audioQuery.test.ts` —
   checkpoint validation/roundtrip and chain-query partition.
 - `src/db/fileRows.test.ts` — pass stamp written when provided and preserved
