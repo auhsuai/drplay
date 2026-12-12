@@ -4,14 +4,16 @@
 // -> token -> create folders -> map files -> enqueue), and the per-file parent
 // id is what makes a folder upload more than "a flat pile of files": every file
 // must land in the Drive folder that mirrors its local directory, while sharing
-// ONE batch id so the panel can group them. These tests pin the order, the
-// parent mapping, the empty-folder shortcut and the busy guard.
+// ONE batch id so the panel can group them. The dropped folder itself is part of
+// the tree (the scan never reports the root), so its own name is created under
+// the caller's parent and everything else nests beneath it. These tests pin the
+// order, the parent mapping, the empty-folder shortcut and the busy guard.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { getValidToken } from "./tokenRefresh";
 import { enqueueUploads } from "./uploadQueue";
 import { resetPathGatesForTests } from "./uploadPathGate";
-import type { UploadTree } from "./uploadFolderPlan";
+import { parentDirOf, type UploadTree } from "./uploadFolderPlan";
 import {
   FolderUploadError,
   resetFolderUploadForTests,
@@ -62,6 +64,9 @@ const TOKEN = "token-secret-123";
 const ROOT_ID = "drive-parent-1";
 /** A Windows root on purpose: the file paths must be joined with `\`. */
 const FOLDER = "C:\\Music\\Live 2024";
+/** The dropped folder's own name: the Drive folder created UNDER `ROOT_ID`. */
+const FOLDER_KEY = "Live 2024";
+const FOLDER_ID = "id-root";
 
 const TREE: UploadTree = {
   dirs: ["Album", "Album/Disc 1"],
@@ -121,8 +126,9 @@ beforeEach(() => {
   });
   vi.mocked(getValidToken).mockResolvedValue(TOKEN);
   createTreeMock.mockResolvedValue({
-    Album: "id-album",
-    "Album/Disc 1": "id-disc-1",
+    [FOLDER_KEY]: FOLDER_ID,
+    [`${FOLDER_KEY}/Album`]: "id-album",
+    [`${FOLDER_KEY}/Album/Disc 1`]: "id-disc-1",
   });
 });
 
@@ -134,8 +140,13 @@ describe("startFolderUpload — the happy path", () => {
     expect(commands()).toEqual(["register_upload_path", "scan_upload_tree"]);
     expect(vi.mocked(invoke).mock.calls[1]?.[1]).toEqual({ path: FOLDER });
 
-    // 7: the dirs list is passed through, in the scan's parent-first order.
-    expect(dirsPassedToCreate()).toEqual(["Album", "Album/Disc 1"]);
+    // 7: the scan's dirs are re-rooted under the dropped folder's own name, in
+    // the scan's parent-first order (the root itself first).
+    expect(dirsPassedToCreate()).toEqual([
+      FOLDER_KEY,
+      `${FOLDER_KEY}/Album`,
+      `${FOLDER_KEY}/Album/Disc 1`,
+    ]);
     expect(createTreeMock.mock.calls[0]?.[0]).toBe(TOKEN);
     expect(createTreeMock.mock.calls[0]?.[1]).toBe(ROOT_ID);
 
@@ -162,22 +173,68 @@ describe("startFolderUpload — the happy path", () => {
       batchId: createTreeMock.mock.calls[0]?.[3],
     });
 
-    // One batch for the whole folder, and the caller's parent as the batch
-    // parent (a per-file `parentId` overrides it inside the queue).
+    // One batch for the whole folder; the batch parent is the folder created
+    // for the drop (a per-file `parentId` overrides it inside the queue).
     const batchIds = new Set(inputs.map((input) => input.batchId));
     expect(batchIds.size).toBe(1);
-    expect(vi.mocked(enqueueUploads).mock.calls[0]?.[1]).toBe(ROOT_ID);
+    expect(vi.mocked(enqueueUploads).mock.calls[0]?.[1]).toBe(FOLDER_ID);
 
     expect(outcome).toEqual({
       enqueued: 2,
       skippedFiles: 0,
       skippedEntries: 0,
       truncated: false,
-      createdFolders: 2,
+      createdFolders: 3,
     });
   });
 
-  it("keeps a file that sits at the folder root in the caller's folder", async () => {
+  it("creates the dropped folder itself under the caller's parent, then nests its subdirectories beneath it", async () => {
+    vi.mocked(invoke).mockImplementation((command: string) =>
+      command === "scan_upload_tree"
+        ? Promise.resolve({
+            dirs: ["Album", "Album/Disc 1", "Bonus"],
+            files: [{ relativePath: "Bonus/01.mp3", size: 1 }],
+            truncated: false,
+            skipped: 0,
+          })
+        : Promise.resolve(undefined),
+    );
+    createTreeMock.mockResolvedValue({
+      [FOLDER_KEY]: FOLDER_ID,
+      [`${FOLDER_KEY}/Album`]: "id-album",
+      [`${FOLDER_KEY}/Album/Disc 1`]: "id-disc-1",
+      [`${FOLDER_KEY}/Bonus`]: "id-bonus",
+    });
+
+    await startFolderUpload(FOLDER, ROOT_ID);
+
+    const dirs = dirsPassedToCreate();
+    // The dropped folder's own name first, directly under the caller's parent,
+    // then every scanned subdirectory beneath it - nothing at the top level of
+    // ROOT_ID except the folder the user dropped.
+    expect(dirs).toEqual([
+      FOLDER_KEY,
+      `${FOLDER_KEY}/Album`,
+      `${FOLDER_KEY}/Album/Disc 1`,
+      `${FOLDER_KEY}/Bonus`,
+    ]);
+    expect(createTreeMock.mock.calls[0]?.[1]).toBe(ROOT_ID);
+
+    // Parent-before-child holds by position: every key's parent is created
+    // earlier in the same list (the create step resolves parents from it).
+    for (const [index, dir] of dirs.entries()) {
+      const parent = parentDirOf(dir);
+      if (parent === "") {
+        expect(dir).toBe(FOLDER_KEY);
+        continue;
+      }
+      const parentIndex = dirs.indexOf(parent);
+      expect(parentIndex).toBeGreaterThanOrEqual(0);
+      expect(parentIndex).toBeLessThan(index);
+    }
+  });
+
+  it("puts a file that sits at the picked root inside the new folder, not the caller's", async () => {
     vi.mocked(invoke).mockImplementation((command: string) =>
       command === "scan_upload_tree"
         ? Promise.resolve({
@@ -191,14 +248,22 @@ describe("startFolderUpload — the happy path", () => {
           })
         : Promise.resolve(undefined),
     );
-    createTreeMock.mockResolvedValue({ Album: "id-album" });
+    createTreeMock.mockResolvedValue({
+      [FOLDER_KEY]: FOLDER_ID,
+      [`${FOLDER_KEY}/Album`]: "id-album",
+    });
 
     await startFolderUpload(FOLDER, ROOT_ID);
 
     const inputs = enqueuedInputs();
-    expect(inputs[0]?.parentId).toBe(ROOT_ID);
+    // The whole point of the fix: a root-level file belongs to the dropped
+    // folder itself, never dumped next to it in the caller's folder.
+    expect(inputs[0]?.parentId).toBe(FOLDER_ID);
+    expect(inputs[0]?.parentId).not.toBe(ROOT_ID);
+    // Its queue-side path stays relative to the PICKED ROOT (unchanged).
     expect(inputs[0]?.relativePath).toBe("top.mp3");
     expect(inputs[1]?.parentId).toBe("id-album");
+    expect(inputs[1]?.relativePath).toBe("Album/deep.mp3");
   });
 
   it("reports the skip counts and the truncation flag it was given", async () => {
@@ -212,7 +277,7 @@ describe("startFolderUpload — the happy path", () => {
           })
         : Promise.resolve(undefined),
     );
-    createTreeMock.mockResolvedValue({});
+    createTreeMock.mockResolvedValue({ [FOLDER_KEY]: FOLDER_ID });
 
     const outcome = await startFolderUpload(FOLDER, ROOT_ID);
 
@@ -221,7 +286,7 @@ describe("startFolderUpload — the happy path", () => {
       skippedFiles: 0,
       skippedEntries: 3,
       truncated: true,
-      createdFolders: 0,
+      createdFolders: 1,
     });
   });
 });
@@ -241,7 +306,8 @@ describe("startFolderUpload — nothing to upload", () => {
 
     const outcome = await startFolderUpload(FOLDER, ROOT_ID);
 
-    // An empty shell of folders on the user's Drive is worse than no upload.
+    // An empty shell of folders on the user's Drive is worse than no upload:
+    // not even the dropped folder's own name is created.
     expect(createTreeMock).not.toHaveBeenCalled();
     expect(enqueueUploads).not.toHaveBeenCalled();
     // No token read either: the answer needs no credentials.
@@ -311,7 +377,10 @@ describe("startFolderUpload — failures", () => {
 
   it("keeps the relative directory of a failed Drive create", async () => {
     createTreeMock.mockRejectedValue(
-      new UploadFolderCreateError("Album/Disc 1", new Error("drive said no")),
+      new UploadFolderCreateError(
+        `${FOLDER_KEY}/Album/Disc 1`,
+        new Error("drive said no"),
+      ),
     );
 
     const error = await rejectionOf(startFolderUpload(FOLDER, ROOT_ID));
@@ -320,6 +389,23 @@ describe("startFolderUpload — failures", () => {
     // Relative path only: an absolute path is not log/report material.
     expect(error.message).toContain("Album/Disc 1");
     expect(error.message).not.toContain("C:\\Music");
+    expect(enqueueUploads).not.toHaveBeenCalled();
+  });
+
+  it("surfaces a failure to create the dropped folder itself without leaking the disk path", async () => {
+    createTreeMock.mockRejectedValue(
+      new UploadFolderCreateError(FOLDER_KEY, new Error("drive said no")),
+    );
+
+    const error = await rejectionOf(startFolderUpload(FOLDER, ROOT_ID));
+
+    expect(error.code).toBe("folder_create_failed");
+    // The folder NAME is the relative path of the root: no absolute path, and
+    // the name is not repeated as "Live 2024/Live 2024".
+    expect(error.message).toContain(FOLDER_KEY);
+    expect(error.message).not.toContain("Live 2024/Live 2024");
+    expect(error.message).not.toContain("C:\\");
+    expect(error.message).not.toContain(TOKEN);
     expect(enqueueUploads).not.toHaveBeenCalled();
   });
 });

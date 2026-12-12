@@ -39,9 +39,13 @@ import { getValidToken } from "./tokenRefresh";
 //   5. batch id  - one per folder: the panel's grouping key AND the idempotency
 //                  key of the folder map, so a retry continues, not duplicates.
 //   6. create    - Drive folders, parent-before-child, map relDir -> folderId.
-//   7. map files - each file's own folder id; a file at the root keeps the
-//                  parent the caller passed in.
-//   8. enqueue   - one call, one batch.
+//                  The scan reports SUBdirectories only (never the root), so the
+//                  picked folder itself is the first entry here: dropping
+//                  "Live 2024" onto X creates "Live 2024" inside X and nests the
+//                  tree under it, rather than spilling the contents into X.
+//   7. map files - each file's own folder id; a file at the picked root belongs
+//                  to the new folder, not to the caller's parent.
+//   8. enqueue   - one call, one batch, parented at the new folder.
 //
 // Two things this module deliberately does NOT do: show a toast (the caller owns
 // the UI, and a drop of three folders would fight over one toast slot) and log
@@ -166,27 +170,41 @@ async function runFolderUpload(
   // 5. one batch id for the whole folder.
   const batchId = newBatchId();
 
-  // 6. Drive folders, parent-before-child.
+  // 6. Drive folders, parent-before-child, starting with the picked folder
+  // itself. `tree.dirs` is relative to the picked root and never contains it
+  // (see `file_upload::tree`), so dropping "Live 2024" has to create "Live 2024"
+  // under `parentId` and put the scanned dirs beneath THAT.
+  const treeDirs = [
+    folderName,
+    ...plan.dirs.map((dir) => `${folderName}/${dir}`),
+  ];
   const folderIds = await createTree(
     token,
     parentId,
-    plan,
+    treeDirs,
     batchId,
     folderName,
   );
+
+  const rootFolderId = folderIds[folderName];
+  if (rootFolderId === undefined) {
+    // `createFolderTree` answers for every directory it was handed, so a missing
+    // root means the map lost an entry: fail the batch instead of queueing the
+    // files beside (or outside) the folder the user asked for.
+    void captureError({
+      level: "error",
+      source: LOG_SOURCE,
+      message: `upload-folder-root-missing:${folderName}`,
+    });
+    throw new FolderUploadError("folder_create_failed", folderName);
+  }
 
   // 7. one queue input per file, each with ITS folder id.
-  const inputs = buildInputs(
-    folderPath,
-    folderName,
-    plan,
-    folderIds,
-    parentId,
-    batchId,
-  );
+  const inputs = buildInputs(folderPath, folderName, plan, folderIds, batchId);
 
-  // 8. one enqueue for the whole folder: one batch, one notification.
-  enqueueUploads(inputs, parentId);
+  // 8. one enqueue for the whole folder: one batch, one notification, parented
+  // at the folder that was just created for it.
+  enqueueUploads(inputs, rootFolderId);
 
   return {
     enqueued: inputs.length,
@@ -225,22 +243,25 @@ async function requireToken(folderName: string): Promise<string> {
 async function createTree(
   token: string,
   parentId: string,
-  plan: UploadFolderPlan,
+  dirs: string[],
   batchId: string,
   folderName: string,
 ): Promise<CreatedFolderMap> {
   try {
-    return await createFolderTree(token, parentId, plan.dirs, batchId);
+    return await createFolderTree(token, parentId, dirs, batchId);
   } catch (err: unknown) {
     // `createFolderTree` already logged the directory it died on; this line is
     // the batch-level record ("which folder upload failed"), with the relative
-    // path so the log stays free of the user's disk layout.
+    // path so the log stays free of the user's disk layout. The map key of the
+    // picked folder IS its name, so the root case reads as `Live 2024`, not
+    // `Live 2024/Live 2024`.
     if (err instanceof UploadFolderCreateError) {
-      throw new FolderUploadError(
-        "folder_create_failed",
-        `${folderName}/${err.relativeDir}`,
-        err,
-      );
+      const detail =
+        err.relativeDir === folderName ||
+        err.relativeDir.startsWith(`${folderName}/`)
+          ? err.relativeDir
+          : `${folderName}/${err.relativeDir}`;
+      throw new FolderUploadError("folder_create_failed", detail, err);
     }
     void captureError({
       level: "error",
@@ -254,6 +275,10 @@ async function createTree(
 /**
  * Step 7: plan entries -> queue inputs, one folder id each.
  *
+ * `relativePath` stays relative to the PICKED ROOT (that is what the panel
+ * shows), while the id comes from the map keyed by the same relative path under
+ * `folderName`; a file at the picked root belongs to the new folder itself.
+ *
  * A relative folder the map does not know is a broken invariant (the create
  * step covers every `relativeDir`), so it fails the batch instead of filing the
  * file one level up.
@@ -263,22 +288,24 @@ function buildInputs(
   folderName: string,
   plan: UploadFolderPlan,
   folderIds: CreatedFolderMap,
-  parentId: string,
   batchId: string,
 ): UploadFileInput[] {
   const inputs: UploadFileInput[] = [];
   for (const file of plan.files) {
-    const targetId =
-      file.relativeDir === "" ? parentId : folderIds[file.relativeDir];
+    const folderKey =
+      file.relativeDir === ""
+        ? folderName
+        : `${folderName}/${file.relativeDir}`;
+    const targetId = folderIds[folderKey];
     if (targetId === undefined) {
       void captureError({
         level: "error",
         source: LOG_SOURCE,
-        message: `upload-folder-map-missing:${file.relativeDir}`,
+        message: `upload-folder-map-missing:${folderKey}`,
       });
       throw new FolderUploadError(
         "folder_create_failed",
-        `no folder id for "${file.relativeDir}"`,
+        `no folder id for "${folderKey}"`,
       );
     }
     const fileName = fileNameOf(file.relativePath);
