@@ -580,6 +580,9 @@ export function FallbackEngineSection() {
       <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
         {t("settings.playback_components.section_title")}
       </h2>
+      <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
+        {t("settings.playback_engine_desc")}
+      </p>
 
       <div className="flex items-center justify-between pt-4 pb-6">
         <div className="flex items-center gap-4 min-w-0">

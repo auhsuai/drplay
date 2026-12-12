@@ -112,6 +112,9 @@ export function UploadSettingsSection() {
       <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
         {t("settings.uploads_section")}
       </h2>
+      <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
+        {t("settings.uploads_desc")}
+      </p>
 
       {/* Download location: moved here from "Preferences" (one instance, one
           hook call, same button and keys). */}

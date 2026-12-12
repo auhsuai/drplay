@@ -403,6 +403,13 @@ export function ShortcutsSection(): React.JSX.Element {
         </button>
       </div>
 
+      {/* One-line purpose, always visible: the closed section is otherwise a
+          single icon + title row, and "Review and rebind keyboard shortcuts"
+          tells a first-time user what opening it buys them. */}
+      <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
+        {t("settings.shortcuts_desc")}
+      </p>
+
       {/* WCAG 4.1.3: the recorder is a mode, and a mode must be announced. */}
       <div
         role="status"

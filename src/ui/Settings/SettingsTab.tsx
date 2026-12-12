@@ -5,6 +5,7 @@ import {
   MonitorDown,
   Eraser,
   Cloud,
+  PlayCircle,
   Tag,
   Trash2,
 } from "lucide-react";
@@ -18,9 +19,12 @@ import { FallbackEngineSection } from "./components/FallbackEngineSection";
 import { ShortcutsSection } from "./components/ShortcutsSection";
 import { SkipSegmentsSection } from "./components/SkipSegmentsSection";
 import { UploadSettingsSection } from "./components/UploadSettingsSection";
+import { WatchBarSection } from "./components/WatchBarSection";
 
 import type { ThemeType } from "../../hooks/useTheme";
 import { useState } from "react";
+import { useResumePlaybackEnabled } from "../../hooks/useDisplaySettings";
+import { setResumePlaybackEnabled } from "../../utils/displaySettings";
 import {
   isMetadataFetchEnabled,
   setMetadataFetchEnabled,
@@ -38,6 +42,25 @@ interface SettingsTabProps {
   /** Retry that unconfirmed cloud write WITHOUT re-picking the roots. */
   onRetryConfigSync: () => Promise<void>;
 }
+
+/**
+ * The page is one vertical run of topical groups, in the order a user meets
+ * them: where the music is, how it plays, how its cards look, the app's own
+ * appearance, its shortcuts, its transfers, its local data, its playback
+ * engine, and finally credits plus the error log. Each group is wrapped in
+ * `data-settings-group` so the rows can be located by topic instead of by
+ * position.
+ */
+const GROUP_CLASS = "flex flex-col gap-2";
+const GROUP_DESCRIPTION_CLASS = "text-sm text-gray-500 dark:text-gray-400 mb-2";
+
+/**
+ * The shipped switch track, shared by every toggle row on this page (minimize
+ * to tray, metadata fetch, resume playback). One literal string keeps the three
+ * switches identical; a per-row copy would drift.
+ */
+const SWITCH_TRACK_CLASS =
+  "w-11 h-6 bg-gray-200 dark:bg-[#2A2A2A] peer-focus-visible:ring-2 peer-focus-visible:ring-brand-primary/40 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-primary";
 
 export function SettingsTab({
   theme,
@@ -59,6 +82,9 @@ export function SettingsTab({
   const [metadataFetchEnabled, setMetadataFetchEnabledState] = useState(
     isMetadataFetchEnabled,
   );
+  // Same contract for the resume preference: storage is the source of truth,
+  // the hook follows writes from this or any other window.
+  const resumePlaybackEnabled = useResumePlaybackEnabled();
 
   return (
     <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto px-8 py-10 relative transition-colors duration-300">
@@ -71,10 +97,16 @@ export function SettingsTab({
         </h1>
 
         <div className="space-y-8">
-          <div className="flex flex-col gap-2">
+          {/* ---- 1. Library ------------------------------------------------
+              The roots this device reads, the state of the cloud config write,
+              and whether song details are fetched. */}
+          <div data-settings-group="library" className={GROUP_CLASS}>
             <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
               {t("settings.music_library")}
             </h2>
+            <p className={GROUP_DESCRIPTION_CLASS}>
+              {t("settings.music_library_desc")}
+            </p>
             <div className="flex items-center justify-between pt-4 pb-6">
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
@@ -127,12 +159,94 @@ export function SettingsTab({
                 </button>
               </div>
             ) : null}
+
+            {/* Metadata Fetch Setting: it decides what the LIBRARY fetch does,
+                so it belongs beside the roots rather than with the app's own
+                appearance. */}
+            <div className="flex items-center justify-between pt-4 pb-6">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
+                  <Tag className="w-6 h-6 text-brand-text" />
+                </div>
+                <div>
+                  <p className="text-base font-semibold text-gray-900 dark:text-gray-100">
+                    {t("settings.metadata_fetch")}
+                  </p>
+                </div>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <span className="sr-only">{t("settings.metadata_fetch")}</span>
+                <input
+                  type="checkbox"
+                  checked={metadataFetchEnabled}
+                  onChange={(e) => {
+                    setMetadataFetchEnabled(e.target.checked);
+                    setMetadataFetchEnabledState(e.target.checked);
+                  }}
+                  className="sr-only peer"
+                />
+                <div className={SWITCH_TRACK_CLASS}></div>
+              </label>
+            </div>
           </div>
 
-          <div className="flex flex-col gap-2">
+          {/* ---- 2. Playback ----------------------------------------------
+              How playback continues, and what the player does with podcast
+              segments. */}
+          <div data-settings-group="playback" className={GROUP_CLASS}>
             <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-              {t("settings.preferences")}
+              {t("settings.playback")}
             </h2>
+            <p className={GROUP_DESCRIPTION_CLASS}>
+              {t("settings.playback_desc")}
+            </p>
+
+            {/* Resume behaviour: the same one-row preference it always was,
+                now sitting with the player behaviour it affects. */}
+            <div className="flex items-center justify-between pt-4 pb-6">
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
+                  <PlayCircle className="w-6 h-6 text-brand-text" />
+                </div>
+                <div>
+                  <p className="text-base font-semibold text-gray-900 dark:text-gray-100">
+                    {t("settings.resume_on_play")}
+                  </p>
+                </div>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <span className="sr-only">{t("settings.resume_on_play")}</span>
+                <input
+                  type="checkbox"
+                  checked={resumePlaybackEnabled}
+                  onChange={(e) => {
+                    setResumePlaybackEnabled(e.target.checked);
+                  }}
+                  className="sr-only peer"
+                />
+                <div className={SWITCH_TRACK_CLASS}></div>
+              </label>
+            </div>
+
+            <SkipSegmentsSection />
+          </div>
+
+          {/* ---- 3. Song card ---------------------------------------------
+              Where the watched-progress bar appears; the section owns its own
+              heading and description. */}
+          <div data-settings-group="song-card" className={GROUP_CLASS}>
+            <WatchBarSection />
+          </div>
+
+          {/* ---- 4. Appearance --------------------------------------------- */}
+          <div data-settings-group="appearance" className={GROUP_CLASS}>
+            <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
+              {t("settings.appearance")}
+            </h2>
+            <p className={GROUP_DESCRIPTION_CLASS}>
+              {t("settings.appearance_desc")}
+            </p>
+
             <div className="flex items-center justify-between pt-4 pb-6">
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
@@ -185,57 +299,29 @@ export function SettingsTab({
                   }}
                   className="sr-only peer"
                 />
-                <div className="w-11 h-6 bg-gray-200 dark:bg-[#2A2A2A] peer-focus-visible:ring-2 peer-focus-visible:ring-brand-primary/40 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-primary"></div>
+                <div className={SWITCH_TRACK_CLASS}></div>
               </label>
             </div>
+          </div>
 
-            {/* Download Location: moved into the "Uploads" section, which owns
-                every transfer setting now (see UploadSettingsSection). One
-                instance only — the row is not duplicated here. */}
-
-            {/* Metadata Fetch Setting */}
-            <div className="flex items-center justify-between pt-4 pb-6">
-              <div className="flex items-center gap-4">
-                <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
-                  <Tag className="w-6 h-6 text-brand-text" />
-                </div>
-                <div>
-                  <p className="text-base font-semibold text-gray-900 dark:text-gray-100">
-                    {t("settings.metadata_fetch")}
-                  </p>
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <span className="sr-only">{t("settings.metadata_fetch")}</span>
-                <input
-                  type="checkbox"
-                  checked={metadataFetchEnabled}
-                  onChange={(e) => {
-                    setMetadataFetchEnabled(e.target.checked);
-                    setMetadataFetchEnabledState(e.target.checked);
-                  }}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-gray-200 dark:bg-[#2A2A2A] peer-focus-visible:ring-2 peer-focus-visible:ring-brand-primary/40 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-primary"></div>
-              </label>
-            </div>
-
-            {/* Playback-behaviour preference: it sits with the other one-row
-                preferences (above the shortcuts list, which owns the bulk of
-                the block) so the collapsed page reads as a list of options
-                followed by one long table. */}
-            <SkipSegmentsSection />
-
+          {/* ---- 5. Shortcuts ---------------------------------------------- */}
+          <div data-settings-group="shortcuts" className={GROUP_CLASS}>
             <ShortcutsSection />
           </div>
 
-          <UploadSettingsSection />
+          {/* ---- 6. Uploads & downloads ------------------------------------ */}
+          <div data-settings-group="uploads" className={GROUP_CLASS}>
+            <UploadSettingsSection />
+          </div>
 
-          {/* Data Management */}
-          <div className="flex flex-col gap-2">
+          {/* ---- 7. Data & storage ----------------------------------------- */}
+          <div data-settings-group="data" className={GROUP_CLASS}>
             <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
               {t("settings.data_management")}
             </h2>
+            <p className={GROUP_DESCRIPTION_CLASS}>
+              {t("settings.data_storage_desc")}
+            </p>
             <div className="flex items-center justify-between pt-4 pb-6">
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
@@ -281,11 +367,22 @@ export function SettingsTab({
             </div>
           </div>
 
-          <FallbackEngineSection />
+          {/* ---- 8. Playback engine ---------------------------------------- */}
+          <div data-settings-group="engine" className={GROUP_CLASS}>
+            <FallbackEngineSection />
+          </div>
 
-          <CreditsSection />
-
-          <ErrorLogSection />
+          {/* ---- 9. About & error log -------------------------------------- */}
+          <div data-settings-group="about" className={GROUP_CLASS}>
+            <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
+              {t("settings.about")}
+            </h2>
+            <p className={GROUP_DESCRIPTION_CLASS}>
+              {t("settings.about_desc")}
+            </p>
+            <CreditsSection />
+            <ErrorLogSection />
+          </div>
         </div>
 
         <CacheManagerModal

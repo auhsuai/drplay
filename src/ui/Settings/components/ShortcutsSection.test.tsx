@@ -861,3 +861,30 @@ describe("ShortcutsSection - the section disclosure", () => {
     expect(writeMock).not.toHaveBeenCalled();
   });
 });
+
+describe("ShortcutsSection - the section description", () => {
+  beforeEach(() => {
+    writeMock.mockClear();
+    readMock.mockReturnValue({});
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("shows the description under the header row even while the panel is closed", () => {
+    render(<ShortcutsSection />);
+
+    const toggle = screen.getByTestId("shortcuts-section-toggle");
+    const description = screen.getByText(en.settings.shortcuts_desc);
+
+    // The closed section is still ONE disclosure row plus its one-line
+    // description: the copy must be visible before opening anything.
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(description).toBeTruthy();
+    expect(
+      toggle.compareDocumentPosition(description) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+});

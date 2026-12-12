@@ -618,3 +618,130 @@ describe("SettingsTab upload transfer settings", () => {
     ).toContain("16 MiB");
   });
 });
+
+// The page is organised as nine topical groups in a fixed order, each one
+// addressable by data-settings-group so its rows can be asserted in place
+// instead of by global query.
+const SETTINGS_GROUP_ORDER = [
+  "library",
+  "playback",
+  "song-card",
+  "appearance",
+  "shortcuts",
+  "uploads",
+  "data",
+  "engine",
+  "about",
+] as const;
+
+describe("SettingsTab groups", () => {
+  const RESUME_KEY = "drplay_resume_from_last_position";
+
+  beforeEach(() => {
+    localStorage.clear();
+    getEffectiveDownloadPath.mockReset();
+    getEffectiveDownloadPath.mockResolvedValue("");
+    captureErrorMocks.captureError.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  function group(id: (typeof SETTINGS_GROUP_ORDER)[number]): HTMLElement {
+    const element = document.querySelector<HTMLElement>(
+      `[data-settings-group="${id}"]`,
+    );
+    if (element === null) throw new Error(`missing settings group: ${id}`);
+    return element;
+  }
+
+  it("renders the nine groups in the approved order", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    const rendered = [
+      ...document.querySelectorAll("[data-settings-group]"),
+    ].map((element) => element.getAttribute("data-settings-group"));
+
+    expect(rendered).toEqual([...SETTINGS_GROUP_ORDER]);
+  });
+
+  it("keeps the metadata toggle inside the library group", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    expect(
+      within(group("library")).getByRole("checkbox", {
+        name: en.settings.metadata_fetch,
+      }),
+    ).toBeTruthy();
+  });
+
+  it("carries the resume toggle inside the playback group and persists it", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    const checkbox = within(group("playback")).getByRole<HTMLInputElement>(
+      "checkbox",
+      { name: en.settings.resume_on_play },
+    );
+    expect(checkbox.checked).toBe(true);
+
+    fireEvent.click(checkbox);
+    expect(localStorage.getItem(RESUME_KEY)).toBe("false");
+    expect(checkbox.checked).toBe(false);
+
+    fireEvent.click(checkbox);
+    expect(localStorage.getItem(RESUME_KEY)).toBe("true");
+    expect(checkbox.checked).toBe(true);
+  });
+
+  it("renders the six watch-bar switches inside the song-card group", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    expect(within(group("song-card")).getAllByRole("checkbox")).toHaveLength(6);
+  });
+
+  it("drops the old LIBRARY DISPLAY block and its per-location labels", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    expect(
+      document.querySelector('[data-testid="library-display-section"]'),
+    ).toBeNull();
+    expect(screen.queryByText(/Date column in/)).toBeNull();
+  });
+
+  it("shows one description line per inline group", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    expect(
+      within(group("library")).getByText(en.settings.music_library_desc),
+    ).toBeTruthy();
+    expect(
+      within(group("playback")).getByText(en.settings.playback_desc),
+    ).toBeTruthy();
+    expect(
+      within(group("song-card")).getByText(en.settings.song_card_desc),
+    ).toBeTruthy();
+    expect(
+      within(group("appearance")).getByText(en.settings.appearance_desc),
+    ).toBeTruthy();
+    expect(
+      within(group("uploads")).getByText(en.settings.uploads_desc),
+    ).toBeTruthy();
+    expect(
+      within(group("shortcuts")).getByText(en.settings.shortcuts_desc),
+    ).toBeTruthy();
+    expect(
+      within(group("data")).getByText(en.settings.data_storage_desc),
+    ).toBeTruthy();
+    expect(
+      within(group("about")).getByText(en.settings.about_desc),
+    ).toBeTruthy();
+  });
+
+  it("retires the Preferences heading", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    expect(screen.queryByText("Preferences")).toBeNull();
+  });
+});

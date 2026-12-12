@@ -255,7 +255,22 @@ describe("FallbackEngineSection — mount and copy", () => {
     ).toBe("Playback components");
   });
 
-  // (2) All user-facing strings resolve from localization (no raw keys).
+  // (2) The section explains itself in one line under the heading.
+  it("states what the section is for under its heading", () => {
+    render(<FallbackEngineSection />);
+
+    const heading = screen.getByRole("heading", {
+      name: "Playback components",
+    });
+    const description = screen.getByText(en.settings.playback_engine_desc);
+
+    expect(
+      heading.compareDocumentPosition(description) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  // (3) All user-facing strings resolve from localization (no raw keys).
   it("shows real English copy and never a raw i18n key", async () => {
     render(<FallbackEngineSection />);
 
