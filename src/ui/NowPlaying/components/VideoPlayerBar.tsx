@@ -6,6 +6,7 @@ import { SeekBar } from "../../components/SeekBar";
 import { TransportControls } from "../../PlayerBar/TransportControls";
 import { VolumeSlider } from "../../PlayerBar/VolumeSlider";
 import type { VideoMenuAnchor } from "../../../player/useVideoMenu";
+import type { ChromeHoverHandlers } from "../../../player/useFullscreenChrome";
 import { VideoTimeDisplay } from "./VideoTimeDisplay";
 
 /** The sections the bar's buttons can open (a subset of the right-click menu). */
@@ -47,6 +48,14 @@ export interface VideoPlayerBarProps {
    * renders exactly the pre-fullscreen bar.
    */
   chromeVisible?: boolean | undefined;
+  /**
+   * "The pointer is resting on the bar" handlers, owned by useFullscreenChrome
+   * (App) and threaded down like `chromeVisible`. Spread onto the bar ROOT: a
+   * pointer that rests here emits no activity, so without this the countdown
+   * would fade the bar out — and `pointer-events-none` would then eat the click
+   * under the cursor. Ignored outside fullscreen (the hook is inert there).
+   */
+  chromeHoverHandlers?: ChromeHoverHandlers | undefined;
 }
 
 /**
@@ -78,6 +87,7 @@ export function VideoPlayerBar({
   onOpenMenu,
   active = true,
   chromeVisible = true,
+  chromeHoverHandlers,
 }: VideoPlayerBarProps) {
   const { t } = useTranslation();
 
@@ -107,7 +117,15 @@ export function VideoPlayerBar({
     : "w-full flex flex-nowrap items-center gap-2 px-3 py-2 shrink-0 z-20 relative bg-white dark:bg-[#202124] border-t border-gray-200 dark:border-[#2A2A2A] opacity-100";
 
   return (
-    <div data-testid="video-player-bar" className={barClass}>
+    <div
+      data-testid="video-player-bar"
+      // Marks the bar as a CONTROL for the hide-time hit test (see
+      // useFullscreenChrome): enter/leave cannot fire for a bar that only
+      // becomes hittable under a stationary pointer.
+      data-chrome-surface=""
+      className={barClass}
+      {...chromeHoverHandlers}
+    >
       <TransportControls
         currentTrack={currentTrack}
         isPlaying={isPlaying}

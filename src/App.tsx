@@ -302,9 +302,10 @@ function App() {
   // `isPlayerFullscreen` and the player command context, so the keyboard path,
   // the bar buttons and the pointer path all feed the same instance — no
   // second timer or state anywhere else.
-  const { chromeVisible, revealChrome, setMenuOpen } = useFullscreenChrome({
-    isFullscreen: isPlayerFullscreen,
-  });
+  const { chromeVisible, revealChrome, setMenuOpen, chromeHoverHandlers } =
+    useFullscreenChrome({
+      isFullscreen: isPlayerFullscreen,
+    });
 
   // Cursor auto-hide lives in its own hook (see useAutoHideCursor) so the
   // fullscreen chrome policy and its tests stay untouched. The reveal is
@@ -654,6 +655,7 @@ function App() {
         onOpenVideoMenuAt={stableOpenVideoMenuAtPoint}
         chromeVisible={chromeVisible}
         onRevealChrome={revealChrome}
+        chromeHoverHandlers={chromeHoverHandlers}
         isPipActive={isPipActive}
       />
 

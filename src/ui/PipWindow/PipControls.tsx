@@ -179,6 +179,11 @@ export function PipControls({
   return (
     <div
       data-testid="pip-controls"
+      // Marks the whole chrome as a CONTROL for the hide-time hit test (see
+      // usePipChromeAutoHide): while hidden this root is `pointer-events-none`
+      // + `inert`, so a flick onto the trio only reveals the chrome and never
+      // fires a pointerenter — the hit test is the only truth left.
+      data-pip-chrome=""
       className={`pointer-events-none absolute inset-0 z-20 ${
         compact ? "transition-none" : "transition-opacity duration-200"
       } ${controlsVisible ? "opacity-100" : "opacity-0"}`}
@@ -214,6 +219,12 @@ export function PipControls({
             // the group off both bars there without shrinking the hit boxes.
             compact ? "gap-3" : "gap-8"
           }`}
+          // The trio is chrome, so it suspends the auto-hide exactly like the
+          // two bars: a pointer resting on play/pause produces no activity, and
+          // without this the whole chrome (this button included) faded out and
+          // went `inert` under the cursor after one idle window.
+          onPointerEnter={onChromeEnter}
+          onPointerLeave={onChromeLeave}
         >
           <button
             type="button"

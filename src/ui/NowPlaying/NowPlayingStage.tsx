@@ -12,6 +12,7 @@ import { VolumeSlider } from "../PlayerBar/VolumeSlider";
 import { ErrorToast } from "../PlayerBar/ErrorToast";
 import type { MenuSection } from "../../player/menuModel";
 import type { VideoMenuAnchor } from "../../player/useVideoMenu";
+import type { ChromeHoverHandlers } from "../../player/useFullscreenChrome";
 import type { NowPlayingViewModel } from "./useNowPlayingViewModel";
 
 /**
@@ -44,6 +45,14 @@ export interface NowPlayingStageChrome {
   chromeVisible: boolean;
   onToggleFullscreen?: (() => void) | undefined;
   onRevealChrome?: (() => void) | undefined;
+  /**
+   * "The pointer is resting on a chrome control" handlers, spread onto the two
+   * controls that float over the picture (the floating bar root and the
+   * collapse chevron wrapper). Keeps the chrome up while the pointer is on
+   * them; not applied to the video column, so hovering the picture still lets
+   * the chrome hide after the idle window.
+   */
+  chromeHoverHandlers?: ChromeHoverHandlers | undefined;
   onBack: () => void;
 }
 
@@ -82,6 +91,7 @@ export function NowPlayingStage({
     chromeVisible,
     onToggleFullscreen,
     onRevealChrome,
+    chromeHoverHandlers,
     onBack,
   } = chrome;
   const { onOpenPlayerMenu, onOpenVideoMenuAt } = menu;
@@ -144,6 +154,12 @@ export function NowPlayingStage({
             ? "opacity-0 pointer-events-none"
             : "opacity-100"
         }`}
+        // The chevron is a control that floats over the picture, so it carries
+        // the same hover suspension as the bar: the fade must not start while
+        // the pointer is on it. The marker is what the hide-time hit test
+        // resolves against.
+        data-chrome-surface=""
+        {...chromeHoverHandlers}
       >
         <button
           onClick={onBack}
@@ -236,6 +252,7 @@ export function NowPlayingStage({
             onOpenMenu={onOpenPlayerMenu}
             active={isOpen}
             chromeVisible={chromeVisible}
+            chromeHoverHandlers={chromeHoverHandlers}
           />
         </div>
       ) : (

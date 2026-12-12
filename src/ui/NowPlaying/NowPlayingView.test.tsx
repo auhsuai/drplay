@@ -238,6 +238,38 @@ describe("NowPlayingView collapse button on VIDEO + fullscreen chrome", () => {
     expect(wrapper.className).toContain("opacity-100");
     expect(wrapper.className).not.toContain("pointer-events-none");
   });
+
+  it("forwards chromeHoverHandlers to the bar root and the collapse wrapper, never the picture", () => {
+    const chromeHoverHandlers = {
+      onPointerEnter: vi.fn(),
+      onPointerLeave: vi.fn(),
+    };
+    render(
+      <NowPlayingView
+        {...baseProps()}
+        currentTrack={VIDEO_TRACK}
+        isFullscreen
+        chromeHoverHandlers={chromeHoverHandlers}
+      />,
+    );
+
+    const bar = screen.getByTestId("video-player-bar");
+    fireEvent.pointerEnter(bar);
+    expect(chromeHoverHandlers.onPointerEnter).toHaveBeenCalledTimes(1);
+    fireEvent.pointerLeave(bar);
+    expect(chromeHoverHandlers.onPointerLeave).toHaveBeenCalledTimes(1);
+
+    // The collapse chevron is a control too: same handlers on its wrapper.
+    const wrapper = closeWrapper();
+    fireEvent.pointerEnter(wrapper);
+    expect(chromeHoverHandlers.onPointerEnter).toHaveBeenCalledTimes(2);
+    fireEvent.pointerLeave(wrapper);
+    expect(chromeHoverHandlers.onPointerLeave).toHaveBeenCalledTimes(2);
+
+    // The picture is NOT a control: hovering it must let the chrome hide.
+    fireEvent.pointerEnter(screen.getByTestId("video-area"));
+    expect(chromeHoverHandlers.onPointerEnter).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("NowPlayingView full-screen error surface (P2-12-6)", () => {

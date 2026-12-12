@@ -10,6 +10,7 @@ import { SeekLabelHostContext } from "./components/seekLabelPlacement";
 import type { PlayMode, Track } from "../types";
 import type { MenuSection } from "../player/menuModel";
 import type { VideoMenuAnchor } from "../player/useVideoMenu";
+import type { ChromeHoverHandlers } from "../player/useFullscreenChrome";
 
 interface NowPlayingOverlayProps {
   isOpen: boolean;
@@ -35,6 +36,11 @@ interface NowPlayingOverlayProps {
   chromeVisible?: boolean | undefined;
   /** Player activity inside the video area reveals the chrome. */
   onRevealChrome?: (() => void) | undefined;
+  /**
+   * "The pointer is resting on a chrome control" seam, owned by the same hook.
+   * Suspends the auto-hide so the control under the cursor stays clickable.
+   */
+  chromeHoverHandlers?: ChromeHoverHandlers | undefined;
   /** The PiP window owns the native video surface (see NowPlayingView). */
   isPipActive?: boolean;
 }
@@ -57,6 +63,7 @@ export function NowPlayingOverlay({
   onOpenVideoMenuAt,
   chromeVisible,
   onRevealChrome,
+  chromeHoverHandlers,
   isPipActive = false,
 }: NowPlayingOverlayProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -213,6 +220,7 @@ export function NowPlayingOverlay({
           onOpenVideoMenuAt={onOpenVideoMenuAt}
           chromeVisible={chromeVisible}
           onRevealChrome={onRevealChrome}
+          chromeHoverHandlers={chromeHoverHandlers}
           isPipActive={isPipActive}
         />
       </SeekLabelHostContext.Provider>

@@ -298,6 +298,22 @@ function transportButton(): HTMLButtonElement {
   return button;
 }
 
+/** The view root, i.e. the element a pointer over the VIDEO targets. */
+function pipRoot(): HTMLElement {
+  const root = document.querySelector<HTMLElement>("[role='presentation']");
+  if (root === null) throw new Error("expected the PiP root");
+  return root;
+}
+
+/** jsdom has no hit test; aim the hook's `elementFromPoint` at `element`. */
+function hitTestReturns(element: Element | null): void {
+  Object.defineProperty(document, "elementFromPoint", {
+    value: () => element,
+    configurable: true,
+    writable: true,
+  });
+}
+
 function hasIcon(root: HTMLElement, icon: string): boolean {
   return root.querySelector(`.lucide-${icon}`) !== null;
 }
@@ -342,6 +358,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  // `hitTestReturns` installs an own property; jsdom has no native one to fall
+  // back to, so deleting it restores the "no hit test available" state.
+  Reflect.deleteProperty(document, "elementFromPoint");
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -698,6 +717,79 @@ describe("PipWindowView chrome auto-hide", () => {
     act(() => {
       vi.advanceTimersByTime(2);
     });
+    expect(controls.className).toContain("opacity-0");
+  });
+
+  it("keeps the chrome up while the pointer rests on the centred transport trio", async () => {
+    // Same ordering rule as above: the countdown is armed by a mount effect, so
+    // the fake timers must be installed BEFORE the mount.
+    vi.useFakeTimers();
+    await mountView();
+
+    const controls = screen.getByTestId("pip-controls");
+    const button = transportButton();
+
+    fireEvent.pointerEnter(button);
+    act(() => {
+      vi.advanceTimersByTime(1_100);
+    });
+
+    // Resting on play/pause must not hide (nor inert) the button under the
+    // cursor: the trio is part of the chrome the pointer is on.
+    expect(controls.className).not.toContain("opacity-0");
+    expect(controls.hasAttribute("inert")).toBe(false);
+
+    fireEvent.pointerLeave(button);
+    act(() => {
+      vi.advanceTimersByTime(1_100);
+    });
+    expect(controls.className).toContain("opacity-0");
+    expect(controls.hasAttribute("inert")).toBe(true);
+  });
+
+  it("keeps the chrome up when a flick makes the trio hittable under a stationary pointer", async () => {
+    vi.useFakeTimers();
+    await mountView();
+
+    const controls = screen.getByTestId("pip-controls");
+    act(() => {
+      vi.advanceTimersByTime(1_100);
+    });
+    expect(controls.className).toContain("opacity-0");
+
+    // While hidden the chrome is `pointer-events-none` + `inert`, so this ONE
+    // flick landed on the VIDEO: it revealed the chrome and fired no
+    // pointerenter on the trio. The pointer then stops for good — enter/leave
+    // can never learn the truth, only the hit test at fire time can.
+    hitTestReturns(transportButton());
+    fireEvent.pointerMove(pipRoot());
+
+    act(() => {
+      vi.advanceTimersByTime(1_100 * 10);
+    });
+
+    expect(controls.className).not.toContain("opacity-0");
+    expect(controls.hasAttribute("inert")).toBe(false);
+  });
+
+  it("still hides after one window when the flick landed on the video", async () => {
+    vi.useFakeTimers();
+    await mountView();
+
+    const controls = screen.getByTestId("pip-controls");
+    act(() => {
+      vi.advanceTimersByTime(1_100);
+    });
+    expect(controls.className).toContain("opacity-0");
+
+    hitTestReturns(pipRoot());
+    fireEvent.pointerMove(pipRoot());
+    expect(controls.className).not.toContain("opacity-0");
+
+    act(() => {
+      vi.advanceTimersByTime(1_100);
+    });
+
     expect(controls.className).toContain("opacity-0");
   });
 });

@@ -4,6 +4,7 @@ import { memo } from "react";
 
 import type { MenuSection } from "../../player/menuModel";
 import type { VideoMenuAnchor } from "../../player/useVideoMenu";
+import type { ChromeHoverHandlers } from "../../player/useFullscreenChrome";
 import { NowPlayingEmptyState } from "./NowPlayingEmptyState";
 import { NowPlayingStage } from "./NowPlayingStage";
 import { useNowPlayingViewModel } from "./useNowPlayingViewModel";
@@ -63,6 +64,13 @@ interface NowPlayingViewProps {
    */
   onRevealChrome?: (() => void) | undefined;
   /**
+   * "The pointer is resting on a chrome control" seam (bar root + collapse
+   * chevron). Suspends useFullscreenChrome's auto-hide so the control under the
+   * cursor is not faded out from under the click. Deliberately NOT on the video
+   * column: the picture is not a control.
+   */
+  chromeHoverHandlers?: ChromeHoverHandlers | undefined;
+  /**
    * The PiP window currently OWNS the native video surface. This window then
    * has nothing to measure or show: the picture lives in another window, and
    * mounting a second `VideoSurface` here would toggle the global
@@ -93,6 +101,7 @@ export const NowPlayingView = memo(function NowPlayingView({
   onOpenVideoMenuAt,
   chromeVisible = true,
   onRevealChrome,
+  chromeHoverHandlers,
   isPipActive = false,
 }: NowPlayingViewProps) {
   const vm = useNowPlayingViewModel({
@@ -155,6 +164,7 @@ export const NowPlayingView = memo(function NowPlayingView({
         chromeVisible,
         onToggleFullscreen,
         onRevealChrome,
+        chromeHoverHandlers,
         onBack,
       }}
       menu={{

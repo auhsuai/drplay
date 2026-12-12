@@ -10,6 +10,42 @@ const CONTROLS_HIDE_MS = 1_000;
 /** Below this viewport height the fixed-px overlays would cover most of the
  *  picture, so the PiP chrome switches to a single compact row. */
 const COMPACT_HEIGHT_PX = 340;
+/**
+ * Marks the one chrome root in this document (the `pip-controls` node, which
+ * owns `aria-hidden`/`inert`/the fade). The hide-time hit test resolves the
+ * pointer against it, so the selector is a named constant — never a magic string
+ * at a call site.
+ */
+const PIP_CHROME_SELECTOR = "[data-pip-chrome]";
+
+/** Last known pointer position, in CSS px, relative to the viewport. */
+interface PointerPoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Is the recorded pointer position over the PiP chrome RIGHT NOW?
+ *
+ * WHY a hit test: while hidden the chrome root is `pointer-events-none` and
+ * `inert`, so a flick that lands where the transport trio is hits the VIDEO and
+ * reveals the chrome without ever firing a `pointerenter` on the trio. The
+ * pointer then never moves again, and enter/leave (the fast path) can never
+ * learn the truth. This is the authoritative check at fire time.
+ *
+ * When the chrome is hidden the hit test resolves to the video (the root takes
+ * no pointer events), so this fallback can never pin a hidden chrome open; and
+ * with no recorded point (never moved, or the pointer left the document) it
+ * answers "no evidence" rather than "hovered".
+ */
+function isPointOnPipChrome(point: PointerPoint | null): boolean {
+  if (point === null) return false;
+  // Belt and braces: jsdom (and any environment without hit testing) has no
+  // `elementFromPoint`; "no hit test" must degrade to "no evidence".
+  if (typeof document.elementFromPoint !== "function") return false;
+  const hit = document.elementFromPoint(point.x, point.y);
+  return hit instanceof Element && hit.closest(PIP_CHROME_SELECTOR) !== null;
+}
 
 export interface PipChromeAutoHide {
   /** Attach to the view's root element: the idle countdown refuses to hide the
@@ -41,6 +77,8 @@ export function usePipChromeAutoHide(): PipChromeAutoHide {
     () => window.innerHeight <= COMPACT_HEIGHT_PX,
   );
   const hideTimerRef = useRef<number | null>(null);
+  // Last pointer position, read only by the hide-time hit test.
+  const pointerPointRef = useRef<PointerPoint | null>(null);
 
   const scheduleHide = useCallback(() => {
     if (hideTimerRef.current !== null) {
@@ -48,6 +86,15 @@ export function usePipChromeAutoHide(): PipChromeAutoHide {
     }
     const run = (): void => {
       hideTimerRef.current = null;
+      // THE hide decision: the trio's enter/leave is only the fast path, because
+      // the chrome can become hittable under a pointer that never moves again
+      // (`inert` + `pointer-events-none` while hidden means the flick lands on
+      // the video and fires no enter). Still on the chrome => keep a full window
+      // running instead of fading the control out under the cursor.
+      if (isPointOnPipChrome(pointerPointRef.current)) {
+        hideTimerRef.current = window.setTimeout(run, CONTROLS_HIDE_MS);
+        return;
+      }
       const active = document.activeElement;
       const focusInside =
         active instanceof HTMLElement &&
@@ -84,6 +131,30 @@ export function usePipChromeAutoHide(): PipChromeAutoHide {
       }
     };
   }, [scheduleHide]);
+
+  // Where the pointer is, for the hide-time hit test above. Mount-scoped, like
+  // every other listener in this hook: removed with the view, and the recorded
+  // point is cleared on teardown so a stale one can never survive into a later
+  // chrome lifecycle. Leaving the document clears the point too — after that the
+  // window has no pointer position to answer from.
+  useEffect(() => {
+    const onPointerMove = (event: PointerEvent): void => {
+      pointerPointRef.current = { x: event.clientX, y: event.clientY };
+    };
+    const onLeaveDocument = (): void => {
+      pointerPointRef.current = null;
+    };
+    window.addEventListener("pointermove", onPointerMove);
+    document.documentElement.addEventListener("pointerleave", onLeaveDocument);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      document.documentElement.removeEventListener(
+        "pointerleave",
+        onLeaveDocument,
+      );
+      pointerPointRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (): void => {
