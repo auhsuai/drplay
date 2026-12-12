@@ -153,6 +153,10 @@ const { fakeController } = vi.hoisted(() => {
     on: vi.fn(),
     getDuration: vi.fn(() => 0),
     getCurrentTime: vi.fn(() => 0),
+    // The shared time read-out (PlayerTimeLabels) asks the engine which track
+    // it is really on before borrowing its clock — same contract as
+    // VideoTimeDisplay. No engine track here, so no seed.
+    getCurrentTrackId: vi.fn<() => string | null>(() => null),
     getBuffered: vi.fn(),
     seek: vi.fn(),
     playTrack: vi.fn(),
@@ -2124,37 +2128,145 @@ describe("TransportControls accessible names (P2-01-7 + P2-12-1 parity)", () => 
   });
 });
 
-describe("PlayerBar seek rail is the top variant (edge-to-edge at the bar's top edge)", () => {
-  it("T7: renders an absolute full-width root, a downward-only hit area and hidden clocks", () => {
-    renderPlayer();
-    // Slice A: hover grow + pointer cursor are gated on a seekable track, so
-    // the hover class only exists once a duration is known.
+describe("PlayerBar time read-outs (existing transport row, rail untouched)", () => {
+  /** rail ← SeekBar root (absolute) ← the bar's centre column. */
+  function seek() {
+    const rail = screen.getByTestId("buffer-fill").parentElement as HTMLElement;
+    return { rail, seekRoot: rail.parentElement as HTMLElement };
+  }
+
+  it("T7a: the rail is unchanged — pinned to the bar's top edge as the column's LAST child", () => {
+    const { container } = renderPlayer();
     act(() => {
-      fakeController._emit("timeupdate", { currentTime: 0, duration: 240 });
+      fakeController._emit("timeupdate", { currentTime: 30, duration: 240 });
     });
 
-    const rail = screen.getByTestId("buffer-fill").parentElement as HTMLElement;
-    const root = rail.parentElement as HTMLElement;
+    const barRoot = container.firstElementChild as HTMLElement;
+    const middle = barRoot.children[1] as HTMLElement;
+    const { rail, seekRoot } = seek();
+    const seekClasses = seekRoot.className.split(" ");
+    const rootClasses = barRoot.className.split(" ");
+
+    expect(seekClasses).toContain("absolute");
+    expect(seekClasses).toContain("inset-x-0");
+    expect(seekClasses).toContain("top-0");
+    expect(seekClasses).toContain("flex");
+    expect(seekClasses).toContain("w-full");
+    expect(seekClasses).not.toContain("min-w-0");
+    // Nothing may be stacked below the rail: as the column's last child it
+    // keeps its y=0 line on the bar's top edge.
+    expect(seekRoot).toBe(middle.lastElementChild);
+
+    // No vertical band was introduced anywhere on the way down.
+    const middleClasses = middle.className.split(" ");
+    expect(middleClasses.some((c) => /^(pt|pb|py)-/.test(c))).toBe(false);
+    expect(rootClasses).not.toContain("pt-5");
+    expect(rootClasses.some((c) => /^(pt|pb|py)-/.test(c))).toBe(false);
+    expect(rootClasses).toContain("grid");
+    expect(rootClasses).toContain("grid-cols-[1fr_auto_1fr]");
+
+    // The rail keeps its downward-only hit area on the top edge.
     const railClasses = rail.className.split(" ");
-    const rootClasses = root.className.split(" ");
-
-    expect(rootClasses).toContain("absolute");
-    expect(rootClasses).toContain("inset-x-0");
-    expect(rootClasses).toContain("top-0");
-
-    expect(railClasses).toContain("h-1");
-    expect(railClasses).toContain("hover:h-1.5");
-    expect(railClasses).toContain("transition-[height]");
     expect(railClasses).toContain("before:top-0");
     expect(railClasses).toContain("before:h-3");
-    expect(railClasses).not.toContain("-inset-y-[9px]");
+  });
 
-    const startClock = rail.previousElementSibling as HTMLElement;
-    const endClock = rail.nextElementSibling as HTMLElement;
-    expect(startClock.tagName).toBe("SPAN");
-    expect(endClock.tagName).toBe("SPAN");
-    expect(startClock.className.split(" ")).toContain("hidden");
-    expect(endClock.className.split(" ")).toContain("hidden");
+  it("T7b: both labels ride the transport's OWN row (elapsed left, total right, Play still centred)", () => {
+    renderPlayer();
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 30, duration: 240 });
+    });
+
+    const elapsed = screen.getByTestId("player-time-elapsed");
+    const total = screen.getByTestId("player-time-total");
+    expect(elapsed.textContent).toBe("0:30");
+    expect(total.textContent).toBe("4:00");
+
+    const row = elapsed.parentElement as HTMLElement;
+    const play = screen.getByRole("button", { name: en.player.play });
+    expect(row.contains(play)).toBe(true);
+    expect(row.children).toHaveLength(3);
+    const transport = screen.getByRole("button", { name: en.player.prev })
+      .parentElement?.parentElement as HTMLElement;
+    for (const child of [elapsed, total, transport]) {
+      expect(Array.from(row.children)).toContain(child);
+    }
+    // Play is the middle cell of that transport grid.
+    expect(transport.children[1]).toBe(play);
+
+    // `order-*` pins the labels to the row's two ends around the transport.
+    expect(elapsed.className.split(" ")).toContain("order-first");
+    expect(total.className.split(" ")).toContain("order-last");
+    for (const label of [elapsed, total]) {
+      expect(label.className.split(" ")).toContain("text-xs");
+      expect(label.className).toContain("tabular-nums");
+      expect(label.className).toContain("whitespace-nowrap");
+      expect(label.className).toContain("shrink-0");
+    }
+    expect(row.textContent).not.toContain("/");
+    // Equal boxes: the two ends of the cluster mirror each other exactly.
+    expect(elapsed.style.minWidth).toBe("max(52px, 5ch)");
+    expect(total.style.minWidth).toBe("max(52px, 5ch)");
+  });
+
+  it("T7c: both boxes are sized from the total, so a tick (9:59 -> 10:00) cannot move anything", () => {
+    renderPlayer();
+    act(() => {
+      fakeController._emit("durationchange", { duration: 3600 });
+    });
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 599, duration: 3600 });
+    });
+
+    const elapsed = screen.getByTestId("player-time-elapsed");
+    const total = screen.getByTestId("player-time-total");
+    expect(elapsed.textContent).toBe("9:59");
+    const elapsedMinWidth = elapsed.style.minWidth;
+    const totalMinWidth = total.style.minWidth;
+    expect(elapsedMinWidth).toBe("max(52px, 7ch)");
+    expect(totalMinWidth).toBe("max(52px, 7ch)");
+
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 600, duration: 3600 });
+    });
+
+    expect(elapsed.textContent).toBe("10:00");
+    expect(elapsed.style.minWidth).toBe(elapsedMinWidth);
+    expect(total.style.minWidth).toBe(totalMinWidth);
+  });
+
+  it("T7d: with no track the labels are gone but the rail stays where it was", () => {
+    const { container } = renderPlayer({ currentTrack: null });
+
+    expect(screen.queryByTestId("player-time-elapsed")).toBeNull();
+    expect(screen.queryByTestId("player-time-total")).toBeNull();
+
+    const barRoot = container.firstElementChild as HTMLElement;
+    const { seekRoot } = seek();
+    expect(seekRoot.className.split(" ")).toContain("absolute");
+    expect(seekRoot).toBe(
+      (barRoot.children[1] as HTMLElement).lastElementChild,
+    );
+  });
+
+  it("T7e: formats an hour-long track on both labels", () => {
+    renderPlayer();
+    act(() => {
+      fakeController._emit("durationchange", { duration: 47759 });
+    });
+    expect(screen.getByTestId("player-time-total").textContent).toBe(
+      "13:15:59",
+    );
+
+    act(() => {
+      fakeController._emit("timeupdate", {
+        currentTime: 5025,
+        duration: 47759,
+      });
+    });
+    expect(screen.getByTestId("player-time-elapsed").textContent).toBe(
+      "1:23:45",
+    );
   });
 });
 

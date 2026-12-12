@@ -6,6 +6,10 @@ import type { Track } from "../../types";
 import { SeekClock } from "./SeekClock";
 import { SeekRail } from "./SeekRail";
 import { clamp } from "./seekMath";
+import {
+  SEEK_TIME_LABEL_CLASSES,
+  seekTimeLabelMinWidth,
+} from "./seekTimeLabel";
 import { useSeekDrag } from "./useSeekDrag";
 import { useSeekHover } from "./useSeekHover";
 import {
@@ -318,6 +322,12 @@ export function SeekBar({
     setFillWidth,
   });
 
+  // The total's own text is the longest string the track can produce, so BOTH
+  // labels reserve its width (see seekTimeLabel): "9:59" -> "10:00" cannot
+  // resize a box, and neither can an hour appearing mid-track.
+  const totalText = formatTime(duration);
+  const labelMinWidth = seekTimeLabelMinWidth(totalText);
+
   return (
     <div
       className={`w-full flex items-center gap-3${
@@ -328,7 +338,11 @@ export function SeekBar({
         variant === "top" ? " absolute inset-x-0 top-0" : ""
       }`}
     >
-      <SeekClock timeTextRef={currentTimeTextRef} variant={variant} />
+      <SeekClock
+        timeTextRef={currentTimeTextRef}
+        variant={variant}
+        minWidth={labelMinWidth}
+      />
       <SeekRail
         progressBarRef={progressBarRef}
         bufferFillRef={bufferFillRef}
@@ -352,11 +366,13 @@ export function SeekBar({
         canPrompt={hasRealPlayback}
       />
       <span
-        className={`text-xs text-gray-500 min-w-[52px] tabular-nums${
+        data-testid="seek-total"
+        style={{ minWidth: labelMinWidth }}
+        className={`${SEEK_TIME_LABEL_CLASSES} text-xs text-right${
           variant === "top" ? " hidden" : ""
         }`}
       >
-        {formatTime(duration)}
+        {totalText}
       </span>
     </div>
   );

@@ -155,7 +155,8 @@ describe("VideoPlayerBar structure", () => {
     expect(screen.getByRole("button", { name: en.player.prev })).toBeTruthy();
     expect(screen.getByRole("button", { name: en.player.play })).toBeTruthy();
     expect(screen.getByRole("button", { name: en.player.next })).toBeTruthy();
-    expect(screen.getByTestId("video-time-display")).toBeTruthy();
+    expect(screen.getByTestId("video-time-elapsed")).toBeTruthy();
+    expect(screen.getByTestId("video-time-total")).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: en.player.play_mode }),
     ).toBeNull();
@@ -214,26 +215,52 @@ describe("VideoPlayerBar structure", () => {
     expect(outer.className.split(" ")).toContain("gap-4");
   });
 
-  // The video bar replaces the play-mode button with a non-interactive clock;
-  // its transport is a tight left-anchored cluster (auto tracks, no 1fr hole).
-  it("puts the clock first in the transport's left cell, before Prev", () => {
-    render(<VideoPlayerBar {...baseProps()} />);
+  // The bar's two read-outs live at the bar's own edges — elapsed first, total
+  // last in paint order (`order-first`/`order-last` on the row's flexbox) —
+  // instead of one combined "A / B" clock inside the transport's left cell.
+  it("puts the elapsed label first in the bar and the total after it (2 separate spans, no 'A / B' string)", () => {
+    const { container } = render(<VideoPlayerBar {...baseProps()} />);
+    const bar = container.querySelector(
+      "[data-testid='video-player-bar']",
+    ) as HTMLElement;
+    const elapsed = screen.getByTestId("video-time-elapsed");
+    const total = screen.getByTestId("video-time-total");
 
-    const clock = screen.getByTestId("video-time-display");
+    expect(bar.firstElementChild).toBe(elapsed);
+    expect(elapsed.nextElementSibling).toBe(total);
+    // The fragment is atomic in the DOM, so the total is the LAST of the two
+    // labels — `order-last` then paints it at the row's right edge.
+    const timeLabels = Array.from(
+      bar.querySelectorAll("[data-testid^='video-time-']"),
+    );
+    expect(timeLabels).toHaveLength(2);
+    expect(timeLabels[1]).toBe(total);
+
+    expect(elapsed.textContent).toBe("0:00");
+    expect(total.textContent).toBe("--:--");
+    expect((elapsed.parentElement as HTMLElement).textContent).not.toContain(
+      "/",
+    );
+    expect(elapsed.className).not.toContain("absolute");
+
+    for (const [label, order] of [
+      [elapsed, "order-first"],
+      [total, "order-last"],
+    ] as const) {
+      expect(label.className.split(" ")).toContain(order);
+      expect(label.className).toContain("tabular-nums");
+      expect(label.className).toContain("whitespace-nowrap");
+      expect(label.className).toContain("shrink-0");
+    }
+
+    // Neither label belongs to the transport any more.
     const prev = screen.getByRole("button", { name: en.player.prev });
     const leftCell = prev.parentElement as HTMLElement;
-
-    expect(leftCell.children[0]).toBe(clock);
-    expect(leftCell.children[1]).toBe(prev);
-
+    expect(leftCell.contains(elapsed)).toBe(false);
+    expect(leftCell.contains(total)).toBe(false);
     const grid = leftCell.parentElement as HTMLElement;
     expect(grid.className).toContain("grid-cols-[auto_auto_auto]");
-    expect(grid.children).toHaveLength(3);
 
-    expect(clock.className).toContain("tabular-nums");
-    expect(clock.className).toContain("whitespace-nowrap");
-    expect(clock.className).not.toContain("absolute");
-    expect(clock.textContent).toBe("0:00 / --:--");
     expect(
       screen.queryByRole("button", { name: en.player.play_mode }),
     ).toBeNull();

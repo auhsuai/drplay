@@ -51,7 +51,8 @@ export interface VideoPlayerBarProps {
 
 /**
  * D3 media-player bar (spec §15/§34): ONE horizontal row under the video —
- * transport left, title + seekbar center, volume + fullscreen/More right. It
+ * elapsed time at the far LEFT, the transport, title + seekbar center, then
+ * volume + fullscreen/More and the total at the far RIGHT. It
  * reuses the PlayerBar's own components verbatim (TransportControls /
  * SeekBar / VolumeSlider), so every control behaves exactly as its PlayerBar
  * twin.
@@ -108,6 +109,16 @@ export function VideoPlayerBar({
 
   return (
     <div data-testid="video-player-bar" className={barClass}>
+      {/* The bar's two read-outs: elapsed at the LEFT edge, total at the RIGHT
+          edge. `order-first`/`order-last` place them around every other row
+          child, so they hug the bar's own ends while the transport, title and
+          volume keep their places. They used to be one combined `A / B` clock
+          inside the transport's left cell. */}
+      <VideoTimeDisplay
+        currentTrack={currentTrack}
+        audio={audio}
+        active={active}
+      />
       <TransportControls
         currentTrack={currentTrack}
         isPlaying={isPlaying}
@@ -118,13 +129,6 @@ export function VideoPlayerBar({
         onTogglePlay={onTogglePlay}
         onPrevTrack={onPrev}
         onNextTrack={onNext}
-        leading={
-          <VideoTimeDisplay
-            currentTrack={currentTrack}
-            audio={audio}
-            active={active}
-          />
-        }
       />
 
       <div className="flex-1 min-w-0 flex items-center justify-center">
@@ -138,12 +142,15 @@ export function VideoPlayerBar({
       </div>
 
       {/* The PlayerBar's seekbar, verbatim: `variant="top"` pins the rail to
-          this bar's top edge, edge-to-edge and square — the same line the
-          collapsed PlayerBar shows — instead of the old in-flow bar between two
-          clocks. The bar root is the positioned ancestor it resolves against
-          (`relative` windowed, `absolute` fullscreen). A direct child, not a
-          wrapper: in this variant the rail is out of flow, so a wrapper div
-          would only reserve empty width between the title and the controls. */}
+          this bar's top edge, edge-to-edge and square — the SAME top line the
+          collapsed PlayerBar shows here, under its own time strip. The two
+          labels live at the bar's edges (see VideoTimeDisplay above), so the
+          rail stays what it always was: an out-of-flow line, not a row between
+          two clocks. The bar root is the positioned ancestor it resolves
+          against (`relative` windowed, `absolute` fullscreen). A direct child,
+          not a wrapper: in this variant the rail is out of flow, so a wrapper
+          div would only reserve empty width between the title and the
+          controls. */}
       <SeekBar
         currentTrack={currentTrack}
         audio={audio}

@@ -1520,6 +1520,92 @@ describe("SeekBar rail design is identical on every variant", () => {
   });
 });
 
+describe("SeekBar time read-outs (two edges, stable width)", () => {
+  /** rail ← SeekBar row; the two labels are its flow siblings. */
+  function strip() {
+    const rail = screen.getByTestId("buffer-fill").parentElement as HTMLElement;
+    const root = rail.parentElement as HTMLElement;
+    const elapsed = rail.previousElementSibling as HTMLElement;
+    const total = rail.nextElementSibling as HTMLElement;
+    return { rail, root, elapsed, total };
+  }
+
+  it("S1: elapsed before the rail, total after it — both visible, each aligned to its edge", () => {
+    renderSeekBar();
+    const { root, elapsed, total } = strip();
+
+    expect(elapsed).toBe(screen.getByTestId("seek-elapsed"));
+    expect(total).toBe(screen.getByTestId("seek-total"));
+    expect(elapsed.className.split(" ")).not.toContain("hidden");
+    expect(total.className.split(" ")).not.toContain("hidden");
+    expect(elapsed.className.split(" ")).toContain("text-left");
+    expect(total.className.split(" ")).toContain("text-right");
+    for (const label of [elapsed, total]) {
+      expect(label.className.split(" ")).toContain("text-xs");
+      expect(label.className).toContain("tabular-nums");
+      expect(label.className).toContain("whitespace-nowrap");
+      expect(label.className).toContain("shrink-0");
+    }
+    expect(root.textContent).not.toContain("/");
+  });
+
+  it("S2: reads 0:30 / 4:00 with both boxes sized from the total", () => {
+    renderSeekBar();
+    act(() => {
+      fakeController._emit("durationchange", { duration: 240 });
+    });
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 30, duration: 240 });
+    });
+
+    const { elapsed, total } = strip();
+    expect(elapsed.textContent).toBe("0:30");
+    expect(total.textContent).toBe("4:00");
+    expect(elapsed.style.minWidth).toBe("max(52px, 5ch)");
+    expect(elapsed.style.minWidth).toBe(total.style.minWidth);
+  });
+
+  it("S3: the boxes are sized from the total, so a tick (9:59 -> 10:00) never resizes them", () => {
+    renderSeekBar();
+    act(() => {
+      fakeController._emit("durationchange", { duration: 3600 });
+    });
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 599, duration: 3600 });
+    });
+    const beforeTick = strip();
+    expect(beforeTick.elapsed.textContent).toBe("9:59");
+    expect(beforeTick.elapsed.style.minWidth).toBe("max(52px, 7ch)");
+    expect(beforeTick.total.style.minWidth).toBe("max(52px, 7ch)");
+    const elapsedMinWidth = beforeTick.elapsed.style.minWidth;
+    const totalMinWidth = beforeTick.total.style.minWidth;
+
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 600, duration: 3600 });
+    });
+    const afterTick = strip();
+    expect(afterTick.elapsed.textContent).toBe("10:00");
+    expect(afterTick.elapsed.style.minWidth).toBe(elapsedMinWidth);
+    expect(afterTick.total.style.minWidth).toBe(totalMinWidth);
+  });
+
+  it("S4: formats an hour-long track on both labels", () => {
+    renderSeekBar();
+    act(() => {
+      fakeController._emit("durationchange", { duration: 47759 });
+    });
+    expect(strip().total.textContent).toBe("13:15:59");
+
+    act(() => {
+      fakeController._emit("timeupdate", {
+        currentTime: 5025,
+        duration: 47759,
+      });
+    });
+    expect(strip().elapsed.textContent).toBe("1:23:45");
+  });
+});
+
 describe('SeekBar flat corners in variant "top" (slice C, square edge-flush rail)', () => {
   function renderTopWithHover() {
     renderSeekBar({ variant: "top" });

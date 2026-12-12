@@ -8,6 +8,7 @@ import { TransportControls } from "./TransportControls";
 import { LikeButton } from "./LikeButton";
 import { PlayModeButton } from "./PlayModeButton";
 import { SeekBar } from "../components/SeekBar";
+import { PlayerTimeLabels } from "../components/PlayerTimeLabels";
 import { VolumeSlider } from "./VolumeSlider";
 import { MoreMenu } from "../components/MoreMenu";
 import { ErrorToast } from "./ErrorToast";
@@ -116,38 +117,53 @@ function PlayerBarImpl({
 
       {/* Center: Controls (auto column — centered between the two equal 1fr sides) */}
       <div className="flex flex-col items-center justify-center">
-        <TransportControls
-          currentTrack={currentTrack}
-          isPlaying={isPlaying}
-          isBuffering={isBuffering}
-          isDownloading={isDownloading ?? false}
-          hasError={errorInfo !== null}
-          onRetry={retryCurrentTrack}
-          onTogglePlay={handleManualTogglePlay}
-          onPrevTrack={handleManualPrev}
-          onNextTrack={handleManualNext}
-          leading={
-            <>
-              {/* Below lg the heart is hidden; this 40px box keeps the left
-                  cell the same width as the right one (mode button) so Play
-                  stays centred. */}
-              <div
-                aria-hidden="true"
-                className="lg:hidden w-10 h-10 shrink-0"
-              />
-              <div className="hidden lg:flex w-10 h-10 items-center justify-center">
-                <LikeButton currentTrack={currentTrack} />
-              </div>
-            </>
-          }
-          trailing={
-            <PlayModeButton
+        {/* Time read-outs ride the SAME row as the transport: the rail above is
+            pinned to this bar's top edge and must not move, and the bar has no
+            spare vertical band — the labels take the free horizontal room at
+            the two ends of the control cluster. Equal widths (both sized from
+            the total) keep the cluster symmetric, so Play stays dead centre. */}
+        <div className="flex items-center gap-2 sm:gap-4">
+          {currentTrack && (
+            <PlayerTimeLabels
               currentTrack={currentTrack}
-              playMode={playMode}
-              onTogglePlayMode={onTogglePlayMode}
+              audio={audio}
+              sizeClassName="text-xs"
+              testIdPrefix="player-time"
             />
-          }
-        />
+          )}
+          <TransportControls
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            isBuffering={isBuffering}
+            isDownloading={isDownloading ?? false}
+            hasError={errorInfo !== null}
+            onRetry={retryCurrentTrack}
+            onTogglePlay={handleManualTogglePlay}
+            onPrevTrack={handleManualPrev}
+            onNextTrack={handleManualNext}
+            leading={
+              <>
+                {/* Below lg the heart is hidden; this 40px box keeps the left
+                    cell the same width as the right one (mode button) so Play
+                    stays centred. */}
+                <div
+                  aria-hidden="true"
+                  className="lg:hidden w-10 h-10 shrink-0"
+                />
+                <div className="hidden lg:flex w-10 h-10 items-center justify-center">
+                  <LikeButton currentTrack={currentTrack} />
+                </div>
+              </>
+            }
+            trailing={
+              <PlayModeButton
+                currentTrack={currentTrack}
+                playMode={playMode}
+                onTogglePlayMode={onTogglePlayMode}
+              />
+            }
+          />
+        </div>
         <SeekBar currentTrack={currentTrack} audio={audio} variant="top" />
       </div>
 
