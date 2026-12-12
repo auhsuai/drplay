@@ -13,9 +13,14 @@ import type {
 } from "../../../utils/displaySettings";
 import {
   SETTINGS_GROUP_CLASS,
-  SETTINGS_ROW_CLASS,
   SettingsGroupHeader,
 } from "./SettingsGroupHeader";
+import {
+  CATEGORY_CELL_CLASS,
+  CATEGORY_DIVIDER_CLASS,
+  CATEGORY_GRID_BASE_CLASS,
+  GRID_COLUMNS,
+} from "./SkipSegmentsSection";
 
 /**
  * The Settings section for the six "already watched" progress-bar switches.
@@ -24,9 +29,10 @@ import {
  *
  * The six preferences answer ONE question — "where does the watched bar
  * appear?" — so they are two sub-groups: the media kinds the bar applies to
- * (audio / video) and the four places the bar is painted. Each sub-group is a
- * plain two-column grid of rows, so the panel reads as a small matrix instead
- * of six full-width Settings rows.
+ * (audio / video) and the four places the bar is painted. Each sub-group is one
+ * 3-column grid, and BOTH grids use the same template the skip-segments panel
+ * draws its categories with, so the song card's matrix and the skip matrix read
+ * as one component instead of two homespun layouts.
  *
  * ## Why the labels are the app's own navigation names
  *
@@ -73,8 +79,8 @@ const MEDIA_GROUP_LABEL_ID = "watch-bar-media-group-label";
 const LOCATION_GROUP_LABEL_ID = "watch-bar-location-group-label";
 
 /**
- * Media cells: one switch per media kind, two per row. Both labels are the app's
- * existing names for the two kinds (`player.media_info.audio` / `video`).
+ * Media cells: one switch per media kind. Both labels are the app's existing
+ * names for the two kinds (`player.media_info.audio` / `video`).
  */
 const MEDIA_CELLS = [
   {
@@ -126,13 +132,25 @@ const LOCATION_CELLS = [
 }>;
 
 /**
- * Both grids share one class: an even two-column matrix, no local max-width.
+ * Both grids share ONE template: the skip-segments category grid.
  *
- * The section fills the content column it is given (SettingsTab owns the one
- * `max-w-3xl`), so the two grids line up with the rows above them instead of
- * stopping at an arbitrary 620px and leaving a ragged right edge.
+ * The six preferences are the same KIND of matrix the "Skip these categories"
+ * panel already draws (a fixed 3-column grid with column hairlines), so the
+ * columns, the 620px max width, the zero horizontal gap, the cell box and the
+ * divider all come from that section's exported tokens instead of being retyped
+ * here — one source of truth for the look.
+ *
+ * The indent is the only thing that is NOT copied: Skip indents by `pl-24`
+ * because its cells sit under a 48px tile (8 + 48 + 16 = 24 units). This
+ * section has no tile, and its sub-group labels start at the page's `px-3`
+ * inset, so `pl-3` (12px) is the equivalent "flush with the label" indent. Using
+ * `pl-24` here would leave the first column floating 96px from its own label.
+ *
+ * The media group only has two items: they occupy columns 1-2 and the third
+ * column stays empty but keeps its width, so a media cell and the location cell
+ * below it start on the same axis.
  */
-const GRID_CLASS = "grid grid-cols-2 gap-x-6 gap-y-3";
+const GRID_CLASS = `${CATEGORY_GRID_BASE_CLASS} pl-3`;
 
 /** A sub-group: its label, then the grid it names. */
 const SUB_GROUP_CLASS = "flex flex-col gap-2";
@@ -171,24 +189,37 @@ function WatchBarSwitch({
 }
 
 /**
- * One cell: the shared Settings row (label left, control right, `px-3` inset) so
- * a cell starts on the same axis as every other row. The label never truncates:
- * it keeps its own width and the switch is the part that never shrinks.
+ * One cell: the Skip-segments cell box (label, switch, breathing room before the
+ * hairline) with the divider on every column but the last — the same index-based
+ * rule that panel uses.
+ *
+ * The switch is NOT pushed to the far edge: the label keeps its natural width and
+ * the switch follows it, so a row reads "Audio  [switch]" instead of leaving a
+ * gap the width of the cell. That gap was what the old shared Settings row
+ * (`justify-between px-3`) produced.
  */
 function WatchBarCell({
   testId,
   label,
   checked,
   onChange,
+  index,
 }: {
   testId: string;
   label: string;
   checked: boolean;
   onChange: (next: boolean) => void;
+  index: number;
 }) {
+  const isLastColumn = index % GRID_COLUMNS === GRID_COLUMNS - 1;
   return (
-    <div data-testid={testId} className={SETTINGS_ROW_CLASS}>
-      <span className="flex-1 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-gray-100">
+    <div
+      data-testid={testId}
+      className={`${CATEGORY_CELL_CLASS} ${
+        isLastColumn ? "" : CATEGORY_DIVIDER_CLASS
+      }`}
+    >
+      <span className="whitespace-nowrap text-sm font-medium text-gray-900 dark:text-gray-100">
         {label}
       </span>
       <WatchBarSwitch label={label} checked={checked} onChange={onChange} />
@@ -197,12 +228,13 @@ function WatchBarCell({
 }
 
 /** One media cell: the hook owns the value, the setter writes storage. */
-function MediaCell(props: (typeof MEDIA_CELLS)[number]) {
+function MediaCell(props: (typeof MEDIA_CELLS)[number] & { index: number }) {
   const { t } = useTranslation();
   const visible = useWatchBarMediaVisible(props.media);
   return (
     <WatchBarCell
       testId={props.testId}
+      index={props.index}
       label={t(props.labelKey)}
       checked={visible}
       onChange={(next) => {
@@ -213,12 +245,15 @@ function MediaCell(props: (typeof MEDIA_CELLS)[number]) {
 }
 
 /** One location cell: same shape, different preference. */
-function LocationCell(props: (typeof LOCATION_CELLS)[number]) {
+function LocationCell(
+  props: (typeof LOCATION_CELLS)[number] & { index: number },
+) {
   const { t } = useTranslation();
   const visible = useWatchBarLocationVisible(props.location);
   return (
     <WatchBarCell
       testId={props.testId}
+      index={props.index}
       label={t(props.labelKey)}
       checked={visible}
       onChange={(next) => {
@@ -247,8 +282,8 @@ export function WatchBarSection() {
           {t(MEDIA_GROUP_LABEL_KEY)}
         </p>
         <div data-testid="watch-bar-media-grid" className={GRID_CLASS}>
-          {MEDIA_CELLS.map((cell) => (
-            <MediaCell key={cell.media} {...cell} />
+          {MEDIA_CELLS.map((cell, index) => (
+            <MediaCell key={cell.media} index={index} {...cell} />
           ))}
         </div>
       </div>
@@ -262,8 +297,8 @@ export function WatchBarSection() {
           {t(LOCATION_GROUP_LABEL_KEY)}
         </p>
         <div data-testid="watch-bar-location-grid" className={GRID_CLASS}>
-          {LOCATION_CELLS.map((cell) => (
-            <LocationCell key={cell.location} {...cell} />
+          {LOCATION_CELLS.map((cell, index) => (
+            <LocationCell key={cell.location} index={index} {...cell} />
           ))}
         </div>
       </div>

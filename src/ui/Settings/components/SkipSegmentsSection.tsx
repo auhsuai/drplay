@@ -136,11 +136,22 @@ const DOT_CLASS = "w-3 h-3 rounded-full shrink-0";
  * where three switches used to. The grid's own max width is unchanged, so the
  * panel's right edge does not move; only the control inside each cell got
  * narrower.
+ *
+ * The template is split into BASE + indent because another Settings section
+ * (the song card's watch bar) wears the same columns. The indent is the one part
+ * that is not portable: it is derived from THIS panel's 48px child tile, while a
+ * section whose rows start at the page's `px-3` inset needs its own left padding.
+ * Everything else — columns, max width, gap, cell box, divider — is shared, so
+ * the two matrices cannot drift apart.
  */
-const CATEGORY_GRID_CLASS = "grid grid-cols-3 gap-x-0 pl-24 max-w-[620px]";
+export const CATEGORY_GRID_BASE_CLASS =
+  "grid grid-cols-3 gap-x-0 max-w-[620px]";
+
+export const CATEGORY_GRID_CLASS = `${CATEGORY_GRID_BASE_CLASS} pl-24`;
 
 /** One cell: dot + name + control, with breathing room before the hairline. */
-const CATEGORY_CELL_CLASS = "flex items-center gap-2 min-w-0 py-1.5 pr-[18px]";
+export const CATEGORY_CELL_CLASS =
+  "flex items-center gap-2 min-w-0 py-1.5 pr-[18px]";
 
 /**
  * Column hairline, drawn on the cell and dropped on the LAST column so the grid
@@ -149,11 +160,11 @@ const CATEGORY_CELL_CLASS = "flex items-center gap-2 min-w-0 py-1.5 pr-[18px]";
  * feature may use. The decision is index-based (`index % 3`) instead of a
  * `:nth-child(3n)` variant so every class stays a literal Tailwind can see.
  */
-const CATEGORY_DIVIDER_CLASS =
+export const CATEGORY_DIVIDER_CLASS =
   "border-r border-gray-200 dark:border-[#2f3036] mr-[18px]";
 
 /** Columns per row in the fixed 2x3 grid; the divider rule keys off this. */
-const GRID_COLUMNS = 3;
+export const GRID_COLUMNS = 3;
 
 /** Folder scope rows and their test ids. */
 const SCOPE_ROW_TESTID = "chapter-scope-row";
