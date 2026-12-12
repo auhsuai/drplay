@@ -18,7 +18,6 @@ import { NewFolderModal } from "./components/NewFolderModal";
 import { useDriveExplorer } from "../../hooks/useDriveExplorer";
 import { useMyDriveScope } from "../../hooks/useMyDriveScope";
 import { useBulkDownload } from "../../hooks/useBulkDownload";
-import { useDateColumnVisible } from "../../hooks/useDisplaySettings";
 import { DownloadToast } from "../components/MoreMenu/DownloadToast";
 import { MainContentSurfaces } from "./components/MainContentSurfaces";
 import { CircleAlert } from "lucide-react";
@@ -107,10 +106,6 @@ export const MainContent = React.memo(function MainContent({
   );
 
   const skeletonRows = useSkeletonRows();
-  // Per-view Date column preference (Settings → Library display). Read through
-  // the hook so a toggle flipped while this view is mounted re-renders it —
-  // storage stays the single source of truth (no local copy).
-  const myDriveDateColumnVisible = useDateColumnVisible("myDrive");
   // A failed folder listing is an error state, not an empty folder — the
   // empty branch below renders the retry UI from this flag.
   const listingError = useDriveStore((state) => state.listingError);
@@ -555,7 +550,6 @@ export const MainContent = React.memo(function MainContent({
           headerSortOption={headerSortOption}
           headerOnSortChange={headerOnSortChange}
           isSearchActive={isSearchActive}
-          showDateColumn={myDriveDateColumnVisible}
         />
 
         <div
@@ -669,7 +663,6 @@ export const MainContent = React.memo(function MainContent({
                 onBulkDownloadClick={handleBulkDownloadClick}
                 hideRowMenus={isVirtualRoot}
                 hideRowColumns={isVirtualRoot}
-                showDateColumn={myDriveDateColumnVisible}
               />
 
               <div

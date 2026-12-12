@@ -2,13 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DISPLAY_SETTINGS_CHANGED_EVENT,
-  isDateColumnVisible,
   isResumePlaybackEnabled,
-  setDateColumnVisible,
+  isWatchBarLocationVisible,
+  isWatchBarMediaVisible,
   setResumePlaybackEnabled,
+  setWatchBarLocationVisible,
+  setWatchBarMediaVisible,
   subscribeDisplaySettings,
 } from "./displaySettings";
-import type { DateColumnPosition } from "./displaySettings";
+import type { WatchBarLocation, WatchBarMedia } from "./displaySettings";
 import { captureError } from "./errorLog";
 
 vi.mock("./errorLog", () => ({
@@ -17,12 +19,22 @@ vi.mock("./errorLog", () => ({
 
 const mockedCaptureError = vi.mocked(captureError);
 
-const DATE_COLUMN_KEYS: Record<DateColumnPosition, string> = {
-  recentFiles: "drplay_show_date_recent_files",
-  recentlyAdded: "drplay_show_date_recently_added",
-  myDrive: "drplay_show_date_my_drive",
+const MEDIA_KEYS: Record<WatchBarMedia, string> = {
+  audio: "drplay_watch_bar_audio",
+  video: "drplay_watch_bar_video",
 };
-const ALL_POSITIONS = Object.keys(DATE_COLUMN_KEYS) as DateColumnPosition[];
+const LOCATION_KEYS: Record<WatchBarLocation, string> = {
+  recentFiles: "drplay_watch_bar_recent_files",
+  recentlyAdded: "drplay_watch_bar_recently_added",
+  myDrive: "drplay_watch_bar_my_drive",
+  liked: "drplay_watch_bar_liked",
+};
+const ALL_MEDIA = Object.keys(MEDIA_KEYS) as WatchBarMedia[];
+const ALL_LOCATIONS = Object.keys(LOCATION_KEYS) as WatchBarLocation[];
+const ALL_KEYS: readonly string[] = [
+  ...Object.values(MEDIA_KEYS),
+  ...Object.values(LOCATION_KEYS),
+];
 const RESUME_KEY = "drplay_resume_from_last_position";
 
 /**
@@ -41,7 +53,7 @@ function expectLoggedFailure(message: string): void {
 
 // Mirrors the metadata-settings contract: missing/blocked key (first launch)
 // defaults to ON, only the literal 'true' means ON, anything else means OFF.
-describe("isDateColumnVisible", () => {
+describe("watch bar readers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -52,41 +64,84 @@ describe("isDateColumnVisible", () => {
     localStorage.clear();
   });
 
-  it.each(ALL_POSITIONS)(
-    "defaults to true for %s when the key is missing (first launch)",
-    (position) => {
-      expect(isDateColumnVisible(position)).toBe(true);
+  it.each(ALL_MEDIA)(
+    "defaults the %s media watch bar to true when the key is missing (first launch)",
+    (media) => {
+      expect(isWatchBarMediaVisible(media)).toBe(true);
     },
   );
 
-  it.each(ALL_POSITIONS)(
-    "returns true for %s when stored 'true'",
-    (position) => {
-      localStorage.setItem(DATE_COLUMN_KEYS[position], "true");
-      expect(isDateColumnVisible(position)).toBe(true);
+  it.each(ALL_LOCATIONS)(
+    "defaults the %s location watch bar to true when the key is missing (first launch)",
+    (location) => {
+      expect(isWatchBarLocationVisible(location)).toBe(true);
     },
   );
 
-  it.each(ALL_POSITIONS)(
-    "returns false for %s when stored 'false'",
-    (position) => {
-      localStorage.setItem(DATE_COLUMN_KEYS[position], "false");
-      expect(isDateColumnVisible(position)).toBe(false);
+  it.each(ALL_MEDIA)(
+    "returns true for %s media when stored 'true'",
+    (media) => {
+      localStorage.setItem(MEDIA_KEYS[media], "true");
+      expect(isWatchBarMediaVisible(media)).toBe(true);
     },
   );
 
-  it("returns false for any corrupt value (e.g. 'yes')", () => {
-    localStorage.setItem(DATE_COLUMN_KEYS.recentFiles, "yes");
-    expect(isDateColumnVisible("recentFiles")).toBe(false);
-  });
+  it.each(ALL_MEDIA)(
+    "returns false for %s media when stored 'false'",
+    (media) => {
+      localStorage.setItem(MEDIA_KEYS[media], "false");
+      expect(isWatchBarMediaVisible(media)).toBe(false);
+    },
+  );
 
-  it("falls back to true and logs a warn when getItem throws (SecurityError)", () => {
+  it.each(ALL_LOCATIONS)(
+    "returns true for %s location when stored 'true'",
+    (location) => {
+      localStorage.setItem(LOCATION_KEYS[location], "true");
+      expect(isWatchBarLocationVisible(location)).toBe(true);
+    },
+  );
+
+  it.each(ALL_LOCATIONS)(
+    "returns false for %s location when stored 'false'",
+    (location) => {
+      localStorage.setItem(LOCATION_KEYS[location], "false");
+      expect(isWatchBarLocationVisible(location)).toBe(false);
+    },
+  );
+
+  it.each(ALL_MEDIA)(
+    "returns false for %s media on any corrupt value (e.g. 'yes')",
+    (media) => {
+      localStorage.setItem(MEDIA_KEYS[media], "yes");
+      expect(isWatchBarMediaVisible(media)).toBe(false);
+    },
+  );
+
+  it.each(ALL_LOCATIONS)(
+    "returns false for %s location on any corrupt value (e.g. 'yes')",
+    (location) => {
+      localStorage.setItem(LOCATION_KEYS[location], "yes");
+      expect(isWatchBarLocationVisible(location)).toBe(false);
+    },
+  );
+
+  it("falls back to true and logs a warn when getItem throws (media, SecurityError)", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
       throw new DOMException("blocked", "SecurityError");
     });
 
-    expect(isDateColumnVisible("recentFiles")).toBe(true);
-    expectLoggedFailure("date-column-read-failed:SecurityError");
+    expect(isWatchBarMediaVisible("audio")).toBe(true);
+    expectLoggedFailure("watch-bar-media-read-failed:SecurityError");
+  });
+
+  it("falls back to true and logs a warn when getItem throws (location, SecurityError)", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+
+    expect(isWatchBarLocationVisible("recentFiles")).toBe(true);
+    expectLoggedFailure("watch-bar-location-read-failed:SecurityError");
   });
 });
 
@@ -126,7 +181,7 @@ describe("isResumePlaybackEnabled", () => {
   });
 });
 
-describe("setDateColumnVisible / setResumePlaybackEnabled", () => {
+describe("watch bar setters / setResumePlaybackEnabled", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
@@ -137,16 +192,29 @@ describe("setDateColumnVisible / setResumePlaybackEnabled", () => {
     localStorage.clear();
   });
 
-  it.each(ALL_POSITIONS)(
-    "writes the stringified value under the %s key and reads it back",
-    (position) => {
-      setDateColumnVisible(position, false);
-      expect(localStorage.getItem(DATE_COLUMN_KEYS[position])).toBe("false");
-      expect(isDateColumnVisible(position)).toBe(false);
+  it.each(ALL_MEDIA)(
+    "writes the stringified value under the %s media key and reads it back",
+    (media) => {
+      setWatchBarMediaVisible(media, false);
+      expect(localStorage.getItem(MEDIA_KEYS[media])).toBe("false");
+      expect(isWatchBarMediaVisible(media)).toBe(false);
 
-      setDateColumnVisible(position, true);
-      expect(localStorage.getItem(DATE_COLUMN_KEYS[position])).toBe("true");
-      expect(isDateColumnVisible(position)).toBe(true);
+      setWatchBarMediaVisible(media, true);
+      expect(localStorage.getItem(MEDIA_KEYS[media])).toBe("true");
+      expect(isWatchBarMediaVisible(media)).toBe(true);
+    },
+  );
+
+  it.each(ALL_LOCATIONS)(
+    "writes the stringified value under the %s location key and reads it back",
+    (location) => {
+      setWatchBarLocationVisible(location, false);
+      expect(localStorage.getItem(LOCATION_KEYS[location])).toBe("false");
+      expect(isWatchBarLocationVisible(location)).toBe(false);
+
+      setWatchBarLocationVisible(location, true);
+      expect(localStorage.getItem(LOCATION_KEYS[location])).toBe("true");
+      expect(isWatchBarLocationVisible(location)).toBe(true);
     },
   );
 
@@ -164,24 +232,38 @@ describe("setDateColumnVisible / setResumePlaybackEnabled", () => {
     const listener = vi.fn();
     window.addEventListener(DISPLAY_SETTINGS_CHANGED_EVENT, listener);
 
-    setDateColumnVisible("myDrive", false);
+    setWatchBarMediaVisible("audio", false);
     expect(listener).toHaveBeenCalledTimes(1);
 
-    setResumePlaybackEnabled(false);
+    setWatchBarLocationVisible("myDrive", false);
     expect(listener).toHaveBeenCalledTimes(2);
+
+    setResumePlaybackEnabled(false);
+    expect(listener).toHaveBeenCalledTimes(3);
 
     window.removeEventListener(DISPLAY_SETTINGS_CHANGED_EVENT, listener);
   });
 
-  it("still writes (and does not throw) when localStorage.setItem throws", () => {
+  it("still writes (and does not throw) when localStorage.setItem throws (media)", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("blocked", "SecurityError");
     });
 
     expect(() => {
-      setDateColumnVisible("recentFiles", false);
+      setWatchBarMediaVisible("video", false);
     }).not.toThrow();
-    expectLoggedFailure("date-column-write-failed:SecurityError");
+    expectLoggedFailure("watch-bar-media-write-failed:SecurityError");
+  });
+
+  it("still writes (and does not throw) when localStorage.setItem throws (location)", () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+
+    expect(() => {
+      setWatchBarLocationVisible("recentFiles", false);
+    }).not.toThrow();
+    expectLoggedFailure("watch-bar-location-write-failed:SecurityError");
   });
 });
 
@@ -195,23 +277,20 @@ describe("subscribeDisplaySettings", () => {
     const listener = vi.fn();
     const unsubscribe = subscribeDisplaySettings(listener);
 
-    setDateColumnVisible("recentFiles", false);
+    setWatchBarMediaVisible("audio", false);
     expect(listener).toHaveBeenCalledTimes(1);
 
     unsubscribe();
   });
 
-  it.each(ALL_POSITIONS)(
+  it.each(ALL_KEYS)(
     "calls the listener for a storage event on the %s key",
-    (position) => {
+    (key) => {
       const listener = vi.fn();
       const unsubscribe = subscribeDisplaySettings(listener);
 
       window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: DATE_COLUMN_KEYS[position],
-          newValue: "false",
-        }),
+        new StorageEvent("storage", { key, newValue: "false" }),
       );
 
       expect(listener).toHaveBeenCalledTimes(1);
@@ -237,6 +316,12 @@ describe("subscribeDisplaySettings", () => {
 
     window.dispatchEvent(
       new StorageEvent("storage", { key: "drplay_language", newValue: "en" }),
+    );
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "drplay_show_date_recent_files",
+        newValue: "false",
+      }),
     );
     window.dispatchEvent(new StorageEvent("storage", { key: null }));
 
@@ -266,11 +351,30 @@ describe("subscribeDisplaySettings", () => {
     // Detached for real: no late callback reaches the listener.
     window.dispatchEvent(
       new StorageEvent("storage", {
-        key: DATE_COLUMN_KEYS.recentFiles,
+        key: MEDIA_KEYS.audio,
         newValue: "true",
       }),
     );
     window.dispatchEvent(new Event(DISPLAY_SETTINGS_CHANGED_EVENT));
     expect(listener).not.toHaveBeenCalled();
+  });
+});
+
+// The retired per-view Date column keys must have no effect whatsoever: only
+// the watch-bar keys are read now, so a stale 'false' under an old key cannot
+// silently hide anything.
+describe("retired date-column keys", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("ignores drplay_show_date_recent_files and keeps the watch bar on by default", () => {
+    localStorage.setItem("drplay_show_date_recent_files", "false");
+
+    expect(isWatchBarLocationVisible("recentFiles")).toBe(true);
   });
 });

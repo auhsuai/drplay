@@ -130,8 +130,7 @@
     "song_list": "Library",
     "col_name": "Name",
     "col_date_modified": "Date modified",
-    "col_size": "Size",
-    "sort_by_date": "Sort by date"
+    "col_size": "Size"
   },
   "liked_songs": {
     "title": "Liked",
@@ -462,11 +461,7 @@
     "system_mode": "System",
     "minimize_to_tray": "Minimize to system tray",
     "metadata_fetch": "Fetch media information",
-    "library_display": "Library display",
     "resume_on_play": "Continue from where you left off",
-    "show_date_recent_files": "Date column in Recent Files",
-    "show_date_recently_added": "Date column in Recently Added",
-    "show_date_my_drive": "Date column in My Drive",
     "skip_segments": "Skip segments",
     "data_management": "Data Management",
     "trash": "Trash",

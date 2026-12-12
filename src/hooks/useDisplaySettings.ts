@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 
 import {
-  isDateColumnVisible,
   isResumePlaybackEnabled,
+  isWatchBarLocationVisible,
+  isWatchBarMediaVisible,
   subscribeDisplaySettings,
 } from "../utils/displaySettings";
-import type { DateColumnPosition } from "../utils/displaySettings";
+import type { WatchBarLocation, WatchBarMedia } from "../utils/displaySettings";
 
 /**
  * Live read of one display preference: the initial value comes straight from
@@ -15,19 +16,39 @@ import type { DateColumnPosition } from "../utils/displaySettings";
  * without a restart. No local copy is kept anywhere else — storage stays the
  * single source of truth.
  */
-export function useDateColumnVisible(position: DateColumnPosition): boolean {
-  const [visible, setVisible] = useState(() => isDateColumnVisible(position));
+export function useWatchBarMediaVisible(media: WatchBarMedia): boolean {
+  const [visible, setVisible] = useState(() => isWatchBarMediaVisible(media));
 
   useEffect(() => {
-    // Re-read on mount and when `position` changes: the state initializer only
-    // ran for the first render, so a switched position would otherwise keep the
-    // previous column's value.
+    // Re-read on mount and when `media` changes: the state initializer only
+    // ran for the first render, so a switched media kind would otherwise keep
+    // the previous value.
     const refresh = (): void => {
-      setVisible(isDateColumnVisible(position));
+      setVisible(isWatchBarMediaVisible(media));
     };
     refresh();
     return subscribeDisplaySettings(refresh);
-  }, [position]);
+  }, [media]);
+
+  return visible;
+}
+
+export function useWatchBarLocationVisible(
+  location: WatchBarLocation,
+): boolean {
+  const [visible, setVisible] = useState(() =>
+    isWatchBarLocationVisible(location),
+  );
+
+  useEffect(() => {
+    // Same re-read contract as the media hook: a switched `location` must not
+    // keep the previous view's value.
+    const refresh = (): void => {
+      setVisible(isWatchBarLocationVisible(location));
+    };
+    refresh();
+    return subscribeDisplaySettings(refresh);
+  }, [location]);
 
   return visible;
 }

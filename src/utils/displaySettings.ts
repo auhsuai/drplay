@@ -3,30 +3,46 @@ import { safeLocalStorageGet, safeLocalStorageSet } from "./storageKeys";
 /**
  * User preferences that decide HOW the library views render:
  *
- * - whether a date column is shown in each list that HAS one, and
+ * - whether the "already watched" progress bar is shown on a card, split by
+ *   media kind (audio/video) and by view (each list has its own key), and
  * - whether playback continues from the last position.
  *
- * All four are WHOLE-MACHINE preferences, not per-account data: logout cleanup
+ * All six watch-bar preferences plus the resume preference are WHOLE-MACHINE
+ * preferences, not per-account data: logout cleanup
  * (hooks/auth/credentialStorage.ts) removes credentials only, exactly like the
  * metadata-fetch toggle / minimize-to-tray / skip-segments settings that already
  * survive logout. Do not add these keys to logoutCleanup.
+ *
+ * Read/write mirror utils/metadata/settings.ts: every value is a plain
+ * "true"/"false" string behind one key, missing/blocked storage falls back to
+ * ON (first launch), and only the literal "true" means ON.
  */
 
-export type DateColumnPosition = "recentFiles" | "recentlyAdded" | "myDrive";
+export type WatchBarMedia = "audio" | "video";
+export type WatchBarLocation =
+  "recentFiles" | "recentlyAdded" | "myDrive" | "liked";
 
-// One key per position on purpose: a single JSON blob would have to be parsed
-// on every read, and one corrupt field would reset all three columns.
-const DATE_COLUMN_KEYS: Record<DateColumnPosition, string> = {
-  recentFiles: "drplay_show_date_recent_files",
-  recentlyAdded: "drplay_show_date_recently_added",
-  myDrive: "drplay_show_date_my_drive",
+// One key per preference on purpose: a single JSON blob would have to be parsed
+// on every read, and one corrupt field would reset every toggle.
+const WATCH_BAR_MEDIA_KEYS: Record<WatchBarMedia, string> = {
+  audio: "drplay_watch_bar_audio",
+  video: "drplay_watch_bar_video",
 };
+
+const WATCH_BAR_LOCATION_KEYS: Record<WatchBarLocation, string> = {
+  recentFiles: "drplay_watch_bar_recent_files",
+  recentlyAdded: "drplay_watch_bar_recently_added",
+  myDrive: "drplay_watch_bar_my_drive",
+  liked: "drplay_watch_bar_liked",
+};
+
 const RESUME_PLAYBACK_KEY = "drplay_resume_from_last_position";
 
 // Forwarded by the `storage` listener below: a change to any of OUR keys is a
 // reason to re-render a view, every other key is not.
 const DISPLAY_SETTINGS_KEYS: readonly string[] = [
-  ...Object.values(DATE_COLUMN_KEYS),
+  ...Object.values(WATCH_BAR_MEDIA_KEYS),
+  ...Object.values(WATCH_BAR_LOCATION_KEYS),
   RESUME_PLAYBACK_KEY,
 ];
 
@@ -67,15 +83,33 @@ function writeToggle(key: string, value: boolean, label: string): void {
   dispatchDisplaySettingsChanged();
 }
 
-export function isDateColumnVisible(position: DateColumnPosition): boolean {
-  return readToggle(DATE_COLUMN_KEYS[position], "date-column-read");
+export function isWatchBarMediaVisible(media: WatchBarMedia): boolean {
+  return readToggle(WATCH_BAR_MEDIA_KEYS[media], "watch-bar-media-read");
 }
 
-export function setDateColumnVisible(
-  position: DateColumnPosition,
+export function setWatchBarMediaVisible(
+  media: WatchBarMedia,
   visible: boolean,
 ): void {
-  writeToggle(DATE_COLUMN_KEYS[position], visible, "date-column-write");
+  writeToggle(WATCH_BAR_MEDIA_KEYS[media], visible, "watch-bar-media-write");
+}
+
+export function isWatchBarLocationVisible(location: WatchBarLocation): boolean {
+  return readToggle(
+    WATCH_BAR_LOCATION_KEYS[location],
+    "watch-bar-location-read",
+  );
+}
+
+export function setWatchBarLocationVisible(
+  location: WatchBarLocation,
+  visible: boolean,
+): void {
+  writeToggle(
+    WATCH_BAR_LOCATION_KEYS[location],
+    visible,
+    "watch-bar-location-write",
+  );
 }
 
 export function isResumePlaybackEnabled(): boolean {
@@ -94,9 +128,9 @@ export function setResumePlaybackEnabled(enabled: boolean): void {
  * 2. the DOM `storage` event, which fires in every OTHER window/tab of the
  *    origin when one of these keys is written.
  *
- * Only OUR four keys are forwarded — `localStorage.clear()` reports
- * `key === null` (a logout/reset path, not a toggle change) and is ignored,
- * exactly like subscribeMetadataFetchEnabled.
+ * Only OUR seven keys (six watch-bar + resume) are forwarded —
+ * `localStorage.clear()` reports `key === null` (a logout/reset path, not a
+ * toggle change) and is ignored, exactly like subscribeMetadataFetchEnabled.
  *
  * Returns the disposer, which callers MUST run (effect cleanup): both listeners
  * are bound to `window` and would otherwise outlive the component. A window-less
