@@ -4,13 +4,18 @@ import type { Dispatch, SetStateAction } from "react";
 import type { Track, TabKey } from "../types";
 import type { QueueDriveItem } from "./player/usePlayerQueue";
 
-/** `usePlayer().handlePlayTrack` — the raw (not the stable wrapper) handler. */
+/**
+ * `usePlayer().handlePlayTrack` — the raw (not the stable wrapper) handler.
+ * `resumeFromWatch` opts a navigation play (queue panel selection) into the
+ * stored-playhead resume lane; direct card clicks resume without it.
+ */
 export type PlayerPlayTrack = (
   track: Track,
   contextQueue?: Track[],
   isNavigation?: boolean,
   driveItems?: ReadonlyArray<QueueDriveItem>,
   activeTab?: TabKey,
+  resumeFromWatch?: boolean,
 ) => Promise<void>;
 
 export interface AppPlayerBindingsDeps {
@@ -110,6 +115,8 @@ export function useAppPlayerBindings(
   // same contract as clicking a song row (isNavigation=true). The handler and
   // activeTab are read through refs so the stable wrapper never closes over a
   // stale queue/tab while PlayerBar's memo comparator ignores handler props.
+  // `resumeFromWatch=true`: unlike auto next/prev, an explicit queue-panel pick
+  // is a user selection and continues from the file's last watched position.
   const playerPlayTrackRef = useRef<typeof playerPlayTrack>(undefined);
   const activeTabRef = useRef(activeTab);
   const stableHandleSelectTrack = useCallback((track: Track) => {
@@ -119,6 +126,7 @@ export function useAppPlayerBindings(
       true,
       [],
       activeTabRef.current,
+      true,
     );
   }, []);
   useEffect(() => {

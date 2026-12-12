@@ -107,6 +107,7 @@ export const usePlayer = (accessToken: string | null) => {
       isNavigation?: boolean,
       driveItems?: ReadonlyArray<QueueDriveItem>,
       activeTab?: TabKey,
+      resumeFromWatch?: boolean,
     ) => {
       void handlePlayTrackRef.current?.(
         track,
@@ -114,6 +115,7 @@ export const usePlayer = (accessToken: string | null) => {
         isNavigation,
         driveItems,
         activeTab,
+        resumeFromWatch,
       );
     },
     [],

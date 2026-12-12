@@ -26,6 +26,8 @@ import {
   startPlaybackTimeline,
 } from "../../lib/playbackTiming";
 import { consumeRestoreResume } from "./restoreResume";
+import { getWatchResumeStart } from "../../utils/watchResume";
+import { isResumePlaybackEnabled } from "../../utils/displaySettings";
 import {
   abortCurrentIntent,
   beginIntent,
@@ -84,6 +86,14 @@ export function usePlayerTrackPlayback(
   const isCurrentAttempt = (signal: AbortSignal): boolean =>
     getCurrentIntentSignal() === signal;
 
+  // Why a call and not an inline `signal.aborted`: TypeScript narrows a
+  // previously-checked `signal.aborted` to false and never widens it across an
+  // `await`, so a second inline check reads as dead code (lint) even though an
+  // abort can land while the stored-playhead read is pending. Re-reading the
+  // live flag through a call keeps that check honest — same pattern as
+  // usePlayerSession's `isAborted`.
+  const isAborted = (signal: AbortSignal): boolean => signal.aborted;
+
   useEffect(() => {
     const handleStop = () => {
       // Abort the active attempt (whatever owns it now) AND this hook's own
@@ -113,6 +123,7 @@ export function usePlayerTrackPlayback(
       isNavigation: boolean = false,
       driveItems?: ReadonlyArray<QueueDriveItem>,
       activeTab?: TabKey,
+      resumeFromWatch: boolean = false,
     ) => {
       if (!accessToken) return;
 
@@ -173,8 +184,24 @@ export function usePlayerTrackPlayback(
         );
       }
 
+      // Resume-from-watch-position is a USER selection concern only: a direct
+      // card/row click (isNavigation=false) or the queue panel's explicit
+      // selection (isNavigation=true + resumeFromWatch=true) continues where
+      // the user left off. Auto next/prev stays a plain advance (start at 0),
+      // and the same-track branch above is the engine's own resume lane, so it
+      // never reads or seeks a stored playhead.
+      const wantsResume = !isNavigation || resumeFromWatch;
+
       const intent = beginPlayIntent();
       const signal = intent.abortSignal;
+      // Started next to the token await (not before the pre-play gate) so a
+      // blocked/overridden click costs no IDB read. The one-shot session
+      // restore hint still wins at commit time — see consumeRestoreResume
+      // below; this read is only the fallback for a normal click.
+      const watchResumePromise =
+        wantsResume && isResumePlaybackEnabled()
+          ? getWatchResumeStart(track.id)
+          : Promise.resolve<number | undefined>(undefined);
       // Timing: `startPlaybackTimeline` stamps the intent stage itself, so the
       // click lands here — the one place every user/auto play attempt passes.
       startPlaybackTimeline(targetTrack.id);
@@ -222,6 +249,16 @@ export function usePlayerTrackPlayback(
         // controllable step.
         markPlayback("token", { trackId: targetTrack.id });
 
+        // The stored-playhead read runs alongside the token fetch, so it is
+        // awaited here — after the token's own abort guard, before the commit.
+        // A supersede/stop while it was pending must still drop the attempt.
+        const watchResume = await watchResumePromise;
+        if (isAborted(signal)) {
+          finishPlaybackTimeline("aborted");
+          if (isCurrentAttempt(signal)) setIsDownloading(false);
+          return;
+        }
+
         const streamUrl =
           prefetchedUrl ||
           buildStreamUrl(targetTrack.id, targetTrack.originalName);
@@ -239,9 +276,14 @@ export function usePlayerTrackPlayback(
           setCurrentTrack(committedTrack);
           triggerReload();
           commitIsPlaying("intent", true);
+          // Session restore is a ONE-SHOT hint and stays the priority lane (a
+          // restored session resumes exactly where it was parked); the stored
+          // watch position is the fallback for every other user-initiated play.
+          const startTime =
+            consumeRestoreResume(committedTrack.id) ?? watchResume;
           void AudioController.getInstance().playTrack(
             committedTrack,
-            consumeRestoreResume(committedTrack.id),
+            startTime,
           );
         });
         if (!committed) return;

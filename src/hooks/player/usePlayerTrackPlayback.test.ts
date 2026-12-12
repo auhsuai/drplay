@@ -15,6 +15,7 @@ import {
   hasActiveUserIntent,
 } from "./playbackIntent";
 import { armRestoreResume, clearRestoreResume } from "./restoreResume";
+import { getWatchResumeStart } from "../../utils/watchResume";
 import {
   __resetPlaybackTimingForTests,
   snapshotPlaybackTimeline,
@@ -63,6 +64,10 @@ vi.mock("../../utils/swPrefetch", () => ({
 
 vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn(),
+}));
+
+vi.mock("../../utils/watchResume", () => ({
+  getWatchResumeStart: vi.fn(),
 }));
 
 const audioMock = vi.hoisted(() => ({
@@ -115,10 +120,12 @@ function beginPlay(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   __resetPlaybackIntentForTests();
   __resetPlaybackTimingForTests();
   clearRestoreResume();
   vi.mocked(getValidToken).mockResolvedValue("test-token");
+  vi.mocked(getWatchResumeStart).mockResolvedValue(undefined);
   usePlayerStore.setState({
     currentTrack: null,
     loadNonce: 0,
@@ -133,6 +140,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe("usePlayerTrackPlayback — aborted attempts must not commit", () => {
@@ -479,5 +487,122 @@ describe("usePlayerTrackPlayback — R3.5 engine command at the play intent comm
     });
 
     expect(audioMock.playTrack).not.toHaveBeenCalled();
+  });
+});
+
+describe("usePlayerTrackPlayback — resume from the last watched position", () => {
+  it("a direct card click resumes from the stored playhead when the setting is on", async () => {
+    vi.mocked(getWatchResumeStart).mockResolvedValue(42);
+    const { result } = renderPlayback();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(makeTrack("t1"));
+    });
+
+    expect(getWatchResumeStart).toHaveBeenCalledWith("t1");
+    expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
+    expect(audioMock.playTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "t1" }),
+      42,
+    );
+  });
+
+  it("a direct card click starts at zero when the resume setting is off", async () => {
+    localStorage.setItem("drplay_resume_from_last_position", "false");
+    vi.mocked(getWatchResumeStart).mockResolvedValue(42);
+    const { result } = renderPlayback();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(makeTrack("t1"));
+    });
+
+    expect(getWatchResumeStart).not.toHaveBeenCalled();
+    expect(audioMock.playTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "t1" }),
+      undefined,
+    );
+  });
+
+  it("a file with no stored playhead starts at zero", async () => {
+    vi.mocked(getWatchResumeStart).mockResolvedValue(undefined);
+    const { result } = renderPlayback();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(makeTrack("t1"));
+    });
+
+    expect(getWatchResumeStart).toHaveBeenCalledWith("t1");
+    expect(audioMock.playTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "t1" }),
+      undefined,
+    );
+  });
+
+  it("auto next/prev never reads or applies the stored playhead", async () => {
+    vi.mocked(getWatchResumeStart).mockResolvedValue(42);
+    const { result } = renderPlayback();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(makeTrack("t1"), undefined, true);
+    });
+
+    expect(getWatchResumeStart).not.toHaveBeenCalled();
+    expect(audioMock.playTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "t1" }),
+      undefined,
+    );
+  });
+
+  it("a queue-panel selection is navigation but still resumes", async () => {
+    vi.mocked(getWatchResumeStart).mockResolvedValue(42);
+    const { result } = renderPlayback();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(
+        makeTrack("t1"),
+        undefined,
+        true,
+        [],
+        undefined,
+        true,
+      );
+    });
+
+    expect(getWatchResumeStart).toHaveBeenCalledWith("t1");
+    expect(audioMock.playTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "t1" }),
+      42,
+    );
+  });
+
+  it("the session restore hint wins over the stored playhead", async () => {
+    armRestoreResume("t1", 12);
+    vi.mocked(getWatchResumeStart).mockResolvedValue(42);
+    const { result } = renderPlayback();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(makeTrack("t1"));
+    });
+
+    expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
+    expect(audioMock.playTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "t1" }),
+      12,
+    );
+  });
+
+  it("clicking the already-loaded paused track never seeks", async () => {
+    vi.mocked(getWatchResumeStart).mockResolvedValue(42);
+    const loaded = makeTrack("t1");
+    usePlayerStore.setState({ currentTrack: loaded, isPlaying: false });
+    const { result } = renderPlayback();
+
+    await act(async () => {
+      await result.current.handlePlayTrack(makeTrack("t1"));
+    });
+
+    expect(getWatchResumeStart).not.toHaveBeenCalled();
+    expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
+    expect(audioMock.playTrack).toHaveBeenCalledWith(loaded, undefined);
   });
 });
