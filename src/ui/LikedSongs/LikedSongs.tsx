@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useMemo, useState, useRef } from "react";
 import { Play, Heart, Music } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -13,6 +13,7 @@ import { MoreMenu } from "../components/MoreMenu";
 import { prefetchVisibleTracks } from "../../utils/streamPrefetcher";
 import { captureError } from "../../utils/errorLog";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
+import { useWatchBarProgress } from "../MainContent/hooks/watchBarProgress";
 
 const LIKED_SONGS_MODULE = "LikedSongs";
 
@@ -69,6 +70,18 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
       setFavorites([]);
     });
   }, []);
+
+  // Watch bar for the liked list: same shared hook (one bulk read for the whole
+  // list, gated by the Liked / media toggles) as My Drive and the Home views.
+  const watchEntries = useMemo(
+    () =>
+      favorites.map((track) => ({
+        id: track.id,
+        name: track.originalName ?? track.title,
+      })),
+    [favorites],
+  );
+  const watchProgressById = useWatchBarProgress("liked", watchEntries);
 
   // eslint-disable-next-line react-hooks/incompatible-library -- the react-hooks compiler cannot analyze @tanstack/react-virtual's internals; the options object is a plain data bag and the hook result is used normally below.
   const rowVirtualizer = useVirtualizer({
@@ -169,6 +182,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
               {rowVirtualizer.getVirtualItems().map((virtualRow) => {
                 const track = favorites[virtualRow.index];
                 if (track === undefined) return null;
+                const percent = watchProgressById.get(track.id);
                 return (
                   <div
                     key={virtualRow.key}
@@ -207,12 +221,34 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                           }),
                         );
                       }}
-                      className={`flex items-center gap-4 p-2 rounded-lg group cursor-pointer transition-all duration-300 hover:shadow-md hover:-translate-y-1 active:scale-[0.99] ${
+                      className={`relative flex items-center gap-4 p-2 rounded-lg group cursor-pointer transition-all duration-300 hover:shadow-md hover:-translate-y-1 active:scale-[0.99] ${
                         currentTrack?.id === track.id
                           ? "bg-gray-100 dark:bg-[#2A2A2A]"
                           : "hover:bg-gray-100 dark:hover:bg-[#2A2A2A]"
                       }`}
                     >
+                      {/* Watch bar: "where the user last was in this file".
+                          This row is a custom element (not SongCard), so the bar
+                          is repeated here with SongCard's exact tokens/testids —
+                          a deliberate small duplication instead of reshaping the
+                          row around a component it does not use. */}
+                      {percent !== undefined && (
+                        <div
+                          aria-hidden="true"
+                          data-testid="song-card-watch-progress"
+                          className="pointer-events-none absolute inset-x-0 top-0 h-3 overflow-hidden rounded-t-xl"
+                        >
+                          <div
+                            data-testid="song-card-watch-progress-track"
+                            className="absolute inset-x-0 top-0 h-1 bg-gray-300 transition-[height] duration-200 group-hover:h-1.5 dark:bg-[#2A2A2A]"
+                          />
+                          <div
+                            data-testid="song-card-watch-progress-fill"
+                            className="absolute top-0 left-0 h-1 rounded-r-sm bg-brand-primary transition-[height,width] duration-200 group-hover:h-1.5 transform-gpu will-change-[width]"
+                            style={{ width: `${String(percent)}%` }}
+                          />
+                        </div>
+                      )}
                       <div
                         className={`w-12 text-center text-sm ${currentTrack?.id === track.id ? "text-brand-text hidden group-hover:block" : "text-gray-400 group-hover:hidden"}`}
                       >

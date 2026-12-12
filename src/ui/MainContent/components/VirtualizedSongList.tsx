@@ -64,6 +64,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   hideRowColumns = false,
   restorePosition,
   onPositionChange,
+  watchProgressById,
   ref,
 }: {
   items: DriveItem[];
@@ -104,6 +105,12 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   restorePosition?: SongListPosition | null | undefined;
   /** Reports the resting list position (debounced) and the final one on unmount. */
   onPositionChange?: ((position: SongListPosition) => void) | undefined;
+  /**
+   * Per-row watch-bar percentages for this listing (id → 0-100), read once by
+   * the parent and threaded down so a row never reads IDB itself. Absent means
+   * "no bars" (same as a row without a percentage).
+   */
+  watchProgressById?: ReadonlyMap<string, number> | undefined;
   ref?: React.Ref<VirtualizedSongListHandle>;
 }) {
   const { t } = useTranslation();
@@ -435,6 +442,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                 onBulkDownloadClick={onBulkDownloadClick}
                 hideMenu={hideRowMenus}
                 hideColumns={hideRowColumns}
+                watchProgress={watchProgressById?.get(item.id)}
               />
             </div>
           </div>

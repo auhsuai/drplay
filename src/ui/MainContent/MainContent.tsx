@@ -30,6 +30,7 @@ import {
 import { useHighlightScroll } from "./hooks/useHighlightScroll";
 import { useMainContentKeyboard } from "./hooks/useMainContentKeyboard";
 import { useLibraryCommandBridge } from "./hooks/useLibraryCommandBridge";
+import { useWatchBarProgress } from "./hooks/watchBarProgress";
 
 import { MainHeaderChrome } from "./components/MainHeaderChrome";
 import { PaginationControls } from "./components/PaginationControls";
@@ -119,6 +120,21 @@ export const MainContent = React.memo(function MainContent({
     sortOption,
   );
   const isVirtualRoot = explorer.isVirtualRoot;
+
+  // Watch bar for the listing: ONE bulk IDB read for the whole page (the hook
+  // keys on the id set, so liveQuery churn does not re-read), gated by the My
+  // Drive / media toggles. Folders have no watch position and are skipped.
+  const watchEntries = React.useMemo(
+    () =>
+      explorer.currentItems
+        .filter((item) => !item.isFolder)
+        .map((item) => ({
+          id: item.id,
+          name: item.trackInfo?.originalName ?? item.title,
+        })),
+    [explorer.currentItems],
+  );
+  const watchProgressById = useWatchBarProgress("myDrive", watchEntries);
 
   useEffect(() => {
     isInitialMount.current = false;
@@ -654,6 +670,7 @@ export const MainContent = React.memo(function MainContent({
                 onRemoveItem={onRemoveItem}
                 restorePosition={restoreForList}
                 onPositionChange={handlePositionChange}
+                watchProgressById={watchProgressById}
                 isSelectionMode={explorer.isSelectionMode}
                 selectedIds={explorer.selectedIds}
                 setSelectedIds={explorer.setSelectedIds}

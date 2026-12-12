@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { LikedSongs } from "./LikedSongs";
 import { DEBUG_EVENTS } from "../debug/debugEvents";
@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   captureError: vi.fn(),
   showErrorToast: vi.fn(),
   prefetchVisibleTracks: vi.fn(),
+  getWatchPositions: vi.fn(),
 }));
 
 vi.mock("../../utils/favorites", () => ({
@@ -55,6 +56,16 @@ vi.mock("../../utils/simpleToast", () => ({
 vi.mock("../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: mocks.prefetchVisibleTracks,
 }));
+// The row's watch bar is fed by the SAME bulk read the other library views use
+// (one call per listing), so the IDB contract itself stays covered by
+// history.test.ts / the hook test.
+vi.mock("../../utils/history", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../utils/history")>();
+  return {
+    ...actual,
+    getWatchPositions: mocks.getWatchPositions,
+  };
+});
 vi.mock("../components/MoreMenu", () => ({ MoreMenu: () => null }));
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: vi.fn(({ count }: { count: number }) => ({
@@ -87,6 +98,12 @@ function dispatchLikedEmpty() {
 function renderView() {
   return render(<LikedSongs onPlay={vi.fn()} />);
 }
+
+// Default: no stored positions. Individual watch-bar tests override this.
+beforeEach(() => {
+  localStorage.clear();
+  mocks.getWatchPositions.mockResolvedValue(new Map());
+});
 
 describe("LikedSongs debug empty trigger", () => {
   afterEach(() => {
@@ -248,5 +265,95 @@ describe("LikedSongs row hover lift (MyDrive parity)", () => {
     // No conditional guard strips the lift from the current row.
     expect(row.className).toContain("hover:-translate-y-1");
     expect(row.className).not.toContain("group-hover:-translate-y-1");
+  });
+});
+
+// The liked row is a custom row (not SongCard), so it draws the SAME bar
+// element with the same tokens/testids; the gate math stays shared through
+// buildWatchBarProgress.
+describe("LikedSongs watch bar", () => {
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    vi.clearAllMocks();
+  });
+
+  const AUDIO_FAVORITE = {
+    ...TRACK,
+    originalName: "liked-song.mp3",
+  };
+
+  function fillWidth(): string | null {
+    const fill = screen.queryByTestId("song-card-watch-progress-fill");
+    return fill === null ? null : fill.style.width;
+  }
+
+  it("draws the 25% bar for a favorite with a stored position", async () => {
+    mocks.getFavorites.mockResolvedValue([AUDIO_FAVORITE]);
+    mocks.getWatchPositions.mockResolvedValue(
+      new Map([[TRACK.id, { watchPosition: 30, watchDuration: 120 }]]),
+    );
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    await waitFor(() => {
+      expect(fillWidth()).toBe("25%");
+    });
+    expect(screen.getByTestId("song-card-watch-progress")).toBeTruthy();
+  });
+
+  it("draws no bar when the Liked location is off", async () => {
+    localStorage.setItem("drplay_watch_bar_liked", "false");
+    mocks.getFavorites.mockResolvedValue([AUDIO_FAVORITE]);
+    mocks.getWatchPositions.mockResolvedValue(
+      new Map([[TRACK.id, { watchPosition: 30, watchDuration: 120 }]]),
+    );
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    await waitFor(() => {
+      expect(mocks.getWatchPositions).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId("song-card-watch-progress")).toBeNull();
+  });
+
+  it("draws no bar for audio when the audio media toggle is off (video toggle is irrelevant here)", async () => {
+    localStorage.setItem("drplay_watch_bar_audio", "false");
+    mocks.getFavorites.mockResolvedValue([AUDIO_FAVORITE]);
+    mocks.getWatchPositions.mockResolvedValue(
+      new Map([[TRACK.id, { watchPosition: 30, watchDuration: 120 }]]),
+    );
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    await waitFor(() => {
+      expect(mocks.getWatchPositions).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId("song-card-watch-progress")).toBeNull();
+  });
+
+  it("keeps the audio bar when only the video toggle is off", async () => {
+    localStorage.setItem("drplay_watch_bar_video", "false");
+    mocks.getFavorites.mockResolvedValue([AUDIO_FAVORITE]);
+    mocks.getWatchPositions.mockResolvedValue(
+      new Map([[TRACK.id, { watchPosition: 30, watchDuration: 120 }]]),
+    );
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    await waitFor(() => {
+      expect(fillWidth()).toBe("25%");
+    });
+  });
+
+  it("draws no bar for a favorite with no stored position", async () => {
+    mocks.getFavorites.mockResolvedValue([AUDIO_FAVORITE]);
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    await waitFor(() => {
+      expect(mocks.getWatchPositions).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId("song-card-watch-progress")).toBeNull();
   });
 });

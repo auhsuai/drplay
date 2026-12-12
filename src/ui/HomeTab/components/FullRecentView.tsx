@@ -7,11 +7,11 @@ import { ArrowLeft, Search, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { SongCard } from "../../MainContent/components/SongCard";
 import { FileListHeader } from "../../MainContent/components/FileListHeader";
+import { useWatchBarProgress } from "../../MainContent/hooks/watchBarProgress";
 import { matchesNormalized } from "../../../search/searchEngine";
 import {
   recentDisplayName,
   toPlaybackTrack,
-  watchProgressPercent,
   type RecentItem,
 } from "../recentView";
 
@@ -199,6 +199,22 @@ export function FullRecentView({
     return sortRecentTracks(filtered, sortOption);
   }, [recent, searchQuery, sortOption, removedIds]);
 
+  // Watch bar: BOTH Home full views draw it now (Recently Added included), and
+  // the gating lives in the shared hook — this view only names its location and
+  // supplies the visible rows. The data still comes from `recentTracks`: one
+  // bulk read per listing, not one per card. Search/sort/remove only change the
+  // entries, never the read contract.
+  const barLocation = isRecentlyAdded ? "recentlyAdded" : "recentFiles";
+  const watchEntries = useMemo(
+    () =>
+      filteredItems.map((item) => ({
+        id: item.id,
+        name: recentDisplayName(item),
+      })),
+    [filteredItems],
+  );
+  const watchProgressById = useWatchBarProgress(barLocation, watchEntries);
+
   // Latest-ref pattern (mirrors MainContent's handlePlay, P2-03-1): SongCard's
   // memo comparator deliberately ignores callback props, so a mounted card
   // keeps the callback from its last render. Keeping the handler identity
@@ -358,17 +374,9 @@ export function FullRecentView({
                     menuVariant="recent"
                     isCurrent={!!currentTrack && track.id === currentTrack.id}
                     isPlaying={isPlaying}
-                    // Watch bar = "where the user last was in this file". Recent
-                    // Files only: the Recently Added view shows unplayed Drive
-                    // files, where a playhead means nothing.
-                    watchProgress={
-                      isRecentlyAdded
-                        ? undefined
-                        : watchProgressPercent(
-                            track.watchPosition,
-                            track.watchDuration,
-                          )
-                    }
+                    // Watch bar = "where the user last was in this file",
+                    // supplied by the shared hook for this view's location.
+                    watchProgress={watchProgressById.get(track.id)}
                   />
                 </div>
               );

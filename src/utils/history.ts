@@ -178,6 +178,70 @@ export async function recordWatchPosition(
   }
 }
 
+/**
+ * The stored playhead of one file, as the library views feed into the card's
+ * top watch bar: the position (seconds) at the last flush and the duration at
+ * that same flush.
+ */
+export interface WatchPosition {
+  watchPosition: number;
+  watchDuration: number;
+}
+
+/**
+ * Bulk read of the stored playheads for a WHOLE listing — one IndexedDB call
+ * per list, never one call per row and never from inside a render.
+ *
+ * The rows live in `recentTracks` (compound PK `[userEmail+id]`), which is the
+ * single source of truth for "where the user last was in this file". A row
+ * only contributes when BOTH halves of the ratio exist: a position without a
+ * duration (or vice versa) cannot be drawn, so it is skipped rather than
+ * surfaced as a meaningless bar.
+ *
+ * Returns an empty map for an empty id list (empty folder / empty search
+ * result — no IDB round trip), for a runtime without IndexedDB (tests/SSR),
+ * and on failure (logged with context, never thrown): a missing bar must not
+ * break a library view.
+ *
+ * @param trackIds Drive ids of the visible rows (duplicates/empty ids allowed).
+ */
+export async function getWatchPositions(
+  trackIds: readonly string[],
+): Promise<Map<string, WatchPosition>> {
+  // Dedup + drop ids that cannot address a row. The map is keyed by the ids
+  // actually queried, so the caller can look each row up directly.
+  const ids = [...new Set(trackIds.filter((id) => id !== ""))];
+  if (ids.length === 0) return new Map();
+  // A window-less/test runtime has no IndexedDB at all: nothing to read.
+  if (typeof indexedDB === "undefined") return new Map();
+  const email = getCurrentUserEmail();
+  try {
+    // ONE bulkGet for the whole list (compound PK [userEmail+id]) — the
+    // requirement this function exists for: N visible rows must never mean N
+    // IDB reads.
+    const rows = await db.recentTracks.bulkGet(
+      ids.map((id): [string, string] => [email, id]),
+    );
+    const positions = new Map<string, WatchPosition>();
+    rows.forEach((row, index) => {
+      const id = ids[index];
+      if (id === undefined || row === undefined) return;
+      // Both halves are required for the ratio — skip partial rows.
+      if (row.watchPosition === undefined || row.watchDuration === undefined) {
+        return;
+      }
+      positions.set(id, {
+        watchPosition: row.watchPosition,
+        watchDuration: row.watchDuration,
+      });
+    });
+    return positions;
+  } catch (e: unknown) {
+    await logHistoryError("getWatchPositions-failed", e);
+    return new Map();
+  }
+}
+
 // Keeps playCounts bounded at PLAY_COUNT_CAP rows per user on disk. Rows are
 // one-per-track upserts keyed by track id, so growth equals the number of
 // distinct tracks ever played — without a cap the table (and every full-table

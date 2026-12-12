@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   getPlaylists: vi.fn(),
   addTrackToPlaylist: vi.fn(),
   getTrackMetadata: vi.fn(),
+  getWatchPositions: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => {
@@ -111,6 +112,16 @@ vi.mock("../../../utils/playlists", () => ({
   getPlaylists: mocks.getPlaylists,
   addTrackToPlaylist: mocks.addTrackToPlaylist,
 }));
+// The card's watch bar is fed by the shared bulk read (one call per listing),
+// not by per-row fields — see FullRecentView.watchBar.test.tsx for the gates.
+vi.mock("../../../utils/history", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/history")>();
+  return {
+    ...actual,
+    getWatchPositions: mocks.getWatchPositions,
+  };
+});
 
 function makeTrack(id: string, title: string): Track {
   return {
@@ -125,6 +136,8 @@ function makeTrack(id: string, title: string): Track {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
+  mocks.getWatchPositions.mockResolvedValue(new Map());
   mocks.getPlaylists.mockResolvedValue([]);
   mocks.driveApi.deleteFile.mockResolvedValue({
     id: "t1",
@@ -146,6 +159,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
 });
 
 function renderRecent(tracks: Track[]) {
@@ -355,7 +369,10 @@ describe("FullRecentView play context (P2-11-3)", () => {
     expect(played).toEqual(makeTrack("t1", "Alpha"));
   });
 
-  it("shows the cyan watch bar on Recent Files cards only when a position is known", () => {
+  it("shows the cyan watch bar on Recent Files cards only when a position is known", async () => {
+    mocks.getWatchPositions.mockResolvedValue(
+      new Map([["t1", { watchPosition: 300, watchDuration: 1200 }]]),
+    );
     const onPlay = vi.fn();
     const withProgress = {
       ...makeTrack("t1", "Alpha"),
@@ -372,15 +389,21 @@ describe("FullRecentView play context (P2-11-3)", () => {
       />,
     );
 
-    const bars = screen.getAllByTestId("song-card-watch-progress");
-    // Only the track with a known position gets a bar.
-    expect(bars).toHaveLength(1);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("song-card-watch-progress")).toHaveLength(1);
+    });
     const fill = screen.getAllByTestId("song-card-watch-progress-fill")[0];
     // 300 / 1200 = 25%.
     expect(fill?.style.width).toBe("25%");
   });
 
-  it("hides the watch bar in the Recently Added view (title prop = different source)", () => {
+  it("Recently Added follows its OWN location key: off hides the bars", async () => {
+    // Both full views can draw the bar now; the Recently Added view is gated by
+    // its own key (not by the source of the list, as it was before).
+    localStorage.setItem("drplay_watch_bar_recently_added", "false");
+    mocks.getWatchPositions.mockResolvedValue(
+      new Map([["t1", { watchPosition: 300, watchDuration: 1200 }]]),
+    );
     const recentItem = {
       ...makeTrack("t1", "Alpha"),
       watchPosition: 300,
@@ -395,6 +418,9 @@ describe("FullRecentView play context (P2-11-3)", () => {
         title="Recently Added"
       />,
     );
+    await waitFor(() => {
+      expect(mocks.getWatchPositions).toHaveBeenCalled();
+    });
     expect(screen.queryByTestId("song-card-watch-progress")).toBeNull();
   });
 
