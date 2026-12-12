@@ -13,6 +13,7 @@ import type {
 } from "../../../utils/displaySettings";
 import {
   SETTINGS_GROUP_CLASS,
+  SETTINGS_ROW_CLASS,
   SettingsGroupHeader,
 } from "./SettingsGroupHeader";
 
@@ -22,10 +23,29 @@ import {
  * ## Why one section instead of six rows
  *
  * The six preferences answer ONE question — "where does the watched bar
- * appear?" — so they are a 2x1 media grid plus a 4-cell location grid rather
- * than six full-width Settings rows. The layout is the one `SkipSegmentsSection`
- * already uses for its category grid (dot + name + control, hairline between
- * columns), so the two multi-control panels in Settings read as one family.
+ * appear?" — so they are two sub-groups: the media kinds the bar applies to
+ * (audio / video) and the four places the bar is painted. Each sub-group is a
+ * plain two-column grid of rows, so the panel reads as a small matrix instead
+ * of six full-width Settings rows.
+ *
+ * ## Why the labels are the app's own navigation names
+ *
+ * The switches used to be labelled "Watched bar in Recent Files", which had to
+ * be cut with an ellipsis inside both a three-column grid and a 620px max
+ * width. The section heading already says "Song card" and its description
+ * already says the bar is what is being configured, so each label only needs
+ * the media kind or the place — and those names already exist for the sidebar,
+ * the Home headings and the media-info dialog. Reusing them keeps one name per
+ * place across the whole app, and the sub-group label plus each switch's
+ * `sr-only` name preserve the meaning for screen readers.
+ *
+ * ## Why no status dots
+ *
+ * The old grid put a brand dot on media cells and a grey dot on location cells,
+ * which read as a state ("on / off") next to a real switch and disagreed with
+ * the switch's own colour. The dot carried no second information: the two-grid
+ * split plus the sub-group labels already say what a cell is, so the dots are
+ * gone and the only colour in a cell is the switch that owns it.
  *
  * ## Why storage is read through the hooks
  *
@@ -43,18 +63,28 @@ const SECTION_TITLE_KEY = "settings.song_card";
 const SECTION_DESCRIPTION_KEY = "settings.song_card_desc";
 
 /**
- * Media cells: one switch per media kind, two per row. The brand dot says "this
- * is the same watched bar", independently of where it is painted.
+ * Sub-group labels. The ids are stable because `aria-labelledby` points at
+ * them; the visible label is the group's only name, so a screen reader
+ * announces "Media types, group" before the two switches it contains.
+ */
+const MEDIA_GROUP_LABEL_KEY = "settings.watch_bar_media_group";
+const LOCATION_GROUP_LABEL_KEY = "settings.watch_bar_location_group";
+const MEDIA_GROUP_LABEL_ID = "watch-bar-media-group-label";
+const LOCATION_GROUP_LABEL_ID = "watch-bar-location-group-label";
+
+/**
+ * Media cells: one switch per media kind, two per row. Both labels are the app's
+ * existing names for the two kinds (`player.media_info.audio` / `video`).
  */
 const MEDIA_CELLS = [
   {
     media: "audio",
-    labelKey: "settings.watch_bar_audio",
+    labelKey: "player.media_info.audio",
     testId: "watch-bar-media-audio",
   },
   {
     media: "video",
-    labelKey: "settings.watch_bar_video",
+    labelKey: "player.media_info.video",
     testId: "watch-bar-media-video",
   },
 ] as const satisfies ReadonlyArray<{
@@ -64,30 +94,29 @@ const MEDIA_CELLS = [
 }>;
 
 /**
- * Location cells: one switch per view that paints the bar. Four cells over three
- * columns deliberately leave the last row with a single cell — the views are
- * listed in navigation order (recent → added → drive → liked), not sorted into a
- * balanced shape.
+ * Location cells: one switch per view that paints the bar, in navigation order
+ * (recent → added → drive → liked). The labels are the navigation names already
+ * used by the sidebar and the Home headings.
  */
 const LOCATION_CELLS = [
   {
     location: "recentFiles",
-    labelKey: "settings.watch_bar_recent_files",
+    labelKey: "home.recent_files",
     testId: "watch-bar-location-recent-files",
   },
   {
     location: "recentlyAdded",
-    labelKey: "settings.watch_bar_recently_added",
+    labelKey: "home.recently_added",
     testId: "watch-bar-location-recently-added",
   },
   {
     location: "myDrive",
-    labelKey: "settings.watch_bar_my_drive",
+    labelKey: "drive.my_drive",
     testId: "watch-bar-location-my-drive",
   },
   {
     location: "liked",
-    labelKey: "settings.watch_bar_liked",
+    labelKey: "liked_songs.title",
     testId: "watch-bar-location-liked",
   },
 ] as const satisfies ReadonlyArray<{
@@ -96,31 +125,24 @@ const LOCATION_CELLS = [
   testId: string;
 }>;
 
-const MEDIA_GRID_CLASS = "grid grid-cols-2 max-w-[620px]";
-const LOCATION_GRID_CLASS = "grid grid-cols-3 max-w-[620px]";
-
-/** One cell: dot + name + control, with breathing room before the hairline. */
-const CELL_CLASS = "flex items-center gap-2 min-w-0 py-1.5 pr-[18px]";
-
 /**
- * Column hairline, dropped on the LAST column so a grid cannot have a trailing
- * rule. Same `#2f3036` dark token as the skip-segments grid. The decision is
- * index-based (not `:nth-child`) so every class stays a literal Tailwind sees.
+ * Both grids share one class: an even two-column matrix, no local max-width.
+ *
+ * The section fills the content column it is given (SettingsTab owns the one
+ * `max-w-3xl`), so the two grids line up with the rows above them instead of
+ * stopping at an arbitrary 620px and leaving a ragged right edge.
  */
-const DIVIDER_CLASS =
-  "border-r border-gray-200 dark:border-[#2f3036] mr-[18px]";
+const GRID_CLASS = "grid grid-cols-2 gap-x-6 gap-y-3";
 
-/** Media cells are the bar itself; location cells are only places. */
-const MEDIA_DOT_CLASS = "bg-brand-primary";
-const LOCATION_DOT_CLASS = "bg-gray-400 dark:bg-gray-500";
-
-/** Columns per row in the location grid; the divider rule keys off this. */
-const LOCATION_COLUMNS = 3;
+/** A sub-group: its label, then the grid it names. */
+const SUB_GROUP_CLASS = "flex flex-col gap-2";
+const SUB_GROUP_LABEL_CLASS =
+  "px-3 text-sm font-semibold text-gray-700 dark:text-gray-300";
 
 /**
  * The switch, copied verbatim from the shipped Settings rows (minimize to tray /
  * metadata fetch): one `sr-only` checkbox plus a pill track. The accessible name
- * is the cell's own label, so every switch is announced with the place it
+ * is the cell's own short label, so every switch is announced with the place it
  * controls instead of six identical "toggle" names.
  */
 function WatchBarSwitch({
@@ -148,59 +170,61 @@ function WatchBarSwitch({
   );
 }
 
-/** One media cell: the hook owns the value, the setter writes storage. */
-function MediaCell(props: (typeof MEDIA_CELLS)[number] & { divider: boolean }) {
-  const { t } = useTranslation();
-  const visible = useWatchBarMediaVisible(props.media);
+/**
+ * One cell: the shared Settings row (label left, control right, `px-3` inset) so
+ * a cell starts on the same axis as every other row. The label never truncates:
+ * it keeps its own width and the switch is the part that never shrinks.
+ */
+function WatchBarCell({
+  testId,
+  label,
+  checked,
+  onChange,
+}: {
+  testId: string;
+  label: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}) {
   return (
-    <div
-      data-testid={props.testId}
-      className={`${CELL_CLASS} ${props.divider ? DIVIDER_CLASS : ""}`}
-    >
-      <span
-        aria-hidden="true"
-        className={`w-3 h-3 rounded-full shrink-0 ${MEDIA_DOT_CLASS}`}
-      />
-      <span className="flex-1 min-w-0 truncate text-sm font-medium text-gray-700 dark:text-gray-300">
-        {t(props.labelKey)}
+    <div data-testid={testId} className={SETTINGS_ROW_CLASS}>
+      <span className="flex-1 whitespace-nowrap text-sm font-medium text-gray-700 dark:text-gray-300">
+        {label}
       </span>
-      <WatchBarSwitch
-        label={t(props.labelKey)}
-        checked={visible}
-        onChange={(next) => {
-          setWatchBarMediaVisible(props.media, next);
-        }}
-      />
+      <WatchBarSwitch label={label} checked={checked} onChange={onChange} />
     </div>
   );
 }
 
-/** One location cell: same shape, grey dot (a place, not the bar itself). */
-function LocationCell(
-  props: (typeof LOCATION_CELLS)[number] & { divider: boolean },
-) {
+/** One media cell: the hook owns the value, the setter writes storage. */
+function MediaCell(props: (typeof MEDIA_CELLS)[number]) {
+  const { t } = useTranslation();
+  const visible = useWatchBarMediaVisible(props.media);
+  return (
+    <WatchBarCell
+      testId={props.testId}
+      label={t(props.labelKey)}
+      checked={visible}
+      onChange={(next) => {
+        setWatchBarMediaVisible(props.media, next);
+      }}
+    />
+  );
+}
+
+/** One location cell: same shape, different preference. */
+function LocationCell(props: (typeof LOCATION_CELLS)[number]) {
   const { t } = useTranslation();
   const visible = useWatchBarLocationVisible(props.location);
   return (
-    <div
-      data-testid={props.testId}
-      className={`${CELL_CLASS} ${props.divider ? DIVIDER_CLASS : ""}`}
-    >
-      <span
-        aria-hidden="true"
-        className={`w-3 h-3 rounded-full shrink-0 ${LOCATION_DOT_CLASS}`}
-      />
-      <span className="flex-1 min-w-0 truncate text-sm font-medium text-gray-700 dark:text-gray-300">
-        {t(props.labelKey)}
-      </span>
-      <WatchBarSwitch
-        label={t(props.labelKey)}
-        checked={visible}
-        onChange={(next) => {
-          setWatchBarLocationVisible(props.location, next);
-        }}
-      />
-    </div>
+    <WatchBarCell
+      testId={props.testId}
+      label={t(props.labelKey)}
+      checked={visible}
+      onChange={(next) => {
+        setWatchBarLocationVisible(props.location, next);
+      }}
+    />
   );
 }
 
@@ -214,33 +238,34 @@ export function WatchBarSection() {
         description={t(SECTION_DESCRIPTION_KEY)}
       />
 
-      <div data-testid="watch-bar-media-grid" className={MEDIA_GRID_CLASS}>
-        {MEDIA_CELLS.map((cell, index) => (
-          <MediaCell
-            key={cell.media}
-            {...cell}
-            // Two columns: only the first cell is followed by a column.
-            divider={index % 2 === 0}
-          />
-        ))}
+      <div
+        role="group"
+        aria-labelledby={MEDIA_GROUP_LABEL_ID}
+        className={SUB_GROUP_CLASS}
+      >
+        <p id={MEDIA_GROUP_LABEL_ID} className={SUB_GROUP_LABEL_CLASS}>
+          {t(MEDIA_GROUP_LABEL_KEY)}
+        </p>
+        <div data-testid="watch-bar-media-grid" className={GRID_CLASS}>
+          {MEDIA_CELLS.map((cell) => (
+            <MediaCell key={cell.media} {...cell} />
+          ))}
+        </div>
       </div>
 
       <div
-        data-testid="watch-bar-location-grid"
-        className={LOCATION_GRID_CLASS}
+        role="group"
+        aria-labelledby={LOCATION_GROUP_LABEL_ID}
+        className={SUB_GROUP_CLASS}
       >
-        {LOCATION_CELLS.map((cell, index) => (
-          <LocationCell
-            key={cell.location}
-            {...cell}
-            // Four cells over three columns: 0 and 1 have a column to their
-            // right, 2 is the last column, 3 stands alone on the second row.
-            divider={
-              index < LOCATION_CELLS.length - 1 &&
-              index % LOCATION_COLUMNS !== LOCATION_COLUMNS - 1
-            }
-          />
-        ))}
+        <p id={LOCATION_GROUP_LABEL_ID} className={SUB_GROUP_LABEL_CLASS}>
+          {t(LOCATION_GROUP_LABEL_KEY)}
+        </p>
+        <div data-testid="watch-bar-location-grid" className={GRID_CLASS}>
+          {LOCATION_CELLS.map((cell) => (
+            <LocationCell key={cell.location} {...cell} />
+          ))}
+        </div>
       </div>
     </div>
   );
