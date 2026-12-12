@@ -28,6 +28,7 @@ void i18n.use(initReactI18next).init({
       translation: {
         settings: {
           error_log_title: "Error log",
+          error_log_desc: "Recent errors from this app.",
           error_log_copy: "Copy report",
           error_log_copy_selected: "Copy selected text",
           error_log_copied: "Copied",
@@ -174,6 +175,45 @@ describe("ErrorLogSection", () => {
       await screen.findByText(/No errors have been recorded yet/i),
     ).toBeTruthy();
     expect(screen.queryByText("boom")).toBeNull();
+  });
+
+  it("explains itself in one line under its heading", () => {
+    render(<ErrorLogSection />);
+
+    const heading = screen.getByRole("heading", { name: "Error log" });
+    const description = screen.getByText("Recent errors from this app.");
+
+    // Same shape every group heading uses: label, then its one-line purpose.
+    expect(
+      heading.compareDocumentPosition(description) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(heading.parentElement?.className).toContain("gap-1");
+  });
+
+  it("gives each day row an error-coloured count badge and a collapsed chevron", async () => {
+    useLiveQueryMock.mockReturnValue(makeEntries());
+    render(<ErrorLogSection />);
+    await screen.findByText(KEY_A);
+
+    const badges = screen.getAllByTestId("error-day-count-badge");
+    expect(badges).toHaveLength(2);
+    for (const badge of badges) {
+      // A day row only exists because errors happened, so the count wears the
+      // level tokens instead of the neutral grey pill.
+      expect(badge.className).toContain("bg-red-500/15");
+      expect(badge.className).toContain("text-red-500");
+      expect(badge.className).not.toContain("bg-gray-200");
+    }
+
+    const dayA = screen.getByText(KEY_A).closest("button");
+    if (dayA === null) throw new Error("expected the day row to be a button");
+    // The row is a disclosure: collapsed here, and the arrow is decoration on
+    // top of the accessible name (the date).
+    expect(dayA.getAttribute("aria-expanded")).toBe("false");
+    const chevron = dayA.querySelector("svg");
+    expect(chevron).not.toBeNull();
+    expect(chevron?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("renders date groups when the live query resolves to 2 entries on 2 days", async () => {

@@ -3,6 +3,11 @@ import { Download, FolderOpen, Gauge, Layers } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { UploadChunkDropdown } from "./UploadChunkDropdown";
+import {
+  SETTINGS_GROUP_CLASS,
+  SETTINGS_ROW_CLASS,
+  SettingsGroupHeader,
+} from "./SettingsGroupHeader";
 import { useDownloadPathSetting } from "../useDownloadPathSetting";
 import { truncatePathMiddle } from "../../../utils/truncatePath";
 import {
@@ -23,11 +28,12 @@ import {
  * answer "how does a transfer behave on this machine" — and keeping them apart
  * made the user hunt in two places for one topic.
  *
- * Layout is the settings page's own row shape — a 48px tinted tile, a label, and
- * the control on the right. No hint line under the transfer rows: the queue
- * lowers the chunk itself when `chunk × streams` would exceed its RAM budget, so
- * the note that used to explain that trade-off described something the user
- * cannot act on here.
+ * Layout is the settings page's shared row shape (`SETTINGS_ROW_CLASS`) — a
+ * 48px tinted tile, a label, and the control on the right, all on the same
+ * 12px inset as every other group. No hint line under the transfer rows: the
+ * queue lowers the chunk itself when `chunk × streams` would exceed its RAM
+ * budget, so the note that used to explain that trade-off described something
+ * the user cannot act on here.
  *
  * ## Streams: an editable number, not a stepper-only widget
  *
@@ -47,7 +53,6 @@ import {
  * arrows, accepts `e`/`+`/`-` and, on some locales, a decimal separator — none
  * of which mean anything here.
  */
-const ROW_CLASS = "flex items-center justify-between gap-4 pt-4 pb-6";
 const TILE_CLASS =
   "w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0";
 const ICON_CLASS = "w-6 h-6 text-brand-text";
@@ -108,17 +113,15 @@ export function UploadSettingsSection() {
   };
 
   return (
-    <div data-testid="upload-settings-section" className="flex flex-col gap-2">
-      <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-        {t("settings.uploads_section")}
-      </h2>
-      <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
-        {t("settings.uploads_desc")}
-      </p>
+    <div data-testid="upload-settings-section" className={SETTINGS_GROUP_CLASS}>
+      <SettingsGroupHeader
+        title={t("settings.uploads_section")}
+        description={t("settings.uploads_desc")}
+      />
 
       {/* Download location: moved here from "Preferences" (one instance, one
           hook call, same button and keys). */}
-      <div className={ROW_CLASS}>
+      <div className={SETTINGS_ROW_CLASS}>
         <div className="flex items-center gap-4 min-w-0">
           <div className={TILE_CLASS}>
             <Download aria-hidden="true" className={ICON_CLASS} />
@@ -144,7 +147,7 @@ export function UploadSettingsSection() {
         </div>
       </div>
 
-      <div className={ROW_CLASS}>
+      <div className={SETTINGS_ROW_CLASS}>
         <div className="flex items-center gap-4 min-w-0">
           <div className={TILE_CLASS}>
             <Gauge aria-hidden="true" className={ICON_CLASS} />
@@ -210,7 +213,7 @@ export function UploadSettingsSection() {
         </div>
       </div>
 
-      <div className={ROW_CLASS}>
+      <div className={SETTINGS_ROW_CLASS}>
         <div className="flex items-center gap-4 min-w-0">
           <div className={TILE_CLASS}>
             <Layers aria-hidden="true" className={ICON_CLASS} />

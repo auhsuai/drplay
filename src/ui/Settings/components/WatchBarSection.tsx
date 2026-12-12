@@ -11,6 +11,10 @@ import type {
   WatchBarLocation,
   WatchBarMedia,
 } from "../../../utils/displaySettings";
+import {
+  SETTINGS_GROUP_CLASS,
+  SettingsGroupHeader,
+} from "./SettingsGroupHeader";
 
 /**
  * The Settings section for the six "already watched" progress-bar switches.
@@ -204,13 +208,11 @@ export function WatchBarSection() {
   const { t } = useTranslation();
 
   return (
-    <div className="flex flex-col gap-2">
-      <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-        {t(SECTION_TITLE_KEY)}
-      </h2>
-      <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
-        {t(SECTION_DESCRIPTION_KEY)}
-      </p>
+    <div className={SETTINGS_GROUP_CLASS}>
+      <SettingsGroupHeader
+        title={t(SECTION_TITLE_KEY)}
+        description={t(SECTION_DESCRIPTION_KEY)}
+      />
 
       <div data-testid="watch-bar-media-grid" className={MEDIA_GRID_CLASS}>
         {MEDIA_CELLS.map((cell, index) => (

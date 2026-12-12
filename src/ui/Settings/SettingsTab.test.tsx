@@ -100,9 +100,13 @@ vi.mock("./components/LanguageDropdown", () => ({
   LanguageDropdown: () => null,
 }));
 vi.mock("./components/ThemeDropdown", () => ({ ThemeDropdown: () => null }));
-vi.mock("./components/CreditsSection", () => ({ CreditsSection: () => null }));
+// Markers, not `null`: the group tests assert WHICH group owns each section, so
+// the stubs have to stay locatable without pulling in IndexedDB/opener.
+vi.mock("./components/CreditsSection", () => ({
+  CreditsSection: () => <div data-testid="credits-section" />,
+}));
 vi.mock("./components/ErrorLogSection", () => ({
-  ErrorLogSection: () => null,
+  ErrorLogSection: () => <div data-testid="error-log-section" />,
 }));
 // The optional fallback-engine row queries its status on mount, which would
 // otherwise show up in the global captureError counts this file asserts on for
@@ -619,9 +623,10 @@ describe("SettingsTab upload transfer settings", () => {
   });
 });
 
-// The page is organised as nine topical groups in a fixed order, each one
+// The page is organised as ten topical groups in a fixed order, each one
 // addressable by data-settings-group so its rows can be asserted in place
-// instead of by global query.
+// instead of by global query. About and the error log are two topics (contact
+// links vs. the journal), so they own one group each.
 const SETTINGS_GROUP_ORDER = [
   "library",
   "playback",
@@ -632,6 +637,7 @@ const SETTINGS_GROUP_ORDER = [
   "data",
   "engine",
   "about",
+  "error-log",
 ] as const;
 
 describe("SettingsTab groups", () => {
@@ -657,7 +663,7 @@ describe("SettingsTab groups", () => {
     return element;
   }
 
-  it("renders the nine groups in the approved order", () => {
+  it("renders the ten groups in the approved order", () => {
     render(<SettingsTab {...baseProps} />);
 
     const rendered = [
@@ -737,6 +743,56 @@ describe("SettingsTab groups", () => {
     expect(
       within(group("about")).getByText(en.settings.about_desc),
     ).toBeTruthy();
+  });
+
+  it("splits About from the error log into two groups", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    // The merged block is gone: one heading cannot describe a contact list and
+    // a crash journal at the same time.
+    expect(screen.queryByText("About & error log")).toBeNull();
+    expect(screen.queryByText("Credits and the app's error log.")).toBeNull();
+
+    const about = group("about");
+    expect(
+      within(about).getByRole("heading", { name: en.settings.about }),
+    ).toBeTruthy();
+    expect(within(about).getByText(en.settings.about_desc)).toBeTruthy();
+    expect(within(about).getByTestId("credits-section")).toBeTruthy();
+    expect(within(about).queryByTestId("error-log-section")).toBeNull();
+
+    const errorLog = group("error-log");
+    expect(within(errorLog).getByTestId("error-log-section")).toBeTruthy();
+    expect(within(errorLog).queryByTestId("credits-section")).toBeNull();
+
+    // Contact-only copy: the UI has no build version source, so the line must
+    // not promise one.
+    expect(en.settings.about_desc.toLowerCase()).not.toContain("version");
+  });
+
+  it("paints every group heading with the same muted style", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    const headings = [
+      ...document.querySelectorAll<HTMLElement>("[data-settings-group] h2"),
+    ];
+    // library, playback, song-card, appearance, uploads, data, about. Shortcuts
+    // is a disclosure (its label is an h3), engine and error-log are stubbed
+    // here; all three are covered by their own test files.
+    expect(headings).toHaveLength(7);
+
+    const first = headings[0];
+    if (first === undefined) throw new Error("expected group headings");
+    for (const heading of headings) {
+      // One literal class string for every group: a heading that drifts is a
+      // second visual tier, which is what this page must not have.
+      expect(heading.className).toBe(first.className);
+      expect(heading.className).toContain("text-gray-500");
+      // The brand colour is for actions, not for section labels.
+      expect(heading.className).not.toContain("text-brand-text");
+      // 4px step between the label and its description.
+      expect(heading.parentElement?.className).toContain("gap-1");
+    }
   });
 
   it("retires the Preferences heading", () => {

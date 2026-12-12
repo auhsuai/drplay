@@ -12,8 +12,13 @@ import {
 import { db } from "../../../db/db";
 import { copyToClipboard } from "../../../utils/copyToClipboard";
 import { showErrorToast } from "../../../utils/simpleToast";
-import { ScrollText } from "lucide-react";
+import { ChevronDown, ChevronRight, ScrollText } from "lucide-react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import {
+  SETTINGS_GROUP_CLASS,
+  SETTINGS_ROW_CLASS,
+  SettingsGroupHeader,
+} from "./SettingsGroupHeader";
 
 const ERROR_LOG_SECTION_MODULE = "ErrorLogSection";
 
@@ -201,6 +206,17 @@ export function ErrorLogSection() {
     setConfirmOpen(false);
   }, []);
 
+  /**
+   * Whether a day row is the open one.
+   *
+   * The list and the day-detail view are two branches of ONE render, so every
+   * row visible in the list is collapsed by construction (expanding it IS the
+   * detail view). The comparison stays a comparison instead of a literal
+   * `false` so a row that is left open — or a future list that keeps rows
+   * beside the detail — still reports its real state to assistive tech.
+   */
+  const isDayExpanded = (dateKey: string): boolean => selectedDate === dateKey;
+
   const actionButtons = (
     <div className="flex items-center gap-2 shrink-0">
       <button
@@ -228,13 +244,14 @@ export function ErrorLogSection() {
   );
 
   return (
-    <div ref={containerRef} className="flex flex-col gap-2">
-      <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-        {t("settings.error_log_title")}
-      </h2>
+    <div ref={containerRef} className={SETTINGS_GROUP_CLASS}>
+      <SettingsGroupHeader
+        title={t("settings.error_log_title")}
+        description={t("settings.error_log_desc")}
+      />
 
       {selectedDate && (
-        <div className="flex items-end justify-between">
+        <div className="flex items-end justify-between px-3">
           <button
             onClick={() => {
               setSelectedDate(null);
@@ -257,25 +274,53 @@ export function ErrorLogSection() {
             {t("settings.error_log_empty")}
           </p>
         ) : selectedDate === null ? (
-          <div className="flex flex-col gap-2">
-            {groupLogsByDate(logList).map((group) => (
-              <button
-                key={group.dateKey}
-                onClick={() => {
-                  setSelectedDate(group.dateKey);
-                }}
-                className="flex items-center justify-between w-full text-left px-3 py-2.5 rounded-lg bg-white dark:bg-[#1a1b1e] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] border border-gray-200 dark:border-[#2a2b2f] transition-all"
-              >
-                <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
-                  {group.dateKey}
-                </span>
-                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-gray-200 dark:bg-[#2a2b2f] text-gray-600 dark:text-gray-300">
-                  {t("settings.error_log_count", {
-                    count: group.entries.length,
-                  })}
-                </span>
-              </button>
-            ))}
+          <div className="flex flex-col gap-3">
+            {groupLogsByDate(logList).map((group) => {
+              const isOpen = isDayExpanded(group.dateKey);
+              return (
+                <button
+                  key={group.dateKey}
+                  onClick={() => {
+                    setSelectedDate(group.dateKey);
+                  }}
+                  // A day row IS a disclosure, so it says so: the arrow next to
+                  // the count is the visual, `aria-expanded` is the fact.
+                  aria-expanded={isOpen}
+                  // The shared row inset lives in SETTINGS_ROW_CLASS; this card
+                  // therefore does NOT repeat `px-3`, so its border sits on the
+                  // column edge while its text joins the same 12px axis as
+                  // every other Settings row.
+                  className={`${SETTINGS_ROW_CLASS} w-full text-left py-2.5 rounded-lg bg-white dark:bg-[#1a1b1e] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] border border-gray-200 dark:border-[#2a2b2f] transition-all`}
+                >
+                  <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+                    {group.dateKey}
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    {/* A day that exists logged at least one error, so the count
+                        wears the error level tokens, not the neutral grey pill. */}
+                    <span
+                      data-testid="error-day-count-badge"
+                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${LEVEL_BADGE.error}`}
+                    >
+                      {t("settings.error_log_count", {
+                        count: group.entries.length,
+                      })}
+                    </span>
+                    {isOpen ? (
+                      <ChevronDown
+                        aria-hidden="true"
+                        className="w-5 h-5 text-gray-400"
+                      />
+                    ) : (
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="w-5 h-5 text-gray-400"
+                      />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className="flex flex-col gap-3 select-text">

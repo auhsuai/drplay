@@ -22,6 +22,11 @@ import { useClickOutside } from "../../../hooks/useClickOutside";
 import { captureError } from "../../../utils/errorLog";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import {
+  SETTINGS_GROUP_CLASS,
+  SETTINGS_GROUP_DESCRIPTION_CLASS,
+  SETTINGS_ROW_CLASS,
+} from "./SettingsGroupHeader";
+import {
   commitOverrides,
   getOverrides,
   subscribeOverrides,
@@ -358,7 +363,7 @@ export function ShortcutsSection(): React.JSX.Element {
   const overrides = getOverrides();
 
   return (
-    <div data-testid="shortcuts-section" className="flex flex-col gap-2">
+    <div data-testid="shortcuts-section" className={SETTINGS_GROUP_CLASS}>
       {/* ONE disclosure for the whole section. Nine per-group headings were
           themselves nine 48px rows, so collapsing the groups barely shortened
           the page; a single closed row is 80px total, and the group names
@@ -366,8 +371,12 @@ export function ShortcutsSection(): React.JSX.Element {
 
           The chevron is right-aligned (justify-between over a flexible button)
           rather than hugging the title: every other Settings row puts its
-          control at the right edge, so this reads as the same column. */}
-      <div className="flex items-center gap-4 pt-4 pb-6">
+          control at the right edge, so this reads as the same column.
+
+          This section is the one group whose label is a control, so it keeps
+          the h3 toggle instead of `SettingsGroupHeader`; only the row tokens
+          and the description line are shared. */}
+      <div className={SETTINGS_ROW_CLASS}>
         <button
           type="button"
           data-testid="shortcuts-section-toggle"
@@ -405,8 +414,10 @@ export function ShortcutsSection(): React.JSX.Element {
 
       {/* One-line purpose, always visible: the closed section is otherwise a
           single icon + title row, and "Review and rebind keyboard shortcuts"
-          tells a first-time user what opening it buys them. */}
-      <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
+          tells a first-time user what opening it buys them. `mt-1` is the same
+          4px step a group header uses between label and description; `px-3`
+          keeps it on the same axis as every other line on the page. */}
+      <p className={`${SETTINGS_GROUP_DESCRIPTION_CLASS} mt-1 px-3`}>
         {t("settings.shortcuts_desc")}
       </p>
 
@@ -424,13 +435,15 @@ export function ShortcutsSection(): React.JSX.Element {
         id="shortcuts-section-panel"
         data-testid="shortcuts-section-panel"
         // Same tree guide as the group panels, one level up: a hairline under the
-        // CENTRE of the section's 48px tile (24px) brackets the nine group rows
-        // to the section itself. Geometry, so the two guides line up: this
-        // border lands at 24+1+8=33px and each group tile starts there too, so
-        // the child guide (ml-[56px]) falls exactly under each group's centre.
+        // CENTRE of the section's 48px tile brackets the nine group rows to the
+        // section itself. Geometry, so the two guides line up: the section row is
+        // inset 12px (`SETTINGS_ROW_CLASS`), so the tile centre sits at
+        // 12+24=36px and `ml-9` puts this border exactly there. This border
+        // lands at 36+1+8=45px and each group tile starts there too, so the child
+        // guide (ml-[56px]) falls exactly under each group's centre.
         className={`flex flex-col gap-2${
           isSectionOpen
-            ? " ml-6 border-l border-gray-200 pl-2 dark:border-[#2f3036]"
+            ? " ml-9 border-l border-gray-200 pl-2 dark:border-[#2f3036]"
             : ""
         }`}
       >

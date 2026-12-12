@@ -6,6 +6,7 @@ import {
   fireEvent,
   cleanup,
   act,
+  within,
 } from "@testing-library/react";
 import { CreditsSection, TELEGRAM_URL, GITHUB_URL } from "./CreditsSection";
 
@@ -61,7 +62,7 @@ describe("CreditsSection", () => {
     cleanup();
   });
 
-  it("exposes the correct Telegram and Github URLs as constants", () => {
+  it("exposes the correct Telegram and GitHub URLs as constants", () => {
     expect(TELEGRAM_URL).toBe("https://t.me/nguyen_tan_an");
     expect(GITHUB_URL).toBe("https://github.com/auhsuai/drplay");
   });
@@ -69,14 +70,14 @@ describe("CreditsSection", () => {
   it("renders both contact names as static text with no anchors", () => {
     render(<CreditsSection />);
     expect(screen.getByText("Telegram")).toBeTruthy();
-    expect(screen.getByText("Github")).toBeTruthy();
+    expect(screen.getByText("GitHub")).toBeTruthy();
     expect(document.querySelectorAll("a").length).toBe(0);
   });
 
   it("clicking a contact name does NOT open the browser", () => {
     render(<CreditsSection />);
     fireEvent.click(screen.getByText("Telegram"));
-    fireEvent.click(screen.getByText("Github"));
+    fireEvent.click(screen.getByText("GitHub"));
     expect(openUrl).not.toHaveBeenCalled();
   });
 
@@ -164,5 +165,31 @@ describe("CreditsSection", () => {
     expect(screen.getAllByTitle("settings.copy")).toHaveLength(2);
     expect(screen.getByText("@nguyen_tan_an")).toBeTruthy();
     expect(screen.getByText("auhsuai/drplay")).toBeTruthy();
+  });
+
+  it("keeps both row actions side by side instead of making the row one button", () => {
+    render(<CreditsSection />);
+
+    const copyButtons = screen.getAllByTitle("settings.copy");
+    expect(copyButtons).toHaveLength(2);
+
+    for (const copyButton of copyButtons) {
+      const actionCell = copyButton.parentElement;
+      if (actionCell === null) throw new Error("expected an action cell");
+      // The two actions are siblings in one cell: copy the text, open the link.
+      expect(
+        within(actionCell).getByRole("button", { name: "settings.open_link" }),
+      ).toBeTruthy();
+      // Neither action swallows the whole row: the label stays static text.
+      expect(actionCell.closest("button")).toBeNull();
+      expect(copyButton.className).toContain("focus-visible:ring");
+    }
+
+    for (const openButton of screen.getAllByRole("button", {
+      name: "settings.open_link",
+    })) {
+      expect(openButton.getAttribute("title")).toBe("settings.open_link");
+      expect(openButton.className).toContain("focus-visible:ring");
+    }
   });
 });

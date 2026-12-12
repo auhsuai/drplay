@@ -5,6 +5,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import { captureError } from "../../../utils/errorLog";
+import {
+  SETTINGS_GROUP_CLASS,
+  SETTINGS_ROW_CLASS,
+  SettingsGroupHeader,
+} from "./SettingsGroupHeader";
 
 // Optional mpv.exe fallback engine (Slice 5). The engine is NEVER required:
 // libmpv is the primary engine and this section only manages the on-disk
@@ -576,15 +581,13 @@ export function FallbackEngineSection() {
       : t("settings.playback_components.button_download");
 
   return (
-    <div data-testid="fallback-engine-section" className="flex flex-col gap-2">
-      <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-        {t("settings.playback_components.section_title")}
-      </h2>
-      <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">
-        {t("settings.playback_engine_desc")}
-      </p>
+    <div data-testid="fallback-engine-section" className={SETTINGS_GROUP_CLASS}>
+      <SettingsGroupHeader
+        title={t("settings.playback_components.section_title")}
+        description={t("settings.playback_engine_desc")}
+      />
 
-      <div className="flex items-center justify-between pt-4 pb-6">
+      <div className={SETTINGS_ROW_CLASS}>
         <div className="flex items-center gap-4 min-w-0">
           <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
             <Cpu className="w-6 h-6 text-brand-text" />
@@ -714,7 +717,7 @@ export function FallbackEngineSection() {
           facts (they stay in the row above). The action button in the row is
           the retry affordance, so there is no second button here. */}
       {error !== null ? (
-        <div data-testid="fallback-engine-error" role="alert" className="pb-6">
+        <div data-testid="fallback-engine-error" role="alert" className="px-3">
           <p className="flex items-start gap-2 text-sm text-red-500">
             <CircleAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
             {t(errorMessageKey(error.code))}

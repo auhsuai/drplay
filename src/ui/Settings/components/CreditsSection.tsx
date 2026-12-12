@@ -5,13 +5,17 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { copyToClipboard } from "../../../utils/copyToClipboard";
 import { showErrorToast } from "../../../utils/simpleToast";
 import { captureError } from "../../../utils/errorLog";
+import {
+  SETTINGS_GROUP_CLASS,
+  SETTINGS_ROW_CLASS,
+} from "./SettingsGroupHeader";
 
 const CREDITS_MODULE = "CreditsSection";
 
 export const TELEGRAM_URL = "https://t.me/nguyen_tan_an";
 export const GITHUB_URL = "https://github.com/auhsuai/drplay";
 
-// Lucide v1 removed all brand icons (Github, Telegram, ...), so brand marks
+// Lucide v1 removed all brand icons (GitHub, Telegram, ...), so brand marks
 // must be provided as inline SVG rather than imported from lucide-react.
 // See: https://lucide.dev/guide/react/migration (Brand icons removed in v1).
 function TelegramIcon({ className }: { className?: string }) {
@@ -55,7 +59,7 @@ const CREDIT_LINKS: CreditLink[] = [
     Icon: TelegramIcon,
   },
   {
-    label: "Github",
+    label: "GitHub",
     display: "auhsuai/drplay",
     url: GITHUB_URL,
     Icon: GithubIcon,
@@ -104,15 +108,12 @@ export function CreditsSection() {
   };
 
   return (
-    <div className="flex flex-col gap-2">
-      <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-        {t("settings.contact")}
-      </h2>
+    <div className={SETTINGS_GROUP_CLASS}>
+      {/* No heading here: this section lives inside the "About" group, whose
+          header names it. A second label in one group was the drift this
+          refactor removes. */}
       {CREDIT_LINKS.map(({ label, display, url, Icon }, index) => (
-        <div
-          key={url}
-          className="flex items-center justify-between gap-4 pt-4 pb-6"
-        >
+        <div key={url} className={SETTINGS_ROW_CLASS}>
           <div className="flex items-center gap-4">
             <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
               <Icon className="w-6 h-6 text-brand-text" />
@@ -121,13 +122,18 @@ export function CreditsSection() {
               {label}
             </span>
           </div>
+          {/* Two actions, never one merged row: the text copies, the icon
+              opens. Merging them would have made "copy this handle" and "open
+              the site" the same click. */}
           <div className="flex items-center gap-2">
             <button
+              type="button"
               onClick={() => {
                 void handleCopy(index, display)();
               }}
-              className="text-sm font-medium px-2 py-1 rounded-lg text-gray-900 dark:text-white hover:text-brand-text hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors cursor-pointer select-none"
+              aria-label={`${t("settings.copy")} ${display}`}
               title={t("settings.copy")}
+              className="text-sm font-medium px-2 py-1 rounded-lg text-gray-900 dark:text-white hover:text-brand-text hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
             >
               {copiedIndex === index ? t("settings.copied") : display}
             </button>
@@ -138,7 +144,7 @@ export function CreditsSection() {
               }}
               aria-label={t("settings.open_link")}
               title={t("settings.open_link")}
-              className="p-1 rounded-full text-gray-400 hover:text-brand-text transition-colors"
+              className="p-1 rounded-full text-gray-400 hover:text-brand-text hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
             >
               <ExternalLink className="w-5 h-5" aria-hidden="true" />
             </button>

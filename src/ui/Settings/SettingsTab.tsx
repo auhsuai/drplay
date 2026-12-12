@@ -20,6 +20,11 @@ import { ShortcutsSection } from "./components/ShortcutsSection";
 import { SkipSegmentsSection } from "./components/SkipSegmentsSection";
 import { UploadSettingsSection } from "./components/UploadSettingsSection";
 import { WatchBarSection } from "./components/WatchBarSection";
+import {
+  SETTINGS_GROUP_CLASS,
+  SETTINGS_ROW_CLASS,
+  SettingsGroupHeader,
+} from "./components/SettingsGroupHeader";
 
 import type { ThemeType } from "../../hooks/useTheme";
 import { useState } from "react";
@@ -47,12 +52,20 @@ interface SettingsTabProps {
  * The page is one vertical run of topical groups, in the order a user meets
  * them: where the music is, how it plays, how its cards look, the app's own
  * appearance, its shortcuts, its transfers, its local data, its playback
- * engine, and finally credits plus the error log. Each group is wrapped in
- * `data-settings-group` so the rows can be located by topic instead of by
+ * engine, the contact links, and finally the error log. Each group is wrapped
+ * in `data-settings-group` so the rows can be located by topic instead of by
  * position.
+ *
+ * About and the error log are two groups, not one: "who to reach" and "what
+ * went wrong" share no reader, and the merged "About & error log" heading was
+ * the last place on this page where one label described two topics.
+ *
+ * Groups are separated by SPACE, not by a card: a bordered box around a group
+ * would add a second frame under the row tiles, which already read as objects.
+ * `space-y-8` is the only divider, and every group carries the same label block
+ * (`SettingsGroupHeader`) at the same size.
  */
-const GROUP_CLASS = "flex flex-col gap-2";
-const GROUP_DESCRIPTION_CLASS = "text-sm text-gray-500 dark:text-gray-400 mb-2";
+const GROUP_CLASS = SETTINGS_GROUP_CLASS;
 
 /**
  * The shipped switch track, shared by every toggle row on this page (minimize
@@ -101,13 +114,11 @@ export function SettingsTab({
               The roots this device reads, the state of the cloud config write,
               and whether song details are fetched. */}
           <div data-settings-group="library" className={GROUP_CLASS}>
-            <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-              {t("settings.music_library")}
-            </h2>
-            <p className={GROUP_DESCRIPTION_CLASS}>
-              {t("settings.music_library_desc")}
-            </p>
-            <div className="flex items-center justify-between pt-4 pb-6">
+            <SettingsGroupHeader
+              title={t("settings.music_library")}
+              description={t("settings.music_library_desc")}
+            />
+            <div className={SETTINGS_ROW_CLASS}>
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                   <Cloud className="w-6 h-6 text-brand-text" />
@@ -135,7 +146,7 @@ export function SettingsTab({
             {configSync === "unsaved" ? (
               <div
                 data-testid="config-sync-unsaved"
-                className="flex items-center justify-between gap-3 pb-6"
+                className="flex items-center justify-between gap-3 px-3"
               >
                 <p className="text-sm text-amber-600 dark:text-amber-400">
                   {t("settings.config_sync_unsaved")}
@@ -163,7 +174,7 @@ export function SettingsTab({
             {/* Metadata Fetch Setting: it decides what the LIBRARY fetch does,
                 so it belongs beside the roots rather than with the app's own
                 appearance. */}
-            <div className="flex items-center justify-between pt-4 pb-6">
+            <div className={SETTINGS_ROW_CLASS}>
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                   <Tag className="w-6 h-6 text-brand-text" />
@@ -194,16 +205,14 @@ export function SettingsTab({
               How playback continues, and what the player does with podcast
               segments. */}
           <div data-settings-group="playback" className={GROUP_CLASS}>
-            <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-              {t("settings.playback")}
-            </h2>
-            <p className={GROUP_DESCRIPTION_CLASS}>
-              {t("settings.playback_desc")}
-            </p>
+            <SettingsGroupHeader
+              title={t("settings.playback")}
+              description={t("settings.playback_desc")}
+            />
 
             {/* Resume behaviour: the same one-row preference it always was,
                 now sitting with the player behaviour it affects. */}
-            <div className="flex items-center justify-between pt-4 pb-6">
+            <div className={SETTINGS_ROW_CLASS}>
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                   <PlayCircle className="w-6 h-6 text-brand-text" />
@@ -240,14 +249,12 @@ export function SettingsTab({
 
           {/* ---- 4. Appearance --------------------------------------------- */}
           <div data-settings-group="appearance" className={GROUP_CLASS}>
-            <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-              {t("settings.appearance")}
-            </h2>
-            <p className={GROUP_DESCRIPTION_CLASS}>
-              {t("settings.appearance_desc")}
-            </p>
+            <SettingsGroupHeader
+              title={t("settings.appearance")}
+              description={t("settings.appearance_desc")}
+            />
 
-            <div className="flex items-center justify-between pt-4 pb-6">
+            <div className={SETTINGS_ROW_CLASS}>
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                   <Globe className="w-6 h-6 text-brand-text" />
@@ -261,7 +268,7 @@ export function SettingsTab({
               <LanguageDropdown />
             </div>
 
-            <div className="flex items-center justify-between pt-4 pb-6">
+            <div className={SETTINGS_ROW_CLASS}>
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                   <Moon className="w-6 h-6 text-brand-text" />
@@ -276,7 +283,7 @@ export function SettingsTab({
             </div>
 
             {/* Close Behavior Setting */}
-            <div className="flex items-center justify-between pt-4 pb-6">
+            <div className={SETTINGS_ROW_CLASS}>
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                   <MonitorDown className="w-6 h-6 text-brand-text" />
@@ -316,13 +323,11 @@ export function SettingsTab({
 
           {/* ---- 7. Data & storage ----------------------------------------- */}
           <div data-settings-group="data" className={GROUP_CLASS}>
-            <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-              {t("settings.data_management")}
-            </h2>
-            <p className={GROUP_DESCRIPTION_CLASS}>
-              {t("settings.data_storage_desc")}
-            </p>
-            <div className="flex items-center justify-between pt-4 pb-6">
+            <SettingsGroupHeader
+              title={t("settings.data_management")}
+              description={t("settings.data_storage_desc")}
+            />
+            <div className={SETTINGS_ROW_CLASS}>
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                   <Trash2 className="w-6 h-6 text-brand-text" />
@@ -344,7 +349,7 @@ export function SettingsTab({
               </button>
             </div>
 
-            <div className="flex items-center justify-between pt-4 pb-6">
+            <div className={SETTINGS_ROW_CLASS}>
               <div className="flex items-center gap-4">
                 <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
                   <Eraser className="w-6 h-6 text-brand-text" />
@@ -372,15 +377,19 @@ export function SettingsTab({
             <FallbackEngineSection />
           </div>
 
-          {/* ---- 9. About & error log -------------------------------------- */}
+          {/* ---- 9. About (contact links) ---------------------------------- */}
           <div data-settings-group="about" className={GROUP_CLASS}>
-            <h2 className="text-sm font-bold text-brand-text uppercase tracking-wider mb-2">
-              {t("settings.about")}
-            </h2>
-            <p className={GROUP_DESCRIPTION_CLASS}>
-              {t("settings.about_desc")}
-            </p>
+            <SettingsGroupHeader
+              title={t("settings.about")}
+              description={t("settings.about_desc")}
+            />
             <CreditsSection />
+          </div>
+
+          {/* ---- 10. Error log ---------------------------------------------
+              Its own group: the journal is a diagnostic surface, not a credit,
+              and it keeps its own copy/clear row. */}
+          <div data-settings-group="error-log" className={GROUP_CLASS}>
             <ErrorLogSection />
           </div>
         </div>

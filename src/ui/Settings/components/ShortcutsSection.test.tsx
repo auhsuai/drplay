@@ -763,8 +763,12 @@ describe("ShortcutsSection - the section disclosure", () => {
     expect(screen.getByTestId("shortcuts-section-panel").className).toContain(
       "border-l",
     );
+    // The guide sits under the CENTRE of the section's 48px tile. The section
+    // row is inset 12px (the page's one row inset), so the tile centre is
+    // 12+24=36px: `ml-9`, not the old `ml-6` that assumed a row with no
+    // horizontal padding.
     expect(screen.getByTestId("shortcuts-section-panel").className).toContain(
-      "ml-6",
+      "ml-9",
     );
   });
 

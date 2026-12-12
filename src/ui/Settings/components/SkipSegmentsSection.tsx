@@ -26,6 +26,7 @@ import {
   writeChapterScopeFolder,
 } from "../../../utils/chapters/folderScanScope";
 import { useChapterFolderScan } from "../useChapterFolderScan";
+import { SETTINGS_GROUP_CLASS } from "./SettingsGroupHeader";
 import {
   SKIP_ACTION_LABEL_KEYS,
   SKIP_ACTIONS,
@@ -211,8 +212,12 @@ const CATEGORY_DROPDOWN_TRIGGER_CLASS =
 const CATEGORY_DROPDOWN_MENU_CLASS =
   "absolute right-0 top-full mt-1 w-32 bg-white dark:bg-[#2a2b2f] rounded-lg shadow-xl p-1 z-50 flex flex-col transform origin-top-right transition-all animate-in fade-in zoom-in-95 duration-200";
 
-/** The section row, copied from `ShortcutsSection`'s section toggle. */
-const SECTION_ROW_CLASS = "flex items-center gap-4 pt-4 pb-6";
+/**
+ * The section row, copied from `ShortcutsSection`'s section toggle. `px-3` is
+ * the page's one row inset; the vertical rhythm comes from the group's `gap-3`,
+ * so the row carries no `pt`/`pb` of its own.
+ */
+const SECTION_ROW_CLASS = "flex items-center gap-4 px-3";
 const SECTION_TILE_CLASS =
   "w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0";
 const SECTION_LABEL_CLASS =
@@ -428,7 +433,7 @@ export function SkipSegmentsSection(): React.JSX.Element {
   }));
 
   return (
-    <div data-testid={SECTION_ID} className="flex flex-col gap-2">
+    <div data-testid={SECTION_ID} className={SETTINGS_GROUP_CLASS}>
       <div className={SECTION_ROW_CLASS}>
         <button
           type="button"
@@ -466,10 +471,12 @@ export function SkipSegmentsSection(): React.JSX.Element {
         data-testid={SECTION_PANEL_TESTID}
         // Same tree guide as `ShortcutsSection`: a hairline under the CENTRE of
         // the section's 48px tile brackets the panel rows to the section, so
-        // both collapsible sections in Settings read as one family.
+        // both collapsible sections in Settings read as one family. The row is
+        // inset 12px, so the tile centre is 12+24=36px — hence `ml-9` (not the
+        // old `ml-6`, which assumed a row with no horizontal padding).
         className={`flex flex-col gap-2${
           isSectionOpen
-            ? " ml-6 border-l border-gray-200 pl-2 dark:border-[#2f3036]"
+            ? " ml-9 border-l border-gray-200 pl-2 dark:border-[#2f3036]"
             : ""
         }`}
       >
