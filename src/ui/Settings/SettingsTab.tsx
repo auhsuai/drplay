@@ -18,6 +18,7 @@ import { FallbackEngineSection } from "./components/FallbackEngineSection";
 import { ShortcutsSection } from "./components/ShortcutsSection";
 import { SkipSegmentsSection } from "./components/SkipSegmentsSection";
 import { UploadSettingsSection } from "./components/UploadSettingsSection";
+import { LibraryDisplaySection } from "./components/LibraryDisplaySection";
 
 import type { ThemeType } from "../../hooks/useTheme";
 import { useState } from "react";
@@ -228,6 +229,8 @@ export function SettingsTab({
 
             <ShortcutsSection />
           </div>
+
+          <LibraryDisplaySection />
 
           <UploadSettingsSection />
 
