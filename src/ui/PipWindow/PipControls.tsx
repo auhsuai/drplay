@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { PointerEvent as ReactPointerEvent } from "react";
 import type { BufferedRangePayload, PipActionName } from "../../lib/pipWindow";
 import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
 import type { ClassifiedChapter } from "../../utils/chapters/types";
@@ -73,12 +74,21 @@ export interface PipControlsSkip {
   chapters: readonly ClassifiedChapter[] | undefined;
 }
 
+export interface PipControlsDrag {
+  /** True from the primary press on the top bar until the release: the
+   *  whole window shows `grabbing`, not just the bar. */
+  isDragging: boolean;
+  /** Primary press on the top bar (the drag handle). */
+  onHandlePointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+}
+
 export interface PipControlsProps {
   compact: boolean;
   controlsVisible: boolean;
   media: PipControlsMedia;
   timeline: PipControlsTimeline;
   volume: PipControlsVolume;
+  drag: PipControlsDrag;
   skip?: PipControlsSkip | undefined;
   /** Emits a `pip-action` to main; kept as one callback so the payload contract
    *  (always `{ action, payload }`, even when undefined) lives in one place. */
@@ -108,6 +118,7 @@ export function PipControls({
   media,
   timeline,
   volume,
+  drag,
   skip,
   onAction,
   onSeek,
@@ -260,12 +271,19 @@ export function PipControls({
       </div>
 
       <div
+        data-testid="pip-top-bar"
         className={`pointer-events-auto absolute inset-x-0 top-0 flex items-center gap-1.5 bg-gradient-to-b px-2 ${
           compact
             ? "from-black/70 via-black/30 to-transparent pb-2 pt-1"
             : "from-black/85 via-black/55 to-transparent pb-4 pt-2"
-        } sm:gap-2 sm:px-3`}
+        } sm:gap-2 sm:px-3 ${
+          // The bar is the drag handle, so it advertises the move on itself:
+          // a cursor on the bar beats the root's, which is what keeps `grab`
+          // visible over the gradient instead of only around the window edges.
+          drag.isDragging ? "cursor-grabbing" : "cursor-grab"
+        }`}
         data-tauri-drag-region
+        onPointerDown={drag.onHandlePointerDown}
         onPointerEnter={onChromeEnter}
         onPointerLeave={onChromeLeave}
       >
@@ -283,7 +301,7 @@ export function PipControls({
           }}
           aria-label={t("player.pip.return_to_player")}
           title={t("player.pip.return_to_player")}
-          className={iconButtonClass}
+          className={`${iconButtonClass} cursor-pointer`}
         >
           <MoveDiagonal className="h-5 w-5" />
         </button>
@@ -294,7 +312,7 @@ export function PipControls({
           }}
           aria-label={t("player.pip.close")}
           title={t("player.pip.close")}
-          className={iconButtonClass}
+          className={`${iconButtonClass} cursor-pointer`}
         >
           <X className="h-5 w-5" />
         </button>

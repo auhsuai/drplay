@@ -1501,3 +1501,127 @@ describe("PipWindowView chapters", () => {
     expect(hoverAtFraction(0.5)).toBe("1:00");
   });
 });
+
+/**
+ * The top bar is the PiP window's drag HANDLE: it carries
+ * `data-tauri-drag-region`, so the pointer must say "this window can be moved".
+ * Two precedence rules drive the assertions below:
+ *
+ * 1. A `cursor` on the bar beats a `cursor` on the root, so the bar itself has
+ *    to switch grab → grabbing; a root-only class would never be read while
+ *    the pointer sits on the bar.
+ * 2. Windows' native move loop takes the pointer anywhere on the screen, so the
+ *    ROOT is what keeps `grabbing` alive once the pointer has left the bar.
+ *
+ * The buttons in the row are clickable affordances, not handles: Tauri's own
+ * drag script skips them, and they must keep `cursor-pointer` instead of
+ * inheriting the bar's grab.
+ */
+describe("PipWindowView top-bar drag cursor", () => {
+  function topBar(): HTMLElement {
+    return screen.getByTestId("pip-top-bar");
+  }
+
+  function viewRoot(): HTMLElement {
+    return screen.getByRole("presentation");
+  }
+
+  function classList(element: HTMLElement): string[] {
+    return element.className.split(" ");
+  }
+
+  it("shows grab on the bar and nothing on the window at rest", async () => {
+    await mountView();
+
+    expect(classList(topBar())).toContain("cursor-grab");
+    expect(classList(topBar())).not.toContain("cursor-grabbing");
+    expect(classList(viewRoot())).not.toContain("cursor-grabbing");
+  });
+
+  it("switches the whole window to grabbing for the duration of the press", async () => {
+    await mountView();
+
+    act(() => {
+      fireEvent.pointerDown(topBar(), { button: 0 });
+    });
+
+    expect(classList(topBar())).toContain("cursor-grabbing");
+    // Never both: a stale `grab` next to `grabbing` would resolve by CSS order,
+    // not by the state the user is in.
+    expect(classList(topBar())).not.toContain("cursor-grab");
+    expect(classList(viewRoot())).toContain("cursor-grabbing");
+
+    // The release can land outside the bar (the pointer follows the window),
+    // which is why the listener is on `window` and not on the bar.
+    act(() => {
+      fireEvent.pointerUp(window, { button: 0 });
+    });
+
+    expect(classList(topBar())).toContain("cursor-grab");
+    expect(classList(viewRoot())).not.toContain("cursor-grabbing");
+  });
+
+  it("clears the drag state on a button-less mousemove", async () => {
+    await mountView();
+    act(() => {
+      fireEvent.pointerDown(topBar(), { button: 0 });
+    });
+    expect(classList(viewRoot())).toContain("cursor-grabbing");
+
+    // tauri#10767: the native move loop can swallow the release, so a move with
+    // no button held is the fallback that ends the state. Without it the window
+    // would keep the `grabbing` arrow after the drag is over.
+    act(() => {
+      fireEvent.mouseMove(window, { buttons: 0 });
+    });
+
+    expect(classList(topBar())).toContain("cursor-grab");
+    expect(classList(viewRoot())).not.toContain("cursor-grabbing");
+  });
+
+  it("leaves the return and close buttons clickable, not draggable", async () => {
+    await mountView();
+
+    for (const name of [en.player.pip.return_to_player, en.player.pip.close]) {
+      const button = screen.getByRole("button", { name });
+      act(() => {
+        fireEvent.pointerDown(button, { button: 0 });
+      });
+
+      // Tauri skips clickable elements in its drag script, so a press here must
+      // not put the window into the drag state either.
+      expect(classList(viewRoot())).not.toContain("cursor-grabbing");
+      // Preflight gives buttons no cursor of their own, so the explicit class
+      // is the only thing between the button and the bar's grab.
+      expect(classList(button)).toContain("cursor-pointer");
+      expect(classList(button)).not.toContain("cursor-grab");
+      expect(classList(button)).not.toContain("cursor-grabbing");
+    }
+  });
+
+  it("ignores a non-primary press", async () => {
+    await mountView();
+
+    act(() => {
+      fireEvent.pointerDown(topBar(), { button: 2 });
+    });
+
+    // A right press opens no move loop, so it must not leave the window stuck
+    // in `grabbing`.
+    expect(classList(topBar())).toContain("cursor-grab");
+    expect(classList(viewRoot())).not.toContain("cursor-grabbing");
+  });
+
+  it("keeps the native drag region on the bar and on the title", async () => {
+    await mountView();
+    await publish({ title: "Video" });
+
+    const bar = topBar();
+    expect(bar.getAttribute("data-tauri-drag-region")).not.toBeNull();
+    // The identical attribute on the title span is what makes the title itself
+    // draggable; neither may be replaced by a JS drag implementation.
+    const title = screen.getByTitle("Video");
+    expect(bar.contains(title)).toBe(true);
+    expect(title.getAttribute("data-tauri-drag-region")).not.toBeNull();
+  });
+});

@@ -15,6 +15,7 @@ import type { ChapterKind, ClassifiedChapter } from "../utils/chapters/types";
 import { VideoSurface } from "./NowPlaying/components/VideoSurface";
 import { PipControls } from "./PipWindow/PipControls";
 import { safeTime, safeVolume } from "./PipWindow/pipWindowSizing";
+import { usePipDragCursor } from "./PipWindow/usePipDragCursor";
 import {
   setPipSkipPromptPresent,
   usePipAspectLock,
@@ -145,6 +146,12 @@ export function PipWindowView() {
     scheduleHide,
     cancelHide,
   } = usePipChromeAutoHide();
+  // Declared AFTER the chrome hook on purpose: that one owns the ordering
+  // comment above. This hook only tracks "a native move is in progress", which
+  // the cursor needs in both nodes (bar = when the press is on it, root = for
+  // the whole gesture).
+  const { isDragging: dragActive, handlePointerDown: handleDragPointerDown } =
+    usePipDragCursor();
   const {
     state,
     playhead,
@@ -292,7 +299,10 @@ export function PipWindowView() {
       onFocusCapture={revealControls}
       onKeyDown={revealControls}
       className={`drplay-host-clear relative h-screen w-screen select-none overflow-hidden bg-black text-white ${
-        controlsVisible ? "" : "cursor-none"
+        // `grabbing` on the ROOT is what survives the pointer leaving the bar:
+        // the native move loop takes it out to the window frame, where only this
+        // class is read. Idle + hidden chrome keeps its exact `cursor-none`.
+        dragActive ? "cursor-grabbing" : controlsVisible ? "" : "cursor-none"
       }`}
     >
       <div className="absolute inset-0">
@@ -371,6 +381,10 @@ export function PipWindowView() {
         }}
         timeline={{ playhead, duration, buffered }}
         volume={{ value: volume, isMuted }}
+        drag={{
+          isDragging: dragActive,
+          onHandlePointerDown: handleDragPointerDown,
+        }}
         skip={skipRail}
         onAction={sendAction}
         onSeek={handleSeek}
