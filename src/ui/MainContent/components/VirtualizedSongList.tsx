@@ -62,6 +62,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onBulkDownloadClick,
   hideRowMenus = false,
   hideRowColumns = false,
+  showDateColumn = true,
   restorePosition,
   onPositionChange,
   ref,
@@ -96,6 +97,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   // date/size, and the column header is hidden there — two "—" placeholders
   // would float with nothing above them).
   hideRowColumns?: boolean;
+  // Hides each row's Date cell only (per-view display preference). Passed
+  // straight through to SongCard so rows and header stay in lockstep.
+  showDateColumn?: boolean | undefined;
   /**
    * Position captured before the previous unmount of this list (same folder
    * AND same page), restored through the virtualizer's one-shot mount options.
@@ -435,6 +439,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                 onBulkDownloadClick={onBulkDownloadClick}
                 hideMenu={hideRowMenus}
                 hideColumns={hideRowColumns}
+                showDateColumn={showDateColumn}
               />
             </div>
           </div>

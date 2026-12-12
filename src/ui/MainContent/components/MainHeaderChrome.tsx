@@ -36,6 +36,8 @@ interface MainHeaderChromeProps {
   headerSortOption: string;
   headerOnSortChange: ((option: string) => void) | undefined;
   isSearchActive: boolean;
+  /** Per-view Date column preference (Settings → Library display). */
+  showDateColumn?: boolean | undefined;
 }
 
 export function MainHeaderChrome({
@@ -59,6 +61,7 @@ export function MainHeaderChrome({
   headerSortOption,
   headerOnSortChange,
   isSearchActive,
+  showDateColumn = true,
 }: MainHeaderChromeProps) {
   return (
     <div
@@ -151,6 +154,7 @@ export function MainHeaderChrome({
             <FileListHeader
               sortOption={headerSortOption}
               onSortChange={headerOnSortChange}
+              showDateColumn={showDateColumn}
             />
           </>
         )}

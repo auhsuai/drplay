@@ -7,6 +7,7 @@ import { ArrowLeft, Search, X } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { SongCard } from "../../MainContent/components/SongCard";
 import { FileListHeader } from "../../MainContent/components/FileListHeader";
+import { useDateColumnVisible } from "../../../hooks/useDisplaySettings";
 import { matchesNormalized } from "../../../search/searchEngine";
 import {
   recentDisplayName,
@@ -162,6 +163,13 @@ export function FullRecentView({
   const dateColumnLabel = isRecentlyAdded
     ? t("drive.col_date_modified")
     : t("recent.col_last_played");
+  // Per-view Date column preference (Settings → Library display): Recent Files
+  // and Recently Added are separate positions, so each follows its own key.
+  // Read through the hook so a toggle flipped while this view is mounted
+  // applies immediately (storage is the single source of truth).
+  const dateColumnVisible = useDateColumnVisible(
+    isRecentlyAdded ? "recentlyAdded" : "recentFiles",
+  );
   const parentRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
   // Default = Date desc (newest-first), matching the pre-header dropdown's
@@ -293,6 +301,7 @@ export function FullRecentView({
           sortOption={sortOption}
           onSortChange={setSortOption}
           dateLabel={dateColumnLabel}
+          showDateColumn={dateColumnVisible}
         />
       </div>
 
@@ -356,6 +365,7 @@ export function FullRecentView({
                     onRefresh={() => {}}
                     onRemoveItem={handleRemoveTrack}
                     menuVariant="recent"
+                    showDateColumn={dateColumnVisible}
                     isCurrent={!!currentTrack && track.id === currentTrack.id}
                     isPlaying={isPlaying}
                     // Watch bar = "where the user last was in this file". Recent

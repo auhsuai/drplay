@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   LIST_ACTIONS_TRACK,
@@ -19,6 +20,14 @@ export interface FileListHeaderProps {
    * ("Last played") because that column shows play recency, not file mtime.
    */
   dateLabel?: string | undefined;
+  /**
+   * Whether this view shows its Date column (Settings → Library display, per
+   * position). Default true = today's rendering. False drops the Date
+   * columnheader; because the column and the date SORT are separate concerns,
+   * the sort control moves into the trailing actions track instead of being
+   * lost (see the render site below).
+   */
+  showDateColumn?: boolean | undefined;
 }
 
 // aria-sort value for one column header given the full sort string. Columns
@@ -78,6 +87,7 @@ export function FileListHeader({
   sortOption,
   onSortChange,
   dateLabel,
+  showDateColumn = true,
 }: FileListHeaderProps) {
   const { t } = useTranslation();
 
@@ -126,26 +136,35 @@ export function FileListHeader({
           )}
         </button>
       </span>
-      <span
-        role="columnheader"
-        aria-sort={ariaSortFor("modifiedTime", sortOption)}
-        className={LIST_DATE_TRACK}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            toggle("modifiedTime");
-          }}
-          className="flex w-full items-center gap-1 text-left text-[15px] font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
+      {/* Date COLUMN vs date SORT: two separate concerns. `showDateColumn`
+          only governs the column; the sort entry point must survive so a
+          view with the column hidden can still order by date. When shown,
+          this columnheader (and its button) IS the date control and the
+          trailing actions track stays a plain spacer. When hidden, the
+          columnheader is not rendered at all and the sort control relocates
+          to the trailing actions track below. */}
+      {showDateColumn ? (
+        <span
+          role="columnheader"
+          aria-sort={ariaSortFor("modifiedTime", sortOption)}
+          className={LIST_DATE_TRACK}
         >
-          <span className="truncate">
-            {dateLabel ?? t("drive.col_date_modified")}
-          </span>
-          {sortOption.replace(" desc", "") === "modifiedTime" && (
-            <SortIndicator desc={sortOption.endsWith(" desc")} />
-          )}
-        </button>
-      </span>
+          <button
+            type="button"
+            onClick={() => {
+              toggle("modifiedTime");
+            }}
+            className="flex w-full items-center gap-1 text-left text-[15px] font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <span className="truncate">
+              {dateLabel ?? t("drive.col_date_modified")}
+            </span>
+            {sortOption.replace(" desc", "") === "modifiedTime" && (
+              <SortIndicator desc={sortOption.endsWith(" desc")} />
+            )}
+          </button>
+        </span>
+      ) : null}
       <span
         role="columnheader"
         aria-sort={ariaSortFor("size", sortOption)}
@@ -164,9 +183,37 @@ export function FileListHeader({
           )}
         </button>
       </span>
-      {/* Same fixed actions track as the row's MoreMenu box, so Size's right
-          edge lines up on both sides. */}
-      <span className={`${LIST_ACTIONS_TRACK} shrink-0`} aria-hidden="true" />
+      {/* Same fixed actions track as the row's MoreMenu box (36px), so Size's
+          right edge lines up on both sides. With the Date column hidden and a
+          sort callback wired, date sorting relocates HERE: one 36px icon
+          button inside that same track — no added width, no row misalignment.
+          Without a callback the track stays the plain aria-hidden spacer. */}
+      {showDateColumn || onSortChange === undefined ? (
+        <span className={`${LIST_ACTIONS_TRACK} shrink-0`} aria-hidden="true" />
+      ) : (
+        <span
+          className={`${LIST_ACTIONS_TRACK} shrink-0 flex items-center justify-center`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              toggle("modifiedTime");
+            }}
+            aria-label={t("drive.sort_by_date")}
+            title={t("drive.sort_by_date")}
+            data-testid="file-list-sort-by-date"
+            className="w-9 h-9 flex items-center justify-center rounded-full text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            {sortOption.replace(" desc", "") !== "modifiedTime" ? (
+              <ArrowUpDown className="w-4 h-4" aria-hidden="true" />
+            ) : sortOption.endsWith(" desc") ? (
+              <ArrowDown className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <ArrowUp className="w-4 h-4" aria-hidden="true" />
+            )}
+          </button>
+        </span>
+      )}
     </div>
   );
 }

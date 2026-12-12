@@ -130,7 +130,8 @@
     "song_list": "Thư viện",
     "col_name": "Tên",
     "col_date_modified": "Ngày chỉnh sửa",
-    "col_size": "Kích thước"
+    "col_size": "Kích thước",
+    "sort_by_date": "Sắp xếp theo ngày"
   },
   "liked_songs": {
     "title": "Đã thích",

@@ -60,6 +60,14 @@ interface SongCardProps {
   // placeholders would float with no header above them. When true, both
   // column cells are omitted; everything else renders unchanged.
   hideColumns?: boolean;
+  /**
+   * Whether this view shows its Date column (Settings → Library display, per
+   * position). Default true = today's rendering. False omits ONLY the Date
+   * cell: the Size cell still renders, because the header keeps its Size
+   * column (Name's flex-1 absorbs the freed 184px) and both sides must keep
+   * the same child count to stay aligned.
+   */
+  showDateColumn?: boolean | undefined;
   menuVariant?: MoreMenuVariant;
   onBulkMoveClick?: (() => void) | undefined;
   onBulkDeleteClick?: (() => void) | undefined;
@@ -170,6 +178,7 @@ export const SongCard = React.memo(
     onEnableSelectionMode,
     hideMenu,
     hideColumns = false,
+    showDateColumn = true,
     menuVariant,
     onBulkMoveClick,
     onBulkDeleteClick,
@@ -418,14 +427,19 @@ export const SongCard = React.memo(
                 the listing — no metadata-load gate — so every row shows its
                 date/size immediately. Hidden entirely on virtual-root rows
                 (hideColumns), where the header is hidden and the values are
-                meaningless placeholders. */}
+                meaningless placeholders. The Date cell additionally follows
+                the per-view showDateColumn preference: when the view hides
+                the column the cell is not rendered at all (no empty spacer),
+                while Size keeps its own track and the header stays aligned. */}
             {!hideColumns && (
               <>
-                <span
-                  className={`${LIST_DATE_TRACK} text-sm font-medium text-gray-700 dark:text-gray-300 tabular-nums`}
-                >
-                  {formatModifiedDate(item.modifiedTime)}
-                </span>
+                {showDateColumn && (
+                  <span
+                    className={`${LIST_DATE_TRACK} text-sm font-medium text-gray-700 dark:text-gray-300 tabular-nums`}
+                  >
+                    {formatModifiedDate(item.modifiedTime)}
+                  </span>
+                )}
                 <span
                   className={`${LIST_SIZE_TRACK} text-sm font-medium text-gray-700 dark:text-gray-300 tabular-nums`}
                 >
@@ -494,6 +508,10 @@ export const SongCard = React.memo(
       prev.isSelectionMode === next.isSelectionMode &&
       prev.isHighlighted === next.isHighlighted &&
       prev.highlightTrigger === next.highlightTrigger &&
+      // The Date cell is gated on this per-view preference — without it a
+      // mounted card would keep painting (or keep omitting) the column the
+      // view just toggled in Settings.
+      prev.showDateColumn === next.showDateColumn &&
       // The top watch bar's width is derived from watchProgress alone — without
       // this check a position update (e.g. after a replay) would leave the
       // mounted card showing the stale fill.

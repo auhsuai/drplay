@@ -130,7 +130,8 @@
     "song_list": "Library",
     "col_name": "Name",
     "col_date_modified": "Date modified",
-    "col_size": "Size"
+    "col_size": "Size",
+    "sort_by_date": "Sort by date"
   },
   "liked_songs": {
     "title": "Liked",
