@@ -1,15 +1,13 @@
 // @vitest-environment jsdom
 /**
- * The video bar's two time labels: elapsed at the bar's left edge, total at its
- * right edge. The component is still a leaf that owns its state and its engine
- * subscriptions, so the 4/s timeupdate re-renders these two spans only — never
- * VideoPlayerBar or the native video surface.
+ * The video bar's `current / total` clock. It is a leaf that owns its state
+ * and its engine subscriptions, so the 4/s timeupdate re-renders this span
+ * only — never VideoPlayerBar or the native video surface.
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AudioController } from "../../../lib/AudioController";
 import type { Track } from "../../../types";
-import { seekTimeLabelMinWidth } from "../../components/seekTimeLabel";
 import { VideoTimeDisplay } from "./VideoTimeDisplay";
 
 type Handler = (payload?: unknown) => void;
@@ -67,17 +65,10 @@ function renderDisplay(
   );
 }
 
-function elapsedText(): string {
-  return screen.getByTestId("video-time-elapsed").textContent ?? "";
-}
-
-function totalText(): string {
-  return screen.getByTestId("video-time-total").textContent ?? "";
-}
-
-/** Both labels, in the order they are asserted together. */
-function labels(): string {
-  return `${elapsedText()} | ${totalText()}`;
+function clockText(): string {
+  return (
+    screen.getByTestId("video-time-display").textContent ?? ""
+  );
 }
 
 afterEach(() => {
@@ -93,8 +84,7 @@ describe("VideoTimeDisplay engine seeding", () => {
 
     renderDisplay(audio, track());
 
-    expect(elapsedText()).toBe("1:15");
-    expect(totalText()).toBe("12:30");
+    expect(clockText()).toBe("1:15 / 12:30");
   });
 
   it("does NOT seed from another track's engine state (no leaked time)", () => {
@@ -103,10 +93,12 @@ describe("VideoTimeDisplay engine seeding", () => {
     audio.getCurrentTime.mockReturnValue(300);
     audio.getDuration.mockReturnValue(600);
 
-    renderDisplay(audio, track({ restoreTime: 12, restoreDuration: 240 }));
+    renderDisplay(
+      audio,
+      track({ restoreTime: 12, restoreDuration: 240 }),
+    );
 
-    expect(elapsedText()).toBe("0:12");
-    expect(totalText()).toBe("4:00");
+    expect(clockText()).toBe("0:12 / 4:00");
   });
 });
 
@@ -122,8 +114,7 @@ describe("VideoTimeDisplay live events", () => {
       audio.emit("timeupdate", { currentTime: 42, duration: 600 });
     });
 
-    expect(elapsedText()).toBe("0:42");
-    expect(totalText()).toBe("10:00");
+    expect(clockText()).toBe("0:42 / 10:00");
   });
 
   it("updates the total on durationchange while paused (no timeupdate needed)", () => {
@@ -137,105 +128,18 @@ describe("VideoTimeDisplay live events", () => {
       audio.emit("durationchange", { duration: 900 });
     });
 
-    expect(elapsedText()).toBe("1:15");
-    expect(totalText()).toBe("15:00");
+    expect(clockText()).toBe("1:15 / 15:00");
   });
 
   it("formats durations over one hour", () => {
     const audio = createAudio();
 
-    renderDisplay(audio, track({ restoreTime: 5025, restoreDuration: 9296 }));
-
-    expect(elapsedText()).toBe("1:23:45");
-    expect(totalText()).toBe("2:34:56");
-  });
-});
-
-describe("VideoTimeDisplay two-edge labels", () => {
-  it("renders two sibling spans with no '/' between them", () => {
-    const audio = createAudio();
-    renderDisplay(audio, track());
-
-    const elapsed = screen.getByTestId("video-time-elapsed");
-    const total = screen.getByTestId("video-time-total");
-
-    expect(elapsed.tagName).toBe("SPAN");
-    expect(total.tagName).toBe("SPAN");
-    expect(elapsed.nextElementSibling).toBe(total);
-    expect((elapsed.parentElement as HTMLElement).textContent).toBe(
-      `${elapsedText()}${totalText()}`,
+    renderDisplay(
+      audio,
+      track({ restoreTime: 5025, restoreDuration: 9296 }),
     );
-    expect((elapsed.parentElement as HTMLElement).textContent).not.toContain(
-      "/",
-    );
-  });
 
-  it("aligns each label to its own edge with the shared read-out typography", () => {
-    const audio = createAudio();
-    renderDisplay(audio, track());
-
-    const elapsed = screen.getByTestId("video-time-elapsed");
-    const total = screen.getByTestId("video-time-total");
-
-    expect(elapsed.className.split(" ")).toContain("text-left");
-    expect(total.className.split(" ")).toContain("text-right");
-    expect(elapsed.className.split(" ")).toContain("order-first");
-    expect(total.className.split(" ")).toContain("order-last");
-    for (const label of [elapsed, total]) {
-      expect(label.className).toContain("tabular-nums");
-      expect(label.className).toContain("whitespace-nowrap");
-      expect(label.className).toContain("shrink-0");
-    }
-  });
-
-  it("keeps the video bar's own 14px size (the shared label classes carry no font size)", () => {
-    const audio = createAudio();
-    renderDisplay(audio, track());
-
-    for (const id of ["video-time-elapsed", "video-time-total"]) {
-      const label = screen.getByTestId(id);
-      expect(label.className.split(" ")).toContain("text-[14px]");
-      expect(label.className.split(" ")).not.toContain("text-xs");
-    }
-  });
-
-  it("reserves the SAME box on both labels — the formatted total's width", () => {
-    const audio = createAudio();
-    renderDisplay(audio, track({ restoreTime: 12, restoreDuration: 240 }));
-
-    const expected = seekTimeLabelMinWidth(totalText());
-    expect(screen.getByTestId("video-time-elapsed").style.minWidth).toBe(
-      expected,
-    );
-    expect(screen.getByTestId("video-time-total").style.minWidth).toBe(
-      expected,
-    );
-    expect(expected).toBe("max(52px, 5ch)");
-  });
-
-  it("keeps the reserved width constant across a tick (9:59 -> 10:00)", () => {
-    const audio = createAudio();
-    audio.getCurrentTrackId.mockReturnValue("t1");
-    audio.getCurrentTime.mockReturnValue(599);
-    audio.getDuration.mockReturnValue(3600);
-    renderDisplay(audio, track());
-
-    const elapsed = screen.getByTestId("video-time-elapsed");
-    const total = screen.getByTestId("video-time-total");
-    expect(elapsed.textContent).toBe("9:59");
-    expect(total.textContent).toBe("1:00:00");
-    const elapsedMinWidth = elapsed.style.minWidth;
-    const totalMinWidth = total.style.minWidth;
-    expect(elapsedMinWidth).toBe("max(52px, 7ch)");
-    expect(totalMinWidth).toBe("max(52px, 7ch)");
-
-    act(() => {
-      audio.emit("timeupdate", { currentTime: 600, duration: 3600 });
-    });
-
-    expect(elapsedText()).toBe("10:00");
-    expect(elapsed.style.minWidth).toBe(elapsedMinWidth);
-    expect(total.style.minWidth).toBe(totalMinWidth);
+    expect(clockText()).toBe("1:23:45 / 2:34:56");
   });
 });
 
@@ -244,8 +148,7 @@ describe("VideoTimeDisplay guards", () => {
     const audio = createAudio();
     renderDisplay(audio, track());
 
-    expect(elapsedText()).toBe("0:00");
-    expect(totalText()).toBe("--:--");
+    expect(clockText()).toBe("0:00 / --:--");
 
     act(() => {
       audio.emit("timeupdate", {
@@ -255,9 +158,8 @@ describe("VideoTimeDisplay guards", () => {
       audio.emit("durationchange", { duration: Number.NaN });
     });
 
-    expect(elapsedText()).toBe("0:00");
-    expect(totalText()).toBe("--:--");
-    expect(labels()).not.toMatch(/NaN|Infinity/);
+    expect(clockText()).toBe("0:00 / --:--");
+    expect(clockText()).not.toMatch(/NaN|Infinity/);
   });
 
   it("resets on a track change and ignores a late event tagged with the old track", () => {
@@ -272,8 +174,7 @@ describe("VideoTimeDisplay guards", () => {
         audio={audioOf(audio)}
       />,
     );
-    expect(elapsedText()).toBe("0:50");
-    expect(totalText()).toBe("1:40");
+    expect(clockText()).toBe("0:50 / 1:40");
 
     rerender(
       <VideoTimeDisplay
@@ -281,8 +182,7 @@ describe("VideoTimeDisplay guards", () => {
         audio={audioOf(audio)}
       />,
     );
-    expect(elapsedText()).toBe("0:03");
-    expect(totalText()).toBe("3:20");
+    expect(clockText()).toBe("0:03 / 3:20");
 
     act(() => {
       audio.emit("timeupdate", {
@@ -292,8 +192,7 @@ describe("VideoTimeDisplay guards", () => {
       });
     });
 
-    expect(elapsedText()).toBe("0:03");
-    expect(totalText()).toBe("3:20");
+    expect(clockText()).toBe("0:03 / 3:20");
   });
 
   it("drops foreign track events but accepts untagged ones", () => {
@@ -308,29 +207,28 @@ describe("VideoTimeDisplay guards", () => {
         duration: 111,
       });
     });
-    expect(elapsedText()).toBe("0:00");
-    expect(totalText()).toBe("--:--");
+    expect(clockText()).toBe("0:00 / --:--");
 
     act(() => {
       audio.emit("timeupdate", { currentTime: 30, duration: 120 });
     });
-    expect(elapsedText()).toBe("0:30");
-    expect(totalText()).toBe("2:00");
+    expect(clockText()).toBe("0:30 / 2:00");
   });
 
   it("never renders non-finite or negative time values", () => {
     const audio = createAudio();
-    renderDisplay(audio, track({ restoreTime: -5, restoreDuration: -1 }));
+    renderDisplay(
+      audio,
+      track({ restoreTime: -5, restoreDuration: -1 }),
+    );
 
-    expect(elapsedText()).toBe("0:00");
-    expect(totalText()).toBe("--:--");
-    expect(labels()).not.toMatch(/NaN|Infinity/);
+    expect(clockText()).toBe("0:00 / --:--");
+    expect(clockText()).not.toMatch(/NaN|Infinity/);
 
     act(() => {
       audio.emit("timeupdate", { currentTime: -5, duration: 100 });
     });
-    expect(elapsedText()).toBe("0:00");
-    expect(totalText()).toBe("1:40");
+    expect(clockText()).toBe("0:00 / 1:40");
 
     act(() => {
       audio.emit("timeupdate", { currentTime: 20, duration: Number.NaN });
@@ -340,9 +238,8 @@ describe("VideoTimeDisplay guards", () => {
         duration: 100,
       });
     });
-    expect(elapsedText()).toBe("0:20");
-    expect(totalText()).toBe("1:40");
-    expect(labels()).not.toMatch(/NaN|Infinity|-\d/);
+    expect(clockText()).toBe("0:20 / 1:40");
+    expect(clockText()).not.toMatch(/NaN|Infinity|-\d/);
   });
 });
 
@@ -368,21 +265,18 @@ describe("VideoTimeDisplay subscription lifecycle", () => {
 
     renderDisplay(audio, track(), false);
 
-    expect(elapsedText()).toBe("1:15");
-    expect(totalText()).toBe("12:30");
+    expect(clockText()).toBe("1:15 / 12:30");
     expect(audio.live("timeupdate")).toBe(0);
     expect(audio.live("durationchange")).toBe(1);
 
     act(() => {
       audio.emit("timeupdate", { currentTime: 99, duration: 750 });
     });
-    expect(elapsedText()).toBe("1:15");
-    expect(totalText()).toBe("12:30");
+    expect(clockText()).toBe("1:15 / 12:30");
 
     act(() => {
       audio.emit("durationchange", { duration: 900 });
     });
-    expect(elapsedText()).toBe("1:15");
-    expect(totalText()).toBe("15:00");
+    expect(clockText()).toBe("1:15 / 15:00");
   });
 });
