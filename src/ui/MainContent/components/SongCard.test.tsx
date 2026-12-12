@@ -871,10 +871,13 @@ describe("SongCard size display uses shared formatBytes semantics (subtitle → 
   it('size 0 → shows "0 B" in the column (old formatSize returned "0 MB")', async () => {
     renderWithSize(0, 0);
     expect(await screen.findByText("0 B")).not.toBeNull();
-    // Fix F: a 0/estimated duration renders "–", never the fake "00:00:00".
-    // Awaited: the column renders synchronously now, but the duration span
-    // still waits for the debounced metadata fetch.
-    expect(await screen.findByText("–")).not.toBeNull();
+    // No artist + unknown (0) duration → the row has NO subtitle line at all
+    // now that the old "–" placeholder is gone. Waiting on the debounced fetch
+    // first proves this assertion runs after the metadata load.
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByTestId("song-card-subtitle")).toBeNull();
     expect(screen.queryByText("00:00:00")).toBeNull();
   });
 
@@ -893,7 +896,7 @@ describe("SongCard size display uses shared formatBytes semantics (subtitle → 
     expect(screen.queryByText("–")).toBeNull();
   });
 
-  it('estimated duration (placeholder) renders "–" instead of a fake time', async () => {
+  it("estimated duration does not render a fake subtitle (no dash placeholder)", async () => {
     mockedFetch.mockResolvedValue({
       title: "Fetched Title",
       artist: null,
@@ -904,7 +907,15 @@ describe("SongCard size display uses shared formatBytes semantics (subtitle → 
       pictureFormat: undefined,
     } as never);
     render(<SongCard {...baseProps} item={makeItem({ size: 0 })} />);
-    expect(await screen.findByText("–")).not.toBeNull();
+    // Proven load BEFORE asserting absence — the old code rendered "–" here.
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("song-card-subtitle")).toBeNull();
+    expect(screen.queryByText("–")).toBeNull();
     expect(screen.queryByText("00:00:00")).toBeNull();
   });
 
@@ -938,6 +949,138 @@ describe("SongCard size display uses shared formatBytes semantics (subtitle → 
     render(<SongCard {...baseProps} item={makeItem({ size: 8192 })} />);
     expect(await screen.findByText("8 KB")).not.toBeNull();
     expect(screen.queryByText("4 KB")).toBeNull();
+  });
+});
+
+// The subtitle is the card's ONLY artist surface before playback: the artist
+// used to reach the queue entry on click (onPlay) but never the row, so a file
+// whose metadata knew both artist and duration still showed the duration alone.
+// New rule — one line built from the halves that are actually known:
+//   artist • duration | artist | duration | (nothing at all)
+// A 0/estimated duration is UNKNOWN (never "–" / "00:00:00"), and a
+// whitespace-only artist is treated as absent.
+describe("SongCard subtitle (artist + duration)", () => {
+  const SUBTITLE_TESTID = "song-card-subtitle";
+
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  // No `v` → a REAL parse (see useSongCardMetadata: only v>=9 marks a
+  // placeholder), so `loaded` is true unless a test passes v: 9.
+  function metadata(over: Record<string, unknown>): never {
+    return {
+      title: "Fetched Title",
+      artist: null,
+      duration: 0,
+      durationEstimated: false,
+      size: 1000,
+      pictureData: null,
+      pictureFormat: undefined,
+      ...over,
+    } as never;
+  }
+
+  function renderFile(meta: Record<string, unknown>, trackArtist = "") {
+    mockedFetch.mockResolvedValue(metadata(meta));
+    const track = makeItem().trackInfo as NonNullable<DriveItem["trackInfo"]>;
+    return render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({ trackInfo: { ...track, artist: trackArtist } })}
+      />,
+    );
+  }
+
+  // The card debounces metadata by 150ms. For a NEGATIVE assertion the load
+  // has to be proven complete first, otherwise "no subtitle" would pass just
+  // because nothing has rendered yet.
+  async function waitForMetadataLoad() {
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+
+  it("renders artist • duration when metadata knows both", async () => {
+    renderFile({ artist: "Artist A", duration: 125 });
+    const subtitle = await screen.findByTestId(SUBTITLE_TESTID);
+    expect(subtitle.textContent).toBe("Artist A • 2:05");
+    // Typography of the old duration-only line is preserved.
+    const text = subtitle.querySelector("span");
+    for (const cls of ["text-[11px]", "font-medium", "tracking-wide"]) {
+      expect(text?.className).toContain(cls);
+    }
+  });
+
+  it("renders the artist alone when the duration is unknown (estimated)", async () => {
+    renderFile({ artist: "Artist A", duration: 0, durationEstimated: true });
+    const subtitle = await screen.findByTestId(SUBTITLE_TESTID);
+    expect(subtitle.textContent).toBe("Artist A");
+    expect(screen.queryByText("–")).toBeNull();
+    expect(screen.queryByText("00:00:00")).toBeNull();
+  });
+
+  it("renders the duration alone when there is no artist", async () => {
+    renderFile({ artist: null, duration: 125 }, "");
+    const subtitle = await screen.findByTestId(SUBTITLE_TESTID);
+    expect(subtitle.textContent).toBe("2:05");
+  });
+
+  it("renders no subtitle line at all when neither half is known", async () => {
+    renderFile({ artist: null, duration: 0 });
+    await waitForMetadataLoad();
+    expect(screen.queryByTestId(SUBTITLE_TESTID)).toBeNull();
+    expect(screen.queryByText("–")).toBeNull();
+    expect(screen.queryByText("00:00:00")).toBeNull();
+  });
+
+  it("never shows placeholder metadata (v:9) as a subtitle", async () => {
+    renderFile({ artist: "Unknown Artist", duration: 125, v: 9 });
+    await waitForMetadataLoad();
+    expect(screen.queryByTestId(SUBTITLE_TESTID)).toBeNull();
+    expect(screen.queryByText("Unknown Artist")).toBeNull();
+    expect(screen.queryByText("2:05")).toBeNull();
+  });
+
+  it("falls back to trackInfo.artist when the metadata artist is whitespace", async () => {
+    renderFile({ artist: "   ", duration: 125 }, "Fallback");
+    const subtitle = await screen.findByTestId(SUBTITLE_TESTID);
+    expect(subtitle.textContent).toBe("Fallback • 2:05");
+  });
+
+  it("treats a whitespace-only artist with no fallback as no artist", async () => {
+    renderFile({ artist: "   ", duration: 125 }, "");
+    const subtitle = await screen.findByTestId(SUBTITLE_TESTID);
+    expect(subtitle.textContent).toBe("2:05");
+  });
+
+  it("falls back to trackInfo.artist when the metadata artist is null", async () => {
+    renderFile({ artist: null, duration: 125 }, "Fallback");
+    const subtitle = await screen.findByTestId(SUBTITLE_TESTID);
+    expect(subtitle.textContent).toBe("Fallback • 2:05");
+  });
+
+  it("folder rows keep the folders subtitle and never get a file subtitle", () => {
+    render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          title: "My Folder",
+          isFolder: true,
+          trackInfo: undefined,
+        })}
+      />,
+    );
+    expect(screen.getByText("drive.folders")).not.toBeNull();
+    expect(screen.queryByTestId(SUBTITLE_TESTID)).toBeNull();
+    expect(mockedFetch).not.toHaveBeenCalled();
   });
 });
 
@@ -1463,7 +1606,11 @@ describe("SongCard retry affordance for a RETRYABLE metadata placeholder (B7)", 
     } as never);
     render(<SongCard {...baseProps} item={makeItem()} />);
 
-    expect(await screen.findByText("2:03")).not.toBeNull();
+    // Real metadata loads → the subtitle carries the parsed artist + duration
+    // on one line (the old assertion looked for the bare "2:03" text node).
+    expect((await screen.findByTestId("song-card-subtitle")).textContent).toBe(
+      "Artist • 2:03",
+    );
     expect(screen.queryByTestId(RETRY_TESTID)).toBeNull();
   });
 

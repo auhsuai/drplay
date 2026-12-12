@@ -83,6 +83,11 @@ const CARD_STATE_CLASSES = {
   idle: "bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f]",
 } as const;
 
+// The subtitle row under the filename (folder label, or a file's
+// "artist • duration"): one shared slot so the two branches cannot drift.
+const SUBTITLE_ROW_CLASS =
+  "flex items-center gap-2 text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 min-w-0";
+
 function cardStateClass(
   isFlashOn: boolean,
   isSelected: boolean | undefined,
@@ -252,6 +257,22 @@ export const SongCard = React.memo(
       !item.isFolder &&
       (meta.outcome === "transient_failure" || meta.outcome === "circuit_open");
 
+    // Subtitle for FILES: the artist next to the duration on one line. The
+    // artist comes from the same source the play path uses (meta.artist, then
+    // the listing's trackInfo.artist — see onPlay in handleCardActivate), so
+    // the row and the player bar can never disagree; whitespace-only counts as
+    // absent. A 0/estimated duration is UNKNOWN and is simply omitted instead
+    // of rendering a fake "–". Both halves unknown → no subtitle line at all
+    // (no gap, no placeholder).
+    const artistText = meta.loaded
+      ? meta.artist?.trim() || item.trackInfo?.artist.trim() || ""
+      : "";
+    const durationText =
+      meta.loaded && meta.duration > 0 && !meta.durationEstimated
+        ? formatDuration(meta.duration)
+        : "";
+    const subtitle = [artistText, durationText].filter(Boolean).join(" • ");
+
     return (
       <div className="relative w-full">
         <div
@@ -387,27 +408,23 @@ export const SongCard = React.memo(
               <h3 className={titleClass} title={displayName}>
                 {displayName}
               </h3>
-              <div className="flex items-center gap-2 text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 min-w-0">
-                {item.isFolder ? (
+              {item.isFolder ? (
+                <div className={SUBTITLE_ROW_CLASS}>
                   <span className="truncate">{t("drive.folders")}</span>
-                ) : (
-                  <div className="flex items-center truncate">
-                    {/* Duration-only subtitle: the size moved to the Size
-                        column (item.size, always visible) so it no longer
-                        waits for the async metadata load here. */}
-                    {meta.loaded && (
-                      <span className="text-[11px] font-medium tracking-wide">
-                        {/* Fix F: a 0/estimated duration is unknown — render
-                            "–" instead of the fake "00:00:00" a placeholder
-                            used to show. */}
-                        {meta.duration > 0 && !meta.durationEstimated
-                          ? formatDuration(meta.duration)
-                          : "–"}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
+                </div>
+              ) : subtitle !== "" ? (
+                // One line: "artist • duration" (or whichever half is known).
+                // The size stays in the Size column (item.size, always
+                // visible) — it never waits on the async metadata here.
+                <div
+                  data-testid="song-card-subtitle"
+                  className={SUBTITLE_ROW_CLASS}
+                >
+                  <span className="truncate text-[11px] font-medium tracking-wide">
+                    {subtitle}
+                  </span>
+                </div>
+              ) : null}
             </div>
             {/* Date + Size columns. Typography matches the filename
                 (text-sm font-medium) with its exact color tokens
