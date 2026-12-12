@@ -770,7 +770,7 @@ describe("SettingsTab groups", () => {
     expect(en.settings.about_desc.toLowerCase()).not.toContain("version");
   });
 
-  it("paints every group heading with the same muted style", () => {
+  it("paints every group heading with the same brand colour (bc27abc4)", () => {
     render(<SettingsTab {...baseProps} />);
 
     const headings = [
@@ -787,9 +787,10 @@ describe("SettingsTab groups", () => {
       // One literal class string for every group: a heading that drifts is a
       // second visual tier, which is what this page must not have.
       expect(heading.className).toBe(first.className);
-      expect(heading.className).toContain("text-gray-500");
-      // The brand colour is for actions, not for section labels.
-      expect(heading.className).not.toContain("text-brand-text");
+      // Group headings were `text-brand-text` before the restructure; restored.
+      // Size, weight and tracking stay as 2b set them.
+      expect(heading.className).toContain("text-brand-text");
+      expect(heading.className).not.toContain("text-gray-500");
       // 4px step between the label and its description.
       expect(heading.parentElement?.className).toContain("gap-1");
     }

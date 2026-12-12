@@ -7,15 +7,16 @@
  * not per-section choices — a section that decided its own heading size was
  * exactly how the page grew ten visual tiers.
  *
- * Muted label on purpose: the brand colour belongs to actions (buttons, the
- * brand icons inside a row), so a heading that wears it competes with every
- * control under it. `text-gray-500` keeps the ten labels reading as the same
- * quiet level, in both themes.
+ * The label wears the brand colour, as it did before the restructure: the
+ * brand marks what level you are reading, not only what you can click, and a
+ * page whose ten group labels lost that colour read as one flat wall of rows.
+ * Only the colour came back — the `text-xs uppercase tracking-wider` sizing
+ * from 2b stays, because that is what made the ten labels one level.
  */
 
-/** The one group label style: 12px, semibold, uppercase, muted. */
+/** The one group label style: 12px, semibold, uppercase, brand-coloured. */
 export const SETTINGS_GROUP_TITLE_CLASS =
-  "text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400";
+  "text-xs font-semibold uppercase tracking-wider text-brand-text";
 
 /** The one group description style: 14px, muted, one line. */
 export const SETTINGS_GROUP_DESCRIPTION_CLASS =

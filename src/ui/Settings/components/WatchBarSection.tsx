@@ -137,7 +137,7 @@ const GRID_CLASS = "grid grid-cols-2 gap-x-6 gap-y-3";
 /** A sub-group: its label, then the grid it names. */
 const SUB_GROUP_CLASS = "flex flex-col gap-2";
 const SUB_GROUP_LABEL_CLASS =
-  "px-3 text-sm font-semibold text-gray-700 dark:text-gray-300";
+  "px-3 text-sm font-semibold text-gray-900 dark:text-gray-100";
 
 /**
  * The switch, copied verbatim from the shipped Settings rows (minimize to tray /
@@ -188,7 +188,7 @@ function WatchBarCell({
 }) {
   return (
     <div data-testid={testId} className={SETTINGS_ROW_CLASS}>
-      <span className="flex-1 whitespace-nowrap text-sm font-medium text-gray-700 dark:text-gray-300">
+      <span className="flex-1 whitespace-nowrap text-sm font-medium text-gray-900 dark:text-gray-100">
         {label}
       </span>
       <WatchBarSwitch label={label} checked={checked} onChange={onChange} />
