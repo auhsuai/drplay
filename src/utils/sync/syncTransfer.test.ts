@@ -150,6 +150,28 @@ describe("parseSettingsExport (structural validation only)", () => {
     if (!result.ok) return;
     expect(result.doc).toEqual(doc);
   });
+
+  it("2h. a rejected file writes nothing, whatever the rejection reason", () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    const valid = validDoc({ [THEME_STORAGE_KEY]: "light" });
+    // One entry per structural rejection (`ExportRejection`), the three the
+    // import path is asked about by name included.
+    const rejected = [
+      "{not json",
+      "[]",
+      JSON.stringify({ ...valid, app: "someone-else" }),
+      JSON.stringify({ ...valid, kind: "history-export" }),
+      JSON.stringify({ ...valid, v: 2 }),
+      JSON.stringify({ ...valid, settings: [] }),
+    ];
+
+    for (const text of rejected) {
+      expect(parseSettingsExport(text).ok).toBe(false);
+    }
+
+    // No document ⇒ no plan ⇒ no write: the stored value is still the old one.
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+  });
 });
 
 describe("planImport (allowlist + value class + diff)", () => {

@@ -69,15 +69,22 @@ npx.cmd wrangler@4 deploy --dry-run --outdir .wrangler-dry-run
 
 ---
 
-## 4. Điền URL vào app (slice 2)
+## 4. Điền URL vào app
 
-Slice 2 thêm hằng `SYNC_WORKER_URL` trong `src/utils/sync/syncClient.ts`.
-Hiện file này **chưa tồn tại**; khi slice 2 merge, hằng sẽ là chuỗi rỗng và
-bạn điền URL ở bước 3 vào đó, ví dụ:
+Hằng số nằm trong `src/utils/sync/syncClient.ts`:
+
+```ts
+export const SYNC_WORKER_URL = "";
+```
+
+Hiện nó là **chuỗi rỗng** (chưa deploy). Điền URL ở bước 3 vào đó:
 
 ```ts
 const SYNC_WORKER_URL = "https://drplay-sync.<subdomain>.workers.dev";
 ```
+
+Chừng nào còn rỗng thì mọi call trả `not-configured` và **không request nào được
+gửi** (Settings sẽ hiện "Chưa cấu hình máy chủ đồng bộ").
 
 Không commit token/secret gì thêm — chỉ URL công khai này.
 
@@ -95,9 +102,21 @@ http://tauri.localhost, https://tauri.localhost, tauri://localhost, http://local
 - Nếu app của bạn chạy ở origin khác (đổi `devUrl`/`frontendDist`, custom
   scheme…), thêm origin đó vào `ALLOWED_ORIGINS` trong `wrangler.toml`
   (phân tách bằng dấu phẩy) rồi `deploy` lại.
-- Slice 3 sẽ thêm đúng origin Worker vào `connect-src` trong
-  `src-tauri/tauri.conf.json` — cả `csp` (production) và `devCsp` (dev).
-  Hiện CSP chưa có origin Worker; đó là việc của slice 3.
+- **CSP**: `src-tauri/tauri.conf.json` **đang** chứa một origin Worker
+  placeholder — `https://sync-worker-placeholder.workers.dev` — trong
+  `connect-src` của **cả** `csp` (production) và `devCsp` (dev). Việc bạn phải
+  làm là **THAY** placeholder đó bằng origin Worker thật vừa deploy (bước 3), ở
+  **cả hai** chỗ:
+
+  ```jsonc
+  // "csp" và "devCsp", trong connect-src:
+  //   trước: ... https://sync-worker-placeholder.workers.dev ...
+  //   sau:   ... https://drplay-sync.<subdomain>.workers.dev ...
+  ```
+
+  Không thêm origin lạ nào khác vào CSP. Nếu quên bước này, app sẽ chặn request
+  ngay ở tầng CSP (DevTools báo lỗi `Refused to connect`), dù URL trong code đã
+  đúng.
 
 Lưu ý: KHÔNG dùng `*` cho `Access-Control-Allow-Origin` (Worker cố tình không
 hỗ trợ wildcard vì response chứa dữ liệu riêng của từng user).
@@ -113,21 +132,32 @@ npm.cmd run tauri build
 Test tay:
 
 1. Đăng nhập Google trong app.
-2. Bật đồng bộ (sync) trong Settings.
-3. Kiểm tra bucket R2: phải thấy **3 object** dưới `users/<hash>/`:
+2. Bật công tắc **"Đồng bộ cài đặt và lịch sử"** trong Settings (nhóm Đồng bộ).
+3. Bấm nút **"Đồng bộ ngay"** (nếu đang ở chế độ Thủ công thì đây là đường duy
+   nhất; ở chế độ Tự động app cũng vừa chạy một cycle lúc bật công tắc).
+4. Kiểm tra bucket R2: phải thấy **3 object** dưới `users/<hash>/`:
    - `settings-v1.json`
    - `history-watch-v1.json`
    - `history-collections-v1.json`
-4. Sửa một setting → đợi sync → tải lại object trên R2, thấy nội dung mới.
-5. Tắt app, mở lại (hoặc máy khác) → dữ liệu được kéo về đúng.
-6. Thử "xoá dữ liệu đồng bộ" (gọi `DELETE /v1/all`) → cả 3 object biến mất,
-   object của user khác (nếu có) còn nguyên.
-7. Kiểm tra CORS/ETag trong DevTools → Network: mở request `GET /v1/settings`,
+5. Sửa một setting → đợi sync → tải lại object trên R2, thấy nội dung mới.
+6. Tắt app, mở lại (hoặc máy khác) → dữ liệu được kéo về đúng.
+7. Thử "xoá dữ liệu đồng bộ" (gọi `DELETE /v1/all`) → cả 3 object biến mất,
+   object của user khác (nếu có) còn nguyên. Công tắc Đồng bộ **tự tắt** sau khi
+   xoá thành công (cố ý: nếu để bật, cycle sau sẽ upload lại).
+8. Kiểm tra CORS/ETag trong DevTools → Network: mở request `GET /v1/settings`,
    response **phải** có header `access-control-expose-headers: ETag` (cùng với
    `access-control-allow-origin`). Thiếu header này thì app Tauri không đọc
-   được `ETag` → cơ chế chống ghi đè (`If-Match`/`If-None-Match`) vô hiệu.
+   được `ETag` → cơ chế chống ghi đè (`If-Match`/`If-None-Match`) vô hiệu. Có
+   thể kiểm trực tiếp bằng response của request thật trong tab Network (mục
+   "Response Headers"), không cần tự gọi `fetch` (tự gọi phải tự gắn
+   `Authorization`, tức là phải có token trong console — không nên làm).
+9. Kiểm tra preflight: request thật của app gửi kèm `Cache-Control: no-cache`,
+   nhưng `Access-Control-Allow-Headers` của Worker hiện chỉ có
+   `Authorization,Content-Type,If-Match,If-None-Match`
+   (`sync-worker/src/http.ts:30-31`). Nếu DevTools báo lỗi CORS ở preflight, thêm
+   `Cache-Control` vào danh sách đó rồi `deploy` lại.
 
-Nếu bước 3 không thấy object: xem log Worker (`npx.cmd wrangler@4 tail`) —
+Nếu bước 4 không thấy object: xem log Worker (`npx.cmd wrangler@4 tail`) —
 Worker chỉ log mã lỗi + route, không log token/email/hash.
 
 ---

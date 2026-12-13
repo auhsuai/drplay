@@ -663,6 +663,73 @@ describe("collections", () => {
     expect(row?.deleted).toBe(true);
   });
 
+  it("prunes the local tombstone once the cloud carries the deletion", async () => {
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    // Old enough to expire AND already on the cloud: the one state in which the
+    // local row may be dropped (see the failure case below).
+    await db.playlists.put({
+      id: "p1",
+      userEmail: EMAIL,
+      name: "Old Mix",
+      createdAt: now - 40 * dayMs,
+      updatedAt: now - 31 * dayMs,
+      deleted: true,
+      tracks: [],
+    });
+    worker.seed("history-collections", {
+      v: 1,
+      updatedAt: new Date(now - 6000).toISOString(),
+      favorites: [],
+      playlists: [
+        {
+          id: "p1",
+          updatedAt: now - 31 * dayMs,
+          createdAt: now - 40 * dayMs,
+          name: "Old Mix",
+          tracks: [],
+          deleted: true,
+        },
+      ],
+    });
+
+    const outcome = await runSyncCycle(options("both", COLLECTIONS_ONLY));
+
+    // The accepted write is what licenses the prune.
+    expect(outcome.parts.collections).toBe("pushed");
+    expect(await db.playlists.get("p1")).toBeUndefined();
+    // …and the published document no longer advertises the tombstone either.
+    expect(requireCollectionsDoc(worker).playlists).toEqual([]);
+  });
+
+  it("leaves local collections alone when the remote document has an unknown version", async () => {
+    const now = Date.now();
+    await db.playlists.put({
+      id: "p1",
+      userEmail: EMAIL,
+      name: "Mix",
+      createdAt: now - 10_000,
+      updatedAt: now - 1000,
+      tracks: [],
+    });
+    worker.seed("history-collections", {
+      v: 2,
+      updatedAt: new Date(now - 6000).toISOString(),
+      favorites: [],
+      playlists: [],
+    });
+
+    const outcome = await runSyncCycle(options("both", COLLECTIONS_ONLY));
+
+    expect(outcome.parts.collections).toBe("failed");
+    expect(outcome.status).toBe("error");
+    // Neither side is rewritten: the local row survives and the newer document
+    // is not published over.
+    expect((await db.playlists.get("p1"))?.name).toBe("Mix");
+    expect(worker.putCalls).toBe(0);
+    expect(worker.doc("history-collections")).toMatchObject({ v: 2 });
+  });
+
   it("keeps this machine's cover image when a remote row wins", async () => {
     const now = Date.now();
     const cover = "data:image/png;base64,AAAA";
