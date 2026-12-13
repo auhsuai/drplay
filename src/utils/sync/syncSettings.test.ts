@@ -26,6 +26,7 @@ import {
 import { captureError } from "../errorLog";
 import i18n from "../../i18n";
 import { isMetadataFetchEnabled } from "../metadata/settings";
+import { SYNC_STATE_KEYS } from "./syncState";
 import {
   isResumePlaybackEnabled,
   isWatchBarLocationVisible,
@@ -105,8 +106,17 @@ describe("sync enabled / mode / category switches", () => {
       SYNC_MODE_KEY,
       ...Object.values(SYNC_CATEGORY_KEYS),
     ];
-    // 24 measured §4.2 keys + this feature's own 5 configuration keys.
-    expect(MACHINE_KEYS).toHaveLength(24 + configKeys.length);
+    // 24 measured §4.2 keys + this feature's 5 configuration keys + its 7
+    // bookkeeping keys (`./syncState`).
+    expect(MACHINE_KEYS).toHaveLength(
+      24 + configKeys.length + SYNC_STATE_KEYS.length,
+    );
+    for (const key of SYNC_STATE_KEYS) {
+      // A cloud copy of this device's snapshot/dirty flags would let the other
+      // device's bookkeeping silently replace this one's.
+      expect(SYNCABLE_SETTING_KEYS).not.toContain(key);
+      expect(MACHINE_KEYS).toContain(key);
+    }
     for (const key of configKeys) {
       // Syncing this machine's sync configuration to another machine would make
       // the two devices fight over one switch.

@@ -64,6 +64,7 @@ import {
 import { THEME_CHANGED_EVENT, THEME_STORAGE_KEY } from "../themeKeys";
 import { SETTINGS_DOC_VERSION } from "./syncDocs";
 import type { SettingEntry, SettingsDoc } from "./syncDocs";
+import { SYNC_STATE_KEYS } from "./syncState";
 
 /** Error-log source; keeps every line of this feature greppable. */
 const LOG_SOURCE = "sync/settings";
@@ -124,7 +125,13 @@ export function setSyncMode(mode: "auto" | "manual"): void {
   safeLocalStorageSet(SYNC_MODE_KEY, mode, WRITE_LABEL, LOG_SOURCE);
 }
 
-/** A category switch defaults to ON: only the literal "false" turns it off. */
+/**
+ * A category switch defaults to ON when the key is MISSING (sync is opt-in once
+ * at the master switch, so a fresh install ships every category enabled); any
+ * other stored value must be the literal "true" to stay ON. A hand-edited or
+ * partially-written value ("yes", "1", "") therefore reads as OFF, so garbage
+ * can never switch a category back on by accident.
+ */
 export function isSyncCategoryEnabled(category: SyncCategory): boolean {
   const raw = safeLocalStorageGet(
     SYNC_CATEGORY_KEYS[category],
@@ -168,7 +175,9 @@ export const TOKEN_KEYS: readonly string[] = [
 ];
 
 /**
- * §4.2 MACHINE-ONLY — 24 measured keys + this feature's 5 configuration keys.
+ * §4.2 MACHINE-ONLY — 24 measured keys + this feature's 5 configuration keys +
+ * the 7 bookkeeping keys of `./syncState` (stamps, snapshot, dirty flags,
+ * status, ETag cache) — 36 in total.
  *
  * This list is DOCUMENTATION + a test oracle, not the security boundary (the
  * boundary is `SYNCABLE_SETTING_KEYS`: a key that is not on the allowlist can
@@ -206,6 +215,11 @@ export const MACHINE_KEYS: readonly string[] = [
   SYNC_ENABLED_KEY,
   SYNC_MODE_KEY,
   ...Object.values(SYNC_CATEGORY_KEYS),
+  // This feature's bookkeeping (see `./syncState`): stamps, last-seen snapshot,
+  // dirty flags, last status and the per-document ETag cache. Syncing any of
+  // them would let one device's "nothing is dirty" flag drop the other's
+  // pending edits.
+  ...SYNC_STATE_KEYS,
 ];
 
 /**

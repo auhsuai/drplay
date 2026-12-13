@@ -78,6 +78,19 @@ export function __setSyncWorkerUrlForTests(url: string): void {
   activeWorkerUrl = url;
 }
 
+/**
+ * True when a Worker origin is configured, i.e. a request would actually be
+ * attempted.
+ *
+ * The engine needs this to answer `not-configured` for the WHOLE cycle: asking
+ * each part separately would run three no-op reads and report three partial
+ * failures for what is one missing deploy-time constant. It reads the runtime
+ * copy (not `SYNC_WORKER_URL`) so a test can exercise the configured path.
+ */
+export function isSyncWorkerConfigured(): boolean {
+  return activeWorkerUrl !== "";
+}
+
 type RequestOperation = "get" | "put";
 
 type FetchOutcome =
