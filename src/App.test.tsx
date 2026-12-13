@@ -128,15 +128,27 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+// `isTauri` is part of the stub for the same reason `initReactI18next` is: the
+// real `src/i18n.ts` calls it when the language finishes loading (tray labels),
+// and there is no Tauri bridge in jsdom.
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: mocks.invoke,
+  isTauri: () => false,
+}));
 
 // App now consumes react-i18next (Suspense fallback + unknown-tab label);
 // stub useTranslation to return the fallback passed to t(), matching every
 // other component test in the repo.
+//
+// `initReactI18next` is part of the stub because `src/i18n.ts` calls
+// `i18n.use(initReactI18next)` at module load, and App now reaches that module
+// through the account-sync hook (which reads the sync settings allowlist). The
+// shape i18next's `use()` validates is `{ type: "3rdParty", init }`.
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key: string, fallback?: string) => fallback ?? key,
   }),
+  initReactI18next: { type: "3rdParty", init: () => undefined },
 }));
 
 vi.mock("./hooks/useAuth", () => ({ useAuth: mocks.useAuth }));

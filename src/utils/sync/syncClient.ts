@@ -14,6 +14,19 @@
  *    (`precondition-failed`), which is what drives the CAS retry loop.
  *  - 404 = "this document does not exist yet", not an error; 401/403 =
  *    unauthorized; 413 = payload over the 5 MB limit; 5xx = retry later.
+ *  - `DELETE /v1/all` removes the caller's three documents (`{ ok, deleted }`).
+ *
+ * ── `keepalive` ────────────────────────────────────────────────────────────
+ * `keepalive: true` tells the browser not to abort the request when the page is
+ * unloaded ("the browser will not abort the associated request if the page that
+ * initiated it is unloaded before the request is complete",
+ * https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive) — it
+ * only has that meaning during unload, so it is used exclusively by the
+ * "app is closing" cycle. The same MDN page documents its cost: the body is
+ * limited to 64 KiB, and the Fetch standard turns an over-quota keepalive
+ * request into a network error (fetch rejects) — which is why the engine
+ * refuses a large document BEFORE calling this client, see
+ * `KEEPALIVE_MAX_BYTES` in `./engine`.
  *
  * NOTHING here throws for a network/HTTP failure: every path resolves to a
  * result object. Failures are logged through `captureError` with the KIND and
@@ -46,6 +59,21 @@ export type SyncPutResult =
   /** HTTP 412: another writer won the precondition. */
   | { status: "conflict" }
   | { status: "failure"; reason: SyncFailureReason };
+
+/** Result of `deleteAllDocs`: there is nothing to report but success/failure. */
+export type SyncDeleteResult =
+  { ok: true } | { ok: false; reason: SyncFailureReason };
+
+/**
+ * Options shared by every request.
+ *
+ * `keepalive` is for the unload path only (see the module header): it asks the
+ * browser to finish the request after the page is gone, at the cost of a 64 KiB
+ * body cap.
+ */
+export interface SyncRequestOptions {
+  keepalive?: boolean;
+}
 
 /**
  * Worker base URL, no trailing slash.
@@ -91,7 +119,14 @@ export function isSyncWorkerConfigured(): boolean {
   return activeWorkerUrl !== "";
 }
 
-type RequestOperation = "get" | "put";
+type RequestOperation = "get" | "put" | "delete";
+
+/**
+ * The "document" a log line names. `"all"` is the only route that is not one of
+ * the three documents: it deletes them in one call, so its failures have their
+ * own label instead of borrowing a document's.
+ */
+type LoggedKind = SyncDocKind | "all";
 
 type FetchOutcome =
   { ok: true; response: Response } | { ok: false; reason: SyncFailureReason };
@@ -129,6 +164,11 @@ function docUrl(kind: SyncDocKind, base: string): string {
   return `${root}/v1/history?part=${part}`;
 }
 
+/** Route that deletes this account's three documents (sync-worker `ALL_PATH`). */
+function allDocsUrl(base: string): string {
+  return `${base.replace(/\/+$/, "")}/v1/all`;
+}
+
 /**
  * A transient/terminal server state, or `null` for a status the caller
  * interprets itself (200/304/404/412).
@@ -153,7 +193,7 @@ function levelFor(reason: SyncFailureReason): "warn" | "error" {
  * token, no account, no URL, no payload.
  */
 async function logFailure(
-  kind: SyncDocKind,
+  kind: LoggedKind,
   operation: RequestOperation,
   reason: SyncFailureReason,
 ): Promise<void> {
@@ -215,19 +255,30 @@ async function readBodyEtag(response: Response): Promise<string | null> {
  * cannot be cancelled early) so the timer is always cleared in `finally`: a
  * resolved request must not keep a 15 s timer alive. An abort and a transport
  * error are both classified as `network` — the caller retries later either way.
+ *
+ * `keepalive` is added to `init` ONLY when requested: a default request must
+ * stay byte-identical for the browser, and `keepalive: true` would subject the
+ * request to the 64 KiB cap for no reason.
  */
 async function sendRequest(
-  kind: SyncDocKind,
+  kind: LoggedKind,
   operation: RequestOperation,
   url: string,
   init: RequestInit,
+  keepalive = false,
 ): Promise<FetchOutcome> {
   const controller = new AbortController();
   const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
     controller.abort();
   }, SYNC_REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
+    const requestInit: RequestInit = keepalive
+      ? { ...init, keepalive: true }
+      : init;
+    const response = await fetch(url, {
+      ...requestInit,
+      signal: controller.signal,
+    });
     return { ok: true, response };
   } catch {
     await logFailure(kind, operation, "network");
@@ -247,7 +298,7 @@ async function sendRequest(
 export async function getDoc<T>(
   kind: SyncDocKind,
   token: string,
-  options?: { etag?: string },
+  options?: { etag?: string; keepalive?: boolean },
 ): Promise<SyncGetResult<T>> {
   if (activeWorkerUrl === "") {
     await logFailure(kind, "get", "not-configured");
@@ -271,6 +322,7 @@ export async function getDoc<T>(
       method: "GET",
       headers,
     },
+    options?.keepalive === true,
   );
   if (!outcome.ok) return { status: "failure", reason: outcome.reason };
 
@@ -305,6 +357,9 @@ export async function getDoc<T>(
  *
  * `412` is not a failure: it means another writer got there first, which only
  * `putDocWithCas` can resolve.
+ *
+ * `options.keepalive` forwards the unload flag to the request (see the module
+ * header); the engine refuses to hand this function a body the cap would reject.
  */
 // The `<T>` is part of the documented client contract (it mirrors `getDoc` and
 // lets a caller pin the body type at the call site), so it stays even though the
@@ -315,6 +370,7 @@ export async function putDoc<T>(
   body: T,
   token: string,
   condition: { etag: string } | { create: true } | null,
+  options?: SyncRequestOptions,
 ): Promise<SyncPutResult> {
   if (activeWorkerUrl === "") {
     await logFailure(kind, "put", "not-configured");
@@ -350,6 +406,7 @@ export async function putDoc<T>(
       headers,
       body: payload,
     },
+    options?.keepalive === true,
   );
   if (!outcome.ok) return { status: "failure", reason: outcome.reason };
 
@@ -389,9 +446,14 @@ export async function putDocWithCas<T>(
   kind: SyncDocKind,
   token: string,
   merge: (remote: T | null) => T | null,
+  options?: SyncRequestOptions,
 ): Promise<SyncPutResult | { status: "unchanged" }> {
   for (let attempt = 0; attempt < SYNC_CAS_MAX_ATTEMPTS; attempt++) {
-    const read = await getDoc<T>(kind, token);
+    const read = await getDoc<T>(
+      kind,
+      token,
+      options?.keepalive === true ? { keepalive: true } : undefined,
+    );
     if (read.status === "failure") {
       return { status: "failure", reason: read.reason };
     }
@@ -408,8 +470,8 @@ export async function putDocWithCas<T>(
 
     const written =
       read.status === "ok"
-        ? await putDoc(kind, merged, token, { etag: read.etag })
-        : await putDoc(kind, merged, token, { create: true });
+        ? await putDoc(kind, merged, token, { etag: read.etag }, options)
+        : await putDoc(kind, merged, token, { create: true }, options);
     if (written.status !== "conflict") return written;
   }
 
@@ -420,4 +482,51 @@ export async function putDocWithCas<T>(
     message: `sync-put-cas-exhausted: kind=${kind} attempts=${String(SYNC_CAS_MAX_ATTEMPTS)}`,
   });
   return { status: "conflict" };
+}
+
+/**
+ * Delete this account's three documents from the Worker (`DELETE /v1/all`).
+ *
+ * This is the cloud half of "delete my synced data" and nothing more: it never
+ * touches the local database, the local settings or the bookkeeping keys. The
+ * caller decides what to do with the local copy — clearing it on the user's
+ * behalf is a separate, explicit action.
+ *
+ * The ETag cache and the last-run status are deliberately left alone too: they
+ * describe what THIS machine holds, and the next cycle re-reads the cloud
+ * anyway (a 404 is `missing`, not a failure).
+ */
+export async function deleteAllDocs(
+  token: string,
+  options?: SyncRequestOptions,
+): Promise<SyncDeleteResult> {
+  if (activeWorkerUrl === "") {
+    await logFailure("all", "delete", "not-configured");
+    return { ok: false, reason: "not-configured" };
+  }
+
+  const outcome = await sendRequest(
+    "all",
+    "delete",
+    allDocsUrl(activeWorkerUrl),
+    {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        // A cached 200 would claim a deletion that never reached R2.
+        "Cache-Control": "no-cache",
+      },
+    },
+    options?.keepalive === true,
+  );
+  if (!outcome.ok) return { ok: false, reason: outcome.reason };
+
+  const { response } = outcome;
+  // The Worker answers `{ ok: true, deleted: n }`; the count is not needed, and
+  // reading the body would only add a way for a proxy to fail this call.
+  if (response.status === 200) return { ok: true };
+
+  const reason = mapHttpFailure(response.status) ?? "bad-response";
+  await logFailure("all", "delete", reason);
+  return { ok: false, reason };
 }

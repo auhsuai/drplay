@@ -11,6 +11,7 @@ import {
   SYNC_CAS_MAX_ATTEMPTS,
   SYNC_REQUEST_TIMEOUT_MS,
   __setSyncWorkerUrlForTests,
+  deleteAllDocs,
   getDoc,
   putDoc,
   putDocWithCas,
@@ -73,6 +74,14 @@ function requestAt(index: number): RecordedRequest {
 
 function methodSequence(): string[] {
   return fetchMock.mock.calls.map((call) => call[1]?.method ?? "GET");
+}
+
+/** The `keepalive` flag of call #index (undefined when the client omits it). */
+function keepaliveAt(index: number): boolean | undefined {
+  const call = fetchMock.mock.calls[index];
+  if (call === undefined)
+    throw new Error(`missing fetch call #${String(index)}`);
+  return call[1]?.keepalive;
 }
 
 beforeEach(() => {
@@ -314,6 +323,79 @@ describe("putDocWithCas", () => {
 
     expect(result).toEqual({ status: "failure", reason: "unauthorized" });
     expect(methodSequence()).toEqual(["GET"]);
+  });
+});
+
+describe("deleteAllDocs", () => {
+  it("DELETEs /v1/all and reports success on 200", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { ok: true, deleted: 3 }));
+
+    const result = await deleteAllDocs(TOKEN);
+
+    expect(result).toEqual({ ok: true });
+    const request = requestAt(0);
+    expect(request.url).toBe(`${WORKER_URL}/v1/all`);
+    expect(request.method).toBe("DELETE");
+    expect(request.headers.get("Authorization")).toBe(`Bearer ${TOKEN}`);
+    // Nothing is written, so no conditional write headers are sent.
+    expect(request.headers.get("If-Match")).toBeNull();
+    expect(request.headers.get("If-None-Match")).toBeNull();
+  });
+
+  it.each([
+    [401, "unauthorized"],
+    [403, "unauthorized"],
+    [500, "server"],
+    [418, "bad-response"],
+  ])("maps HTTP %i to %s", async (status, reason) => {
+    fetchMock.mockResolvedValue(emptyResponse(status));
+
+    const result = await deleteAllDocs(TOKEN);
+
+    expect(result).toEqual({ ok: false, reason });
+  });
+
+  it("maps a transport error to network", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    const result = await deleteAllDocs(TOKEN);
+
+    expect(result).toEqual({ ok: false, reason: "network" });
+  });
+
+  it("reports not-configured without a request when no Worker is set", async () => {
+    __setSyncWorkerUrlForTests("");
+
+    const result = await deleteAllDocs(TOKEN);
+
+    expect(result).toEqual({ ok: false, reason: "not-configured" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("keepalive", () => {
+  it("is off by default and true only when asked for", async () => {
+    fetchMock.mockResolvedValue(jsonResponse(200, { v: 1 }, '"e1"'));
+    await putDoc("settings", { v: 1 }, TOKEN, null);
+    expect(keepaliveAt(0)).toBeFalsy();
+
+    fetchMock.mockReset();
+    fetchMock.mockResolvedValue(jsonResponse(200, { v: 1 }, '"e1"'));
+    await putDoc("settings", { v: 1 }, TOKEN, null, { keepalive: true });
+    expect(keepaliveAt(0)).toBe(true);
+  });
+
+  it("reaches the read that starts a CAS write", async () => {
+    fetchMock
+      .mockResolvedValueOnce(emptyResponse(404))
+      .mockResolvedValueOnce(jsonResponse(200, { ok: true, etag: "e1" }));
+
+    await putDocWithCas<{ v: number }>("settings", TOKEN, () => ({ v: 1 }), {
+      keepalive: true,
+    });
+
+    expect(keepaliveAt(0)).toBe(true);
+    expect(keepaliveAt(1)).toBe(true);
   });
 });
 

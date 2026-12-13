@@ -110,6 +110,8 @@ class FakeWorker {
   getCalls = 0;
   putCalls = 0;
   urls: string[] = [];
+  /** `keepalive` of every request, in call order (false when unset). */
+  keepaliveFlags: boolean[] = [];
   /** Statuses the next PUTs answer with, before the real contract applies. */
   forcedPutStatuses: number[] = [];
   /** When set, EVERY request answers with this status (auth tests). */
@@ -173,6 +175,7 @@ class FakeWorker {
           ? input.href
           : input.url;
     this.urls.push(raw);
+    this.keepaliveFlags.push(init?.keepalive === true);
     const method = init?.method ?? "GET";
     if (method === "PUT") this.putCalls += 1;
     else this.getCalls += 1;
@@ -714,5 +717,72 @@ describe("robustness", () => {
     ).toBe(true);
     // No token in any logged line.
     expect(messages.every((message) => !message.includes(TOKEN))).toBe(true);
+  });
+});
+
+/**
+ * The "app is closing" cycle.
+ *
+ * A `keepalive` request that carries more than ~64 KiB is turned into a NETWORK
+ * ERROR by the Fetch standard (§ HTTP-network-or-cache fetch: "if the sum of
+ * contentLength and inflightKeepaliveBytes is greater than 64 kibibytes, then
+ * return a network error"), i.e. `fetch()` rejects and the document silently
+ * never leaves the device. MDN documents the same 64 KiB cap on
+ * `RequestInit.keepalive`
+ * (https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive).
+ * So the engine refuses an oversized document BEFORE the request: the part
+ * reports `unchanged`, the dirty flag stays, and the next ordinary cycle pushes
+ * it properly.
+ */
+describe("keepalive (the app is closing)", () => {
+  /** The one allowlisted setting big enough to blow the keepalive quota. */
+  const BIG_KEY = "drplay_skip_actions_v1";
+
+  it("13. refuses a document over the keepalive quota, keeping it dirty", async () => {
+    localStorage.setItem(BIG_KEY, "x".repeat(70_000));
+    writeSettingsSnapshot({ [BIG_KEY]: "small" });
+    markDirty("settings");
+
+    const outcome = await runSyncCycle({
+      ...options("push", SETTINGS_ONLY),
+      keepalive: true,
+    });
+
+    expect(outcome.parts.settings).toBe("unchanged");
+    expect(worker.putCalls).toBe(0);
+    // The edit was NOT lost: the flag survives for the next real cycle.
+    expect(readDirtyFlags().settings).toBe(true);
+    const messages = captureErrorMock.mock.calls.map((call) => call[0].message);
+    expect(
+      messages.some((message) =>
+        message.includes(`keepalive-skip-large-doc: kind=settings`),
+      ),
+    ).toBe(true);
+  });
+
+  it("still pushes a small document, and marks the request keepalive", async () => {
+    localStorage.setItem("drplay_theme", "dark");
+    writeSettingsSnapshot({ drplay_theme: "light" });
+
+    const outcome = await runSyncCycle({
+      ...options("both", SETTINGS_ONLY),
+      keepalive: true,
+    });
+
+    expect(outcome.parts.settings).toBe("pushed");
+    expect(worker.putCalls).toBe(1);
+    expect(worker.keepaliveFlags.every((flag) => flag)).toBe(true);
+  });
+
+  it("does not gate anything when keepalive is not requested", async () => {
+    localStorage.setItem(BIG_KEY, "x".repeat(70_000));
+    writeSettingsSnapshot({ [BIG_KEY]: "small" });
+    markDirty("settings");
+
+    const outcome = await runSyncCycle(options("push", SETTINGS_ONLY));
+
+    expect(outcome.parts.settings).toBe("pushed");
+    expect(worker.putCalls).toBe(1);
+    expect(readDirtyFlags().settings).toBe(false);
   });
 });

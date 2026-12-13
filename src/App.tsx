@@ -34,6 +34,7 @@ import { useTheme } from "./hooks/useTheme";
 import { useServiceWorker } from "./hooks/useServiceWorker";
 import { useAppGlobalEvents } from "./hooks/useAppGlobalEvents";
 import { useSkipSegmentsSync } from "./hooks/useSkipSegmentsSync";
+import { useAccountSync } from "./hooks/useAccountSync";
 import { useDriveStore } from "./store/driveStore";
 import { usePlayerStore } from "./store/playerStore";
 import { useLocateFile } from "./hooks/useLocateFile";
@@ -135,6 +136,12 @@ function App() {
   // session: the local store stays authoritative and this only makes the
   // changes of one device reach the others.
   useSkipSegmentsSync(accessToken);
+
+  // Account sync (settings / history / collections across devices). Mounted for
+  // the whole signed-in session: the hook owns the schedule (auto = timers and
+  // listeners, manual = buttons only) and no-ops entirely while the feature is
+  // switched off or the user is signed out.
+  useAccountSync(accessToken);
 
   // Global window events (Focus, blur, contextmenu, auth-logout). handleLogout
   // is async; errors are handled internally by useAuth (each step is wrapped),

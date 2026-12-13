@@ -118,7 +118,36 @@ export interface SyncRunOptions {
   direction: SyncDirection;
   /** Per-category switch from `./syncSettings`; `false` means "leave it alone". */
   categories: Record<SyncPart, boolean>;
+  /**
+   * Set by the ONE cycle that runs while the app is closing.
+   *
+   * It makes every request `keepalive` (survives the unload) and — because the
+   * browser caps such a body at 64 KiB — it also turns on the size gate below:
+   * a document that could not possibly be delivered is NOT sent, and stays
+   * dirty for the next ordinary cycle instead of being reported as pushed.
+   */
+  keepalive?: boolean;
 }
+
+/**
+ * Largest document a `keepalive` cycle may publish, in serialized characters.
+ *
+ * MDN documents the cap ("the body size for `keepalive` requests is limited to
+ * 64 kibibytes",
+ * https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive) and
+ * the Fetch standard makes an over-quota keepalive request a NETWORK ERROR (§
+ * "HTTP-network-or-cache fetch": "if the sum of contentLength and
+ * inflightKeepaliveBytes is greater than 64 kibibytes, then return a network
+ * error"), i.e. `fetch()` rejects and the bytes never leave the app.
+ *
+ * 60 000 leaves room under the 64 KiB (65 536) ceiling for the URL, the
+ * `Authorization` header and whatever else the same keepalive quota already
+ * holds. The margin is deliberately generous: the exact accounting of
+ * "body + headers + other inflight keepalive requests" is browser-internal, and
+ * a false negative (an oversized PUT that silently fails at unload) is far worse
+ * than skipping a push that the next cycle performs anyway.
+ */
+export const KEEPALIVE_MAX_BYTES = 60_000;
 
 export interface SyncRunOutcome {
   status: SyncResultKind;
@@ -133,6 +162,8 @@ interface PartContext {
   readonly nowIso: string;
   readonly nowMs: number;
   readonly dirty: Record<SyncPart, boolean>;
+  /** True for the "app is closing" cycle (see `SyncRunOptions.keepalive`). */
+  readonly keepalive: boolean;
 }
 
 interface PartResult {
@@ -275,6 +306,94 @@ function stampSettings(
   return stamps;
 }
 
+// ─── Push gate ──────────────────────────────────────────────────────────────
+
+/**
+ * Serialized size of a document, as `putDoc` will send it.
+ *
+ * `JSON.stringify` is exactly what the client puts on the wire, so comparing
+ * this number against `KEEPALIVE_MAX_BYTES` is comparing the real body. A
+ * circular/BigInt document cannot be produced by the collectors, but a size
+ * probe must never be the thing that throws inside a cycle.
+ */
+function serializedSize(doc: unknown): number {
+  try {
+    // `JSON.stringify` is what `putDoc` sends; an `undefined`/circular document
+    // cannot come from a collector, and the catch keeps that a size of 0 rather
+    // than a throw in the middle of a cycle.
+    return JSON.stringify(doc).length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * `getDoc` options for a pull: revalidate the cached ETag, and carry the
+ * keepalive flag when this is the unload cycle (every request of that cycle must
+ * be able to outlive the page, otherwise the cycle only half-happens).
+ */
+function pullOptions(
+  etag: string | null,
+  keepalive: boolean,
+): { etag?: string; keepalive?: boolean } {
+  const options: { etag?: string; keepalive?: boolean } = {};
+  if (etag !== null) options.etag = etag;
+  if (keepalive) options.keepalive = true;
+  return options;
+}
+
+/**
+ * `putDocWithCas` plus the keepalive size gate.
+ *
+ * The gate lives INSIDE the merge callback on purpose: that is the only place
+ * where the document that would actually be published is known (the callback
+ * re-reads the cloud and merges before writing), and answering `null` there is
+ * the existing, well-defined way to say "publish nothing" — `putDocWithCas`
+ * turns it into `{ status: "unchanged" }`, the part reports `unchanged` and the
+ * dirty flag is NOT cleared. That is the whole contract: an unload cycle that
+ * cannot deliver a document must not pretend it did.
+ */
+async function putDocGated<T>(
+  kind: SyncDocKind,
+  ctx: PartContext,
+  merge: (remote: T | null) => T | null,
+) {
+  // A holder object, not a `let`: TypeScript's control-flow analysis freezes the
+  // narrowing of a captured `let` at its initial value, which would make the
+  // check below read as unreachable (same trap as `isCancelled` in the hooks).
+  const refusal = { refused: false, bytes: 0 };
+
+  const written = await putDocWithCas<T>(
+    kind,
+    ctx.token,
+    (remote) => {
+      const doc = merge(remote);
+      if (doc === null) return null;
+      const bytes = serializedSize(doc);
+      if (ctx.keepalive && bytes > KEEPALIVE_MAX_BYTES) {
+        refusal.refused = true;
+        refusal.bytes = bytes;
+        return null;
+      }
+      return doc;
+    },
+    ctx.keepalive ? { keepalive: true } : undefined,
+  );
+
+  if (refusal.refused) {
+    // The size is logged so a persistently oversized document is diagnosable;
+    // it is a byte count, never content.
+    void captureError({
+      level: "warn",
+      source: LOG_SOURCE,
+      message: `keepalive-skip-large-doc: kind=${kind} bytes=${String(
+        refusal.bytes,
+      )}`,
+    });
+  }
+  return written;
+}
+
 // ─── Settings part ──────────────────────────────────────────────────────────
 
 /**
@@ -309,7 +428,7 @@ async function runSettingsPart(ctx: PartContext): Promise<PartResult> {
     const read = await getDoc<unknown>(
       "settings",
       ctx.token,
-      cachedEtag === null ? {} : { etag: cachedEtag },
+      pullOptions(cachedEtag, ctx.keepalive),
     );
     if (read.status === "failure") {
       return failed(statusForReason(read.reason));
@@ -351,21 +470,17 @@ async function runSettingsPart(ctx: PartContext): Promise<PartResult> {
     ctx.direction !== "pull" && (ctx.dirty.settings || localChanged);
   if (!shouldPush) return ok(adopted ? "pulled" : "unchanged");
 
-  const written = await putDocWithCas<unknown>(
-    "settings",
-    ctx.token,
-    (remoteRaw) => {
-      const remoteDoc =
-        remoteRaw === null ? null : parseSettingsDoc(remoteRaw, forwardWarn);
-      // Publish nothing over a document this app cannot read.
-      if (remoteDoc === null && remoteRaw !== null) return null;
-      const merged = mergeSettings(localDoc, remoteDoc, ctx.nowIso);
-      if (remoteDoc !== null && sameDocContent(merged.doc, remoteDoc)) {
-        return null;
-      }
-      return merged.doc;
-    },
-  );
+  const written = await putDocGated<unknown>("settings", ctx, (remoteRaw) => {
+    const remoteDoc =
+      remoteRaw === null ? null : parseSettingsDoc(remoteRaw, forwardWarn);
+    // Publish nothing over a document this app cannot read.
+    if (remoteDoc === null && remoteRaw !== null) return null;
+    const merged = mergeSettings(localDoc, remoteDoc, ctx.nowIso);
+    if (remoteDoc !== null && sameDocContent(merged.doc, remoteDoc)) {
+      return null;
+    }
+    return merged.doc;
+  });
 
   if (written.status === "ok") {
     writeEtag("settings", written.etag);
@@ -437,7 +552,7 @@ async function runRowPart<TDoc extends { updatedAt: string }>(
     const read = await getDoc<unknown>(
       config.kind,
       ctx.token,
-      cachedEtag === null ? {} : { etag: cachedEtag },
+      pullOptions(cachedEtag, ctx.keepalive),
     );
     if (read.status === "failure") {
       // No merge with an unknown remote: that is how rows get deleted.
@@ -472,20 +587,16 @@ async function runRowPart<TDoc extends { updatedAt: string }>(
     (ctx.direction === "both" && (ctx.dirty[config.part] || mergeDiffers));
   if (!shouldPush) return ok(adopted ? "pulled" : "unchanged");
 
-  const written = await putDocWithCas<unknown>(
-    config.kind,
-    ctx.token,
-    (remoteRaw) => {
-      const remoteDoc =
-        remoteRaw === null ? null : config.parse(remoteRaw, forwardWarn);
-      if (remoteDoc === null && remoteRaw !== null) return null;
-      const merged = config.merge(localDoc, remoteDoc);
-      if (remoteDoc !== null && sameDocContent(merged.doc, remoteDoc)) {
-        return null;
-      }
-      return merged.doc;
-    },
-  );
+  const written = await putDocGated<unknown>(config.kind, ctx, (remoteRaw) => {
+    const remoteDoc =
+      remoteRaw === null ? null : config.parse(remoteRaw, forwardWarn);
+    if (remoteDoc === null && remoteRaw !== null) return null;
+    const merged = config.merge(localDoc, remoteDoc);
+    if (remoteDoc !== null && sameDocContent(merged.doc, remoteDoc)) {
+      return null;
+    }
+    return merged.doc;
+  });
 
   if (written.status === "ok") {
     writeEtag(config.kind, written.etag);
@@ -602,6 +713,7 @@ export async function runSyncCycle(
     nowIso: new Date(nowMs).toISOString(),
     nowMs,
     dirty: readDirtyFlags(),
+    keepalive: options.keepalive === true,
   };
 
   try {
