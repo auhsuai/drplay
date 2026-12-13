@@ -1,7 +1,8 @@
 /**
  * Local BOOKKEEPING of the R2 sync feature (settings stamps, dirty flags, ETag
- * cache, last run status) — the machine-side state that makes a merge possible
- * without a setter hook on every setting.
+ * cache, last run status, the answer given to the "restore cloud data?" prompt)
+ * — the machine-side state that makes a merge possible without a setter hook on
+ * every setting.
  *
  * ── Why every key here is MACHINE-ONLY ─────────────────────────────────────
  * These keys describe THIS installation's relationship with the cloud document,
@@ -42,6 +43,7 @@
 
 import type { SyncDocKind } from "./syncClient";
 import {
+  DEFAULT_USER_EMAIL,
   safeLocalStorageGet,
   safeLocalStorageRemove,
   safeLocalStorageSet,
@@ -88,6 +90,20 @@ export const SYNC_DIRTY_KEY = "drplay_sync_dirty";
 export const SYNC_STATUS_KEY = "drplay_sync_status";
 
 /**
+ * MACHINE-ONLY. Which answer THIS INSTALL gave to the "restore cloud data?"
+ * prompt, keyed by account email.
+ *
+ * Why it cannot travel: the question is "has THIS machine already asked me
+ * about THIS reinstall", not a preference. Syncing the answer would let one
+ * device's "later" silence the prompt on a machine that just installed and
+ * never saw it, i.e. the one moment the prompt exists for.
+ */
+export const SYNC_RESTORE_ANSWERED_KEY = "drplay_sync_restore_answered";
+
+/** The two answers the restore prompt can record. */
+export type SyncRestoreAnswer = "sync" | "later";
+
+/**
  * MACHINE-ONLY. ETag of the revision this device holds, per document.
  *
  * One key per document (not one JSON blob) so a corrupt entry can only lose the
@@ -110,6 +126,7 @@ export const SYNC_STATE_KEYS: readonly string[] = [
   SYNC_SETTINGS_SNAPSHOT_KEY,
   SYNC_DIRTY_KEY,
   SYNC_STATUS_KEY,
+  SYNC_RESTORE_ANSWERED_KEY,
   ...Object.values(SYNC_ETAG_KEYS),
 ];
 
@@ -316,4 +333,47 @@ export function writeEtag(kind: SyncDocKind, etag: string | null): void {
     return;
   }
   safeLocalStorageSet(key, etag, WRITE_LABEL, LOG_SOURCE);
+}
+
+// ─── Restore-prompt answers ─────────────────────────────────────────────────
+
+const RESTORE_ANSWERS: readonly SyncRestoreAnswer[] = ["sync", "later"];
+
+function isRestoreAnswer(value: unknown): value is SyncRestoreAnswer {
+  return (
+    typeof value === "string" &&
+    (RESTORE_ANSWERS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * The answer this installation recorded for `email`, or `null` when it has not
+ * asked yet.
+ *
+ * `null` is also the answer for an empty account and for a garbage slot: that
+ * makes the prompt reappear once, which is the safe failure (asking again beats
+ * silently locking a returning user out of their cloud data).
+ */
+export function readRestoreAnswer(email: string): SyncRestoreAnswer | null {
+  if (email === "") return null;
+  const raw = readJsonObject(SYNC_RESTORE_ANSWERED_KEY);
+  if (raw === null) return null;
+  const answer = raw[email];
+  return isRestoreAnswer(answer) ? answer : null;
+}
+
+/**
+ * Record the answer for `email`, merged into the existing map so a second
+ * account — or one account answering again — never erases another one's slot.
+ */
+export function writeRestoreAnswer(
+  email: string,
+  answer: SyncRestoreAnswer,
+): void {
+  // An empty account cannot be asked, and "default" is the signed-out sentinel
+  // rather than a real account: the prompt never runs for either one, so an
+  // entry there would only be junk in a slot nobody can answer for.
+  if (email === "" || email === DEFAULT_USER_EMAIL) return;
+  const current = readJsonObject(SYNC_RESTORE_ANSWERED_KEY) ?? {};
+  writeJsonObject(SYNC_RESTORE_ANSWERED_KEY, { ...current, [email]: answer });
 }

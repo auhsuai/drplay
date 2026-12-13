@@ -1,6 +1,9 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+
+/** One second per tick: the countdown is a "read this before you click" guard. */
+const COUNTDOWN_TICK_MS = 1000;
 
 export interface ConfirmDialogProps {
   isOpen: boolean;
@@ -12,6 +15,12 @@ export interface ConfirmDialogProps {
   onConfirm: () => void;
   isOperating: boolean;
   errorMessage?: string | undefined;
+  /**
+   * Opt-in safety delay: while it runs, Confirm/Cancel/Close and every other
+   * exit (Escape, backdrop) are inert and the confirm label counts down.
+   * Missing/0 keeps the original behaviour exactly (no number, no timer).
+   */
+  countdownSeconds?: number;
 }
 
 export function ConfirmDialog({
@@ -24,10 +33,44 @@ export function ConfirmDialog({
   onConfirm,
   isOperating,
   errorMessage,
+  countdownSeconds,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
   const titleId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
+
+  // Missing/non-positive prop => 0, and then no timer is ever scheduled and
+  // every guard below is a no-op: the six existing call sites keep the exact
+  // behaviour they had before this prop existed.
+  const fullCountdown =
+    typeof countdownSeconds === "number" && countdownSeconds > 0
+      ? Math.floor(countdownSeconds)
+      : 0;
+  const [remaining, setRemaining] = useState(fullCountdown);
+  const [countdownWasOpen, setCountdownWasOpen] = useState(isOpen);
+
+  // Reopening restarts the countdown from the top. Adjusted during render (the
+  // "adjusting state during render" pattern) instead of from an effect, where a
+  // synchronous setState would trip react-hooks/set-state-in-effect.
+  if (countdownWasOpen !== isOpen) {
+    setCountdownWasOpen(isOpen);
+    if (isOpen) setRemaining(fullCountdown);
+  }
+
+  const isCounting = remaining > 0;
+
+  // Chain one timeout per tick instead of a setInterval: the cleanup below then
+  // covers closing AND unmounting, so no tick can outlive the dialog. A single
+  // long timer would also keep firing after a reopen reset the number.
+  useEffect(() => {
+    if (!isOpen || remaining <= 0) return;
+    const timer = window.setTimeout(() => {
+      setRemaining((previous) => (previous > 0 ? previous - 1 : 0));
+    }, COUNTDOWN_TICK_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, remaining]);
 
   // Escape cancels the dialog (unless an operation is in flight). Window
   // CAPTURE so the press cannot reach the layers behind the modal — the
@@ -38,13 +81,15 @@ export function ConfirmDialog({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
-      if (!isOperating) onClose();
+      // A running countdown is a deliberate "not yet": Escape must not become
+      // the shortcut that skips the reading the delay was added for.
+      if (!isOperating && !isCounting) onClose();
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [isOpen, isOperating, onClose]);
+  }, [isOpen, isOperating, isCounting, onClose]);
 
   // APG dialog-modal focus return: remember the invoker while open, restore it
   // on close/unmount. Cleanup covers both the isOpen edge and a full unmount.
@@ -82,7 +127,8 @@ export function ConfirmDialog({
       role="presentation"
       onClick={(e) => {
         // Only close when the backdrop itself (not the dialog) is clicked.
-        if (e.target === e.currentTarget && !isOperating) onClose();
+        if (e.target === e.currentTarget && !isOperating && !isCounting)
+          onClose();
       }}
     >
       <div
@@ -100,7 +146,7 @@ export function ConfirmDialog({
           </h3>
           <button
             onClick={onClose}
-            disabled={isOperating}
+            disabled={isOperating || isCounting}
             aria-label={t("common.close")}
             className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors disabled:opacity-50"
           >
@@ -120,18 +166,22 @@ export function ConfirmDialog({
           <button
             ref={cancelRef}
             onClick={onClose}
-            disabled={isOperating}
+            disabled={isOperating || isCounting}
             className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors disabled:opacity-50"
           >
             {cancelLabel}
           </button>
           <button
             onClick={onConfirm}
-            disabled={isOperating}
+            disabled={isOperating || isCounting}
             className="px-5 py-2.5 text-sm font-medium text-white bg-brand-primary hover:bg-brand-hover rounded-xl transition-colors shadow-sm active:scale-95 disabled:opacity-50 flex items-center gap-2"
           >
             {isOperating && <LoaderCircle className="w-4 h-4 animate-spin" />}
-            {confirmLabel}
+            {/* The number itself is the only visual the delay adds; at zero the
+                label is byte-identical to the pre-countdown one. */}
+            {isCounting
+              ? `${confirmLabel} (${String(remaining)})`
+              : confirmLabel}
           </button>
         </div>
       </div>

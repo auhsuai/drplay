@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { ConfirmDialogProps } from "./ConfirmDialog";
 
@@ -110,5 +116,111 @@ describe("ConfirmDialog", () => {
     renderDialog({ isOpen: false });
 
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+// The countdown is opt-in: it exists so a caller can stop a destructive-looking
+// choice from being clicked before the user has read the dialog. Every test here
+// therefore also pins the "no prop = old behaviour" case, because a regression
+// that started a timer for every ConfirmDialog would break the other call sites.
+describe("ConfirmDialog countdown", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // One act per second: each tick reschedules the timeout from an effect, and a
+  // single 5000 ms jump would run only the first (not yet scheduled) one.
+  function tickSeconds(count: number) {
+    for (let index = 0; index < count; index++) {
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+    }
+  }
+
+  it("counts down in the confirm label and drops the number at zero", () => {
+    renderDialog({ countdownSeconds: 5 });
+
+    expect(screen.getByRole("button", { name: "Confirm (5)" })).toBeDisabled();
+
+    tickSeconds(1);
+    expect(screen.getByRole("button", { name: "Confirm (4)" })).toBeDisabled();
+
+    tickSeconds(4);
+    const confirm = screen.getByRole("button", { name: "Confirm" });
+    expect(confirm).toBeEnabled();
+    expect(confirm.textContent).toBe("Confirm");
+  });
+
+  it("blocks Confirm, Cancel, Close, Escape and the backdrop while counting", () => {
+    const { onClose, onConfirm } = renderDialog({ countdownSeconds: 5 });
+    const dialog = screen.getByRole("dialog", { name: TITLE });
+
+    expect(screen.getByRole("button", { name: "Confirm (5)" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm (5)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(backdropOf(dialog));
+
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("re-enables every action once the countdown is over", () => {
+    const { onClose, onConfirm } = renderDialog({ countdownSeconds: 5 });
+    tickSeconds(5);
+
+    expect(screen.getByRole("button", { name: "Confirm" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the old behaviour and starts no timer without the prop", () => {
+    const { onClose, onConfirm } = renderDialog();
+
+    const confirm = screen.getByRole("button", { name: "Confirm" });
+    expect(confirm).toBeEnabled();
+    expect(confirm.textContent).toBe("Confirm");
+
+    // A render may leave React's own one-shot scheduler tick behind in jsdom;
+    // draining it must leave NOTHING (a countdown would have rescheduled).
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(confirm.textContent).toBe("Confirm");
+    expect(confirm).toBeEnabled();
+
+    fireEvent.click(confirm);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("restarts the countdown when the dialog is reopened", () => {
+    const { rerender, props } = renderDialog({ countdownSeconds: 5 });
+    tickSeconds(2);
+    expect(screen.getByRole("button", { name: "Confirm (3)" })).toBeTruthy();
+
+    rerender(<ConfirmDialog {...props} isOpen={false} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // A closed dialog must not keep a tick alive.
+    expect(vi.getTimerCount()).toBe(0);
+
+    rerender(<ConfirmDialog {...props} isOpen={true} />);
+    expect(screen.getByRole("button", { name: "Confirm (5)" })).toBeDisabled();
   });
 });

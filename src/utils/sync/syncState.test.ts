@@ -16,6 +16,7 @@ import {
   EPOCH_ISO,
   SYNC_DIRTY_KEY,
   SYNC_ETAG_KEYS,
+  SYNC_RESTORE_ANSWERED_KEY,
   SYNC_SETTINGS_META_KEY,
   SYNC_SETTINGS_SNAPSHOT_KEY,
   SYNC_STATE_KEYS,
@@ -25,15 +26,19 @@ import {
   markDirty,
   readDirtyFlags,
   readEtag,
+  readRestoreAnswer,
   readSettingsMeta,
   readSettingsSnapshot,
   readSyncStatus,
   setSyncStatus,
   subscribeSyncStatus,
   writeEtag,
+  writeRestoreAnswer,
   writeSettingsMeta,
   writeSettingsSnapshot,
 } from "./syncState";
+import { SYNCABLE_SETTING_KEYS } from "./syncSettings";
+import { DEFAULT_USER_EMAIL } from "../storageKeys";
 
 beforeEach(() => {
   localStorage.clear();
@@ -49,7 +54,7 @@ describe("EPOCH_ISO", () => {
 
 describe("key inventory", () => {
   it("lists every key this module owns, and only machine-only names", () => {
-    expect(SYNC_STATE_KEYS).toHaveLength(7);
+    expect(SYNC_STATE_KEYS).toHaveLength(8);
     for (const key of SYNC_STATE_KEYS) {
       expect(key.startsWith("drplay_sync_")).toBe(true);
     }
@@ -57,6 +62,7 @@ describe("key inventory", () => {
     expect(SYNC_STATE_KEYS).toContain(SYNC_SETTINGS_SNAPSHOT_KEY);
     expect(SYNC_STATE_KEYS).toContain(SYNC_DIRTY_KEY);
     expect(SYNC_STATE_KEYS).toContain(SYNC_STATUS_KEY);
+    expect(SYNC_STATE_KEYS).toContain(SYNC_RESTORE_ANSWERED_KEY);
     for (const key of Object.values(SYNC_ETAG_KEYS)) {
       expect(SYNC_STATE_KEYS).toContain(key);
     }
@@ -270,5 +276,65 @@ describe("ETag cache", () => {
     expect(readEtag("history-watch")).toBeNull();
     writeEtag("history-watch", "");
     expect(localStorage.getItem("drplay_sync_etag_history_watch")).toBeNull();
+  });
+});
+
+// The restore prompt asks ONCE per install per account, so its memory has to be
+// per-account and has to survive garbage: a corrupt slot must read as "never
+// asked" (the prompt reappears) instead of throwing on the boot path.
+describe("restore-prompt answers", () => {
+  it("reads as unanswered until this install records an answer", () => {
+    expect(readRestoreAnswer("owner@example.com")).toBeNull();
+
+    writeRestoreAnswer("owner@example.com", "later");
+    expect(readRestoreAnswer("owner@example.com")).toBe("later");
+
+    writeRestoreAnswer("owner@example.com", "sync");
+    expect(readRestoreAnswer("owner@example.com")).toBe("sync");
+  });
+
+  it("keeps one answer per account and never overwrites the other account", () => {
+    writeRestoreAnswer("a@example.com", "sync");
+    writeRestoreAnswer("b@example.com", "later");
+
+    expect(readRestoreAnswer("a@example.com")).toBe("sync");
+    expect(readRestoreAnswer("b@example.com")).toBe("later");
+
+    // A second answer for one account must not drop the other account's slot.
+    writeRestoreAnswer("a@example.com", "later");
+    expect(readRestoreAnswer("a@example.com")).toBe("later");
+    expect(readRestoreAnswer("b@example.com")).toBe("later");
+    expect(readRestoreAnswer("c@example.com")).toBeNull();
+  });
+
+  it("rejects garbage, unknown literals and an empty account without throwing", () => {
+    for (const garbage of [
+      "not json",
+      "null",
+      "[]",
+      "42",
+      '{"owner@example.com":"maybe"}',
+      '{"owner@example.com":1}',
+      '{"owner@example.com":null}',
+    ]) {
+      localStorage.setItem(SYNC_RESTORE_ANSWERED_KEY, garbage);
+      expect(readRestoreAnswer("owner@example.com")).toBeNull();
+    }
+
+    expect(readRestoreAnswer("")).toBeNull();
+    localStorage.clear();
+    writeRestoreAnswer("", "sync");
+    expect(localStorage.getItem(SYNC_RESTORE_ANSWERED_KEY)).toBeNull();
+
+    // "default" is the signed-out sentinel, not an account: the prompt never
+    // runs for it, so writing there must leave no entry behind.
+    writeRestoreAnswer(DEFAULT_USER_EMAIL, "sync");
+    expect(localStorage.getItem(SYNC_RESTORE_ANSWERED_KEY)).toBeNull();
+    expect(readRestoreAnswer(DEFAULT_USER_EMAIL)).toBeNull();
+  });
+
+  it("is machine-only: bookkeeping, never an allowlisted setting", () => {
+    expect(SYNC_STATE_KEYS).toContain(SYNC_RESTORE_ANSWERED_KEY);
+    expect(SYNCABLE_SETTING_KEYS).not.toContain(SYNC_RESTORE_ANSWERED_KEY);
   });
 });

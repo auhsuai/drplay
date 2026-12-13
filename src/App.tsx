@@ -57,6 +57,7 @@ import type { PlayerCommandContext } from "./player/commands";
 import { MediaInfoDialog } from "./ui/NowPlaying/components/MediaInfoDialog";
 import { SkipSegmentsDialog } from "./ui/components/SkipSegmentsDialog";
 import { UploadDropZone } from "./ui/components/UploadDropZone";
+import { SyncRestorePrompt } from "./ui/SyncRestorePrompt";
 import { AudioController } from "./lib/AudioController";
 import { ensureVideoHostAcquired } from "./lib/videoHost";
 import { classifyMediaKind, MEDIA_KIND_VIDEO } from "./utils/mediaKind";
@@ -706,6 +707,22 @@ function App() {
           MainContent is unmounted by TabContentRouter when the user leaves My
           Drive. Renders only the overlay while a drag is in flight. */}
       <UploadDropZone token={accessToken} />
+
+      {/* Post-reinstall restore prompt. Mounted at app level (like the drop zone)
+          but visible ONLY on the main screen: it must not compete with the root
+          folder picker, the trash screen or a signed-out shell. The component
+          renders null while it has nothing to offer, so this costs nothing for
+          an account with no cloud document or one that already answered. */}
+      <SyncRestorePrompt
+        token={accessToken}
+        visible={
+          isLoggedIn &&
+          isAuthHydrated &&
+          appRootFolder !== null &&
+          !showFolderSelection &&
+          !showTrashScreen
+        }
+      />
     </div>
   );
 }

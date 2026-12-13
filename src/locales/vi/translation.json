@@ -885,5 +885,12 @@
       "already_in_progress": "Tệp này đang được tải lên.",
       "unknown": "Tải lên thất bại. Hãy thử lại."
     }
+  },
+  "sync_restore": {
+    "title": "Tìm thấy dữ liệu đồng bộ",
+    "body": "Đang đăng nhập: {{email}}. Lần đồng bộ gần nhất: {{time}}. Dữ liệu gồm: cài đặt, lịch sử xem & vị trí, yêu thích & playlist. Đồng bộ: bật đồng bộ và gộp dữ liệu cloud vào máy này; dữ liệu trên cloud không bị xóa. Để sau: bắt đầu mới trên máy này; dữ liệu cloud vẫn còn nguyên và bạn có thể bật đồng bộ trong Cài đặt bất cứ lúc nào.",
+    "confirm": "Đồng bộ dữ liệu này",
+    "later": "Để sau",
+    "unknown_time": "Chưa rõ"
   }
 }

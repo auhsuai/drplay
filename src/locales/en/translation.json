@@ -885,5 +885,12 @@
       "already_in_progress": "This file is already uploading.",
       "unknown": "The upload failed. Please try again."
     }
+  },
+  "sync_restore": {
+    "title": "Sync data found",
+    "body": "Signed in as {{email}}. Last sync: {{time}}. Sync covers settings, watch history & positions, favorites & playlists. Sync: turns sync on and merges the cloud data into this device; the cloud copy is kept. Later: starts fresh on this device; the cloud copy stays and you can turn sync on in Settings anytime.",
+    "confirm": "Sync this data",
+    "later": "Later",
+    "unknown_time": "Unknown"
   }
 }
