@@ -21,10 +21,10 @@ import { registerUploadPath } from "./uploadPathGate";
 // 1. The size must come from disk. `UploadFileInput.totalSize` is what the
 //    engine plans chunks against (`start_file_upload` re-checks it), so a
 //    guessed 0/length-of-name would either be rejected as empty or plan the
-//    wrong chunk count. `plugin:fs|stat` is called through the core IPC because
-//    `@tauri-apps/plugin-fs` is not a JS dependency of this app (the Rust
-//    plugin and `fs:allow-stat` are granted; the restore path reads the same
-//    command).
+//    wrong chunk count. `@tauri-apps/plugin-fs` IS a JS dependency now (the
+//    export saves through it), but this `stat` still goes through the core IPC
+//    directly: its payload is the shape `readProbeResult` checks, and swapping
+//    in the wrapper would change that shape without buying anything here.
 // 2. A file the engine is guaranteed to refuse (0 byte, over the 5 TiB
 //    ceiling) is dropped here with a toast instead of taking a queue slot and
 //    failing asynchronously.

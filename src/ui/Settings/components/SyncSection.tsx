@@ -22,6 +22,8 @@ import {
 } from "./SettingsGroupHeader";
 import { useAccountSyncState } from "../../../hooks/useAccountSyncState";
 import type enTranslation from "../../../locales/en/translation.json";
+import { captureError } from "../../../utils/errorLog";
+import { getCurrentUserEmail } from "../../../utils/storageKeys";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import {
   getSyncMode,
@@ -35,13 +37,13 @@ import {
 import type { SyncCategory } from "../../../utils/sync/syncSettings";
 import type { SyncResultKind } from "../../../utils/sync/syncState";
 import {
-  applyImport,
-  buildSettingsExport,
-  downloadTextFile,
-  parseSettingsExport,
-  planImport,
+  applySyncImport,
+  buildSyncExport,
+  parseImportFile,
+  planSyncImport,
+  saveTextFile,
 } from "../../../utils/sync/syncTransfer";
-import type { ImportPlan } from "../../../utils/sync/syncTransfer";
+import type { SyncImportPlan } from "../../../utils/sync/syncTransfer";
 
 /**
  * A `settings.*` copy key derived from the shipped `en` resources.
@@ -85,13 +87,24 @@ type SettingsCopyKey = {
  *
  * ## Why export/import ignore the master switch
  *
- * The two file rows move settings through a file the user picks on THIS machine
- * (`utils/sync/syncTransfer`): no server, no account, no timer. Disabling them
- * with the master switch would hide the one way to carry settings off a device
- * that has sync turned off — exactly the user who needs it. They are therefore
- * always enabled; only the cloud actions and the mode/category controls follow
- * the switch.
+ * The two file rows move EVERYTHING the sync feature knows — settings, watch
+ * history & positions, favorites & playlists — through a file the user picks on
+ * THIS machine (`utils/sync/syncTransfer`), and they merge with the very same
+ * rules the cloud path uses. No server, no account, no timer is involved, so
+ * disabling them with the master switch would hide the only way to back up (or
+ * carry off) a device whose sync is off — exactly the user who needs it. They
+ * are therefore always enabled; only the cloud actions and the mode/category
+ * controls follow the switch.
  */
+
+/** Error-log source; keeps every line of this section greppable. */
+const LOG_SOURCE = "settings/sync-section";
+
+/** Error NAME only: a DOM/IndexedDB message can quote a path or a row payload. */
+function errorKind(error: unknown): string {
+  return error instanceof Error ? error.name : "unknown";
+}
+
 const TILE_CLASS =
   "w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0";
 const ICON_CLASS = "w-6 h-6 text-brand-text";
@@ -102,9 +115,16 @@ const NOTE_CLASS = SETTINGS_GROUP_DESCRIPTION_CLASS;
 /** The Settings page's primary button, unchanged (change folder, open trash…). */
 const PRIMARY_BUTTON_CLASS =
   "px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-all transform active:scale-95 shadow-sm border border-transparent disabled:opacity-50 disabled:cursor-not-allowed";
-/** The muted secondary button, unchanged (the config-sync retry row). */
-const MUTED_BUTTON_CLASS =
-  "px-5 py-2.5 rounded-xl text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0";
+/**
+ * The secondary button: a real button, not a line of text.
+ *
+ * Every colour is one this page already ships — the tint and hover are
+ * `OptionDropdown`'s picker fill, the border is the error-log row's outline — so
+ * the four file/cloud buttons read as clickable without introducing a fifth
+ * grey. `shrink-0` keeps them from being squeezed by the label block.
+ */
+const SECONDARY_BUTTON_CLASS =
+  "px-5 py-2.5 rounded-xl text-sm font-medium text-gray-900 dark:text-white bg-gray-100 dark:bg-[#1f2024] border border-gray-200 dark:border-[#2a2b2f] hover:bg-gray-200 dark:hover:bg-[#2a2b2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0";
 /**
  * The wipe trigger. No new colour: the amber pair is the one the "saved on this
  * device only" warning already uses, and the hover fill is the dialog's own.
@@ -167,12 +187,20 @@ export function SyncSection() {
   const [isWiping, setIsWiping] = useState(false);
   const [wipeError, setWipeError] = useState<string | null>(null);
   /**
-   * A parsed import waiting for confirmation. Non-null IS "the dialog is open":
-   * the plan is computed before anything is written, so closing the dialog
-   * (Cancel/Escape/backdrop) leaves storage untouched by construction.
+   * A parsed + planned import waiting for confirmation. Non-null IS "the dialog
+   * is open": the plan is computed before anything is written, so closing the
+   * dialog (Cancel/Escape/backdrop) leaves storage untouched by construction.
    */
-  const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
+  const [importPlan, setImportPlan] = useState<SyncImportPlan | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  /**
+   * Synchronous re-entrancy guard for the export: `isExporting` only flips true
+   * after React renders, so two clicks in the same tick would open two native
+   * save dialogs without this ref (same reason `useDownloadPathSetting` keeps a
+   * `busyRef`).
+   */
+  const exportBusyRef = useRef(false);
   /** Hidden file picker: the native dialog is the only way a webview reads a file. */
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -184,6 +212,16 @@ export function SyncSection() {
       mountedRef.current = false;
     };
   }, []);
+
+  /**
+   * The mount flag, read through a CALL.
+   *
+   * A ref that is `true` survives every `await`, but TypeScript narrows the
+   * property itself after the first `if (!mountedRef.current) return` — so a
+   * second guard in the same handler would read as dead code exactly where the
+   * stale-render case lives. Going through a function keeps each read honest.
+   */
+  const isMounted = () => mountedRef.current;
 
   /**
    * Follow the switch when something else writes it: another window, or the
@@ -246,24 +284,56 @@ export function SyncSection() {
   };
 
   /**
-   * Save the allowlisted settings as a JSON file.
+   * Save all three documents — settings, watch history & positions, favorites &
+   * playlists — to a file the USER places.
    *
-   * Synchronous by design: `downloadTextFile` never throws, so the success toast
-   * can be shown immediately — it reports what went INTO the file (the collected
-   * key count), not a guess about where the OS put it.
+   * The file is only ever written to the path chosen in the OS save dialog (the
+   * app never drops it into a folder of its own choosing), and the dialog is
+   * pre-filled with a dated name the user can rename. Closing that dialog is a
+   * decision, not a failure: nothing is written and no toast is shown. Only a
+   * finished write reports success, and only a real failure turns red.
+   *
+   * Async because the two history documents come from IndexedDB and the write
+   * itself is an IPC round-trip; a failed write is reported, never thrown.
    */
-  const exportSettings = () => {
-    const nowIso = new Date().toISOString();
-    const doc = buildSettingsExport(nowIso);
-    downloadTextFile(
-      `drplay-settings-${nowIso.slice(0, 10)}.json`,
-      JSON.stringify(doc, null, 2),
-    );
-    showSuccessToast(
-      t("settings.sync_export_done", {
-        count: Object.keys(doc.settings).length,
-      }),
-    );
+  const exportAll = () => {
+    void (async () => {
+      if (exportBusyRef.current) return;
+      exportBusyRef.current = true;
+      setIsExporting(true);
+      try {
+        const nowIso = new Date().toISOString();
+        const doc = await buildSyncExport(nowIso, getCurrentUserEmail());
+        const outcome = await saveTextFile({
+          suggestedName: `drplay-sync-${nowIso.slice(0, 10)}.json`,
+          text: JSON.stringify(doc, null, 2),
+          title: t("settings.sync_export_title"),
+        });
+        if (!isMounted()) return;
+        // Cancelled is a user decision, not a failure: no toast at all.
+        if (outcome === "cancelled") return;
+        if (outcome === "failed") {
+          showErrorToast(t("settings.sync_export_failed"));
+          return;
+        }
+        const watch = doc.documents["history-watch"];
+        const collections = doc.documents["history-collections"];
+        showSuccessToast(
+          t("settings.sync_export_done", {
+            settings: Object.keys(doc.documents.settings.settings).length,
+            watch:
+              watch.recentTracks.length +
+              watch.playCounts.length +
+              watch.folderVisits.length,
+            collections:
+              collections.favorites.length + collections.playlists.length,
+          }),
+        );
+      } finally {
+        exportBusyRef.current = false;
+        if (isMounted()) setIsExporting(false);
+      }
+    })();
   };
 
   /**
@@ -282,19 +352,46 @@ export function SyncSection() {
       let text: string;
       try {
         text = await file.text();
-      } catch {
+      } catch (error) {
         // A locked/permission-denied file: nothing was read, nothing was written.
+        void captureError({
+          level: "warn",
+          source: LOG_SOURCE,
+          message: `import-read-failed error=${errorKind(error)}`,
+        });
         showErrorToast(t("settings.sync_import_read_failed"));
         return;
       }
-      if (!mountedRef.current) return;
-      const parsed = parseSettingsExport(text);
+      if (!isMounted()) return;
+
+      const nowIso = new Date().toISOString();
+      const parsed = parseImportFile(text, nowIso);
       if (!parsed.ok) {
-        // Wrong file entirely: no dialog, so there is nothing to confirm away.
+        // Not a DrPlay export (or a shape this build cannot read): no dialog,
+        // because there is nothing to confirm away.
         showErrorToast(t("settings.sync_import_failed"));
         return;
       }
-      setImportPlan(planImport(parsed.doc));
+
+      try {
+        const plan = await planSyncImport(
+          parsed.file,
+          getCurrentUserEmail(),
+          nowIso,
+        );
+        if (!isMounted()) return;
+        setImportPlan(plan);
+      } catch (error) {
+        // `planSyncImport` documents that it never rejects; this keeps a future
+        // change to that contract from becoming an unhandled rejection here.
+        void captureError({
+          level: "error",
+          source: LOG_SOURCE,
+          message: `import-plan-failed error=${errorKind(error)}`,
+        });
+        if (!isMounted()) return;
+        showErrorToast(t("settings.sync_import_failed"));
+      }
     })();
   };
 
@@ -302,22 +399,33 @@ export function SyncSection() {
   const confirmImport = () => {
     if (importPlan === null) return;
     setIsImporting(true);
-    try {
-      const result = applyImport(importPlan);
-      showSuccessToast(
-        t("settings.sync_import_done", {
-          count: result.applied,
-          skipped: result.skipped,
-        }),
-      );
-    } catch {
-      // `applyImport` is documented never to throw; if that ever changes, the
-      // user must still learn that the file did not fully land.
-      showErrorToast(t("settings.sync_import_failed"));
-    } finally {
-      setIsImporting(false);
-      setImportPlan(null);
-    }
+    void (async () => {
+      try {
+        const result = await applySyncImport(importPlan, getCurrentUserEmail());
+        if (!isMounted()) return;
+        showSuccessToast(
+          t("settings.sync_import_done", {
+            settings: result.settings,
+            watch: result.watch,
+            collections: result.collections,
+            skipped: result.skipped,
+          }),
+        );
+      } catch (error) {
+        // `applySyncImport` swallows its own failures and reports what it did
+        // write; if that ever changes, the user must still learn the file did
+        // not fully land.
+        void captureError({
+          level: "error",
+          source: LOG_SOURCE,
+          message: `import-apply-failed error=${errorKind(error)}`,
+        });
+        if (isMounted()) showErrorToast(t("settings.sync_import_failed"));
+      } finally {
+        if (isMounted()) setIsImporting(false);
+        setImportPlan(null);
+      }
+    })();
   };
 
   return (
@@ -442,7 +550,7 @@ export function SyncSection() {
             void sync.uploadNow();
           }}
           disabled={actionsDisabled}
-          className={MUTED_BUTTON_CLASS}
+          className={SECONDARY_BUTTON_CLASS}
         >
           {t("settings.sync_upload")}
         </button>
@@ -452,29 +560,34 @@ export function SyncSection() {
             void sync.downloadNow();
           }}
           disabled={actionsDisabled}
-          className={MUTED_BUTTON_CLASS}
+          className={SECONDARY_BUTTON_CLASS}
         >
           {t("settings.sync_download")}
         </button>
       </div>
 
-      {/* Local file transfer. Deliberately NOT gated by the master switch: a
-          file on disk is not the sync server, and this is the only way to move
-          settings off a device whose sync is off (see the component comment). */}
+      {/* Local file transfer: all three documents, never gated by the master
+          switch (see the component comment). */}
       <div className={SETTINGS_ROW_CLASS}>
         <div className="flex items-center gap-4 min-w-0">
           <div className={TILE_CLASS}>
             <Download aria-hidden="true" className={ICON_CLASS} />
           </div>
-          <p className={LABEL_CLASS}>{t("settings.sync_export")}</p>
+          <div className="min-w-0">
+            <p className={LABEL_CLASS}>{t("settings.sync_export")}</p>
+            <p className={NOTE_CLASS}>{t("settings.sync_export_note")}</p>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={exportSettings}
-          className={MUTED_BUTTON_CLASS}
-        >
-          {t("settings.sync_export")}
-        </button>
+        <div className="shrink-0">
+          <button
+            type="button"
+            onClick={exportAll}
+            disabled={isExporting}
+            className={SECONDARY_BUTTON_CLASS}
+          >
+            {t("settings.sync_export_action")}
+          </button>
+        </div>
       </div>
 
       <div className={SETTINGS_ROW_CLASS}>
@@ -482,15 +595,18 @@ export function SyncSection() {
           <div className={TILE_CLASS}>
             <Upload aria-hidden="true" className={ICON_CLASS} />
           </div>
-          <p className={LABEL_CLASS}>{t("settings.sync_import")}</p>
+          <div className="min-w-0">
+            <p className={LABEL_CLASS}>{t("settings.sync_import")}</p>
+            <p className={NOTE_CLASS}>{t("settings.sync_import_note")}</p>
+          </div>
         </div>
         <div className="shrink-0">
           <button
             type="button"
             onClick={() => importInputRef.current?.click()}
-            className={MUTED_BUTTON_CLASS}
+            className={SECONDARY_BUTTON_CLASS}
           >
-            {t("settings.sync_import")}
+            {t("settings.sync_import_action")}
           </button>
           {/* `hidden`, not `sr-only`: the button above is the only correct way
               in (the native picker opens on its click). */}
@@ -549,19 +665,17 @@ export function SyncSection() {
         onConfirm={confirmWipe}
       />
 
-      {/* Import confirmation: the plan is already computed, so these counts are
-          what WILL happen, not an estimate. Cancel writes nothing. */}
+      {/* Import confirmation: the plan is already computed, so these five
+          numbers are what WILL happen, not an estimate. Cancel writes nothing. */}
       <ConfirmDialog
         isOpen={importPlan !== null}
         title={t("settings.sync_import_title")}
         body={t("settings.sync_import_preview_body", {
-          changes:
-            importPlan === null ? 0 : Object.keys(importPlan.toApply).length,
-          skipped:
-            importPlan === null
-              ? 0
-              : importPlan.rejectedKeys.length +
-                importPlan.invalidValues.length,
+          settings: importPlan === null ? 0 : importPlan.totals.settings,
+          watch: importPlan === null ? 0 : importPlan.totals.watch,
+          collections: importPlan === null ? 0 : importPlan.totals.collections,
+          unchanged: importPlan === null ? 0 : importPlan.totals.unchanged,
+          skipped: importPlan === null ? 0 : importPlan.totals.skipped,
         })}
         confirmLabel={t("settings.sync_import_confirm")}
         cancelLabel={t("common.cancel")}

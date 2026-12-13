@@ -72,6 +72,7 @@ import {
   applySyncedSettings,
   buildSettingsDoc,
   collectSyncableSettings,
+  deriveSettingStamps,
 } from "./syncSettings";
 import {
   applyCollectionsMerge,
@@ -81,7 +82,6 @@ import {
   pruneLocalTombstones,
 } from "./syncRows";
 import {
-  EPOCH_ISO,
   clearDirty,
   readDirtyFlags,
   readEtag,
@@ -278,34 +278,6 @@ function settingsStamps(doc: SettingsDoc): Record<string, string> {
   return stamps;
 }
 
-/**
- * Stamp every local setting for this cycle.
- *
- * There is no setter hook, so the stamp is DERIVED: a key whose live value
- * differs from the last snapshot is "changed now", every other key keeps the
- * stamp this machine recorded earlier or falls back to `EPOCH_ISO` (meaning
- * "never stamped here", i.e. the cloud wins).
- *
- * A brand-new key (present locally, absent from the snapshot) is NOT treated as
- * an edit: on a first sync that would let a fresh install publish its defaults
- * over the account's real preferences. It only becomes an edit once the snapshot
- * holds a previous value to compare against.
- */
-function stampSettings(
-  localValues: Record<string, unknown>,
-  snapshot: Record<string, string>,
-  meta: Record<string, string>,
-  nowIso: string,
-): Record<string, string> {
-  const stamps: Record<string, string> = {};
-  for (const key of Object.keys(localValues)) {
-    const previous = snapshot[key];
-    const changed = previous !== undefined && previous !== localValues[key];
-    stamps[key] = (changed ? nowIso : meta[key]) ?? EPOCH_ISO;
-  }
-  return stamps;
-}
-
 // ─── Push gate ──────────────────────────────────────────────────────────────
 
 /**
@@ -413,7 +385,7 @@ async function runSettingsPart(ctx: PartContext): Promise<PartResult> {
   const localChanged = Object.keys(localValues).some(
     (key) => snapshot[key] !== localValues[key],
   );
-  const stamps = stampSettings(localValues, snapshot, meta, ctx.nowIso);
+  const stamps = deriveSettingStamps(localValues, snapshot, meta, ctx.nowIso);
   const localDoc = buildSettingsDoc(localValues, stamps, ctx.nowIso);
 
   /**

@@ -334,6 +334,18 @@ function readTable(
 }
 
 /**
+ * How many entries of each table a document lost to a bad shape, keyed by table
+ * name (one implementation, shared by the cloud merge and the local file import).
+ *
+ * A cloud document can simply be re-downloaded, so the engine only needs the
+ * aggregate warn. A picked FILE cannot: the user has to be told "12 rows were
+ * unusable" instead of silently importing less than they expected. Counting
+ * here — next to the only code that decides what is dropped — is what keeps the
+ * two paths from drifting into two different definitions of "dropped".
+ */
+export type DocParseStats = Record<string, number>;
+
+/**
  * Collect the rows of one table, dropping invalid ones.
  *
  * One aggregated warn per table: a single corrupt document would otherwise
@@ -344,6 +356,7 @@ function collectRows<TRow>(
   tableName: string,
   parse: (raw: unknown) => TRow | null,
   onWarn?: (message: string) => void,
+  stats?: DocParseStats,
 ): TRow[] {
   const rows: TRow[] = [];
   let dropped = 0;
@@ -357,7 +370,24 @@ function collectRows<TRow>(
       `remote-doc-rows-dropped (table=${tableName}, count=${String(dropped)})`,
     );
   }
+  recordDropped(stats, tableName, dropped);
   return rows;
+}
+
+/**
+ * Accumulate one table's drop count into the caller's stats object.
+ *
+ * A clean table is left OUT instead of being recorded as `0`, so
+ * `Object.keys(stats)` reads as "which tables actually lost something" — the
+ * only question a caller ever asks of it.
+ */
+function recordDropped(
+  stats: DocParseStats | undefined,
+  tableName: string,
+  dropped: number,
+): void {
+  if (stats === undefined || dropped === 0) return;
+  stats[tableName] = (stats[tableName] ?? 0) + dropped;
 }
 
 function parseSettingEntry(raw: unknown): SettingEntry | null {
@@ -373,6 +403,7 @@ function parseSettingEntry(raw: unknown): SettingEntry | null {
 export function parseSettingsDoc(
   raw: unknown,
   onWarn?: (message: string) => void,
+  stats?: DocParseStats,
 ): SettingsDoc | null {
   const doc = readEnvelope(raw, "settings", SETTINGS_DOC_VERSION, onWarn);
   if (doc === null) return null;
@@ -395,6 +426,7 @@ export function parseSettingsDoc(
       `remote-doc-rows-dropped (table=settings, count=${String(dropped)})`,
     );
   }
+  recordDropped(stats, "settings", dropped);
 
   return {
     v: SETTINGS_DOC_VERSION,
@@ -454,6 +486,7 @@ function parseFolderVisitRow(raw: unknown): FolderVisitDocRow | null {
 export function parseWatchDoc(
   raw: unknown,
   onWarn?: (message: string) => void,
+  stats?: DocParseStats,
 ): HistoryWatchDoc | null {
   const doc = readEnvelope(raw, "history-watch", HISTORY_DOC_VERSION, onWarn);
   if (doc === null) return null;
@@ -461,6 +494,8 @@ export function parseWatchDoc(
   const recentTracks = readTable(doc, "recentTracks", onWarn);
   const playCounts = readTable(doc, "playCounts", onWarn);
   const folderVisits = readTable(doc, "folderVisits", onWarn);
+  // A table that is not an array at all is fatal, so nothing is counted: the
+  // document never reaches the per-row stage.
   if (recentTracks === null || playCounts === null || folderVisits === null) {
     return null;
   }
@@ -473,18 +508,21 @@ export function parseWatchDoc(
       "recentTracks",
       parseRecentTrackRow,
       onWarn,
+      stats,
     ),
     playCounts: collectRows(
       playCounts,
       "playCounts",
       parsePlayCountRow,
       onWarn,
+      stats,
     ),
     folderVisits: collectRows(
       folderVisits,
       "folderVisits",
       parseFolderVisitRow,
       onWarn,
+      stats,
     ),
   };
 }
@@ -554,6 +592,7 @@ function parsePlaylistRow(raw: unknown): PlaylistDocRow | null {
 export function parseCollectionsDoc(
   raw: unknown,
   onWarn?: (message: string) => void,
+  stats?: DocParseStats,
 ): HistoryCollectionsDoc | null {
   const doc = readEnvelope(
     raw,
@@ -570,8 +609,20 @@ export function parseCollectionsDoc(
   return {
     v: HISTORY_DOC_VERSION,
     updatedAt: readDocUpdatedAt(doc, "history-collections", onWarn),
-    favorites: collectRows(favorites, "favorites", parseFavoriteRow, onWarn),
-    playlists: collectRows(playlists, "playlists", parsePlaylistRow, onWarn),
+    favorites: collectRows(
+      favorites,
+      "favorites",
+      parseFavoriteRow,
+      onWarn,
+      stats,
+    ),
+    playlists: collectRows(
+      playlists,
+      "playlists",
+      parsePlaylistRow,
+      onWarn,
+      stats,
+    ),
   };
 }
 

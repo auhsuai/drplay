@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
@@ -17,21 +18,27 @@ vi.mock("../../../utils/simpleToast", () => ({
   showErrorToast: vi.fn(),
 }));
 
-// Everything except the browser download is the REAL transfer code: the bytes
-// that leave and the plan that is applied are what these tests are about. Only
-// `downloadTextFile` is stubbed — jsdom cannot save a file.
-const downloadTextFileMock = vi.hoisted(() => vi.fn());
-vi.mock("../../../utils/sync/syncTransfer", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../../../utils/sync/syncTransfer")>();
-  return { ...actual, downloadTextFile: downloadTextFileMock };
-});
+// The save dialog and the file write are native IPC calls a jsdom test cannot
+// perform, so they are the two stubs. The transfer module itself is the REAL one:
+// the bytes that leave and the plan that is applied are what these tests are
+// about.
+const { saveMock, writeFileMock } = vi.hoisted(() => ({
+  saveMock: vi.fn<(options: unknown) => Promise<string | null>>(),
+  writeFileMock: vi.fn<(path: string, data: Uint8Array) => Promise<void>>(),
+}));
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: saveMock }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeFile: writeFileMock }));
 
 import en from "../../../locales/en/translation.json";
+// Aliased: the bare name `vi` is vitest's own export in this file.
+import viTranslation from "../../../locales/vi/translation.json";
+import { db } from "../../../db/db";
 import type { AccountSyncState } from "../../../hooks/useAccountSyncState";
 import type { SyncResultKind } from "../../../utils/sync/syncState";
+import { readDirtyFlags } from "../../../utils/sync/syncState";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
-import { ACCESS_TOKEN_KEY, SORT_OPTION_KEY } from "../../../utils/storageKeys";
+import { ACCESS_TOKEN_KEY, USER_EMAIL_KEY } from "../../../utils/storageKeys";
 import { THEME_STORAGE_KEY } from "../../../utils/themeKeys";
 import { SyncSection } from "./SyncSection";
 
@@ -152,9 +159,32 @@ const STATUS_CASES: readonly [SyncResultKind, string][] = [
   ["conflict", en.settings.sync_status_conflict],
 ];
 
-beforeEach(() => {
+/** The account whose rows the export/import rows read and write. */
+const UI_EMAIL = "ui@example.com";
+
+/** Where the stubbed save dialog "put" the file (never a real write). */
+const SAVED_PATH = "C:\\Users\\tester\\Documents\\drplay-sync.json";
+
+/** Export/import run against the REAL tables: start from an empty machine. */
+async function clearUserTables(): Promise<void> {
+  await db.recentTracks.clear();
+  await db.playCounts.clear();
+  await db.folderVisits.clear();
+  await db.favorites.clear();
+  await db.playlists.clear();
+}
+
+beforeEach(async () => {
   localStorage.clear();
+  // A signed-in account, so the history/collections readers see this machine's
+  // rows instead of the "default" sentinel's.
+  localStorage.setItem(USER_EMAIL_KEY, UI_EMAIL);
+  await clearUserTables();
   vi.clearAllMocks();
+  // Default: the user picked a path and the write went through. Tests that need
+  // cancel/failure override with a `*Once`.
+  saveMock.mockResolvedValue(SAVED_PATH);
+  writeFileMock.mockResolvedValue();
   hookState.current = makeState();
 });
 
@@ -426,14 +456,63 @@ describe("SyncSection — deleting the cloud copy", () => {
   });
 });
 
-describe("SyncSection — export / import settings", () => {
-  /** A file shaped exactly like `buildSettingsExport` writes it. */
-  function exportFile(settings: Record<string, unknown>): File {
+describe("SyncSection — export / import to a file", () => {
+  const NOW_ISO = "2026-12-13T10:00:00.000Z";
+
+  /** A track in the wire shape (`SyncedTrack`), built field by field. */
+  function syncedTrack(id: string): Record<string, unknown> {
+    return {
+      id,
+      title: `Song ${id}`,
+      artist: "Artist",
+      streamUrl: `/drive-stream/${id}`,
+    };
+  }
+
+  /** A full `sync-export` file, shaped exactly like `buildSyncExport` writes it. */
+  function syncExportFile(documents: {
+    settings: Record<string, { value: string; updatedAt: string }>;
+    recentTracks?: readonly Record<string, unknown>[];
+    favorites?: readonly Record<string, unknown>[];
+  }): File {
+    const doc = {
+      app: "drplay",
+      kind: "sync-export",
+      v: 1,
+      exportedAt: NOW_ISO,
+      documents: {
+        settings: {
+          v: 1,
+          updatedAt: NOW_ISO,
+          settings: documents.settings,
+        },
+        "history-watch": {
+          v: 1,
+          updatedAt: NOW_ISO,
+          recentTracks: documents.recentTracks ?? [],
+          playCounts: [],
+          folderVisits: [],
+        },
+        "history-collections": {
+          v: 1,
+          updatedAt: NOW_ISO,
+          favorites: documents.favorites ?? [],
+          playlists: [],
+        },
+      },
+    };
+    return new File([JSON.stringify(doc, null, 2)], "drplay-sync.json", {
+      type: "application/json",
+    });
+  }
+
+  /** A file an older build wrote: raw strings, settings only. */
+  function legacyFile(settings: Record<string, string>): File {
     const doc = {
       app: "drplay",
       kind: "settings-export",
       v: 1,
-      exportedAt: "2026-12-13T10:00:00.000Z",
+      exportedAt: NOW_ISO,
       settings,
     };
     return new File([JSON.stringify(doc, null, 2)], "drplay-settings.json", {
@@ -451,58 +530,230 @@ describe("SyncSection — export / import settings", () => {
     fireEvent.change(input);
   }
 
-  it("13. export downloads only the allowlisted settings, even with sync OFF", () => {
-    // The master switch stays off on purpose: a file on disk is not the server.
+  /** The five numbers the confirm dialog promises, in `plan.totals` order. */
+  function previewBody(counts: {
+    settings: number;
+    watch: number;
+    collections: number;
+    unchanged: number;
+    skipped: number;
+  }): string {
+    return en.settings.sync_import_preview_body
+      .replace("{{settings}}", String(counts.settings))
+      .replace("{{watch}}", String(counts.watch))
+      .replace("{{collections}}", String(counts.collections))
+      .replace("{{unchanged}}", String(counts.unchanged))
+      .replace("{{skipped}}", String(counts.skipped));
+  }
+
+  function exportDone(counts: {
+    settings: number;
+    watch: number;
+    collections: number;
+  }): string {
+    return en.settings.sync_export_done
+      .replace("{{settings}}", String(counts.settings))
+      .replace("{{watch}}", String(counts.watch))
+      .replace("{{collections}}", String(counts.collections));
+  }
+
+  function importDone(counts: {
+    settings: number;
+    watch: number;
+    collections: number;
+    skipped: number;
+  }): string {
+    return en.settings.sync_import_done
+      .replace("{{settings}}", String(counts.settings))
+      .replace("{{watch}}", String(counts.watch))
+      .replace("{{collections}}", String(counts.collections))
+      .replace("{{skipped}}", String(counts.skipped));
+  }
+
+  it("13. both file rows stay usable while sync is OFF", () => {
+    // A file on disk is not the server: the master switch must not reach these.
     localStorage.setItem(SYNC_ENABLED_KEY, "false");
-    localStorage.setItem(THEME_STORAGE_KEY, "dark");
-    localStorage.setItem(ACCESS_TOKEN_KEY, "token-must-not-travel");
     mount(makeState());
 
+    expect(screen.getByText(en.settings.sync_export)).toBeTruthy();
+    expect(screen.getByText(en.settings.sync_export_note)).toBeTruthy();
+    expect(screen.getByText(en.settings.sync_import)).toBeTruthy();
+    expect(screen.getByText(en.settings.sync_import_note)).toBeTruthy();
+
     const exportButton = screen.getByRole<HTMLButtonElement>("button", {
-      name: en.settings.sync_export,
+      name: en.settings.sync_export_action,
     });
     const importButton = screen.getByRole<HTMLButtonElement>("button", {
-      name: en.settings.sync_import,
+      name: en.settings.sync_import_action,
     });
     expect(exportButton.disabled).toBe(false);
     expect(importButton.disabled).toBe(false);
+    // The row button opens the picker; it is not the dialog's confirm label.
+    expect(en.settings.sync_import_action).not.toBe(
+      en.settings.sync_import_confirm,
+    );
+  });
 
-    fireEvent.click(exportButton);
+  it("14. export offers a dated name, writes all three documents and no token/cover, even with sync OFF", async () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "false");
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    localStorage.setItem(ACCESS_TOKEN_KEY, "token-must-not-travel");
+    // A cover is a data URL (40 KB each): it must never reach the file.
+    await db.playlists.put({
+      id: "p1",
+      userEmail: UI_EMAIL,
+      name: "Mix",
+      createdAt: 100,
+      updatedAt: 200,
+      coverImage: "data:image/jpeg;base64,AAAA",
+      tracks: [],
+    });
+    mount(makeState());
 
-    expect(downloadTextFileMock).toHaveBeenCalledTimes(1);
-    const [filename, text] = downloadTextFileMock.mock.calls[0] as [
-      string,
-      string,
-    ];
-    expect(filename).toMatch(/^drplay-settings-\d{4}-\d{2}-\d{2}\.json$/);
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.sync_export_action }),
+    );
+
+    await waitFor(() => {
+      expect(writeFileMock).toHaveBeenCalledTimes(1);
+    });
+
+    // The dialog is what names the file, and the user can rename it there.
+    const options = saveMock.mock.calls[0]?.[0] as {
+      title: string;
+      defaultPath: string;
+    };
+    expect(options.title).toBe(en.settings.sync_export_title);
+    expect(options.defaultPath).toMatch(
+      /^drplay-sync-\d{4}-\d{2}-\d{2}\.json$/,
+    );
+
+    const [path, bytes] = writeFileMock.mock.calls[0] as [string, Uint8Array];
+    expect(path).toBe(SAVED_PATH);
+    const text = new TextDecoder().decode(bytes);
 
     const parsed = JSON.parse(text) as {
       app: string;
       kind: string;
       v: number;
-      settings: Record<string, string>;
+      documents: {
+        settings: { settings: Record<string, { value: string }> };
+        "history-watch": unknown;
+        "history-collections": { playlists: { name: string }[] };
+      };
     };
     expect(parsed.app).toBe("drplay");
-    expect(parsed.kind).toBe("settings-export");
+    expect(parsed.kind).toBe("sync-export");
     expect(parsed.v).toBe(1);
-    expect(Object.keys(parsed.settings)).toEqual([THEME_STORAGE_KEY]);
-    expect(text).not.toContain("token-must-not-travel");
-
-    expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
-      en.settings.sync_export_done.replace("{{count}}", "1"),
+    expect(Object.keys(parsed.documents)).toEqual([
+      "settings",
+      "history-watch",
+      "history-collections",
+    ]);
+    expect(Object.keys(parsed.documents.settings.settings)).toEqual([
+      THEME_STORAGE_KEY,
+    ]);
+    expect(parsed.documents["history-collections"].playlists[0]?.name).toBe(
+      "Mix",
     );
+    expect(text).not.toContain("token-must-not-travel");
+    expect(text).not.toContain("coverImage");
+    expect(text).not.toContain("base64");
+
+    await waitFor(() => {
+      expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
+        exportDone({ settings: 1, watch: 0, collections: 1 }),
+      );
+    });
+    expect(vi.mocked(showErrorToast)).not.toHaveBeenCalled();
   });
 
-  it("14. a valid file previews real counts and Confirm applies the plan", async () => {
+  it("14b. closing the save dialog writes nothing and says nothing", async () => {
     localStorage.setItem(THEME_STORAGE_KEY, "dark");
-    localStorage.setItem(SORT_OPTION_KEY, "title-asc");
+    saveMock.mockResolvedValue(null);
+    mount(makeState());
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.sync_export_action }),
+    );
+
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalledTimes(1);
+    });
+    // Cancelling is the user's decision: no file, no success, and no red toast.
+    expect(writeFileMock).not.toHaveBeenCalled();
+    expect(vi.mocked(showSuccessToast)).not.toHaveBeenCalled();
+    expect(vi.mocked(showErrorToast)).not.toHaveBeenCalled();
+  });
+
+  it("14c. a failed write turns the row red and reports nothing else", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    writeFileMock.mockRejectedValue(new Error("permission denied"));
+    mount(makeState());
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.sync_export_action }),
+    );
+
+    await waitFor(() => {
+      expect(vi.mocked(showErrorToast)).toHaveBeenCalledWith(
+        en.settings.sync_export_failed,
+      );
+    });
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(showSuccessToast)).not.toHaveBeenCalled();
+  });
+
+  it("14d. two clicks in the same tick open ONE save dialog", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    mount(makeState());
+
+    const exportButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: en.settings.sync_export_action,
+    });
+    // Both clicks happen before React re-renders, like a fast double click:
+    // `isExporting` is still false for the second one, so only the synchronous
+    // ref can keep a second native dialog from opening.
+    act(() => {
+      exportButton.click();
+      exportButton.click();
+    });
+
+    await waitFor(() => {
+      expect(saveMock).toHaveBeenCalledTimes(1);
+    });
+    // Let every pending promise of the run settle: a click that had got through
+    // would have opened its own dialog by now.
+    await act(() => Promise.resolve());
+    expect(saveMock).toHaveBeenCalledTimes(1);
+    expect(writeFileMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("15. a full export previews real counts and Confirm applies all three documents", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
     mount(makeState());
 
     pickFile(
-      exportFile({
-        [THEME_STORAGE_KEY]: "light",
-        [SORT_OPTION_KEY]: "name-asc",
-        [ACCESS_TOKEN_KEY]: "leaked-token",
+      syncExportFile({
+        settings: {
+          [THEME_STORAGE_KEY]: { value: "light", updatedAt: NOW_ISO },
+        },
+        recentTracks: [
+          {
+            id: "r1",
+            watchUpdatedAt: 1000,
+            createdAt: 900,
+            track: syncedTrack("r1"),
+          },
+        ],
+        favorites: [
+          {
+            id: "f1",
+            updatedAt: 200,
+            createdAt: 100,
+            track: syncedTrack("f1"),
+          },
+        ],
       }),
     );
 
@@ -511,9 +762,62 @@ describe("SyncSection — export / import settings", () => {
     });
     expect(
       within(dialog).getByText(
-        en.settings.sync_import_preview_body
-          .replace("{{changes}}", "2")
-          .replace("{{skipped}}", "1"),
+        previewBody({
+          settings: 1,
+          watch: 1,
+          collections: 1,
+          unchanged: 0,
+          skipped: 0,
+        }),
+      ),
+    ).toBeTruthy();
+
+    // Planning is read-only: the dialog promises counts BEFORE anything lands.
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(await db.recentTracks.get([UI_EMAIL, "r1"])).toBeUndefined();
+    expect(await db.favorites.get([UI_EMAIL, "f1"])).toBeUndefined();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.sync_import_confirm }),
+    );
+
+    await waitFor(() => {
+      expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
+        importDone({ settings: 1, watch: 1, collections: 1, skipped: 0 }),
+      );
+    });
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+    expect((await db.recentTracks.get([UI_EMAIL, "r1"]))?.track.title).toBe(
+      "Song r1",
+    );
+    expect((await db.favorites.get([UI_EMAIL, "f1"]))?.title).toBe("Song f1");
+    // Dirty = "the next cycle publishes this"; the import itself pushes nothing.
+    expect(readDirtyFlags()).toEqual({
+      settings: true,
+      history: true,
+      collections: true,
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("16. a legacy settings-only file still imports", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    mount(makeState());
+
+    pickFile(legacyFile({ [THEME_STORAGE_KEY]: "light" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: en.settings.sync_import_title,
+    });
+    expect(
+      within(dialog).getByText(
+        previewBody({
+          settings: 1,
+          watch: 0,
+          collections: 0,
+          unchanged: 0,
+          skipped: 0,
+        }),
       ),
     ).toBeTruthy();
 
@@ -521,40 +825,12 @@ describe("SyncSection — export / import settings", () => {
       screen.getByRole("button", { name: en.settings.sync_import_confirm }),
     );
 
-    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
-    expect(localStorage.getItem(SORT_OPTION_KEY)).toBe("name-asc");
-    expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
-      en.settings.sync_import_done
-        .replace("{{count}}", "2")
-        .replace("{{skipped}}", "1"),
-    );
-  });
-
-  it("15. Cancel closes the dialog and leaves storage exactly as it was", async () => {
-    localStorage.setItem(THEME_STORAGE_KEY, "dark");
-    mount(makeState());
-
-    pickFile(
-      exportFile({
-        [THEME_STORAGE_KEY]: "light",
-        [ACCESS_TOKEN_KEY]: "leaked-token",
-      }),
-    );
-    await screen.findByRole("dialog", {
-      name: en.settings.sync_import_title,
+    await waitFor(() => {
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
     });
-
-    fireEvent.click(screen.getByRole("button", { name: en.common.cancel }));
-
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
-    expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
-    expect(vi.mocked(showSuccessToast)).not.toHaveBeenCalled();
   });
 
-  it("16. a file that is not an export shows an error, opens no dialog and writes nothing", async () => {
+  it("17. a file that is not an export shows an error, opens no dialog and writes nothing", async () => {
     localStorage.setItem(THEME_STORAGE_KEY, "dark");
     mount(makeState());
 
@@ -572,30 +848,107 @@ describe("SyncSection — export / import settings", () => {
     expect(vi.mocked(showSuccessToast)).not.toHaveBeenCalled();
   });
 
-  it("17. a token key inside the file is counted as skipped and never written", async () => {
+  it("18. a token key inside the file is counted as skipped and never written", async () => {
     localStorage.setItem(THEME_STORAGE_KEY, "dark");
     mount(makeState());
 
     pickFile(
-      exportFile({
-        [ACCESS_TOKEN_KEY]: "leaked-token",
-        [THEME_STORAGE_KEY]: "light",
+      syncExportFile({
+        settings: {
+          [ACCESS_TOKEN_KEY]: { value: "leaked-token", updatedAt: NOW_ISO },
+          [THEME_STORAGE_KEY]: { value: "light", updatedAt: NOW_ISO },
+        },
       }),
     );
-    await screen.findByRole("dialog", {
+
+    const dialog = await screen.findByRole("dialog", {
       name: en.settings.sync_import_title,
     });
+    expect(
+      within(dialog).getByText(
+        previewBody({
+          settings: 1,
+          watch: 0,
+          collections: 0,
+          unchanged: 0,
+          skipped: 1,
+        }),
+      ),
+    ).toBeTruthy();
 
     fireEvent.click(
       screen.getByRole("button", { name: en.settings.sync_import_confirm }),
     );
 
+    await waitFor(() => {
+      expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
+        importDone({ settings: 1, watch: 0, collections: 0, skipped: 1 }),
+      );
+    });
     expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
-    expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
-      en.settings.sync_import_done
-        .replace("{{count}}", "1")
-        .replace("{{skipped}}", "1"),
+  });
+
+  it("19. Cancel closes the dialog and leaves storage and the DB as they were", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    mount(makeState());
+
+    pickFile(
+      syncExportFile({
+        settings: {
+          [THEME_STORAGE_KEY]: { value: "light", updatedAt: NOW_ISO },
+        },
+        recentTracks: [
+          {
+            id: "r1",
+            watchUpdatedAt: 1000,
+            createdAt: 900,
+            track: syncedTrack("r1"),
+          },
+        ],
+      }),
     );
+    await screen.findByRole("dialog", { name: en.settings.sync_import_title });
+
+    fireEvent.click(screen.getByRole("button", { name: en.common.cancel }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(await db.recentTracks.get([UI_EMAIL, "r1"])).toBeUndefined();
+    expect(readDirtyFlags()).toEqual({
+      settings: false,
+      history: false,
+      collections: false,
+    });
+    expect(vi.mocked(showSuccessToast)).not.toHaveBeenCalled();
+  });
+
+  it("20. every export/import copy key exists in BOTH locales", () => {
+    const keys = [
+      "sync_export",
+      "sync_export_note",
+      "sync_export_action",
+      "sync_export_title",
+      "sync_export_failed",
+      "sync_export_done",
+      "sync_import",
+      "sync_import_note",
+      "sync_import_action",
+      "sync_import_title",
+      "sync_import_preview_body",
+      "sync_import_confirm",
+      "sync_import_done",
+      "sync_import_failed",
+      "sync_import_read_failed",
+    ] as const;
+
+    for (const key of keys) {
+      const english = en.settings[key];
+      const vietnamese = viTranslation.settings[key];
+      expect(typeof english).toBe("string");
+      expect(english.length).toBeGreaterThan(0);
+      expect(typeof vietnamese).toBe("string");
+      expect(vietnamese.length).toBeGreaterThan(0);
+    }
   });
 });

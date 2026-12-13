@@ -36,10 +36,11 @@ import {
 const LOG_SOURCE = "uploadRestore";
 
 /**
- * The fs plugin's `stat` command. `@tauri-apps/plugin-fs` is NOT a dependency of
- * this app (the Rust plugin is, and the `fs:allow-stat` permission is already
- * granted), so this calls the plugin command through the core IPC directly
- * instead of adding a package for one field.
+ * The fs plugin's `stat` command. `@tauri-apps/plugin-fs` IS a JS dependency now
+ * (the sync export writes through it), but this call still goes through the core
+ * IPC on purpose: the raw `plugin:fs|stat` payload is exactly what
+ * `readProbeResult` validates, and switching to the wrapper would change that
+ * payload for no gain here.
  */
 const FS_STAT_COMMAND = "plugin:fs|stat";
 

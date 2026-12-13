@@ -64,7 +64,12 @@ import {
 import { THEME_CHANGED_EVENT, THEME_STORAGE_KEY } from "../themeKeys";
 import { SETTINGS_DOC_VERSION } from "./syncDocs";
 import type { SettingEntry, SettingsDoc } from "./syncDocs";
-import { SYNC_STATE_KEYS } from "./syncState";
+import {
+  EPOCH_ISO,
+  SYNC_STATE_KEYS,
+  readSettingsMeta,
+  readSettingsSnapshot,
+} from "./syncState";
 
 /** Error-log source; keeps every line of this feature greppable. */
 const LOG_SOURCE = "sync/settings";
@@ -501,6 +506,60 @@ export function buildSettingsDoc(
     settings[key] = { value, updatedAt: stamps[key] ?? nowIso };
   }
   return { v: SETTINGS_DOC_VERSION, updatedAt: nowIso, settings };
+}
+
+/**
+ * Stamp every local setting.
+ *
+ * There is no setter hook, so the stamp is DERIVED: a key whose live value
+ * differs from the last snapshot is "changed now", every other key keeps the
+ * stamp this machine recorded earlier or falls back to `EPOCH_ISO` (meaning
+ * "never stamped here", i.e. the cloud wins).
+ *
+ * A brand-new key (present locally, absent from the snapshot) is NOT treated as
+ * an edit: on a first sync that would let a fresh install publish its defaults
+ * over the account's real preferences. It only becomes an edit once the snapshot
+ * holds a previous value to compare against.
+ *
+ * Lives next to `buildSettingsDoc` (and not in the engine, where it started)
+ * because the local export/import path derives the SAME stamps: an exported
+ * document must describe this machine exactly like a published one, otherwise
+ * importing that file back would win or lose a comparison the cloud path would
+ * decide differently.
+ */
+export function deriveSettingStamps(
+  localValues: Record<string, unknown>,
+  snapshot: Record<string, string>,
+  meta: Record<string, string>,
+  nowIso: string,
+): Record<string, string> {
+  const stamps: Record<string, string> = {};
+  for (const key of Object.keys(localValues)) {
+    const previous = snapshot[key];
+    const changed = previous !== undefined && previous !== localValues[key];
+    stamps[key] = (changed ? nowIso : meta[key]) ?? EPOCH_ISO;
+  }
+  return stamps;
+}
+
+/**
+ * The settings document THIS machine would publish right now.
+ *
+ * The single "what do I have" entry point: the sync engine publishes it and a
+ * local export writes it to a file, so a downloaded file is the same document
+ * the cloud holds — collected once, stamped once, filtered by the allowlist
+ * once. A caller that re-derived the document itself (values from here, stamps
+ * from there) could publish a document a merge would read differently.
+ */
+export function buildLocalSettingsDoc(nowIso: string): SettingsDoc {
+  const localValues = collectSyncableSettings();
+  const stamps = deriveSettingStamps(
+    localValues,
+    readSettingsSnapshot(),
+    readSettingsMeta(),
+    nowIso,
+  );
+  return buildSettingsDoc(localValues, stamps, nowIso);
 }
 
 function parseStoredBoolean(raw: string): boolean | null {

@@ -17,11 +17,13 @@ import {
   mergeSettings,
   mergeWatch,
   parseCollectionsDoc,
+  parseSettingsDoc,
   parseSyncedTrack,
   parseWatchDoc,
   toSyncedTrack,
 } from "./syncDocs";
 import type {
+  DocParseStats,
   FavoriteDocRow,
   FolderVisitDocRow,
   HistoryCollectionsDoc,
@@ -529,6 +531,111 @@ describe("parseWatchDoc", () => {
     expect(warns[0]).toBe(
       "remote-doc-rows-dropped (table=recentTracks, count=1)",
     );
+  });
+});
+
+describe("parse*Doc drop stats", () => {
+  it("counts the rows each table dropped, per table", () => {
+    const stats: DocParseStats = {};
+    const doc = must(
+      parseWatchDoc(
+        {
+          v: 1,
+          updatedAt: T1,
+          recentTracks: [
+            recentRow("a", 100),
+            { id: "b", watchUpdatedAt: 5, createdAt: 5, track: null },
+            { id: "c", watchUpdatedAt: "soon", createdAt: 5 },
+          ],
+          playCounts: [{ id: "p1", count: -1, track: syncedTrack("p1") }],
+          folderVisits: [folderVisitRow("v1", 2, 100)],
+        },
+        undefined,
+        stats,
+      ),
+    );
+
+    expect(doc.recentTracks.map((row) => row.id)).toEqual(["a"]);
+    // `folderVisits` dropped nothing, so it is absent instead of a zero entry.
+    expect(stats).toEqual({ recentTracks: 2, playCounts: 1 });
+  });
+
+  it("counts a dropped settings entry", () => {
+    const stats: DocParseStats = {};
+    const doc = must(
+      parseSettingsDoc(
+        {
+          v: 1,
+          updatedAt: T1,
+          settings: {
+            good: { value: "x", updatedAt: T1 },
+            bad: { value: "y" },
+          },
+        },
+        undefined,
+        stats,
+      ),
+    );
+
+    expect(Object.keys(doc.settings)).toEqual(["good"]);
+    expect(stats).toEqual({ settings: 1 });
+  });
+
+  it("counts a dropped favourite and leaves the clean table out", () => {
+    const stats: DocParseStats = {};
+    must(
+      parseCollectionsDoc(
+        {
+          v: 1,
+          updatedAt: T1,
+          favorites: [
+            favoriteRow("f1", 10),
+            { id: "f2", updatedAt: "soon", createdAt: 1 },
+          ],
+          playlists: [playlistRow("p1", 10)],
+        },
+        undefined,
+        stats,
+      ),
+    );
+
+    expect(stats).toEqual({ favorites: 1 });
+  });
+
+  it("records nothing when the whole document is unusable (fatal, not per-row)", () => {
+    const stats: DocParseStats = {};
+
+    expect(
+      parseWatchDoc(
+        {
+          v: 1,
+          updatedAt: T1,
+          recentTracks: "not-an-array",
+          playCounts: [],
+          folderVisits: [],
+        },
+        undefined,
+        stats,
+      ),
+    ).toBeNull();
+    expect(stats).toEqual({});
+  });
+
+  it("still parses through the two-argument form (stats stays optional)", () => {
+    const doc = must(
+      parseWatchDoc({
+        v: 1,
+        updatedAt: T1,
+        recentTracks: [
+          recentRow("a", 100),
+          { id: "b", watchUpdatedAt: 5, createdAt: 5, track: null },
+        ],
+        playCounts: [],
+        folderVisits: [],
+      }),
+    );
+
+    expect(doc.recentTracks.map((row) => row.id)).toEqual(["a"]);
   });
 });
 
