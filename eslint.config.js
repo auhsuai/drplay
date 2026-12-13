@@ -12,6 +12,10 @@ export default tseslint.config(
       "node_modules",
       ".playwright-mcp",
       "src-tauri",
+      // The Cloudflare sync Worker is a separate project with its own tsconfig
+      // (Workers runtime types, no app dependencies); it is not part of the
+      // app's TS project, so it is linted/typechecked separately.
+      "sync-worker",
       ".opencode",
       ".superpowers",
       ".github",

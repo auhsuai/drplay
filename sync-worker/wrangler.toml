@@ -1,0 +1,25 @@
+# Cloudflare Worker config for the drplay sync API.
+#
+# Deploy guide: docs/sync-worker-deploy.md
+# This file contains NO secrets and must never contain any: the Worker reaches
+# R2 through the SYNC_BUCKET binding (a permission of the Worker itself), so no
+# API token is needed here.
+
+name = "drplay-sync"
+main = "src/index.ts"
+# Verified against wrangler 4.173.1 with `wrangler deploy --dry-run`.
+compatibility_date = "2026-12-13"
+
+# Private bucket. Keep public access and r2.dev disabled.
+# Rename bucket_name if you created the bucket under a different name
+# (step 1 of docs/sync-worker-deploy.md).
+[[r2_buckets]]
+binding = "SYNC_BUCKET"
+bucket_name = "drplay-sync"
+
+[vars]
+# Comma separated webview origins allowed to call this Worker.
+# Blank => built-in defaults:
+#   http://tauri.localhost, https://tauri.localhost,
+#   tauri://localhost, http://localhost:1420
+ALLOWED_ORIGINS = ""
