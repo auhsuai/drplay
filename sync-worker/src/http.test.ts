@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ALLOWED_ORIGINS,
+  EXPOSED_RESPONSE_HEADERS,
   JSON_CONTENT_TYPE,
   PREFLIGHT_ALLOW_HEADERS,
   PREFLIGHT_ALLOW_METHODS,
@@ -104,8 +105,28 @@ describe("CORS", () => {
   it("echoes an allowlisted origin verbatim with Vary: Origin", () => {
     expect(corsHeaders("http://tauri.localhost", makeEnv())).toEqual({
       "Access-Control-Allow-Origin": "http://tauri.localhost",
+      "Access-Control-Expose-Headers": "ETag",
       Vary: "Origin",
     });
+  });
+
+  it("exposes the ETag CAS token to cross-origin JS", () => {
+    // ETag is not CORS-safelisted: without this the webview reads null and
+    // every If-Match/If-None-Match becomes an unconditional overwrite.
+    expect(EXPOSED_RESPONSE_HEADERS).toBe("ETag");
+    expect(
+      corsHeaders("http://tauri.localhost", makeEnv())[
+        "Access-Control-Expose-Headers"
+      ],
+    ).toBe("ETag");
+  });
+
+  it("does not expose any header for a non-allowlisted origin", () => {
+    expect(
+      corsHeaders("https://evil.example", makeEnv())[
+        "Access-Control-Expose-Headers"
+      ],
+    ).toBeUndefined();
   });
 
   it("emits no CORS headers for a non-allowlisted origin", () => {

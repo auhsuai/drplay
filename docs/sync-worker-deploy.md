@@ -122,6 +122,10 @@ Test tay:
 5. Tắt app, mở lại (hoặc máy khác) → dữ liệu được kéo về đúng.
 6. Thử "xoá dữ liệu đồng bộ" (gọi `DELETE /v1/all`) → cả 3 object biến mất,
    object của user khác (nếu có) còn nguyên.
+7. Kiểm tra CORS/ETag trong DevTools → Network: mở request `GET /v1/settings`,
+   response **phải** có header `access-control-expose-headers: ETag` (cùng với
+   `access-control-allow-origin`). Thiếu header này thì app Tauri không đọc
+   được `ETag` → cơ chế chống ghi đè (`If-Match`/`If-None-Match`) vô hiệu.
 
 Nếu bước 3 không thấy object: xem log Worker (`npx.cmd wrangler@4 tail`) —
 Worker chỉ log mã lỗi + route, không log token/email/hash.
@@ -155,3 +159,7 @@ Rủi ro đã biết khác:
 - `DELETE /v1/all` không có cờ xác nhận phía Worker: app đã hỏi user trước khi
   gọi. Ai có token hợp lệ vẫn xoá được dữ liệu của chính họ (đúng thiết kế).
 - Worker chưa giới hạn tần suất (rate limit) — chấp nhận được ở quy mô cá nhân.
+- Response CORS chỉ expose `ETag` (`Access-Control-Expose-Headers: ETag`). Nếu
+  sau này client cần đọc thêm header response nào khác, phải thêm tên header
+  đó vào `EXPOSED_RESPONSE_HEADERS` trong `sync-worker/src/http.ts` — không
+  expose thì JS trong webview đọc được `null` dù header có trên dây.

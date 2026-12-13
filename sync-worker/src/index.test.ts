@@ -713,6 +713,99 @@ describe("CORS", () => {
     expect(response.headers.get("Vary")).toBe("Origin");
   });
 
+  it("returns 200 for a GET and exposes the ETag header to cross-origin JS", async () => {
+    const { bucket, env, deps } = setup();
+    bucket.seed(SETTINGS_KEY, SETTINGS_DOC);
+
+    const response = await handleRequest(
+      authRequest("/v1/settings", {
+        headers: { Origin: "http://tauri.localhost" },
+      }),
+      env,
+      deps,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Expose-Headers")).toContain(
+      "ETag",
+    );
+  });
+
+  it("returns 200 for a PUT and exposes the new ETag to cross-origin JS", async () => {
+    const { env, deps } = setup();
+
+    const response = await handleRequest(
+      authRequest("/v1/settings", {
+        method: "PUT",
+        headers: { Origin: "tauri://localhost" },
+        body: '{"v":1,"theme":"light"}',
+      }),
+      env,
+      deps,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("ETag")).not.toBeNull();
+    expect(response.headers.get("Access-Control-Expose-Headers")).toContain(
+      "ETag",
+    );
+  });
+
+  it("exposes the ETag header on a 304 response", async () => {
+    const { bucket, env, deps } = setup();
+    const etag = bucket.seed(SETTINGS_KEY, SETTINGS_DOC);
+
+    const response = await handleRequest(
+      authRequest("/v1/settings", {
+        headers: {
+          Origin: "http://tauri.localhost",
+          "If-None-Match": `"${etag}"`,
+        },
+      }),
+      env,
+      deps,
+    );
+
+    expect(response.status).toBe(304);
+    expect(response.headers.get("ETag")).toBe(`"${etag}"`);
+    expect(response.headers.get("Access-Control-Expose-Headers")).toContain(
+      "ETag",
+    );
+  });
+
+  it("exposes the ETag header on JSON error responses too", async () => {
+    const { env, deps } = setup();
+
+    const response = await handleRequest(
+      workerRequest("/v1/settings", {
+        headers: { Origin: "http://tauri.localhost" },
+      }),
+      env,
+      deps,
+    );
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Access-Control-Expose-Headers")).toContain(
+      "ETag",
+    );
+  });
+
+  it("does not expose ETag for an origin that is not allowlisted", async () => {
+    const { bucket, env, deps } = setup();
+    bucket.seed(SETTINGS_KEY, SETTINGS_DOC);
+
+    const response = await handleRequest(
+      authRequest("/v1/settings", {
+        headers: { Origin: "https://evil.example" },
+      }),
+      env,
+      deps,
+    );
+
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(response.headers.get("Access-Control-Expose-Headers")).toBeNull();
+  });
+
   it("does not emit Access-Control-Allow-Origin for an unknown Origin", async () => {
     const { bucket, env, deps } = setup();
     bucket.seed(SETTINGS_KEY, SETTINGS_DOC);

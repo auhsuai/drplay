@@ -31,6 +31,20 @@ export const PREFLIGHT_ALLOW_HEADERS =
   "Authorization,Content-Type,If-Match,If-None-Match";
 export const PREFLIGHT_MAX_AGE = "600";
 
+/**
+ * Response headers the app's JS is allowed to read cross-origin.
+ *
+ * `ETag` is NOT a CORS-safelisted response header — MDN lists only
+ * Cache-Control, Content-Language, Content-Length, Content-Type, Expires,
+ * Last-Modified and Pragma as readable by default (see
+ * https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers).
+ * The client uses `ETag` as the CAS token for `If-Match` / `If-None-Match`, so
+ * without this expose header `response.headers.get("ETag")` is `null` in the
+ * Tauri webview and every conditional write silently degrades to an
+ * unconditional overwrite. Add any future JS-readable header here too.
+ */
+export const EXPOSED_RESPONSE_HEADERS = "ETag";
+
 export function jsonResponse(
   payload: unknown,
   status: number,
@@ -66,6 +80,12 @@ export function isOriginAllowed(origin: string, env: Env): boolean {
  * Returns the CORS headers for a request Origin, or nothing when the origin is
  * missing/not allowlisted (the browser then blocks the response). A wildcard is
  * never used because the responses carry per-user data.
+ *
+ * The expose list lives here on purpose: every response that passes CORS
+ * (200 GET/PUT, 304, JSON errors, and preflight) is built from these headers,
+ * so the CAS token can never be silently unreadable on one branch. RFC 9110 /
+ * Fetch only give `Access-Control-Expose-Headers` meaning on actual responses,
+ * so its presence on preflight is inert.
  */
 export function corsHeaders(
   origin: string | null,
@@ -74,6 +94,7 @@ export function corsHeaders(
   if (origin === null || !isOriginAllowed(origin, env)) return {};
   return {
     "Access-Control-Allow-Origin": origin,
+    "Access-Control-Expose-Headers": EXPOSED_RESPONSE_HEADERS,
     Vary: "Origin",
   };
 }
