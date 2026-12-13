@@ -78,11 +78,11 @@ export interface SyncRequestOptions {
 /**
  * Worker base URL, no trailing slash.
  *
- * TODO(deploy): set after the Worker is deployed —
- * `docs/sync-worker-deploy.md`. While it is empty every call short-circuits with
- * `not-configured` and NO request is attempted.
+ * Deployed per `docs/sync-worker-deploy.md`. While it is empty every call
+ * short-circuits with `not-configured` and NO request is attempted.
  */
-export const SYNC_WORKER_URL = "";
+export const SYNC_WORKER_URL =
+  "https://drplay-sync.nguyentanan-tech.workers.dev";
 
 /** Per-request deadline. A stalled Worker must never hang the sync loop. */
 export const SYNC_REQUEST_TIMEOUT_MS = 15_000;
