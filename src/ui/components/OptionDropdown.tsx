@@ -29,6 +29,16 @@ export interface OptionDropdownProps {
   rootClassName?: string;
   triggerClassName?: string;
   menuClassName?: string;
+  /**
+   * Disables the trigger and refuses to open the menu.
+   *
+   * Additive: every existing caller omits it and behaves exactly as before. Used
+   * by the sync section, whose mode dropdown means nothing while the master
+   * switch (or the whole feature) is unavailable — a control that opens a menu
+   * that cannot take effect is worse than one that says it is unavailable. The
+   * trigger keeps its normal styling; `disabled` only adds the dimming.
+   */
+  disabled?: boolean;
 }
 
 export function OptionDropdown({
@@ -40,6 +50,7 @@ export function OptionDropdown({
   rootClassName = "relative",
   triggerClassName = DEFAULT_TRIGGER_CLASS,
   menuClassName = DEFAULT_MENU_CLASS,
+  disabled = false,
 }: OptionDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -89,12 +100,16 @@ export function OptionDropdown({
       <button
         ref={triggerRef}
         type="button"
+        disabled={disabled}
         aria-expanded={isOpen}
         aria-label={ariaLabel}
         onClick={() => {
+          // A disabled trigger must not queue an open state that would surface
+          // the moment a parent re-enables it.
+          if (disabled) return;
           setIsOpen(!isOpen);
         }}
-        className={triggerClassName}
+        className={`${triggerClassName}${disabled ? " opacity-50 cursor-not-allowed" : ""}`}
       >
         <span className="flex items-center gap-2 min-w-0">
           {currentOption?.leading}

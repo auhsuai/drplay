@@ -20,9 +20,11 @@ import { ShortcutsSection } from "./components/ShortcutsSection";
 import { SkipSegmentsSection } from "./components/SkipSegmentsSection";
 import { UploadSettingsSection } from "./components/UploadSettingsSection";
 import { WatchBarSection } from "./components/WatchBarSection";
+import { SyncSection } from "./components/SyncSection";
 import {
   SETTINGS_GROUP_CLASS,
   SETTINGS_ROW_CLASS,
+  SWITCH_TRACK_CLASS,
   SettingsGroupHeader,
 } from "./components/SettingsGroupHeader";
 
@@ -49,12 +51,17 @@ interface SettingsTabProps {
 }
 
 /**
- * The page is one vertical run of topical groups, in the order a user meets
- * them: where the music is, how it plays, how its cards look, the app's own
- * appearance, its shortcuts, its transfers, its local data, its playback
- * engine, the contact links, and finally the error log. Each group is wrapped
- * in `data-settings-group` so the rows can be located by topic instead of by
- * position.
+ * The page is one vertical run of eleven topical groups, in the order a user
+ * meets them: where the music is, how it plays, how its cards look, the app's
+ * own appearance, its shortcuts, its transfers, its local data, what leaves the
+ * device (sync), its playback engine, the contact links, and finally the error
+ * log. Each group is wrapped in `data-settings-group` so the rows can be located
+ * by topic instead of by position.
+ *
+ * Sync sits after "Data & storage" and before the engine: the group above it
+ * decides what this machine KEEPS, the one below it decides how files PLAY, and
+ * "what this machine PUBLISHES" is the third answer about local state — it is
+ * not a fourth storage button, which is why it is a group of its own.
  *
  * About and the error log are two groups, not one: "who to reach" and "what
  * went wrong" share no reader, and the merged "About & error log" heading was
@@ -66,14 +73,6 @@ interface SettingsTabProps {
  * (`SettingsGroupHeader`) at the same size.
  */
 const GROUP_CLASS = SETTINGS_GROUP_CLASS;
-
-/**
- * The shipped switch track, shared by every toggle row on this page (minimize
- * to tray, metadata fetch, resume playback). One literal string keeps the three
- * switches identical; a per-row copy would drift.
- */
-const SWITCH_TRACK_CLASS =
-  "w-11 h-6 bg-gray-200 dark:bg-[#2A2A2A] peer-focus-visible:ring-2 peer-focus-visible:ring-brand-primary/40 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-primary";
 
 export function SettingsTab({
   theme,
@@ -372,12 +371,20 @@ export function SettingsTab({
             </div>
           </div>
 
-          {/* ---- 8. Playback engine ---------------------------------------- */}
+          {/* ---- 8. Sync ---------------------------------------------------
+              Its own group: "what leaves this device" is a privacy topic, not
+              another data-management button. Turned off, the group still shows
+              the switch and says plainly that nothing moves. */}
+          <div data-settings-group="sync" className={GROUP_CLASS}>
+            <SyncSection />
+          </div>
+
+          {/* ---- 9. Playback engine ---------------------------------------- */}
           <div data-settings-group="engine" className={GROUP_CLASS}>
             <FallbackEngineSection />
           </div>
 
-          {/* ---- 9. About (contact links) ---------------------------------- */}
+          {/* ---- 10. About (contact links) --------------------------------- */}
           <div data-settings-group="about" className={GROUP_CLASS}>
             <SettingsGroupHeader
               title={t("settings.about")}
@@ -386,7 +393,7 @@ export function SettingsTab({
             <CreditsSection />
           </div>
 
-          {/* ---- 10. Error log ---------------------------------------------
+          {/* ---- 11. Error log ---------------------------------------------
               Its own group: the journal is a diagnostic surface, not a credit,
               and it keeps its own copy/clear row. */}
           <div data-settings-group="error-log" className={GROUP_CLASS}>

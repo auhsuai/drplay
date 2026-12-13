@@ -37,6 +37,9 @@ vi.mock("react-i18next", () => {
       t: (key: string, defaultValue?: string) =>
         resolveKey(key) ?? defaultValue ?? key,
     }),
+    // SyncSection reaches `utils/sync/syncSettings`, which imports the real i18n
+    // instance; that module calls `i18n.use(initReactI18next)` at load time.
+    initReactI18next: { type: "3rdParty", init: () => {} },
   };
 });
 

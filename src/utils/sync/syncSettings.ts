@@ -82,8 +82,33 @@ const WRITE_LABEL = "sync-settings-write";
 /** Master switch. Missing/garbage means OFF (sync is opt-in). */
 export const SYNC_ENABLED_KEY = "drplay_sync_enabled";
 
+/**
+ * Fired in THIS window by `setSyncEnabled`.
+ *
+ * The DOM `storage` event never fires for a same-window write, and the running
+ * session reads the master switch ONCE when it binds its schedule
+ * (`useAccountSync`). Without this announcement, flipping the switch in Settings
+ * would keep the old schedule alive until a relaunch: turning sync OFF would
+ * leave the poll pushing, and turning it ON would leave the device without any
+ * timer, so the very first "sync is on now" option did nothing.
+ * Same pattern as `DISPLAY_SETTINGS_CHANGED_EVENT` in `../displaySettings`.
+ */
+export const SYNC_ENABLED_CHANGED_EVENT = "drplay-sync-enabled-changed";
+
 /** "auto" (background) vs "manual" (button only). Missing/garbage = "auto". */
 export const SYNC_MODE_KEY = "drplay_sync_mode";
+
+/**
+ * Fired in THIS window by `setSyncMode`.
+ *
+ * Same reasoning as `SYNC_ENABLED_CHANGED_EVENT`, one level down: the running
+ * session binds its schedule from the mode it read last, so without this
+ * announcement "manual" would leave the poll and the history/unload listeners
+ * alive until the next launch — the one promise the Settings copy makes about
+ * manual mode ("nothing runs behind your back") would be false for the rest of
+ * the session.
+ */
+export const SYNC_MODE_CHANGED_EVENT = "drplay-sync-mode-changed";
 
 /** Per-category sub-switches (one key each, per docs/sync-measurement.md style). */
 export const SYNC_CATEGORY_KEYS = {
@@ -106,6 +131,22 @@ export function isSyncEnabled(): boolean {
   );
 }
 
+/**
+ * Tell an already-running session that the master switch moved.
+ *
+ * Guarded like the sibling dispatchers so a window-less runtime (SSR, a test
+ * that imports this module in node) simply skips it instead of throwing.
+ */
+function dispatchSyncEnabledChanged(): void {
+  if (
+    typeof window === "undefined" ||
+    typeof window.dispatchEvent !== "function"
+  ) {
+    return;
+  }
+  window.dispatchEvent(new Event(SYNC_ENABLED_CHANGED_EVENT));
+}
+
 export function setSyncEnabled(enabled: boolean): void {
   safeLocalStorageSet(
     SYNC_ENABLED_KEY,
@@ -113,6 +154,43 @@ export function setSyncEnabled(enabled: boolean): void {
     WRITE_LABEL,
     LOG_SOURCE,
   );
+  // Only AFTER the value is written: a listener re-reads through
+  // `isSyncEnabled()`, so it must never see the old value.
+  dispatchSyncEnabledChanged();
+}
+
+/**
+ * Subscribe to the master switch, from BOTH directions:
+ *
+ * 1. this window's `setSyncEnabled` (via `SYNC_ENABLED_CHANGED_EVENT`), and
+ * 2. the DOM `storage` event, which fires in every OTHER window of the origin.
+ *
+ * `key === null` (`localStorage.clear()` on logout/reset) is treated as "re-read"
+ * rather than ignored: the switch is gone, and a listener that keeps the old
+ * `true` would claim sync is on for a feature with no configuration left.
+ *
+ * Returns the disposer, which callers MUST run (effect cleanup). A window-less
+ * runtime yields a no-op disposer.
+ */
+export function subscribeSyncEnabled(listener: () => void): () => void {
+  if (
+    typeof window === "undefined" ||
+    typeof window.addEventListener !== "function"
+  ) {
+    return () => {
+      // Nothing was bound: no disposer work to do.
+    };
+  }
+  const handleStorage = (event: StorageEvent): void => {
+    if (event.key !== null && event.key !== SYNC_ENABLED_KEY) return;
+    listener();
+  };
+  window.addEventListener(SYNC_ENABLED_CHANGED_EVENT, listener);
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    window.removeEventListener(SYNC_ENABLED_CHANGED_EVENT, listener);
+    window.removeEventListener("storage", handleStorage);
+  };
 }
 
 export function getSyncMode(): "auto" | "manual" {
@@ -121,8 +199,60 @@ export function getSyncMode(): "auto" | "manual" {
     : "auto";
 }
 
+/**
+ * Tell an already-running session that the mode moved.
+ *
+ * Guarded like its siblings so a window-less runtime (SSR, a test that imports
+ * this module in node) simply skips it instead of throwing.
+ */
+function dispatchSyncModeChanged(): void {
+  if (
+    typeof window === "undefined" ||
+    typeof window.dispatchEvent !== "function"
+  ) {
+    return;
+  }
+  window.dispatchEvent(new Event(SYNC_MODE_CHANGED_EVENT));
+}
+
 export function setSyncMode(mode: "auto" | "manual"): void {
   safeLocalStorageSet(SYNC_MODE_KEY, mode, WRITE_LABEL, LOG_SOURCE);
+  // Only AFTER the value is written: a listener re-reads through
+  // `getSyncMode()`, so it must never see the old value.
+  dispatchSyncModeChanged();
+}
+
+/**
+ * Subscribe to the mode, from BOTH directions: this window's `setSyncMode` (via
+ * `SYNC_MODE_CHANGED_EVENT`) and the DOM `storage` event of another window.
+ *
+ * `key === null` (`localStorage.clear()` on logout/reset) is treated as
+ * "re-read" rather than ignored, exactly like `subscribeSyncEnabled`: the mode
+ * is gone, and a listener that kept the old `"manual"` would promise a schedule
+ * the storage no longer describes.
+ *
+ * Returns the disposer, which callers MUST run (effect cleanup). A window-less
+ * runtime yields a no-op disposer.
+ */
+export function subscribeSyncMode(listener: () => void): () => void {
+  if (
+    typeof window === "undefined" ||
+    typeof window.addEventListener !== "function"
+  ) {
+    return () => {
+      // Nothing was bound: no disposer work to do.
+    };
+  }
+  const handleStorage = (event: StorageEvent): void => {
+    if (event.key !== null && event.key !== SYNC_MODE_KEY) return;
+    listener();
+  };
+  window.addEventListener(SYNC_MODE_CHANGED_EVENT, listener);
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    window.removeEventListener(SYNC_MODE_CHANGED_EVENT, listener);
+    window.removeEventListener("storage", handleStorage);
+  };
 }
 
 /**

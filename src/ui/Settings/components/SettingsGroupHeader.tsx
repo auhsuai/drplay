@@ -26,6 +26,18 @@ export const SETTINGS_GROUP_DESCRIPTION_CLASS =
 export const SETTINGS_GROUP_CLASS = "flex flex-col gap-3";
 
 /**
+ * The shipped switch track, shared by every toggle row on this page (minimize
+ * to tray, metadata fetch, resume playback, and the sync rows).
+ *
+ * One literal string keeps the switches identical; a per-row copy would drift.
+ * Moved here verbatim from `SettingsTab.tsx` when the sync section became the
+ * first toggle group outside that file: NOT one character of the class list
+ * changed, so every switch still paints exactly as before.
+ */
+export const SWITCH_TRACK_CLASS =
+  "w-11 h-6 bg-gray-200 dark:bg-[#2A2A2A] peer-focus-visible:ring-2 peer-focus-visible:ring-brand-primary/40 rounded-full peer peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-primary";
+
+/**
  * One row: label block on the left, control on the right, one horizontal inset.
  *
  * `px-3` is the page's ONLY horizontal inset for row content, and it exists so

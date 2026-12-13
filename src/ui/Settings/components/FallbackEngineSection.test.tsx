@@ -61,11 +61,21 @@ vi.mock("react-i18next", () => {
         return resolved;
       },
     }),
+    // The real SettingsTab (mounted by the integration tests in this file) now
+    // includes SyncSection, which reaches `utils/sync/syncSettings` and therefore
+    // the real i18n instance that calls `i18n.use(initReactI18next)`.
+    initReactI18next: { type: "3rdParty", init: () => {} },
   };
 });
 
 const invokeMock = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+// `isTauri` is part of the same module and the real i18n instance (pulled in by
+// the Settings group) asks it before touching the Tauri bridge. jsdom is not a
+// Tauri webview, so the honest answer is "no" rather than a load-time crash.
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: () => false,
+}));
 
 // Event listeners: `listen` hands back an UnlistenFn and the test pushes
 // payloads through the captured handler, exactly like the real event bus. Two

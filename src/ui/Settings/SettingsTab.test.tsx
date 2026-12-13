@@ -48,6 +48,9 @@ vi.mock("react-i18next", () => {
         return resolved;
       },
     }),
+    // `utils/sync/syncSettings` (reached through SyncSection) imports the real
+    // i18n instance, which calls `i18n.use(initReactI18next)` at module load.
+    initReactI18next: { type: "3rdParty", init: () => {} },
   };
 });
 
@@ -115,6 +118,23 @@ vi.mock("./components/ErrorLogSection", () => ({
 // here exactly like the other child sections.
 vi.mock("./components/FallbackEngineSection", () => ({
   FallbackEngineSection: () => null,
+}));
+
+// The sync panel's state reader taps the shared runner (and Network/Worker
+// configuration) and has its own suite (`hooks/useAccountSyncState.test.ts`).
+// Here the group only has to EXIST in the right place with its master switch, so
+// the reader is a fixed, idle snapshot.
+vi.mock("../../hooks/useAccountSyncState", () => ({
+  useAccountSyncState: () => ({
+    status: { at: null, result: null },
+    isSyncing: false,
+    isConfigured: true,
+    configuredCategories: { settings: true, history: true, collections: true },
+    runNow: vi.fn(() => Promise.resolve()),
+    uploadNow: vi.fn(() => Promise.resolve()),
+    downloadNow: vi.fn(() => Promise.resolve()),
+    deleteCloud: vi.fn(() => Promise.resolve(true)),
+  }),
 }));
 
 // Upload transfer settings: wrap the REAL module (so a click still writes
@@ -623,10 +643,11 @@ describe("SettingsTab upload transfer settings", () => {
   });
 });
 
-// The page is organised as ten topical groups in a fixed order, each one
+// The page is organised as eleven topical groups in a fixed order, each one
 // addressable by data-settings-group so its rows can be asserted in place
 // instead of by global query. About and the error log are two topics (contact
-// links vs. the journal), so they own one group each.
+// links vs. the journal), so they own one group each; sync is its own group
+// because "what leaves this device" is neither storage nor playback.
 const SETTINGS_GROUP_ORDER = [
   "library",
   "playback",
@@ -635,6 +656,7 @@ const SETTINGS_GROUP_ORDER = [
   "shortcuts",
   "uploads",
   "data",
+  "sync",
   "engine",
   "about",
   "error-log",
@@ -663,7 +685,7 @@ describe("SettingsTab groups", () => {
     return element;
   }
 
-  it("renders the ten groups in the approved order", () => {
+  it("renders the eleven groups in the approved order", () => {
     render(<SettingsTab {...baseProps} />);
 
     const rendered = [
@@ -671,6 +693,26 @@ describe("SettingsTab groups", () => {
     ].map((element) => element.getAttribute("data-settings-group"));
 
     expect(rendered).toEqual([...SETTINGS_GROUP_ORDER]);
+  });
+
+  it("puts sync after data and before the playback engine", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    const ids = [...document.querySelectorAll("[data-settings-group]")].map(
+      (element) => element.getAttribute("data-settings-group"),
+    );
+    const syncAt = ids.indexOf("sync");
+    expect(syncAt).toBeGreaterThan(ids.indexOf("data"));
+    expect(syncAt).toBeLessThan(ids.indexOf("engine"));
+
+    // The group carries the master switch: "off" has to be reachable from the
+    // page, not only from storage.
+    expect(
+      within(group("sync")).getByRole("checkbox", {
+        name: en.settings.sync_enable,
+      }),
+    ).toBeTruthy();
+    expect(within(group("sync")).getByText(en.settings.sync_desc)).toBeTruthy();
   });
 
   it("keeps the metadata toggle inside the library group", () => {
@@ -776,10 +818,10 @@ describe("SettingsTab groups", () => {
     const headings = [
       ...document.querySelectorAll<HTMLElement>("[data-settings-group] h2"),
     ];
-    // library, playback, song-card, appearance, uploads, data, about. Shortcuts
-    // is a disclosure (its label is an h3), engine and error-log are stubbed
-    // here; all three are covered by their own test files.
-    expect(headings).toHaveLength(7);
+    // library, playback, song-card, appearance, uploads, data, sync, about.
+    // Shortcuts is a disclosure (its label is an h3), engine and error-log are
+    // stubbed here; all three are covered by their own test files.
+    expect(headings).toHaveLength(8);
 
     const first = headings[0];
     if (first === undefined) throw new Error("expected group headings");

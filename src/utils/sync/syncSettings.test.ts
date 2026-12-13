@@ -10,7 +10,9 @@ import {
   MACHINE_KEYS,
   SKIP_KEYS,
   SYNC_ENABLED_KEY,
+  SYNC_ENABLED_CHANGED_EVENT,
   SYNC_MODE_KEY,
+  SYNC_MODE_CHANGED_EVENT,
   SYNC_CATEGORY_KEYS,
   TOKEN_KEYS,
   applySyncedSettings,
@@ -22,6 +24,8 @@ import {
   setSyncCategoryEnabled,
   setSyncEnabled,
   setSyncMode,
+  subscribeSyncEnabled,
+  subscribeSyncMode,
 } from "./syncSettings";
 import { captureError } from "../errorLog";
 import i18n from "../../i18n";
@@ -72,6 +76,55 @@ describe("sync enabled / mode / category switches", () => {
     expect(isSyncEnabled()).toBe(false);
   });
 
+  it("announces every master-switch write in THIS window", () => {
+    // The running session reads the switch once per schedule; a DOM `storage`
+    // event never fires for a same-window write, so the setter has to say it.
+    const listener = vi.fn();
+    window.addEventListener(SYNC_ENABLED_CHANGED_EVENT, listener);
+
+    setSyncEnabled(true);
+    setSyncEnabled(false);
+
+    window.removeEventListener(SYNC_ENABLED_CHANGED_EVENT, listener);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the announcement name stable (it is a cross-module contract)", () => {
+    expect(SYNC_ENABLED_CHANGED_EVENT).toBe("drplay-sync-enabled-changed");
+  });
+
+  it("notifies subscribers from this window, another window, and a full clear", () => {
+    const listener = vi.fn();
+    const dispose = subscribeSyncEnabled(listener);
+
+    // 1) This window: the setter's own announcement.
+    setSyncEnabled(true);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // 2) Another window: the DOM `storage` event for OUR key only.
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: SYNC_MODE_KEY, newValue: "manual" }),
+    );
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: SYNC_ENABLED_KEY, newValue: "false" }),
+    );
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    // 3) `localStorage.clear()` (logout/reset) reports key === null: the switch
+    //    is gone, so the listener must re-read instead of keeping `true`.
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    // The disposer really unbinds both channels (effect cleanup contract).
+    dispose();
+    setSyncEnabled(false);
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: SYNC_ENABLED_KEY }),
+    );
+    expect(listener).toHaveBeenCalledTimes(3);
+  });
+
   it("defaults the mode to auto and rejects garbage", () => {
     expect(getSyncMode()).toBe("auto");
     localStorage.setItem(SYNC_MODE_KEY, "sometimes");
@@ -81,6 +134,61 @@ describe("sync enabled / mode / category switches", () => {
     expect(getSyncMode()).toBe("manual");
     setSyncMode("auto");
     expect(getSyncMode()).toBe("auto");
+  });
+
+  it("announces every mode write in THIS window, after the value is stored", () => {
+    // The running schedule is keyed on the mode it read last: without this
+    // announcement "manual" would keep the poll and history listeners alive until
+    // the next launch. A DOM `storage` event never fires for a local write.
+    const seen: (string | null)[] = [];
+    const listener = vi.fn(() => {
+      seen.push(localStorage.getItem(SYNC_MODE_KEY));
+    });
+    window.addEventListener(SYNC_MODE_CHANGED_EVENT, listener);
+
+    setSyncMode("manual");
+    setSyncMode("auto");
+
+    window.removeEventListener(SYNC_MODE_CHANGED_EVENT, listener);
+    expect(listener).toHaveBeenCalledTimes(2);
+    // A listener re-reads through `getSyncMode()`, so it must never observe the
+    // old value.
+    expect(seen).toEqual(["manual", "auto"]);
+  });
+
+  it("keeps the mode announcement name stable (it is a cross-module contract)", () => {
+    expect(SYNC_MODE_CHANGED_EVENT).toBe("drplay-sync-mode-changed");
+  });
+
+  it("notifies mode subscribers from this window, another window, and a full clear", () => {
+    const listener = vi.fn();
+    const dispose = subscribeSyncMode(listener);
+
+    // 1) This window: the setter's own announcement.
+    setSyncMode("manual");
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    // 2) Another window: the DOM `storage` event for OUR key only (a master
+    //    switch write is not a mode change).
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: SYNC_ENABLED_KEY, newValue: "true" }),
+    );
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.dispatchEvent(
+      new StorageEvent("storage", { key: SYNC_MODE_KEY, newValue: "auto" }),
+    );
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    // 3) `localStorage.clear()` (logout/reset) reports key === null: the mode is
+    //    gone, so the listener must re-read instead of keeping "manual".
+    window.dispatchEvent(new StorageEvent("storage", { key: null }));
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    // The disposer really unbinds both channels (effect cleanup contract).
+    dispose();
+    setSyncMode("manual");
+    window.dispatchEvent(new StorageEvent("storage", { key: SYNC_MODE_KEY }));
+    expect(listener).toHaveBeenCalledTimes(3);
   });
 
   it("defaults every category to enabled and round-trips each one", () => {
