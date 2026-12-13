@@ -46,6 +46,22 @@ export interface KvRow {
   key: string;
   value: unknown;
 }
+/**
+ * Row shape of the `favorites` / `favoritesV2` tables: a Track stored FLAT
+ * (`title`/`artist`/... at the top level, never nested under `track`) plus the
+ * owning account and the sync stamps.
+ *
+ * `updatedAt` (`deleted` = tombstone) is a plain optional property with NO
+ * index, so an older row simply reads back without it — no Dexie version bump
+ * and no migration (same precedent as `RecentTrackRow.watchPosition`).
+ */
+export type FavoriteTableRow = Track & {
+  userEmail: string;
+  createdAt?: number | undefined;
+  updatedAt?: number | undefined;
+  deleted?: boolean | undefined;
+};
+
 export interface PlaylistRow {
   id: string;
   name: string;
@@ -55,6 +71,20 @@ export interface PlaylistRow {
   // Pinned playlists sort first in the sidebar (display-only flag, no index).
   pinned?: boolean | undefined;
   userEmail: string;
+  /**
+   * Last local write (epoch ms), the stamp the sync merge compares for
+   * "newer wins". A plain optional property with NO index, so rows written
+   * before the sync feature simply read back as "unknown" — no Dexie version
+   * bump (same precedent as `RecentTrackRow.watchPosition`).
+   */
+  updatedAt?: number | undefined;
+  /**
+   * Sync tombstone: the row is kept (reads hide it) so the deletion can be
+   * advertised to the other devices, and pruned once it is older than
+   * `TOMBSTONE_MAX_AGE_MS` (utils/sync/syncRows#pruneLocalTombstones).
+   * Optional + unindexed for the same reason as `updatedAt`.
+   */
+  deleted?: boolean | undefined;
 }
 export interface RecentTrackRow {
   id: string;
@@ -72,6 +102,17 @@ export interface RecentTrackRow {
   watchPosition?: number | undefined;
   /** Engine duration (seconds) at that same flush, for the ratio. */
   watchDuration?: number | undefined;
+  /**
+   * Epoch ms of the last watch POSITION write for this row (not the play
+   * time). The watch-history sync merge is last-write-wins on this stamp
+   * (`utils/sync/syncDocs#recentTrackStamp`), so a play (`createdAt`) must not
+   * make an old position look fresh.
+   *
+   * Plain optional property, NO index ⇒ no Dexie version bump (same precedent
+   * as `watchPosition` above); rows written before it read back as undefined
+   * and the collector falls back to `createdAt`.
+   */
+  watchUpdatedAt?: number | undefined;
 }
 /**
  * One in-flight resumable upload, persisted so a restart can CONTINUE it
@@ -261,10 +302,10 @@ export class DriveDatabase extends Dexie {
   // code keeps talking to db.files.
   files!: Table<DriveFile, [string, string]>;
   syncState!: Table<SyncState, string>; // Primary key is 'key'
-  favorites!: Table<
-    Track & { userEmail: string; createdAt?: number },
-    [string, string]
-  >; // Compound PK [userEmail+id] (schema v7)
+  // `updatedAt` / `deleted` are the sync stamps (optional, NOT indexed ⇒ no
+  // version bump — Dexie persists plain properties and only a new INDEX needs
+  // a new schema version; same precedent as UploadSessionRow.fileId).
+  favorites!: Table<FavoriteTableRow, [string, string]>; // Compound PK [userEmail+id] (schema v7)
   errorLogs!: Table<ErrorLogEntry, string>; // Primary key is 'id', index on 'ts'
   kv!: Table<KvRow, string>;
   playlists!: Table<PlaylistRow, string>;
@@ -279,10 +320,7 @@ export class DriveDatabase extends Dexie {
   recentTracksV2!: Table<RecentTrackRow, [string, string]>;
   playCountsV2!: Table<PlayCountRow, [string, string]>;
   folderVisitsV2!: Table<FolderVisitRow, [string, string]>;
-  favoritesV2!: Table<
-    Track & { userEmail: string; createdAt?: number },
-    [string, string]
-  >;
+  favoritesV2!: Table<FavoriteTableRow, [string, string]>;
   filesV2!: Table<DriveFile, [string, string]>; // [userEmail+id] PK (schema v10)
 
   constructor() {

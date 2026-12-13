@@ -149,6 +149,76 @@ describe("useTheme class application (B15-6 behavioral guard)", () => {
   });
 });
 
+// Sync feature: a theme pulled from the cloud is written to localStorage by
+// `applySyncedSettings` and announced with the same-window `drplay-theme-changed`
+// event (the DOM `storage` event never fires for a same-window write). Without
+// these listeners the synced value would only take effect after a reload.
+describe("useTheme listens for external theme changes", () => {
+  it("re-reads the theme on a cross-window storage event for drplay_theme", () => {
+    installMatchMedia(false);
+    const { result } = renderHook(() => useTheme());
+    expect(result.current.theme).toBe("system");
+
+    localStorage.setItem("drplay_theme", "dark");
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "drplay_theme",
+          newValue: "dark",
+        }),
+      );
+    });
+
+    expect(result.current.theme).toBe("dark");
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+  });
+
+  it("re-reads the theme on the drplay-theme-changed event", () => {
+    installMatchMedia(false);
+    const { result } = renderHook(() => useTheme());
+    expect(result.current.theme).toBe("system");
+
+    localStorage.setItem("drplay_theme", "light");
+    act(() => {
+      window.dispatchEvent(new Event("drplay-theme-changed"));
+    });
+
+    expect(result.current.theme).toBe("light");
+    expect(document.documentElement.classList.contains("light")).toBe(true);
+  });
+
+  it("ignores storage events for other keys", () => {
+    installMatchMedia(false);
+    const { result } = renderHook(() => useTheme());
+
+    localStorage.setItem("drplay_theme", "dark");
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: "drplay_language",
+          newValue: "vi",
+        }),
+      );
+    });
+
+    expect(result.current.theme).toBe("system");
+  });
+
+  it("detaches both listeners on unmount", () => {
+    installMatchMedia(false);
+    const { result, unmount } = renderHook(() => useTheme());
+    unmount();
+
+    localStorage.setItem("drplay_theme", "dark");
+    act(() => {
+      window.dispatchEvent(new Event("drplay-theme-changed"));
+    });
+
+    // State is frozen after unmount: no act() warning, no update.
+    expect(result.current.theme).toBe("system");
+  });
+});
+
 // B20-3: applyStoredTheme is the pre-mount bootstrap entry point used by
 // main.tsx BEFORE createRoot — it must share the hook's read/resolve logic
 // (same contract: dark | system+matchMedia | invalid/throwing -> system).

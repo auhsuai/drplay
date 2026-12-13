@@ -118,6 +118,12 @@ export async function recordPlay(track: Track) {
           ...(existing?.watchDuration !== undefined
             ? { watchDuration: existing.watchDuration }
             : undefined),
+          // Same reason as the two fields above: the row is re-put on every
+          // play, and a wiped watch stamp would make the carried-forward
+          // position look newer than it is in the sync merge.
+          ...(existing?.watchUpdatedAt !== undefined
+            ? { watchUpdatedAt: existing.watchUpdatedAt }
+            : undefined),
         });
         await pruneRecentTracks(email);
 
@@ -171,6 +177,10 @@ export async function recordWatchPosition(
     await db.recentTracks.update([getCurrentUserEmail(), trackId], {
       watchPosition: positionSec,
       watchDuration: durationSec,
+      // LWW clock for the watch-history sync merge: this is the moment the
+      // POSITION was written, which is what the other devices compare. Without
+      // it a position flushed minutes ago would look as fresh as the play.
+      watchUpdatedAt: Date.now(),
     });
   } catch (e: unknown) {
     // A failed write must never break playback — log with context and move on.

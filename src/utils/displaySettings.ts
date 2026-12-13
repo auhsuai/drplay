@@ -24,19 +24,21 @@ export type WatchBarLocation =
 
 // One key per preference on purpose: a single JSON blob would have to be parsed
 // on every read, and one corrupt field would reset every toggle.
-const WATCH_BAR_MEDIA_KEYS: Record<WatchBarMedia, string> = {
+// Exported for the sync settings allowlist (utils/sync/syncSettings), which must
+// name the exact same strings — one source instead of two copies.
+export const WATCH_BAR_MEDIA_KEYS: Record<WatchBarMedia, string> = {
   audio: "drplay_watch_bar_audio",
   video: "drplay_watch_bar_video",
 };
 
-const WATCH_BAR_LOCATION_KEYS: Record<WatchBarLocation, string> = {
+export const WATCH_BAR_LOCATION_KEYS: Record<WatchBarLocation, string> = {
   recentFiles: "drplay_watch_bar_recent_files",
   recentlyAdded: "drplay_watch_bar_recently_added",
   myDrive: "drplay_watch_bar_my_drive",
   liked: "drplay_watch_bar_liked",
 };
 
-const RESUME_PLAYBACK_KEY = "drplay_resume_from_last_position";
+export const RESUME_PLAYBACK_KEY = "drplay_resume_from_last_position";
 
 // Forwarded by the `storage` listener below: a change to any of OUR keys is a
 // reason to re-render a view, every other key is not.

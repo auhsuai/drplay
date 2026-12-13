@@ -1,6 +1,11 @@
 import { safeLocalStorageGet, safeLocalStorageSet } from "../storageKeys";
 
-const STORAGE_KEY = "drplay_metadata_fetch_enabled";
+/**
+ * The metadata-fetch toggle key. Exported (instead of a module-private literal)
+ * so the sync settings allowlist (`utils/sync/syncSettings`) names the exact
+ * same string — one source instead of two copies.
+ */
+export const METADATA_FETCH_STORAGE_KEY = "drplay_metadata_fetch_enabled";
 
 // Reader mirrors loadMinimizeToTrayState (appUiState): missing/blocked key
 // (first launch) defaults to fetching ENABLED; only the literal 'true' means
@@ -11,7 +16,7 @@ const STORAGE_KEY = "drplay_metadata_fetch_enabled";
 // key.
 export function isMetadataFetchEnabled(): boolean {
   const saved = safeLocalStorageGet(
-    STORAGE_KEY,
+    METADATA_FETCH_STORAGE_KEY,
     "metadata-fetch-read",
     "metadataSettings",
   );
@@ -20,7 +25,7 @@ export function isMetadataFetchEnabled(): boolean {
 
 export function setMetadataFetchEnabled(enabled: boolean): void {
   safeLocalStorageSet(
-    STORAGE_KEY,
+    METADATA_FETCH_STORAGE_KEY,
     String(enabled),
     "metadata-fetch-write",
     "metadataSettings",
@@ -54,7 +59,7 @@ export function subscribeMetadataFetchEnabled(
     };
   }
   const handleStorage = (event: StorageEvent): void => {
-    if (event.key !== STORAGE_KEY) return;
+    if (event.key !== METADATA_FETCH_STORAGE_KEY) return;
     listener();
   };
   window.addEventListener("storage", handleStorage);

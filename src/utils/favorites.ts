@@ -3,6 +3,7 @@ import { db } from "../db/db";
 import { showErrorToast } from "./simpleToast";
 import { captureError } from "./errorLog";
 import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "./storageKeys";
+import { isSyncEnabled } from "./sync/syncSettings";
 import i18n from "../i18n";
 
 const FAV_MODULE = "favorites";
@@ -43,8 +44,11 @@ export async function getFavorites(): Promise<Track[]> {
   }
   try {
     const favs = await db.favorites.where("userEmail").equals(email).toArray();
-    // Sort descending by createdAt to simulate unshift
-    return favs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    // Sync tombstones (`deleted: true`) are bookkeeping, not favorites: the
+    // deletion must keep travelling while the row must not read back.
+    return favs
+      .filter((row) => row.deleted !== true)
+      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   } catch (e: unknown) {
     await captureError({
       level: "error",
@@ -71,14 +75,19 @@ export async function addFavorite(track: Track): Promise<void> {
       // Compound PK [userEmail+id] (schema v7): guard must not see another
       // user's favorite of the same track as "already exists".
       const existing = await db.favorites.get([email, track.id]);
-      if (!existing) {
-        await db.favorites.put({
-          ...track,
-          userEmail: email,
-          createdAt: Date.now(),
-        });
-        window.dispatchEvent(new CustomEvent(FAVORITES_UPDATED_EVENT));
-      }
+      // A live row is untouched (unchanged behaviour). A TOMBSTONE — the row a
+      // synced removal left behind — is resurrected: the put below replaces the
+      // whole object, so the `deleted` flag cannot survive it.
+      if (existing !== undefined && existing.deleted !== true) return;
+      const now = Date.now();
+      await db.favorites.put({
+        ...track,
+        userEmail: email,
+        createdAt: now,
+        // Sync stamp (LWW clock). A brand-new favorite is its own last write.
+        updatedAt: now,
+      });
+      window.dispatchEvent(new CustomEvent(FAVORITES_UPDATED_EVENT));
     });
   } catch (e: unknown) {
     await captureError({
@@ -104,6 +113,23 @@ export async function removeFavorite(trackId: string): Promise<void> {
   try {
     // Compound PK [userEmail+id] (schema v7): delete only this user's row,
     // never another user's favorite of the same track.
+    //
+    // With sync ON the removal becomes a TOMBSTONE instead: a deleted row
+    // leaves nothing to advertise, so the deletion could never reach the other
+    // devices (and the next pull would resurrect the favorite). With sync OFF
+    // (the default) the row is really deleted, exactly as before.
+    if (isSyncEnabled()) {
+      const existing = await db.favorites.get([email, trackId]);
+      if (existing !== undefined) {
+        await db.favorites.put({
+          ...existing,
+          deleted: true,
+          updatedAt: Date.now(),
+        });
+        window.dispatchEvent(new CustomEvent(FAVORITES_UPDATED_EVENT));
+      }
+      return;
+    }
     await db.favorites.delete([email, trackId]);
     window.dispatchEvent(new CustomEvent(FAVORITES_UPDATED_EVENT));
   } catch (e: unknown) {
@@ -123,9 +149,10 @@ export async function isFavorite(trackId: string): Promise<boolean> {
   if (!email) return false;
   try {
     // Compound PK [userEmail+id] (schema v7): must not report another user's
-    // favorite of the same track as liked by the current user.
+    // favorite of the same track as liked by the current user. A sync tombstone
+    // is a REMOVED favorite, so it reads as "not favorited".
     const fav = await db.favorites.get([email, trackId]);
-    return !!fav;
+    return fav !== undefined && fav.deleted !== true;
   } catch (e: unknown) {
     await captureError({
       level: "warn",

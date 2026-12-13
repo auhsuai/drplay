@@ -1041,6 +1041,35 @@ describe("history watch position (Recent Files resume bar)", () => {
     expect(t2?.watchDuration).toBeUndefined();
   });
 
+  // Sync LWW clock: `watchUpdatedAt` is the ONLY stamp the watch-history merge
+  // compares (createdAt is the play time, not the position time). Without it a
+  // position written minutes ago looks as fresh as the play itself.
+  it("recordWatchPosition stamps watchUpdatedAt with a finite epoch ms", async () => {
+    await recordPlay(TRACK);
+    const before = Date.now();
+
+    await recordWatchPosition(TRACK.id, 95, 300);
+
+    const row = await db.recentTracks.get(["default", TRACK.id]);
+    expect(Number.isFinite(row?.watchUpdatedAt)).toBe(true);
+    expect(row?.watchUpdatedAt).toBeGreaterThanOrEqual(before);
+    expect(row?.watchUpdatedAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("recordPlay carries watchUpdatedAt forward across its delete+put", async () => {
+    await recordPlay(TRACK);
+    await recordWatchPosition(TRACK.id, 123, 456);
+    const stamp = (await db.recentTracks.get(["default", TRACK.id]))
+      ?.watchUpdatedAt;
+
+    // The row is deleted and re-put on replay; a wiped stamp would make the
+    // carried-forward position look newer than it is in the sync merge.
+    await recordPlay(TRACK);
+
+    const row = await db.recentTracks.get(["default", TRACK.id]);
+    expect(row?.watchUpdatedAt).toBe(stamp);
+  });
+
   it("recordWatchPosition is scoped to the current user email", async () => {
     setUser("a@x.com");
     await recordPlay(TRACK);

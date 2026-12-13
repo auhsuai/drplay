@@ -236,6 +236,56 @@ describe("favorites (Dexie-backed)", () => {
   });
 });
 
+// Sync gate (feature "sync cài đặt + lịch sử qua R2 + Worker"): with sync ON a
+// removal must leave a TOMBSTONE (`deleted: true`) so the delete reaches the
+// other devices; with sync OFF (the default) the row is really deleted, exactly
+// as before. The literal key is asserted here on purpose — it is the SSOT that
+// syncSettings.ts exports, and a rename must break this test.
+describe("favorites with sync enabled (tombstones)", () => {
+  it("removeFavorite leaves a tombstone the reads hide", async () => {
+    setUser(EMAIL_A);
+    await addFavorite(track("1"));
+    const before = Date.now();
+    localStorage.setItem("drplay_sync_enabled", "true");
+
+    await removeFavorite("1");
+
+    const row = store.get([EMAIL_A, "1"]);
+    expect(row).toBeDefined();
+    expect(row?.deleted).toBe(true);
+    expect(row?.updatedAt).toEqual(expect.any(Number));
+    expect(row?.updatedAt).toBeGreaterThanOrEqual(before);
+    // The tombstone must not read back as a favorite.
+    expect(await getFavorites()).toEqual([]);
+    expect(await isFavorite("1")).toBe(false);
+  });
+
+  it("addFavorite resurrects a tombstoned track", async () => {
+    setUser(EMAIL_A);
+    await addFavorite(track("1"));
+    localStorage.setItem("drplay_sync_enabled", "true");
+    await removeFavorite("1");
+    expect(store.get([EMAIL_A, "1"])?.deleted).toBe(true);
+
+    await addFavorite(track("1"));
+
+    expect(store.get([EMAIL_A, "1"])?.deleted).toBeUndefined();
+    expect((await getFavorites()).map((t) => t.id)).toEqual(["1"]);
+    expect(await isFavorite("1")).toBe(true);
+  });
+
+  it("removeFavorite still deletes the row when sync is OFF (unchanged behaviour)", async () => {
+    setUser(EMAIL_A);
+    await addFavorite(track("1"));
+    localStorage.removeItem("drplay_sync_enabled");
+
+    await removeFavorite("1");
+
+    expect(store.get([EMAIL_A, "1"])).toBeUndefined();
+    expect(await getFavorites()).toEqual([]);
+  });
+});
+
 describe("favorites sentinel guard (no real email resolved yet)", () => {
   // getCurrentUserEmail() (storageKeys.ts) returns the shared "default"
   // sentinel while USER_EMAIL_KEY is missing — the login window before the
