@@ -7,6 +7,14 @@
 Branch: `fix/pending-issues`
 Ngày đo: 2026-12-13
 
+> **ẢNH CHỤP SLICE 0.** Số đo và danh sách key dưới đây đúng tại thời điểm đo.
+> Sau khi feature hoàn tất, hai chỗ đã thay đổi và được ghi lại ở
+> `docs/sync-r2-design.md`:
+> - `db.ts` đã có `RecentTrackDocRow.watchUpdatedAt` (lúc đo còn là dự kiến);
+> - feature thêm ~12 key `drplay_sync_*` (MACHINE-ONLY) ⇒ tổng key hiện tại
+>   nhiều hơn 47, nhưng allowlist SYNCABLE vẫn đúng **14**.
+> Khi cần con số hiện hành, đọc `docs/sync-r2-design.md` §8–§9 trước.
+
 ---
 
 ## 1. Cách đo
