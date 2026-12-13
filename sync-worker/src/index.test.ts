@@ -870,12 +870,48 @@ describe("CORS", () => {
     expect(response.headers.get("Access-Control-Allow-Methods")).toBe(
       "GET,PUT,DELETE,OPTIONS",
     );
-    expect(response.headers.get("Access-Control-Allow-Headers")).toBe(
-      "Authorization,Content-Type,If-Match,If-None-Match",
-    );
+    expect(response.headers.get("Access-Control-Allow-Headers")).not.toBeNull();
     expect(response.headers.get("Access-Control-Max-Age")).toBe("600");
     expect(bucket.calls).toEqual([]);
   });
+
+  // Same contract as the http.ts constants: this is what the browser compares
+  // against the request headers, so each one is asserted by name.
+  const NON_SAFELISTED_CLIENT_HEADERS = [
+    "Authorization",
+    "Content-Type",
+    "If-Match",
+    "If-None-Match",
+    "Cache-Control",
+  ] as const;
+
+  it.each(NON_SAFELISTED_CLIENT_HEADERS)(
+    "allows the non-safelisted client header %s on preflight",
+    async (header) => {
+      const { env, deps } = setup();
+
+      const response = await handleRequest(
+        workerRequest("/v1/settings", {
+          method: "OPTIONS",
+          headers: {
+            Origin: "http://tauri.localhost",
+            "Access-Control-Request-Method": "PUT",
+          },
+        }),
+        env,
+        deps,
+      );
+
+      const allowHeaders = response.headers.get("Access-Control-Allow-Headers");
+      const allowed = (allowHeaders ?? "")
+        .split(",")
+        .map((entry) => entry.trim().toLowerCase());
+      expect(
+        allowed,
+        `Access-Control-Allow-Headers is missing "${header}": the browser blocks the request at preflight`,
+      ).toContain(header.toLowerCase());
+    },
+  );
 
   it("rejects a preflight from an unknown Origin with 403", async () => {
     const { env, deps } = setup();

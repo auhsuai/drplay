@@ -151,11 +151,14 @@ Test tay:
    thể kiểm trực tiếp bằng response của request thật trong tab Network (mục
    "Response Headers"), không cần tự gọi `fetch` (tự gọi phải tự gắn
    `Authorization`, tức là phải có token trong console — không nên làm).
-9. Kiểm tra preflight: request thật của app gửi kèm `Cache-Control: no-cache`,
-   nhưng `Access-Control-Allow-Headers` của Worker hiện chỉ có
-   `Authorization,Content-Type,If-Match,If-None-Match`
-   (`sync-worker/src/http.ts:30-31`). Nếu DevTools báo lỗi CORS ở preflight, thêm
-   `Cache-Control` vào danh sách đó rồi `deploy` lại.
+9. Kiểm tra preflight: request thật của app gửi kèm `Cache-Control: no-cache`
+   (và `Authorization`, `If-Match`/`If-None-Match`) — **không** header nào
+   trong số đó là CORS-safelisted. Nếu DevTools báo lỗi CORS/preflight, mở
+   response của request `OPTIONS` và kiểm `access-control-allow-headers` **phải
+   có đủ 5 header**: `Authorization`, `Content-Type`, `If-Match`,
+   `If-None-Match`, `Cache-Control` (`sync-worker/src/http.ts`,
+   `PREFLIGHT_ALLOW_HEADERS`). Thiếu một header = browser chặn request =
+   toàn bộ sync chết; sửa Worker rồi `deploy` lại.
 
 Nếu bước 4 không thấy object: xem log Worker (`npx.cmd wrangler@4 tail`) —
 Worker chỉ log mã lỗi + route, không log token/email/hash.

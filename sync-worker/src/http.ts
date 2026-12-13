@@ -27,8 +27,16 @@ export const DEFAULT_ALLOWED_ORIGINS = [
 ] as const;
 
 export const PREFLIGHT_ALLOW_METHODS = "GET,PUT,DELETE,OPTIONS";
+/**
+ * Every request header the app sends that is NOT CORS-safelisted must appear
+ * here, otherwise the browser fails the preflight and the request never leaves
+ * the webview — a dead sync that unit tests with a fake `fetch` cannot see.
+ * `Cache-Control` in particular is sent as `no-cache` on every request
+ * (`src/utils/sync/syncClient.ts`) and is not safelisted. Adding a header on
+ * the client therefore means adding it here in the same change.
+ */
 export const PREFLIGHT_ALLOW_HEADERS =
-  "Authorization,Content-Type,If-Match,If-None-Match";
+  "Authorization,Content-Type,If-Match,If-None-Match,Cache-Control";
 export const PREFLIGHT_MAX_AGE = "600";
 
 /**

@@ -144,11 +144,35 @@ describe("CORS", () => {
 
   it("exposes the preflight contract constants", () => {
     expect(PREFLIGHT_ALLOW_METHODS).toBe("GET,PUT,DELETE,OPTIONS");
-    expect(PREFLIGHT_ALLOW_HEADERS).toBe(
-      "Authorization,Content-Type,If-Match,If-None-Match",
-    );
     expect(PREFLIGHT_MAX_AGE).toBe("600");
   });
+
+  /**
+   * Every request header the app sends that is NOT CORS-safelisted must be
+   * listed, otherwise the browser fails the preflight and the (fake fetch)
+   * unit tests here never notice. Membership is asserted header by header so
+   * a missing entry names itself instead of producing a string diff.
+   */
+  const CLIENT_NON_SAFELISTED_HEADERS = [
+    "Authorization",
+    "Content-Type",
+    "If-Match",
+    "If-None-Match",
+    "Cache-Control",
+  ] as const;
+
+  it.each(CLIENT_NON_SAFELISTED_HEADERS)(
+    "allows the non-safelisted client header %s",
+    (header) => {
+      const allowed = PREFLIGHT_ALLOW_HEADERS.split(",").map((entry) =>
+        entry.trim().toLowerCase(),
+      );
+      expect(
+        allowed,
+        `PREFLIGHT_ALLOW_HEADERS is missing "${header}": the browser would block every request at preflight`,
+      ).toContain(header.toLowerCase());
+    },
+  );
 });
 
 describe("jsonResponse", () => {

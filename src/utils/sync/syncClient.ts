@@ -308,6 +308,11 @@ export async function getDoc<T>(
   const headers: Record<string, string> = {
     Authorization: `Bearer ${token}`,
     // Revalidate every time: a cached 200 would hide the other device's write.
+    // `Cache-Control` is NOT CORS-safelisted (same for `Authorization`,
+    // `If-Match`, `If-None-Match` below), so it must also be listed in the
+    // Worker's `PREFLIGHT_ALLOW_HEADERS` (`sync-worker/src/http.ts`). A new
+    // header added here needs the Worker changed in the same commit, otherwise
+    // the browser fails the preflight and every sync request dies.
     "Cache-Control": "no-cache",
   };
   if (options?.etag !== undefined) {

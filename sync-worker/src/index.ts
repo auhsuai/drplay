@@ -1,10 +1,13 @@
 /**
  * drplay sync Worker: the only component that holds R2 access.
  *
- * Routes (exactly four, everything else 404):
+ * Routes (three paths; methods GET, PUT, DELETE; everything else 404):
  *   GET|PUT    /v1/settings
  *   GET|PUT    /v1/history?part=watch|collections   (missing part => watch)
  *   DELETE     /v1/all
+ *
+ * (Preflight `OPTIONS` is answered for all three paths, but it is not part of
+ * the route contract: it never reaches the bucket or the token verifier.)
  *
  * The client never sends an R2 key: keys are derived here from the verified
  * Google identity, so a request can only ever touch `users/<hash>/`.
