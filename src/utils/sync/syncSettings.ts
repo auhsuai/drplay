@@ -538,18 +538,85 @@ const WATCH_BAR_LOCATION_ENTRIES: readonly {
   { key: WATCH_BAR_LOCATION_KEYS.liked, location: "liked" },
 ];
 
-type ApplyOutcome = "live" | "deferred" | "invalid";
+/** What ONE allowlisted value would do: change now, change next launch, or nothing. */
+export type SettingValueClass = "live" | "deferred" | "invalid";
+
+/**
+ * Classify ONE value for ONE allowlisted key. PURE: no writes, no side effects.
+ *
+ * This is the ONLY place that knows which values each key accepts. `applyOne`
+ * writes through it and the settings IMPORT path (`./syncTransfer`) plans
+ * through it, so a value a cloud document could apply is exactly a value a
+ * local file could apply — one table, not two that can drift apart.
+ *
+ * A key outside the allowlist (or allowlisted with no handler) classifies as
+ * `invalid`: callers must drop it, never write it blindly.
+ */
+export function classifySettingValue(
+  key: string,
+  value: string,
+): SettingValueClass {
+  if (key === THEME_STORAGE_KEY) {
+    return THEME_VALUES.includes(value) ? "live" : "invalid";
+  }
+
+  if (key === LANGUAGE_KEY) {
+    return SUPPORTED_LANGUAGES.includes(value) ? "live" : "invalid";
+  }
+
+  if (key === METADATA_FETCH_STORAGE_KEY) {
+    return parseStoredBoolean(value) === null ? "invalid" : "live";
+  }
+
+  if (key === RESUME_PLAYBACK_KEY) {
+    return parseStoredBoolean(value) === null ? "invalid" : "live";
+  }
+
+  for (const entry of WATCH_BAR_MEDIA_ENTRIES) {
+    if (entry.key !== key) continue;
+    return parseStoredBoolean(value) === null ? "invalid" : "live";
+  }
+
+  for (const entry of WATCH_BAR_LOCATION_ENTRIES) {
+    if (entry.key !== key) continue;
+    return parseStoredBoolean(value) === null ? "invalid" : "live";
+  }
+
+  if (DEFERRED_KEY_SET.has(key)) {
+    // Deferred keys carry opaque module-owned payloads (a JSON chord table, the
+    // sort choice, the skip map), so any string is acceptable here; the owning
+    // module validates its own shape at startup.
+    return "deferred";
+  }
+
+  // Allowlisted but with no handler: a programming mistake, treated like an
+  // invalid value (dropped, counted) rather than written somewhere blindly.
+  return "invalid";
+}
 
 /**
  * Apply ONE allowlisted setting.
  *
- * LIVE keys go through their owning module's setter, so the usual side effects
- * (the display-settings event, the same-window theme announcement) happen
- * exactly as if the user had flipped the toggle.
+ * The VALUE TABLE is not repeated here: `classifySettingValue` decides whether
+ * (and when) the value is acceptable, and this function only performs the write
+ * for the class it returned. LIVE keys go through their owning module's setter,
+ * so the usual side effects (the display-settings event, the same-window theme
+ * announcement) happen exactly as if the user had flipped the toggle.
  */
-function applyOne(key: string, value: string): ApplyOutcome {
+function applyOne(key: string, value: string): SettingValueClass {
+  const outcome = classifySettingValue(key, value);
+  if (outcome === "invalid") return "invalid";
+
+  if (outcome === "deferred") {
+    // Storage only: the owning module reads it at startup.
+    safeLocalStorageSet(storageKeyFor(key), value, WRITE_LABEL, LOG_SOURCE);
+    return "deferred";
+  }
+
+  // `live`: the value is already known acceptable for this key, so the branches
+  // below only pick the writer. `parseStoredBoolean` cannot fail here, which is
+  // why the setter takes the literal comparison instead of a nullable.
   if (key === THEME_STORAGE_KEY) {
-    if (!THEME_VALUES.includes(value)) return "invalid";
     safeLocalStorageSet(THEME_STORAGE_KEY, value, WRITE_LABEL, LOG_SOURCE);
     // The hook owns the class on <html>; tell it (a same-window write never
     // fires the DOM `storage` event).
@@ -558,7 +625,6 @@ function applyOne(key: string, value: string): ApplyOutcome {
   }
 
   if (key === LANGUAGE_KEY) {
-    if (!SUPPORTED_LANGUAGES.includes(value)) return "invalid";
     safeLocalStorageSet(LANGUAGE_KEY, value, WRITE_LABEL, LOG_SOURCE);
     // Fire-and-forget: i18next resolves the switch on a promise and a failed
     // language load must not fail the whole apply pass.
@@ -567,43 +633,29 @@ function applyOne(key: string, value: string): ApplyOutcome {
   }
 
   if (key === METADATA_FETCH_STORAGE_KEY) {
-    const enabled = parseStoredBoolean(value);
-    if (enabled === null) return "invalid";
-    setMetadataFetchEnabled(enabled);
+    setMetadataFetchEnabled(value === "true");
     return "live";
   }
 
   if (key === RESUME_PLAYBACK_KEY) {
-    const enabled = parseStoredBoolean(value);
-    if (enabled === null) return "invalid";
-    setResumePlaybackEnabled(enabled);
+    setResumePlaybackEnabled(value === "true");
     return "live";
   }
 
   for (const entry of WATCH_BAR_MEDIA_ENTRIES) {
     if (entry.key !== key) continue;
-    const visible = parseStoredBoolean(value);
-    if (visible === null) return "invalid";
-    setWatchBarMediaVisible(entry.media, visible);
+    setWatchBarMediaVisible(entry.media, value === "true");
     return "live";
   }
 
   for (const entry of WATCH_BAR_LOCATION_ENTRIES) {
     if (entry.key !== key) continue;
-    const visible = parseStoredBoolean(value);
-    if (visible === null) return "invalid";
-    setWatchBarLocationVisible(entry.location, visible);
+    setWatchBarLocationVisible(entry.location, value === "true");
     return "live";
   }
 
-  if (DEFERRED_KEY_SET.has(key)) {
-    // Storage only: the owning module reads it at startup.
-    safeLocalStorageSet(storageKeyFor(key), value, WRITE_LABEL, LOG_SOURCE);
-    return "deferred";
-  }
-
-  // Allowlisted but with no handler: a programming mistake, treated like an
-  // invalid value (dropped, counted) rather than written somewhere blindly.
+  // Classified `live` but with no writer: unreachable while the two tables
+  // above agree, and returning `invalid` keeps that honest if they ever drift.
   return "invalid";
 }
 

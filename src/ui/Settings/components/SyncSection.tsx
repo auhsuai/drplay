@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { ComponentType } from "react";
+import type { ChangeEvent, ComponentType } from "react";
 import {
   ArrowLeftRight,
+  Download,
   Heart,
   History,
   RefreshCw,
   Settings,
+  Upload,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -20,6 +22,7 @@ import {
 } from "./SettingsGroupHeader";
 import { useAccountSyncState } from "../../../hooks/useAccountSyncState";
 import type enTranslation from "../../../locales/en/translation.json";
+import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import {
   getSyncMode,
   isSyncCategoryEnabled,
@@ -31,6 +34,14 @@ import {
 } from "../../../utils/sync/syncSettings";
 import type { SyncCategory } from "../../../utils/sync/syncSettings";
 import type { SyncResultKind } from "../../../utils/sync/syncState";
+import {
+  applyImport,
+  buildSettingsExport,
+  downloadTextFile,
+  parseSettingsExport,
+  planImport,
+} from "../../../utils/sync/syncTransfer";
+import type { ImportPlan } from "../../../utils/sync/syncTransfer";
 
 /**
  * A `settings.*` copy key derived from the shipped `en` resources.
@@ -71,6 +82,15 @@ type SettingsCopyKey = {
  * mode). The sub-switches therefore read `isSyncCategoryEnabled` once, keep the
  * value locally, and write through `setSyncCategoryEnabled` — the storage keys
  * stay the single source of truth, the local copy only mirrors them.
+ *
+ * ## Why export/import ignore the master switch
+ *
+ * The two file rows move settings through a file the user picks on THIS machine
+ * (`utils/sync/syncTransfer`): no server, no account, no timer. Disabling them
+ * with the master switch would hide the one way to carry settings off a device
+ * that has sync turned off — exactly the user who needs it. They are therefore
+ * always enabled; only the cloud actions and the mode/category controls follow
+ * the switch.
  */
 const TILE_CLASS =
   "w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0";
@@ -146,6 +166,15 @@ export function SyncSection() {
   const [isWipeOpen, setIsWipeOpen] = useState(false);
   const [isWiping, setIsWiping] = useState(false);
   const [wipeError, setWipeError] = useState<string | null>(null);
+  /**
+   * A parsed import waiting for confirmation. Non-null IS "the dialog is open":
+   * the plan is computed before anything is written, so closing the dialog
+   * (Cancel/Escape/backdrop) leaves storage untouched by construction.
+   */
+  const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  /** Hidden file picker: the native dialog is the only way a webview reads a file. */
+  const importInputRef = useRef<HTMLInputElement>(null);
 
   /** A delete can outlive the section (the tab is switchable): no state then. */
   const mountedRef = useRef(true);
@@ -214,6 +243,81 @@ export function SyncSection() {
         if (mountedRef.current) setIsWiping(false);
       }
     })();
+  };
+
+  /**
+   * Save the allowlisted settings as a JSON file.
+   *
+   * Synchronous by design: `downloadTextFile` never throws, so the success toast
+   * can be shown immediately — it reports what went INTO the file (the collected
+   * key count), not a guess about where the OS put it.
+   */
+  const exportSettings = () => {
+    const nowIso = new Date().toISOString();
+    const doc = buildSettingsExport(nowIso);
+    downloadTextFile(
+      `drplay-settings-${nowIso.slice(0, 10)}.json`,
+      JSON.stringify(doc, null, 2),
+    );
+    showSuccessToast(
+      t("settings.sync_export_done", {
+        count: Object.keys(doc.settings).length,
+      }),
+    );
+  };
+
+  /**
+   * Read a picked file, then either refuse it (toast, ZERO writes) or open the
+   * confirmation dialog with the real plan.
+   *
+   * The input's `value` is cleared FIRST so picking the same file twice in a row
+   * still fires `change` (a file input does not re-emit for an unchanged path).
+   */
+  const pickImportFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const file = input.files?.[0] ?? null;
+    input.value = "";
+    if (file === null) return;
+    void (async () => {
+      let text: string;
+      try {
+        text = await file.text();
+      } catch {
+        // A locked/permission-denied file: nothing was read, nothing was written.
+        showErrorToast(t("settings.sync_import_read_failed"));
+        return;
+      }
+      if (!mountedRef.current) return;
+      const parsed = parseSettingsExport(text);
+      if (!parsed.ok) {
+        // Wrong file entirely: no dialog, so there is nothing to confirm away.
+        showErrorToast(t("settings.sync_import_failed"));
+        return;
+      }
+      setImportPlan(planImport(parsed.doc));
+    })();
+  };
+
+  /** Apply the confirmed plan through the shared write path, then report counts. */
+  const confirmImport = () => {
+    if (importPlan === null) return;
+    setIsImporting(true);
+    try {
+      const result = applyImport(importPlan);
+      showSuccessToast(
+        t("settings.sync_import_done", {
+          count: result.applied,
+          skipped: result.skipped,
+        }),
+      );
+    } catch {
+      // `applyImport` is documented never to throw; if that ever changes, the
+      // user must still learn that the file did not fully land.
+      showErrorToast(t("settings.sync_import_failed"));
+    } finally {
+      setIsImporting(false);
+      setImportPlan(null);
+    }
   };
 
   return (
@@ -354,6 +458,53 @@ export function SyncSection() {
         </button>
       </div>
 
+      {/* Local file transfer. Deliberately NOT gated by the master switch: a
+          file on disk is not the sync server, and this is the only way to move
+          settings off a device whose sync is off (see the component comment). */}
+      <div className={SETTINGS_ROW_CLASS}>
+        <div className="flex items-center gap-4 min-w-0">
+          <div className={TILE_CLASS}>
+            <Download aria-hidden="true" className={ICON_CLASS} />
+          </div>
+          <p className={LABEL_CLASS}>{t("settings.sync_export")}</p>
+        </div>
+        <button
+          type="button"
+          onClick={exportSettings}
+          className={MUTED_BUTTON_CLASS}
+        >
+          {t("settings.sync_export")}
+        </button>
+      </div>
+
+      <div className={SETTINGS_ROW_CLASS}>
+        <div className="flex items-center gap-4 min-w-0">
+          <div className={TILE_CLASS}>
+            <Upload aria-hidden="true" className={ICON_CLASS} />
+          </div>
+          <p className={LABEL_CLASS}>{t("settings.sync_import")}</p>
+        </div>
+        <div className="shrink-0">
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            className={MUTED_BUTTON_CLASS}
+          >
+            {t("settings.sync_import")}
+          </button>
+          {/* `hidden`, not `sr-only`: the button above is the only correct way
+              in (the native picker opens on its click). */}
+          <input
+            ref={importInputRef}
+            data-testid="sync-import-input"
+            type="file"
+            accept=".json,application/json"
+            className="hidden"
+            onChange={pickImportFile}
+          />
+        </div>
+      </div>
+
       {/* Status: announced, because a cycle finishes while the user is looking
           somewhere else. */}
       <div
@@ -396,6 +547,29 @@ export function SyncSection() {
           setWipeError(null);
         }}
         onConfirm={confirmWipe}
+      />
+
+      {/* Import confirmation: the plan is already computed, so these counts are
+          what WILL happen, not an estimate. Cancel writes nothing. */}
+      <ConfirmDialog
+        isOpen={importPlan !== null}
+        title={t("settings.sync_import_title")}
+        body={t("settings.sync_import_preview_body", {
+          changes:
+            importPlan === null ? 0 : Object.keys(importPlan.toApply).length,
+          skipped:
+            importPlan === null
+              ? 0
+              : importPlan.rejectedKeys.length +
+                importPlan.invalidValues.length,
+        })}
+        confirmLabel={t("settings.sync_import_confirm")}
+        cancelLabel={t("common.cancel")}
+        isOperating={isImporting}
+        onClose={() => {
+          setImportPlan(null);
+        }}
+        onConfirm={confirmImport}
       />
     </div>
   );

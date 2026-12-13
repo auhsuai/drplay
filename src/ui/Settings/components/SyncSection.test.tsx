@@ -10,9 +10,29 @@ import {
   within,
 } from "@testing-library/react";
 
+// The panel reports export/import through the app toast; asserting the toast is
+// the user-visible contract, and a real DOM toast would outlive the test.
+vi.mock("../../../utils/simpleToast", () => ({
+  showSuccessToast: vi.fn(),
+  showErrorToast: vi.fn(),
+}));
+
+// Everything except the browser download is the REAL transfer code: the bytes
+// that leave and the plan that is applied are what these tests are about. Only
+// `downloadTextFile` is stubbed — jsdom cannot save a file.
+const downloadTextFileMock = vi.hoisted(() => vi.fn());
+vi.mock("../../../utils/sync/syncTransfer", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/sync/syncTransfer")>();
+  return { ...actual, downloadTextFile: downloadTextFileMock };
+});
+
 import en from "../../../locales/en/translation.json";
 import type { AccountSyncState } from "../../../hooks/useAccountSyncState";
 import type { SyncResultKind } from "../../../utils/sync/syncState";
+import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
+import { ACCESS_TOKEN_KEY, SORT_OPTION_KEY } from "../../../utils/storageKeys";
+import { THEME_STORAGE_KEY } from "../../../utils/themeKeys";
 import { SyncSection } from "./SyncSection";
 
 // react-i18next has no initialized instance in the node test env, so the hook is
@@ -134,6 +154,7 @@ const STATUS_CASES: readonly [SyncResultKind, string][] = [
 
 beforeEach(() => {
   localStorage.clear();
+  vi.clearAllMocks();
   hookState.current = makeState();
 });
 
@@ -402,5 +423,179 @@ describe("SyncSection — deleting the cloud copy", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(state.deleteCloud).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(SYNC_ENABLED_KEY)).toBe("true");
+  });
+});
+
+describe("SyncSection — export / import settings", () => {
+  /** A file shaped exactly like `buildSettingsExport` writes it. */
+  function exportFile(settings: Record<string, unknown>): File {
+    const doc = {
+      app: "drplay",
+      kind: "settings-export",
+      v: 1,
+      exportedAt: "2026-12-13T10:00:00.000Z",
+      settings,
+    };
+    return new File([JSON.stringify(doc, null, 2)], "drplay-settings.json", {
+      type: "application/json",
+    });
+  }
+
+  /** jsdom cannot open the native picker, so the change event is driven directly. */
+  function pickFile(file: File): void {
+    const input = screen.getByTestId<HTMLInputElement>("sync-import-input");
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [file],
+    });
+    fireEvent.change(input);
+  }
+
+  it("13. export downloads only the allowlisted settings, even with sync OFF", () => {
+    // The master switch stays off on purpose: a file on disk is not the server.
+    localStorage.setItem(SYNC_ENABLED_KEY, "false");
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    localStorage.setItem(ACCESS_TOKEN_KEY, "token-must-not-travel");
+    mount(makeState());
+
+    const exportButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: en.settings.sync_export,
+    });
+    const importButton = screen.getByRole<HTMLButtonElement>("button", {
+      name: en.settings.sync_import,
+    });
+    expect(exportButton.disabled).toBe(false);
+    expect(importButton.disabled).toBe(false);
+
+    fireEvent.click(exportButton);
+
+    expect(downloadTextFileMock).toHaveBeenCalledTimes(1);
+    const [filename, text] = downloadTextFileMock.mock.calls[0] as [
+      string,
+      string,
+    ];
+    expect(filename).toMatch(/^drplay-settings-\d{4}-\d{2}-\d{2}\.json$/);
+
+    const parsed = JSON.parse(text) as {
+      app: string;
+      kind: string;
+      v: number;
+      settings: Record<string, string>;
+    };
+    expect(parsed.app).toBe("drplay");
+    expect(parsed.kind).toBe("settings-export");
+    expect(parsed.v).toBe(1);
+    expect(Object.keys(parsed.settings)).toEqual([THEME_STORAGE_KEY]);
+    expect(text).not.toContain("token-must-not-travel");
+
+    expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
+      en.settings.sync_export_done.replace("{{count}}", "1"),
+    );
+  });
+
+  it("14. a valid file previews real counts and Confirm applies the plan", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    localStorage.setItem(SORT_OPTION_KEY, "title-asc");
+    mount(makeState());
+
+    pickFile(
+      exportFile({
+        [THEME_STORAGE_KEY]: "light",
+        [SORT_OPTION_KEY]: "name-asc",
+        [ACCESS_TOKEN_KEY]: "leaked-token",
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: en.settings.sync_import_title,
+    });
+    expect(
+      within(dialog).getByText(
+        en.settings.sync_import_preview_body
+          .replace("{{changes}}", "2")
+          .replace("{{skipped}}", "1"),
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.sync_import_confirm }),
+    );
+
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+    expect(localStorage.getItem(SORT_OPTION_KEY)).toBe("name-asc");
+    expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
+      en.settings.sync_import_done
+        .replace("{{count}}", "2")
+        .replace("{{skipped}}", "1"),
+    );
+  });
+
+  it("15. Cancel closes the dialog and leaves storage exactly as it was", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    mount(makeState());
+
+    pickFile(
+      exportFile({
+        [THEME_STORAGE_KEY]: "light",
+        [ACCESS_TOKEN_KEY]: "leaked-token",
+      }),
+    );
+    await screen.findByRole("dialog", {
+      name: en.settings.sync_import_title,
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: en.common.cancel }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+    expect(vi.mocked(showSuccessToast)).not.toHaveBeenCalled();
+  });
+
+  it("16. a file that is not an export shows an error, opens no dialog and writes nothing", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    mount(makeState());
+
+    pickFile(
+      new File(["{not json"], "notes.json", { type: "application/json" }),
+    );
+
+    await waitFor(() => {
+      expect(vi.mocked(showErrorToast)).toHaveBeenCalledWith(
+        en.settings.sync_import_failed,
+      );
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(vi.mocked(showSuccessToast)).not.toHaveBeenCalled();
+  });
+
+  it("17. a token key inside the file is counted as skipped and never written", async () => {
+    localStorage.setItem(THEME_STORAGE_KEY, "dark");
+    mount(makeState());
+
+    pickFile(
+      exportFile({
+        [ACCESS_TOKEN_KEY]: "leaked-token",
+        [THEME_STORAGE_KEY]: "light",
+      }),
+    );
+    await screen.findByRole("dialog", {
+      name: en.settings.sync_import_title,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.sync_import_confirm }),
+    );
+
+    expect(localStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+    expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
+      en.settings.sync_import_done
+        .replace("{{count}}", "1")
+        .replace("{{skipped}}", "1"),
+    );
   });
 });
