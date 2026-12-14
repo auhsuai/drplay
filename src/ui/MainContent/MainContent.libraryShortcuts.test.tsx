@@ -110,7 +110,7 @@ function makeExplorerState(items: DriveItem[]) {
   return {
     searchQuery: "",
     setSearchQuery: vi.fn(),
-    searchMode: "global" as "global" | "recursive",
+    searchMode: "global" as "global" | "recursive" | "folder",
     setSearchMode: vi.fn(),
     currentPage: 1,
     setCurrentPage: vi.fn(),

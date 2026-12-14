@@ -1,6 +1,7 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEventListener } from "../../../hooks/useEventListener";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
+import { nextSearchMode } from "../searchMode";
 import { hasBlockingOverlay } from "./keyboardOverlayGuard";
 
 // Editable check shared by Escape/Backspace/Ctrl+D. `isContentEditable` is the
@@ -73,15 +74,20 @@ export function useMainContentKeyboard({
         searchInputRef.current?.focus();
       }
     }
-    // Ctrl+D (Cmd+D on macOS) flips the search scope, mirroring the toolbar
-    // mode toggle. Editable guard: the primary use case is switching scope
-    // while the caret is still in the SEARCH input, so that one input is
-    // allowed; every OTHER input/textarea/contenteditable owns the chord (its
-    // own editing/browser shortcut), so the handler stands down there.
+    // Ctrl+D (Cmd+D on macOS) CYCLES the search scope global → recursive →
+    // folder → global, mirroring the toolbar mode dropdown. Editable guard: the
+    // primary use case is switching scope while the caret is still in the
+    // SEARCH input, so that one input is allowed; every OTHER
+    // input/textarea/contenteditable owns the chord (its own editing/browser
+    // shortcut), so the handler stands down there.
     // Auto-repeat is ignored (returning BEFORE preventDefault so a held chord
     // keeps its browser default and never flips the scope in a loop). Alt/
     // Shift are excluded so OS/browser chords and the DEV Ctrl+Shift+D debug
     // panel stay untouched.
+    // While the mode menu is OPEN it owns Escape only; Ctrl+D still rotates
+    // (harmless — the menu is a disclosure of the same state and re-renders
+    // with the new current row). Overlays/menus that block the whole handler
+    // are caught by hasBlockingOverlay above.
     if (
       (e.ctrlKey || e.metaKey) &&
       !e.altKey &&
@@ -96,13 +102,13 @@ export function useMainContentKeyboard({
       // Selection mode is scoped to one result set. Switching the scope there
       // would leave selectedIds pointing at items the next result set no
       // longer shows, and a follow-up bulk delete/move would address invisible
-      // ids. Swallow the chord (no browser bookmark dialog) but do not toggle.
+      // ids. Swallow the chord (no browser bookmark dialog) but do not move.
       if (isSelectionMode) {
         e.preventDefault();
         return;
       }
       e.preventDefault();
-      setSearchMode(searchMode === "global" ? "recursive" : "global");
+      setSearchMode(nextSearchMode(searchMode));
       return;
     }
     if (

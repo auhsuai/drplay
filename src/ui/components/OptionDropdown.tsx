@@ -39,6 +39,18 @@ export interface OptionDropdownProps {
    * trigger keeps its normal styling; `disabled` only adds the dimming.
    */
   disabled?: boolean;
+  /**
+   * Whether the trigger shows the current option's label plus the chevron.
+   *
+   * Additive: default `true` reproduces the existing trigger exactly, so every
+   * existing caller is untouched. `false` renders ONLY the current option's
+   * `leading` decoration — the compact icon-only variant for a toolbar gutter
+   * that cannot fit a label without pushing the neighbour input (the search
+   * mode control). The `aria-label`/`aria-expanded` contract and the menu
+   * itself stay identical either way, so screen readers still get the current
+   * state from the caller's `ariaLabel`.
+   */
+  showTriggerLabel?: boolean;
 }
 
 export function OptionDropdown({
@@ -51,6 +63,7 @@ export function OptionDropdown({
   triggerClassName = DEFAULT_TRIGGER_CLASS,
   menuClassName = DEFAULT_MENU_CLASS,
   disabled = false,
+  showTriggerLabel = true,
 }: OptionDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -111,15 +124,21 @@ export function OptionDropdown({
         }}
         className={`${triggerClassName}${disabled ? " opacity-50 cursor-not-allowed" : ""}`}
       >
-        <span className="flex items-center gap-2 min-w-0">
-          {currentOption?.leading}
-          <span className="truncate group-hover:text-brand-text transition-colors">
-            {currentOption?.label ?? value}
-          </span>
-        </span>
-        <ChevronDown
-          className={`w-4 h-4 text-gray-500 group-hover:text-brand-text transition-transform duration-300 ${isOpen ? "rotate-180" : ""}`}
-        />
+        {showTriggerLabel ? (
+          <>
+            <span className="flex items-center gap-2 min-w-0">
+              {currentOption?.leading}
+              <span className="truncate group-hover:text-brand-text transition-colors">
+                {currentOption?.label ?? value}
+              </span>
+            </span>
+            <ChevronDown
+              className={`w-4 h-4 text-gray-500 group-hover:text-brand-text transition-transform duration-300 ${isOpen ? "rotate-180" : ""}`}
+            />
+          </>
+        ) : (
+          currentOption?.leading
+        )}
       </button>
 
       {isOpen && (

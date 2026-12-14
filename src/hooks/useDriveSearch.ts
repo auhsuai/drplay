@@ -16,7 +16,7 @@ const GLOBAL_SEARCH_LIMIT = 500;
 // "name desc" ↔ {name, desc}; "modifiedTime" ↔ {modifiedTime, asc};
 // "modifiedTime desc" ↔ {modifiedTime, desc}; "size" ↔ {size, asc};
 // "size desc" ↔ {size, desc}.
-export type SearchMode = "global" | "recursive";
+export type SearchMode = "global" | "recursive" | "folder";
 export interface SearchSort {
   field: "relevance" | "name" | "modifiedTime" | "size";
   dir: "asc" | "desc";
@@ -104,12 +104,13 @@ export function useDriveSearch(
   // for the hook's mount lifetime and changes ONLY through explicit user
   // clicks (icon toggle / header columns).
 
-  // Query context: recursive mode narrows to the open folder's subtree, which
-  // REQUIRES a real folder id — the engine and the worker wire guard both fail
-  // closed (no hits, no throw) when a recursive frame has none, so a lost
-  // context never silently widens the search. Only VIRTUAL_ROOT_ID is special:
-  // recursive there means every configured root (the synthetic multi-root
-  // container has no subtree of its own).
+  // Query context: recursive mode narrows to the open folder's subtree and
+  // folder mode to its DIRECT children; both REQUIRE a real folder id — the
+  // engine and the worker wire guard both fail closed (no hits, no throw) when
+  // such a frame has none, so a lost context never silently widens the search.
+  // Only VIRTUAL_ROOT_ID is special: recursive there means every configured
+  // root (the synthetic multi-root container has no subtree), and folder there
+  // means the configured roots THEMSELVES (matched by name, no contents).
   const context = useMemo(
     () => ({
       mode: searchMode,

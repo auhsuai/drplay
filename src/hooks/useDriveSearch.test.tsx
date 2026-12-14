@@ -367,4 +367,68 @@ describe("useDriveSearch phase A (mode/sort/roots)", () => {
     ).toEqual(["a1", "a2"]);
     view.unmount();
   });
+
+  it("H13. folder mode returns ONLY the direct children of the open folder", async () => {
+    await db.files.bulkPut([
+      makeFile(FOLDER_A, "Song folder A", {
+        isFolder: true,
+        mimeType: FOLDER_MIME,
+      }),
+      makeFile("a1", "Song inside.mp3", { parentId: FOLDER_A }),
+      makeFile("sub", "Song sub", {
+        isFolder: true,
+        mimeType: FOLDER_MIME,
+        parentId: FOLDER_A,
+      }),
+      makeFile("sub1", "Song deep.mp3", { parentId: "sub" }),
+    ]);
+    const view = renderHook(() => useDriveSearch(FOLDER_A));
+    await settle(view, "song");
+    act(() => {
+      view.result.current.setSearchMode("folder");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 350));
+    });
+    expect(view.result.current.searchMode).toBe("folder");
+    const ids = view.result.current.globalSearchItems.map((i) => i.id).sort();
+    // Direct children of FOLDER_A only: the file plus the sub-folder whose
+    // name matches. The grandchild and the open folder itself never surface.
+    expect(ids).toEqual(["a1", "sub"]);
+    view.unmount();
+  });
+
+  it("H14. folder mode at VIRTUAL_ROOT matches the configured roots only", async () => {
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          { id: FOLDER_A, name: "Song Root A" },
+          { id: "folder-C", name: "Song Root C" },
+        ],
+      });
+    });
+    await db.files.bulkPut([
+      makeFile(FOLDER_A, "Song Root A", {
+        isFolder: true,
+        mimeType: FOLDER_MIME,
+      }),
+      makeFile("folder-C", "Song Root C", {
+        isFolder: true,
+        mimeType: FOLDER_MIME,
+      }),
+      makeFile("a1", "Song inside.mp3", { parentId: FOLDER_A }),
+    ]);
+    const view = renderHook(() => useDriveSearch("__drplay_virtual_root__"));
+    await settle(view, "song");
+    act(() => {
+      view.result.current.setSearchMode("folder");
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 350));
+    });
+    expect(
+      view.result.current.globalSearchItems.map((i) => i.id).sort(),
+    ).toEqual(["folder-A", "folder-C"]);
+    view.unmount();
+  });
 });

@@ -654,6 +654,7 @@
   "search": {
     "mode_global": "Search across your library",
     "mode_recursive": "Search this folder and its subfolders",
+    "mode_folder": "Search this folder only",
     "switch_to_recursive": "Switch to folder search",
     "switch_to_global": "Switch to library-wide search"
   },

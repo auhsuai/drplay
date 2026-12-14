@@ -3,6 +3,7 @@ import { db } from "../db/db";
 import type { DriveFile, MetadataCacheRow } from "../db/db";
 import type { CachedMetadata } from "../utils/metadata";
 import {
+  assertNever,
   buildSearchIndex,
   buildParentToChildren,
   computeRootMembership,
@@ -16,7 +17,7 @@ import type { SearchDoc, SearchQueryScope, SearchHit } from "./searchEngine";
 // touching the DB, and the first non-empty query performs the rebuild.
 
 export interface SearchQueryContext {
-  mode: "global" | "recursive";
+  mode: "global" | "recursive" | "folder";
   rootIds: string[];
   currentFolderId?: string;
   sortField: "relevance" | "name" | "modifiedTime" | "size";
@@ -157,6 +158,37 @@ export function resetSearchWorkerState(): void {
   resetMembershipCache();
 }
 
+// Wire-level mode whitelist. Narrowing happens here (untrusted input), so the
+// mode-critical switch below can be EXHAUSTIVE over the union instead of
+// quietly accepting/ignoring a value it does not understand.
+function isSearchMode(value: unknown): value is SearchQueryContext["mode"] {
+  switch (value) {
+    case "global":
+    case "recursive":
+    case "folder":
+      return true;
+    default:
+      return false;
+  }
+}
+
+// Modes that are meaningless without the folder they are scoped to. Recursive
+// and folder-only queries MUST name a non-empty currentFolderId: a frame that
+// lost its context is a bug to reject, never a request for a wider scope.
+function modeRequiresCurrentFolderId(
+  mode: SearchQueryContext["mode"],
+): boolean {
+  switch (mode) {
+    case "global":
+      return false;
+    case "recursive":
+    case "folder":
+      return true;
+    default:
+      return assertNever(mode);
+  }
+}
+
 export function isSearchWorkerRequest(
   data: unknown,
 ): data is SearchWorkerRequest {
@@ -190,17 +222,17 @@ export function isSearchWorkerRequest(
       sortField?: unknown;
       sortDir?: unknown;
     };
-    // Recursive mode MUST name its folder (fail-closed): a recursive frame
-    // without a non-empty currentFolderId is a lost-context bug, not a
-    // request for the global scope — reject it instead of widening the search.
+    if (!isSearchMode(ctx.mode)) return false;
+    // Recursive AND folder mode MUST name their folder (fail-closed): a frame
+    // without a non-empty currentFolderId is a lost-context bug, not a request
+    // for the global scope — reject it instead of widening the search.
     if (
-      ctx.mode === "recursive" &&
+      modeRequiresCurrentFolderId(ctx.mode) &&
       (typeof ctx.currentFolderId !== "string" || ctx.currentFolderId === "")
     ) {
       return false;
     }
     return (
-      (ctx.mode === "global" || ctx.mode === "recursive") &&
       Array.isArray(ctx.rootIds) &&
       ctx.rootIds.every((id) => typeof id === "string" && id.length > 0) &&
       (ctx.currentFolderId === undefined ||

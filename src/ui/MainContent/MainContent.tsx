@@ -459,15 +459,6 @@ export const MainContent = React.memo(function MainContent({
         explorer.setSearchSort(searchSortFromString(option));
       }
     : onSortChange;
-  const handleToggleSearchMode = useCallback(() => {
-    explorer.setSearchMode(
-      explorer.searchMode === "global" ? "recursive" : "global",
-    );
-    // The hook returns a fresh explorer object every render; both read members
-    // are plain useState setters/values, same exhaustive-deps tradeoff as the
-    // debug-trigger effect below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [explorer.searchMode, explorer.setSearchMode]);
 
   // DEV-only debug triggers (Ctrl+Shift+D panel → "Loading / MainContent"):
   // bulk-delete modal and selection toolbar drive the SAME local/explorer
@@ -551,7 +542,7 @@ export const MainContent = React.memo(function MainContent({
           folderHistory={folderHistory}
           currentFolderName={currentFolderName}
           onBreadcrumbClick={onBreadcrumbClick}
-          onToggleSearchMode={handleToggleSearchMode}
+          onSelectSearchMode={explorer.setSearchMode}
           sortOption={sortOption}
           onSortChange={onSortChange}
           token={token}

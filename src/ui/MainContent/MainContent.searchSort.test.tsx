@@ -88,7 +88,7 @@ function makeExplorerState(overrides: Record<string, unknown> = {}) {
   return {
     searchQuery: "",
     setSearchQuery: vi.fn(),
-    searchMode: "global" as "global" | "recursive",
+    searchMode: "global" as "global" | "recursive" | "folder",
     setSearchMode: vi.fn(),
     searchSort: { field: "relevance", dir: "desc" } as {
       field: "relevance" | "name" | "modifiedTime" | "size";
@@ -459,25 +459,27 @@ describe("MainContent search sort isolation (Phase B)", () => {
     expect(explorer.setSearchSort).not.toHaveBeenCalled();
   });
 
-  it("search mode toggle wiring: toolbar toggle flips explorer.searchMode, query untouched", () => {
+  it("search mode dropdown wiring: choosing recursive flips explorer.searchMode, query untouched", () => {
     const explorer = makeExplorerState({ searchQuery: "song" });
     useDriveExplorerMock.mockReturnValue(explorer);
     render(<MainContent {...baseProps} />);
 
+    fireEvent.click(screen.getByRole("button", { name: "search.mode_global" }));
     fireEvent.click(
-      screen.getByRole("button", { name: "search.switch_to_recursive" }),
+      screen.getByRole("button", { name: "search.mode_recursive" }),
     );
     expect(explorer.setSearchMode).toHaveBeenCalledWith("recursive");
     expect(explorer.setSearchQuery).not.toHaveBeenCalled();
   });
 });
 
-// Ctrl+D (Cmd+D on macOS) toggles the search scope without the mouse. It
-// mirrors the toolbar mode toggle's semantics (explorer.setSearchMode with the
-// flipped value) and stays available while the caret is in the search input
-// (the main use case), while other editable targets and auto-repeat presses
-// stand it down. The shared overlay guard (modal/menu open) still stands the
-// whole handler down.
+// Ctrl+D (Cmd+D on macOS) CYCLES the search scope without the mouse:
+// global → recursive → folder → global (the same order as the toolbar
+// dropdown, S3). It mirrors the dropdown's semantics (explorer.setSearchMode
+// with the next mode) and stays available while the caret is in the search
+// input (the main use case), while other editable targets and auto-repeat
+// presses stand it down. The shared overlay guard (modal/menu open) still
+// stands the whole handler down.
 describe("MainContent Ctrl+D toggles search scope", () => {
   beforeEach(() => {
     baseProps.onSortChange = vi.fn();
@@ -501,7 +503,7 @@ describe("MainContent Ctrl+D toggles search scope", () => {
     expect(explorer.setSearchMode).toHaveBeenCalledTimes(1);
   });
 
-  it("Ctrl+D in recursive mode switches back to global", () => {
+  it("Ctrl+D in recursive mode advances to folder (third mode, not back to global)", () => {
     const explorer = makeExplorerState({
       searchQuery: "song",
       searchMode: "recursive",
@@ -511,8 +513,55 @@ describe("MainContent Ctrl+D toggles search scope", () => {
 
     fireEvent.keyDown(window, { key: "d", ctrlKey: true });
 
+    expect(explorer.setSearchMode).toHaveBeenCalledWith("folder");
+    expect(explorer.setSearchMode).toHaveBeenCalledTimes(1);
+  });
+
+  it("Ctrl+D in folder mode wraps back to global", () => {
+    const explorer = makeExplorerState({
+      searchQuery: "song",
+      searchMode: "folder",
+    });
+    useDriveExplorerMock.mockReturnValue(explorer);
+    render(<MainContent {...baseProps} />);
+
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+
     expect(explorer.setSearchMode).toHaveBeenCalledWith("global");
     expect(explorer.setSearchMode).toHaveBeenCalledTimes(1);
+  });
+
+  it("Ctrl+D completes the full rotation global → recursive → folder → global", () => {
+    // The chord is stateless: it derives the next mode from the explorer's
+    // CURRENT mode, so replaying the three real states pins the whole cycle.
+    // MainContent is React.memo'd, so we remount instead of rerendering with
+    // an identical props object (which memo would skip).
+    const globalExplorer = makeExplorerState({ searchQuery: "song" });
+    useDriveExplorerMock.mockReturnValue(globalExplorer);
+    const first = render(<MainContent {...baseProps} />);
+
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    expect(globalExplorer.setSearchMode).toHaveBeenLastCalledWith("recursive");
+    first.unmount();
+
+    const recursiveExplorer = makeExplorerState({
+      searchQuery: "song",
+      searchMode: "recursive",
+    });
+    useDriveExplorerMock.mockReturnValue(recursiveExplorer);
+    render(<MainContent {...baseProps} />);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    expect(recursiveExplorer.setSearchMode).toHaveBeenLastCalledWith("folder");
+    cleanup();
+
+    const folderExplorer = makeExplorerState({
+      searchQuery: "song",
+      searchMode: "folder",
+    });
+    useDriveExplorerMock.mockReturnValue(folderExplorer);
+    render(<MainContent {...baseProps} />);
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    expect(folderExplorer.setSearchMode).toHaveBeenLastCalledWith("global");
   });
 
   it("Ctrl+D fires while the caret is inside the search input (no editable guard)", () => {

@@ -66,14 +66,28 @@ const VIRTUAL_ROOT_ID = "__drplay_virtual_root__";
 // which folder's subtree is being browsed. Optional precomputed artifacts let
 // the worker cache the O(n) BFS across keystrokes (B1.3) — the engine only
 // computes them when absent (inline executor / tests).
+//
+// Three modes, deliberately exhaustive at every decision point:
+// - "global"    → every doc inside the configured roots;
+// - "recursive" → the open folder's whole subtree (the folder itself excluded);
+// - "folder"    → ONLY the direct children of the open folder (no recursion).
 export interface SearchQueryScope {
-  mode: "global" | "recursive";
+  mode: "global" | "recursive" | "folder";
   rootIds: string[];
   currentFolderId?: string;
   /** Precomputed parent->children adjacency (cached by the worker). */
   parentToChildren?: Map<string, Set<string>>;
   /** Precomputed root membership set (cached by the worker). */
   inRootIds?: Set<string>;
+}
+
+/**
+ * Compile-time exhaustiveness guard for mode unions: reaching it means a new
+ * variant was added to a union without a branch, which must fail the build
+ * instead of silently falling through to some other mode's behaviour.
+ */
+export function assertNever(value: never): never {
+  throw new Error(`unhandled variant: ${String(value)}`);
 }
 
 // Sort spec for query results; the type + comparator live in ./hitSort so the
@@ -387,35 +401,80 @@ export function queryIndexWithStats(
       : computeRootMembership(index, parentToChildren, scope.rootIds));
   if (inRootIds.size === 0) return EMPTY_QUERY_RESULT;
   let filterIds: Set<string> | null = null;
-  if (scope.mode === "recursive") {
-    // VIRTUAL_ROOT is the one recursive scope that intentionally means "every
-    // configured root" (the synthetic multi-root container has no subtree).
-    if (scope.currentFolderId === VIRTUAL_ROOT_ID) {
+  switch (scope.mode) {
+    case "global": {
       // filterIds stays null → the root membership is the whole scope.
-    } else if (
-      scope.currentFolderId === undefined ||
-      scope.currentFolderId === ""
-    ) {
-      // FAIL CLOSED: recursive mode without a folder id is a caller bug (a
-      // frame lost its context). Degrading to the global root scope would
-      // silently widen the user's search beyond the folder they are in.
-      return EMPTY_QUERY_RESULT;
-    } else {
-      // The current folder MUST itself be inside the configured roots (B3).
-      // An ancestor that lives outside every root (but happens to contain a
-      // configured root deeper down) must not resurrect scoped results: the
-      // intersection of its subtree with the roots is not the user's scope.
-      if (!inRootIds.has(scope.currentFolderId)) return EMPTY_QUERY_RESULT;
-      // Recursive mode narrows the root scope to the current folder's
-      // subtree. The current folder itself is NOT part of the results — only
-      // its descendants (the UI shows it as the container, not a hit).
-      const subtree = computeSubtreeIds(
-        parentToChildren,
-        scope.currentFolderId,
-      );
-      subtree.delete(scope.currentFolderId);
-      filterIds = subtree;
-      if (filterIds.size === 0) return EMPTY_QUERY_RESULT;
+      break;
+    }
+    case "recursive": {
+      // VIRTUAL_ROOT is the one recursive scope that intentionally means "every
+      // configured root" (the synthetic multi-root container has no subtree).
+      if (scope.currentFolderId === VIRTUAL_ROOT_ID) {
+        // filterIds stays null → the root membership is the whole scope.
+      } else if (
+        scope.currentFolderId === undefined ||
+        scope.currentFolderId === ""
+      ) {
+        // FAIL CLOSED: recursive mode without a folder id is a caller bug (a
+        // frame lost its context). Degrading to the global root scope would
+        // silently widen the user's search beyond the folder they are in.
+        return EMPTY_QUERY_RESULT;
+      } else {
+        // The current folder MUST itself be inside the configured roots (B3).
+        // An ancestor that lives outside every root (but happens to contain a
+        // configured root deeper down) must not resurrect scoped results: the
+        // intersection of its subtree with the roots is not the user's scope.
+        if (!inRootIds.has(scope.currentFolderId)) return EMPTY_QUERY_RESULT;
+        // Recursive mode narrows the root scope to the current folder's
+        // subtree. The current folder itself is NOT part of the results — only
+        // its descendants (the UI shows it as the container, not a hit).
+        const subtree = computeSubtreeIds(
+          parentToChildren,
+          scope.currentFolderId,
+        );
+        subtree.delete(scope.currentFolderId);
+        filterIds = subtree;
+        if (filterIds.size === 0) return EMPTY_QUERY_RESULT;
+      }
+      break;
+    }
+    case "folder": {
+      // Folder-only mode: exactly the direct children of the open folder, no
+      // recursion and no hierarchy walk — one adjacency lookup. The folder
+      // itself is never a hit because it is not in its OWN children set (no
+      // delete() needed, unlike the recursive branch).
+      const currentFolderId = scope.currentFolderId;
+      if (currentFolderId === VIRTUAL_ROOT_ID) {
+        // The synthetic multi-root container has no children of its own, so
+        // its "direct children" are the configured roots themselves: a root
+        // matches only by its own name, never by anything inside it.
+        const rootScope = new Set<string>();
+        for (const rootId of scope.rootIds) {
+          if (inRootIds.has(rootId)) rootScope.add(rootId);
+        }
+        if (rootScope.size === 0) return EMPTY_QUERY_RESULT;
+        filterIds = rootScope;
+        break;
+      }
+      // Same fail-closed rule as recursive mode: folder mode without a real
+      // folder id must never degrade into a wider scope.
+      if (currentFolderId === undefined || currentFolderId === "") {
+        return EMPTY_QUERY_RESULT;
+      }
+      // Out-of-root folder (an ancestor of a root, an unconfigured branch):
+      // its children are not the user's scope.
+      if (!inRootIds.has(currentFolderId)) return EMPTY_QUERY_RESULT;
+      // A leaf folder (or a folder whose children are all unindexed) has an
+      // empty child set: nothing can match, so fail closed without querying.
+      const directChildren = parentToChildren.get(currentFolderId);
+      if (directChildren === undefined || directChildren.size === 0) {
+        return EMPTY_QUERY_RESULT;
+      }
+      filterIds = directChildren;
+      break;
+    }
+    default: {
+      return assertNever(scope.mode);
     }
   }
 

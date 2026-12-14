@@ -654,6 +654,7 @@
   "search": {
     "mode_global": "Tìm trong toàn bộ thư viện",
     "mode_recursive": "Tìm trong thư mục này và các thư mục con",
+    "mode_folder": "Chỉ tìm trong thư mục này",
     "switch_to_recursive": "Chuyển sang tìm trong thư mục này và các thư mục con",
     "switch_to_global": "Chuyển sang tìm trong toàn bộ thư viện"
   },

@@ -3,6 +3,7 @@ import { buildSearchIndex, queryIndexWithStats } from "./searchEngine";
 import type { SearchHit } from "./searchEngine";
 import {
   handleSearchWorkerMessage,
+  isSearchWorkerRequest,
   isSearchWorkerResponse,
   resetSearchWorkerState,
   searchWorkerState,
@@ -873,6 +874,102 @@ describe("search.worker", () => {
     const deps = makeDeps({ files: [makeFile("f1", "Anh.mp3")] });
     await handleSearchWorkerMessage(queryFrame(82, "anh"), deps);
     expect(hitsOf(deps.posts).map((h) => h.id)).toEqual(["f1"]);
+  });
+
+  // ---- Folder-only scope (S1) ----------------------------------------------
+
+  it("W11. folder mode WITHOUT a currentFolderId is rejected by the wire guard and fails closed", async () => {
+    const deps = makeDeps({
+      files: [
+        makeFile("foldA", "Folder A", {
+          isFolder: true,
+          mimeType: "application/vnd.google-apps.folder",
+        }),
+        makeFile("child1", "Song child.mp3", { parentId: "foldA" }),
+      ],
+    });
+    const badContexts: unknown[] = [
+      // Missing entirely: a folder frame without its folder is a lost-context
+      // bug, never a request for the global scope.
+      {
+        mode: "folder",
+        rootIds: ["foldA"],
+        sortField: "relevance",
+        sortDir: "desc",
+      },
+      // Empty string: same fail-closed treatment as recursive mode.
+      {
+        mode: "folder",
+        rootIds: ["foldA"],
+        currentFolderId: "",
+        sortField: "relevance",
+        sortDir: "desc",
+      },
+    ];
+    for (const [i, bad] of badContexts.entries()) {
+      const frame = {
+        type: "query",
+        requestId: 90 + i,
+        query: "song",
+        limit: 10,
+        userEmail: "default",
+        context: bad,
+      };
+      expect(isSearchWorkerRequest(frame)).toBe(false);
+      await handleSearchWorkerMessage(
+        frame as unknown as SearchWorkerRequest,
+        deps,
+      );
+    }
+    expect(deps.posts).toEqual(
+      badContexts.map((_, i) => ({
+        type: "results",
+        requestId: 90 + i,
+        hits: [],
+      })),
+    );
+    expect(deps.buildSpy).not.toHaveBeenCalled();
+    expect(deps.querySpy).not.toHaveBeenCalled();
+  });
+
+  it("W12. folder mode queries only the DIRECT children of the current folder", async () => {
+    const deps = makeDeps({
+      files: [
+        makeFile("foldA", "Folder A", {
+          isFolder: true,
+          mimeType: "application/vnd.google-apps.folder",
+        }),
+        makeFile("child1", "Song child.mp3", { parentId: "foldA" }),
+        makeFile("sub", "Song sub folder", {
+          isFolder: true,
+          mimeType: "application/vnd.google-apps.folder",
+          parentId: "foldA",
+        }),
+        makeFile("deep1", "Song deep.mp3", { parentId: "sub" }),
+      ],
+    });
+    await handleSearchWorkerMessage(
+      {
+        type: "query",
+        requestId: 92,
+        query: "song",
+        limit: 10,
+        userEmail: "default",
+        context: {
+          mode: "folder",
+          rootIds: ["foldA"],
+          currentFolderId: "foldA",
+          sortField: "relevance",
+          sortDir: "desc",
+        },
+      },
+      deps,
+    );
+    expect(
+      hitsOf(deps.posts)
+        .map((h) => h.id)
+        .sort(),
+    ).toEqual(["child1", "sub"]);
   });
 
   // ---- Rebuild freshness / account boundary (P0-1) -------------------------

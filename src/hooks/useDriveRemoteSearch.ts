@@ -45,7 +45,9 @@ export type DriveSearchStatus = "idle" | "pending" | "success" | "error";
 
 export interface UseDriveRemoteSearchOptions {
   token: string | null;
-  mode: "global" | "recursive";
+  /** Search mode sent by the UI. The remote half is GLOBAL-ONLY: recursive and
+   * folder-only scopes are answered locally (0 Drive requests). */
+  mode: "global" | "recursive" | "folder";
   rootIds: readonly string[];
   /** Account đang đăng nhập (dùng làm phần khoá mirror + cache). */
   account: string;
@@ -129,13 +131,15 @@ function isSignalAborted(signal: AbortSignal): boolean {
 function isRemoteSearchEnabled(
   trimmedQuery: string,
   token: string | null,
-  mode: "global" | "recursive",
+  mode: "global" | "recursive" | "folder",
   rootIds: readonly string[],
   account: string,
 ): boolean {
   return (
     token !== null &&
     token !== "" &&
+    // GLOBAL ONLY: recursive and folder-only scopes are purely local, so the
+    // remote half stays idle (no quota spent) for both of them.
     mode === "global" &&
     rootIds.length > 0 &&
     // No account, or the pre-hydration sentinel, means the mirror lookup below

@@ -87,7 +87,7 @@ function makeExplorerState(overrides: Record<string, unknown> = {}) {
   return {
     searchQuery: "",
     setSearchQuery: vi.fn(),
-    searchMode: "global" as "global" | "recursive",
+    searchMode: "global" as "global" | "recursive" | "folder",
     setSearchMode: vi.fn(),
     searchSort: { field: "relevance", dir: "desc" } as {
       field: "relevance" | "name" | "modifiedTime" | "size";

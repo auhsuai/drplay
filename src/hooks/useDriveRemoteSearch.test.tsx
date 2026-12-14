@@ -216,6 +216,22 @@ describe("useDriveRemoteSearch", () => {
     }
   });
 
+  it("R1c. folder mode keeps the remote gate closed: idle and ZERO requests", async () => {
+    // Folder mode is local-only by contract: the remote half must never be
+    // dispatched for it (0 quota units), exactly like recursive mode (R1).
+    mockedDriveFetch.mockResolvedValue(jsonResponse(searchBody([])));
+
+    const view = renderRemote("song", { mode: "folder" });
+    expect(view.result.current.status).toBe("idle");
+    expect(view.result.current.hits).toEqual([]);
+    expect(view.result.current.hiddenCount).toBe(0);
+
+    await waitMs(SETTLE_MS);
+    expect(mockedDriveFetch).not.toHaveBeenCalled();
+    expect(view.result.current.status).toBe("idle");
+    view.unmount();
+  });
+
   it("R2. a valid query issues ONE allDrives request after the debounce and maps the rows", async () => {
     // Mirror row proves the ancestor chain offline: the hit's parent is a
     // sub-folder the sync has already stored, whose parent is the root.

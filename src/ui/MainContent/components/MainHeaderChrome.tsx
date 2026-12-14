@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 
 import type { useDriveExplorer } from "../../../hooks/useDriveExplorer";
+import type { SearchMode } from "../../../hooks/useDriveSearch";
 import type { useBulkDownload } from "../../../hooks/useBulkDownload";
 import { TopNavigationBar } from "./TopNavigationBar";
 import { SelectionToolbar } from "./SelectionToolbar";
@@ -23,7 +24,7 @@ interface MainHeaderChromeProps {
   folderHistory: { id: string; name: string }[];
   currentFolderName: string;
   onBreadcrumbClick: (id: string, name: string, index: number) => void;
-  onToggleSearchMode: () => void;
+  onSelectSearchMode: (mode: SearchMode) => void;
   sortOption: string;
   onSortChange: ((option: string) => void) | undefined;
   token: string | null;
@@ -46,7 +47,7 @@ export function MainHeaderChrome({
   folderHistory,
   currentFolderName,
   onBreadcrumbClick,
-  onToggleSearchMode,
+  onSelectSearchMode,
   sortOption,
   onSortChange,
   token,
@@ -81,7 +82,7 @@ export function MainHeaderChrome({
         searchQuery={explorer.searchQuery}
         onSearchChange={explorer.setSearchQuery}
         searchMode={explorer.searchMode}
-        onToggleSearchMode={onToggleSearchMode}
+        onSelectSearchMode={onSelectSearchMode}
         sortOption={sortOption}
         onSortChange={onSortChange}
         token={token}
