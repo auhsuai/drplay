@@ -156,17 +156,21 @@ export function VideoPlayerBar({
       </div>
 
       {/* The PlayerBar's seekbar, verbatim: `variant="top"` pins the rail to
-          this bar's top edge, edge-to-edge and square — the same line the
-          collapsed PlayerBar shows — instead of the old in-flow bar between two
-          clocks. The bar root is the positioned ancestor it resolves against
-          (`relative` windowed, `absolute` fullscreen). A direct child, not a
-          wrapper: in this variant the rail is out of flow, so a wrapper div
-          would only reserve empty width between the title and the controls. */}
+          this bar's top edge, edge-to-edge — the same line the collapsed
+          PlayerBar shows. The bar root is the positioned ancestor it resolves
+          against (`relative` windowed, `absolute` fullscreen). A direct child,
+          not a wrapper: in this variant the rail is out of flow, so a wrapper
+          div would only reserve empty width between the title and the controls.
+          `showClocks={false}` because this bar already has its read-out:
+          `VideoTimeDisplay` prints `current / total` next to the transport, so
+          the rail's own two labels would repeat the same pair either side of it
+          (the reported duplicate). Same choice the PiP bar makes. */}
       <SeekBar
         currentTrack={currentTrack}
         audio={audio}
         active={active}
         variant="top"
+        showClocks={false}
       />
 
       <div className="shrink-0 flex items-center gap-1">

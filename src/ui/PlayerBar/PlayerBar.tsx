@@ -107,63 +107,76 @@ function PlayerBarImpl({
   // listener.
 
   return (
-    <div className="h-20 bg-white dark:bg-[#202124] grid grid-cols-[1fr_auto_1fr] items-center px-4 sm:px-6 shrink-0 z-10 transition-colors duration-300 relative border-t border-gray-200 dark:border-white/10">
-      {/* Left: Track Info */}
-      <TrackInfo
-        currentTrack={currentTrack}
-        onExpandNowPlaying={onExpandNowPlaying}
-      />
+    <div className="h-20 bg-white dark:bg-[#202124] flex flex-col px-4 sm:px-6 shrink-0 z-10 transition-colors duration-300 relative border-t border-gray-200 dark:border-white/10">
+      {/* Row 1: the bar's own line — elapsed at the left edge, the shared rail,
+          total at the right edge. `variant="top"` PINS it to this bar's top edge
+          (absolute inset-x-0 top-0) and aligns its children to that edge, so
+          the rail's top edge IS the bar's top edge with a 0px gap — and because
+          the row takes no flow height, the content row below keeps the bar's
+          full 80px and its controls stay exactly where they were.
+          The same variant widens the rail's HIT AREA downward only: the rail
+          sits on this bar's top edge, so an upward pad would steal clicks from
+          the content above the bar. */}
+      <SeekBar currentTrack={currentTrack} audio={audio} variant="top" />
 
-      {/* Center: Controls (auto column — centered between the two equal 1fr sides) */}
-      <div className="flex flex-col items-center justify-center">
-        <TransportControls
+      {/* Row 2: the existing three-column content row, unchanged inside. */}
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center flex-1 min-h-0">
+        {/* Left: Track Info */}
+        <TrackInfo
           currentTrack={currentTrack}
-          isPlaying={isPlaying}
-          isBuffering={isBuffering}
-          isDownloading={isDownloading ?? false}
-          hasError={errorInfo !== null}
-          onRetry={retryCurrentTrack}
-          onTogglePlay={handleManualTogglePlay}
-          onPrevTrack={handleManualPrev}
-          onNextTrack={handleManualNext}
-          leading={
-            <>
-              {/* Below lg the heart is hidden; this 40px box keeps the left
-                  cell the same width as the right one (mode button) so Play
-                  stays centred. */}
-              <div
-                aria-hidden="true"
-                className="lg:hidden w-10 h-10 shrink-0"
-              />
-              <div className="hidden lg:flex w-10 h-10 items-center justify-center">
-                <LikeButton currentTrack={currentTrack} />
-              </div>
-            </>
-          }
-          trailing={
-            <PlayModeButton
-              currentTrack={currentTrack}
-              playMode={playMode}
-              onTogglePlayMode={onTogglePlayMode}
-            />
-          }
+          onExpandNowPlaying={onExpandNowPlaying}
         />
-        <SeekBar currentTrack={currentTrack} audio={audio} variant="top" />
-      </div>
 
-      {/* Right: utilities — volume → more (queue toggle lives in the menu) */}
-      <div className="flex items-center justify-end gap-2 min-w-0">
-        <VolumeSlider audio={audio} />
-        {currentTrack && (
-          <div className="hidden lg:block shrink-0">
-            <MoreMenu
-              track={currentTrack}
-              isPlayerBarMode={true}
-              isQueueOpen={isQueueOpen}
-              onToggleQueue={onToggleQueue}
-            />
-          </div>
-        )}
+        {/* Center: Controls (auto column — centered between the two equal 1fr sides) */}
+        <div className="flex flex-col items-center justify-center">
+          <TransportControls
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            isBuffering={isBuffering}
+            isDownloading={isDownloading ?? false}
+            hasError={errorInfo !== null}
+            onRetry={retryCurrentTrack}
+            onTogglePlay={handleManualTogglePlay}
+            onPrevTrack={handleManualPrev}
+            onNextTrack={handleManualNext}
+            leading={
+              <>
+                {/* Below lg the heart is hidden; this 40px box keeps the left
+                    cell the same width as the right one (mode button) so Play
+                    stays centred. */}
+                <div
+                  aria-hidden="true"
+                  className="lg:hidden w-10 h-10 shrink-0"
+                />
+                <div className="hidden lg:flex w-10 h-10 items-center justify-center">
+                  <LikeButton currentTrack={currentTrack} />
+                </div>
+              </>
+            }
+            trailing={
+              <PlayModeButton
+                currentTrack={currentTrack}
+                playMode={playMode}
+                onTogglePlayMode={onTogglePlayMode}
+              />
+            }
+          />
+        </div>
+
+        {/* Right: utilities — volume → more (queue toggle lives in the menu) */}
+        <div className="flex items-center justify-end gap-2 min-w-0">
+          <VolumeSlider audio={audio} />
+          {currentTrack && (
+            <div className="hidden lg:block shrink-0">
+              <MoreMenu
+                track={currentTrack}
+                isPlayerBarMode={true}
+                isQueueOpen={isQueueOpen}
+                onToggleQueue={onToggleQueue}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Error Toast */}

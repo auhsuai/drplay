@@ -6,6 +6,7 @@ import { updateBufferBar } from "../utils/bufferedRange";
 import { SeekClock } from "./components/SeekClock";
 import { SeekRail } from "./components/SeekRail";
 import { clamp } from "./components/seekMath";
+import { seekTimeLabelMinWidth } from "./components/seekTimeLabel";
 import { usePipSeekDrag } from "./components/usePipSeekDrag";
 import { useSeekHover } from "./components/useSeekHover";
 import type { ActiveSkipSegment } from "../utils/skipSegments/types";
@@ -270,9 +271,18 @@ export function PipSeekBar({
   // prop instead of the component lying to itself everywhere.
   const railDuration = disabled ? 0 : duration;
 
+  // Both clocks reserve the width of the longest string this bar can print, so
+  // a ticking digit ("9:59" -> "10:00") cannot move the rail beside it (see
+  // seekTimeLabel). The layout, the classes and the wrapper stay exactly as
+  // they are — only the reserved width and the label identity are added.
+  const totalText = duration > 0 ? formatTime(duration) : "--:--";
+  const labelMinWidth = seekTimeLabelMinWidth(totalText);
+
   return (
     <div className={`w-full flex items-center gap-2 ${className}`.trim()}>
-      {showClocks && <SeekClock timeTextRef={currentTimeTextRef} />}
+      {showClocks && (
+        <SeekClock timeTextRef={currentTimeTextRef} minWidth={labelMinWidth} />
+      )}
       <SeekRail
         progressBarRef={progressBarRef}
         bufferFillRef={bufferFillRef}
@@ -296,8 +306,12 @@ export function PipSeekBar({
         canPrompt={canPrompt}
       />
       {showClocks && (
-        <span className="text-xs text-gray-500 min-w-[52px] tabular-nums">
-          {duration > 0 ? formatTime(duration) : "--:--"}
+        <span
+          data-testid="seek-total"
+          style={{ minWidth: labelMinWidth }}
+          className="text-xs text-gray-500 min-w-[52px] tabular-nums"
+        >
+          {totalText}
         </span>
       )}
     </div>

@@ -237,26 +237,22 @@ export function SeekRail({
   const promptRef = useRef<HTMLDivElement>(null);
 
   // No known duration = nothing to seek: keep the rail in its idle look
-  // (default cursor, no hover grow, no thumb) instead of advertising an
-  // interaction that cannot resolve to a position. NaN > 0 is false.
+  // (default cursor, no thumb) instead of advertising an interaction that
+  // cannot resolve to a position. NaN > 0 is false.
   const seekable = duration > 0;
 
-  // ONE rail design everywhere: a 4px square track that thickens to 6px under
-  // the pointer. The PlayerBar's bar is the reference and is now the single
-  // source — the default variant (NowPlaying + the full-screen video bar) used
-  // to ship its own 6px rounded pill, which is exactly why those screens did
-  // not match the collapsed bar.
+  // ONE rail design everywhere: a 6px rounded pill (`h-1.5 rounded-full`). The
+  // rail never changes thickness: the hover affordance is the thumb plus the
+  // timestamp tooltip, and a track that resized under the pointer would move
+  // every band and the fill seam for one frame.
   //
-  // What still differs per variant is NOT visual. Only two things, both
-  // behavioural: the ROOT layout (pinned to the bar's top edge vs in flow
-  // between the two clocks — see SeekBar) and the hit-area direction. A rail
-  // pinned to the top edge must not steal clicks from the content ABOVE it, so
-  // its pseudo-element grows only downward; the in-flow rail keeps the roomier
-  // 9px pad on both sides. Neither is visible, so both views now draw the
-  // identical bar.
+  // What still differs per variant is NOT visual and NOT layout — only the
+  // HIT AREA direction. A rail pinned to a bar's top edge must not steal clicks
+  // from the content ABOVE it, so its pseudo-element grows only downward; the
+  // in-flow rail keeps the roomier 9px pad on both sides. Neither is visible,
+  // so every view draws the identical bar.
   const railClasses =
-    `h-1 transition-[height]${seekable ? " hover:h-1.5" : ""} ` +
-    (variant === "top" ? "before:top-0 before:h-3" : "before:-inset-y-[9px]");
+    variant === "top" ? "before:top-0 before:h-3" : "before:-inset-y-[9px]";
 
   // Bands need a real track length to become percentages. Without one the whole
   // layer is omitted rather than rendered empty: a 0-duration rail has no
@@ -352,7 +348,7 @@ export function SeekRail({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={0}
-      className={`flex-1 bg-gray-300 dark:bg-[#2A2A2A] group relative flex items-center before:absolute before:inset-x-0 before:content-[''] ${
+      className={`flex-1 h-1.5 bg-gray-300 dark:bg-[#2A2A2A] rounded-full group relative flex items-center before:absolute before:inset-x-0 before:content-[''] ${
         seekable ? "cursor-pointer" : "cursor-default"
       } ${railClasses}`}
       onPointerDown={onPointerDown}
@@ -363,7 +359,7 @@ export function SeekRail({
       <div
         ref={bufferFillRef}
         data-testid="buffer-fill"
-        className="absolute inset-0 overflow-hidden pointer-events-none"
+        className="absolute inset-0 overflow-hidden rounded-full pointer-events-none"
       ></div>
       {/* Skip-segment bands. This layer sits directly ABOVE the buffer layer and
           BELOW the fill, so the blue fill covers the part already played: the
@@ -418,11 +414,12 @@ export function SeekRail({
       )}
       {isHovering && (
         // Clip wrapper for the hover preview — mirrors buffer-fill's
-        // overflow-hidden clipper so the preview's flat head follows the rail
-        // contour when its negative-head pad clamps to 0. The wrapper is a
-        // SIBLING of progress-fill on purpose: clipping the track itself would
-        // cut the thumb's deliberate translate-x-1/2 overhang.
-        <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        // `overflow-hidden rounded-full` so the preview's flat head is rounded
+        // to the rail when its negative-head pad clamps to 0 (otherwise the
+        // head renders as a square corner on the rounded track). The wrapper
+        // is a SIBLING of progress-fill on purpose: clipping the track itself
+        // would cut the thumb's deliberate translate-x-1/2 overhang.
+        <div className="absolute inset-0 overflow-hidden rounded-full pointer-events-none">
           <div
             ref={bufferPreviewRef}
             data-testid="buffer-preview"
@@ -431,20 +428,21 @@ export function SeekRail({
           ></div>
         </div>
       )}
-      {/* The fill sits inside an overflow-hidden clipper: the clipper cuts the
-          fill to the rail's contour at ANY width, so the fill keeps its true
-          percent width with no min-width clamp (the old 6px clamp jumped the
-          fill 0→6px the moment progress > 0, reading as a notch while seeking).
+      {/* The fill sits inside an overflow-hidden rounded-full clipper: the
+          clipper cuts the fill to the track's rounded contour at ANY width,
+          so the fill keeps its true percent width with no min-width clamp
+          (the old 6px clamp jumped the fill 0→6px the moment progress > 0,
+          reading as a notch while seeking).
           https://iifx.dev/en/articles/460222310 (rounded CSS progress bar —
           track overflow-hidden clips the fill to the rounded contour)
           https://stackoverflow.com/questions/77801099 (rounded corner
           overlap — radius scaling breaks on narrow children, fix via
           clipping the parent). */}
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+      <div className="absolute inset-0 overflow-hidden rounded-full pointer-events-none">
         <div
           ref={progressFillRef}
           data-testid="progress-fill"
-          className="absolute left-0 h-full bg-brand-primary transform-gpu will-change-[width]"
+          className="absolute left-0 h-full bg-brand-primary rounded-full transform-gpu will-change-[width]"
         ></div>
       </div>
       {/* Rail-anchored thumb (NOT inside the clipper): positioned from the

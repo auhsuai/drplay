@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "../../types";
 import type { AudioController } from "../../lib/AudioController";
 import { SeekBar } from "./SeekBar";
+import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
 import en from "../../locales/en/translation.json";
 
 vi.mock("react-i18next", () => {
@@ -98,6 +99,7 @@ interface RenderSeekBarOverrides {
   audio?: AudioController;
   active?: boolean;
   variant?: "default" | "top";
+  showClocks?: boolean;
 }
 
 function renderSeekBar(overrides: RenderSeekBarOverrides = {}) {
@@ -568,13 +570,16 @@ describe("SeekBar rail hit area + degenerate geometry", () => {
     expect(screen.getByTestId("progress-fill").style.width).toBe("0%");
   });
 
-  it("expands the interactive hit area to ~22px via a rail pseudo-element while the visible track stays 4px", () => {
+  it("keeps the 6px pill and only widens the HIT AREA (~22px) via a rail pseudo-element", () => {
     renderSeekBar();
     const rail = screen.getByRole("slider");
-    // The rail is the unified 4px design (PlayerBar's); the hit area is
-    // independent of it and stays roomy on both sides in flow.
-    expect(rail.className).toContain("h-1");
-    expect(rail.className).not.toContain("h-1.5");
+    // One rail design everywhere: a 6px rounded track that never resizes under
+    // the pointer. The hit area is independent of it and stays roomy on both
+    // sides of an in-flow rail.
+    expect(rail.className.split(" ")).toContain("h-1.5");
+    expect(rail.className).toContain("rounded-full");
+    expect(rail.className).not.toContain("hover:h-1.5");
+    expect(rail.className).not.toContain("transition-[height]");
     expect(rail.className).toContain("before:content-['']");
     expect(rail.className).toContain("before:-inset-y-[9px]");
   });
@@ -585,9 +590,10 @@ describe("SeekBar fill contour at the buffer seam", () => {
     vi.restoreAllMocks();
   });
 
-  // The rail is square on every variant now, so the regression these three guard
-  // is no longer "the fill must be rounded" but "the fill must be CLIPPED, with
-  // no per-side radius that would draw a visible step at the fill head".
+  // The rail is the 6px rounded pill on every variant, so the fill is rounded
+  // too — but ONLY as one full-pill radius (`rounded-full`), never as a
+  // per-side radius that would draw a visible step at the fill head once the
+  // clipper has cut it.
   it("BUG regression: the fill head carries no per-side radius at mid-track width", () => {
     renderSeekBar();
     act(() => {
@@ -602,9 +608,9 @@ describe("SeekBar fill contour at the buffer seam", () => {
 
     const fill = screen.getByTestId("progress-fill");
     expect(fill.style.width).toBe("50%");
+    expect(fill.className).toContain("rounded-full");
     expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
-    expect(fill.className).not.toContain("rounded-full");
   });
 
   it("BUG regression: no per-side radius at the rail end (100%) either", () => {
@@ -621,12 +627,12 @@ describe("SeekBar fill contour at the buffer seam", () => {
 
     const fill = screen.getByTestId("progress-fill");
     expect(fill.style.width).toBe("100%");
+    expect(fill.className).toContain("rounded-full");
     expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
-    expect(fill.className).not.toContain("rounded-full");
   });
 
-  it("BUG regression: dragging the fill keeps the same flat head (drag path)", () => {
+  it("BUG regression: dragging the fill keeps the same full-pill contour (drag path)", () => {
     renderSeekBar();
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
@@ -636,11 +642,11 @@ describe("SeekBar fill contour at the buffer seam", () => {
     act(() => {
       fireEvent.pointerDown(bar, { clientX: 200, pointerId: 1 });
     });
-    expect(screen.getByTestId("progress-fill").className).not.toContain(
-      "rounded-r-xs",
+    expect(screen.getByTestId("progress-fill").className).toContain(
+      "rounded-full",
     );
     expect(screen.getByTestId("progress-fill").className).not.toContain(
-      "rounded-full",
+      "rounded-r-xs",
     );
 
     act(() => {
@@ -1227,8 +1233,8 @@ describe("BUG regression: fill survives currentTrack reference change while play
   });
 });
 
-describe('SeekBar variant "top" (PlayerBar edge-to-edge rail)', () => {
-  it("T1: hides both clocks but keeps them rendered (DOM-direct time writes stay valid)", () => {
+describe('SeekBar variant "top" (PlayerBar rail)', () => {
+  it("T1: shows both clocks in the `top` variant too — one read-out line everywhere", () => {
     const { container } = renderSeekBar({ variant: "top" });
     const rail = screen.getByRole("slider");
     const startClock = rail.previousElementSibling as HTMLElement;
@@ -1236,13 +1242,15 @@ describe('SeekBar variant "top" (PlayerBar edge-to-edge rail)', () => {
 
     expect(startClock.tagName).toBe("SPAN");
     expect(endClock.tagName).toBe("SPAN");
-    // Both clocks stay mounted (3 children) — only their visibility is cut.
+    // Both clocks stay mounted (3 children) — the elapsed node is written
+    // DOM-direct on the timeupdate/drag paths, so it must always exist, and
+    // no variant may hide it: the labels are the bar's own line now.
     expect(container.firstElementChild?.children).toHaveLength(3);
-    expect(startClock.className.split(" ")).toContain("hidden");
-    expect(endClock.className.split(" ")).toContain("hidden");
+    expect(startClock.className.split(" ")).not.toContain("hidden");
+    expect(endClock.className.split(" ")).not.toContain("hidden");
   });
 
-  it("T1b: default variant keeps both clocks visible (no hidden class)", () => {
+  it("T1b: default variant keeps both clocks visible too (no hidden class)", () => {
     renderSeekBar();
     const rail = screen.getByRole("slider");
     expect(
@@ -1253,33 +1261,66 @@ describe('SeekBar variant "top" (PlayerBar edge-to-edge rail)', () => {
     );
   });
 
-  it("T2: anchors the root to the bar's top edge (absolute inset-x-0 top-0)", () => {
+  it("T2: the `top` row pins itself to the caller's top edge (absolute inset-x-0 top-0)", () => {
     const { container } = renderSeekBar({ variant: "top" });
     const root = container.firstElementChild as HTMLElement;
     const classes = root.className.split(" ");
 
+    expect(classes).toContain("w-full");
+    expect(classes).toContain("flex");
+    // "Pinned to the bar's top edge" is a POSITION, not a padding trick: the
+    // row takes no flow height, so the bar's own content row keeps the full
+    // bar height, and the rail's top edge is the bar's top edge.
     expect(classes).toContain("absolute");
     expect(classes).toContain("inset-x-0");
     expect(classes).toContain("top-0");
-    expect(classes).toContain("flex");
   });
 
-  it("T3: rail is a thin top line whose hit area only extends downward (no upward click theft)", () => {
+  it("T2b: the `top` row aligns to its TOP edge, so the rail sits on the bar edge with a 0px gap", () => {
+    const { container } = renderSeekBar({ variant: "top" });
+    const classes = (
+      container.firstElementChild as HTMLElement
+    ).className.split(" ");
+
+    // Centring the 6px pill inside a 16px label row is what left ~5px of bare
+    // bar above it (the reported gap). Top alignment puts all three children
+    // (elapsed, rail, total) at y=0 of the row, and the row is at y=0 of the
+    // bar, so the rail's top edge IS the bar's top edge.
+    expect(classes).toContain("items-start");
+    expect(classes).not.toContain("items-center");
+    // The zero gap is bought by ALIGNMENT, never by padding/margin/transform
+    // compensation: any of those would re-introduce a hidden offset.
+    for (const cls of classes) {
+      expect(cls.startsWith("mt-")).toBe(false);
+      expect(cls.startsWith("-mt-")).toBe(false);
+      expect(cls.startsWith("pt-")).toBe(false);
+      expect(cls.startsWith("-translate-y")).toBe(false);
+    }
+  });
+
+  it("T2c: the in-flow variant stays in flow and centred (rail level with its labels)", () => {
+    const { container } = renderSeekBar();
+    const classes = (
+      container.firstElementChild as HTMLElement
+    ).className.split(" ");
+
+    expect(classes).toContain("items-center");
+    expect(classes).not.toContain("items-start");
+    expect(classes).not.toContain("absolute");
+  });
+
+  it("T3: the `top` variant differs ONLY in hit area — same pill rail, downward-only pad", () => {
     renderSeekBar({ variant: "top" });
-    // Slice A: hover grow + pointer cursor are gated on a seekable track, so
-    // the hover class only exists once a duration is known.
-    act(() => {
-      fakeController._emit("durationchange", { duration: 240 });
-    });
     const rail = screen.getByRole("slider");
     const classes = rail.className.split(" ");
 
-    expect(classes).toContain("h-1");
-    expect(classes).toContain("hover:h-1.5");
-    expect(classes).toContain("transition-[height]");
+    expect(classes).toContain("h-1.5");
+    expect(classes).toContain("rounded-full");
     expect(classes).toContain("before:top-0");
     expect(classes).toContain("before:h-3");
-    expect(classes).not.toContain("h-1.5");
+    // No hover growth and no height transition anywhere in the app.
+    expect(classes).not.toContain("hover:h-1.5");
+    expect(classes).not.toContain("transition-[height]");
     expect(classes).not.toContain("-inset-y-[9px]");
   });
 
@@ -1373,13 +1414,13 @@ describe("SeekBar no-track guards (slice A: hover without a loaded track)", () =
       const classes = rail.className.split(" ");
       expect(classes).toContain("cursor-pointer");
       expect(classes).not.toContain("cursor-default");
-      // Both variants share the rail design now, so the hover grow is universal.
-      expect(classes).toContain("hover:h-1.5");
+      // Both variants share the rail design, and neither grows on hover.
+      expect(classes).not.toContain("hover:h-1.5");
       unmount();
     }
   });
 
-  it("T-A3: both variants keep the root edge-to-edge — no px-1.5 inset (slice A inset rejected)", () => {
+  it("T-A3: both variants keep the row edge-to-edge — no px-1.5 inset (slice A inset rejected)", () => {
     // Slice A2 reverses the slice A `px-1.5` padding: the user requires the
     // rail to touch both content-area edges, so the thumb overhang is solved
     // by clamping the thumb position (T-C1) instead of insetting the track.
@@ -1387,9 +1428,7 @@ describe("SeekBar no-track guards (slice A: hover without a loaded track)", () =
     const topClasses = (
       top.container.firstElementChild as HTMLElement
     ).className.split(" ");
-    expect(topClasses).toContain("absolute");
     expect(topClasses).toContain("inset-x-0");
-    expect(topClasses).toContain("top-0");
     expect(topClasses).not.toContain("px-1.5");
     top.unmount();
 
@@ -1484,7 +1523,7 @@ describe("SeekBar rail design is identical on every variant", () => {
     top.unmount();
   });
 
-  it("only the hit-area direction and the root layout still differ", () => {
+  it("only the hit-area direction still differs — the rail look never does", () => {
     const { unmount } = renderSeekBar();
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
@@ -1503,6 +1542,14 @@ describe("SeekBar rail design is identical on every variant", () => {
     expect(topClasses).toContain("before:top-0");
     expect(topClasses).toContain("before:h-3");
     expect(topClasses).not.toContain("before:-inset-y-[9px]");
+    // ...and both draw the identical 6px pill.
+    for (const design of [fullScreen, topClasses]) {
+      expect(design).toContain("h-1.5");
+      expect(design).toContain("rounded-full");
+      expect(design).not.toContain("h-1");
+      expect(design).not.toContain("hover:h-1.5");
+      expect(design).not.toContain("transition-[height]");
+    }
   });
 
   it("the full-screen bar still shows both clocks — only the bar changed", () => {
@@ -1516,13 +1563,13 @@ describe("SeekBar rail design is identical on every variant", () => {
     expect((rail.nextElementSibling as HTMLElement).className).not.toContain(
       "hidden",
     );
-    expect(rail.className).toContain("h-1");
+    expect(rail.className.split(" ")).toContain("h-1.5");
   });
 });
 
-describe('SeekBar flat corners in variant "top" (slice C, square edge-flush rail)', () => {
-  function renderTopWithHover() {
-    renderSeekBar({ variant: "top" });
+describe("SeekBar pill contour on every variant (unified rail design)", () => {
+  function renderWithHover(variant: "default" | "top") {
+    renderSeekBar({ variant });
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -1541,46 +1588,175 @@ describe('SeekBar flat corners in variant "top" (slice C, square edge-flush rail
     };
   }
 
-  it("top variant: rail, buffer clip, fill and both clippers are square (no rounded-full)", () => {
+  it("top variant: rail, buffer clip, fill and both clippers are the same rounded pill", () => {
     const { rail, bufferClip, fill, fillClip, previewClip } =
-      renderTopWithHover();
+      renderWithHover("top");
 
-    // The rail is flush with the flat bar/window edges, so a rounded contour
-    // on any layer would leave a curved cap floating inside the flat bar.
     for (const el of [rail, bufferClip, fill, fillClip, previewClip]) {
-      expect(el.className).not.toContain("rounded-full");
+      expect(el.className).toContain("rounded-full");
     }
-    // The clips must still cut their children to the rail bounds.
+    expect(rail.className.split(" ")).toContain("h-1.5");
+    // The pills must still cut their children to the rail contour.
     expect(fillClip.className).toContain("overflow-hidden");
     expect(previewClip.className).toContain("overflow-hidden");
   });
 
-  it("default variant is square too — the rail look is shared, not per-variant", () => {
+  it("default variant draws exactly the same pill — the rail look is shared", () => {
+    const { rail, bufferClip, fill, fillClip, previewClip } =
+      renderWithHover("default");
+
+    for (const el of [rail, bufferClip, fill, fillClip, previewClip]) {
+      expect(el.className).toContain("rounded-full");
+    }
+    expect(rail.className.split(" ")).toContain("h-1.5");
+    expect(rail.className).not.toContain("hover:h-1.5");
+  });
+
+  it("skip-segment bands keep their flat head + small tail radius inside the pill clip", () => {
+    // The bands are NOT re-rounded with the rail: a convex cap at the seam
+    // where the fill meets a band would show the rail through above/below it.
+    useSkipSegmentsStore.setState({
+      segments: [
+        {
+          id: "seg-1",
+          scope: { kind: "file", trackId: "track-1" },
+          start: 0,
+          end: 120,
+          category: "intro",
+          enabled: true,
+          createdAt: 0,
+          updatedAt: 0,
+          source: "file",
+        },
+      ],
+      activePrompt: null,
+      hasRealPlayback: true,
+    });
+    try {
+      renderSeekBar();
+      act(() => {
+        fakeController._emit("durationchange", { duration: 240 });
+      });
+      const bands = screen.getAllByTestId("skip-marker");
+      expect(bands[0]?.className).toContain("rounded-r-sm");
+      expect(bands[0]?.className).not.toContain("rounded-full");
+    } finally {
+      useSkipSegmentsStore.setState({ segments: [], activePrompt: null });
+    }
+  });
+});
+
+describe("SeekBar time labels at both edges (stable width)", () => {
+  /** Every label the bar paints, left-to-right. */
+  function labels() {
+    return {
+      elapsed: screen.getByTestId("seek-elapsed"),
+      total: screen.getByTestId("seek-total"),
+      rail: screen.getByRole("slider"),
+    };
+  }
+
+  it("mounts BOTH labels on both variants, elapsed at the left edge and total at the right", () => {
+    for (const variant of ["default", "top"] as const) {
+      const { unmount } = renderSeekBar({ variant });
+      const { elapsed, total, rail } = labels();
+
+      expect(elapsed.textContent).toBe("0:00");
+      expect(total.textContent).toBe("0:00");
+      // DOM ORDER is the layout contract: label → rail → label.
+      expect(rail.previousElementSibling).toBe(elapsed);
+      expect(rail.nextElementSibling).toBe(total);
+      expect(elapsed.className).toContain("text-left");
+      expect(elapsed.className).not.toContain("text-right");
+      expect(total.className).toContain("text-right");
+      expect(total.className).not.toContain("text-left");
+      // No variant hides a label — the elapsed node is written DOM-direct.
+      expect(elapsed.className.split(" ")).not.toContain("hidden");
+      expect(total.className.split(" ")).not.toContain("hidden");
+      unmount();
+    }
+  });
+
+  it("sizes BOTH labels from the formatted total (10:00 → max(52px, 5ch))", () => {
     renderSeekBar();
     act(() => {
-      fakeController._emit("durationchange", { duration: 240 });
+      fakeController._emit("durationchange", { duration: 600 });
     });
-    const rail = screen.getByTestId("buffer-fill").parentElement as HTMLElement;
+    const { elapsed, total } = labels();
+
+    expect(total.textContent).toBe("10:00");
+    expect(elapsed.style.minWidth).toBe("max(52px, 5ch)");
+    expect(total.style.minWidth).toBe("max(52px, 5ch)");
+  });
+
+  it("does NOT resize either label when the total ticks 9:59 → 10:00", () => {
+    renderSeekBar();
     act(() => {
-      fireEvent.pointerEnter(rail, { pointerId: 1 });
+      fakeController._emit("durationchange", { duration: 599 });
+    });
+    const before = [
+      labels().elapsed.style.minWidth,
+      labels().total.style.minWidth,
+    ];
+    expect(labels().total.textContent).toBe("9:59");
+
+    act(() => {
+      fakeController._emit("durationchange", { duration: 600 });
     });
 
-    // The full-screen views now draw exactly the PlayerBar's bar: a 4px square
-    // rail that thickens under the pointer, no pill caps anywhere.
-    expect(rail.className).not.toContain("rounded-full");
-    expect(screen.getByTestId("buffer-fill").className).not.toContain(
-      "rounded-full",
-    );
-    expect(screen.getByTestId("progress-fill").className).not.toContain(
-      "rounded-full",
-    );
+    expect(labels().total.textContent).toBe("10:00");
+    expect([
+      labels().elapsed.style.minWidth,
+      labels().total.style.minWidth,
+    ]).toEqual(before);
+  });
+
+  it("widens both labels when the track gains an hour (1:02:03 → 7ch)", () => {
+    renderSeekBar();
+    act(() => {
+      fakeController._emit("durationchange", { duration: 3723 });
+    });
+    const { elapsed, total } = labels();
+
+    expect(total.textContent).toBe("1:02:03");
+    expect(elapsed.style.minWidth).toBe("max(52px, 7ch)");
+    expect(total.style.minWidth).toBe("max(52px, 7ch)");
+  });
+});
+
+describe("SeekBar showClocks gate (a bar that already owns the read-out)", () => {
+  it("hides BOTH labels but keeps the nodes mounted (refs are written DOM-direct)", () => {
+    renderSeekBar({ showClocks: false });
+    const elapsed = screen.getByTestId("seek-elapsed");
+    const total = screen.getByTestId("seek-total");
+    const rail = screen.getByRole("slider");
+
+    // Same DOM places as when visible — only the paint is cut.
+    expect(rail.previousElementSibling).toBe(elapsed);
+    expect(rail.nextElementSibling).toBe(total);
+    expect(elapsed.className.split(" ")).toContain("hidden");
+    expect(total.className.split(" ")).toContain("hidden");
+    // The reserved width travels with the node, hidden or not.
+    expect(elapsed.style.minWidth).toBe("max(52px, 5ch)");
+    expect(total.style.minWidth).toBe("max(52px, 5ch)");
+  });
+
+  it("still receives the timeupdate writes while hidden (the ref node exists)", () => {
+    renderSeekBar({ showClocks: false });
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 65, duration: 240 });
+    });
+
+    expect(screen.getByTestId("seek-elapsed").textContent).toBe("1:05");
+  });
+
+  it("shows both labels by default (every bar that has no read-out of its own)", () => {
+    renderSeekBar();
     expect(
-      (screen.getByTestId("progress-fill").parentElement as HTMLElement)
-        .className,
-    ).not.toContain("rounded-full");
-    expect(
-      (screen.getByTestId("buffer-preview").parentElement as HTMLElement)
-        .className,
-    ).not.toContain("rounded-full");
+      screen.getByTestId("seek-elapsed").className.split(" "),
+    ).not.toContain("hidden");
+    expect(screen.getByTestId("seek-total").className.split(" ")).not.toContain(
+      "hidden",
+    );
   });
 });

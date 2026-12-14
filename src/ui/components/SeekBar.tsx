@@ -6,6 +6,10 @@ import type { Track } from "../../types";
 import { SeekClock } from "./SeekClock";
 import { SeekRail } from "./SeekRail";
 import { clamp } from "./seekMath";
+import {
+  SEEK_TIME_LABEL_CLASSES,
+  seekTimeLabelMinWidth,
+} from "./seekTimeLabel";
 import { useSeekDrag } from "./useSeekDrag";
 import { useSeekHover } from "./useSeekHover";
 import {
@@ -29,11 +33,27 @@ export interface SeekBarProps {
    *  progress/durationchange subscriptions stay live while inactive so the
    *  buffer bar and duration pre-populate before the view opens. */
   active?: boolean;
-  /** "top" pins the bar to the nearest positioned ancestor's top edge
-   *  (PlayerBar root is `relative`) and hides both clocks — the hover
-   *  tooltip is the timestamp read-out. Default keeps the in-flow layout
-   *  with both clocks visible (NowPlaying). */
+  /** Only two things follow from the variant, and NEITHER is the read-out:
+   *  - PLACEMENT: "top" pins the row to the caller's top edge (the bar is the
+   *    positioned ancestor) and aligns its children to that edge, so the rail's
+   *    top edge IS the bar's top edge with a 0px gap. The default stays in flow
+   *    and centred. This is what both bars need: the collapsed PlayerBar shows
+   *    the line on its own top edge, and the video bar (a one-row flex bar) is
+   *    the same pre-existing design.
+   *  - the rail's HIT AREA direction (see SeekRail): "top" grows downward only,
+   *    so a rail on a bar's top edge cannot steal a click from the content
+   *    above it.
+   *  The labels and the rail itself are identical everywhere. */
   variant?: "default" | "top";
+  /** Paint the two time labels? Default `true` — the labels are this component's
+   *  read-out. A caller that already shows the time (the video bar's
+   *  `VideoTimeDisplay`, the PiP bar's compact rows) passes `false` instead of
+   *  duplicating the numbers.
+   *
+   *  `false` HIDES the spans; it never unmounts them. `currentTimeTextRef` is
+   *  written DOM-direct on the timeupdate/drag paths, so a missing node would
+   *  silently drop every tick (and the rail's drag read-out with it). */
+  showClocks?: boolean;
 }
 
 export function SeekBar({
@@ -41,6 +61,7 @@ export function SeekBar({
   audio,
   active = true,
   variant = "default",
+  showClocks = true,
 }: SeekBarProps) {
   // Refs for high-performance DOM updates (owned locally: seek drag / restore
   // session touch the DOM per event, never through React state).
@@ -318,17 +339,31 @@ export function SeekBar({
     setFillWidth,
   });
 
+  // The total's own text is the longest string the track can produce, so BOTH
+  // labels reserve its width (see seekTimeLabel): "9:59" -> "10:00" cannot
+  // resize a box, and neither can an hour appearing mid-track.
+  const totalText = formatTime(duration);
+  const labelMinWidth = seekTimeLabelMinWidth(totalText);
+
   return (
     <div
-      className={`w-full flex items-center gap-3${
-        // The top rail spans the full content width edge-to-edge (absolute
-        // inset-x-0) — no side padding: the thumb's 0%/100% overhang is
-        // solved by the position clamp in setFillWidth, not by insetting the
-        // track.
-        variant === "top" ? " absolute inset-x-0 top-0" : ""
+      className={`w-full flex gap-3 ${
+        // A rail pinned to a bar's top edge must SIT on that edge: centring the
+        // 6px pill inside the 16px label row is what left ~5px of bare bar
+        // above it. Alignment is the whole fix — no padding/margin/translate
+        // nudges. `absolute` is what "pinned to the top edge" means for a bar
+        // that lays its own controls out in a row (the video bar), and it also
+        // keeps the collapsed bar's content row on the bar's full height.
+        variant === "top"
+          ? "items-start absolute inset-x-0 top-0"
+          : "items-center"
       }`}
     >
-      <SeekClock timeTextRef={currentTimeTextRef} variant={variant} />
+      <SeekClock
+        timeTextRef={currentTimeTextRef}
+        minWidth={labelMinWidth}
+        hidden={!showClocks}
+      />
       <SeekRail
         progressBarRef={progressBarRef}
         bufferFillRef={bufferFillRef}
@@ -352,11 +387,13 @@ export function SeekBar({
         canPrompt={hasRealPlayback}
       />
       <span
-        className={`text-xs text-gray-500 min-w-[52px] tabular-nums${
-          variant === "top" ? " hidden" : ""
+        data-testid="seek-total"
+        style={{ minWidth: labelMinWidth }}
+        className={`${SEEK_TIME_LABEL_CLASSES} text-xs text-right${
+          showClocks ? "" : " hidden"
         }`}
       >
-        {formatTime(duration)}
+        {totalText}
       </span>
     </div>
   );

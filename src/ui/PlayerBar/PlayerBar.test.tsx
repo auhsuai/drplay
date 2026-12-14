@@ -243,6 +243,21 @@ function emitFirstAudio(trackId: string) {
   });
 }
 
+/**
+ * The bar's CONTENT row: the 3-column grid (TrackInfo | transport | utilities).
+ * The bar root is a COLUMN now — the seek row owns row 1 — so a test that means
+ * "the three columns" asks for them by their own class instead of by index.
+ */
+function contentRow(root: HTMLElement): HTMLElement {
+  const row = Array.from(root.children).find((child) =>
+    child.className.split(" ").includes("grid-cols-[1fr_auto_1fr]"),
+  ) as HTMLElement | undefined;
+  if (row === undefined) {
+    throw new Error("PlayerBar content row (3-column grid) not found");
+  }
+  return row;
+}
+
 // Mirrors the real App wiring (App.tsx passes store.currentTrack down as the
 // prop): subscribing the PlayerBar to the store lets a store-side metadata
 // update flow through to the rendered title/artist text.
@@ -328,8 +343,7 @@ describe("PlayerBar buffer bar", () => {
     // bare rail); the right end keeps only a small 2px corner (rounded-r-sm)
     // — a big round "dot" on a mid-track buffer end would float on the rail
     // instead of reading as a continuous buffer run. When the range starts at
-    // 0 the flat left edge sits flush with the flat edge-to-edge rail of the
-    // top variant (slice C: the container's clipper is square, no rounding).
+    // 0 the flat left edge is rounded by the pill clipper instead.
     expect(seg.className).toContain("rounded-r-sm");
     expect(seg.className).not.toContain("rounded-l-full");
     expect(seg.className).not.toContain("rounded-full");
@@ -1356,7 +1370,7 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     expect(preview.className).not.toContain("rounded-full");
   });
 
-  it("BUG regression: buffer preview sits inside an overflow-hidden clip container (square clip — flat top rail)", () => {
+  it("BUG regression: buffer preview sits inside the pill's overflow-hidden clip container", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 10, duration: 100 });
@@ -1366,14 +1380,12 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // The clip still cuts the preview to the rail bounds, but slice C made the
-    // top rail SQUARE (edge-flush with the bar/window): a rounded-full clip
-    // here would re-round the rail's left end. The clip must NOT wrap the
-    // thumb: the thumb pokes out of the track (translate-x-1/2) and would be
-    // cut by the clip.
+    // The clip cuts the preview to the rail's rounded contour (the rail is the
+    // shared 6px pill). It must NOT wrap the thumb: the thumb pokes out of the
+    // track (translate-x-1/2) and would be cut by the clip.
     const clip = preview.parentElement as HTMLElement;
     expect(clip.className).toContain("overflow-hidden");
-    expect(clip.className).not.toContain("rounded-full");
+    expect(clip.className).toContain("rounded-full");
     expect(clip.contains(screen.getByTestId("seek-thumb"))).toBe(false);
   });
 
@@ -1404,7 +1416,7 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // Clamped to the rail start: the clip container's rounded-full rounds
+    // Clamped to the rail start: the clipper's rounded-full contour rounds
     // the flat head instead (segments behave identically from 0).
     expect(preview.style.left).toBe("0%");
     expect(preview.style.width).toBe("75%");
@@ -1435,7 +1447,7 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
     vi.restoreAllMocks();
   });
 
-  it("BUG regression: fill is square (no rounded-full) at mid-track widths on the flat top rail", () => {
+  it("BUG regression: fill is the shared full-pill (rounded-full, no per-side radius) at mid-track widths", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 50, duration: 100 });
@@ -1443,16 +1455,15 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
 
     const fill = screen.getByTestId("progress-fill");
     expect(fill.style.width).toBe("50%");
-    // Slice C: the top rail is edge-flush with the bar/window, so the fill
-    // (and its clipper) must stay square at every width — a round cap would
-    // float inside the flat bar. No small 2px right corner and no conditional
-    // toggle when the fill reaches the rail end either.
-    expect(fill.className).not.toContain("rounded-full");
+    // The rail is the 6px pill everywhere, so the fill is rounded ONLY as one
+    // full-pill radius — never a 2px right corner, and never a conditional
+    // toggle when the fill reaches the rail end.
+    expect(fill.className).toContain("rounded-full");
     expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
   });
 
-  it("BUG regression: fill stays square at the rail end (100%) on the flat top rail", () => {
+  it("BUG regression: fill stays a full pill at the rail end (100%)", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 100, duration: 100 });
@@ -1460,12 +1471,12 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
 
     const fill = screen.getByTestId("progress-fill");
     expect(fill.style.width).toBe("100%");
-    expect(fill.className).not.toContain("rounded-full");
+    expect(fill.className).toContain("rounded-full");
     expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
   });
 
-  it("BUG regression: dragging the fill keeps it square (no rounded-full) (drag path)", () => {
+  it("BUG regression: dragging the fill keeps the full-pill contour (drag path)", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 0, duration: 240 });
@@ -1475,7 +1486,7 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
     act(() => {
       fireEvent.pointerDown(bar, { clientX: BAR_WIDTH, pointerId: 1 });
     });
-    expect(screen.getByTestId("progress-fill").className).not.toContain(
+    expect(screen.getByTestId("progress-fill").className).toContain(
       "rounded-full",
     );
     expect(screen.getByTestId("progress-fill").className).not.toContain(
@@ -1488,13 +1499,13 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
     expect(fakeController.seek).toHaveBeenCalledTimes(1);
   });
 
-  it("BUG regression: restored session near 100% keeps the fill square (restore path)", () => {
+  it("BUG regression: restored session near 100% keeps the full-pill contour (restore path)", () => {
     renderPlayer({
       currentTrack: makeTrack({ restoreTime: 99.95, restoreDuration: 100 }),
     });
 
     const fill = screen.getByTestId("progress-fill");
-    expect(fill.className).not.toContain("rounded-full");
+    expect(fill.className).toContain("rounded-full");
     expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
   });
@@ -2124,37 +2135,91 @@ describe("TransportControls accessible names (P2-01-7 + P2-12-1 parity)", () => 
   });
 });
 
-describe("PlayerBar seek rail is the top variant (edge-to-edge at the bar's top edge)", () => {
-  it("T7: renders an absolute full-width root, a downward-only hit area and hidden clocks", () => {
-    renderPlayer();
-    // Slice A: hover grow + pointer cursor are gated on a seekable track, so
-    // the hover class only exists once a duration is known.
+describe("PlayerBar seek row (elapsed, rail, total on the bar's top edge)", () => {
+  it("T7: pins the seek row to the bar's top edge, rail a pill with a downward-only hit area", () => {
+    const { container } = renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 0, duration: 240 });
     });
 
-    const rail = screen.getByTestId("buffer-fill").parentElement as HTMLElement;
-    const root = rail.parentElement as HTMLElement;
-    const railClasses = rail.className.split(" ");
+    const root = container.firstElementChild as HTMLElement;
+    const seekRow = root.children[0] as HTMLElement;
+    const seekRowClasses = seekRow.className.split(" ");
     const rootClasses = root.className.split(" ");
+    const rail = screen.getByTestId("buffer-fill").parentElement as HTMLElement;
+    const railClasses = rail.className.split(" ");
 
-    expect(rootClasses).toContain("absolute");
-    expect(rootClasses).toContain("inset-x-0");
-    expect(rootClasses).toContain("top-0");
+    // Row 1 is the bar's own read-out line, pinned to the bar's TOP edge: the
+    // bar is its positioned ancestor (`relative`, kept from the old design).
+    expect(seekRow.contains(rail)).toBe(true);
+    expect(rootClasses).toContain("relative");
+    expect(seekRowClasses).toContain("absolute");
+    expect(seekRowClasses).toContain("inset-x-0");
+    expect(seekRowClasses).toContain("top-0");
 
-    expect(railClasses).toContain("h-1");
-    expect(railClasses).toContain("hover:h-1.5");
-    expect(railClasses).toContain("transition-[height]");
+    expect(railClasses).toContain("h-1.5");
+    expect(railClasses).toContain("rounded-full");
     expect(railClasses).toContain("before:top-0");
     expect(railClasses).toContain("before:h-3");
+    expect(railClasses).not.toContain("hover:h-1.5");
+    expect(railClasses).not.toContain("transition-[height]");
     expect(railClasses).not.toContain("-inset-y-[9px]");
 
-    const startClock = rail.previousElementSibling as HTMLElement;
-    const endClock = rail.nextElementSibling as HTMLElement;
-    expect(startClock.tagName).toBe("SPAN");
-    expect(endClock.tagName).toBe("SPAN");
-    expect(startClock.className.split(" ")).toContain("hidden");
-    expect(endClock.className.split(" ")).toContain("hidden");
+    // Both labels are visible here: this bar's line IS the read-out.
+    const elapsed = screen.getByTestId("seek-elapsed");
+    const total = screen.getByTestId("seek-total");
+    expect(elapsed.className.split(" ")).not.toContain("hidden");
+    expect(total.className.split(" ")).not.toContain("hidden");
+  });
+
+  it("T7c: the seek row is TOP-aligned, so the rail's top edge is the bar's top edge (0px gap)", () => {
+    const { container } = renderPlayer();
+    const root = container.firstElementChild as HTMLElement;
+    const seekRow = root.children[0] as HTMLElement;
+    const seekRowClasses = seekRow.className.split(" ");
+    const row = contentRow(root);
+
+    // The reported bug: `items-center` centred the 6px pill inside the 16px
+    // label row, leaving ~5px of bare bar above the rail. The fix is
+    // alignment, not a negative offset.
+    expect(seekRowClasses).toContain("items-start");
+    expect(seekRowClasses).not.toContain("items-center");
+    for (const cls of seekRowClasses) {
+      expect(cls.startsWith("mt-")).toBe(false);
+      expect(cls.startsWith("-mt-")).toBe(false);
+      expect(cls.startsWith("pt-")).toBe(false);
+      expect(cls.startsWith("-translate-y")).toBe(false);
+    }
+
+    // The bar keeps its height, the content row still owns the whole bar (so
+    // the buttons keep the position they had), and the seam is `top-0` on the
+    // bar itself — no gap to close.
+    const rootClasses = root.className.split(" ");
+    expect(rootClasses).toContain("h-20");
+    expect(rootClasses).toContain("flex-col");
+    expect(rootClasses).not.toContain("justify-center");
+    expect(row.className.split(" ")).toContain("flex-1");
+  });
+
+  it("T7b: the seek row precedes the transport row in the DOM, and neither label lives in TransportControls", () => {
+    const { container } = renderPlayer();
+    const root = container.firstElementChild as HTMLElement;
+    const seekRow = root.children[0] as HTMLElement;
+    const row = contentRow(root);
+    const play = screen.getByRole("button", { name: en.player.play });
+    const transport = play.parentElement as HTMLElement;
+
+    // Order matters: the seekbar row is the bar's FIRST line, the transport
+    // row comes after it (the rejected d1f499cc pushed the labels below).
+    expect(root.children[0]).toBe(seekRow);
+    expect(root.children[1]).toBe(row);
+    expect(seekRow.contains(screen.getByTestId("seek-elapsed"))).toBe(true);
+    expect(row.contains(transport)).toBe(true);
+
+    // The read-out is the bar's own line, NOT a child of the transport group.
+    expect(transport.contains(screen.getByTestId("seek-elapsed"))).toBe(false);
+    expect(transport.contains(screen.getByTestId("seek-total"))).toBe(false);
+    expect(transport.contains(screen.getByRole("slider"))).toBe(false);
   });
 });
 
@@ -2254,16 +2319,19 @@ describe("PlayerBar buffering display identity (R2.1 — stale-track misattribut
 });
 
 describe("PlayerBar 3-column layout (playerbar-3-column-layout)", () => {
-  it("T1: bar root is the 3-column grid with a top separator (no flex justify-between)", () => {
+  it("T1: the content ROW is the 3-column grid with a top separator on the bar root", () => {
     const { container } = renderPlayer();
     const root = container.firstElementChild as HTMLElement;
-    const classes = root.className.split(" ");
+    const rootClasses = root.className.split(" ");
+    const rowClasses = contentRow(root).className.split(" ");
 
-    expect(classes).toContain("grid");
-    expect(classes).toContain("grid-cols-[1fr_auto_1fr]");
-    expect(classes).toContain("border-t");
-    expect(classes).toContain("px-4");
-    expect(classes).not.toContain("justify-between");
+    // Row 2 owns the three columns; row 1 is the seek read-out line above it.
+    expect(rowClasses).toContain("grid");
+    expect(rowClasses).toContain("grid-cols-[1fr_auto_1fr]");
+    expect(rootClasses).toContain("border-t");
+    expect(rootClasses).toContain("px-4");
+    expect(rootClasses).toContain("flex-col");
+    expect(rootClasses).not.toContain("justify-between");
   });
 
   it("T2: TransportControls is a 3-cell grid — Play is the middle (index 1) of exactly 3 cells", () => {
@@ -2288,18 +2356,18 @@ describe("PlayerBar 3-column layout (playerbar-3-column-layout)", () => {
     expect((rightCell.children[1] as HTMLElement).contains(mode)).toBe(true);
   });
 
-  it("T3: bar root keeps exactly 3 direct children mapped to the columns in order (TrackInfo | Play | Utilities)", () => {
+  it("T3: the content row keeps exactly 3 children mapped to the columns in order (TrackInfo | Play | Utilities)", () => {
     const { container } = renderPlayer();
-    const root = container.firstElementChild as HTMLElement;
+    const row = contentRow(container.firstElementChild as HTMLElement);
     const play = screen.getByRole("button", { name: en.player.play });
     const more = screen.getByTestId("playerbar-more-menu");
 
-    // 3 columns => the root itself must own them as a grid.
-    expect(root.className).toContain("grid");
-    expect(root.children).toHaveLength(3);
-    const leftColumn = root.children[0] as HTMLElement;
-    const middleColumn = root.children[1] as HTMLElement;
-    const rightColumn = root.children[2] as HTMLElement;
+    // 3 columns => the row itself must own them as a grid.
+    expect(row.className).toContain("grid");
+    expect(row.children).toHaveLength(3);
+    const leftColumn = row.children[0] as HTMLElement;
+    const middleColumn = row.children[1] as HTMLElement;
+    const rightColumn = row.children[2] as HTMLElement;
     expect(leftColumn.contains(screen.getByText("Song"))).toBe(true);
     expect(middleColumn.contains(play)).toBe(true);
     expect(rightColumn.contains(more)).toBe(true);
@@ -2326,7 +2394,7 @@ describe("PlayerBar refinements v4 (playerbar-refinements-v4)", () => {
   it("T8: play-mode button sits AFTER next inside the transport, not in the utility cluster", () => {
     const { container } = renderPlayer();
     const root = container.firstElementChild as HTMLElement;
-    const utilityCluster = root.children[2] as HTMLElement;
+    const utilityCluster = contentRow(root).children[2] as HTMLElement;
     const play = screen.getByRole("button", { name: en.player.play });
     const mode = screen.getByRole("button", { name: en.player.play_mode });
     const next = screen.getByRole("button", { name: en.player.next });
@@ -2381,7 +2449,7 @@ describe("PlayerBar right cluster (playerbar-right-cluster)", () => {
   it("orders the utilities: volume → more (queue action lives inside the menu)", () => {
     const { container } = renderPlayer();
     const root = container.firstElementChild as HTMLElement;
-    const utilityCluster = root.children[2] as HTMLElement;
+    const utilityCluster = contentRow(root).children[2] as HTMLElement;
     const mode = screen.getByRole("button", { name: en.player.play_mode });
     const rail = screen.getByTestId("volume-bar");
     const more = screen.getByTestId("playerbar-more-menu");
@@ -2413,7 +2481,7 @@ describe("PlayerBar right cluster (playerbar-right-cluster)", () => {
   it("keeps the MoreMenu outside the volume icon group (direct sibling, outermost)", () => {
     const { container } = renderPlayer();
     const root = container.firstElementChild as HTMLElement;
-    const utilityCluster = root.children[2] as HTMLElement;
+    const utilityCluster = contentRow(root).children[2] as HTMLElement;
     const rail = screen.getByTestId("volume-bar");
     const iconGroup = rail.parentElement as HTMLElement;
     const more = screen.getByTestId("playerbar-more-menu");
@@ -2471,9 +2539,9 @@ describe("PlayerBar right cluster (playerbar-right-cluster)", () => {
 
   it("moves the Like out of the left column into the transport's leading cell", async () => {
     const { container } = renderPlayer();
-    const root = container.firstElementChild as HTMLElement;
-    const leftColumn = root.children[0] as HTMLElement;
-    const middleColumn = root.children[1] as HTMLElement;
+    const row = contentRow(container.firstElementChild as HTMLElement);
+    const leftColumn = row.children[0] as HTMLElement;
+    const middleColumn = row.children[1] as HTMLElement;
     const heart = await screen.findByRole("button", {
       name: en.player.add_favorite,
     });

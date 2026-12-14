@@ -58,10 +58,14 @@ vi.mock("../../../lib/AudioController", () => ({
 // Records the props so a test can assert WHICH seekbar variant the bar asks
 // for — the stub itself renders nothing (the real rail's markup is SeekBar's
 // own test suite).
-const seekbarProps: { variant?: string | undefined } = {};
+const seekbarProps: {
+  variant?: string | undefined;
+  showClocks?: boolean | undefined;
+} = {};
 vi.mock("../../components/SeekBar", () => ({
-  SeekBar: (props: { variant?: string }) => {
+  SeekBar: (props: { variant?: string; showClocks?: boolean }) => {
     seekbarProps.variant = props.variant;
+    seekbarProps.showClocks = props.showClocks;
     return <div data-testid="seekbar-stub" />;
   },
 }));
@@ -96,16 +100,26 @@ function baseProps() {
 
 afterEach(() => {
   cleanup();
+  seekbarProps.showClocks = undefined;
 });
 
 describe("VideoPlayerBar seekbar matches the collapsed PlayerBar", () => {
   it("asks for the same `top` variant the PlayerBar uses", () => {
     render(<VideoPlayerBar {...baseProps()} />);
 
-    // `top` pins the rail to the bar's top edge, edge-to-edge and square —
-    // the exact line the collapsed PlayerBar shows. The in-flow default put it
-    // between two clocks in the middle of the row instead.
+    // `top` pins the rail to the bar's top edge, edge-to-edge — the exact line
+    // the collapsed PlayerBar shows.
     expect(seekbarProps.variant).toBe("top");
+  });
+
+  it("turns the seekbar's OWN clocks off — the bar has exactly ONE time read-out", () => {
+    render(<VideoPlayerBar {...baseProps()} />);
+
+    // The reported bug: VideoTimeDisplay already prints `current / total` at
+    // the left of the bar, so the seekbar's two labels repeated the same pair
+    // either side of the rail. The bar owns the read-out; the rail must not.
+    expect(seekbarProps.showClocks).toBe(false);
+    expect(screen.getAllByTestId("video-time-display")).toHaveLength(1);
   });
 
   it("renders the seekbar as a direct child of the bar, with no empty wrapper", () => {
