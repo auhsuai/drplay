@@ -5,6 +5,7 @@ import type { PaletteMode } from "../../../utils/color";
 import { getPalette } from "../../../utils/color";
 import { captureError } from "../../../utils/errorLog";
 import { useTrackMetadata } from "../../../hooks/useTrackMetadata";
+import { isDuplicateTagTitleForCurrentTrack } from "../../../utils/metadata/duplicateTagTitleStore";
 
 const NOW_PLAYING_MODULE = "useNowPlayingMetadata";
 
@@ -85,8 +86,18 @@ export function useNowPlayingMetadata(
       coverUrl: string | null,
       signal: AbortSignal,
     ) => {
-      if (metadata.title) setRealTitle(metadata.title);
-      if (metadata.artist) setRealArtist(metadata.artist);
+      // Same rule as the player bar (one shared helper): a title copied across
+      // a folder falls back to the filename instead of being displayed.
+      if (
+        !isDuplicateTagTitleForCurrentTrack(
+          trackId ?? "",
+          currentTrack?.parentId,
+          metadata.title,
+        )
+      ) {
+        if (metadata.title) setRealTitle(metadata.title);
+        if (metadata.artist) setRealArtist(metadata.artist);
+      }
 
       if (coverUrl) {
         // The blob is same-origin, so the canvas read inside getPalette is
@@ -100,7 +111,7 @@ export function useNowPlayingMetadata(
         setBgPalette([]);
       }
     },
-    [loadPalette],
+    [loadPalette, trackId, currentTrack?.parentId],
   );
 
   const onError = useCallback((error: unknown) => {

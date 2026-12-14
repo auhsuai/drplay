@@ -7,6 +7,7 @@ import { useAuthStore } from "../../store/authStore";
 import { usePlayerStore } from "../../store/playerStore";
 import { captureError } from "../../utils/errorLog";
 import { useTrackMetadata } from "../../hooks/useTrackMetadata";
+import { isDuplicateTagTitleForCurrentTrack } from "../../utils/metadata/duplicateTagTitleStore";
 import type { Track } from "../../types";
 
 const PLAYER_BAR_MODULE = "PlayerBar";
@@ -42,36 +43,80 @@ export function TrackInfo({
   // Guards: a placeholder entry (filename title, "Unknown Artist") never
   // writes; the updater returns prev unchanged when nothing actually differs,
   // so a store update cannot retrigger this effect into a loop.
-  const applyMetadataTags = useCallback((metadata: CachedMetadata) => {
-    // A real entry always carries its cache version (8) — placeholder entries
-    // carry V_PLACEHOLDER (9) and must not touch the display or the store. A
-    // non-numeric v (undefined in some tests) is equally untrusted: comparing
-    // `undefined >= V_PLACEHOLDER` is false, which would wrongly apply.
-    if (typeof metadata.v !== "number" || metadata.v >= V_PLACEHOLDER) return;
-    // Enrich the local display first — the memoized PlayerBar never passes a
-    // same-id store update down as a prop (see the state comment above), so
-    // this local state is what actually repaints the bar. React bails out on
-    // equal values, so a repeat call is a no-op render-wise.
-    if (metadata.title) setDisplayTitle(metadata.title);
-    if (metadata.artist && metadata.artist !== UNKNOWN_ARTIST) {
-      setDisplayArtist(metadata.artist);
-    }
-    usePlayerStore.getState().setCurrentTrack((prev) => {
-      if (!prev) return prev;
-      const title =
-        metadata.title && metadata.title !== prev.title
-          ? metadata.title
-          : prev.title;
-      const artist =
-        metadata.artist &&
-        metadata.artist !== UNKNOWN_ARTIST &&
-        metadata.artist !== prev.artist
-          ? metadata.artist
-          : prev.artist;
-      if (title === prev.title && artist === prev.artist) return prev;
-      return { ...prev, title, artist };
-    });
-  }, []);
+  //
+  // The tags are bound to the file they were PARSED from (`trackId`): the play
+  // intent commits the new track to the store synchronously, while the
+  // superseded track's read can still resolve before React flushes the
+  // re-render whose effect cleanup aborts it. Without the id check that late
+  // entry painted track A's tags onto track B (both the display state and the
+  // store). A mismatch is a legitimate drop, not an error — stay silent.
+  const applyMetadataTags = useCallback(
+    (trackId: string, metadata: CachedMetadata) => {
+      // A real entry always carries its cache version (8) — placeholder entries
+      // carry V_PLACEHOLDER (9) and must not touch the display or the store. A
+      // non-numeric v (undefined in some tests) is equally untrusted: comparing
+      // `undefined >= V_PLACEHOLDER` is false, which would wrongly apply.
+      if (typeof metadata.v !== "number" || metadata.v >= V_PLACEHOLDER) {
+        return;
+      }
+      // The file these tags belong to is no longer the one playing: another
+      // track was committed while this read was in flight.
+      const storeTrack = usePlayerStore.getState().currentTrack;
+      if (!storeTrack || storeTrack.id !== trackId) return;
+      // A title copied across a folder (several different files in the SAME
+      // folder carry the identical tag) is not trustworthy for this file: keep
+      // the filename-derived title/artist instead of overwriting them. Reads
+      // only in-RAM state (queue + metadata cache) — no IDB/network here.
+      if (
+        isDuplicateTagTitleForCurrentTrack(
+          trackId,
+          storeTrack.parentId,
+          metadata.title,
+        )
+      ) {
+        return;
+      }
+      // Enrich the local display first — the memoized PlayerBar never passes a
+      // same-id store update down as a prop (see the state comment above), so
+      // this local state is what actually repaints the bar. React bails out on
+      // equal values, so a repeat call is a no-op render-wise.
+      if (metadata.title) setDisplayTitle(metadata.title);
+      if (metadata.artist && metadata.artist !== UNKNOWN_ARTIST) {
+        setDisplayArtist(metadata.artist);
+      }
+      usePlayerStore.getState().setCurrentTrack((prev) => {
+        // Re-checked inside the updater: the store may have moved on between
+        // the read above and this commit.
+        if (!prev || prev.id !== trackId) return prev;
+        const title =
+          metadata.title && metadata.title !== prev.title
+            ? metadata.title
+            : prev.title;
+        const artist =
+          metadata.artist &&
+          metadata.artist !== UNKNOWN_ARTIST &&
+          metadata.artist !== prev.artist
+            ? metadata.artist
+            : prev.artist;
+        if (title === prev.title && artist === prev.artist) return prev;
+        return { ...prev, title, artist };
+      });
+    },
+    [],
+  );
+
+  // Bind the callback to the track currently on screen. The id is a dep, so a
+  // track change produces a new identity — but the hook's effect also depends
+  // on `fileId` (the same id), so both change in the SAME render and the read
+  // still runs exactly once per track (no double fetch).
+  const onMetadata = useCallback(
+    (metadata: CachedMetadata) => {
+      const trackId = currentTrack?.id;
+      if (!trackId) return;
+      applyMetadataTags(trackId, metadata);
+    },
+    [applyMetadataTags, currentTrack?.id],
+  );
 
   // Cover: fetch metadata once per track (no debounce — only one track plays)
   // and render the FULL (≤1000px) picture when present, thumb as fallback
@@ -116,7 +161,7 @@ export function TrackInfo({
     // ahead of every grid card waiting for one of the 3 app-wide slots.
     priority: "playback",
     imgRef: coverImgRef,
-    onMetadata: applyMetadataTags,
+    onMetadata,
     onError: onCoverError,
   });
 

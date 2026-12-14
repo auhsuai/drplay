@@ -15,6 +15,7 @@ import en from "../../locales/en/translation.json";
 import type { PlayerBarProps } from "./types";
 import { usePlayerStore } from "../../store/playerStore";
 import { getTrackMetadata } from "../../utils/metadata";
+import { metadataCache } from "../../utils/metadata/cache";
 import { useAuthStore } from "../../store/authStore";
 import * as errorLog from "../../utils/errorLog";
 import { FAVORITES_UPDATED_EVENT } from "../../utils/favorites";
@@ -1769,6 +1770,327 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
     });
     expect(captureErrorSpy).not.toHaveBeenCalled();
     expect(usePlayerStore.getState().currentTrack?.title).toBe("Song");
+  });
+});
+
+// The play intent commits the new track to the store SYNCHRONOUSLY
+// (usePlayerTrackPlayback), while the previous track's metadata read can still
+// resolve before React flushes the TrackInfo re-render (and therefore before
+// useEffect cleanup aborts that read). The resolved tags then belong to a file
+// that is no longer current and must never be painted onto the new track.
+describe("PlayerBar TrackInfo ignores metadata that lands after the track changed (stale race)", () => {
+  const REAL_A = {
+    title: "Title A",
+    artist: "Artist A",
+    duration: 0,
+    durationEstimated: false,
+    pictureData: null,
+    pictureDataFull: null,
+    size: 1000,
+    v: 8,
+  };
+
+  beforeEach(() => {
+    mockedGetTrackMetadata.mockReset();
+    useAuthStore.setState({ accessToken: "tok" });
+    usePlayerStore.setState({ currentTrack: null });
+  });
+
+  afterEach(() => {
+    useAuthStore.setState({ accessToken: null });
+    usePlayerStore.setState({ currentTrack: null });
+    vi.restoreAllMocks();
+  });
+
+  it("D (diagnostic): a hanging read for the old track never pins its title on the new track", async () => {
+    // Every read hangs: A's metadata is still in flight at the switch, and B's
+    // own read never settles either (so the bar can only use B's prop values).
+    mockedGetTrackMetadata.mockImplementation(() => new Promise(() => {}));
+    const trackA = makeTrack({
+      id: "video-1",
+      title: "One Piece - 0055 - ...",
+      artist: "Artist A",
+      originalName: "One Piece - 0055 - ....mkv",
+    });
+    const trackB = makeTrack({
+      id: "flac-241",
+      title: "ok_241",
+      artist: "",
+      originalName: "ok_241.flac",
+    });
+
+    const { rerender } = renderPlayer({ currentTrack: trackA });
+    // A's read is open (and never settles) when the app switches tracks.
+    emitFirstAudio("video-1");
+    await waitFor(() => {
+      expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
+    });
+
+    rerender(
+      <PlayerBar
+        currentTrack={trackB}
+        isPlaying={false}
+        onTogglePlay={vi.fn()}
+        onNextTrack={vi.fn()}
+        onPrevTrack={vi.fn()}
+        playMode="normal"
+        onTogglePlayMode={vi.fn()}
+        onExpandNowPlaying={vi.fn()}
+        onSelectTrack={vi.fn()}
+        isQueueOpen={false}
+        onToggleQueue={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByText("One Piece - 0055 - ...")).toBeNull();
+    expect(screen.getByText("ok_241")).toBeTruthy();
+    expect(screen.getByText("Unknown artist")).toBeTruthy();
+  });
+
+  it("R: metadata resolved for the previous track after the switch never writes the store", async () => {
+    const trackA = makeTrack({
+      id: "track-1",
+      title: "Filename A",
+      artist: "Artist A prop",
+    });
+    const trackB = makeTrack({
+      id: "track-2",
+      title: "Title B",
+      artist: "Artist B",
+    });
+    usePlayerStore.setState({ currentTrack: trackA });
+
+    let resolveA!: (value: never) => void;
+    mockedGetTrackMetadata.mockReturnValueOnce(
+      new Promise<never>((resolve) => {
+        resolveA = resolve;
+      }),
+    );
+
+    renderPlayer({ currentTrack: trackA });
+    emitFirstAudio("track-1");
+    await waitFor(() => {
+      expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
+    });
+
+    // The play intent commits B to the store SYNCHRONOUSLY, and the superseded
+    // read for A settles before React flushes the re-render whose effect
+    // cleanup would abort it. One act block keeps that interleaving.
+    await act(async () => {
+      usePlayerStore.getState().setCurrentTrack(trackB);
+      resolveA({ ...REAL_A } as never);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(usePlayerStore.getState().currentTrack?.title).toBe("Title B");
+    expect(usePlayerStore.getState().currentTrack?.artist).toBe("Artist B");
+    expect(screen.queryByText("Title A")).toBeNull();
+    expect(screen.queryByText("Artist A")).toBeNull();
+  });
+});
+
+// Some files in a folder carry a COPIED tag title (the same `common.title` on
+// several different files). That title is not trustworthy for the file being
+// played, so the bar keeps the filename-derived title. The heuristic compares
+// against the CURRENT queue and the in-RAM metadata cache only.
+describe("PlayerBar TrackInfo falls back to the filename for a copied tag title", () => {
+  const COPIED_TITLE = "One Piece - 0055 - ...";
+  const REAL_METADATA = {
+    title: COPIED_TITLE,
+    artist: "Some Artist",
+    duration: 0,
+    durationEstimated: false,
+    pictureData: null,
+    pictureDataFull: null,
+    size: 1000,
+    v: 8,
+  };
+
+  function seedSiblingEntry(title: string, v = 8) {
+    metadataCache.set("flac-237", {
+      title,
+      artist: "Some Artist",
+      duration: 0,
+      durationEstimated: false,
+      pictureData: null,
+      pictureDataFull: null,
+      size: 1000,
+      v,
+    });
+  }
+
+  beforeEach(() => {
+    mockedGetTrackMetadata.mockReset();
+    mockedGetTrackMetadata.mockResolvedValue({ ...REAL_METADATA });
+    useAuthStore.setState({ accessToken: "tok" });
+    metadataCache.clear();
+  });
+
+  afterEach(() => {
+    useAuthStore.setState({ accessToken: null });
+    metadataCache.clear();
+    usePlayerStore.setState({
+      currentTrack: null,
+      originalQueue: [],
+      playbackQueue: [],
+    });
+    vi.restoreAllMocks();
+  });
+
+  async function settleOneFetch() {
+    await waitFor(() => {
+      expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  it("drops the title when another file in the SAME folder already carries it", async () => {
+    const track = makeTrack({
+      id: "flac-241",
+      title: "ok_241",
+      artist: "",
+      parentId: "F",
+      originalName: "ok_241.flac",
+    });
+    const sibling = makeTrack({
+      id: "flac-237",
+      title: "ok_237",
+      artist: "",
+      parentId: "F",
+      originalName: "ok_237.flac",
+    });
+    usePlayerStore.setState({
+      currentTrack: track,
+      originalQueue: [track, sibling],
+    });
+    seedSiblingEntry(COPIED_TITLE);
+
+    renderPlayer({ currentTrack: track });
+    emitFirstAudio("flac-241");
+    await settleOneFetch();
+
+    expect(usePlayerStore.getState().currentTrack?.title).toBe("ok_241");
+    expect(screen.getByText("ok_241")).toBeTruthy();
+    expect(screen.queryByText(COPIED_TITLE)).toBeNull();
+  });
+
+  it("applies the title when the same-title file lives in a DIFFERENT folder", async () => {
+    const track = makeTrack({
+      id: "flac-241",
+      title: "ok_241",
+      artist: "",
+      parentId: "F",
+      originalName: "ok_241.flac",
+    });
+    const otherFolder = makeTrack({
+      id: "flac-237",
+      title: "ok_237",
+      artist: "",
+      parentId: "G",
+      originalName: "ok_237.flac",
+    });
+    usePlayerStore.setState({
+      currentTrack: track,
+      originalQueue: [track, otherFolder],
+    });
+    seedSiblingEntry(COPIED_TITLE);
+
+    renderPlayer({ currentTrack: track });
+    emitFirstAudio("flac-241");
+
+    await waitFor(() => {
+      expect(usePlayerStore.getState().currentTrack?.title).toBe(COPIED_TITLE);
+    });
+    expect(await screen.findByText(COPIED_TITLE)).toBeTruthy();
+  });
+
+  it("applies the title when the sibling has only a placeholder (v9) entry", async () => {
+    const track = makeTrack({
+      id: "flac-241",
+      title: "ok_241",
+      artist: "",
+      parentId: "F",
+      originalName: "ok_241.flac",
+    });
+    const sibling = makeTrack({
+      id: "flac-237",
+      title: "ok_237",
+      artist: "",
+      parentId: "F",
+      originalName: "ok_237.flac",
+    });
+    usePlayerStore.setState({
+      currentTrack: track,
+      originalQueue: [track, sibling],
+    });
+    seedSiblingEntry(COPIED_TITLE, 9);
+
+    renderPlayer({ currentTrack: track });
+    emitFirstAudio("flac-241");
+
+    await waitFor(() => {
+      expect(usePlayerStore.getState().currentTrack?.title).toBe(COPIED_TITLE);
+    });
+  });
+
+  it("applies the title when the only matching cache row is the file itself", async () => {
+    const track = makeTrack({
+      id: "flac-241",
+      title: "ok_241",
+      artist: "",
+      parentId: "F",
+      originalName: "ok_241.flac",
+    });
+    usePlayerStore.setState({ currentTrack: track, originalQueue: [track] });
+    // The playing file's own row: never a confirming sibling.
+    metadataCache.set("flac-241", {
+      title: COPIED_TITLE,
+      artist: "Some Artist",
+      duration: 0,
+      durationEstimated: false,
+      pictureData: null,
+      pictureDataFull: null,
+      size: 1000,
+      v: 8,
+    });
+
+    renderPlayer({ currentTrack: track });
+    emitFirstAudio("flac-241");
+
+    await waitFor(() => {
+      expect(usePlayerStore.getState().currentTrack?.title).toBe(COPIED_TITLE);
+    });
+  });
+
+  it("applies the title when the folder id is missing", async () => {
+    const track = makeTrack({
+      id: "flac-241",
+      title: "ok_241",
+      artist: "",
+      originalName: "ok_241.flac",
+    });
+    const sibling = makeTrack({
+      id: "flac-237",
+      title: "ok_237",
+      artist: "",
+      originalName: "ok_237.flac",
+    });
+    usePlayerStore.setState({
+      currentTrack: track,
+      originalQueue: [track, sibling],
+    });
+    seedSiblingEntry(COPIED_TITLE);
+
+    renderPlayer({ currentTrack: track });
+    emitFirstAudio("flac-241");
+
+    await waitFor(() => {
+      expect(usePlayerStore.getState().currentTrack?.title).toBe(COPIED_TITLE);
+    });
   });
 });
 
