@@ -107,17 +107,33 @@ function PlayerBarImpl({
   // listener.
 
   return (
-    <div className="h-20 bg-white dark:bg-[#202124] flex flex-col px-4 sm:px-6 shrink-0 z-10 transition-colors duration-300 relative border-t border-gray-200 dark:border-white/10">
-      {/* Row 1: the bar's own line — elapsed at the left edge, the shared rail,
-          total at the right edge. `variant="top"` PINS it to this bar's top edge
-          (absolute inset-x-0 top-0) and aligns its children to that edge, so
-          the rail's top edge IS the bar's top edge with a 0px gap — and because
-          the row takes no flow height, the content row below keeps the bar's
-          full 80px and its controls stay exactly where they were.
-          The same variant widens the rail's HIT AREA downward only: the rail
-          sits on this bar's top edge, so an upward pad would steal clicks from
-          the content above the bar. */}
-      <SeekBar currentTrack={currentTrack} audio={audio} variant="top" />
+    <div className="h-[98px] bg-white dark:bg-[#202124] flex flex-col px-4 sm:px-6 shrink-0 z-10 transition-colors duration-300 relative border-t border-gray-200 dark:border-white/10">
+      {/* Row 1: the bar's own read-out line — elapsed at the left, the shared
+          rail, total at the right. It is a FLOW child now (default variant:
+          `items-center`), so the bar's `px-4 sm:px-6` insets the line and the
+          bar pays for the reserved height:
+            98px = 1px border-top + 18px seek row + 79px content row
+            18px = pt-1.5 (6px top pad) + `leading-none` labels (12px line box)
+          The content row (the old bar's 80px - 1px border = 79px) therefore
+          keeps the exact height it had, so the cover, title, transport,
+          volume and More menu do not move.
+          `pt-1.5` (not 0) is what keeps the line off the top edge — and it is
+          also the smallest pad that keeps the rail's two-sided hit area
+          (`before:-inset-y-[9px]`, in-flow rail) inside the bar: rail top =
+          6 + (12 - 6)/2 = 9px, so the pad lands exactly on the bar's top edge
+          instead of stealing a 2px strip of the content above it.
+          `shrink-0`: the line never gets squashed by the content row's
+          `flex-1` when the shell shrinks the bar.
+          The labels are painted by the bar (`leading-none dark:text-white`):
+          the bar is white in the light theme, so light-theme digits must stay
+          gray — only the dark theme turns them white. */}
+      <div data-testid="playerbar-seek-row" className="pt-1.5 shrink-0">
+        <SeekBar
+          currentTrack={currentTrack}
+          audio={audio}
+          clockClassName="leading-none dark:text-white"
+        />
+      </div>
 
       {/* Row 2: the existing three-column content row, unchanged inside. */}
       <div className="grid grid-cols-[1fr_auto_1fr] items-center flex-1 min-h-0">

@@ -2135,85 +2135,123 @@ describe("TransportControls accessible names (P2-01-7 + P2-12-1 parity)", () => 
   });
 });
 
-describe("PlayerBar seek row (elapsed, rail, total on the bar's top edge)", () => {
-  it("T7: pins the seek row to the bar's top edge, rail a pill with a downward-only hit area", () => {
+describe("PlayerBar seek row (in-flow read-out line above the content row)", () => {
+  /** The bar's row 1: the wrapper that owns the seek row's top pad. */
+  function seekRow(root: HTMLElement): HTMLElement {
+    const row = root.querySelector<HTMLElement>(
+      '[data-testid="playerbar-seek-row"]',
+    );
+    if (row === null) {
+      throw new Error("PlayerBar seek row not found");
+    }
+    return row;
+  }
+
+  it("T7: the seek row is IN FLOW with a top pad, and the rail stays the shared pill", () => {
     const { container } = renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 0, duration: 240 });
     });
 
     const root = container.firstElementChild as HTMLElement;
-    const seekRow = root.children[0] as HTMLElement;
-    const seekRowClasses = seekRow.className.split(" ");
+    const row = seekRow(root);
+    const rowClasses = row.className.split(" ");
     const rootClasses = root.className.split(" ");
     const rail = screen.getByTestId("buffer-fill").parentElement as HTMLElement;
     const railClasses = rail.className.split(" ");
 
-    // Row 1 is the bar's own read-out line, pinned to the bar's TOP edge: the
-    // bar is its positioned ancestor (`relative`, kept from the old design).
-    expect(seekRow.contains(rail)).toBe(true);
-    expect(rootClasses).toContain("relative");
-    expect(seekRowClasses).toContain("absolute");
-    expect(seekRowClasses).toContain("inset-x-0");
-    expect(seekRowClasses).toContain("top-0");
-
-    expect(railClasses).toContain("h-1.5");
-    expect(railClasses).toContain("rounded-full");
-    expect(railClasses).toContain("before:top-0");
-    expect(railClasses).toContain("before:h-3");
-    expect(railClasses).not.toContain("hover:h-1.5");
-    expect(railClasses).not.toContain("transition-[height]");
-    expect(railClasses).not.toContain("-inset-y-[9px]");
-
-    // Both labels are visible here: this bar's line IS the read-out.
-    const elapsed = screen.getByTestId("seek-elapsed");
-    const total = screen.getByTestId("seek-total");
-    expect(elapsed.className.split(" ")).not.toContain("hidden");
-    expect(total.className.split(" ")).not.toContain("hidden");
-  });
-
-  it("T7c: the seek row is TOP-aligned, so the rail's top edge is the bar's top edge (0px gap)", () => {
-    const { container } = renderPlayer();
-    const root = container.firstElementChild as HTMLElement;
-    const seekRow = root.children[0] as HTMLElement;
-    const seekRowClasses = seekRow.className.split(" ");
-    const row = contentRow(root);
-
-    // The reported bug: `items-center` centred the 6px pill inside the 16px
-    // label row, leaving ~5px of bare bar above the rail. The fix is
-    // alignment, not a negative offset.
-    expect(seekRowClasses).toContain("items-start");
-    expect(seekRowClasses).not.toContain("items-center");
-    for (const cls of seekRowClasses) {
-      expect(cls.startsWith("mt-")).toBe(false);
-      expect(cls.startsWith("-mt-")).toBe(false);
-      expect(cls.startsWith("pt-")).toBe(false);
-      expect(cls.startsWith("-translate-y")).toBe(false);
+    // Row 1 is the bar's own read-out line, but it is a FLOW child now: the
+    // bar reserves the height and the line gets its own top pad. The old
+    // `absolute inset-x-0 top-0` pin (which overlapped the content above the
+    // bar) is exactly what this design replaced.
+    expect(row.contains(rail)).toBe(true);
+    expect(rootClasses).toContain("flex-col");
+    expect(rowClasses).toContain("pt-1.5");
+    expect(rowClasses).toContain("shrink-0");
+    for (const pinned of [
+      "absolute",
+      "inset-x-0",
+      "top-0",
+      "left-0",
+      "right-0",
+    ]) {
+      expect(rowClasses).not.toContain(pinned);
     }
 
-    // The bar keeps its height, the content row still owns the whole bar (so
-    // the buttons keep the position they had), and the seam is `top-0` on the
-    // bar itself — no gap to close.
+    // The rail itself is untouched: the shared 6px pill, no hover growth.
+    expect(railClasses).toContain("h-1.5");
+    expect(railClasses).toContain("rounded-full");
+    expect(railClasses).not.toContain("hover:h-1.5");
+    expect(railClasses).not.toContain("transition-[height]");
+
+    // The rail is in flow, so it keeps the roomy two-sided hit area; the
+    // downward-only pad belongs to VideoPlayerBar's `variant="top"` rail,
+    // which sits on an edge.
+    expect(railClasses).toContain("before:-inset-y-[9px]");
+    expect(railClasses).not.toContain("before:top-0");
+
+    // Elapsed — rail — total on ONE vertical axis: the labels are centred
+    // against the rail (the previous design top-aligned them against an edge).
+    const innerRow = rail.parentElement as HTMLElement;
+    const innerClasses = innerRow.className.split(" ");
+    expect(innerClasses).toContain("items-center");
+    expect(innerClasses).not.toContain("items-start");
+    expect(innerClasses).not.toContain("absolute");
+    expect(innerClasses).toContain("gap-3");
+    expect(innerRow.firstElementChild).toBe(screen.getByTestId("seek-elapsed"));
+    expect(innerRow.lastElementChild).toBe(screen.getByTestId("seek-total"));
+
+    // Both labels are visible and carry the bar's own read-out paint: white in
+    // the dark theme, gray in the light one (the bar's surface is WHITE there,
+    // so a white label would vanish).
+    for (const id of ["seek-elapsed", "seek-total"] as const) {
+      const classes = screen.getByTestId(id).className.split(" ");
+      expect(classes).not.toContain("hidden");
+      expect(classes).toContain("text-gray-500");
+      expect(classes).toContain("dark:text-white");
+      expect(classes).toContain("leading-none");
+    }
+  });
+
+  it("T7c: the taller bar pays for the seek row, so the content row keeps its 79px", () => {
+    const { container } = renderPlayer();
+    const root = container.firstElementChild as HTMLElement;
+    const row = contentRow(root);
     const rootClasses = root.className.split(" ");
-    expect(rootClasses).toContain("h-20");
+
+    // Height arithmetic (border-box — the root carries `border-t`):
+    //   h-[98px] = 1px border + 18px seek row + 79px content row
+    //   18px seek row = pt-1.5 (6px) + the labels' `leading-none` line (12px)
+    // The pre-change bar was h-20 (80px) - 1px border = 79px of content, so
+    // the cover/title/controls/volume keep the exact height they had.
+    expect(rootClasses).toContain("h-[98px]");
+    expect(rootClasses).not.toContain("h-20");
     expect(rootClasses).toContain("flex-col");
+    // The old `relative` stays: it is not load-bearing for the seek row any
+    // more, but descendants (and the inline error surface) may rely on the
+    // bar being a positioned ancestor.
+    expect(rootClasses).toContain("relative");
     expect(rootClasses).not.toContain("justify-center");
     expect(row.className.split(" ")).toContain("flex-1");
+    // The seek row is the row that carries the extra height, never the
+    // content row.
+    expect(seekRow(root).className.split(" ")).toContain("pt-1.5");
   });
 
   it("T7b: the seek row precedes the transport row in the DOM, and neither label lives in TransportControls", () => {
     const { container } = renderPlayer();
     const root = container.firstElementChild as HTMLElement;
-    const seekRow = root.children[0] as HTMLElement;
     const row = contentRow(root);
     const play = screen.getByRole("button", { name: en.player.play });
     const transport = play.parentElement as HTMLElement;
 
     // Order matters: the seekbar row is the bar's FIRST line, the transport
     // row comes after it (the rejected d1f499cc pushed the labels below).
-    expect(root.children[0]).toBe(seekRow);
+    expect(root.children[0]).toBe(seekRow(root));
     expect(root.children[1]).toBe(row);
-    expect(seekRow.contains(screen.getByTestId("seek-elapsed"))).toBe(true);
+    expect(seekRow(root).contains(screen.getByTestId("seek-elapsed"))).toBe(
+      true,
+    );
     expect(row.contains(transport)).toBe(true);
 
     // The read-out is the bar's own line, NOT a child of the transport group.

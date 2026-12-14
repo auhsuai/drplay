@@ -37,9 +37,9 @@ export interface SeekBarProps {
    *  - PLACEMENT: "top" pins the row to the caller's top edge (the bar is the
    *    positioned ancestor) and aligns its children to that edge, so the rail's
    *    top edge IS the bar's top edge with a 0px gap. The default stays in flow
-   *    and centred. This is what both bars need: the collapsed PlayerBar shows
-   *    the line on its own top edge, and the video bar (a one-row flex bar) is
-   *    the same pre-existing design.
+   *    and centred. Only VideoPlayerBar (a one-row flex bar) still uses "top";
+   *    the collapsed PlayerBar reserves the row in flow instead (its bar grows
+   *    to pay for the line) and uses the default.
    *  - the rail's HIT AREA direction (see SeekRail): "top" grows downward only,
    *    so a rail on a bar's top edge cannot steal a click from the content
    *    above it.
@@ -54,6 +54,13 @@ export interface SeekBarProps {
    *  written DOM-direct on the timeupdate/drag paths, so a missing node would
    *  silently drop every tick (and the rail's drag read-out with it). */
   showClocks?: boolean;
+  /** Extra classes for BOTH time labels (elapsed + total). Opt-in paint for a
+   *  caller whose surface needs a different read-out than the shared one — the
+   *  collapsed PlayerBar passes `leading-none dark:text-white` (compact row,
+   *  white digits in the dark theme while the light theme keeps the gray on
+   *  its white bar). `undefined` leaves the labels exactly as they are for
+   *  NowPlaying / video / PiP. */
+  clockClassName?: string;
 }
 
 export function SeekBar({
@@ -62,6 +69,7 @@ export function SeekBar({
   active = true,
   variant = "default",
   showClocks = true,
+  clockClassName,
 }: SeekBarProps) {
   // Refs for high-performance DOM updates (owned locally: seek drag / restore
   // session touch the DOM per event, never through React state).
@@ -349,11 +357,12 @@ export function SeekBar({
     <div
       className={`w-full flex gap-3 ${
         // A rail pinned to a bar's top edge must SIT on that edge: centring the
-        // 6px pill inside the 16px label row is what left ~5px of bare bar
-        // above it. Alignment is the whole fix — no padding/margin/translate
-        // nudges. `absolute` is what "pinned to the top edge" means for a bar
-        // that lays its own controls out in a row (the video bar), and it also
-        // keeps the collapsed bar's content row on the bar's full height.
+        // 6px pill inside the label row is what left ~5px of bare bar above it.
+        // Alignment is the whole fix — no padding/margin/translate nudges.
+        // `absolute` is what "pinned to the top edge" means for a bar that lays
+        // its own controls out in a row (the video bar), and it also keeps that
+        // bar's single row at the bar's full height. The in-flow default
+        // centres elapsed/rail/total on one axis.
         variant === "top"
           ? "items-start absolute inset-x-0 top-0"
           : "items-center"
@@ -363,6 +372,7 @@ export function SeekBar({
         timeTextRef={currentTimeTextRef}
         minWidth={labelMinWidth}
         hidden={!showClocks}
+        className={clockClassName}
       />
       <SeekRail
         progressBarRef={progressBarRef}
@@ -391,7 +401,7 @@ export function SeekBar({
         style={{ minWidth: labelMinWidth }}
         className={`${SEEK_TIME_LABEL_CLASSES} text-xs text-right${
           showClocks ? "" : " hidden"
-        }`}
+        }${clockClassName === undefined ? "" : ` ${clockClassName}`}`}
       >
         {totalText}
       </span>

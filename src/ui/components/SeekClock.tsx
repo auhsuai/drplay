@@ -11,6 +11,12 @@ export interface SeekClockProps {
    *  the node STAYS MOUNTED: `timeTextRef` is written DOM-direct on the
    *  timeupdate/drag paths, so removing it would drop every tick. */
   hidden?: boolean;
+  /** Extra classes appended to the shared read-out typography. Caller-owned:
+   *  a surface whose background differs (the collapsed PlayerBar is white in
+   *  the light theme and near-black in the dark one) opts into its own paint
+   *  — e.g. `leading-none dark:text-white`. `undefined` keeps the shared
+   *  `SEEK_TIME_LABEL_CLASSES` untouched for every other surface. */
+  className?: string | undefined;
 }
 
 /**
@@ -22,6 +28,7 @@ export function SeekClock({
   timeTextRef,
   minWidth,
   hidden = false,
+  className,
 }: SeekClockProps) {
   return (
     <span
@@ -30,7 +37,7 @@ export function SeekClock({
       style={{ minWidth }}
       className={`${SEEK_TIME_LABEL_CLASSES} text-xs text-left${
         hidden ? " hidden" : ""
-      }`}
+      }${className === undefined ? "" : ` ${className}`}`}
     >
       0:00
     </span>

@@ -100,6 +100,7 @@ interface RenderSeekBarOverrides {
   active?: boolean;
   variant?: "default" | "top";
   showClocks?: boolean;
+  clockClassName?: string;
 }
 
 function renderSeekBar(overrides: RenderSeekBarOverrides = {}) {
@@ -1758,5 +1759,29 @@ describe("SeekBar showClocks gate (a bar that already owns the read-out)", () =>
     expect(screen.getByTestId("seek-total").className.split(" ")).not.toContain(
       "hidden",
     );
+  });
+});
+
+describe("SeekBar clockClassName opt-in (caller-owned read-out paint)", () => {
+  it("applies the caller's class to BOTH labels", () => {
+    renderSeekBar({ clockClassName: "leading-none dark:text-white" });
+    for (const testId of ["seek-elapsed", "seek-total"] as const) {
+      const classes = screen.getByTestId(testId).className.split(" ");
+      expect(classes).toContain("dark:text-white");
+      expect(classes).toContain("leading-none");
+      // The shared base typography is still there — the opt-in ADDS a class,
+      // it does not replace the read-out style.
+      expect(classes).toContain("text-gray-500");
+    }
+  });
+
+  it("does not change the default label paint when no class is passed", () => {
+    renderSeekBar();
+    for (const testId of ["seek-elapsed", "seek-total"] as const) {
+      const classes = screen.getByTestId(testId).className.split(" ");
+      expect(classes).not.toContain("dark:text-white");
+      expect(classes).not.toContain("leading-none");
+      expect(classes).toContain("text-gray-500");
+    }
   });
 });
