@@ -14,6 +14,16 @@ import { usePlaylistSelection } from "./usePlaylistSelection";
 import { usePlaylistArrange } from "./usePlaylistArrange";
 import { PLAYLIST_ROW_HEIGHT } from "./arrangeReorder";
 import { PlaylistTrackList } from "./PlaylistTrackList";
+import {
+  isSelectAllShortcut,
+  isTextEntryTarget,
+} from "../../utils/selectionShortcuts";
+
+// Portalled overlays (row menus, modal dialogs) own the keyboard while open.
+// DOM-only mirror of the overlay half of keyboardOverlayGuard (QueuePanel
+// Slice 2); the cropper state is checked separately below.
+const BLOCKING_OVERLAY_SELECTOR =
+  '[role="menu"], [role="dialog"][aria-modal="true"]';
 
 interface PlaylistViewProps {
   playlistId: string;
@@ -49,6 +59,7 @@ export function PlaylistView({
     exitSelection,
     toggleSelected,
     toggleSelectAll,
+    selectAll,
     handleSelectionClick,
     handleBulkRemove,
     removeTrackById,
@@ -79,6 +90,40 @@ export function PlaylistView({
   useEffect(() => {
     resetArrangeRef.current = resetArrangeMode;
   }, [resetArrangeMode]);
+
+  // The playlist surface owns Ctrl/Cmd+A while it is mounted. The latest
+  // selectAll / cropper state live in a ref so the window listener binds once
+  // per playlist instead of re-subscribing on every selection render (see
+  // vercel-react-best-practices → advanced-event-handler-refs).
+  const keydownStateRef = useRef({ selectAll, isCropperOpen });
+  useEffect(() => {
+    keydownStateRef.current = { selectAll, isCropperOpen };
+  });
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isSelectAllShortcut(e)) return;
+      const active = document.activeElement;
+      // Text inputs/textarea/contenteditable keep the browser's select-all.
+      if (isTextEntryTarget(active)) return;
+      // The docked queue pane owns its own Ctrl+A while focus is inside it.
+      if (active?.closest('[data-testid="queue-panel"]')) return;
+      if (
+        keydownStateRef.current.isCropperOpen ||
+        document.querySelector(BLOCKING_OVERLAY_SELECTOR) !== null
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      // Empty playlist still consumes the chord; selectAll then no-ops
+      // without entering selection mode (Trash/Queue convention).
+      keydownStateRef.current.selectAll();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [playlistId]);
 
   // Row height contract (shared with PlaylistTrackList's row padding and
   // arrangeReorder's PLAYLIST_ROW_HEIGHT): h-10 tile (40) + pt-2 (8) +

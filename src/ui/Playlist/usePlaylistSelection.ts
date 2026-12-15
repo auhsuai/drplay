@@ -27,6 +27,8 @@ interface UsePlaylistSelectionResult {
   exitSelection: () => void;
   toggleSelected: (trackId: string) => void;
   toggleSelectAll: () => void;
+  /** Idempotent Ctrl/Cmd+A select-all for the current playlist list. */
+  selectAll: () => void;
   /** One entry point for a click that carries Ctrl/Shift (Explorer gestures). */
   handleSelectionClick: (
     trackId: string,
@@ -190,6 +192,34 @@ export function usePlaylistSelection({
     setSelectionAnchorId(snapshot.orderedIds[0] ?? null);
   };
 
+  // Ctrl/Cmd+A: idempotent select-all of the whole playlist order (the list
+  // is virtualized, so the ids come from the data, never the rendered row DOM).
+  // Unlike the toolbar toggle it never clears an already-complete selection,
+  // keeps the same Set reference when every id is already selected, enters
+  // selection mode when there is something to select, and anchors the first
+  // displayed row for the next Shift range. Empty playlist is a no-op: no
+  // selection mode, no anchor change.
+  const selectAll = useCallback(() => {
+    const snapshot = selectionSnapshotRef.current;
+    const ids = snapshot.orderedIds;
+    if (ids.length === 0) return;
+    setSelected((prev) => {
+      let missing = false;
+      for (const id of ids) {
+        if (!prev.has(id)) {
+          missing = true;
+          break;
+        }
+      }
+      if (!missing) return prev;
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    setSelectionMode(true);
+    setSelectionAnchorId(ids[0] ?? null);
+  }, []);
+
   const handleBulkRemove = async () => {
     if (selected.size === 0) return;
     const ids = [...selected];
@@ -218,6 +248,7 @@ export function usePlaylistSelection({
     exitSelection,
     toggleSelected,
     toggleSelectAll,
+    selectAll,
     handleSelectionClick,
     handleBulkRemove,
     removeTrackById,
