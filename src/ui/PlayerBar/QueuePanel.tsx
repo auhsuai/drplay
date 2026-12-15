@@ -18,10 +18,6 @@ import { QueueSelectionToolbar } from "./QueueSelectionToolbar";
 import { useQueueSelection } from "./useQueueSelection";
 import type { QueueSelection } from "./useQueueSelection";
 import { normalizeText } from "../../utils/normalizeText";
-import {
-  isSelectAllShortcut,
-  isTextEntryTarget,
-} from "../../utils/selectionShortcuts";
 
 function filterQueue(queue: Track[], query: string): Track[] {
   const needle = normalizeText(query.trim());
@@ -35,12 +31,6 @@ function filterQueue(queue: Track[], query: string): Track[] {
 
 // WCAG 4.1.3: announcing on every keystroke is noise — settle before speaking.
 const SEARCH_STATUS_DEBOUNCE_MS = 400;
-
-// Portalled overlays (row menus, confirm/download dialogs) live outside the
-// pane and own the keyboard while open. DOM-only mirror of the overlay half of
-// keyboardOverlayGuard; its MainContent state flags are not visible here.
-const BLOCKING_OVERLAY_SELECTOR =
-  '[role="menu"], [role="dialog"][aria-modal="true"]';
 
 export interface QueuePanelProps {
   open: boolean;
@@ -164,38 +154,9 @@ export function QueuePanel({ open, onClose, onSelectTrack }: QueuePanelProps) {
           (track) => track.folderGroupId === effectiveFolderId,
         )?.folderGroupName ?? "");
 
-  // Pane root for focus containment: Ctrl+A is handled only while focus lives
-  // inside this list surface. Latest callback lives in a ref so the window
-  // listener binds once per open instead of re-subscribing every selection
-  // render (see vercel-react-best-practices → advanced-event-handler-refs).
-  const panelRef = useRef<HTMLElement>(null);
-  const selectAllRef = useRef(selection.selectAll);
-  useEffect(() => {
-    selectAllRef.current = selection.selectAll;
-  });
-
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isSelectAllShortcut(e)) {
-        const active = document.activeElement;
-        // Text inputs/textarea/contenteditable keep the browser's select-all.
-        if (isTextEntryTarget(active)) return;
-        if (
-          active === null ||
-          panelRef.current === null ||
-          !panelRef.current.contains(active)
-        ) {
-          return;
-        }
-        if (document.querySelector(BLOCKING_OVERLAY_SELECTOR) !== null) {
-          return;
-        }
-        e.preventDefault();
-        e.stopPropagation();
-        selectAllRef.current();
-        return;
-      }
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -207,7 +168,6 @@ export function QueuePanel({ open, onClose, onSelectTrack }: QueuePanelProps) {
   return (
     // eslint-disable-next-line jsx-a11y/no-redundant-roles -- explicit role is part of the pane's fixed contract; <aside> implies the same complementary role.
     <aside
-      ref={panelRef}
       data-testid="queue-panel"
       role="complementary"
       aria-label={t("queue.title")}
