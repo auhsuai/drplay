@@ -393,6 +393,7 @@ export function MoreMenu({
             initialFolderHistory={folderHistory}
             title={t("drive.move_to")}
             subtitle={`${t("drive.move_item_desc")} ${driveItem?.title ?? ""}`}
+            searchModesEnabled
           />,
           document.body,
         )}

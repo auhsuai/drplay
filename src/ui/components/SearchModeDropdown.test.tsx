@@ -122,6 +122,23 @@ describe("SearchModeDropdown (shared)", () => {
     ).toBeNull();
   });
 
+  it("forwards onOpenChange when the menu opens and closes (host Escape/Backspace guard)", () => {
+    const onOpenChange = vi.fn();
+    render(
+      <SearchModeDropdown
+        searchMode="global"
+        onSelectSearchMode={vi.fn()}
+        onOpenChange={onOpenChange}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: MODE_LABELS.global });
+    fireEvent.click(trigger);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("applies caller class overrides on root/trigger/menu without changing props contract", () => {
     render(
       <SearchModeDropdown

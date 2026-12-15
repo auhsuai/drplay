@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FolderDialogHeader } from "../components/FolderDialogHeader";
@@ -6,10 +7,13 @@ import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { ROOT_FOLDER_KEY } from "../../utils/storageKeys";
 import { captureError } from "../../utils/errorLog";
 import { useFolderPicker } from "./useFolderPicker";
+import { useMoveFolderPicker } from "./useMoveFolderPicker";
 import { FolderGrid } from "./FolderGrid";
 import { FolderBreadcrumb } from "./FolderBreadcrumb";
 import { FolderSearchInput } from "./FolderSearchInput";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
+import type { SearchMode } from "../../hooks/useDriveSearch";
+import type { FolderItem } from "./folderSelectionHelpers";
 
 interface FolderSelectionScreenProps {
   token: string;
@@ -27,6 +31,10 @@ interface FolderSelectionScreenProps {
   // Drive root: the saved app root belongs to the previous configuration and
   // would silently redirect the picker into it, mislabeling it "My Drive".
   startAtDriveRoot?: boolean;
+  // Move dialogs only (single-row Move + bulk move) opt into the main search's
+  // 3-mode search (global/recursive/folder) + mode control. Root pickers keep
+  // the legacy single-scope folder search untouched.
+  searchModesEnabled?: boolean;
 }
 
 // Body attribute flag marking that a move picker is mounted. The picker's
@@ -38,20 +46,65 @@ interface FolderSelectionScreenProps {
 // no-dynamic-delete rule happy.)
 export const MOVE_PICKER_OPEN_ATTR = "data-move-picker-open";
 
-export function FolderSelectionScreen({
-  token,
+interface FolderPickerView {
+  isLoading: boolean;
+  searchQuery: string;
+  setSearchQuery: (value: string) => void;
+  filteredFolders: FolderItem[];
+  apiSearchResults: FolderItem[];
+  isSearchingApi: boolean;
+  searchMode?: SearchMode | undefined;
+  setSearchMode?: ((mode: SearchMode) => void) | undefined;
+  currentFolderId: string;
+  currentFolderName: string;
+  folderHistory: { id: string; name: string }[];
+  handleOpenFolder: (folderId: string, folderName: string) => void;
+  handleBack: () => void | Promise<void>;
+  handleBreadcrumbClick: (index: number) => void;
+  searchInputRef: RefObject<HTMLInputElement | null>;
+}
+
+interface FolderSelectionDialogProps extends FolderSelectionScreenProps {
+  picker: FolderPickerView;
+  resolvedAppRoot: string | null;
+  searchModesEnabled: boolean;
+}
+
+// Resolve appRootFolder from props or localStorage.
+// localStorage access can throw SecurityError (storage blocked by policy — see
+// MDN Window.localStorage), so the read is guarded and falls back to null (same
+// as a missing key). Root selection skips the read entirely: the stored root is
+// the folder being replaced, never a valid start point.
+function resolveAppRootFolder(
+  startAtDriveRoot: boolean,
+  appRootFolder: string | null | undefined,
+): string | null {
+  let storedAppRoot: string | null = null;
+  if (!startAtDriveRoot) {
+    try {
+      storedAppRoot = localStorage.getItem(ROOT_FOLDER_KEY);
+    } catch (err) {
+      void captureError({
+        level: "warn",
+        source: "FolderSelectionScreen",
+        message: `root-folder-read-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
+      });
+    }
+  }
+  return startAtDriveRoot ? null : appRootFolder || storedAppRoot;
+}
+
+function FolderSelectionDialog({
+  picker,
+  resolvedAppRoot,
+  searchModesEnabled,
   onSelectFolder,
   onSelectFolderWithName,
   onCancel,
-  initialFolderId = ROOT_FOLDER_ID,
-  initialFolderName,
-  initialFolderHistory = [],
   title,
   subtitle,
-  appRootFolder,
   allowEscapeRoot = false,
-  startAtDriveRoot = false,
-}: FolderSelectionScreenProps) {
+}: FolderSelectionDialogProps) {
   const { t } = useTranslation();
 
   // DEV-only debug trigger (Ctrl+Shift+D panel → "Empty states"): the folder
@@ -67,12 +120,13 @@ export function FolderSelectionScreen({
   }, []);
 
   // DEV-only debug trigger (Ctrl+Shift+D panel → "Loading / MainContent"):
-  // forces the folder grid skeleton through the same prop-override pattern
-  // as the FOLDERS_EMPTY trigger above. onDebugEvent no-ops in production
-  // builds; the listener never runs there.
+  // forces the folder grid skeleton through the same prop-override pattern as
+  // the FOLDERS_EMPTY trigger above. onDebugEvent no-ops in production builds;
+  // the listener never runs there.
   const [debugForceLoading, setDebugForceLoading] = useState(false);
 
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [isSearchModeMenuOpen, setIsSearchModeMenuOpen] = useState(false);
 
   useEffect(() => {
     return onDebugEvent(DEBUG_EVENTS.SKELETON, (detail) => {
@@ -82,27 +136,6 @@ export function FolderSelectionScreen({
     });
   }, []);
 
-  // Resolve appRootFolder from props or localStorage.
-  // localStorage access can throw SecurityError (storage blocked by policy —
-  // see MDN Window.localStorage), so the read is guarded and falls back to
-  // null (same as a missing key). Root selection skips the read entirely:
-  // the stored root is the folder being replaced, never a valid start point.
-  let storedAppRoot: string | null = null;
-  if (!startAtDriveRoot) {
-    try {
-      storedAppRoot = localStorage.getItem(ROOT_FOLDER_KEY);
-    } catch (err) {
-      void captureError({
-        level: "warn",
-        source: "FolderSelectionScreen",
-        message: `root-folder-read-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
-      });
-    }
-  }
-  const resolvedAppRoot = startAtDriveRoot
-    ? null
-    : appRootFolder || storedAppRoot;
-
   const {
     isLoading,
     searchQuery,
@@ -110,6 +143,8 @@ export function FolderSelectionScreen({
     filteredFolders,
     apiSearchResults,
     isSearchingApi,
+    searchMode,
+    setSearchMode,
     currentFolderId,
     currentFolderName,
     folderHistory,
@@ -117,19 +152,7 @@ export function FolderSelectionScreen({
     handleBack,
     handleBreadcrumbClick,
     searchInputRef,
-  } = useFolderPicker({
-    token,
-    initialFolderId,
-    // Root selection forces the Drive-root label: the hook derives both the
-    // initial and breadcrumb-root names from this value, so id and label
-    // describe the same folder even when the caller passes a stale name.
-    initialFolderName: startAtDriveRoot
-      ? t("drive.my_drive")
-      : initialFolderName,
-    initialFolderHistory,
-    allowEscapeRoot,
-    resolvedAppRoot,
-  });
+  } = picker;
 
   // Announce this picker's presence to ancestor views (see flag contract
   // above). Every instance (bulk-move, per-row move, setup gates) sets it —
@@ -146,9 +169,12 @@ export function FolderSelectionScreen({
   // history (or walk to the Drive parent, same as the toolbar Back button),
   // and close the picker when already at its root. Shared guards: editable
   // focus (Backspace deletes text there), modifier chords, in-flight load.
+  // While the search-mode menu is open it owns interaction, so Backspace must
+  // not navigate/close behind the menu.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Backspace") return;
+      if (isSearchModeMenuOpen) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const active = document.activeElement;
       const focusedEditable =
@@ -180,6 +206,7 @@ export function FolderSelectionScreen({
     currentFolderId,
     resolvedAppRoot,
     allowEscapeRoot,
+    isSearchModeMenuOpen,
   ]);
 
   // Escape closes the picker (first-run setup gates have no onCancel: the
@@ -189,10 +216,13 @@ export function FolderSelectionScreen({
   // layers. Staged like the queue search (QSI-1): a press inside a non-empty
   // search field only clears it and keeps the picker open; every other
   // press cancels. This is the single source of truth for Esc inside the
-  // picker — the duplicate branch in useFolderPicker was removed.
+  // picker — the duplicate branch in useFolderPicker was removed. While the
+  // search-mode menu is open, the menu owns Escape (OptionDropdown capture
+  // closes the menu and stops propagation), so the picker stands down.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (isSearchModeMenuOpen) return;
       e.stopPropagation();
       if (
         document.activeElement === searchInputRef.current &&
@@ -208,7 +238,13 @@ export function FolderSelectionScreen({
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [onCancel, searchQuery, setSearchQuery, searchInputRef]);
+  }, [
+    onCancel,
+    searchQuery,
+    setSearchQuery,
+    searchInputRef,
+    isSearchModeMenuOpen,
+  ]);
 
   // APG dialog-modal (WAI-ARIA): focus moves into the dialog on open and
   // returns to the invoker (row ⋯ trigger or the toolbar bulk-move button)
@@ -322,6 +358,11 @@ export function FolderSelectionScreen({
             value={searchQuery}
             onChange={setSearchQuery}
             inputRef={searchInputRef}
+            searchMode={searchModesEnabled ? searchMode : undefined}
+            onSelectSearchMode={searchModesEnabled ? setSearchMode : undefined}
+            onSearchModeOpenChange={
+              searchModesEnabled ? setIsSearchModeMenuOpen : undefined
+            }
           />
         </div>
 
@@ -335,6 +376,7 @@ export function FolderSelectionScreen({
           filteredFolders={debugForceEmpty ? [] : filteredFolders}
           apiSearchResults={apiSearchResults}
           onOpenFolder={handleOpenFolder}
+          unifiedSearch={searchModesEnabled}
         />
 
         {/* Footer Actions */}
@@ -364,4 +406,78 @@ export function FolderSelectionScreen({
       </div>
     </div>
   );
+}
+
+function LegacyFolderSelectionScreen(props: FolderSelectionScreenProps) {
+  const { t } = useTranslation();
+  const {
+    token,
+    initialFolderId = ROOT_FOLDER_ID,
+    initialFolderName,
+    initialFolderHistory = [],
+    allowEscapeRoot = false,
+    startAtDriveRoot = false,
+    appRootFolder,
+  } = props;
+  const resolvedAppRoot = resolveAppRootFolder(startAtDriveRoot, appRootFolder);
+  const picker = useFolderPicker({
+    token,
+    initialFolderId,
+    // Root selection forces the Drive-root label: the hook derives both the
+    // initial and breadcrumb-root names from this value, so id and label
+    // describe the same folder even when the caller passes a stale name.
+    initialFolderName: startAtDriveRoot
+      ? t("drive.my_drive")
+      : initialFolderName,
+    initialFolderHistory,
+    allowEscapeRoot,
+    resolvedAppRoot,
+  });
+  return (
+    <FolderSelectionDialog
+      {...props}
+      picker={picker}
+      resolvedAppRoot={resolvedAppRoot}
+      searchModesEnabled={false}
+    />
+  );
+}
+
+function MoveFolderSelectionScreen(props: FolderSelectionScreenProps) {
+  const { t } = useTranslation();
+  const {
+    token,
+    initialFolderId = ROOT_FOLDER_ID,
+    initialFolderName,
+    initialFolderHistory = [],
+    allowEscapeRoot = false,
+    startAtDriveRoot = false,
+    appRootFolder,
+  } = props;
+  const resolvedAppRoot = resolveAppRootFolder(startAtDriveRoot, appRootFolder);
+  const picker = useMoveFolderPicker({
+    token,
+    initialFolderId,
+    initialFolderName: startAtDriveRoot
+      ? t("drive.my_drive")
+      : initialFolderName,
+    initialFolderHistory,
+    allowEscapeRoot,
+    resolvedAppRoot,
+  });
+  return (
+    <FolderSelectionDialog
+      {...props}
+      picker={picker}
+      resolvedAppRoot={resolvedAppRoot}
+      searchModesEnabled={true}
+    />
+  );
+}
+
+export function FolderSelectionScreen(props: FolderSelectionScreenProps) {
+  if (props.searchModesEnabled === true) {
+    return <MoveFolderSelectionScreen {...props} />;
+  }
+  return <LegacyFolderSelectionScreen {...props} />;
 }

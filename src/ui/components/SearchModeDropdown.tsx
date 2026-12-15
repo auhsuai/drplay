@@ -72,6 +72,12 @@ const MODE_MENU_CLASSES =
 export interface SearchModeDropdownProps {
   searchMode: SearchMode;
   onSelectSearchMode: (mode: SearchMode) => void;
+  /**
+   * Optional open-state notification (forwarded from OptionDropdown). Hosts
+   * with their own Escape/Backspace handlers (Move picker) use it to stand
+   * down while the menu owns the key. Additive: main toolbar callers omit it.
+   */
+  onOpenChange?: ((isOpen: boolean) => void) | undefined;
   rootClassName?: string;
   triggerClassName?: string;
   menuClassName?: string;
@@ -81,6 +87,7 @@ export interface SearchModeDropdownProps {
 export function SearchModeDropdown({
   searchMode,
   onSelectSearchMode,
+  onOpenChange,
   rootClassName = MODE_ROOT_CLASSES,
   triggerClassName = MODE_TRIGGER_CLASSES,
   menuClassName = MODE_MENU_CLASSES,
@@ -104,6 +111,7 @@ export function SearchModeDropdown({
         if (mode === undefined) return;
         onSelectSearchMode(mode);
       }}
+      onOpenChange={onOpenChange}
       rootClassName={rootClassName}
       triggerClassName={triggerClassName}
       menuClassName={menuClassName}

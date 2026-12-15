@@ -116,6 +116,19 @@ vi.mock("../../utils/pins", () => ({
   pinItem: mocks.pinItem,
   unpinItem: mocks.unpinItem,
 }));
+vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+  FolderSelectionScreen: ({
+    searchModesEnabled,
+  }: {
+    searchModesEnabled?: boolean;
+  }) => (
+    <div
+      data-testid="move-picker-stub"
+      data-search-modes-enabled={String(searchModesEnabled === true)}
+    />
+  ),
+  MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
+}));
 
 function makeTrack(over: Partial<Track> = {}): Track {
   return {
@@ -1326,6 +1339,54 @@ describe("MoreMenu debug download toast trigger", () => {
     expect(() => {
       dispatchDownloadToast("Downloaded: debug-test.mp3");
     }).not.toThrow();
+  });
+});
+
+describe("MoreMenu single-row move enables 3-mode Move search", () => {
+  it("passes searchModesEnabled=true to the FolderSelectionScreen opened from Move to…", () => {
+    render(
+      <MoreMenu
+        track={makeTrack()}
+        driveItem={makeDriveItem()}
+        token="tok"
+        currentFolderId="parent-1"
+        currentFolderName="Parent"
+        folderHistory={[{ id: "root", name: "My Drive" }]}
+      />,
+    );
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", { name: "Move to…" }),
+    );
+
+    const picker = screen.getByTestId("move-picker-stub");
+    expect(picker.getAttribute("data-search-modes-enabled")).toBe("true");
+  });
+
+  it("same-parent destination remains a no-op (no Drive move)", async () => {
+    const setIsOpen = vi.fn();
+    const onClose = vi.fn();
+    const { result } = renderHook(() =>
+      useMenuMove({
+        driveItem: makeDriveItem(),
+        token: "tok",
+        currentFolderId: "parent-1",
+        setIsOpen,
+        onClose,
+      }),
+    );
+    act(() => {
+      result.current.setShowMoveScreen(true);
+    });
+
+    await act(async () => {
+      await result.current.handleMove("parent-1");
+    });
+
+    expect(mocks.driveApi.moveFile).not.toHaveBeenCalled();
+    expect(result.current.showMoveScreen).toBe(false);
+    expect(setIsOpen).toHaveBeenCalledWith(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
 

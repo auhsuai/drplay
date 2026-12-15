@@ -1,20 +1,36 @@
 import { Search, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { RefObject } from "react";
+import type { SearchMode } from "../../hooks/useDriveSearch";
+import { SearchModeDropdown } from "../components/SearchModeDropdown";
 
 export function FolderSearchInput({
   value,
   onChange,
   inputRef,
+  searchMode,
+  onSelectSearchMode,
+  onSearchModeOpenChange,
 }: {
   value: string;
   onChange: (value: string) => void;
   inputRef: RefObject<HTMLInputElement | null>;
+  searchMode?: SearchMode | undefined;
+  onSelectSearchMode?: ((mode: SearchMode) => void) | undefined;
+  onSearchModeOpenChange?: ((isOpen: boolean) => void) | undefined;
 }) {
   const { t } = useTranslation();
   return (
     <div className="relative shrink-0 w-56">
-      <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      {searchMode !== undefined && onSelectSearchMode !== undefined ? (
+        <SearchModeDropdown
+          searchMode={searchMode}
+          onSelectSearchMode={onSelectSearchMode}
+          onOpenChange={onSearchModeOpenChange}
+        />
+      ) : (
+        <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+      )}
       <input
         ref={inputRef}
         type="text"

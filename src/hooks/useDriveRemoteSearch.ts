@@ -51,6 +51,12 @@ export interface UseDriveRemoteSearchOptions {
   rootIds: readonly string[];
   /** Account đang đăng nhập (dùng làm phần khoá mirror + cache). */
   account: string;
+  /**
+   * Optional folder-only result filter applied BEFORE the remote result cap,
+   * so non-folder rows cannot consume folder slots. Additive: default false
+   * keeps the main hybrid search (files + folders) unchanged.
+   */
+  foldersOnly?: boolean | undefined;
 }
 
 export interface DriveRemoteSearchState {
@@ -201,7 +207,7 @@ export function useDriveRemoteSearch(
   query: string,
   options: UseDriveRemoteSearchOptions,
 ): DriveRemoteSearchState {
-  const { token, mode, rootIds, account } = options;
+  const { token, mode, rootIds, account, foldersOnly = false } = options;
   const trimmedQuery = query.trim();
 
   // Content-derived keys: a caller that rebuilds `rootIds` inline on every
@@ -338,6 +344,7 @@ export function useDriveRemoteSearch(
       const candidates = page.rows
         .map(driveRowToSearchHit)
         .filter((hit): hit is SearchHit => hit !== null)
+        .filter((hit) => !foldersOnly || hit.isFolder)
         .slice(0, DRIVE_SEARCH_REMOTE_LIMIT);
 
       const scoped = await filterHitsToRootScope(candidates, {
@@ -394,6 +401,7 @@ export function useDriveRemoteSearch(
     account,
     enabled,
     epochForRender,
+    foldersOnly,
     identity,
     postedRootIds,
     token,

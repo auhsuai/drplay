@@ -533,6 +533,7 @@ export const MainContent = React.memo(function MainContent({
               });
             }}
             title={t("folder_selection.bulk_move_title")}
+            searchModesEnabled
           />
         )}
 

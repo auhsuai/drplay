@@ -1,6 +1,7 @@
 import { Search, LoaderCircle, Folder, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SkeletonRowList } from "../components/Skeleton";
+import { searchLoadingIndicator } from "../MainContent/utils/searchStatus";
 import { FolderCard } from "./FolderCard";
 import type { FolderItem } from "./folderSelectionHelpers";
 
@@ -28,6 +29,7 @@ export function FolderGrid({
   filteredFolders,
   apiSearchResults,
   onOpenFolder,
+  unifiedSearch = false,
 }: {
   isLoading: boolean;
   isSearchingApi: boolean;
@@ -35,6 +37,8 @@ export function FolderGrid({
   filteredFolders: FolderItem[];
   apiSearchResults: FolderItem[];
   onOpenFolder: (folderId: string, folderName: string) => void;
+  /** Move 3-mode search: results are already one merged folder-only list. */
+  unifiedSearch?: boolean;
 }) {
   const { t } = useTranslation();
   return (
@@ -50,6 +54,46 @@ export function FolderGrid({
             containerClassName="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
           />
         </div>
+      ) : unifiedSearch ? (
+        searchQuery.trim() ? (
+          filteredFolders.length === 0 && !isSearchingApi ? (
+            <EmptyState
+              icon={Search}
+              label={t("folder_selection.no_matching_folders")}
+            />
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredFolders.map((folder) => (
+                <FolderCard
+                  key={folder.id}
+                  folder={folder}
+                  onClick={() => {
+                    onOpenFolder(folder.id, folder.name);
+                  }}
+                />
+              ))}
+              {isSearchingApi && (
+                <div className="col-span-full">
+                  {searchLoadingIndicator(t, "py-4")}
+                </div>
+              )}
+            </div>
+          )
+        ) : filteredFolders.length === 0 && !isLoading ? (
+          <EmptyState icon={Folder} label={t("drive.no_folders")} />
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {filteredFolders.map((folder) => (
+              <FolderCard
+                key={folder.id}
+                folder={folder}
+                onClick={() => {
+                  onOpenFolder(folder.id, folder.name);
+                }}
+              />
+            ))}
+          </div>
+        )
       ) : searchQuery.trim() &&
         filteredFolders.length === 0 &&
         apiSearchResults.length === 0 &&

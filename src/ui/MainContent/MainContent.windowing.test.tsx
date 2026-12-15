@@ -69,10 +69,15 @@ vi.mock("./components/SongCard", () => ({
 vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: ({
     onSelectFolder,
+    searchModesEnabled,
   }: {
     onSelectFolder: (folderId: string) => void;
+    searchModesEnabled?: boolean;
   }) => (
-    <div data-testid="folder-screen-stub">
+    <div
+      data-testid="folder-screen-stub"
+      data-search-modes-enabled={String(searchModesEnabled === true)}
+    >
       <button
         onClick={() => {
           onSelectFolder("dest-folder");
@@ -451,7 +456,9 @@ describe("MainContent bulk dialogs close immediately on confirm (background acti
     useDriveExplorerMock.mockReturnValue(explorer);
     render(<MainContent {...baseProps} />);
     fireEvent.click(screen.getByText("drive.bulk_move"));
-    expect(screen.getByTestId("folder-screen-stub")).not.toBeNull();
+    const stub = screen.getByTestId("folder-screen-stub");
+    expect(stub).not.toBeNull();
+    expect(stub.getAttribute("data-search-modes-enabled")).toBe("true");
 
     fireEvent.click(screen.getByText("choose destination"));
 

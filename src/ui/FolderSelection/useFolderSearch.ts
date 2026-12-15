@@ -14,6 +14,7 @@ import {
   isAborted,
 } from "./folderSelectionHelpers";
 import type { FolderItem } from "./folderSelectionHelpers";
+import { useFolderSearchShortcut } from "./useFolderSearchShortcut";
 
 export function useFolderSearch({
   token,
@@ -158,25 +159,10 @@ export function useFolderSearch({
     };
   }, [searchQuery, searchSubfolders]);
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key === "f") {
-        e.preventDefault();
-        if (document.activeElement === searchInputRef.current) {
-          searchInputRef.current?.blur();
-          setSearchQuery("");
-        } else {
-          searchInputRef.current?.focus();
-        }
-      }
-      // Escape lives in FolderSelectionScreen (single owner; QP-3 cluster) —
-      // the old branch here double-handled the same press.
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-    };
-  }, []);
+  // Escape lives in FolderSelectionScreen (single owner; QP-3 cluster) — the
+  // old branch here double-handled the same press. Ctrl/Cmd+F comes from the
+  // shared shortcut hook (same behavior as before).
+  useFolderSearchShortcut({ searchInputRef, setSearchQuery });
 
   return {
     searchQuery,

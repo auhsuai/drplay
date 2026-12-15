@@ -51,10 +51,12 @@ vi.mock("./FolderSelectionScreen", () => ({
     onSelectFolderWithName?: (folderId: string, folderName: string) => void;
     onCancel?: () => void;
     startAtDriveRoot?: boolean;
+    searchModesEnabled?: boolean;
   }) => (
     <div
       data-testid="picker-stub"
       data-start-at-drive-root={String(props.startAtDriveRoot)}
+      data-search-modes-enabled={String(props.searchModesEnabled === true)}
     >
       {[
         { id: "id-1", name: "Alpha" },
@@ -248,6 +250,12 @@ describe("RootFolderSetupFlow merged mode screen", () => {
         .getByTestId("picker-stub")
         .getAttribute("data-start-at-drive-root"),
     ).toBe("true");
+    // Root pickers keep the legacy single-scope folder search.
+    expect(
+      screen
+        .getByTestId("picker-stub")
+        .getAttribute("data-search-modes-enabled"),
+    ).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "pick-id-1" }));
 
     expect(screen.queryByTestId("picker-stub")).toBeNull();
@@ -614,6 +622,11 @@ describe("RootFolderSetupFlow merged mode screen", () => {
         .getByTestId("picker-stub")
         .getAttribute("data-start-at-drive-root"),
     ).toBe("true");
+    expect(
+      screen
+        .getByTestId("picker-stub")
+        .getAttribute("data-search-modes-enabled"),
+    ).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: "pick-id-1" }));
 
     expect(screen.getByText("Alpha")).toBeTruthy();
