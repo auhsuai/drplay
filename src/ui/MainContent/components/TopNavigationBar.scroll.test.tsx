@@ -513,3 +513,38 @@ describe("useHorizontalScroll scrollToEndKey (hook contract)", () => {
     expect(el.scrollLeft).toBe(0);
   });
 });
+
+describe("TopNavigationBar breadcrumb drag click suppression (shared hook)", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("drag từ crumb rồi click kế tiếp KHÔNG gọi onBreadcrumbClick; click thuần vẫn gọi", () => {
+    const onBreadcrumbClick = vi.fn();
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          folderHistory: [{ id: "f1", name: "Folder A" }],
+          currentFolderName: "current",
+          onBreadcrumbClick,
+        })}
+      />,
+    );
+    const el = getBreadcrumb();
+    el.setPointerCapture = vi.fn();
+    const crumb = screen.getByRole("button", { name: "Folder A" });
+
+    fireEvent.pointerDown(crumb, { clientX: 100, pointerId: 21, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 40, pointerId: 21 });
+    expect(el.scrollLeft).toBe(60);
+    fireEvent.pointerUp(window, { clientX: 40, pointerId: 21 });
+    fireEvent.click(crumb);
+    expect(onBreadcrumbClick).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(crumb, { clientX: 50, pointerId: 22, button: 0 });
+    fireEvent.pointerUp(crumb, { clientX: 50, pointerId: 22 });
+    fireEvent.click(crumb);
+    expect(onBreadcrumbClick).toHaveBeenCalledTimes(1);
+    expect(onBreadcrumbClick).toHaveBeenCalledWith("f1", "Folder A", 0);
+  });
+});

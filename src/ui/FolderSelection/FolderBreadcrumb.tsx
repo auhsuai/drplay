@@ -34,14 +34,16 @@ export function FolderBreadcrumb({
             onClick={() => {
               onBreadcrumbClick(index);
             }}
-            className="cursor-pointer text-gray-500 dark:text-gray-400 hover:text-brand-text transition-colors"
+            className="shrink-0 cursor-pointer text-gray-500 dark:text-gray-400 hover:text-brand-text transition-colors"
           >
             {item.name}
           </button>
-          <span className="mx-2 text-gray-400 dark:text-gray-600">/</span>
+          <span className="mx-2 shrink-0 text-gray-400 dark:text-gray-600">
+            /
+          </span>
         </React.Fragment>
       ))}
-      <span className="text-gray-900 dark:text-white truncate">
+      <span className="shrink-0 text-gray-900 dark:text-white">
         {currentFolderName}
       </span>
     </div>

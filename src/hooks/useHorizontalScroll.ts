@@ -3,6 +3,7 @@ import { captureError } from "../utils/errorLog";
 
 const HORIZONTAL_SCROLL_MODULE = "useHorizontalScroll";
 const DRAG_THRESHOLD_PX = 5;
+const PRIMARY_POINTER_BUTTON = 0;
 
 export interface HorizontalScrollOptions {
   // Auto-scroll to the trailing edge whenever this value changes identity
@@ -28,10 +29,15 @@ export function useHorizontalScroll<T extends HTMLElement = HTMLDivElement>(
   const ref = useRef<T | null>(null);
   const { scrollToEndKey } = options;
   const dragStartRef = useRef<{
+    pointerId: number;
     startX: number;
     startScrollLeft: number;
   } | null>(null);
   const isDraggingRef = useRef(false);
+  // Set once a gesture crosses DRAG_THRESHOLD_PX so the trailing click on a
+  // crumb button is swallowed instead of navigating. Reset on the next
+  // pointerdown (and consumed by the first click capture).
+  const suppressClickRef = useRef(false);
 
   // Auto-scroll to the trailing edge on mount and whenever the caller's key
   // changes. Assigning scrollWidth (instead of scrollWidth - clientWidth) lets
@@ -60,7 +66,12 @@ export function useHorizontalScroll<T extends HTMLElement = HTMLDivElement>(
     // (and the subsequent click) to this container, so a plain click on a
     // crumb button would never fire its onClick.
     const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== PRIMARY_POINTER_BUTTON) return;
+      // A second finger/pointer must not hijack an in-flight gesture.
+      if (dragStartRef.current) return;
+      suppressClickRef.current = false;
       dragStartRef.current = {
+        pointerId: e.pointerId,
         startX: e.clientX,
         startScrollLeft: el.scrollLeft,
       };
@@ -68,7 +79,7 @@ export function useHorizontalScroll<T extends HTMLElement = HTMLDivElement>(
 
     const onPointerMove = (e: PointerEvent) => {
       const drag = dragStartRef.current;
-      if (!drag) return;
+      if (!drag || e.pointerId !== drag.pointerId) return;
       if (!isDraggingRef.current) {
         if (Math.abs(e.clientX - drag.startX) <= DRAG_THRESHOLD_PX) return;
         isDraggingRef.current = true;
@@ -86,8 +97,12 @@ export function useHorizontalScroll<T extends HTMLElement = HTMLDivElement>(
     };
 
     const endDrag = (e: PointerEvent) => {
-      if (isDraggingRef.current) {
-        isDraggingRef.current = false;
+      const drag = dragStartRef.current;
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      const didDrag = isDraggingRef.current;
+      isDraggingRef.current = false;
+      if (didDrag) {
+        suppressClickRef.current = true;
         try {
           if (el.hasPointerCapture(e.pointerId)) {
             el.releasePointerCapture(e.pointerId);
@@ -103,17 +118,35 @@ export function useHorizontalScroll<T extends HTMLElement = HTMLDivElement>(
       dragStartRef.current = null;
     };
 
+    // Capture phase: runs before React's delegated click handler (and before
+    // the crumb's own bubble handler), so a drag that ends over a button can
+    // never trigger navigation. A plain click never sets suppressClickRef.
+    const onClickCapture = (e: MouseEvent) => {
+      if (!suppressClickRef.current) return;
+      suppressClickRef.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
     el.addEventListener("wheel", onWheel, { passive: false });
     el.addEventListener("pointerdown", onPointerDown);
-    el.addEventListener("pointermove", onPointerMove);
-    el.addEventListener("pointerup", endDrag);
-    el.addEventListener("pointercancel", endDrag);
+    el.addEventListener("click", onClickCapture, true);
+    // Track the gesture on window (capture phase) so the drag keeps working
+    // when the pointer leaves the container before/after crossing the
+    // threshold, and pointerup/pointercancel are never missed.
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerup", endDrag, true);
+    window.addEventListener("pointercancel", endDrag, true);
     return () => {
+      dragStartRef.current = null;
+      isDraggingRef.current = false;
+      suppressClickRef.current = false;
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("pointerdown", onPointerDown);
-      el.removeEventListener("pointermove", onPointerMove);
-      el.removeEventListener("pointerup", endDrag);
-      el.removeEventListener("pointercancel", endDrag);
+      el.removeEventListener("click", onClickCapture, true);
+      window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerup", endDrag, true);
+      window.removeEventListener("pointercancel", endDrag, true);
     };
   }, [enabled]);
 

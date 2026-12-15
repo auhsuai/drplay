@@ -324,3 +324,193 @@ describe("FolderBreadcrumb auto-scroll to end on folder change", () => {
     expect(el.scrollLeft).toBe(70);
   });
 });
+
+describe("FolderBreadcrumb shows the full path (no shrink/truncate)", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("crumb + separator + current đều shrink-0, current không truncate, container vẫn scroll được", () => {
+    renderBreadcrumb({
+      folderHistory: [
+        { id: "f0", name: "Folder A" },
+        { id: "f1", name: "Folder B" },
+      ],
+      currentFolderName: "A very long current folder name that must stay whole",
+    });
+    const el = getScroller();
+    expect(el.className).toContain("overflow-x-auto");
+    expect(el.className).toContain("cursor-grab");
+
+    const crumbA = screen.getByRole("button", { name: "Folder A" });
+    const crumbB = screen.getByRole("button", { name: "Folder B" });
+    expect(crumbA.className).toContain("shrink-0");
+    expect(crumbB.className).toContain("shrink-0");
+
+    const separators = Array.from(el.querySelectorAll("span")).filter(
+      (node) => node.textContent === "/",
+    );
+    expect(separators).toHaveLength(2);
+    for (const separator of separators) {
+      expect(separator.className).toContain("shrink-0");
+    }
+
+    const current = screen.getByText(
+      "A very long current folder name that must stay whole",
+    );
+    expect(current.className).not.toContain("truncate");
+    expect(current.className).toContain("shrink-0");
+  });
+});
+
+describe("FolderBreadcrumb drag tracking + click suppression", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("drag bắt đầu từ crumb button, pointermove trên window vẫn cuộn ngang", () => {
+    renderBreadcrumb({
+      folderHistory: [{ id: "f1", name: "Folder A" }],
+      currentFolderName: "current",
+    });
+    const el = getScroller();
+    const captureSpy = vi.fn();
+    el.setPointerCapture = captureSpy;
+    const crumb = screen.getByRole("button", { name: "Folder A" });
+
+    fireEvent.pointerDown(crumb, { clientX: 120, pointerId: 11, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 60, pointerId: 11 });
+    expect(captureSpy).toHaveBeenCalled();
+    expect(el.scrollLeft).toBe(60);
+
+    fireEvent.pointerMove(window, { clientX: 20, pointerId: 11 });
+    expect(el.scrollLeft).toBe(100);
+
+    fireEvent.pointerUp(window, { clientX: 20, pointerId: 11 });
+    fireEvent.pointerMove(window, { clientX: 200, pointerId: 11 });
+    expect(el.scrollLeft).toBe(100);
+  });
+
+  it("drag vượt ngưỡng rồi click kế tiếp KHÔNG gọi onBreadcrumbClick", () => {
+    const onBreadcrumbClick = vi.fn();
+    renderBreadcrumb({
+      folderHistory: [{ id: "f1", name: "Folder A" }],
+      currentFolderName: "current",
+      onBreadcrumbClick,
+    });
+    const el = getScroller();
+    el.setPointerCapture = vi.fn();
+    const crumb = screen.getByRole("button", { name: "Folder A" });
+
+    fireEvent.pointerDown(crumb, { clientX: 100, pointerId: 12, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 40, pointerId: 12 });
+    expect(el.scrollLeft).toBe(60);
+    fireEvent.pointerUp(window, { clientX: 40, pointerId: 12 });
+    fireEvent.click(crumb);
+    expect(onBreadcrumbClick).not.toHaveBeenCalled();
+
+    // A fresh plain click afterwards must work (suppression flag was reset).
+    fireEvent.pointerDown(crumb, { clientX: 50, pointerId: 13, button: 0 });
+    fireEvent.pointerUp(crumb, { clientX: 50, pointerId: 13 });
+    fireEvent.click(crumb);
+    expect(onBreadcrumbClick).toHaveBeenCalledTimes(1);
+    expect(onBreadcrumbClick).toHaveBeenCalledWith(0);
+  });
+
+  it("drag dưới ngưỡng rồi click vẫn gọi onBreadcrumbClick", () => {
+    const onBreadcrumbClick = vi.fn();
+    renderBreadcrumb({
+      folderHistory: [{ id: "f1", name: "Folder A" }],
+      currentFolderName: "current",
+      onBreadcrumbClick,
+    });
+    const el = getScroller();
+    const crumb = screen.getByRole("button", { name: "Folder A" });
+
+    fireEvent.pointerDown(crumb, { clientX: 100, pointerId: 14, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 97, pointerId: 14 });
+    fireEvent.pointerUp(window, { clientX: 97, pointerId: 14 });
+    expect(el.scrollLeft).toBe(0);
+    fireEvent.click(crumb);
+    expect(onBreadcrumbClick).toHaveBeenCalledWith(0);
+  });
+
+  it("pointermove ra ngoài el trước khi vượt ngưỡng vẫn bắt đầu drag", () => {
+    renderBreadcrumb({
+      folderHistory: [{ id: "f1", name: "Folder A" }],
+      currentFolderName: "current",
+    });
+    const el = getScroller();
+    el.setPointerCapture = vi.fn();
+    const crumb = screen.getByRole("button", { name: "Folder A" });
+
+    fireEvent.pointerDown(crumb, { clientX: 100, pointerId: 15, button: 0 });
+    fireEvent.pointerMove(document.body, { clientX: 80, pointerId: 15 });
+    expect(el.scrollLeft).toBe(20);
+    fireEvent.pointerMove(document.body, { clientX: 50, pointerId: 15 });
+    expect(el.scrollLeft).toBe(50);
+    fireEvent.pointerUp(document.body, { clientX: 50, pointerId: 15 });
+    fireEvent.pointerMove(document.body, { clientX: 0, pointerId: 15 });
+    expect(el.scrollLeft).toBe(50);
+  });
+
+  it("pointercancel kết thúc drag, không kẹt trạng thái", () => {
+    renderBreadcrumb({
+      folderHistory: [{ id: "f1", name: "Folder A" }],
+      currentFolderName: "current",
+    });
+    const el = getScroller();
+    el.setPointerCapture = vi.fn();
+    const crumb = screen.getByRole("button", { name: "Folder A" });
+
+    fireEvent.pointerDown(crumb, { clientX: 100, pointerId: 16, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 50, pointerId: 16 });
+    expect(el.scrollLeft).toBe(50);
+    fireEvent.pointerCancel(window, { clientX: 50, pointerId: 16 });
+    fireEvent.pointerMove(window, { clientX: 0, pointerId: 16 });
+    expect(el.scrollLeft).toBe(50);
+
+    // A new gesture starts cleanly after cancel.
+    fireEvent.pointerDown(crumb, { clientX: 100, pointerId: 17, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 70, pointerId: 17 });
+    expect(el.scrollLeft).toBe(80);
+  });
+
+  it("pointerId khác không ảnh hưởng drag đang chạy", () => {
+    renderBreadcrumb({
+      folderHistory: [{ id: "f1", name: "Folder A" }],
+      currentFolderName: "current",
+    });
+    const el = getScroller();
+    const captureSpy = vi.fn();
+    el.setPointerCapture = captureSpy;
+
+    fireEvent.pointerDown(el, { clientX: 100, pointerId: 1, button: 0 });
+    fireEvent.pointerMove(window, { clientX: 0, pointerId: 2 });
+    expect(captureSpy).not.toHaveBeenCalled();
+    expect(el.scrollLeft).toBe(0);
+
+    fireEvent.pointerUp(window, { clientX: 0, pointerId: 2 });
+    fireEvent.pointerMove(window, { clientX: 50, pointerId: 1 });
+    expect(el.scrollLeft).toBe(50);
+
+    fireEvent.pointerUp(window, { clientX: 50, pointerId: 1 });
+    fireEvent.pointerMove(window, { clientX: 0, pointerId: 1 });
+    expect(el.scrollLeft).toBe(50);
+  });
+
+  it("chỉ primary button mới bắt đầu drag (chuột phải/giữa bỏ qua)", () => {
+    renderBreadcrumb({
+      folderHistory: [{ id: "f1", name: "Folder A" }],
+      currentFolderName: "current",
+    });
+    const el = getScroller();
+    const captureSpy = vi.fn();
+    el.setPointerCapture = captureSpy;
+
+    fireEvent.pointerDown(el, { clientX: 100, pointerId: 20, button: 2 });
+    fireEvent.pointerMove(window, { clientX: 0, pointerId: 20 });
+    expect(captureSpy).not.toHaveBeenCalled();
+    expect(el.scrollLeft).toBe(0);
+  });
+});
