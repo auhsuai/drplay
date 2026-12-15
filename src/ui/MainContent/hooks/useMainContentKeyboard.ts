@@ -1,8 +1,16 @@
 import type { Dispatch, RefObject, SetStateAction } from "react";
 import { useEventListener } from "../../../hooks/useEventListener";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
+import {
+  isSelectAllShortcut,
+  isTextEntryTarget,
+} from "../../../utils/selectionShortcuts";
 import { nextSearchMode } from "../searchMode";
 import { hasBlockingOverlay } from "./keyboardOverlayGuard";
+
+// The docked queue pane owns its own keyboard while focus is inside it, so
+// My Drive must not steal Ctrl+A from a queue row.
+const QUEUE_PANEL_SELECTOR = '[data-testid="queue-panel"]';
 
 // Editable check shared by Escape/Backspace/Ctrl+D. `isContentEditable` is the
 // browser-native signal; the attribute is the equivalent fallback for engines
@@ -24,6 +32,7 @@ export function useMainContentKeyboard({
   setSelectedIds,
   setIsSelectionMode,
   setSelectionAnchorId,
+  onSelectAll,
   showNewFolderModal,
   showBulkMoveScreen,
   showBulkDeleteConfirm,
@@ -45,6 +54,12 @@ export function useMainContentKeyboard({
    * predate the anchor keep working.
    */
   setSelectionAnchorId?: Dispatch<SetStateAction<string | null>> | undefined;
+  /**
+   * Idempotent select-all owned by useDriveExplorer (whole current listing or
+   * search hit set). Optional so harnesses/mocks that predate Ctrl+A keep
+   * working; the chord is still consumed when it is absent.
+   */
+  onSelectAll?: (() => void) | undefined;
   showNewFolderModal: boolean;
   showBulkMoveScreen: boolean;
   showBulkDeleteConfirm: boolean;
@@ -71,6 +86,23 @@ export function useMainContentKeyboard({
       })
     )
       return;
+    // Ctrl/Cmd+A selects every item of the current My Drive result set (the
+    // listing or the active search hits — useDriveExplorer owns the data, no
+    // DOM/row lookup here). Text-entry targets (search input, foreign inputs,
+    // textarea, contenteditable) keep the browser's select-all text; a
+    // focused checkbox/radio/button is NOT a text entry and must still select
+    // the list. Focus inside the docked queue pane stands down completely.
+    // Empty lists / the virtual root still consume the chord (the explorer
+    // callback then no-ops), matching the Trash/Playlist convention.
+    if (isSelectAllShortcut(e)) {
+      const active = document.activeElement;
+      if (isTextEntryTarget(active)) return;
+      if (active?.closest(QUEUE_PANEL_SELECTOR)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onSelectAll?.();
+      return;
+    }
     // key is normalized to lower case: with CapsLock or Shift held the
     // browser reports "F" for the F key (MDN KeyboardEvent.key).
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
@@ -161,6 +193,7 @@ export function useMainContentKeyboard({
     setSelectedIds,
     setIsSelectionMode,
     setSelectionAnchorId,
+    onSelectAll,
     onBack,
     hasHistory,
     showNewFolderModal,

@@ -149,6 +149,7 @@ export const MainContent = React.memo(function MainContent({
     setSelectedIds: explorer.setSelectedIds,
     setIsSelectionMode: explorer.setIsSelectionMode,
     setSelectionAnchorId: explorer.setSelectionAnchorId,
+    onSelectAll: explorer.handleSelectAll,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkDeleteConfirm,

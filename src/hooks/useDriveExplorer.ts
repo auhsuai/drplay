@@ -169,6 +169,7 @@ export function useDriveExplorer(
     anchorId: selectionAnchorId,
     isSelectionMode,
     orderedIds,
+    isVirtualRoot,
   });
   useLayoutEffect(() => {
     selectionSnapshotRef.current = {
@@ -176,6 +177,7 @@ export function useDriveExplorer(
       anchorId: selectionAnchorId,
       isSelectionMode,
       orderedIds,
+      isVirtualRoot,
     };
   });
 
@@ -272,6 +274,29 @@ export function useDriveExplorer(
     }
     setSelectedIds(new Set(snapshot.orderedIds));
     setSelectionAnchorId(snapshot.orderedIds[0] ?? null);
+  }, []);
+
+  /**
+   * Ctrl/Cmd+A: idempotent select-all of the whole current result set (the
+   * listing or the active search hits, never the 50-row page slice). Unlike
+   * the header toggle it never clears an already-complete selection, enters
+   * selection mode when there is something to select, and anchors the first
+   * displayed item so a following Shift+click ranges from the top. An empty
+   * list or the virtual root is a no-op: no mode, no anchor change.
+   */
+  const handleSelectAll = useCallback(() => {
+    const snapshot = selectionSnapshotRef.current;
+    if (snapshot.isVirtualRoot) return;
+    const ids = snapshot.orderedIds;
+    if (ids.length === 0) return;
+    setSelectedIds((prev) => {
+      if (prev.size === ids.length && ids.every((id) => prev.has(id))) {
+        return prev;
+      }
+      return new Set(ids);
+    });
+    setIsSelectionMode(true);
+    setSelectionAnchorId(ids[0] ?? null);
   }, []);
 
   const {
@@ -467,6 +492,7 @@ export function useDriveExplorer(
     handleEnableSelectionMode,
     handleToggleSelection,
     handleToggleSelectAll,
+    handleSelectAll,
     exitSelection,
     isCreatingFolder,
     isBulkOperating,
