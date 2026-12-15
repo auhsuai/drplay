@@ -55,22 +55,21 @@ const LOCATION_LABELS = [
 const MEDIA_LABELS = [AUDIO_LABEL, VIDEO_LABEL] as const;
 
 /**
- * Every cell, in render order, as `[testId, visible label, column index]`.
- *
- * The index is the cell's position WITHIN ITS OWN GRID — that is what the
- * divider rule keys off — so the media group restarts at 0 for its own row.
+ * Every control, in render order, as `[testId, visible label]`.
  *
  * The grids are TWO groups of one template, so a layout assertion has to cover
- * both: a cell of the media grid and a cell of the location grid must be the
- * same box.
+ * both: an item of the media grid and an item of the location grid must wear
+ * the same Skip-segments cell box. Both grids use two columns, so the four
+ * location items sit in two rows of two instead of one row with an empty third
+ * column.
  */
 const CELLS = [
-  ["watch-bar-media-audio", AUDIO_LABEL, 0],
-  ["watch-bar-media-video", VIDEO_LABEL, 1],
-  ["watch-bar-location-recent-files", LOCATION_LABELS[0], 0],
-  ["watch-bar-location-recently-added", LOCATION_LABELS[1], 1],
-  ["watch-bar-location-my-drive", LOCATION_LABELS[2], 2],
-  ["watch-bar-location-liked", LOCATION_LABELS[3], 3],
+  ["watch-bar-media-audio", AUDIO_LABEL],
+  ["watch-bar-media-video", VIDEO_LABEL],
+  ["watch-bar-location-recent-files", LOCATION_LABELS[0]],
+  ["watch-bar-location-recently-added", LOCATION_LABELS[1]],
+  ["watch-bar-location-my-drive", LOCATION_LABELS[2]],
+  ["watch-bar-location-liked", LOCATION_LABELS[3]],
 ] as const;
 
 /** The visible label span of a cell, i.e. the one that is not `sr-only`. */
@@ -88,6 +87,130 @@ function visibleLabel(testId: string, label: string): HTMLElement {
 function checkbox(name: string): HTMLInputElement {
   return screen.getByRole<HTMLInputElement>("checkbox", { name });
 }
+
+const SECTION = "watch-bar-section";
+const TOGGLE = "watch-bar-section-toggle";
+const CHEVRON = "watch-bar-section-chevron";
+const PANEL = "watch-bar-section-panel";
+
+/** Render with the section open: every old content assertion needs the panel. */
+function renderOpen() {
+  const result = render(<WatchBarSection />);
+  const toggle = screen.getByTestId(TOGGLE);
+  if (toggle.getAttribute("aria-expanded") === "false") {
+    fireEvent.click(toggle);
+  }
+  return result;
+}
+
+describe("WatchBarSection — disclosure", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it("starts collapsed like Skip segments: no grid, no switches, aria-expanded=false", () => {
+    render(<WatchBarSection />);
+
+    expect(screen.getByTestId(SECTION)).toBeTruthy();
+    const toggle = screen.getByTestId(TOGGLE);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("aria-controls")).toBe(PANEL);
+
+    const panel = screen.getByTestId(PANEL);
+    expect(panel.id).toBe(PANEL);
+    expect(panel.textContent).toBe("");
+    expect(panel.className).not.toContain("border-l-2");
+    expect(panel.className).not.toContain("ml-9");
+
+    expect(screen.queryByTestId("watch-bar-media-grid")).toBeNull();
+    expect(screen.queryByTestId("watch-bar-location-grid")).toBeNull();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.queryByRole("group")).toBeNull();
+  });
+
+  it("opens six switches from the header toggle and closes them again", () => {
+    render(<WatchBarSection />);
+
+    const toggle = screen.getByTestId(TOGGLE);
+    const panel = screen.getByTestId(PANEL);
+
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(panel.className).toContain("ml-9");
+    expect(panel.className).toContain("border-l-2");
+    expect(screen.getByTestId("watch-bar-media-grid")).toBeTruthy();
+    expect(screen.getByTestId("watch-bar-location-grid")).toBeTruthy();
+    const all = screen.getAllByRole<HTMLInputElement>("checkbox");
+    expect(all).toHaveLength(6);
+    for (const input of all) {
+      expect(input.checked).toBe(true);
+    }
+
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(panel.textContent).toBe("");
+    expect(panel.className).not.toContain("border-l-2");
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
+  it("uses Skip's disclosure header button, chevron rotation and focus treatment", () => {
+    render(<WatchBarSection />);
+
+    const toggle = screen.getByTestId(TOGGLE);
+    expect(toggle.tagName).toBe("BUTTON");
+    expect(toggle.getAttribute("type")).toBe("button");
+    for (const token of [
+      "flex-1",
+      "items-center",
+      "justify-between",
+      "gap-4",
+      "rounded-xl",
+      "focus-visible:outline-none",
+      "focus-visible:ring-2",
+      "focus-visible:ring-brand-primary/40",
+      "group",
+      "min-w-0",
+    ]) {
+      expect(toggle.className).toContain(token);
+    }
+
+    const chevron = screen.getByTestId(CHEVRON);
+    expect(chevron.getAttribute("aria-hidden")).toBe("true");
+    for (const token of [
+      "w-5",
+      "h-5",
+      "shrink-0",
+      "p-0.5",
+      "text-gray-400",
+      "group-hover:text-brand-text",
+      "transition-transform",
+    ]) {
+      expect(chevron.getAttribute("class") ?? "").toContain(token);
+    }
+    expect(chevron.getAttribute("class")).not.toContain("rotate-180");
+
+    fireEvent.click(toggle);
+
+    expect(screen.getByTestId(CHEVRON).getAttribute("class")).toContain(
+      "rotate-180",
+    );
+  });
+
+  it("keeps the open state local: opening does not write to localStorage", () => {
+    render(<WatchBarSection />);
+
+    fireEvent.click(screen.getByTestId(TOGGLE));
+
+    expect(localStorage.length).toBe(0);
+  });
+});
 
 describe("WatchBarSection", () => {
   beforeEach(() => {
@@ -109,7 +232,7 @@ describe("WatchBarSection", () => {
   });
 
   it("names the six switches with the short reused labels, all ON by default", () => {
-    render(<WatchBarSection />);
+    renderOpen();
 
     const all = [...MEDIA_LABELS, ...LOCATION_LABELS].map((label) =>
       checkbox(label),
@@ -121,7 +244,7 @@ describe("WatchBarSection", () => {
   });
 
   it("groups the switches into a media group and a location group", () => {
-    render(<WatchBarSection />);
+    renderOpen();
 
     const media = screen.getByRole("group", {
       name: en.settings.watch_bar_media_group,
@@ -135,7 +258,7 @@ describe("WatchBarSection", () => {
   });
 
   it("shows every label in full, with no truncation class", () => {
-    render(<WatchBarSection />);
+    renderOpen();
 
     for (const [testId, label] of CELLS) {
       const element = visibleLabel(testId, label);
@@ -154,16 +277,50 @@ describe("WatchBarSection", () => {
   });
 
   it("draws no status dots any more", () => {
-    const { container } = render(<WatchBarSection />);
+    const { container } = renderOpen();
 
     expect(container.querySelectorAll(".w-3.h-3.rounded-full")).toHaveLength(0);
   });
 
-  // Replaces the old "two even columns with no local max-width" test: the grid
-  // is now the skip-segments 3-column template, so a 2-item group keeps the
-  // same columns as the 4-item one instead of getting its own layout.
-  it("uses the skip-segments 3-column template for both grids", () => {
-    render(<WatchBarSection />);
+  it("renders a Skip-style tree guide around both groups under a 48px icon tile", () => {
+    renderOpen();
+
+    const header = screen.getByTestId("watch-bar-header");
+    const headerTile = header.querySelector(".w-12.h-12.rounded-xl");
+    expect(headerTile).not.toBeNull();
+    expect(headerTile?.className).toContain("bg-brand-primary/10");
+    expect(header.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+
+    const guide = screen.getByTestId(PANEL);
+    for (const token of [
+      "ml-9",
+      "border-l-2",
+      "border-gray-200",
+      "dark:border-[#2f3036]",
+      "pl-2",
+      "flex",
+      "flex-col",
+    ]) {
+      expect(guide.className).toContain(token);
+    }
+
+    const mediaGroup = screen.getByRole("group", {
+      name: en.settings.watch_bar_media_group,
+    });
+    const locationGroup = screen.getByRole("group", {
+      name: en.settings.watch_bar_location_group,
+    });
+    expect(guide.contains(mediaGroup)).toBe(true);
+    expect(guide.contains(locationGroup)).toBe(true);
+  });
+
+  // The two grids follow Skip's current two-column layout (the skip-segment
+  // category grid), so both the 2-item media group and the 4-item location group
+  // use the same two columns and the same 620px max width.
+  it("uses the skip-segments 2-column template for both grids", () => {
+    renderOpen();
 
     const media = screen.getByTestId("watch-bar-media-grid");
     const location = screen.getByTestId("watch-bar-location-grid");
@@ -173,68 +330,138 @@ describe("WatchBarSection", () => {
     expect(media.className).toBe(location.className);
 
     for (const grid of [media, location]) {
-      expect(grid.className).toContain("grid-cols-3");
-      expect(grid.className).toContain("gap-x-0");
-      expect(grid.className).toContain("max-w-[620px]");
-      // `pl-3` aligns the first column with the sub-group label's `px-3`
-      // (this section has no 48px tile, so Skip's `pl-24` would over-indent).
-      expect(grid.className).toContain("pl-3");
-      expect(grid.className).not.toContain("grid-cols-2");
-      expect(grid.className).not.toContain("pl-24");
-      expect(grid.className).not.toContain("gap-x-6");
+      const tokens = grid.className.split(/\s+/);
+      expect(tokens).toContain("grid");
+      expect(tokens).toContain("grid-cols-2");
+      expect(tokens).toContain("gap-x-0");
+      expect(tokens).toContain("max-w-[620px]");
+      // Child items indent one step inside the sub-group label, matching Skip's
+      // `CHILD_ROW_CLASS` `pl-8` so media and location tiles line up on one x.
+      expect(tokens).toContain("pl-8");
+      expect(tokens).not.toContain("grid-cols-3");
+      expect(tokens).not.toContain("gap-3");
+      expect(tokens).not.toContain("pl-24");
     }
 
-    // Media types is a 2-item group: items land in columns 1 and 2, the third
-    // column stays empty but keeps its width.
     expect(
       within(media).getAllByRole("checkbox", { hidden: false }),
     ).toHaveLength(2);
     expect(within(location).getAllByRole("checkbox")).toHaveLength(4);
   });
 
-  it("gives every cell the skip-segments cell box and its column hairline", () => {
-    render(<WatchBarSection />);
+  it("renders every switch as a Skip-style icon-tile item with no bordered box", () => {
+    renderOpen();
 
-    for (const [testId, , index] of CELLS) {
+    CELLS.forEach(([testId, label], index) => {
       const cell = screen.getByTestId(testId);
-      // The Skip cell box: no `px-3`, no `justify-between` — the shared
-      // Settings row is what used to push the switch to the far right.
-      for (const token of ["min-w-0", "py-1.5", "pr-[18px]"]) {
-        expect(cell.className).toContain(token);
-      }
-      expect(cell.className).not.toContain("px-3");
-      expect(cell.className).not.toContain("justify-between");
+      expect(cell.tagName).toBe("LABEL");
 
-      // The hairline is index-based on the LAST column of a 3-column row.
-      const expectsDivider = index % 3 !== 2;
-      expect(cell.className.includes("border-r")).toBe(expectsDivider);
-      if (expectsDivider) {
-        expect(cell.className).toContain("mr-[18px]");
+      const tokens = cell.className.split(/\s+/);
+      // Same cell box as a Skip category: flex row with the Skip breathing
+      // room, and NO outer card border/background/radius around the toggle.
+      for (const token of [
+        "flex",
+        "items-center",
+        "gap-2",
+        "min-w-0",
+        "py-1.5",
+        "pr-[18px]",
+      ]) {
+        expect(tokens).toContain(token);
       }
-    }
+      expect(tokens).not.toContain("border");
+      expect(tokens).not.toContain("rounded-xl");
+      expect(tokens).not.toContain("bg-brand-primary/5");
+      expect(tokens).not.toContain("px-3");
+
+      // Same index-based column hairline as Skip's 2-column category grid.
+      const expectsDivider = index % 2 !== 1;
+      expect(tokens.includes("border-r")).toBe(expectsDivider);
+      if (expectsDivider) {
+        expect(tokens).toContain("mr-[18px]");
+      }
+
+      // The icon tile is the Skip child-row 48px tinted rounded tile.
+      const tile = cell.querySelector(".w-12.h-12.rounded-xl");
+      expect(tile).not.toBeNull();
+      expect(tile?.className).toContain("bg-brand-primary/10");
+      expect(tile?.className).toContain("shrink-0");
+      const icon = tile?.querySelector("svg");
+      expect(icon).not.toBeNull();
+      expect(icon?.getAttribute("aria-hidden")).toBe("true");
+      expect(icon?.getAttribute("class") ?? "").toContain("w-6");
+      expect(icon?.getAttribute("class") ?? "").toContain("h-6");
+
+      const input = within(cell).getByRole<HTMLInputElement>("checkbox", {
+        name: label,
+      });
+      expect(input.type).toBe("checkbox");
+      expect(input.disabled).toBe(false);
+      expect(input.tabIndex).toBe(0);
+
+      // The whole item is a native label, so clicking anywhere toggles it.
+      expect(cell.contains(input)).toBe(true);
+    });
   });
 
-  it("puts each switch immediately after its label", () => {
-    render(<WatchBarSection />);
+  it("toggles an item when its surface itself is clicked", () => {
+    renderOpen();
 
-    for (const [testId, label] of CELLS) {
-      const labelSpan = visibleLabel(testId, label);
-      const switchWrapper = labelSpan.nextElementSibling;
-      expect(switchWrapper).not.toBeNull();
-      // The next node is the switch itself, in the same cell — the layout
-      // change is what removes the gap the old `justify-between` row left.
-      expect(
-        (switchWrapper as HTMLElement).querySelector("input[type='checkbox']"),
-      ).not.toBeNull();
-      expect(switchWrapper?.className).toContain("shrink-0");
+    const item = screen.getByTestId("watch-bar-location-liked");
+    expect(checkbox(en.liked_songs.title).checked).toBe(true);
 
-      const cell = screen.getByTestId(testId);
-      expect(cell.lastElementChild).toBe(switchWrapper);
+    fireEvent.click(item);
+
+    expect(checkbox(en.liked_songs.title).checked).toBe(false);
+    expect(localStorage.getItem(LIKED_KEY)).toBe("false");
+  });
+
+  it("gives every item a switch track and a clear on/off state", () => {
+    renderOpen();
+
+    for (const [testId] of CELLS) {
+      const item = screen.getByTestId(testId);
+      expect(item.getAttribute("data-state")).toBe("on");
+
+      const track = item.querySelector<HTMLElement>(
+        ".w-11.h-6.rounded-full[aria-hidden='true']",
+      );
+      expect(track).not.toBeNull();
+      expect(track?.className).toContain("peer-checked:bg-brand-primary");
+      expect(track?.className).toContain("peer-focus-visible:ring-2");
+      expect(item.lastElementChild).toBe(track);
     }
+
+    const audioItem = screen.getByTestId("watch-bar-media-audio");
+    const tileBefore = audioItem.querySelector(
+      ".w-12.h-12.rounded-xl",
+    )?.className;
+    const labelBefore = visibleLabel(
+      "watch-bar-media-audio",
+      AUDIO_LABEL,
+    ).className;
+
+    fireEvent.click(checkbox(AUDIO_LABEL));
+
+    expect(audioItem.getAttribute("data-state")).toBe("off");
+    // Like a Skip category whose action is Off, the tile and label keep their
+    // treatment; only the switch track communicates the state.
+    expect(audioItem.querySelector(".w-12.h-12.rounded-xl")?.className).toBe(
+      tileBefore,
+    );
+    expect(visibleLabel("watch-bar-media-audio", AUDIO_LABEL).className).toBe(
+      labelBefore,
+    );
+    // The item still carries no bordered box in either state.
+    expect(audioItem.className.split(/\s+/)).not.toContain("border");
+    // Toggling one item must not change the state of another.
+    expect(
+      screen.getByTestId("watch-bar-media-video").getAttribute("data-state"),
+    ).toBe("on");
   });
 
   it("keeps the sub-group labels in the restored text colour", () => {
-    render(<WatchBarSection />);
+    renderOpen();
 
     for (const name of [
       en.settings.watch_bar_media_group,
@@ -247,7 +474,7 @@ describe("WatchBarSection", () => {
   });
 
   it("persists the audio switch without touching the video switch", () => {
-    render(<WatchBarSection />);
+    renderOpen();
 
     fireEvent.click(checkbox(AUDIO_LABEL));
 
@@ -258,7 +485,7 @@ describe("WatchBarSection", () => {
   });
 
   it("flips the Liked location switch off and back on", () => {
-    render(<WatchBarSection />);
+    renderOpen();
 
     fireEvent.click(checkbox(en.liked_songs.title));
     expect(localStorage.getItem(LIKED_KEY)).toBe("false");
@@ -270,7 +497,7 @@ describe("WatchBarSection", () => {
   });
 
   it("follows an external write to a location switch through the hook", () => {
-    render(<WatchBarSection />);
+    renderOpen();
 
     act(() => {
       setWatchBarLocationVisible("myDrive", false);

@@ -745,6 +745,7 @@ describe("SettingsTab groups", () => {
 
   it("renders the six watch-bar switches inside the song-card group", () => {
     render(<SettingsTab {...baseProps} />);
+    fireEvent.click(screen.getByTestId("watch-bar-section-toggle"));
 
     expect(within(group("song-card")).getAllByRole("checkbox")).toHaveLength(6);
   });

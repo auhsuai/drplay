@@ -119,12 +119,13 @@ const PRIMARY_BUTTON_CLASS =
  * The secondary button: a real button, not a line of text.
  *
  * Every colour is one this page already ships — the tint and hover are
- * `OptionDropdown`'s picker fill, the border is the error-log row's outline — so
- * the four file/cloud buttons read as clickable without introducing a fifth
- * grey. `shrink-0` keeps them from being squeezed by the label block.
+ * `OptionDropdown`'s picker fill — so the four file/cloud buttons read as
+ * clickable without introducing a fifth grey. The transparent 1px border keeps
+ * the same box size without drawing an outline. `shrink-0` keeps them from
+ * being squeezed by the label block.
  */
 const SECONDARY_BUTTON_CLASS =
-  "px-5 py-2.5 rounded-xl text-sm font-medium text-gray-900 dark:text-white bg-gray-100 dark:bg-[#1f2024] border border-gray-200 dark:border-[#2a2b2f] hover:bg-gray-200 dark:hover:bg-[#2a2b2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0";
+  "px-5 py-2.5 rounded-xl text-sm font-medium text-gray-900 dark:text-white bg-gray-100 dark:bg-[#1f2024] border border-transparent hover:bg-gray-200 dark:hover:bg-[#2a2b2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0";
 /**
  * The wipe trigger. No new colour: the amber pair is the one the "saved on this
  * device only" warning already uses, and the hover fill is the dialog's own.
