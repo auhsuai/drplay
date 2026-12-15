@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-virtual";
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
+import type { SelectionClickModifiers } from "../../../utils/selectionRange";
 import { SongCard } from "./SongCard";
 
 // Estimated height of one virtualized row: SongCard (~80px) + pb-3 wrapper (12px).
@@ -55,8 +56,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onRemoveItem,
   isSelectionMode,
   selectedIds,
-  setSelectedIds,
-  setIsSelectionMode,
+  onToggleSelection,
+  onEnableSelectionMode,
+  onSelectionClick,
   onBulkMoveClick,
   onBulkDeleteClick,
   onBulkDownloadClick,
@@ -85,8 +87,20 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onRemoveItem?: ((id: string) => void) | undefined;
   isSelectionMode: boolean;
   selectedIds: Set<string>;
-  setSelectedIds: React.Dispatch<React.SetStateAction<Set<string>>>;
-  setIsSelectionMode: React.Dispatch<React.SetStateAction<boolean>>;
+  // Selection mutations are OWNED by the explorer (it holds the ids, the anchor
+  // and the displayed order): the list only forwards the non-modifier entry
+  // paths, so every "select this row" path sets the anchor in one place.
+  /** Keyboard Enter/Space in selection mode: toggle + anchor (Ctrl semantics). */
+  onToggleSelection: (id: string) => void;
+  /** Row menu → "Select multiple items": select only this row, anchored. */
+  onEnableSelectionMode: (id: string) => void;
+  /**
+   * Windows Explorer multi-select click, owned by the explorer (it holds the
+   * anchor and the displayed order). Optional so callers without selection
+   * mode keep compiling; when present, a consumed click never plays/opens.
+   */
+  onSelectionClick?:
+    ((id: string, modifiers: SelectionClickModifiers) => boolean) | undefined;
   onBulkMoveClick: () => void;
   onBulkDeleteClick: () => void;
   onBulkDownloadClick?: (() => void) | undefined;
@@ -236,26 +250,6 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
       ? "pb-3 rounded-xl ring-2 ring-inset ring-brand-primary/50"
       : "pb-3";
 
-  const handleToggleSelection = React.useCallback(
-    (id: string) => {
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    },
-    [setSelectedIds],
-  );
-
-  const handleEnableSelectionMode = React.useCallback(
-    (id: string) => {
-      setIsSelectionMode(true);
-      setSelectedIds(new Set([id]));
-    },
-    [setIsSelectionMode, setSelectedIds],
-  );
-
   // Keyboard activation mirrors SongCard's click exactly: selection mode
   // toggles, folder opens (parentId rides along for search folder hits),
   // track plays through the same onPlay handler the click path uses.
@@ -263,7 +257,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
     const item = items[index];
     if (!item) return;
     if (isSelectionMode) {
-      handleToggleSelection(item.id);
+      onToggleSelection(item.id);
       return;
     }
     if (item.isFolder) {
@@ -435,8 +429,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                 onRemoveItem={onRemoveItem}
                 isSelectionMode={isSelectionMode}
                 isSelected={selectedIds.has(item.id)}
-                onToggleSelection={handleToggleSelection}
-                onEnableSelectionMode={handleEnableSelectionMode}
+                onToggleSelection={onToggleSelection}
+                onEnableSelectionMode={onEnableSelectionMode}
+                onSelectionClick={onSelectionClick}
                 onBulkMoveClick={onBulkMoveClick}
                 onBulkDeleteClick={onBulkDeleteClick}
                 onBulkDownloadClick={onBulkDownloadClick}

@@ -4,6 +4,7 @@ import type { VirtualItem } from "@tanstack/react-virtual";
 import { Music, Play, GripVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Track } from "../../types";
+import type { SelectionClickModifiers } from "../../utils/selectionRange";
 import { MoreMenu } from "../components/MoreMenu";
 import { QueueRowCheckbox } from "../PlayerBar/QueueRow";
 import type { ArrangeDragPreview } from "./usePlaylistArrange";
@@ -21,6 +22,11 @@ interface PlaylistTrackListProps {
   currentTrack?: Track | null | undefined;
   onPlay: (track: Track, contextQueue?: Track[]) => void;
   toggleSelected: (trackId: string) => void;
+  /** Explains the click's Ctrl/Shift intent; true = handled as a selection. */
+  onSelectionClick: (
+    trackId: string,
+    modifiers: SelectionClickModifiers,
+  ) => boolean;
   handleRowPointerDown: (
     event: ReactPointerEvent<HTMLDivElement>,
     trackId: string,
@@ -42,6 +48,7 @@ export function PlaylistTrackList({
   currentTrack,
   onPlay,
   toggleSelected,
+  onSelectionClick,
   handleRowPointerDown,
   removeTrackById,
   enterSelection,
@@ -100,14 +107,29 @@ export function PlaylistTrackList({
             <div
               role="button"
               tabIndex={0}
-              onClick={() => {
+              onClick={(e) => {
                 // A completed drag must not fall through to the click.
                 if (suppressRowClickRef.current) {
                   suppressRowClickRef.current = false;
                   return;
                 }
-                if (selectionMode) toggleSelected(track.id);
-                else onPlay(track, tracks);
+                // Ctrl/Shift are a multi-select gesture resolved by the
+                // selection hook (the ONE entry point); a consumed click must
+                // never play the row.
+                const consumed = onSelectionClick(track.id, {
+                  ctrlKey: e.ctrlKey,
+                  metaKey: e.metaKey,
+                  shiftKey: e.shiftKey,
+                });
+                if (consumed) return;
+                onPlay(track, tracks);
+              }}
+              onMouseDown={(e) => {
+                // Shift+click would paint a text selection across the row
+                // (titles are real text). preventDefault cancels ONLY that
+                // default: the click still fires, and the arrange drag starts
+                // on pointerdown, which mousedown never touches.
+                if (e.shiftKey) e.preventDefault();
               }}
               onPointerDown={(e) => {
                 handleRowPointerDown(e, track.id);

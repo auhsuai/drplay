@@ -1471,3 +1471,145 @@ describe("Trash header sorting", () => {
     expect(rows[1]?.textContent).toContain(earlyDate);
   });
 });
+
+// Slice 3 — the trash checkboxes understand Shift / Ctrl like Windows File
+// Explorer. There is still no selection mode: every checkbox stays visible and
+// a plain click keeps its existing additive toggle behaviour, it just also
+// becomes the anchor for the next Shift range.
+describe("Trash row checkbox Explorer Shift/Ctrl gestures", () => {
+  const NAMES = ["A.mp3", "B.mp3", "C.mp3", "D.mp3", "E.mp3"] as const;
+  const ITEMS = NAMES.map((name, index) => ({
+    id: `f${String(index + 1)}`,
+    name,
+    mimeType: "audio/mpeg",
+  }));
+
+  type Modifiers = {
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    shiftKey?: boolean;
+  };
+
+  beforeEach(() => {
+    deferredCalls = [];
+    vi.clearAllMocks();
+    installGetTrashedFilesMock();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  function box(name: string): HTMLInputElement {
+    return screen.getByRole<HTMLInputElement>("checkbox", { name });
+  }
+
+  // A real checkbox gesture: mousedown first (that is where the browser put
+  // the modifier keys), then click/change. React's change event carries no
+  // modifier flags, so the component records them on mousedown.
+  function toggleRow(name: string, init: Modifiers = {}): void {
+    const input = box(name);
+    fireEvent.mouseDown(input, init);
+    fireEvent.click(input, init);
+  }
+
+  function checkedNames(): string[] {
+    return NAMES.filter((name) => box(name).checked);
+  }
+
+  async function renderFive(): Promise<void> {
+    await renderWithItems(ITEMS);
+  }
+
+  it("plain checkbox click keeps toggling and becomes the anchor: Shift+click then spans A..E", async () => {
+    await renderFive();
+
+    toggleRow("A.mp3");
+    expect(checkedNames()).toEqual(["A.mp3"]);
+
+    toggleRow("E.mp3", { shiftKey: true });
+
+    expect(checkedNames()).toEqual([
+      "A.mp3",
+      "B.mp3",
+      "C.mp3",
+      "D.mp3",
+      "E.mp3",
+    ]);
+  });
+
+  it("Shift+click replaces the selection with the backward range from the anchor", async () => {
+    await renderFive();
+
+    toggleRow("E.mp3");
+    toggleRow("B.mp3", { shiftKey: true });
+
+    expect(checkedNames()).toEqual(["B.mp3", "C.mp3", "D.mp3", "E.mp3"]);
+    expect(box("A.mp3").checked).toBe(false);
+  });
+
+  it("plain and Ctrl checkbox clicks toggle additively and move the anchor", async () => {
+    await renderFive();
+
+    toggleRow("A.mp3");
+    toggleRow("C.mp3", { ctrlKey: true });
+    expect(checkedNames()).toEqual(["A.mp3", "C.mp3"]);
+
+    // Anchor is C now → the range replaces the whole selection.
+    toggleRow("E.mp3", { shiftKey: true });
+    expect(checkedNames()).toEqual(["C.mp3", "D.mp3", "E.mp3"]);
+  });
+
+  it("Ctrl+Shift+click adds the range and keeps rows outside it selected", async () => {
+    await renderFive();
+
+    toggleRow("C.mp3");
+    toggleRow("A.mp3", { shiftKey: true }); // {A,B,C}, anchor C
+    expect(checkedNames()).toEqual(["A.mp3", "B.mp3", "C.mp3"]);
+
+    toggleRow("E.mp3", { ctrlKey: true, shiftKey: true });
+
+    expect(checkedNames()).toEqual([
+      "A.mp3",
+      "B.mp3",
+      "C.mp3",
+      "D.mp3",
+      "E.mp3",
+    ]);
+  });
+
+  it("select all anchors the first visible row: Shift+click collapses to first..clicked", async () => {
+    await renderFive();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "settings.trash_select_all" }),
+    );
+    expect(checkedNames()).toEqual([...NAMES]);
+
+    toggleRow("B.mp3", { shiftKey: true });
+
+    expect(checkedNames()).toEqual(["A.mp3", "B.mp3"]);
+    expect(box("C.mp3").checked).toBe(false);
+  });
+
+  it("changing the sort keeps the selection and the anchor (range follows the new order)", async () => {
+    await renderFive();
+
+    toggleRow("A.mp3");
+
+    // Name asc (A..E) → Name desc (E..A).
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.trash_col_name" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.trash_col_name" }),
+    );
+    expect(checkedNames()).toEqual(["A.mp3"]);
+
+    // In descending order A and B are neighbours → the range is exactly A,B.
+    toggleRow("B.mp3", { shiftKey: true });
+
+    expect(checkedNames()).toEqual(["A.mp3", "B.mp3"]);
+    expect(box("C.mp3").checked).toBe(false);
+  });
+});

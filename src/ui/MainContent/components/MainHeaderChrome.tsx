@@ -70,10 +70,7 @@ export function MainHeaderChrome({
       <TopNavigationBar
         isSelectionMode={explorer.isSelectionMode}
         selectedCount={explorer.selectedIds.size}
-        onClearSelection={() => {
-          explorer.setIsSelectionMode(false);
-          explorer.setSelectedIds(new Set());
-        }}
+        onClearSelection={explorer.exitSelection}
         onBack={onBack}
         hasHistory={hasHistory}
         folderHistory={folderHistory}
@@ -97,12 +94,7 @@ export function MainHeaderChrome({
         selectedCount={explorer.selectedIds.size}
         totalCount={explorer.filteredItems.length}
         isBulkOperating={explorer.isBulkOperating}
-        onToggleSelectAll={() => {
-          explorer.setSelectedIds((prev) => {
-            if (prev.size === explorer.filteredItems.length) return new Set();
-            return new Set(explorer.filteredItems.map((i) => i.id));
-          });
-        }}
+        onToggleSelectAll={explorer.handleToggleSelectAll}
         onBulkMoveClick={onBulkMoveClick}
         onBulkDeleteClick={onBulkDeleteClick}
         onBulkDownloadClick={onBulkDownloadClick}

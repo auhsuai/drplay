@@ -72,6 +72,7 @@ function renderQueue(overrides: Partial<QueueListProps> = {}) {
     emptyText: "empty",
     onSelectTrack: vi.fn(),
     onToggleSelected: vi.fn(),
+    onSelectionClick: vi.fn(() => false),
     onRemoveFromQueue: vi.fn(),
     onRemoveFolderFromQueue: vi.fn(),
     onOpenFolder: vi.fn(),

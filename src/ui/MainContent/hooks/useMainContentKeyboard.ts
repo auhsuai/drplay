@@ -23,6 +23,7 @@ export function useMainContentKeyboard({
   isSelectionMode,
   setSelectedIds,
   setIsSelectionMode,
+  setSelectionAnchorId,
   showNewFolderModal,
   showBulkMoveScreen,
   showBulkDeleteConfirm,
@@ -37,6 +38,13 @@ export function useMainContentKeyboard({
   isSelectionMode: boolean;
   setSelectedIds: Dispatch<SetStateAction<Set<string>>>;
   setIsSelectionMode: Dispatch<SetStateAction<boolean>>;
+  /**
+   * Selection anchor owned by useDriveExplorer. Escape leaves selection mode,
+   * so the anchor must go with the ids — otherwise a later Shift+click would
+   * extend from an id the user already left behind. Optional so harnesses that
+   * predate the anchor keep working.
+   */
+  setSelectionAnchorId?: Dispatch<SetStateAction<string | null>> | undefined;
   showNewFolderModal: boolean;
   showBulkMoveScreen: boolean;
   showBulkDeleteConfirm: boolean;
@@ -128,6 +136,7 @@ export function useMainContentKeyboard({
       if (!focusedEditable) {
         setSelectedIds(new Set());
         setIsSelectionMode(false);
+        setSelectionAnchorId?.(null);
       }
     }
     // Backspace navigates back one folder (slice B). It never clears search,
@@ -151,6 +160,7 @@ export function useMainContentKeyboard({
     isSelectionMode,
     setSelectedIds,
     setIsSelectionMode,
+    setSelectionAnchorId,
     onBack,
     hasHistory,
     showNewFolderModal,

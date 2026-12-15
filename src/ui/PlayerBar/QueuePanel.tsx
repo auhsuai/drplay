@@ -319,6 +319,7 @@ function QueuePanelDialog({
         emptyText={t(emptyKey)}
         onSelectTrack={onSelectTrack}
         onToggleSelected={selection.toggleSelected}
+        onSelectionClick={selection.handleSelectionClick}
         onRemoveFromQueue={onRemoveFromQueue}
         onRemoveFolderFromQueue={onRemoveFolderFromQueue}
         onOpenFolder={onOpenFolder}

@@ -1,4 +1,13 @@
-import { useState, useMemo, useEffect } from "react";
+import {
+  useState,
+  useMemo,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+  useRef,
+} from "react";
+import type { SelectionClickModifiers } from "../utils/selectionRange";
+import { applySelectionClick } from "../utils/selectionRange";
 import { useDriveListing } from "./useDriveListing";
 import { useDriveOnDemandFetch } from "./useDriveOnDemandFetch";
 import { useDriveSearch } from "./useDriveSearch";
@@ -39,6 +48,12 @@ export function useDriveExplorer(
 ) {
   const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  // Selection anchor: the id the last plain / Ctrl click landed on. It is the
+  // FIXED end of every Shift range (Windows File Explorer semantics) and it
+  // lives next to `selectedIds` so a reset can never leave one behind.
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(
+    null,
+  );
 
   // ---------------------------------------------------------------------
   // Pagination state is LIFTED into the tab-switch restore record
@@ -77,9 +92,13 @@ export function useDriveExplorer(
   // survive into the virtual view (render-time adjustment, same React 19
   // pattern as the reset block below — no effect loop).
   const isVirtualRoot = currentFolderId === VIRTUAL_ROOT_ID;
-  if (isVirtualRoot && (isSelectionMode || selectedIds.size > 0)) {
+  if (
+    isVirtualRoot &&
+    (isSelectionMode || selectedIds.size > 0 || selectionAnchorId !== null)
+  ) {
     setIsSelectionMode(false);
     setSelectedIds(new Set());
+    setSelectionAnchorId(null);
   }
 
   // Reactive owner (same source as useSearchWorker): the auth store is live,
@@ -124,6 +143,137 @@ export function useDriveExplorer(
     [filteredItems],
   );
 
+  // Display order for every Shift range: the WHOLE current result set
+  // (filteredItems), never the 50-row page slice, so a range can span pages
+  // and follows the active search ranking.
+  const orderedIds = useMemo(
+    () => filteredItems.map((i) => i.id),
+    [filteredItems],
+  );
+
+  // Latest-value mirror for the two click handlers below. SongCard is memoized
+  // with a comparator that deliberately ignores callback props, so a mounted
+  // row keeps the handler from the render that created it — reading the
+  // selection through this ref (instead of closing over it) keeps the handler
+  // identity stable AND immune to that stale closure. Same pattern as
+  // MainContent's playContextRef; see vercel-react-best-practices →
+  // advanced-event-handler-refs.
+  //
+  // LAYOUT effect, not a plain effect: a passive effect runs AFTER paint, so a
+  // row could be on screen and clickable while this snapshot still described
+  // the previous commit (observed: a first Ctrl+click resolving against an
+  // empty orderedIds and falling back to "play"). Layout effects run before
+  // the browser can paint or dispatch any input event.
+  const selectionSnapshotRef = useRef({
+    selectedIds,
+    anchorId: selectionAnchorId,
+    isSelectionMode,
+    orderedIds,
+  });
+  useLayoutEffect(() => {
+    selectionSnapshotRef.current = {
+      selectedIds,
+      anchorId: selectionAnchorId,
+      isSelectionMode,
+      orderedIds,
+    };
+  });
+
+  /**
+   * The ONE entry point for a click that carries selection modifiers.
+   * Returns true when the click was consumed as a selection gesture, so the
+   * caller must NOT play/open the row.
+   *
+   * - plain click outside selection mode → false (play/open, unchanged);
+   * - Ctrl/Cmd or Shift outside selection mode → enters selection mode with
+   *   just that id, anchored on it (no range: there is no anchor yet);
+   * - inside selection mode the range math comes from applySelectionClick.
+   */
+  const handleSelectionClick = useCallback(
+    (clickedId: string, modifiers: SelectionClickModifiers): boolean => {
+      const snapshot = selectionSnapshotRef.current;
+      const hasModifier =
+        modifiers.ctrlKey === true ||
+        modifiers.metaKey === true ||
+        modifiers.shiftKey === true;
+      if (!snapshot.isSelectionMode && !hasModifier) return false;
+
+      const result = applySelectionClick({
+        orderedIds: snapshot.orderedIds,
+        selected: snapshot.selectedIds,
+        // Outside selection mode a stale anchor must not turn the first
+        // Shift+click into a range: pass null so it degrades to a single
+        // selection.
+        anchorId: snapshot.isSelectionMode ? snapshot.anchorId : null,
+        clickedId,
+        modifiers,
+      });
+      // The id is not part of the displayed result set (row removed between
+      // render and click): not a selection gesture, let the caller fall back.
+      if (result.action === "noop") return false;
+
+      setSelectedIds(result.selected);
+      setSelectionAnchorId(result.anchorId);
+      // Ctrl/Shift entering selection mode is an explicit multi-select
+      // gesture; a plain click inside it keeps it on (case 17: deselecting the
+      // last row does NOT exit — Escape / the toolbar X own that).
+      setIsSelectionMode(true);
+      return true;
+    },
+    [],
+  );
+
+  /** Esc / toolbar X / any full exit: ids, anchor and mode go together. */
+  const exitSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    setSelectionAnchorId(null);
+    setIsSelectionMode(false);
+  }, []);
+
+  /**
+   * "Select ONLY this row, and anchor on it" — the entry used by every path
+   * that is not a modifier click: the row menu's "Select multiple items"
+   * (SongCard → MoreMenu.onSelectMultiple), and anything else that starts
+   * selection mode from a known row.
+   *
+   * It must set the anchor: without it the very next Shift+click found
+   * `anchorId === null`, degraded to a single selection and the user saw only
+   * the range END selected (reported bug). Keeping it here — next to the
+   * anchor — makes that impossible to forget.
+   */
+  const handleEnableSelectionMode = useCallback((id: string) => {
+    setSelectedIds(new Set([id]));
+    setSelectionAnchorId(id);
+    setIsSelectionMode(true);
+  }, []);
+
+  /**
+   * Keyboard equivalent of Ctrl+click (Enter/Space in selection mode): toggle
+   * the row and anchor it. Same single implementation, so the keyboard can
+   * never drift from the mouse (a freshly toggled row can start a range).
+   */
+  const handleToggleSelection = useCallback(
+    (id: string) => {
+      void handleSelectionClick(id, { ctrlKey: true });
+    },
+    [handleSelectionClick],
+  );
+
+  /**
+   * Header select-all / unselect-all. Select-all anchors the FIRST displayed
+   * id so a following Shift+click extends from the top of the list.
+   */
+  const handleToggleSelectAll = useCallback(() => {
+    const snapshot = selectionSnapshotRef.current;
+    if (snapshot.selectedIds.size === snapshot.orderedIds.length) {
+      setSelectedIds(new Set());
+      setSelectionAnchorId(null);
+      return;
+    }
+    setSelectedIds(new Set(snapshot.orderedIds));
+    setSelectionAnchorId(snapshot.orderedIds[0] ?? null);
+  }, []);
+
   const {
     isCreatingFolder,
     isBulkOperating,
@@ -139,6 +289,7 @@ export function useDriveExplorer(
     onRefresh,
     setSelectedIds,
     setIsSelectionMode,
+    setSelectionAnchorId,
   });
 
   // Reset page when anything that changes the RESULT SET changes — folder,
@@ -212,6 +363,7 @@ export function useDriveExplorer(
     // and the page position are.
     setSelectedIds(new Set());
     setIsSelectionMode(false);
+    setSelectionAnchorId(null);
   }
 
   const totalPages = Math.ceil(filteredItems.length / ITEMS_PER_PAGE);
@@ -307,6 +459,15 @@ export function useDriveExplorer(
     setIsSelectionMode,
     selectedIds,
     setSelectedIds,
+    // Anchor + the ONE modifier-click entry point (Windows Explorer range
+    // selection) and the shared exits that keep ids/anchor/mode in sync.
+    selectionAnchorId,
+    setSelectionAnchorId,
+    handleSelectionClick,
+    handleEnableSelectionMode,
+    handleToggleSelection,
+    handleToggleSelectAll,
+    exitSelection,
     isCreatingFolder,
     isBulkOperating,
     handleCreateFolder,

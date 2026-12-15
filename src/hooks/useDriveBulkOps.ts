@@ -44,6 +44,7 @@ export function useDriveBulkOps({
   onRefresh,
   setSelectedIds,
   setIsSelectionMode,
+  setSelectionAnchorId,
 }: {
   token: string | null;
   currentFolderId: string;
@@ -59,6 +60,13 @@ export function useDriveBulkOps({
   onRefresh: () => void;
   setSelectedIds: Dispatch<SetStateAction<Set<string>>>;
   setIsSelectionMode: Dispatch<SetStateAction<boolean>>;
+  /**
+   * Selection anchor owned by useDriveExplorer. Every reset of `selectedIds`
+   * that goes through this hook must drop the anchor too, otherwise a later
+   * Shift+click would extend from an id the user already left behind.
+   * Optional so existing callers/tests that predate the anchor keep working.
+   */
+  setSelectionAnchorId?: Dispatch<SetStateAction<string | null>> | undefined;
 }): {
   isCreatingFolder: boolean;
   isBulkOperating: boolean;
@@ -95,6 +103,7 @@ export function useDriveBulkOps({
     });
     setSelectedIds(new Set());
     setIsSelectionMode(false);
+    setSelectionAnchorId?.(null);
     showErrorToast(t("drive.selection_expired"));
     return true;
   };
@@ -179,6 +188,7 @@ export function useDriveBulkOps({
 
     setSelectedIds(new Set());
     setIsSelectionMode(false);
+    setSelectionAnchorId?.(null);
     setIsBulkOperating(true);
     // Close the confirm dialog right away — the batch runs in the background
     // (industry standard: NN/g + Material 3 — dialogs close on confirm, errors
@@ -275,6 +285,7 @@ export function useDriveBulkOps({
 
     setSelectedIds(new Set());
     setIsSelectionMode(false);
+    setSelectionAnchorId?.(null);
     setIsBulkOperating(true);
     // Close the folder-selection screen right away — the move runs in the
     // background (same industry-standard rationale as bulk delete above).

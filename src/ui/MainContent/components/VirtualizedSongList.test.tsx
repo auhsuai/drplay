@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ComponentProps, RefObject, SetStateAction } from "react";
+import type { ComponentProps, RefObject } from "react";
 import type { DriveItem } from "../../../types";
 import en from "../../../locales/en/translation.json";
 import { VirtualizedSongList } from "./VirtualizedSongList";
@@ -121,8 +121,8 @@ function renderList(overrides: Partial<ListProps> = {}) {
     onRefresh: vi.fn(),
     isSelectionMode: false,
     selectedIds: new Set<string>(),
-    setSelectedIds: vi.fn(),
-    setIsSelectionMode: vi.fn(),
+    onToggleSelection: vi.fn(),
+    onEnableSelectionMode: vi.fn(),
     onBulkMoveClick: vi.fn(),
     onBulkDeleteClick: vi.fn(),
     ...overrides,
@@ -262,19 +262,15 @@ describe("VirtualizedSongList grid semantics (P2-03-2)", () => {
   });
 
   it("selection mode: Enter trên track toggle selection thay vì play", () => {
-    let selected = new Set<string>();
-    const setSelectedIds = vi.fn(
-      (updater: SetStateAction<Set<string>>): void => {
-        selected = typeof updater === "function" ? updater(selected) : updater;
-      },
-    );
-    const { props } = renderList({ isSelectionMode: true, setSelectedIds });
+    const onToggleSelection = vi.fn();
+    const { props } = renderList({ isSelectionMode: true, onToggleSelection });
 
     const grid = screen.getByRole("grid");
     fireEvent.keyDown(grid, { key: "ArrowDown" });
     fireEvent.keyDown(grid, { key: "Enter" });
 
-    expect(selected.has("id0")).toBe(true);
+    expect(onToggleSelection).toHaveBeenCalledTimes(1);
+    expect(onToggleSelection).toHaveBeenCalledWith("id0");
     expect(props.onPlay).not.toHaveBeenCalled();
     expect(props.onOpenFolder).not.toHaveBeenCalled();
   });

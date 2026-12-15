@@ -10,6 +10,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
+import type { SelectionClickModifiers } from "../../../utils/selectionRange";
 import { formatBytes } from "../../../utils/formatBytes";
 import { isVideoFile } from "../../../utils/audioQuery";
 import { MoreMenu } from "../../components/MoreMenu";
@@ -54,6 +55,14 @@ interface SongCardProps {
   isSelected?: boolean;
   onToggleSelection?: (id: string) => void;
   onEnableSelectionMode?: (id: string) => void;
+  /**
+   * Windows Explorer multi-select click (Ctrl / Shift / Ctrl+Shift). Returns
+   * true when the click was consumed as a selection gesture — the card must
+   * then NOT play/open. Absent means "no modifier support here" (views with
+   * no selection mode, e.g. Recent Files), which keeps the old behaviour.
+   */
+  onSelectionClick?:
+    ((id: string, modifiers: SelectionClickModifiers) => boolean) | undefined;
   hideMenu?: boolean;
   // Virtual root ("Root Folders") rows are navigation targets with no real
   // date/size, and the column header is hidden there — so the two "—"
@@ -173,6 +182,7 @@ export const SongCard = React.memo(
     isSelected,
     onToggleSelection,
     onEnableSelectionMode,
+    onSelectionClick,
     hideMenu,
     hideColumns = false,
     menuVariant,
@@ -245,6 +255,27 @@ export const SongCard = React.memo(
       handleCardActivate();
     };
 
+    // Mouse path: Ctrl/Shift are a multi-select gesture resolved by the listing
+    // (the ONE entry point is useDriveExplorer.handleSelectionClick, which owns
+    // the anchor and the range math). A consumed click must never play/open.
+    const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      const consumed = onSelectionClick?.(item.id, {
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+      });
+      if (consumed === true) return;
+      handleCardActivate();
+    };
+
+    // Shift+click would otherwise paint a text selection across the row (the
+    // filename is real text). preventDefault on mousedown cancels ONLY that
+    // default: the click event still fires, and the list's focus tracking uses
+    // pointerdown/capture, which mousedown never touches.
+    const handleCardMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.shiftKey) e.preventDefault();
+    };
+
     // B7/S9: a RETRYABLE placeholder — a transient network failure or an
     // app-wide circuit-breaker rejection — is PROVISIONAL: the metadata layer
     // never pins it, so a fresh network read can still succeed for this same
@@ -280,7 +311,8 @@ export const SongCard = React.memo(
           role="button"
           tabIndex={0}
           data-folder-id={item.isFolder ? item.id : undefined}
-          onClick={handleCardActivate}
+          onClick={handleCardClick}
+          onMouseDown={handleCardMouseDown}
           onKeyDown={handleCardKeyDown}
           onContextMenu={(e) => {
             if (hideMenu) return;

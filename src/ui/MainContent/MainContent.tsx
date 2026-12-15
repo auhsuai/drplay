@@ -148,6 +148,7 @@ export const MainContent = React.memo(function MainContent({
     isSelectionMode: explorer.isSelectionMode,
     setSelectedIds: explorer.setSelectedIds,
     setIsSelectionMode: explorer.setIsSelectionMode,
+    setSelectionAnchorId: explorer.setSelectionAnchorId,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkDeleteConfirm,
@@ -664,8 +665,9 @@ export const MainContent = React.memo(function MainContent({
                 watchProgressById={watchProgressById}
                 isSelectionMode={explorer.isSelectionMode}
                 selectedIds={explorer.selectedIds}
-                setSelectedIds={explorer.setSelectedIds}
-                setIsSelectionMode={explorer.setIsSelectionMode}
+                onToggleSelection={explorer.handleToggleSelection}
+                onEnableSelectionMode={explorer.handleEnableSelectionMode}
+                onSelectionClick={explorer.handleSelectionClick}
                 onBulkMoveClick={handleBulkMoveClick}
                 onBulkDeleteClick={handleBulkDeleteClick}
                 onBulkDownloadClick={handleBulkDownloadClick}

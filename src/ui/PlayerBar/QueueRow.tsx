@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { Check, Music } from "lucide-react";
 import type { Track } from "../../types";
+import type { SelectionClickModifiers } from "../../utils/selectionRange";
 import { V_PLACEHOLDER } from "../../utils/metadata";
 import type { CachedMetadata } from "../../utils/metadata";
 import { formatBytes } from "../../utils/formatBytes";
@@ -28,7 +29,7 @@ export interface QueueRowProps {
   isCurrent: boolean;
   isChecked: boolean;
   selectionMode: boolean;
-  onActivate: () => void;
+  onActivate: (modifiers: SelectionClickModifiers) => void;
   onToggleSelected: () => void;
   onRemoveFromQueue: () => void;
   onRemoveFolderFromQueue?: (() => void) | undefined;
@@ -160,7 +161,27 @@ export function QueueRow({
   const content = (
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events -- QR-2: keyboard activation is owned by the QueueList listbox (aria-activedescendant + Enter/Space -> activate); the card is not an independent control or tab stop. Mouse-only click here.
     <div
-      onClick={isCurrent ? undefined : onActivate}
+      onClick={
+        isCurrent
+          ? undefined
+          : (e) => {
+              onActivate({
+                ctrlKey: e.ctrlKey,
+                metaKey: e.metaKey,
+                shiftKey: e.shiftKey,
+              });
+            }
+      }
+      onMouseDown={
+        isCurrent
+          ? undefined
+          : (e) => {
+              // Shift+click would paint a text selection across the row; the
+              // click itself (and the list's pointerdown focus tracking) is
+              // untouched.
+              if (e.shiftKey) e.preventDefault();
+            }
+      }
       className={`p-3 rounded-xl transition-all duration-300 flex items-center gap-4 w-full ${
         isCurrent
           ? "bg-gray-100 dark:bg-[#2a2b2f] shadow-sm"

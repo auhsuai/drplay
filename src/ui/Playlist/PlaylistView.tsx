@@ -49,6 +49,7 @@ export function PlaylistView({
     exitSelection,
     toggleSelected,
     toggleSelectAll,
+    handleSelectionClick,
     handleBulkRemove,
     removeTrackById,
   } = usePlaylistSelection({
@@ -329,6 +330,7 @@ export function PlaylistView({
             currentTrack={currentTrack}
             onPlay={onPlay}
             toggleSelected={toggleSelected}
+            onSelectionClick={handleSelectionClick}
             handleRowPointerDown={handleRowPointerDown}
             removeTrackById={removeTrackById}
             enterSelection={enterSelection}

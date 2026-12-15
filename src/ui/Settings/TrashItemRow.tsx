@@ -6,10 +6,12 @@ import {
   Trash2,
   Check,
 } from "lucide-react";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { FOLDER_MIME } from "../../utils/driveApi";
 import { formatBytes } from "../../utils/formatBytes";
 import { isVideoFile } from "../../utils/audioQuery";
+import type { SelectionClickModifiers } from "../../utils/selectionRange";
 
 // getTrashedFiles requests size/modifiedTime/trashedTime/appProperties and
 // passes them through, so rows show them when present. The deleted date
@@ -32,7 +34,8 @@ interface TrashItemRowProps {
   isSelected: boolean;
   isRestoring: boolean;
   isDeleting: boolean;
-  onToggle: (id: string) => void;
+  /** modifiers default to a plain click (keyboard activation included). */
+  onToggle: (id: string, modifiers?: SelectionClickModifiers) => void;
   onRestore: (id: string) => Promise<void>;
   onDelete: (id: string) => void;
 }
@@ -105,6 +108,10 @@ export function TrashItemRow({
   const { t } = useTranslation();
   const isFolder = item.mimeType === FOLDER_MIME;
   const isBusy = isRestoring || isDeleting;
+  // React's change event carries no modifier flags (its synthetic interface has
+  // no ctrlKey/shiftKey), so the checkbox records them on mousedown — the one
+  // event that has them. Keyboard activation has no mousedown → plain click.
+  const pendingModifiersRef = useRef<SelectionClickModifiers>({});
   return (
     <div
       data-testid="trash-row"
@@ -118,8 +125,17 @@ export function TrashItemRow({
         <input
           type="checkbox"
           checked={isSelected}
+          onMouseDown={(e) => {
+            pendingModifiersRef.current = {
+              ctrlKey: e.ctrlKey,
+              metaKey: e.metaKey,
+              shiftKey: e.shiftKey,
+            };
+          }}
           onChange={() => {
-            onToggle(item.id);
+            const modifiers = pendingModifiersRef.current;
+            pendingModifiersRef.current = {};
+            onToggle(item.id, modifiers);
           }}
           aria-label={item.name}
           className="peer appearance-none w-4 h-4 rounded border-2 border-gray-400 dark:border-gray-500 bg-white dark:bg-[#2a2b2f] checked:bg-brand-primary checked:border-brand-primary cursor-pointer transition-colors"

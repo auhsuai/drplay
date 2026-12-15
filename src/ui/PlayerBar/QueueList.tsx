@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { Track } from "../../types";
 import { sameTrack } from "../../hooks/player/utils";
+import type { SelectionClickModifiers } from "../../utils/selectionRange";
 import { QueueFolderRow } from "./QueueFolderRow";
 import { QueueRow, QUEUE_ROW_HEIGHT } from "./QueueRow";
 import type { QueueViewItem } from "./queueView";
@@ -23,6 +24,11 @@ export interface QueueListProps {
   emptyText: string;
   onSelectTrack: (track: Track) => void;
   onToggleSelected: (key: string) => void;
+  /** Explains the click's Ctrl/Shift intent; true = handled as a selection. */
+  onSelectionClick: (
+    key: string,
+    modifiers: SelectionClickModifiers,
+  ) => boolean;
   onRemoveFromQueue: (key: string) => void;
   onRemoveFolderFromQueue: (folderId: string) => void;
   onOpenFolder: (folderId: string) => void;
@@ -41,6 +47,7 @@ export function QueueList({
   emptyText,
   onSelectTrack,
   onToggleSelected,
+  onSelectionClick,
   onRemoveFromQueue,
   onRemoveFolderFromQueue,
   onOpenFolder,
@@ -107,7 +114,7 @@ export function QueueList({
     virtualizer.scrollToIndex(clamped, { align: "auto" });
   };
 
-  const activate = (index: number) => {
+  const activate = (index: number, modifiers?: SelectionClickModifiers) => {
     const item = items[index];
     if (!item) return;
     if (item.kind === "folder") {
@@ -117,8 +124,16 @@ export function QueueList({
     // The playing row is not a control (QueueRow contract): keyboard
     // activation is a no-op there, same as a click.
     if (currentTrack !== null && sameTrack(item.track, currentTrack)) return;
-    if (selectionMode) onToggleSelected(item.key);
-    else onSelectTrack(item.track);
+    // Keyboard activation (Enter/Space) keeps its existing toggle semantics.
+    if (modifiers === undefined) {
+      if (selectionMode) onToggleSelected(item.key);
+      else onSelectTrack(item.track);
+      return;
+    }
+    // A mouse click carries Ctrl/Shift: the selection hook owns the gesture
+    // (plain outside selection mode = play, everything else = selection).
+    if (onSelectionClick(item.key, modifiers)) return;
+    onSelectTrack(item.track);
   };
 
   const onListKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -286,14 +301,13 @@ export function QueueList({
                   isCurrent={isCurrent}
                   isChecked={selected.has(key)}
                   selectionMode={selectionMode}
-                  onActivate={() => {
+                  onActivate={(modifiers) => {
                     // Click syncs the keyboard anchor (the natural mousedown
                     // → grid.focus() → onFocus path would otherwise pin the
                     // anchor to the previously-playing row): Enter/Arrow after
                     // a click continue from the row the user just clicked.
                     setActiveIndex(virtualRow.index);
-                    if (selectionMode) onToggleSelected(key);
-                    else onSelectTrack(track);
+                    activate(virtualRow.index, modifiers);
                   }}
                   onToggleSelected={() => {
                     onToggleSelected(key);

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Track } from "../../types";
 import {
@@ -7,6 +7,8 @@ import {
 } from "../../utils/playlists";
 import { captureError } from "../../utils/errorLog";
 import { showErrorToast } from "../../utils/simpleToast";
+import { applySelectionClick } from "../../utils/selectionRange";
+import type { SelectionClickModifiers } from "../../utils/selectionRange";
 import { PLAYLIST_VIEW_MODULE } from "./usePlaylistData";
 
 interface UsePlaylistSelectionOptions {
@@ -25,6 +27,11 @@ interface UsePlaylistSelectionResult {
   exitSelection: () => void;
   toggleSelected: (trackId: string) => void;
   toggleSelectAll: () => void;
+  /** One entry point for a click that carries Ctrl/Shift (Explorer gestures). */
+  handleSelectionClick: (
+    trackId: string,
+    modifiers: SelectionClickModifiers,
+  ) => boolean;
   handleBulkRemove: () => Promise<void>;
   removeTrackById: (trackId: string) => Promise<void>;
 }
@@ -37,6 +44,75 @@ export function usePlaylistSelection({
   const { t } = useTranslation();
   const [selectionMode, setSelectionMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // The id the last plain / Ctrl click (or any other path that selects a row)
+  // landed on. It is the FIXED end of every Shift range and it lives next to
+  // `selected` so a reset can never leave one behind.
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(
+    null,
+  );
+
+  // Display order for every Shift range: the rows as the list renders them
+  // (the playlist order). Ranges span the whole list, not only the visible
+  // window, so a range keeps working with the virtualized rows.
+  const orderedIds = useMemo(() => tracks.map((track) => track.id), [tracks]);
+
+  // Latest-value mirror for the click handler. The handler stays identity
+  // stable (callback props of the memo-friendly list) and still reads the
+  // CURRENT selection: see vercel-react-best-practices →
+  // advanced-event-handler-refs.
+  //
+  // LAYOUT effect, not a passive one: a passive effect runs after paint, so a
+  // row could be clickable while this snapshot still described the previous
+  // commit (that stale window made a first Ctrl+click resolve against an empty
+  // list and fall back to "play" in My Drive).
+  const selectionSnapshotRef = useRef({
+    selected,
+    anchorId: selectionAnchorId,
+    isSelectionMode: selectionMode,
+    orderedIds,
+  });
+  useLayoutEffect(() => {
+    selectionSnapshotRef.current = {
+      selected,
+      anchorId: selectionAnchorId,
+      isSelectionMode: selectionMode,
+      orderedIds,
+    };
+  });
+
+  const handleSelectionClick = useCallback(
+    (trackId: string, modifiers: SelectionClickModifiers): boolean => {
+      const snapshot = selectionSnapshotRef.current;
+      const hasModifier =
+        modifiers.ctrlKey === true ||
+        modifiers.metaKey === true ||
+        modifiers.shiftKey === true;
+      // A plain click outside selection mode is the play gesture.
+      if (!snapshot.isSelectionMode && !hasModifier) return false;
+
+      // Outside selection mode a stale anchor must not turn the first
+      // Shift+click into a range: pass null so it degrades to one row.
+      const result = applySelectionClick({
+        orderedIds: snapshot.orderedIds,
+        selected: snapshot.selected,
+        anchorId: snapshot.isSelectionMode ? snapshot.anchorId : null,
+        clickedId: trackId,
+        modifiers,
+      });
+      // Not part of the displayed list (row removed between render and click):
+      // let the caller fall back to its normal behaviour.
+      if (result.action === "noop") return false;
+
+      setSelected(result.selected);
+      setSelectionAnchorId(result.anchorId);
+      // Ctrl/Shift entering the mode is an explicit multi-select gesture; a
+      // plain click inside it keeps it on (an empty selection does not exit —
+      // Escape / the toolbar X own that).
+      setSelectionMode(true);
+      return true;
+    },
+    [],
+  );
 
   // The playlist utils never reject (they log + toast internally), but keep
   // the second line of defense so a programming error can never surface as an
@@ -67,38 +143,51 @@ export function usePlaylistSelection({
 
   // Row menu passes the clicked track (enter with that row selected); the
   // header Select button enters with an empty selection (0 selected state).
+  // Entering WITH a row also anchors on it: a Shift+click straight after the
+  // menu path must extend from that row, not degrade to a single selection.
   const enterSelection = (trackId?: string) => {
     setSelectionMode(true);
     setSelected(trackId === undefined ? new Set() : new Set([trackId]));
+    setSelectionAnchorId(trackId ?? null);
   };
 
   const exitSelection = () => {
     setSelectionMode(false);
     resetArrange();
     setSelected(new Set());
+    setSelectionAnchorId(null);
   };
 
-  const toggleSelected = (trackId: string) => {
+  // Checkbox / keyboard toggle (Ctrl-like): flips one row and moves the anchor
+  // to it, exactly like a Ctrl+click would.
+  const toggleSelected = useCallback((trackId: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(trackId)) next.delete(trackId);
       else next.add(trackId);
       return next;
     });
-  };
+    setSelectionAnchorId(trackId);
+  }, []);
 
   const allSelected =
     tracks.length > 0 && tracks.every((track) => selected.has(track.id));
 
   const toggleSelectAll = () => {
+    const snapshot = selectionSnapshotRef.current;
+    if (allSelected) {
+      setSelected(new Set());
+      setSelectionAnchorId(null);
+      return;
+    }
     setSelected((prev) => {
       const next = new Set(prev);
-      for (const track of tracks) {
-        if (allSelected) next.delete(track.id);
-        else next.add(track.id);
-      }
+      for (const track of tracks) next.add(track.id);
       return next;
     });
+    // Select-all anchors the first displayed row so a following Shift+click
+    // extends from the top of the list.
+    setSelectionAnchorId(snapshot.orderedIds[0] ?? null);
   };
 
   const handleBulkRemove = async () => {
@@ -115,7 +204,10 @@ export function usePlaylistSelection({
     // the data layer already surfaced the error toast.
     if (ok !== true) return;
     if (removedAll) exitSelection();
-    else setSelected(new Set());
+    else {
+      setSelected(new Set());
+      setSelectionAnchorId(null);
+    }
   };
 
   return {
@@ -126,6 +218,7 @@ export function usePlaylistSelection({
     exitSelection,
     toggleSelected,
     toggleSelectAll,
+    handleSelectionClick,
     handleBulkRemove,
     removeTrackById,
   };

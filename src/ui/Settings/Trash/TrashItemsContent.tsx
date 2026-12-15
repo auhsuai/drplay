@@ -1,5 +1,6 @@
 import { Trash2, Check, Minus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { SelectionClickModifiers } from "../../../utils/selectionRange";
 import { SkeletonRowList } from "../../components/Skeleton";
 import { TrashItemRow } from "../TrashItemRow";
 import type { TrashedItem } from "../useTrashedFiles";
@@ -16,7 +17,7 @@ export interface TrashItemsContentProps {
   sortKey: TrashSortKey;
   sortDirection: TrashSortDirection;
   onSortChange: (key: TrashSortKey) => void;
-  onToggleItem: (id: string) => void;
+  onToggleItem: (id: string, modifiers?: SelectionClickModifiers) => void;
   onToggleAll: () => void;
   onRestore: (id: string) => Promise<void>;
   onDelete: (id: string) => void;

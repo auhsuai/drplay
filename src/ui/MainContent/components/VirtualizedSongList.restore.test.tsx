@@ -85,8 +85,8 @@ function baseProps(items: DriveItem[]) {
     onRefresh: vi.fn(),
     isSelectionMode: false,
     selectedIds: new Set<string>(),
-    setSelectedIds: vi.fn(),
-    setIsSelectionMode: vi.fn(),
+    onToggleSelection: vi.fn(),
+    onEnableSelectionMode: vi.fn(),
     onBulkMoveClick: vi.fn(),
     onBulkDeleteClick: vi.fn(),
   };

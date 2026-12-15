@@ -1,8 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Track } from "../../types";
 import { removeTracksFromQueue } from "../../store/queueOps";
 import { usePlayerStore } from "../../store/playerStore";
 import { sameTrack, trackKey } from "../../hooks/player/utils";
+import { applySelectionClick } from "../../utils/selectionRange";
+import type { SelectionClickModifiers } from "../../utils/selectionRange";
 import type { QueueViewItem } from "./queueView";
 
 export interface QueueSelection {
@@ -10,6 +12,10 @@ export interface QueueSelection {
   selected: Set<string>;
   allSelected: boolean;
   toggleSelected: (key: string) => void;
+  handleSelectionClick: (
+    key: string,
+    modifiers: SelectionClickModifiers,
+  ) => boolean;
   toggleSelectionMode: () => void;
   exitSelection: () => void;
   toggleSelectAll: () => void;
@@ -34,6 +40,11 @@ export function useQueueSelection(
 ): QueueSelection {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Last plain / Ctrl clicked queue key: the fixed end of every Shift range.
+  // Lives next to `selected` so both reset together.
+  const [selectionAnchorId, setSelectionAnchorId] = useState<string | null>(
+    null,
+  );
 
   // Selection prune: when the queue OR the playing track changes under the
   // panel, drop selected ids that no longer exist and drop the entry that
@@ -46,8 +57,13 @@ export function useQueueSelection(
   if (lastQueue !== playbackQueue || lastCurrent !== currentTrack) {
     setLastQueue(playbackQueue);
     setLastCurrent(currentTrack);
+    const validIds = new Set(playbackQueue.map(trackKey));
+    // The anchor is a queue key too: a removed entry can never start a range
+    // (the range helper would degrade anyway; this keeps the state honest).
+    if (selectionAnchorId !== null && !validIds.has(selectionAnchorId)) {
+      setSelectionAnchorId(null);
+    }
     if (selectionMode) {
-      const validIds = new Set(playbackQueue.map(trackKey));
       const currentIds =
         currentTrack === null
           ? new Set<string>()
@@ -65,6 +81,7 @@ export function useQueueSelection(
       if (!hasSelectableRow) {
         setSelectionMode(false);
         setSelected(new Set());
+        setSelectionAnchorId(null);
       } else if (nextSelected.size !== selected.size) {
         setSelected(nextSelected);
       }
@@ -84,10 +101,66 @@ export function useQueueSelection(
     }
     return tracks;
   }, [viewItems, currentTrack]);
+
+  // Display order for every Shift range: the visible selectable rows. The
+  // playing row is not selectable, so it is absent here and a range that
+  // spans it simply cannot include it.
+  const orderedKeys = useMemo(
+    () => selectableItems.map(trackKey),
+    [selectableItems],
+  );
+
   const allSelected =
     selectableItems.length > 0 &&
     selectableItems.every((track) => selected.has(trackKey(track)));
 
+  // Latest-value mirror for the click handler (stable identity, current
+  // state). Layout effect so a click can never observe the previous commit —
+  // see vercel-react-best-practices → advanced-event-handler-refs.
+  const selectionSnapshotRef = useRef({
+    selected,
+    anchorId: selectionAnchorId,
+    isSelectionMode: selectionMode,
+    orderedKeys,
+  });
+  useLayoutEffect(() => {
+    selectionSnapshotRef.current = {
+      selected,
+      anchorId: selectionAnchorId,
+      isSelectionMode: selectionMode,
+      orderedKeys,
+    };
+  });
+
+  const handleSelectionClick = useCallback(
+    (key: string, modifiers: SelectionClickModifiers): boolean => {
+      const snapshot = selectionSnapshotRef.current;
+      const hasModifier =
+        modifiers.ctrlKey === true ||
+        modifiers.metaKey === true ||
+        modifiers.shiftKey === true;
+      // A plain click outside selection mode is the play/select gesture.
+      if (!snapshot.isSelectionMode && !hasModifier) return false;
+
+      const result = applySelectionClick({
+        orderedIds: snapshot.orderedKeys,
+        selected: snapshot.selected,
+        anchorId: snapshot.isSelectionMode ? snapshot.anchorId : null,
+        clickedId: key,
+        modifiers,
+      });
+      if (result.action === "noop") return false;
+
+      setSelected(result.selected);
+      setSelectionAnchorId(result.anchorId);
+      setSelectionMode(true);
+      return true;
+    },
+    [],
+  );
+
+  // Checkbox / keyboard entry: flips one row and anchors on it, so the very
+  // next Shift+click extends from there.
   const toggleSelected = useCallback((key: string) => {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -95,11 +168,13 @@ export function useQueueSelection(
       else next.add(key);
       return next;
     });
+    setSelectionAnchorId(key);
   }, []);
 
   const exitSelection = () => {
     setSelectionMode(false);
     setSelected(new Set());
+    setSelectionAnchorId(null);
   };
 
   const toggleSelectionMode = () => {
@@ -108,21 +183,29 @@ export function useQueueSelection(
   };
 
   const toggleSelectAll = () => {
+    const snapshot = selectionSnapshotRef.current;
+    if (allSelected) {
+      setSelected((prev) => {
+        const next = new Set(prev);
+        for (const key of orderedKeys) next.delete(key);
+        return next;
+      });
+      setSelectionAnchorId(null);
+      return;
+    }
     setSelected((prev) => {
       const next = new Set(prev);
-      for (const track of selectableItems) {
-        const key = trackKey(track);
-        if (allSelected) next.delete(key);
-        else next.add(key);
-      }
+      for (const key of orderedKeys) next.add(key);
       return next;
     });
+    setSelectionAnchorId(snapshot.orderedKeys[0] ?? null);
   };
 
   const removeSelected = () => {
     if (selected.size === 0) return;
     removeTracksFromQueue([...selected]);
     setSelected(new Set());
+    setSelectionAnchorId(null);
     // Read fresh state: a removed id may have been the last selectable row,
     // in which case selection mode has nothing left to operate on.
     const fresh = usePlayerStore.getState();
@@ -138,6 +221,7 @@ export function useQueueSelection(
     selected,
     allSelected,
     toggleSelected,
+    handleSelectionClick,
     toggleSelectionMode,
     exitSelection,
     toggleSelectAll,
