@@ -172,7 +172,12 @@ export function useFolderMoveSearch({
     showErrorToast(tRef.current("folder_selection.search_error"));
   }, [hasSearchError, trimmedQuery, searchMode]);
 
-  useFolderSearchShortcut({ searchInputRef, setSearchQuery });
+  useFolderSearchShortcut({
+    searchInputRef,
+    setSearchQuery,
+    searchMode,
+    setSearchMode,
+  });
 
   return {
     searchQuery,
