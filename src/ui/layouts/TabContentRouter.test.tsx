@@ -83,7 +83,11 @@ describe("TabContentRouter playlist remount (P2-13a-6)", () => {
     expect(
       screen.getByTestId("playlist-view").getAttribute("data-playlist-id"),
     ).toBe("A");
-    expect(playlistMocks.mounts).toEqual(["A"]);
+    // Lazy module resolution commits outside act(), so the mount effect can
+    // flush a tick after the DOM node appears — wait for the mount counter.
+    await waitFor(() => {
+      expect(playlistMocks.mounts).toEqual(["A"]);
+    });
 
     rerender(<TabContentRouter {...props} activeTab="playlist_B" />);
 
@@ -91,7 +95,7 @@ describe("TabContentRouter playlist remount (P2-13a-6)", () => {
       expect(
         screen.getByTestId("playlist-view").getAttribute("data-playlist-id"),
       ).toBe("B");
+      expect(playlistMocks.mounts).toEqual(["A", "B"]);
     });
-    expect(playlistMocks.mounts).toEqual(["A", "B"]);
   });
 });
