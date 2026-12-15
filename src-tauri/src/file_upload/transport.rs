@@ -126,6 +126,21 @@ pub(crate) struct UploadMetadata<'a> {
     parents: [&'a str; 1],
 }
 
+/// Metadata body for replacing an existing file: only `name` may be updated.
+/// Sending `id` or `parents` here would change update semantics, not create.
+#[derive(Serialize)]
+pub(crate) struct ReplaceUploadMetadata<'a> {
+    name: &'a str,
+}
+
+/// The name Drive should store: `effective_file_name` when present, else the
+/// original `file_name`.
+fn effective_upload_name(req: &UploadRequest) -> &str {
+    req.effective_file_name
+        .as_deref()
+        .unwrap_or(&req.file_name)
+}
+
 /// Serialise the creation metadata for one request.
 ///
 /// Split out of [`UploadTransport::initiate`] so "the pre-generated id really is
@@ -133,13 +148,49 @@ pub(crate) struct UploadMetadata<'a> {
 /// forgets the id uploads the file a second time, silently.
 pub(crate) fn upload_metadata_json(req: &UploadRequest) -> Result<Vec<u8>, UploadError> {
     let metadata = UploadMetadata {
-        id: req.client_generated_id.as_deref(),
-        name: &req.file_name,
+        // A replace request never carries a creation id, even if a caller
+        // supplied one by mistake.
+        id: if req.replace_file_id.is_some() {
+            None
+        } else {
+            req.client_generated_id.as_deref()
+        },
+        name: effective_upload_name(req),
         parents: [&req.parent_id],
     };
     serde_json::to_vec(&metadata).map_err(|e| UploadError::InvalidResponse {
         detail: format!("the upload metadata could not be encoded: {e}"),
     })
+}
+
+/// Serialise the replace metadata: the effective name only.
+pub(crate) fn replace_metadata_json(req: &UploadRequest) -> Result<Vec<u8>, UploadError> {
+    let metadata = ReplaceUploadMetadata {
+        name: effective_upload_name(req),
+    };
+    serde_json::to_vec(&metadata).map_err(|e| UploadError::InvalidResponse {
+        detail: format!("the replace metadata could not be encoded: {e}"),
+    })
+}
+
+/// `PATCH` when replacing an existing file, `POST` when creating a new one.
+pub(crate) fn initiate_method(req: &UploadRequest) -> &'static str {
+    if req.replace_file_id.is_some() {
+        "PATCH"
+    } else {
+        "POST"
+    }
+}
+
+/// Initiation URL: `/files/{fileId}` for an update, `/files` for a create,
+/// both with `uploadType=resumable` and the result `fields`.
+pub(crate) fn initiate_url(req: &UploadRequest) -> String {
+    match req.replace_file_id.as_deref() {
+        Some(file_id) => format!(
+            "{UPLOAD_URL}/{file_id}?uploadType=resumable&fields={UPLOAD_FIELDS}"
+        ),
+        None => format!("{UPLOAD_URL}?uploadType=resumable&fields={UPLOAD_FIELDS}"),
+    }
 }
 
 /// Real transport: `reqwest` over rustls (already in the graph).
@@ -202,10 +253,18 @@ impl UploadTransport for HttpUploadTransport {
         req: &'a UploadRequest,
     ) -> BoxFuture<'a, Result<InitiateOutcome, UploadError>> {
         Box::pin(async move {
-            let body = upload_metadata_json(req)?;
-            let response = self
-                .client
-                .post(format!("{UPLOAD_URL}?uploadType=resumable&fields={UPLOAD_FIELDS}"))
+            let is_replace = req.replace_file_id.is_some();
+            let body = if is_replace {
+                replace_metadata_json(req)?
+            } else {
+                upload_metadata_json(req)?
+            };
+            let builder = if is_replace {
+                self.client.patch(initiate_url(req))
+            } else {
+                self.client.post(initiate_url(req))
+            };
+            let response = builder
                 .header(
                     reqwest::header::AUTHORIZATION,
                     format!("Bearer {}", req.token),
@@ -221,11 +280,11 @@ impl UploadTransport for HttpUploadTransport {
                 })?;
 
             let status = response.status();
-            // `409` only means "already there" because we sent an id we own: the
-            // previous attempt created the file and its answer was lost. Without
-            // a pre-generated id the same status is a real conflict and stays an
-            // error (a second copy could not be ruled out).
-            if status.as_u16() == 409 {
+            // `409` only means "already there" because we sent an id we own on a
+            // create: the previous attempt created the file and its answer was
+            // lost. Without a pre-generated id — and on every replace, which
+            // never creates — the same status is a real conflict.
+            if status.as_u16() == 409 && !is_replace {
                 if let Some(file_id) = req.client_generated_id.clone() {
                     return Ok(InitiateOutcome::AlreadyExists { file_id });
                 }

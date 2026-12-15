@@ -365,6 +365,7 @@ export function resetUploadsForTests(): void {
 
 export { MAX_UPLOAD_FILE_BYTES, UPLOAD_ERROR_CODES } from "./uploadJobTypes";
 export type {
+  UploadConflictAction,
   UploadErrorCode,
   UploadFileInput,
   UploadJob,

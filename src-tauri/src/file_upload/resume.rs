@@ -104,7 +104,11 @@ pub(crate) async fn new_session(
     control: &Arc<UploadControl>,
     tuning: &UploadTuning,
 ) -> Result<Begin, UploadError> {
-    ensure_file_id(transport, current, tuning).await;
+    // A replace updates an existing file in place: there is no creation, so
+    // there is no id to mint and no `409` idempotency path either.
+    if current.replace_file_id.is_none() {
+        ensure_file_id(transport, current, tuning).await;
+    }
 
     let mut attempt: u32 = 0;
     loop {
@@ -118,6 +122,12 @@ pub(crate) async fn new_session(
                 }));
             }
             Ok(InitiateOutcome::AlreadyExists { file_id }) => {
+                if current.replace_file_id.is_some() {
+                    return Err(UploadError::InvalidResponse {
+                        detail:
+                            "a replace upload answered as an already-existing creation".to_string(),
+                    });
+                }
                 let file = resolve_created_file(
                     transport,
                     token_source,

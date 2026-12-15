@@ -178,6 +178,10 @@ function enqueueRestored(row: UploadSessionRow): void {
         batchId: row.batchId,
         folderName: row.folderName,
         relativePath: row.relativePath ?? row.fileName,
+        // Slice 2: old rows read these as undefined and keep the create path.
+        replaceFileId: row.replaceFileId,
+        effectiveFileName: row.effectiveFileName,
+        conflictAction: row.conflictAction,
       },
     ],
     row.parentId,

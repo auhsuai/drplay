@@ -128,6 +128,12 @@ pub(crate) async fn upload_with_source(
     // `current` exists only so a 401 can swap the token: everything else in the
     // request is immutable for the whole upload.
     let mut current = req.clone();
+    // A replace target is not an idempotency id: drop any creation id a caller
+    // sent along so the replace path can never mint, send or report one.
+    if current.replace_file_id.is_some() {
+        current.client_generated_id = None;
+    }
+    let replace_target = current.replace_file_id.clone();
     let mut token_refreshed = false;
     let mut throttle = ProgressThrottle::new();
     on_progress(uploading_event(&req.upload_id, 0, total, None, false));
@@ -148,7 +154,14 @@ pub(crate) async fn upload_with_source(
     .await?
     {
         resume::Begin::Complete(file) => {
-            return finish_upload(&req.upload_id, file, total, None, on_progress)
+            return finish_upload(
+                &req.upload_id,
+                file,
+                total,
+                None,
+                on_progress,
+                replace_target.as_deref(),
+            )
         }
         resume::Begin::Start(start) => Some(start),
     };
@@ -172,7 +185,14 @@ pub(crate) async fn upload_with_source(
             .await?
             {
                 resume::Begin::Complete(file) => {
-                    return finish_upload(&req.upload_id, file, total, None, on_progress)
+                    return finish_upload(
+                        &req.upload_id,
+                        file,
+                        total,
+                        None,
+                        on_progress,
+                        replace_target.as_deref(),
+                    )
                 }
                 resume::Begin::Start(start) => start,
             },
@@ -235,6 +255,7 @@ pub(crate) async fn upload_with_source(
                         total,
                         Some(&mut throttle),
                         on_progress,
+                        replace_target.as_deref(),
                     )
                 }
                 Ok(ChunkOutcome::Incomplete { next_offset }) => {
@@ -336,8 +357,18 @@ fn finish_upload(
     total: u64,
     throttle: Option<&mut ProgressThrottle>,
     on_progress: &mut (dyn FnMut(UploadProgress) + Send),
+    replace_target: Option<&str>,
 ) -> Result<UploadResult, UploadError> {
     let file = finished_file(file, total)?;
+    // A replace updates the target in place; Drive returns that same id, and
+    // normalising here guarantees the caller always receives the old file id.
+    let file = match replace_target {
+        Some(target) => UploadResult {
+            file_id: target.to_string(),
+            ..file
+        },
+        None => file,
+    };
     let final_event = match throttle {
         Some(throttle) => throttle.report(upload_id, total, total),
         None => uploading_event(upload_id, total, total, None, false),

@@ -50,6 +50,15 @@ pub struct UploadRequest {
     /// secret — a file id is not a credential, unlike the session URI.
     #[serde(default)]
     pub client_generated_id: Option<String>,
+    /// An existing Drive file id to replace in place via resumable `PATCH`
+    /// (Slice 2). `Some` means "update this file's content", never "create a
+    /// file": no id is minted, no `409` read-back runs, and the result reports
+    /// this id. It is NOT an idempotency id.
+    #[serde(default)]
+    pub replace_file_id: Option<String>,
+    /// Actual name to send to Drive when it differs from `file_name` (Slice 2).
+    #[serde(default)]
+    pub effective_file_name: Option<String>,
 }
 
 /// What the engine reports once Drive has accepted the file.

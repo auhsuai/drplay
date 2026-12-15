@@ -34,6 +34,10 @@ mod commands;
 mod resume;
 // P6 idempotency: a pre-generated id turns a retry into "the file is already there".
 mod idempotency;
+// Slice 2: replace-in-place (PATCH) and conflict-resolution fields.
+mod replace;
+// Slice 2: local MD5 command reusing the download hasher.
+mod hash;
 
 // --- fixtures ---------------------------------------------------------------
 
@@ -74,6 +78,8 @@ fn request(path: &Path, total: u64) -> UploadRequest {
         // No id handed in: the engine mints one through the transport (P6). A
         // fake that mints nothing keeps the pre-P6 path, which is the default.
         client_generated_id: None,
+        replace_file_id: None,
+        effective_file_name: None,
     }
 }
 
@@ -159,6 +165,10 @@ struct FakeTransport {
     queries: AtomicUsize,
     /// The pre-generated id each `initiate` carried, in call order (P6).
     initiate_ids: Mutex<Vec<Option<String>>>,
+    /// The replace target each `initiate` carried, in call order (Slice 2).
+    initiate_replace_ids: Mutex<Vec<Option<String>>>,
+    /// The effective name each `initiate` resolved, in call order.
+    initiate_effective_names: Mutex<Vec<String>>,
     /// Ids `generate_file_id` hands out, in call order. Empty = this transport
     /// cannot mint ids, which is the pre-P6 behaviour every older test expects.
     generated_ids: Mutex<VecDeque<String>>,
@@ -186,6 +196,8 @@ impl FakeTransport {
             initiations: AtomicUsize::new(0),
             queries: AtomicUsize::new(0),
             initiate_ids: Mutex::new(Vec::new()),
+            initiate_replace_ids: Mutex::new(Vec::new()),
+            initiate_effective_names: Mutex::new(Vec::new()),
             generated_ids: Mutex::new(VecDeque::new()),
             generate_calls: AtomicUsize::new(0),
             files: Mutex::new(HashMap::new()),
@@ -245,6 +257,14 @@ impl FakeTransport {
     /// The pre-generated id each `initiate` carried, in call order.
     fn initiate_ids(&self) -> Vec<Option<String>> {
         self.initiate_ids.lock().unwrap().clone()
+    }
+
+    fn initiate_replace_ids(&self) -> Vec<Option<String>> {
+        self.initiate_replace_ids.lock().unwrap().clone()
+    }
+
+    fn initiate_effective_names(&self) -> Vec<String> {
+        self.initiate_effective_names.lock().unwrap().clone()
     }
 
     fn next_step(&self) -> Step {
@@ -325,6 +345,15 @@ impl UploadTransport for FakeTransport {
             .lock()
             .unwrap()
             .push(req.client_generated_id.clone());
+        self.initiate_replace_ids
+            .lock()
+            .unwrap()
+            .push(req.replace_file_id.clone());
+        self.initiate_effective_names.lock().unwrap().push(
+            req.effective_file_name
+                .clone()
+                .unwrap_or_else(|| req.file_name.clone()),
+        );
         let step = take_step(&self.initiate_script, &Step::AcceptAll);
         let requested_id = req.client_generated_id.clone();
         Box::pin(async move {
@@ -334,8 +363,10 @@ impl UploadTransport for FakeTransport {
                 // the request carried an id we own; without one it stays a
                 // conflict error. Mirrored exactly here.
                 Step::Status(409) => match requested_id {
-                    Some(file_id) => Ok(InitiateOutcome::AlreadyExists { file_id }),
-                    None => Err(status_to_error(409)),
+                    Some(file_id) if req.replace_file_id.is_none() => {
+                        Ok(InitiateOutcome::AlreadyExists { file_id })
+                    }
+                    _ => Err(status_to_error(409)),
                 },
                 Step::Status(status) => Err(status_to_error(status)),
                 Step::RateLimited(retry_after_secs) => Err(UploadError::RateLimited {

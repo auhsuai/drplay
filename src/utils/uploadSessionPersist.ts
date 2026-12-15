@@ -100,6 +100,10 @@ export function noteUploadSession(
     batchId: job.batchId,
     folderName: job.folderName,
     relativePath: job.relativePath,
+    // Slice 2: conflict-resolution fields survive a restart with the session.
+    replaceFileId: job.replaceFileId,
+    effectiveFileName: job.effectiveFileName,
+    conflictAction: job.conflictAction,
     updatedAt: now,
   });
 }

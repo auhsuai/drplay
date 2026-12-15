@@ -3359,23 +3359,28 @@ async fn finish_download(
     })
 }
 
+/// Why hashing a file failed, classified so each caller can add its own
+/// user-facing context without duplicating the reader.
+pub(crate) enum HashFileError {
+    Open(std::io::Error),
+    Read(std::io::Error),
+}
+
 /// Lowercase hex MD5 of a whole file, read sequentially in 1 MiB chunks.
-async fn hash_file_md5(path: &Path) -> Result<String, FileDownloadError> {
+/// Single implementation shared by download verification and the upload MD5
+/// command (Slice 2).
+pub(crate) async fn hash_file_md5_hex(path: &Path) -> Result<String, HashFileError> {
     use tokio::io::AsyncReadExt;
     let mut file = tokio::fs::File::open(path)
         .await
-        .map_err(|e| FileDownloadError::Io {
-            detail: format!("open the finished download to verify it: {e}"),
-        })?;
+        .map_err(HashFileError::Open)?;
     let mut hasher = Md5::new();
     let mut buf = vec![0u8; HASH_READ_CHUNK];
     loop {
         let n = file
             .read(&mut buf)
             .await
-            .map_err(|e| FileDownloadError::Io {
-                detail: format!("read the finished download to verify it: {e}"),
-            })?;
+            .map_err(HashFileError::Read)?;
         if n == 0 {
             break;
         }
@@ -3387,6 +3392,20 @@ async fn hash_file_md5(path: &Path) -> Result<String, FileDownloadError> {
         out.push_str(&format!("{byte:02x}"));
     }
     Ok(out)
+}
+
+/// Download-side wrapper: preserves the existing error prose exactly.
+async fn hash_file_md5(path: &Path) -> Result<String, FileDownloadError> {
+    hash_file_md5_hex(path)
+        .await
+        .map_err(|error| match error {
+            HashFileError::Open(e) => FileDownloadError::Io {
+                detail: format!("open the finished download to verify it: {e}"),
+            },
+            HashFileError::Read(e) => FileDownloadError::Io {
+                detail: format!("read the finished download to verify it: {e}"),
+            },
+        })
 }
 
 fn map_io_error(action: &str, err: std::io::Error) -> FileDownloadError {

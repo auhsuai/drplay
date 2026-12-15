@@ -183,6 +183,12 @@ export interface UploadSessionRow {
   batchId?: string | undefined;
   folderName?: string | undefined;
   relativePath?: string | undefined;
+  /** Existing Drive file id replaced in place (Slice 2). Not indexed. */
+  replaceFileId?: string | undefined;
+  /** Actual name sent to Drive when it differs from `fileName`. */
+  effectiveFileName?: string | undefined;
+  /** Resolved duplicate-name conflict action (Slice 2 plumbing). */
+  conflictAction?: "skip" | "replace" | "keepBoth" | undefined;
   uploadedBytes: number;
   status: "uploading" | "paused" | "failed";
   updatedAt: number;

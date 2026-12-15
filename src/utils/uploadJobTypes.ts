@@ -32,6 +32,9 @@ export interface UploadJobError {
 export type UploadJobStatus =
   "queued" | "uploading" | "succeeded" | "failed" | "cancelled" | "paused";
 
+/** How a duplicate-name conflict was resolved (Slice 2 plumbing). */
+export type UploadConflictAction = "skip" | "replace" | "keepBoth";
+
 export interface UploadFileInput {
   /** Absolute path of the source file on disk. */
   filePath: string;
@@ -89,6 +92,12 @@ export interface UploadFileInput {
    *  upload files each subdirectory under its own id, so one batch can span many
    *  parents. Undefined = the parent the batch was enqueued with. */
   parentId?: string | undefined;
+  /** Existing Drive file id whose content is replaced in place (Slice 2). */
+  replaceFileId?: string | undefined;
+  /** Actual name sent to Drive when it differs from `fileName`. */
+  effectiveFileName?: string | undefined;
+  /** How a duplicate-name conflict was resolved (Slice 2 plumbing). */
+  conflictAction?: UploadConflictAction | undefined;
 }
 
 export interface UploadJob {
@@ -132,6 +141,12 @@ export interface UploadJob {
    * never copied by `snapshotJob`.
    */
   enginePaused?: boolean | undefined;
+  /** Existing Drive file id replaced in place; never the idempotency id. */
+  replaceFileId?: string | undefined;
+  /** Actual name sent to Drive when it differs from `fileName`. */
+  effectiveFileName?: string | undefined;
+  /** How a duplicate-name conflict was resolved (Slice 2 plumbing). */
+  conflictAction?: UploadConflictAction | undefined;
 }
 
 /** Progress payload from the Rust `Channel`, mirroring `UploadProgress`. */
@@ -214,6 +229,9 @@ export function snapshotJob(job: UploadJob): UploadJob {
     error: job.error ? { ...job.error } : undefined,
     chunkSize: job.chunkSize,
     fileId: job.fileId,
+    replaceFileId: job.replaceFileId,
+    effectiveFileName: job.effectiveFileName,
+    conflictAction: job.conflictAction,
   };
 }
 
@@ -252,6 +270,9 @@ export function createUploadJob(
     chunkSize: input.chunkSize,
     resumeSessionUri: input.resumeSessionUri,
     fileId: input.clientGeneratedId,
+    replaceFileId: input.replaceFileId,
+    effectiveFileName: input.effectiveFileName,
+    conflictAction: input.conflictAction,
   };
 }
 
@@ -280,6 +301,12 @@ export interface UploadStartRequest {
   resumeSessionUri?: string | undefined;
   /** The Drive id this upload already owns (P6): the idempotency key. */
   clientGeneratedId?: string | undefined;
+  /** Existing Drive file id to replace in place via PATCH (Slice 2). */
+  replaceFileId?: string | undefined;
+  /** Actual name sent to Drive, overriding `fileName` (Slice 2). */
+  effectiveFileName?: string | undefined;
+  /** Resolved duplicate-name conflict action (Slice 2 plumbing). */
+  conflictAction?: UploadConflictAction | undefined;
 }
 
 export function buildUploadRequest(
@@ -298,8 +325,12 @@ export function buildUploadRequest(
     token,
     resumeSessionUri: job.resumeSessionUri,
     // P6: hand the id back so Drive refuses to create a second file. Absent for
-    // an upload that never learned one (the engine mints it then).
-    clientGeneratedId: job.fileId,
+    // an upload that never learned one (the engine mints it then). A replace
+    // target is NEVER an idempotency id, so it is not sent here.
+    clientGeneratedId: job.replaceFileId ? undefined : job.fileId,
+    replaceFileId: job.replaceFileId,
+    effectiveFileName: job.effectiveFileName,
+    conflictAction: job.conflictAction,
   };
 }
 

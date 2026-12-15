@@ -148,6 +148,9 @@ export function retryInput(job: UploadJob): UploadFileInput {
     batchId: job.batchId,
     folderName: job.folderName,
     relativePath: job.relativePath,
+    replaceFileId: job.replaceFileId,
+    effectiveFileName: job.effectiveFileName,
+    conflictAction: job.conflictAction,
   };
 }
 

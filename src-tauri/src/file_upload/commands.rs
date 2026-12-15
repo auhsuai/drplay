@@ -229,6 +229,35 @@ pub fn scan_upload_tree(path: String) -> Result<UploadTree, String> {
     scan_with_limits(&path, TreeLimits::default())
 }
 
+/// Local MD5 of an upload source file, lowercase hex (Slice 2).
+///
+/// Reuses the download verifier's chunked hasher (`file_download`) so there is
+/// only one hashing implementation. The path passes the same validation as the
+/// upload scope commands; a directory or missing path is a clear error, never a
+/// panic. Async I/O keeps the main thread free.
+#[tauri::command]
+pub async fn hash_upload_file(path: String) -> Result<String, String> {
+    hash_upload_file_for(&path).await
+}
+
+/// Testable core of [`hash_upload_file`] (no Tauri command wrapper).
+pub(crate) async fn hash_upload_file_for(path: &str) -> Result<String, String> {
+    let (canonical, target) = scope_target_for(path)?;
+    if target != ScopeTarget::File {
+        return Err(format!("hash_upload_file: \"{path}\" is not a file"));
+    }
+    crate::file_download::hash_file_md5_hex(&canonical)
+        .await
+        .map_err(|error| match error {
+            crate::file_download::HashFileError::Open(e) => {
+                format!("hash_upload_file: cannot open upload file: {e}")
+            }
+            crate::file_download::HashFileError::Read(e) => {
+                format!("hash_upload_file: cannot read upload file: {e}")
+            }
+        })
+}
+
 // ---------------------------------------------------------------------------
 // The runnable core (no `AppHandle`, no `Channel`: both are testable at this seam)
 // ---------------------------------------------------------------------------
