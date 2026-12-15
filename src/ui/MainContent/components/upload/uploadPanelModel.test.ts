@@ -14,6 +14,7 @@ import {
   hasLiveJobs,
   isCancelableStatus,
   isFinalizing,
+  isFinishedStatus,
   panelDisplayModel,
   panelTitleState,
   percentOf,
@@ -65,6 +66,7 @@ describe("status classification", () => {
       "succeeded",
       "failed",
       "cancelled",
+      "skipped",
     ];
     for (const status of withBar) expect(showsRowProgress(status)).toBe(true);
     for (const status of withoutBar) {
@@ -80,10 +82,18 @@ describe("status classification", () => {
       "succeeded",
       "failed",
       "cancelled",
+      "skipped",
     ] as const) {
       // A settled row states the file size once, not "44.9 MB / 44.9 MB".
       expect(showsSentOfTotal(status)).toBe(false);
     }
+  });
+
+  it("classifies skipped as finished, never cancellable or failed", () => {
+    expect(isFinishedStatus("skipped")).toBe(true);
+    expect(isCancelableStatus("skipped")).toBe(false);
+    expect(showsRowProgress("skipped")).toBe(false);
+    expect(showsSentOfTotal("skipped")).toBe(false);
   });
 
   it("cancels queued, paused and uploading jobs, never terminal ones", () => {
@@ -151,6 +161,18 @@ describe("totalProgress", () => {
     expect(progress).toEqual({ uploaded: 500, total: 1000, percent: 50 });
   });
 
+  it("drops skipped jobs from both sides like cancelled ones", () => {
+    const progress = totalProgress([
+      job({ id: "ok", status: "succeeded", uploaded: 500, total: 1000 }),
+      job({ id: "dup", status: "skipped", uploaded: 0, total: 9000 }),
+    ]);
+
+    expect(progress).toEqual({ uploaded: 500, total: 1000, percent: 50 });
+    expect(
+      totalProgress([job({ status: "skipped", uploaded: 0, total: 1000 })]),
+    ).toBeNull();
+  });
+
   it("returns null when nothing is left to add up", () => {
     expect(totalProgress([])).toBeNull();
     expect(
@@ -185,6 +207,7 @@ describe("hasLiveJobs / areAllTerminal", () => {
         job({ status: "succeeded" }),
         job({ status: "failed" }),
         job({ status: "cancelled" }),
+        job({ status: "skipped" }),
       ]),
     ).toBe(true);
   });
@@ -209,8 +232,13 @@ describe("panelTitleState", () => {
         job({ status: "succeeded" }),
         job({ status: "succeeded" }),
       ]),
-    ).toEqual({ kind: "done", done: 2, total: 2 });
-    expect(panelTitleState([])).toEqual({ kind: "done", done: 0, total: 0 });
+    ).toEqual({ kind: "done", done: 2, total: 2, skipped: 0 });
+    expect(panelTitleState([])).toEqual({
+      kind: "done",
+      done: 0,
+      total: 0,
+      skipped: 0,
+    });
   });
 
   it("carries the failure count when the queue ends with casualties", () => {
@@ -220,7 +248,41 @@ describe("panelTitleState", () => {
         job({ status: "failed" }),
         job({ status: "failed" }),
       ]),
-    ).toEqual({ kind: "partial", done: 1, total: 3, failed: 2 });
+    ).toEqual({ kind: "partial", done: 1, total: 3, failed: 2, skipped: 0 });
+  });
+
+  it("treats skipped rows as finished, never as failures", () => {
+    expect(
+      panelTitleState([
+        job({ status: "succeeded" }),
+        job({ status: "skipped" }),
+      ]),
+    ).toEqual({ kind: "done", done: 1, total: 2, skipped: 1 });
+    expect(panelTitleState([job({ status: "skipped" })])).toEqual({
+      kind: "done",
+      done: 0,
+      total: 1,
+      skipped: 1,
+    });
+    expect(
+      panelTitleState([
+        job({ status: "succeeded" }),
+        job({ status: "failed" }),
+        job({ status: "skipped" }),
+      ]),
+    ).toEqual({
+      kind: "partial",
+      done: 1,
+      total: 3,
+      failed: 1,
+      skipped: 1,
+    });
+    expect(
+      panelTitleState([
+        job({ status: "uploading" }),
+        job({ status: "skipped" }),
+      ]),
+    ).toEqual({ kind: "uploading" });
   });
 });
 
@@ -311,11 +373,56 @@ describe("panelDisplayModel", () => {
     expect(mixed).toMatchObject({ done: 1, failed: 1, hiddenCount: 2 });
   });
 
+  it("counts skipped as finished and collapses it with the clean history", () => {
+    const done = panelDisplayModel([
+      job({ id: "ok", status: "succeeded" }),
+      job({ id: "dup", status: "skipped", uploaded: 0 }),
+    ]);
+
+    expect(done.summary).toBe("done");
+    expect(done).toMatchObject({
+      done: 1,
+      failed: 0,
+      skipped: 1,
+      total: 2,
+      hiddenCount: 2,
+    });
+    expect(done.listJobs).toEqual([]);
+
+    const only = panelDisplayModel([
+      job({ id: "dup", status: "skipped", uploaded: 0 }),
+    ]);
+    expect(only.summary).toBe("done");
+    expect(only).toMatchObject({
+      done: 0,
+      failed: 0,
+      skipped: 1,
+      total: 1,
+      hiddenCount: 1,
+    });
+
+    const mixed = panelDisplayModel([
+      job({ id: "ok", status: "succeeded" }),
+      job({ id: "dup", status: "skipped", uploaded: 0 }),
+      job({ id: "bad", status: "failed" }),
+    ]);
+    expect(mixed.summary).toBe("partial");
+    expect(mixed.listJobs.map((row) => row.id)).toEqual(["bad"]);
+    expect(mixed).toMatchObject({
+      done: 1,
+      failed: 1,
+      skipped: 1,
+      total: 3,
+      hiddenCount: 2,
+    });
+  });
+
   it("leaves an empty queue alone (nothing to summarise)", () => {
     expect(panelDisplayModel([])).toEqual({
       summary: null,
       done: 0,
       failed: 0,
+      skipped: 0,
       total: 0,
       listJobs: [],
       hiddenCount: 0,
@@ -471,6 +578,24 @@ describe("groupUploadJobs", () => {
     // mutates, otherwise the panel would render a frozen copy.
     expect(groupAt(groups, 0).jobs[0]).toBe(jobs[0]);
     expect(looseAt(groups, 0)).toBe(jobs[1]);
+  });
+
+  it("counts skipped members separately without calling the group failed", () => {
+    const groups = groupUploadJobs([
+      picked("a", "b1", { status: "succeeded", uploaded: 1000 }),
+      picked("b", "b1", { status: "skipped", uploaded: 0 }),
+      picked("c", "b1", { status: "skipped", uploaded: 0 }),
+    ]);
+
+    const group = groupAt(groups, 0);
+    expect(group).toMatchObject({
+      done: 1,
+      total: 3,
+      failed: 0,
+      skipped: 2,
+      hasFailure: false,
+    });
+    expect(hasLiveJobs(group.jobs)).toBe(false);
   });
 
   it("returns nothing to render for an empty queue", () => {

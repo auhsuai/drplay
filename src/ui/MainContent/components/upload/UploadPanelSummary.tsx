@@ -23,6 +23,7 @@ interface UploadPanelSummaryProps {
   /** Files that reached Drive (never the cancelled ones). */
   done: number;
   failed: number;
+  skipped: number;
   total: number;
   /** The full list is currently open behind this line. */
   expanded: boolean;
@@ -34,6 +35,7 @@ export function UploadPanelSummary({
   summary,
   done,
   failed,
+  skipped,
   total,
   expanded,
   onToggle,
@@ -43,8 +45,17 @@ export function UploadPanelSummary({
   // files, so the total (not the done tally) drives the singular form.
   const text =
     summary === "done"
-      ? t("upload.summary_done", { count: done })
-      : t("upload.summary_partial", { done, count: total, failed });
+      ? skipped > 0
+        ? t("upload.summary_done_skipped", { count: done, skipped })
+        : t("upload.summary_done", { count: done })
+      : skipped > 0
+        ? t("upload.summary_partial_skipped", {
+            done,
+            count: total,
+            failed,
+            skipped,
+          })
+        : t("upload.summary_partial", { done, count: total, failed });
 
   return (
     <div className="flex items-center gap-2 px-4 py-3">

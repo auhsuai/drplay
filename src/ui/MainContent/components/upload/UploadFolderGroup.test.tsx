@@ -253,4 +253,19 @@ describe("UploadFolderGroup", () => {
       copy("upload.group_collapse", { name: "Album" }),
     );
   });
+
+  it("shows a neutral skipped badge and stays folded for a skipped folder", () => {
+    renderGroup([
+      job({ id: "a", status: "succeeded", uploaded: 1000 }),
+      job({ id: "b", status: "skipped", uploaded: 0 }),
+    ]);
+
+    expect(header().getAttribute("aria-expanded")).toBe("false");
+    const badge = screen.getByTestId("upload-group-batch-1-skipped");
+    expect(badge.textContent).toBe(copy("upload.group_skipped", { count: 1 }));
+    expect(badge.querySelector("svg")).toBeTruthy();
+    expect(badge.className).not.toContain("text-red");
+    expect(screen.queryByTestId("upload-group-batch-1-failed")).toBeNull();
+    expect(screen.queryByTestId("upload-group-batch-1-progress")).toBeNull();
+  });
 });

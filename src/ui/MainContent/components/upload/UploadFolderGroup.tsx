@@ -1,5 +1,11 @@
 import type { TFunction } from "i18next";
-import { ChevronDown, ChevronRight, CircleAlert, Folder } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleMinus,
+  Folder,
+} from "lucide-react";
 import { useId, useState } from "react";
 
 import { UploadJobRow } from "./UploadJobRow";
@@ -90,6 +96,15 @@ export function UploadFolderGroup({ group, t }: UploadFolderGroupProps) {
           >
             <CircleAlert aria-hidden="true" className="w-3.5 h-3.5" />
             {t("upload.group_failed", { count: group.failed })}
+          </span>
+        )}
+        {group.skipped > 0 && (
+          <span
+            data-testid={`upload-group-${group.batchId}-skipped`}
+            className="shrink-0 flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap"
+          >
+            <CircleMinus aria-hidden="true" className="w-3.5 h-3.5" />
+            {t("upload.group_skipped", { count: group.skipped })}
           </span>
         )}
         <span

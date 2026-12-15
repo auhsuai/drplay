@@ -207,4 +207,28 @@ describe("UploadPanelBody - folder grouping (P12c2)", () => {
     expect(screen.getByTestId("upload-panel-summary")).toBeTruthy();
     expect(screen.getByTestId("upload-job-bad-retry")).toBeTruthy();
   });
+
+  it("keeps a skipped folder behind the settled summary until details open", () => {
+    render(
+      <UploadPanelBody
+        jobs={[
+          job({
+            id: "dup",
+            batchId: "b1",
+            folderName: "Album",
+            status: "skipped",
+            uploaded: 0,
+          }),
+        ]}
+        t={t}
+      />,
+    );
+
+    expect(screen.getByTestId("upload-panel-summary")).toBeTruthy();
+    expect(screen.queryByTestId("upload-group-b1")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("upload-panel-details-toggle"));
+
+    expect(screen.getByTestId("upload-group-b1")).toBeTruthy();
+  });
 });

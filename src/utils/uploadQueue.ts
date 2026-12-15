@@ -11,6 +11,7 @@ import {
   markCancelled,
   markPaused,
   markQueued,
+  markSkipped,
   markUploading,
 } from "./uploadJobState";
 import {
@@ -288,14 +289,14 @@ export async function cancelJob(id: string): Promise<boolean> {
 }
 
 /**
- * Forgets every job that FINISHED — uploaded (`succeeded`) or abandoned
- * (`cancelled`) — and tells the UI once.
+ * Forgets every job that FINISHED — uploaded (`succeeded`), abandoned
+ * (`cancelled`) or skipped — and tells the UI once.
  *
  * P10: the panel used to keep a row per finished file forever, so eleven
- * uploads left eleven dead rows. The two statuses dropped here are exactly the
- * ones with nothing left to do: a `succeeded` row only holds a check mark, and a
+ * uploads left eleven dead rows. The statuses dropped here are exactly the
+ * ones with nothing left to do: a `succeeded` row only holds a check mark, a
  * `cancelled` row cannot be resumed (the queue forgot its session on the way
- * out), so both are pure history.
+ * out), and a `skipped` row never uploaded anything; all are pure history.
  *
  * Deliberately NOT dropped:
  * - `failed` — its row is the only route back to a retry (`retryInput`);
@@ -308,7 +309,9 @@ export function clearFinishedJobs(): void {
   const finished = new Set(
     order.filter((id) => {
       const status = jobs.get(id)?.status;
-      return status === "succeeded" || status === "cancelled";
+      return (
+        status === "succeeded" || status === "cancelled" || status === "skipped"
+      );
     }),
   );
   if (finished.size === 0) return;
@@ -350,6 +353,15 @@ export function discardAllUploads(): void {
 }
 
 export { subscribeUploads };
+
+/** Test hook (Slice 3): marks a live job skipped until duplicate detection
+ *  (Slice 4) calls `markSkipped` from the scheduler. */
+export function markSkippedJobForTests(id: string): boolean {
+  const job = jobs.get(id);
+  if (!job) return false;
+  markSkipped(job);
+  return true;
+}
 
 /** Test hook: forgets jobs, slots, semaphores, the path cache and subscribers. */
 export function resetUploadsForTests(): void {

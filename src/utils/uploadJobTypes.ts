@@ -30,7 +30,13 @@ export interface UploadJobError {
 }
 
 export type UploadJobStatus =
-  "queued" | "uploading" | "succeeded" | "failed" | "cancelled" | "paused";
+  | "queued"
+  | "uploading"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "paused"
+  | "skipped";
 
 /** How a duplicate-name conflict was resolved (Slice 2 plumbing). */
 export type UploadConflictAction = "skip" | "replace" | "keepBoth";
@@ -191,7 +197,10 @@ const KNOWN_CODES: ReadonlySet<string> = new Set(UPLOAD_ERROR_CODES);
 
 export function isTerminalStatus(status: UploadJobStatus): boolean {
   return (
-    status === "succeeded" || status === "failed" || status === "cancelled"
+    status === "succeeded" ||
+    status === "failed" ||
+    status === "cancelled" ||
+    status === "skipped"
   );
 }
 

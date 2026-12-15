@@ -1,11 +1,7 @@
-// Upload panel arithmetic (P8): everything the header, the aggregate bar and a
-// row need, expressed as pure functions over the job list.
-//
-// Split out of `UploadPanel.tsx` for two reasons: the component is bounded by
-// the 350-line rule, and "how much is uploaded" has edge cases worth their own
-// tests — cancelled jobs must not sit in the denominator, an unknown total must
-// not divide by zero, and a file at byte 100% is "finalizing", not "100%" — all
-// of which are unreadable as JSX conditionals.
+// Upload panel arithmetic (P8): pure functions over the job list for the header,
+// the aggregate bar and a row. Split out of `UploadPanel.tsx` for the 350-line
+// rule: cancelled/skipped denominators, unknown totals and "finalizing" are
+// edge cases better tested here than read as JSX conditionals.
 
 import {
   isTerminalStatus,
@@ -84,12 +80,14 @@ export interface TotalProgress {
 /**
  * Byte-weighted progress of the whole queue.
  *
- * Cancelled jobs are dropped from BOTH sides: their bytes are never coming, so
- * leaving them in the denominator would freeze the bar short of 100% forever.
- * `null` means "nothing to add up" (no jobs, or every job cancelled).
+ * Cancelled and skipped jobs are dropped from BOTH sides: their bytes are never
+ * coming, so leaving them in the denominator would freeze the bar short of 100%
+ * forever. `null` means "nothing to add up" (no jobs, or every job excluded).
  */
 export function totalProgress(jobs: UploadJob[]): TotalProgress | null {
-  const counted = jobs.filter((job) => job.status !== "cancelled");
+  const counted = jobs.filter(
+    (job) => job.status !== "cancelled" && job.status !== "skipped",
+  );
   if (counted.length === 0) return null;
   let uploaded = 0;
   let total = 0;
@@ -118,8 +116,14 @@ export function areAllTerminal(jobs: UploadJob[]): boolean {
 
 export type PanelTitle =
   | { kind: "uploading" }
-  | { kind: "done"; done: number; total: number }
-  | { kind: "partial"; done: number; total: number; failed: number };
+  | { kind: "done"; done: number; total: number; skipped: number }
+  | {
+      kind: "partial";
+      done: number;
+      total: number;
+      failed: number;
+      skipped: number;
+    };
 
 /**
  * What a retry re-queues: the SAME file, handed back with the Drive file id it
@@ -166,19 +170,22 @@ export function panelTitleState(jobs: UploadJob[]): PanelTitle {
   const total = jobs.length;
   const done = jobs.filter((job) => job.status === "succeeded").length;
   const failed = jobs.filter((job) => job.status === "failed").length;
+  const skipped = jobs.filter((job) => job.status === "skipped").length;
   if (!jobs.every((job) => isTerminalStatus(job.status))) {
     return { kind: "uploading" };
   }
-  if (failed > 0) return { kind: "partial", done, total, failed };
-  return { kind: "done", done, total };
+  if (failed > 0) return { kind: "partial", done, total, failed, skipped };
+  return { kind: "done", done, total, skipped };
 }
 
-/** A job that is finished and will never move again: uploaded, or abandoned by
- *  the user. Both are pure history — a cancelled upload cannot even be resumed,
- *  since the queue forgets its session — so both may be hidden by the collapse
- *  and deleted by "Clear completed". */
+/** A job that is finished and will never move again: uploaded, abandoned by
+ *  the user, or skipped. All are pure history — neither cancelled nor skipped
+ *  can be resumed, since the queue forgets the session — so all may be hidden
+ *  by the collapse and deleted by "Clear completed". */
 export function isFinishedStatus(status: UploadJobStatus): boolean {
-  return status === "succeeded" || status === "cancelled";
+  return (
+    status === "succeeded" || status === "cancelled" || status === "skipped"
+  );
 }
 
 export type PanelSummary = "done" | "partial";
@@ -190,6 +197,7 @@ export interface PanelDisplayModel {
   /** Files that reached Drive (the same count the title uses). */
   done: number;
   failed: number;
+  skipped: number;
   total: number;
   /** The rows to render when the panel is collapsed. Never contains a failure. */
   listJobs: UploadJob[];
@@ -200,25 +208,17 @@ export interface PanelDisplayModel {
 /**
  * What the panel bodies down to once the queue settles (P10).
  *
- * Eleven finished uploads used to leave eleven permanent rows, so the panel grew
- * with the session and pushed the footer (and "Retry all") out of reach. The
- * rule below keeps the list only where it carries information:
- *
- * - anything still `queued`/`uploading`/`paused` -> no summary, full list. A
- *   collapsing panel mid-flight would hide the row the user is watching.
- * - everything settled, no failure -> `"done"`: the summary alone.
- * - everything settled, at least one failure -> `"partial"`: the summary PLUS
- *   the failed rows. A failure is never hidden: its row owns the retry button,
- *   and it is the only record of which file did not make it.
- *
- * `done` counts `succeeded` only (matching `panelTitleState`), while
- * `hiddenCount` also counts `cancelled` rows — those are hidden too, but the app
- * must not claim it uploaded them.
+ * Anything still `queued`/`uploading`/`paused` -> no summary, full list. Once
+ * settled: no failure -> `"done"` (summary alone); at least one failure ->
+ * `"partial"` (summary plus the failed rows, because a failure is never hidden
+ * — its row owns the retry button). `done` counts `succeeded` only (matching
+ * `panelTitleState`), while `hiddenCount` also counts cancelled/skipped rows.
  */
 export function panelDisplayModel(jobs: UploadJob[]): PanelDisplayModel {
   const total = jobs.length;
   const done = jobs.filter((job) => job.status === "succeeded").length;
   const failedJobs = jobs.filter((job) => job.status === "failed");
+  const skipped = jobs.filter((job) => job.status === "skipped").length;
   const finished = jobs.filter((job) => isFinishedStatus(job.status)).length;
 
   // An empty queue is not a finished one: the panel shows its empty state.
@@ -227,6 +227,7 @@ export function panelDisplayModel(jobs: UploadJob[]): PanelDisplayModel {
       summary: null,
       done,
       failed: failedJobs.length,
+      skipped,
       total,
       listJobs: jobs,
       hiddenCount: 0,
@@ -237,6 +238,7 @@ export function panelDisplayModel(jobs: UploadJob[]): PanelDisplayModel {
       summary: "partial",
       done,
       failed: failedJobs.length,
+      skipped,
       total,
       listJobs: failedJobs,
       hiddenCount: finished,
@@ -246,6 +248,7 @@ export function panelDisplayModel(jobs: UploadJob[]): PanelDisplayModel {
     summary: "done",
     done,
     failed: 0,
+    skipped,
     total,
     listJobs: [],
     hiddenCount: finished,
@@ -265,6 +268,8 @@ export interface UploadFolderGroup {
   /** Every job in the group, i.e. what the header's "3/12" denominator says. */
   total: number;
   failed: number;
+  /** Skipped members: history, never counted as failures. */
+  skipped: number;
   /** Failure is never hidden behind a fold (P10 rule, applied per group). */
   hasFailure: boolean;
 }
@@ -325,6 +330,7 @@ export function groupUploadJobs(jobs: UploadJob[]): UploadPanelGroups {
         done: 0,
         total: 0,
         failed: 0,
+        skipped: 0,
         hasFailure: false,
       };
       byBatch.set(job.batchId, group);
@@ -340,6 +346,7 @@ export function groupUploadJobs(jobs: UploadJob[]): UploadPanelGroups {
     group.total = group.jobs.length;
     group.done = group.jobs.filter((job) => job.status === "succeeded").length;
     group.failed = group.jobs.filter((job) => job.status === "failed").length;
+    group.skipped = group.jobs.filter((job) => job.status === "skipped").length;
     group.hasFailure = group.failed > 0;
   }
 

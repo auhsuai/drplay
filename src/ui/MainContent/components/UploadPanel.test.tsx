@@ -919,3 +919,142 @@ describe("UploadPanel - Pause all / Resume all", () => {
     expect(screen.queryByTestId("upload-panel-resume-all")).toBeNull();
   });
 });
+
+describe("UploadPanel - skipped jobs (Slice 3)", () => {
+  it("renders a skipped row as neutral history with no controls or error", () => {
+    renderPanel({
+      jobs: [
+        job({
+          id: "dup",
+          status: "skipped",
+          uploaded: 0,
+          error: { code: "network", message: "network: dropped" },
+        }),
+      ],
+    });
+    expandDetails();
+
+    const row = screen.getByTestId("upload-job-dup");
+    expect(row.dataset.status).toBe("skipped");
+    expect(screen.getByTestId("upload-job-dup-status").textContent).toBe(
+      en.upload.status.skipped,
+    );
+    expect(screen.getByTestId("upload-job-dup-skipped")).toBeTruthy();
+    expect(screen.queryByTestId("upload-job-dup-progress")).toBeNull();
+    expect(screen.queryByTestId("upload-job-dup-retry")).toBeNull();
+    expect(screen.queryByTestId("upload-job-dup-cancel")).toBeNull();
+    expect(screen.queryByTestId("upload-job-dup-pause")).toBeNull();
+    expect(screen.queryByTestId("upload-job-dup-resume")).toBeNull();
+    expect(screen.queryByTestId("upload-job-dup-error")).toBeNull();
+    expect(screen.getByTestId("upload-job-dup-size").textContent).not.toContain(
+      " / ",
+    );
+  });
+
+  it("counts skipped beside succeeded as finished and never as failure", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+        job({ id: "dup", status: "skipped", uploaded: 0 }),
+      ],
+    });
+
+    expect(screen.getByTestId("upload-panel-title").textContent).toBe(
+      copy("upload.title_done_skipped", { done: 1, count: 2, skipped: 1 }),
+    );
+    expect(screen.getByTestId("upload-panel-summary").textContent).toBe(
+      copy("upload.summary_done_skipped", { count: 1, skipped: 1 }),
+    );
+    expect(
+      screen.getByTestId("upload-panel-summary").textContent,
+    ).not.toContain("failed");
+    expect(screen.getByTestId("upload-panel-count").textContent).toBe(
+      copy("upload.count", { done: 1, count: 2 }),
+    );
+    expect(screen.getByTestId("upload-panel-clear-finished")).toBeTruthy();
+    expect(screen.queryByTestId("upload-panel-retry-all")).toBeNull();
+    expect(screen.queryByTestId("upload-panel-cancel-all")).toBeNull();
+
+    expandDetails();
+    expect(screen.getByTestId("upload-job-dup").dataset.status).toBe("skipped");
+  });
+
+  it("treats a skipped-only queue as finished, with no failed controls", () => {
+    renderPanel({
+      jobs: [job({ id: "dup", status: "skipped", uploaded: 0 })],
+    });
+
+    expect(screen.getByTestId("upload-panel-title").textContent).toBe(
+      copy("upload.title_done_skipped", { done: 0, count: 1, skipped: 1 }),
+    );
+    expect(screen.getByTestId("upload-panel-summary").textContent).toBe(
+      copy("upload.summary_done_skipped", { count: 0, skipped: 1 }),
+    );
+    expect(
+      screen.getByTestId("upload-panel-summary").textContent,
+    ).not.toContain("failed");
+    expect(screen.queryByTestId("upload-panel-pause-all")).toBeNull();
+    expect(screen.queryByTestId("upload-panel-resume-all")).toBeNull();
+    expect(screen.queryByTestId("upload-panel-cancel-all")).toBeNull();
+    expect(screen.queryByTestId("upload-panel-retry-all")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("upload-panel-clear-finished"));
+    expect(clearFinishedJobs).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps failed counting separate when skipped jobs are mixed in", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+        job({ id: "bad", status: "failed", uploaded: 0 }),
+        job({ id: "dup", status: "skipped", uploaded: 0 }),
+      ],
+    });
+
+    expect(screen.getByTestId("upload-panel-title").textContent).toBe(
+      copy("upload.title_partial_skipped", {
+        done: 1,
+        count: 3,
+        failed: 1,
+        skipped: 1,
+      }),
+    );
+    expect(screen.getByTestId("upload-panel-summary").textContent).toBe(
+      copy("upload.summary_partial_skipped", {
+        done: 1,
+        count: 3,
+        failed: 1,
+        skipped: 1,
+      }),
+    );
+    expect(screen.getByTestId("upload-job-bad")).toBeTruthy();
+    expect(screen.queryByTestId("upload-job-dup")).toBeNull();
+
+    expandDetails();
+    expect(screen.getByTestId("upload-job-dup").dataset.status).toBe("skipped");
+  });
+
+  it("does not count skipped bytes as remaining work", () => {
+    renderPanel({
+      jobs: [
+        job({
+          id: "run",
+          status: "uploading",
+          uploaded: 0,
+          total: 10 * MB,
+        }),
+        job({
+          id: "dup",
+          status: "skipped",
+          uploaded: 0,
+          total: 100 * MB,
+        }),
+      ],
+      aggregateBytesPerSec: MB,
+    });
+
+    expect(screen.getByTestId("upload-panel-eta").textContent).toContain(
+      `${en.upload.eta}: 0:10`,
+    );
+  });
+});

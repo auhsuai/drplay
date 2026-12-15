@@ -106,6 +106,17 @@ export function markSucceeded(job: UploadJob): void {
   notifyUploadsNow();
 }
 
+/** Duplicate-name conflict resolved by skipping: no bytes move, not an error. */
+export function markSkipped(job: UploadJob): void {
+  job.status = "skipped";
+  job.error = undefined;
+  job.enginePaused = false;
+  job.speedBytesPerSec = undefined;
+  // A skipped upload is not resumable: drop any session row it may own.
+  forgetUploadSession(job.id);
+  notifyUploadsNow();
+}
+
 /** User-requested cancel (also the state a `cancelled` engine error maps to). */
 export function markCancelled(job: UploadJob): void {
   job.status = "cancelled";

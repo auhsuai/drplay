@@ -77,11 +77,23 @@ describe("useUploadCounts", () => {
       job({ id: "bad", status: "failed" }),
       job({ id: "ok", status: "succeeded" }),
       job({ id: "gone", status: "cancelled" }),
+      job({ id: "dup", status: "skipped" }),
     ];
 
     const { result } = renderHook(() => useUploadCounts());
 
     expect(result.current).toEqual({ activeCount: 3, failedCount: 1 });
+  });
+
+  it("treats skipped as finished, never as failed or active", () => {
+    store.jobs = [job({ id: "run", status: "uploading" })];
+    const { result } = renderHook(() => useUploadCounts());
+    expect(result.current).toEqual({ activeCount: 1, failedCount: 0 });
+
+    store.jobs = [job({ id: "run", status: "skipped" })];
+    notify();
+
+    expect(result.current).toEqual({ activeCount: 0, failedCount: 0 });
   });
 
   it("does NOT notify on a byte tick (progress without a status change)", () => {

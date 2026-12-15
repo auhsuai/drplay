@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import {
   Check,
   CircleAlert,
+  CircleMinus,
   File,
   Film,
   Music,
@@ -42,8 +43,8 @@ import {
  *
  * Row controls follow the job's own state machine, never the reverse:
  * `uploading` -> pause + cancel, `paused` -> resume + cancel, `queued` -> cancel,
- * `failed` -> retry, `succeeded`/`cancelled` -> no control at all. Every handler
- * calls the queue's public API; the row never mutates a job.
+ * `failed` -> retry, `succeeded`/`cancelled`/`skipped` -> no control at all.
+ * Every handler calls the queue's public API; the row never mutates a job.
  */
 
 /** Status text, one literal key per state (i18next checks keys at compile
@@ -62,6 +63,8 @@ function statusLabel(t: TFunction, status: UploadJobStatus): string {
       return t("upload.status.failed");
     case "cancelled":
       return t("upload.status.cancelled");
+    case "skipped":
+      return t("upload.status.skipped");
   }
 }
 
@@ -135,6 +138,13 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
               data-testid={`upload-job-${job.id}-done`}
               aria-hidden="true"
               className="w-4 h-4 shrink-0 text-green-600 dark:text-green-400"
+            />
+          )}
+          {job.status === "skipped" && (
+            <CircleMinus
+              data-testid={`upload-job-${job.id}-skipped`}
+              aria-hidden="true"
+              className="w-4 h-4 shrink-0 text-gray-500 dark:text-gray-400"
             />
           )}
           {job.status === "uploading" && (

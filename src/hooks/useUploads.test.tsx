@@ -146,6 +146,12 @@ describe("useUploads", () => {
         uploaded: 1000,
       }),
       job({ id: "e", status: "failed", uploaded: 0 }),
+      job({
+        id: "f",
+        status: "skipped",
+        speedBytesPerSec: 999,
+        uploaded: 0,
+      }),
     ];
 
     const { result } = renderHook(() => useUploads());

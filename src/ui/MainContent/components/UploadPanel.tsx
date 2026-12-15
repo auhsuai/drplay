@@ -82,12 +82,25 @@ export function UploadPanel({
     title.kind === "uploading"
       ? t("upload.title_uploading")
       : title.kind === "done"
-        ? t("upload.title_done", { done: title.done, count: title.total })
-        : t("upload.title_partial", {
-            done: title.done,
-            total: title.total,
-            failed: title.failed,
-          });
+        ? title.skipped > 0
+          ? t("upload.title_done_skipped", {
+              done: title.done,
+              count: title.total,
+              skipped: title.skipped,
+            })
+          : t("upload.title_done", { done: title.done, count: title.total })
+        : title.skipped > 0
+          ? t("upload.title_partial_skipped", {
+              done: title.done,
+              count: title.total,
+              failed: title.failed,
+              skipped: title.skipped,
+            })
+          : t("upload.title_partial", {
+              done: title.done,
+              total: title.total,
+              failed: title.failed,
+            });
 
   // Announce the panel's SETTLED verdict once, when the last job finishes.
   // Announcing on every byte would turn a progress bar into a chatty live
@@ -113,7 +126,7 @@ export function UploadPanel({
   // no longer contributes to "time left".
   const remainingBytes = jobs.reduce((sum, job) => {
     if (job.status === "succeeded" || job.status === "failed") return sum;
-    if (job.status === "cancelled") return sum;
+    if (job.status === "cancelled" || job.status === "skipped") return sum;
     return sum + Math.max(0, job.total - job.uploaded);
   }, 0);
   const eta = formatUploadEta(remainingBytes, aggregateBytesPerSec);

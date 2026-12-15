@@ -15,6 +15,7 @@ import {
   enqueueUploads,
   getUploadJob,
   getUploadJobs,
+  markSkippedJobForTests,
   pauseJob,
   resetUploadsForTests,
   resumeJob,
@@ -536,6 +537,29 @@ describe("uploadQueue - clearFinishedJobs (P10)", () => {
     expect(listener).not.toHaveBeenCalled();
     expect(getUploadJobs()).toHaveLength(1);
     expect(getUploadJobs()[0]?.status).toBe("uploading");
+  });
+
+  it("keeps a skipped job out of the pool and drops it with the finished history", async () => {
+    setUploadStreams(1);
+    const ids = enqueueUploads([file("a.mp3"), file("b.mp3")], "folder-1");
+    await settle();
+    const first = ids[0] ?? "";
+    const skippedId = ids[1] ?? "";
+    expect(getUploadJob(skippedId)?.status).toBe("queued");
+
+    expect(markSkippedJobForTests(skippedId)).toBe(true);
+    expect(getUploadJob(skippedId)?.status).toBe("skipped");
+    // Skipped is terminal: no control may touch it, and it holds no slot.
+    await expect(cancelJob(skippedId)).resolves.toBe(false);
+    await expect(pauseJob(skippedId)).resolves.toBe(false);
+    await expect(resumeJob(skippedId)).resolves.toBe(false);
+
+    await resolveStart(first);
+    await settle();
+    expect(calls.start.map((request) => request.uploadId)).toEqual([first]);
+
+    clearFinishedJobs();
+    expect(getUploadJobs()).toEqual([]);
   });
 });
 

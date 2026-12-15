@@ -29,8 +29,8 @@ import {
  * while the button is armed still disarms it.
  *
  * "Clear completed" is deliberately NOT red: it removes rows that have nothing
- * left to do (uploaded or cancelled), never a job that still owes bytes, and
- * never a failure — a failed row is the only route back to a retry.
+ * left to do (uploaded, cancelled or skipped), never a job that still owes
+ * bytes, and never a failure — a failed row is the only route back to retry.
  */
 interface UploadPanelFooterProps {
   jobs: UploadJob[];

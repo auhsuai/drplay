@@ -191,4 +191,19 @@ describe("UploadSurfaces", () => {
 
     expect(screen.queryByTestId("upload-fab")).toBeNull();
   });
+
+  it("keeps skipped history reachable from the bubble without an attention badge", () => {
+    store.jobs = [job({ id: "dup", status: "skipped", uploaded: 0 })];
+    store.activeCount = 0;
+    render(<UploadSurfaces t={t} />);
+
+    const fab = screen.getByTestId("upload-fab");
+    expect(fab.querySelector("span")).toBeNull();
+
+    act(() => {
+      fab.click();
+    });
+
+    expect(screen.getByTestId("history-dup").textContent).toBe("skipped");
+  });
 });

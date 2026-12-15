@@ -47,6 +47,7 @@ export function UploadPanelBody({ jobs, t }: UploadPanelBodyProps) {
           summary={display.summary}
           done={display.done}
           failed={display.failed}
+          skipped={display.skipped}
           total={display.total}
           expanded={showAll}
           onToggle={() => {
