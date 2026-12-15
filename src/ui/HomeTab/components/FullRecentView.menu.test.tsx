@@ -42,6 +42,9 @@ vi.mock("react-i18next", () => {
     return typeof acc === "string" ? acc : undefined;
   };
   return {
+    // Stub the plugin used by src/i18n.ts at module load (reached transitively
+    // via MoreMenu → PinMenuItem → utils/pins → syncSettings → i18n).
+    initReactI18next: { type: "3rdParty", init: () => undefined },
     useTranslation: () => ({
       // Mirrors i18next for the call shapes the code uses: a string
       // second arg is a fallback, an object is interpolation options
@@ -223,6 +226,7 @@ describe("FullRecentView menu delete flow", () => {
       "Copy link",
       "Delete",
       "Download file",
+      "Pin to top",
       "Show file location",
     ]);
   });

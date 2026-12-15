@@ -30,6 +30,9 @@ vi.mock("react-i18next", () => {
     return typeof acc === "string" ? acc : undefined;
   };
   return {
+    // Stub the plugin used by src/i18n.ts at module load (reached transitively
+    // via MoreMenu → PinMenuItem → utils/pins → syncSettings → i18n).
+    initReactI18next: { type: "3rdParty", init: () => undefined },
     useTranslation: () => ({
       t: (key: string, fallback?: string) => resolveKey(key) ?? fallback ?? key,
     }),

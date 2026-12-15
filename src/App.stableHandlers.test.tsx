@@ -46,8 +46,16 @@ const mocks = vi.hoisted(() => ({
 }));
 
 // --- App shell harness (same proven stub set as App.test.tsx) --------------
-vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: mocks.invoke,
+  // Real src/i18n.ts calls isTauri() during load (tray labels); no Tauri
+  // bridge exists in jsdom.
+  isTauri: () => false,
+}));
 vi.mock("react-i18next", () => ({
+  // Stub the plugin used by src/i18n.ts at module load (reached transitively
+  // via MoreMenu → PinMenuItem → utils/pins → syncSettings → i18n).
+  initReactI18next: { type: "3rdParty", init: () => undefined },
   useTranslation: () => ({
     t: (key: string, fallback?: string) => fallback ?? key,
   }),
