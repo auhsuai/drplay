@@ -6,6 +6,10 @@ import { showErrorToast, showSuccessToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
 import { applySelectionClick } from "../../utils/selectionRange";
 import type { SelectionClickModifiers } from "../../utils/selectionRange";
+import {
+  isSelectAllShortcut,
+  isTextEntryTarget,
+} from "../../utils/selectionShortcuts";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { TrashItemsContent } from "./Trash/TrashItemsContent";
@@ -97,6 +101,12 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
   const allSelected = items.length > 0 && selectedIds.size === items.length;
   const someSelected = selectedIds.size > 0 && !allSelected;
 
+  // Copy-on-sort (sortTrashedItems never mutates the hook's state array).
+  // Folders stay grouped first inside the comparator. The rendered row order
+  // is also the order every Shift range walks and Ctrl+A selects, so it is
+  // derived before the keyboard and selection handlers.
+  const sortedItems = sortTrashedItems(items, sortKey, sortDirection);
+
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   // APG dialog-modal (P2-05-6): initial focus moves into the dialog (the Close
@@ -122,24 +132,66 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
     };
   }, []);
 
-  // Escape closes the dialog. Window CAPTURE + stopPropagation mirror
-  // BulkDeleteConfirmModal: a modal owns the key, layers behind stay inert.
-  // Ignored while a destructive action is in flight (same guard as the X and
-  // backdrop) and while the confirmation dialog is open: that dialog listens on
-  // the same window capture target and owns the key itself, otherwise Escape
-  // would close the whole trash view underneath it. Cleanup on unmount.
+  // Keyboard shortcuts owned by the modal. Window CAPTURE + stopPropagation
+  // mirror BulkDeleteConfirmModal: a modal owns the key, layers behind stay
+  // inert.
+  // - Ctrl/Cmd+A selects every row of the current sorted list (idempotent:
+  //   it never clears an already-complete selection) and anchors the first
+  //   displayed row. Text-entry targets are left to the browser. While the
+  //   confirmation dialog is open or a bulk/empty action is running the event
+  //   is still consumed (no leak to surfaces behind) but selection is
+  //   untouched; an empty list is a no-op.
+  // - Escape closes the dialog (same guard as the X and backdrop), ignored
+  //   while ConfirmDialog owns the key on the same window capture target and
+  //   while a destructive action is in flight. Cleanup on unmount.
+  // Latest state lives in a ref so the listener binds once for the screen's
+  // lifetime instead of re-subscribing on every sort/selection render.
+  const keydownStateRef = useRef({
+    sortedItems,
+    pendingConfirm,
+    isBulkActioning,
+    isEmptying,
+    onClose,
+  });
+  useEffect(() => {
+    keydownStateRef.current = {
+      sortedItems,
+      pendingConfirm,
+      isBulkActioning,
+      isEmptying,
+      onClose,
+    };
+  });
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isSelectAllShortcut(e)) {
+        if (isTextEntryTarget(document.activeElement)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const state = keydownStateRef.current;
+        if (
+          state.pendingConfirm !== null ||
+          state.isBulkActioning ||
+          state.isEmptying ||
+          state.sortedItems.length === 0
+        ) {
+          return;
+        }
+        setSelectedIds(new Set(state.sortedItems.map((item) => item.id)));
+        setSelectionAnchorId(state.sortedItems[0]?.id ?? null);
+        return;
+      }
       if (e.key !== "Escape") return;
-      if (pendingConfirm !== null) return;
+      const state = keydownStateRef.current;
+      if (state.pendingConfirm !== null) return;
       e.stopPropagation();
-      if (!isBulkActioning && !isEmptying) onClose();
+      if (!state.isBulkActioning && !state.isEmptying) state.onClose();
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [isBulkActioning, isEmptying, pendingConfirm, onClose]);
+  }, []);
 
   // DEV-only debug trigger (Ctrl+Shift+D panel → "Empty states"): forces the
   // trash empty state by clearing items and dropping the loading flag so the
@@ -375,12 +427,6 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
           ? t("settings.empty_trash")
           : t("settings.trash_delete_selected");
   const confirmLabel = t("common.delete");
-
-  // Copy-on-sort (sortTrashedItems never mutates the hook's state array).
-  // Folders stay grouped first inside the comparator. The rendered row order
-  // is also the order every Shift range walks, so it is derived before the
-  // selection handlers.
-  const sortedItems = sortTrashedItems(items, sortKey, sortDirection);
 
   const toggleItem = (id: string, modifiers: SelectionClickModifiers = {}) => {
     // Display order for the range: the rows as sorted/rendered right now.
