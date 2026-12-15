@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -64,6 +65,32 @@ vi.mock("@tanstack/react-virtual", () => ({
     }),
   ),
 }));
+
+const pinMocks = vi.hoisted(() => ({
+  pinnedIds: new Set<string>(),
+  listeners: new Set<() => void>(),
+  setPinned(ids: string[]) {
+    pinMocks.pinnedIds = new Set(ids);
+    for (const listener of pinMocks.listeners) listener();
+  },
+}));
+// Mirrors the real hook's live subscription: updating the set notifies mounted
+// consumers, so the memoized list re-renders on its own (not via new props).
+vi.mock("../../../hooks/usePinnedIds", async () => {
+  const React = await import("react");
+  return {
+    usePinnedIds: () =>
+      React.useSyncExternalStore(
+        (onStoreChange) => {
+          pinMocks.listeners.add(onStoreChange);
+          return () => {
+            pinMocks.listeners.delete(onStoreChange);
+          };
+        },
+        () => pinMocks.pinnedIds,
+      ),
+  };
+});
 
 // Metadata loading (Drive API + debounce) is out of scope here; the card only
 // needs a deterministic title so click/keyboard expectations stay stable.
@@ -139,6 +166,8 @@ function rowAt(index: number): HTMLElement {
 
 beforeEach(() => {
   scrollToIndexSpy.mockClear();
+  pinMocks.pinnedIds = new Set<string>();
+  pinMocks.listeners.clear();
 });
 
 afterEach(() => {
@@ -380,5 +409,37 @@ describe("VirtualizedSongList hideRowMenus (virtual root)", () => {
     if (!card) throw new Error("expected the card button");
     fireEvent.contextMenu(card);
     expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+});
+
+describe("VirtualizedSongList pin badges", () => {
+  it("shows a badge only on pinned rows and updates reactively when pins change", () => {
+    pinMocks.pinnedIds = new Set(["id0"]);
+    renderList();
+
+    expect(within(rowAt(0)).getByTestId("pin-badge")).toBeTruthy();
+    expect(within(rowAt(1)).queryByTestId("pin-badge")).toBeNull();
+    expect(within(rowAt(2)).queryByTestId("pin-badge")).toBeNull();
+
+    // Unpin every item: the live hook notifies the mounted list and the
+    // memoized SongCards must drop their badges without new props.
+    act(() => {
+      pinMocks.setPinned([]);
+    });
+    expect(screen.queryAllByTestId("pin-badge")).toHaveLength(0);
+
+    // Re-pin a different row: the badge moves reactively.
+    act(() => {
+      pinMocks.setPinned(["id2"]);
+    });
+    expect(within(rowAt(0)).queryByTestId("pin-badge")).toBeNull();
+    expect(within(rowAt(2)).getByTestId("pin-badge")).toBeTruthy();
+  });
+
+  it("shows the badge on a pinned folder row", () => {
+    pinMocks.pinnedIds = new Set(["id0"]);
+    renderList({ items: [makeItem(0, { isFolder: true })] });
+
+    expect(within(rowAt(0)).getByTestId("pin-badge")).toBeTruthy();
   });
 });

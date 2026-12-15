@@ -30,10 +30,15 @@ vi.mock("react-i18next", () => {
 });
 
 vi.mock("lucide-react", () => {
-  const icons = ["Play", "Heart", "Music"];
+  const icons = ["Play", "Heart", "Music", "Pin"];
   const Stub = () => null;
   return Object.fromEntries(icons.map((n) => [n, Stub]));
 });
+
+const pinMocks = vi.hoisted(() => ({ pinnedIds: new Set<string>() }));
+vi.mock("../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => pinMocks.pinnedIds,
+}));
 
 const mocks = vi.hoisted(() => ({
   getFavorites: vi.fn(),
@@ -102,6 +107,7 @@ function renderView() {
 // Default: no stored positions. Individual watch-bar tests override this.
 beforeEach(() => {
   localStorage.clear();
+  pinMocks.pinnedIds = new Set<string>();
   mocks.getWatchPositions.mockResolvedValue(new Map());
 });
 
@@ -355,5 +361,44 @@ describe("LikedSongs watch bar", () => {
       expect(mocks.getWatchPositions).toHaveBeenCalled();
     });
     expect(screen.queryByTestId("song-card-watch-progress")).toBeNull();
+  });
+});
+
+describe("LikedSongs pin badge", () => {
+  afterEach(() => {
+    cleanup();
+    pinMocks.pinnedIds = new Set<string>();
+    vi.clearAllMocks();
+  });
+
+  it("shows a Pin badge inside the row icon box for a pinned track and drops it when unpinned", async () => {
+    pinMocks.pinnedIds = new Set([TRACK.id]);
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    const { rerender } = renderView();
+    await screen.findByText("Liked Track 1");
+
+    const badge = screen.getByTestId("pin-badge");
+    expect(badge.className).toContain("absolute");
+    expect(badge.className).toContain("top-0.5");
+    expect(badge.className).toContain("right-0.5");
+    expect(badge.className).toContain("pointer-events-none");
+    expect(badge.className).not.toMatch(/\bbg-/);
+    expect(badge.className).not.toMatch(/\brounded/);
+    expect(badge.className).not.toMatch(/\bp-\d/);
+    expect(badge.parentElement?.className).toContain("w-10");
+    expect(badge.parentElement?.className).toContain("h-10");
+    expect(badge.parentElement?.className).toContain("relative");
+
+    pinMocks.pinnedIds = new Set<string>();
+    rerender(<LikedSongs onPlay={vi.fn()} />);
+    expect(screen.queryByTestId("pin-badge")).toBeNull();
+  });
+
+  it("does not show a Pin badge for an unpinned liked track", async () => {
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    renderView();
+    await screen.findByText("Liked Track 1");
+
+    expect(screen.queryByTestId("pin-badge")).toBeNull();
   });
 });

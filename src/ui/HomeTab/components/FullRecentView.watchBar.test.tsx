@@ -49,6 +49,10 @@ vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
 }));
 
+vi.mock("../../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => new Set<string>(),
+}));
+
 // Only the bar input is surfaced: the card itself is covered elsewhere.
 vi.mock("../../MainContent/components/SongCard", () => ({
   SongCard: ({

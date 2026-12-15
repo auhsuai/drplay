@@ -10,6 +10,8 @@ import {
 } from "../../utils/favorites";
 import { showErrorToast } from "../../utils/simpleToast";
 import { MoreMenu } from "../components/MoreMenu";
+import { PinBadge } from "../components/PinBadge";
+import { usePinnedIds } from "../../hooks/usePinnedIds";
 import { prefetchVisibleTracks } from "../../utils/streamPrefetcher";
 import { captureError } from "../../utils/errorLog";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
@@ -26,6 +28,8 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
   const { t } = useTranslation();
   const [favorites, setFavorites] = useState<Track[]>([]);
   const scrollRef = useRef<HTMLElement>(null);
+  // One live pins read for the whole liked list, never per row.
+  const pinnedIds = usePinnedIds();
 
   useEffect(() => {
     // loadFavorites swallows + logs its own failures (single error source) —
@@ -268,9 +272,10 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                       </div>
 
                       <div
-                        className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${currentTrack?.id === track.id ? "bg-brand-primary/10 text-brand-text" : "bg-gradient-to-br from-brand-primary/10 to-[#34A853]/10 text-brand-text"}`}
+                        className={`relative w-10 h-10 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${currentTrack?.id === track.id ? "bg-brand-primary/10 text-brand-text" : "bg-gradient-to-br from-brand-primary/10 to-[#34A853]/10 text-brand-text"}`}
                       >
                         <Music className="w-5 h-5 opacity-80" />
+                        {pinnedIds.has(track.id) && <PinBadge size="xs" />}
                       </div>
 
                       <div className="flex-1 min-w-0 flex flex-col justify-center">

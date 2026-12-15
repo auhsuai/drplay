@@ -385,3 +385,52 @@ describe("PremiumCard metadata rejection handling (abort-skip + captureError)", 
     expect(mockedCaptureError).not.toHaveBeenCalled();
   });
 });
+
+describe("PremiumCard pin badge", () => {
+  beforeEach(() => {
+    mockedFetch.mockReset();
+    mockedFetch.mockResolvedValue({
+      title: "Fetched Title",
+      artist: "Fetched Artist",
+      pictureData: null,
+      pictureFormat: undefined,
+    } as never);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders the Pin badge in the cover's top-right corner when pinned", () => {
+    const { container } = render(
+      <PremiumCard {...baseProps({ isPinned: true })} />,
+    );
+
+    const badge = screen.getByTestId("pin-badge");
+    expect(badge.className).toContain("absolute");
+    expect(badge.className).toContain("top-2");
+    expect(badge.className).toContain("right-2");
+    expect(badge.className).toContain("pointer-events-none");
+    expect(badge.className).not.toMatch(/\bbg-/);
+    expect(badge.className).not.toMatch(/\brounded/);
+    expect(badge.className).not.toMatch(/\bp-\d/);
+    const cover = container.querySelector(".aspect-square");
+    expect(cover).not.toBeNull();
+    expect(cover?.contains(badge)).toBe(true);
+  });
+
+  it("omits the Pin badge when unpinned and removes it when isPinned turns false", () => {
+    const { rerender } = render(
+      <PremiumCard {...baseProps({ isPinned: true })} />,
+    );
+    expect(screen.getByTestId("pin-badge")).toBeTruthy();
+
+    rerender(<PremiumCard {...baseProps({ isPinned: false })} />);
+    expect(screen.queryByTestId("pin-badge")).toBeNull();
+  });
+
+  it("omits the Pin badge by default", () => {
+    render(<PremiumCard {...baseProps()} />);
+    expect(screen.queryByTestId("pin-badge")).toBeNull();
+  });
+});

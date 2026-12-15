@@ -8,6 +8,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { SongCard } from "../../MainContent/components/SongCard";
 import { FileListHeader } from "../../MainContent/components/FileListHeader";
 import { useWatchBarProgress } from "../../MainContent/hooks/watchBarProgress";
+import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import { matchesNormalized } from "../../../search/searchEngine";
 import {
   recentDisplayName,
@@ -151,6 +152,9 @@ export function FullRecentView({
   title?: string;
 }) {
   const { t } = useTranslation();
+  // One live pins read for the whole Recent/Recently Added list; rows receive
+  // only the boolean, never a liveQuery subscription of their own.
+  const pinnedIds = usePinnedIds();
   // Why: the header label is shared with HomeTab's "Recent Files" section; the
   // Recently Added view reuses this component and overrides it via the title
   // prop. Undefined title falls back to the translated Recent Files label.
@@ -374,6 +378,7 @@ export function FullRecentView({
                     menuVariant="recent"
                     isCurrent={!!currentTrack && track.id === currentTrack.id}
                     isPlaying={isPlaying}
+                    isPinned={pinnedIds.has(track.id)}
                     // Watch bar = "where the user last was in this file",
                     // supplied by the shared hook for this view's location.
                     watchProgress={watchProgressById.get(track.id)}

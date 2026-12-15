@@ -16,8 +16,13 @@ vi.mock("lucide-react", () => {
     Folder: Stub,
     Repeat: Stub,
     PlusCircle: Stub,
+    Pin: Stub,
   };
 });
+
+vi.mock("../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => new Set<string>(),
+}));
 
 const mocks = vi.hoisted(() => ({
   useHomeData: vi.fn(),

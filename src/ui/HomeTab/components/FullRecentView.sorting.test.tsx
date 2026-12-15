@@ -52,6 +52,10 @@ vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
 }));
 
+vi.mock("../../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => new Set<string>(),
+}));
+
 vi.mock("../../MainContent/components/SongCard", () => ({
   // The mock surfaces the two cells the header must align with: the item id
   // (order assertions) and the Date cell content (real-date display). The

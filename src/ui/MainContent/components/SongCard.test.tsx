@@ -1819,3 +1819,66 @@ describe("SongCard watch-progress bar (Recent Files resume position)", () => {
     expect(screen.queryByTestId(WATCH_PROGRESS_TESTID)).toBeNull();
   });
 });
+
+describe("SongCard pin badge overlay", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders a Pin badge in the top-right of the icon tile when pinned", () => {
+    const { container } = render(
+      <SongCard {...baseProps} item={makeItem()} isPinned />,
+    );
+
+    const badge = screen.getByTestId("pin-badge");
+    expect(badge.className).toContain("absolute");
+    expect(badge.className).toContain("top-1");
+    expect(badge.className).toContain("right-1");
+    expect(badge.className).toContain("pointer-events-none");
+    expect(badge.className).not.toMatch(/\bbg-/);
+    expect(badge.className).not.toMatch(/\brounded/);
+    expect(badge.className).not.toMatch(/\bp-\d/);
+    expect(badge.parentElement?.className).toContain("h-12");
+    expect(badge.parentElement?.className).toContain("relative");
+    expect(badge.querySelector('path[d="M12 17v5"]')).not.toBeNull();
+    // The badge overlays the icon tile, never the bottom-right retry/pause
+    // corner.
+    expect(badge.className).not.toContain("bottom-");
+    expect(
+      container.querySelectorAll('[data-testid="pin-badge"]'),
+    ).toHaveLength(1);
+  });
+
+  it("renders the badge for a pinned folder tile too", () => {
+    render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({ isFolder: true, trackInfo: undefined })}
+        isPinned
+      />,
+    );
+
+    expect(screen.getByTestId("pin-badge")).toBeTruthy();
+    expect(screen.getByTestId("pin-badge").parentElement?.className).toContain(
+      "h-12",
+    );
+  });
+
+  it("does not render a Pin badge when unpinned", () => {
+    render(<SongCard {...baseProps} item={makeItem()} />);
+    expect(screen.queryByTestId("pin-badge")).toBeNull();
+  });
+
+  it("memo: rerender with the same item but a changed isPinned adds/removes the badge", () => {
+    const { rerender } = render(
+      <SongCard {...baseProps} item={makeItem()} isPinned />,
+    );
+    expect(screen.getByTestId("pin-badge")).toBeTruthy();
+
+    rerender(<SongCard {...baseProps} item={makeItem()} isPinned={false} />);
+    expect(screen.queryByTestId("pin-badge")).toBeNull();
+
+    rerender(<SongCard {...baseProps} item={makeItem()} isPinned />);
+    expect(screen.getByTestId("pin-badge")).toBeTruthy();
+  });
+});

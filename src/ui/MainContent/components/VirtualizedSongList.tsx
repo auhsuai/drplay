@@ -9,6 +9,7 @@ import {
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
 import type { SelectionClickModifiers } from "../../../utils/selectionRange";
+import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import { SongCard } from "./SongCard";
 
 // Estimated height of one virtualized row: SongCard (~80px) + pb-3 wrapper (12px).
@@ -128,6 +129,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   ref?: React.Ref<VirtualizedSongListHandle>;
 }) {
   const { t } = useTranslation();
+  // One live pins read for the whole list (My Drive listing + search results);
+  // rows never subscribe to the pin table themselves.
+  const pinnedIds = usePinnedIds();
 
   // --- Position reporting (debounced) -------------------------------------
   // The virtualizer notifies on every observed offset change (many times per
@@ -437,6 +441,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                 onBulkDownloadClick={onBulkDownloadClick}
                 hideMenu={hideRowMenus}
                 hideColumns={hideRowColumns}
+                isPinned={pinnedIds.has(item.id)}
                 watchProgress={watchProgressById?.get(item.id)}
               />
             </div>

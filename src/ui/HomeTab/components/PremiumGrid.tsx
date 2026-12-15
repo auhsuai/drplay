@@ -1,4 +1,5 @@
 import type { Track } from "../../../types";
+import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import { PremiumCard } from "./PremiumCard";
 
 const PREMIUM_GRID_CLASS =
@@ -19,6 +20,9 @@ export function PremiumGrid({
   onOverlayClick?: () => void;
   className?: string;
 }) {
+  // One live pins read per grid/section, threaded down as a boolean so the
+  // cards never open a liveQuery each.
+  const pinnedIds = usePinnedIds();
   return (
     <div className={className}>
       {items.map((track, index) => {
@@ -36,6 +40,7 @@ export function PremiumGrid({
             }}
             token={token}
             isOverlayBtn={isOverlayCard}
+            isPinned={pinnedIds.has(track.id)}
           />
         );
       })}

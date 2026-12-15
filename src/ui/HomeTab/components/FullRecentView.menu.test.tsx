@@ -96,6 +96,10 @@ vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
 }));
 
+vi.mock("../../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => new Set<string>(),
+}));
+
 vi.mock("../../../utils/metadata", () => ({
   getTrackMetadata: mocks.getTrackMetadata,
 }));

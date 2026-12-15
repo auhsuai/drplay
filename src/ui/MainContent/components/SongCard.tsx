@@ -15,6 +15,7 @@ import { formatBytes } from "../../../utils/formatBytes";
 import { isVideoFile } from "../../../utils/audioQuery";
 import { MoreMenu } from "../../components/MoreMenu";
 import type { MoreMenuVariant } from "../../components/MoreMenu";
+import { PinBadge } from "../../components/PinBadge";
 import { formatDuration } from "../utils/formatDuration";
 import {
   LIST_ACTIONS_TRACK,
@@ -64,6 +65,8 @@ interface SongCardProps {
   onSelectionClick?:
     ((id: string, modifiers: SelectionClickModifiers) => boolean) | undefined;
   hideMenu?: boolean;
+  /** True when this Drive item is pinned for the current account. */
+  isPinned?: boolean | undefined;
   // Virtual root ("Root Folders") rows are navigation targets with no real
   // date/size, and the column header is hidden there — so the two "—"
   // placeholders would float with no header above them. When true, both
@@ -184,6 +187,7 @@ export const SongCard = React.memo(
     onEnableSelectionMode,
     onSelectionClick,
     hideMenu,
+    isPinned = false,
     hideColumns = false,
     menuVariant,
     onBulkMoveClick,
@@ -404,6 +408,7 @@ export const SongCard = React.memo(
               ) : (
                 <Music className="w-6 h-6 opacity-80" />
               )}
+              {isPinned && <PinBadge />}
               {isRetryablePlaceholder && (
                 // S9 fix: a SMALL corner BADGE, not a full-cover overlay. The
                 // first cut used `absolute inset-0 opacity-0 group-hover:*`,
@@ -543,6 +548,7 @@ export const SongCard = React.memo(
       prev.isSelectionMode === next.isSelectionMode &&
       prev.isHighlighted === next.isHighlighted &&
       prev.highlightTrigger === next.highlightTrigger &&
+      prev.isPinned === next.isPinned &&
       // The top watch bar's width is derived from watchProgress alone — without
       // this check a position update (e.g. after a replay) would leave the
       // mounted card showing the stale fill.

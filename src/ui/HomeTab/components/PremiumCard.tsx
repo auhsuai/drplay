@@ -5,6 +5,7 @@ import type { CachedMetadata } from "../../../utils/metadata";
 import { Play, Music, Ellipsis } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { captureError } from "../../../utils/errorLog";
+import { PinBadge } from "../../components/PinBadge";
 import {
   useTrackMetadata,
   TRACK_METADATA_DEBOUNCE_MS,
@@ -24,11 +25,13 @@ export function PremiumCard({
   onPlay,
   token,
   isOverlayBtn,
+  isPinned = false,
 }: {
   track: Track;
   onPlay: () => void;
   token: string | null;
   isOverlayBtn?: boolean;
+  isPinned?: boolean | undefined;
 }) {
   const imgRef = useRef<HTMLImageElement>(null);
   const fillColor = getFillColor(track.id);
@@ -123,6 +126,8 @@ export function PremiumCard({
             <Play className="w-5 h-5 ml-1" fill="currentColor" />
           </div>
         )}
+
+        {isPinned && <PinBadge size="md" />}
       </div>
       {!isOverlayBtn && (
         <div className="px-1">

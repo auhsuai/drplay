@@ -9,6 +9,7 @@ import { FullRecentView } from "./components/FullRecentView";
 import { RecentFolderCard } from "./RecentFolderCard";
 import { useHomeData } from "./useHomeData";
 import { toPlaybackTrack } from "./recentView";
+import { usePinnedIds } from "../../hooks/usePinnedIds";
 import { useResponsiveItems } from "../../hooks/useResponsiveItems";
 import { useDriveStore } from "../../store/driveStore";
 import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
@@ -52,6 +53,9 @@ export function HomeTab({
     subtitle,
   } = useHomeData(token);
   const [showFullRecent, setShowFullRecent] = useState(false);
+  // One live pins read for the Jump Back In folder cards; each card receives a
+  // boolean instead of subscribing to the pin table itself.
+  const pinnedIds = usePinnedIds();
   // Independent from showFullRecent: the two full views are mutually exclusive
   // by construction (each grid card routes to exactly one of them), and keeping
   // separate states means Back never has to guess which view it closes.
@@ -267,6 +271,7 @@ export function HomeTab({
                   key={folder.id}
                   folder={folder}
                   onOpenFolder={onOpenFolder}
+                  isPinned={pinnedIds.has(folder.id)}
                 />
               ))}
             </div>

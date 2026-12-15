@@ -19,6 +19,10 @@ vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => {} },
 }));
 
+vi.mock("../../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => new Set<string>(),
+}));
+
 vi.mock("../hooks/useSongCardMetadata", () => ({
   useSongCardMetadata: ({ item }: { item: DriveItem }) => ({
     meta: {

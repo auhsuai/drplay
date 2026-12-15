@@ -1,6 +1,7 @@
 import { Folder } from "lucide-react";
 import type { FolderVisitEntry } from "../../utils/history";
 import { useTranslation } from "react-i18next";
+import { PinBadge } from "../components/PinBadge";
 
 // One "Jump Back In" folder card, extracted verbatim from HomeTab.tsx.
 // Desktop has no mobile snap wrapper — the DOM is byte-identical to the
@@ -8,9 +9,11 @@ import { useTranslation } from "react-i18next";
 export function RecentFolderCard({
   folder,
   onOpenFolder,
+  isPinned = false,
 }: {
   folder: FolderVisitEntry;
   onOpenFolder: (id: string, name: string) => void;
+  isPinned?: boolean | undefined;
 }) {
   const { t } = useTranslation();
   return (
@@ -30,6 +33,7 @@ export function RecentFolderCard({
     >
       <div className="relative w-12 h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors bg-amber-100 dark:bg-amber-900/30 text-amber-500">
         <Folder className="w-6 h-6" fill="currentColor" />
+        {isPinned && <PinBadge />}
       </div>
       <div className="overflow-hidden flex-1 flex flex-col justify-center">
         <h3
