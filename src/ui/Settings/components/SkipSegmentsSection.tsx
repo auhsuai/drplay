@@ -126,28 +126,29 @@ function categoryNameTestId(category: SkipCategory): string {
 const DOT_CLASS = "w-3 h-3 rounded-full shrink-0";
 
 /**
- * 2 rows x 3 columns, indented to the LABEL edge of the child row above it
+ * 3 rows x 2 columns, indented to the LABEL edge of the child row above it
  * (pl-8 + 48px tile + 16px gap = pl-24), so the category names sit under the
  * "Skip these categories" text rather than under its icon — the same
  * relationship the shortcuts panel has between a group label and its commands.
  *
- * The dropdowns are narrower than the shared `OptionDropdown` default (`w-44`)
- * — see `CATEGORY_DROPDOWN_TRIGGER_CLASS` — because three of them have to fit
- * where three switches used to. The grid's own max width is unchanged, so the
- * panel's right edge does not move; only the control inside each cell got
- * narrower.
+ * Two columns keep every category name readable instead of truncating in a
+ * narrow third column. The dropdowns stay narrower than the shared
+ * `OptionDropdown` default (`w-44`) — see `CATEGORY_DROPDOWN_TRIGGER_CLASS` —
+ * and the grid's own max width is unchanged, so the panel's right edge does not
+ * move.
  *
- * The template is split into BASE + indent because another Settings section
- * (the song card's watch bar) wears the same columns. The indent is the one part
- * that is not portable: it is derived from THIS panel's 48px child tile, while a
- * section whose rows start at the page's `px-3` inset needs its own left padding.
- * Everything else — columns, max width, gap, cell box, divider — is shared, so
- * the two matrices cannot drift apart.
+ * The watched-bar grid in another Settings section (the song card) still wears
+ * `CATEGORY_GRID_BASE_CLASS`, which keeps its original 3-column template. Skip's
+ * grid is therefore defined separately: only its column count differs, while max
+ * width, gap, cell box and divider are shared. The indent stays Skip's own:
+ * it is derived from THIS panel's 48px child tile, while a section whose rows
+ * start at the page's `px-3` inset needs its own left padding (`pl-3`).
  */
 export const CATEGORY_GRID_BASE_CLASS =
   "grid grid-cols-3 gap-x-0 max-w-[620px]";
 
-export const CATEGORY_GRID_CLASS = `${CATEGORY_GRID_BASE_CLASS} pl-24`;
+export const CATEGORY_GRID_CLASS =
+  "grid grid-cols-2 gap-x-0 max-w-[620px] pl-24";
 
 /** One cell: dot + name + control, with breathing room before the hairline. */
 export const CATEGORY_CELL_CLASS =
@@ -157,14 +158,18 @@ export const CATEGORY_CELL_CLASS =
  * Column hairline, drawn on the cell and dropped on the LAST column so the grid
  * cannot have a trailing rule. Same `#2f3036` dark token as the shortcut slot
  * divider (`ShortcutsSection.tsx`), which is the only hairline colour this
- * feature may use. The decision is index-based (`index % 3`) instead of a
- * `:nth-child(3n)` variant so every class stays a literal Tailwind can see.
+ * feature may use. The decision is index-based (`index % SKIP_GRID_COLUMNS`)
+ * instead of a `:nth-child` variant so every class stays a literal Tailwind can
+ * see.
  */
 export const CATEGORY_DIVIDER_CLASS =
   "border-r border-gray-200 dark:border-[#2f3036] mr-[18px]";
 
-/** Columns per row in the fixed 2x3 grid; the divider rule keys off this. */
+/** Columns per row in the watched-bar grid; its divider rule keys off this. */
 export const GRID_COLUMNS = 3;
+
+/** Columns per row in the Skip category grid; its divider rule keys off this. */
+const SKIP_GRID_COLUMNS = 2;
 
 /** Folder scope rows and their test ids. */
 const SCOPE_ROW_TESTID = "chapter-scope-row";
@@ -509,7 +514,8 @@ export function SkipSegmentsSection(): React.JSX.Element {
               {SKIP_CATEGORY_ORDER.map((category, index) => {
                 const label = categoryLabel(category);
                 const action = categoryActions[category];
-                const isLastColumn = index % GRID_COLUMNS === GRID_COLUMNS - 1;
+                const isLastColumn =
+                  index % SKIP_GRID_COLUMNS === SKIP_GRID_COLUMNS - 1;
                 return (
                   <div
                     key={category}

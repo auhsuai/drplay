@@ -392,14 +392,29 @@ describe("SkipSegmentsSection — categories", () => {
     );
   });
 
-  it("keeps the 2x3 grid and its column hairlines", () => {
+  it("lays out the category grid in two columns across three rows", () => {
+    renderOpen();
+
+    const classes = screen.getByTestId(GRID).className.split(/\s+/);
+    expect(classes).toContain("grid");
+    expect(classes).toContain("grid-cols-2");
+    expect(classes).toContain("gap-x-0");
+    expect(classes).toContain("max-w-[620px]");
+    expect(classes).toContain("pl-24");
+    expect(classes.filter((token) => token.startsWith("grid-cols-"))).toEqual([
+      "grid-cols-2",
+    ]);
+    expect(classes).not.toContain("grid-cols-3");
+  });
+
+  it("keeps the 2-column, 3-row grid and its column hairlines", () => {
     renderOpen();
 
     const cells = SKIP_CATEGORY_ORDER.map((category) => cellOf(category));
     expect(cells).toHaveLength(6);
-    // The divider is drawn on every cell except the third of each row.
+    // The divider is drawn on every cell except the last (second) of each row.
     SKIP_CATEGORY_ORDER.forEach((_category, index) => {
-      const isLastColumn = index % 3 === 2;
+      const isLastColumn = index % 2 === 1;
       const hasDivider = cells[index]?.className.includes("border-r") ?? false;
       expect(hasDivider).toBe(!isLastColumn);
     });
