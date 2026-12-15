@@ -19,6 +19,8 @@ export interface QueueSelection {
   toggleSelectionMode: () => void;
   exitSelection: () => void;
   toggleSelectAll: () => void;
+  /** Idempotent Ctrl/Cmd+A select-all for the current view. */
+  selectAll: () => void;
   removeSelected: () => void;
 }
 
@@ -201,6 +203,33 @@ export function useQueueSelection(
     setSelectionAnchorId(snapshot.orderedKeys[0] ?? null);
   };
 
+  // Ctrl/Cmd+A: idempotent select-all of the current view. Unlike the
+  // toolbar toggle it never clears an already-complete selection, keeps
+  // hidden selections outside the current scope (same WYSIWYG boundary as
+  // toggleSelectAll), enters selection mode when there is something to
+  // select, and anchors the first display row for the next Shift range.
+  // Empty scope is a no-op: no selection mode, no anchor change.
+  const selectAll = useCallback(() => {
+    const snapshot = selectionSnapshotRef.current;
+    const keys = snapshot.orderedKeys;
+    if (keys.length === 0) return;
+    setSelected((prev) => {
+      let missing = false;
+      for (const key of keys) {
+        if (!prev.has(key)) {
+          missing = true;
+          break;
+        }
+      }
+      if (!missing) return prev;
+      const next = new Set(prev);
+      for (const key of keys) next.add(key);
+      return next;
+    });
+    setSelectionMode(true);
+    setSelectionAnchorId(keys[0] ?? null);
+  }, []);
+
   const removeSelected = () => {
     if (selected.size === 0) return;
     removeTracksFromQueue([...selected]);
@@ -225,6 +254,7 @@ export function useQueueSelection(
     toggleSelectionMode,
     exitSelection,
     toggleSelectAll,
+    selectAll,
     removeSelected,
   };
 }
