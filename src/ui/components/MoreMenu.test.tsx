@@ -35,6 +35,9 @@ const mocks = vi.hoisted(() => ({
   getPlaylists: vi.fn(),
   addTrackToPlaylist: vi.fn(),
   emitPlayerUi: vi.fn(),
+  pinItem: vi.fn(),
+  unpinItem: vi.fn(),
+  pinnedIds: new Set<string>(),
 }));
 
 vi.mock("react-i18next", () => {
@@ -103,6 +106,16 @@ vi.mock("../../utils/playlists", () => ({
   getPlaylists: mocks.getPlaylists,
   addTrackToPlaylist: mocks.addTrackToPlaylist,
 }));
+// Pin UI is integration-tested against the real Dexie pin table in
+// MoreMenu.pin.test.tsx; here the pin store is a simple in-memory set so the
+// menu-row assertions stay synchronous and independent of liveQuery.
+vi.mock("../../hooks/usePinnedIds", () => ({
+  usePinnedIds: () => new Set(mocks.pinnedIds),
+}));
+vi.mock("../../utils/pins", () => ({
+  pinItem: mocks.pinItem,
+  unpinItem: mocks.unpinItem,
+}));
 
 function makeTrack(over: Partial<Track> = {}): Track {
   return {
@@ -165,6 +178,15 @@ function menuItemNames(): string[] {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.pinnedIds.clear();
+  mocks.pinItem.mockImplementation((id: string) => {
+    mocks.pinnedIds.add(id);
+    return Promise.resolve(true);
+  });
+  mocks.unpinItem.mockImplementation((id: string) => {
+    mocks.pinnedIds.delete(id);
+    return Promise.resolve(true);
+  });
   mocks.getPlaylists.mockResolvedValue([]);
   mocks.driveApi.deleteFile.mockResolvedValue({
     id: "track-1",
@@ -193,7 +215,7 @@ describe("MoreMenu recent variant", () => {
     expect(screen.getByRole("button", { name: "More actions" })).toBeTruthy();
   });
 
-  it("shows exactly 5 curated items (Delete / Download file / Copy link / Add to playlist / Show file location) and no Select Multiple or Move to", () => {
+  it("shows exactly 6 curated items (Delete / Download file / Copy link / Pin to top / Add to playlist / Show file location) and no Select Multiple or Move to", () => {
     render(
       <MoreMenu
         variant="recent"
@@ -208,6 +230,7 @@ describe("MoreMenu recent variant", () => {
       "Copy link",
       "Delete",
       "Download file",
+      "Pin to top",
       "Show file location",
     ]);
     expect(
@@ -233,6 +256,7 @@ describe("MoreMenu recent variant", () => {
       "Add to playlist",
       "Copy link",
       "Download file",
+      "Pin to top",
       "Show file location",
     ]);
   });
@@ -244,6 +268,7 @@ describe("MoreMenu recent variant", () => {
       "Add to playlist",
       "Copy link",
       "Download file",
+      "Pin to top",
       "Show file location",
     ]);
   });
@@ -495,7 +520,7 @@ describe("MoreMenu sidebarPlaylist variant", () => {
 });
 
 describe("MoreMenu default variant regression (file list)", () => {
-  it("keeps the original 6 items (Select Multiple / Add to Queue / Move to / Delete / Download / Add to playlist) plus Skip segments and Copy link", () => {
+  it("keeps the original 6 items (Select Multiple / Add to Queue / Move to / Delete / Download / Add to playlist) plus Skip segments, Copy link and Pin to top", () => {
     render(
       <MoreMenu track={makeTrack()} driveItem={makeDriveItem()} token="tok" />,
     );
@@ -507,6 +532,7 @@ describe("MoreMenu default variant regression (file list)", () => {
       "Delete",
       "Download file",
       "Move to…",
+      "Pin to top",
       "Select multiple items",
       "Skip segments…",
     ]);
@@ -529,6 +555,7 @@ describe("MoreMenu default variant regression (file list)", () => {
       "Delete",
       "Download file",
       "Move to…",
+      "Pin to top",
       "Select multiple items",
       "Skip segments…",
     ]);
@@ -597,6 +624,187 @@ describe("MoreMenu default variant add-to-queue item", () => {
     expect(
       within(menuEl()).queryByRole("menuitem", { name: "Add to queue" }),
     ).toBeNull();
+  });
+});
+
+describe("MoreMenu Pin to top item", () => {
+  const closed = (): boolean =>
+    document.body.querySelector('[role="menu"]') === null;
+
+  it("pins a Drive file from the default menu, closes, and shows Unpin on reopen", async () => {
+    const onClose = vi.fn();
+    render(
+      <MoreMenu
+        track={makeTrack()}
+        driveItem={makeDriveItem()}
+        token="tok"
+        onClose={onClose}
+      />,
+    );
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", { name: "Pin to top" }),
+    );
+    await waitFor(() => {
+      expect(mocks.pinItem).toHaveBeenCalledWith("track-1");
+    });
+    expect(mocks.unpinItem).not.toHaveBeenCalled();
+    await waitFor(() => {
+      expect(closed()).toBe(true);
+    });
+    expect(onClose).toHaveBeenCalled();
+
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", { name: "Unpin from top" }),
+    );
+    await waitFor(() => {
+      expect(mocks.unpinItem).toHaveBeenCalledWith("track-1");
+    });
+    await waitFor(() => {
+      expect(closed()).toBe(true);
+    });
+
+    openTrigger();
+    expect(
+      within(menuEl()).getByRole("menuitem", { name: "Pin to top" }),
+    ).toBeTruthy();
+  });
+
+  it("shows Pin for a Drive folder without token or trackInfo and pins the folder id", async () => {
+    render(
+      <MoreMenu
+        driveItem={makeDriveItem({
+          id: "folder-9",
+          title: "Folder",
+          isFolder: true,
+          trackInfo: undefined,
+        })}
+      />,
+    );
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", { name: "Pin to top" }),
+    );
+    await waitFor(() => {
+      expect(mocks.pinItem).toHaveBeenCalledWith("folder-9");
+    });
+    expect(mocks.unpinItem).not.toHaveBeenCalled();
+  });
+
+  it("shows Pin/Unpin in the recent variant for files and folders", async () => {
+    render(
+      <MoreMenu
+        variant="recent"
+        track={makeTrack()}
+        driveItem={makeDriveItem()}
+        token="tok"
+      />,
+    );
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", { name: "Pin to top" }),
+    );
+    await waitFor(() => {
+      expect(mocks.pinItem).toHaveBeenCalledWith("track-1");
+    });
+    await waitFor(() => {
+      expect(closed()).toBe(true);
+    });
+
+    openTrigger();
+    expect(
+      within(menuEl()).getByRole("menuitem", { name: "Unpin from top" }),
+    ).toBeTruthy();
+    cleanup();
+
+    render(
+      <MoreMenu
+        variant="recent"
+        driveItem={makeDriveItem({
+          id: "folder-r",
+          title: "Folder",
+          isFolder: true,
+          trackInfo: undefined,
+        })}
+      />,
+    );
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", { name: "Pin to top" }),
+    );
+    await waitFor(() => {
+      expect(mocks.pinItem).toHaveBeenCalledWith("folder-r");
+    });
+  });
+
+  it("does not render Pin when the id is empty/blank, while other rows still render", () => {
+    render(
+      <MoreMenu
+        driveItem={makeDriveItem({ id: "", trackInfo: undefined })}
+        token="tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Pin to top" }),
+    ).toBeNull();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Unpin from top" }),
+    ).toBeNull();
+    expect(
+      within(menuEl()).getByRole("menuitem", { name: "Delete" }),
+    ).toBeTruthy();
+    cleanup();
+
+    render(<MoreMenu track={makeTrack({ id: "   " })} />);
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Pin to top" }),
+    ).toBeNull();
+    expect(
+      within(menuEl()).getByRole("menuitem", { name: "Download file" }),
+    ).toBeTruthy();
+  });
+
+  it.each(["playlist", "queue", "playerbar"] as const)(
+    "never shows the Drive-item Pin row in the %s variant",
+    (variant) => {
+      mocks.pinnedIds.add("track-1");
+      render(
+        <MoreMenu
+          variant={variant}
+          track={makeTrack()}
+          driveItem={makeDriveItem()}
+          token="tok"
+          onRemoveFromPlaylist={vi.fn()}
+          onRemoveFromQueue={vi.fn()}
+          onToggleQueue={vi.fn()}
+        />,
+      );
+      openTrigger();
+      expect(
+        within(menuEl()).queryByRole("menuitem", { name: "Pin to top" }),
+      ).toBeNull();
+      expect(
+        within(menuEl()).queryByRole("menuitem", { name: "Unpin from top" }),
+      ).toBeNull();
+    },
+  );
+
+  it("never adds a second Drive-item Pin row to the sidebarPlaylist variant", () => {
+    mocks.pinnedIds.add("track-1");
+    render(
+      <MoreMenu
+        variant="sidebarPlaylist"
+        playlist={makePlaylist()}
+        track={makeTrack()}
+        driveItem={makeDriveItem()}
+        token="tok"
+      />,
+    );
+    openTrigger();
+    expect(menuItemNames()).toEqual(["Delete", "Rename", "Pin to top"]);
   });
 });
 
@@ -818,11 +1026,13 @@ describe("MoreMenu WAI-ARIA roles + keyboard navigation (P2-08)", () => {
     pressOnActive("ArrowDown");
     expect(document.activeElement).toBe(items[3]); // Show file location
     pressOnActive("ArrowDown");
-    expect(document.activeElement).toBe(items[4]); // Add to playlist (last)
+    expect(document.activeElement).toBe(items[4]); // Pin to top
+    pressOnActive("ArrowDown");
+    expect(document.activeElement).toBe(items[5]); // Add to playlist (last)
     pressOnActive("ArrowDown"); // last -> first
     expect(document.activeElement).toBe(items[0]);
     pressOnActive("ArrowUp"); // first -> last
-    expect(document.activeElement).toBe(items[4]);
+    expect(document.activeElement).toBe(items[5]);
   });
 
   it("Home/End jump to the first/last enabled item", () => {
@@ -831,7 +1041,7 @@ describe("MoreMenu WAI-ARIA roles + keyboard navigation (P2-08)", () => {
     const items = menuItems();
 
     pressOnActive("End");
-    expect(document.activeElement).toBe(items[4]);
+    expect(document.activeElement).toBe(items[5]);
     pressOnActive("Home");
     expect(document.activeElement).toBe(items[0]);
   });

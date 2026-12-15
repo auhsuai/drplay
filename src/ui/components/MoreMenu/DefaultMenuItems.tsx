@@ -13,6 +13,7 @@ import { emitPlayerUi } from "../../../player/playerUiBus";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
+import { PinMenuItem } from "./PinMenuItem";
 
 interface DefaultMenuItemsProps {
   track?: Track | undefined;
@@ -201,6 +202,15 @@ export function DefaultMenuItems({
           t={t}
         />
       )}
+
+      {/* Pin is local (plus sync), so it is gated on the row's own id, NOT the
+          token — folder rows without trackInfo still pin/unpin their id. */}
+      <PinMenuItem
+        itemId={copyLinkId}
+        setIsOpen={setIsOpen}
+        onClose={onClose}
+        t={t}
+      />
     </>
   );
 }

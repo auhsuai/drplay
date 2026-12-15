@@ -4,6 +4,7 @@ import type { DriveItem } from "../../../types";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
+import { PinMenuItem } from "./PinMenuItem";
 
 interface RecentMenuItemsProps {
   track?: Track | undefined;
@@ -32,6 +33,10 @@ export function RecentMenuItems({
   onClose,
   t,
 }: RecentMenuItemsProps) {
+  // Same single id as the other Drive-item rows: folder rows in Recent carry
+  // only driveItem.id (no trackInfo), file rows carry it in driveItem/track.
+  const pinId = driveItem?.id ?? track?.id;
+
   return (
     <>
       {driveItem && token && (
@@ -75,6 +80,13 @@ export function RecentMenuItems({
           />
         </>
       )}
+
+      <PinMenuItem
+        itemId={pinId}
+        setIsOpen={setIsOpen}
+        onClose={onClose}
+        t={t}
+      />
     </>
   );
 }
