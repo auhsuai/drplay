@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
 import { Check, Music } from "lucide-react";
 import type { Track } from "../../types";
 import type { SelectionClickModifiers } from "../../utils/selectionRange";
@@ -95,6 +96,11 @@ export function QueueRow({
     size: track.size ?? 0,
     loaded: false,
   });
+  const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
+  const [contextMenuPos, setContextMenuPos] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
 
   const onMetadata = useCallback(
     (metadata: CachedMetadata) => {
@@ -157,6 +163,15 @@ export function QueueRow({
   // SongCard title parity (no flash state in the queue): brand when current,
   // brand on hover.
   const titleClass = `font-semibold text-[15px] transition-colors truncate leading-tight mb-0.5 ${isCurrent ? "text-brand-text!" : "text-gray-800 dark:text-gray-200"} group-hover:text-brand-text`;
+
+  const handleContextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
+    // Selection mode hides the row menu (same as the trigger path); leaving
+    // the native menu untouched there mirrors SongCard's hideMenu guard.
+    if (selectionMode) return;
+    e.preventDefault();
+    setContextMenuPos({ x: e.clientX, y: e.clientY });
+    setIsContextMenuOpen(true);
+  };
 
   const content = (
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events -- QR-2: keyboard activation is owned by the QueueList listbox (aria-activedescendant + Enter/Space -> activate); the card is not an independent control or tab stop. Mouse-only click here.
@@ -267,18 +282,26 @@ export function QueueRow({
         disableRemoveFromQueue={isCurrent}
         onRemoveFromQueue={onRemoveFromQueue}
         onRemoveFolderFromQueue={onRemoveFolderFromQueue}
+        forceOpen={isContextMenuOpen}
+        onClose={() => {
+          setIsContextMenuOpen(false);
+          setContextMenuPos(null);
+        }}
+        anchorPoint={contextMenuPos}
       />
     </div>
   );
 
   if (isCurrent) {
     return (
+      // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- QR-2: keyboard focus/activation is owned by the QueueList grid (aria-activedescendant + Enter/Space), not the row; no tabIndex so click focus stays on the grid owner. Right-click menu is pointer-only (SongCard parity).
       <div
         data-testid="queue-row"
         role="gridcell"
         aria-current="true"
         className="group relative w-full rounded-xl cursor-default"
         style={{ height: QUEUE_ROW_HEIGHT }}
+        onContextMenu={handleContextMenu}
       >
         {content}
         {menu}
@@ -287,11 +310,13 @@ export function QueueRow({
   }
 
   return (
+    // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- QR-2: keyboard focus/activation is owned by the QueueList grid (aria-activedescendant + Enter/Space), not the row; no tabIndex so click focus stays on the grid owner. Right-click menu is pointer-only (SongCard parity).
     <div
       data-testid="queue-row"
       role="gridcell"
       className="group relative w-full rounded-xl cursor-pointer"
       style={{ height: QUEUE_ROW_HEIGHT }}
+      onContextMenu={handleContextMenu}
     >
       {content}
       {menu}
