@@ -62,6 +62,8 @@ describe("upload locale parity (en vs vi)", () => {
     expect(enKeys.length).toBeGreaterThan(30);
     expect(enKeys).toContain("upload.errors.unknown");
     expect(enKeys).toContain("settings.upload_streams");
+    expect(enKeys).toContain("settings.upload_conflict_label");
+    expect(enKeys).toContain("settings.upload_conflict_desc");
   });
 
   it("declares exactly the same keys in both locales", () => {

@@ -2,19 +2,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_UPLOAD_CHUNK_MIB,
+  DEFAULT_UPLOAD_CONFLICT_MODE,
   DEFAULT_UPLOAD_STREAMS,
   MAX_UPLOAD_STREAMS,
   MIN_UPLOAD_STREAMS,
   UPLOAD_CHUNK_OPTIONS,
+  UPLOAD_CONFLICT_MODES,
   UPLOAD_RAM_BUDGET_BYTES,
   effectiveChunkBytes,
   getUploadChunkMib,
+  getUploadConflictMode,
   getUploadStreams,
   setUploadChunkMib,
+  setUploadConflictMode,
   setUploadStreams,
   uploadChunkBytes,
+  type UploadConflictMode,
 } from "./uploadSettings";
-import { UPLOAD_CHUNK_MIB_KEY, UPLOAD_STREAMS_KEY } from "./storageKeys";
+import {
+  UPLOAD_CHUNK_MIB_KEY,
+  UPLOAD_CONFLICT_MODE_KEY,
+  UPLOAD_STREAMS_KEY,
+} from "./storageKeys";
 
 const MIB = 1024 * 1024;
 
@@ -112,6 +121,70 @@ describe("uploadSettings — chunk size", () => {
     expect(uploadChunkBytes()).toBe(DEFAULT_UPLOAD_CHUNK_MIB * MIB);
     setUploadChunkMib(32);
     expect(uploadChunkBytes()).toBe(32 * MIB);
+  });
+});
+
+describe("uploadSettings — conflict mode", () => {
+  it("defaults to asking each time when nothing is stored", () => {
+    expect(DEFAULT_UPLOAD_CONFLICT_MODE).toBe("ask");
+    expect(UPLOAD_CONFLICT_MODES).toEqual([
+      "ask",
+      "skip",
+      "replace",
+      "keepBoth",
+    ]);
+    expect(getUploadConflictMode()).toBe("ask");
+  });
+
+  it("round-trips every valid mode through storage", () => {
+    for (const mode of UPLOAD_CONFLICT_MODES) {
+      setUploadConflictMode(mode);
+      expect(localStorage.getItem(UPLOAD_CONFLICT_MODE_KEY)).toBe(mode);
+      expect(getUploadConflictMode()).toBe(mode);
+    }
+  });
+
+  it("falls back to ask for missing or garbage values", () => {
+    for (const raw of ["", "garbage", "ASK", '"skip"', "keepboth"]) {
+      localStorage.setItem(UPLOAD_CONFLICT_MODE_KEY, raw);
+      expect(getUploadConflictMode()).toBe("ask");
+    }
+  });
+
+  it("never persists an invalid mode from the setter", () => {
+    setUploadConflictMode("replace");
+    expect(getUploadConflictMode()).toBe("replace");
+    setUploadConflictMode("bogus" as UploadConflictMode);
+    expect(localStorage.getItem(UPLOAD_CONFLICT_MODE_KEY)).toBe("ask");
+    expect(getUploadConflictMode()).toBe("ask");
+  });
+
+  it("stays independent from streams and chunk size", () => {
+    setUploadStreams(6);
+    setUploadChunkMib(16);
+    setUploadConflictMode("keepBoth");
+
+    expect(getUploadStreams()).toBe(6);
+    expect(getUploadChunkMib()).toBe(16);
+    expect(getUploadConflictMode()).toBe("keepBoth");
+
+    setUploadConflictMode("skip");
+    expect(getUploadStreams()).toBe(6);
+    expect(getUploadChunkMib()).toBe(16);
+  });
+
+  it("does not crash when localStorage throws (privacy mode)", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("full", "QuotaExceededError");
+    });
+    expect(getUploadConflictMode()).toBe(DEFAULT_UPLOAD_CONFLICT_MODE);
+    expect(() => {
+      setUploadConflictMode("skip");
+    }).not.toThrow();
+    expect(captureErrorMock).toHaveBeenCalled();
   });
 });
 

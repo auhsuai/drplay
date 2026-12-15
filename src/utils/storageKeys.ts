@@ -29,6 +29,10 @@ export const REFRESH_TOKEN_NEWER_KEY = "drplay_refresh_token_newer";
 // clamped on read — a hand-edited or stale value must never break an upload.
 export const UPLOAD_STREAMS_KEY = "drplay_upload_streams";
 export const UPLOAD_CHUNK_MIB_KEY = "drplay_upload_chunk_mib";
+// What to do when an uploaded file collides with a name already in the folder:
+// "ask" (default, one dialog per batch) | "skip" | "replace" | "keepBoth".
+// Device-local like the queue knobs above — never synced.
+export const UPLOAD_CONFLICT_MODE_KEY = "drplay_upload_conflict_mode";
 
 export function getCurrentUserEmail(): string {
   try {

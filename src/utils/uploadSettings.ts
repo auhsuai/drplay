@@ -1,5 +1,6 @@
 import {
   UPLOAD_CHUNK_MIB_KEY,
+  UPLOAD_CONFLICT_MODE_KEY,
   UPLOAD_STREAMS_KEY,
   safeLocalStorageGet,
   safeLocalStorageSet,
@@ -30,6 +31,16 @@ export const MAX_UPLOAD_STREAMS = 8;
 export const UPLOAD_CHUNK_OPTIONS = [8, 16, 32] as const;
 export const DEFAULT_UPLOAD_CHUNK_MIB = 8;
 
+/** How the upload flow should handle a file whose name already exists. */
+export const UPLOAD_CONFLICT_MODES = [
+  "ask",
+  "skip",
+  "replace",
+  "keepBoth",
+] as const;
+export type UploadConflictMode = (typeof UPLOAD_CONFLICT_MODES)[number];
+export const DEFAULT_UPLOAD_CONFLICT_MODE: UploadConflictMode = "ask";
+
 /** Upper bound for `chunk × streams`, in bytes. */
 export const UPLOAD_RAM_BUDGET_BYTES = 256 * 1024 * 1024;
 
@@ -58,6 +69,13 @@ function clampStreams(value: number): number {
 
 function isChunkOption(value: number): boolean {
   return (UPLOAD_CHUNK_OPTIONS as readonly number[]).includes(value);
+}
+
+function isUploadConflictMode(value: unknown): value is UploadConflictMode {
+  return (
+    typeof value === "string" &&
+    (UPLOAD_CONFLICT_MODES as readonly string[]).includes(value)
+  );
 }
 
 /** Number of files uploaded concurrently, always within 1..8. */
@@ -90,6 +108,28 @@ export function setUploadChunkMib(n: number): void {
     UPLOAD_CHUNK_MIB_KEY,
     String(next),
     "upload-chunk-write",
+    LOG_SOURCE,
+  );
+}
+
+/** Stored conflict policy; missing/garbage values degrade to "ask". */
+export function getUploadConflictMode(): UploadConflictMode {
+  const raw = safeLocalStorageGet(
+    UPLOAD_CONFLICT_MODE_KEY,
+    "upload-conflict-mode-read",
+    LOG_SOURCE,
+  );
+  if (raw === null) return DEFAULT_UPLOAD_CONFLICT_MODE;
+  const trimmed = raw.trim();
+  return isUploadConflictMode(trimmed) ? trimmed : DEFAULT_UPLOAD_CONFLICT_MODE;
+}
+
+export function setUploadConflictMode(mode: UploadConflictMode): void {
+  const next = isUploadConflictMode(mode) ? mode : DEFAULT_UPLOAD_CONFLICT_MODE;
+  safeLocalStorageSet(
+    UPLOAD_CONFLICT_MODE_KEY,
+    next,
+    "upload-conflict-mode-write",
     LOG_SOURCE,
   );
 }

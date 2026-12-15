@@ -41,6 +41,7 @@ import {
   REFRESH_TOKEN_NEWER_KEY,
   TOKEN_TIME_KEY,
   UPLOAD_CHUNK_MIB_KEY,
+  UPLOAD_CONFLICT_MODE_KEY,
   UPLOAD_STREAMS_KEY,
   USER_EMAIL_KEY,
   getCurrentUserEmail,
@@ -310,9 +311,9 @@ export const TOKEN_KEYS: readonly string[] = [
 ];
 
 /**
- * §4.2 MACHINE-ONLY — 24 measured keys + this feature's 5 configuration keys +
- * the 7 bookkeeping keys of `./syncState` (stamps, snapshot, dirty flags,
- * status, ETag cache) — 36 in total.
+ * §4.2 MACHINE-ONLY — 24 measured keys + the upload conflict preference + this
+ * feature's 5 configuration keys + the 7 bookkeeping keys of `./syncState`
+ * (stamps, snapshot, dirty flags, status, ETag cache) — 37 in total.
  *
  * This list is DOCUMENTATION + a test oracle, not the security boundary (the
  * boundary is `SYNCABLE_SETTING_KEYS`: a key that is not on the allowlist can
@@ -334,6 +335,7 @@ export const MACHINE_KEYS: readonly string[] = [
   "drplay_download_path",
   UPLOAD_STREAMS_KEY,
   UPLOAD_CHUNK_MIB_KEY,
+  UPLOAD_CONFLICT_MODE_KEY,
   "drplay_last_session",
   "drplay_queue",
   "drplay_playmode",

@@ -36,6 +36,7 @@ import {
   isWatchBarLocationVisible,
   isWatchBarMediaVisible,
 } from "../displaySettings";
+import { UPLOAD_CONFLICT_MODE_KEY } from "../storageKeys";
 
 const NOW_ISO = "2026-12-13T00:00:00.000Z";
 
@@ -214,10 +215,10 @@ describe("sync enabled / mode / category switches", () => {
       SYNC_MODE_KEY,
       ...Object.values(SYNC_CATEGORY_KEYS),
     ];
-    // 24 measured §4.2 keys + this feature's 5 configuration keys + its 7
-    // bookkeeping keys (`./syncState`).
+    // 24 measured §4.2 keys + the upload conflict preference + this feature's
+    // 5 configuration keys + its 7 bookkeeping keys (`./syncState`).
     expect(MACHINE_KEYS).toHaveLength(
-      24 + configKeys.length + SYNC_STATE_KEYS.length,
+      25 + configKeys.length + SYNC_STATE_KEYS.length,
     );
     for (const key of SYNC_STATE_KEYS) {
       // A cloud copy of this device's snapshot/dirty flags would let the other
@@ -231,6 +232,12 @@ describe("sync enabled / mode / category switches", () => {
       expect(SYNCABLE_SETTING_KEYS).not.toContain(key);
       expect(MACHINE_KEYS).toContain(key);
     }
+  });
+
+  it("keeps the upload conflict preference machine-only, never syncable", () => {
+    expect(UPLOAD_CONFLICT_MODE_KEY).toBe("drplay_upload_conflict_mode");
+    expect(SYNCABLE_SETTING_KEYS).not.toContain(UPLOAD_CONFLICT_MODE_KEY);
+    expect(MACHINE_KEYS).toContain(UPLOAD_CONFLICT_MODE_KEY);
   });
 });
 

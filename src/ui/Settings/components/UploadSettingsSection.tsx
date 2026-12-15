@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Download, FolderOpen, Gauge, Layers } from "lucide-react";
+import { Download, Files, FolderOpen, Gauge, Layers } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { UploadChunkDropdown } from "./UploadChunkDropdown";
+import { UploadConflictDropdown } from "./UploadConflictDropdown";
 import {
   SETTINGS_GROUP_CLASS,
   SETTINGS_ROW_CLASS,
@@ -20,7 +21,8 @@ import {
 
 /**
  * The section that owns every transfer setting (P7): where downloads land, how
- * many files upload at once, and how big one chunk is.
+ * many files upload at once, how big one chunk is, and how duplicate names
+ * are handled.
  *
  * The download-location row USED to live in "Preferences". It moved here, not
  * copied: one `useDownloadPathSetting` instance, one row, one dialog. It is the
@@ -30,10 +32,12 @@ import {
  *
  * Layout is the settings page's shared row shape (`SETTINGS_ROW_CLASS`) — a
  * 48px tinted tile, a label, and the control on the right, all on the same
- * 12px inset as every other group. No hint line under the transfer rows: the
- * queue lowers the chunk itself when `chunk × streams` would exceed its RAM
+ * 12px inset as every other group. No hint line under the streams/chunk rows:
+ * the queue lowers the chunk itself when `chunk × streams` would exceed its RAM
  * budget, so the note that used to explain that trade-off described something
- * the user cannot act on here.
+ * the user cannot act on here. The conflict row is the one deliberate
+ * exception: its description states that fixed choices auto-apply and “Ask
+ * each time” is once per batch.
  *
  * ## Streams: an editable number, not a stepper-only widget
  *
@@ -223,6 +227,27 @@ export function UploadSettingsSection() {
 
         <div className="shrink-0">
           <UploadChunkDropdown />
+        </div>
+      </div>
+
+      <div className={SETTINGS_ROW_CLASS}>
+        <div className="flex items-center gap-4 min-w-0">
+          <div className={TILE_CLASS}>
+            <Files aria-hidden="true" className={ICON_CLASS} />
+          </div>
+          <div className="min-w-0">
+            <p className={LABEL_CLASS}>{t("settings.upload_conflict_label")}</p>
+            <p
+              data-testid="upload-conflict-description"
+              className="text-sm text-gray-500 dark:text-gray-400 max-w-[260px] sm:max-w-[420px] leading-snug"
+            >
+              {t("settings.upload_conflict_desc")}
+            </p>
+          </div>
+        </div>
+
+        <div className="shrink-0">
+          <UploadConflictDropdown />
         </div>
       </div>
     </div>

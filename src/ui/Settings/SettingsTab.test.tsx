@@ -143,6 +143,7 @@ vi.mock("../../hooks/useAccountSyncState", () => ({
 const uploadSettingsMocks = vi.hoisted(() => ({
   setUploadStreams: vi.fn(),
   setUploadChunkMib: vi.fn(),
+  setUploadConflictMode: vi.fn(),
 }));
 vi.mock("../../utils/uploadSettings", async () => {
   const actual = await vi.importActual<
@@ -157,6 +158,12 @@ vi.mock("../../utils/uploadSettings", async () => {
     setUploadChunkMib: (n: number) => {
       uploadSettingsMocks.setUploadChunkMib(n);
       actual.setUploadChunkMib(n);
+    },
+    setUploadConflictMode: (
+      mode: Parameters<typeof actual.setUploadConflictMode>[0],
+    ) => {
+      uploadSettingsMocks.setUploadConflictMode(mode);
+      actual.setUploadConflictMode(mode);
     },
   };
 });
@@ -474,6 +481,7 @@ describe("SettingsTab upload transfer settings", () => {
     captureErrorMocks.captureError.mockReset();
     uploadSettingsMocks.setUploadStreams.mockClear();
     uploadSettingsMocks.setUploadChunkMib.mockClear();
+    uploadSettingsMocks.setUploadConflictMode.mockClear();
   });
 
   function streamsInput(): HTMLInputElement {
@@ -640,6 +648,30 @@ describe("SettingsTab upload transfer settings", () => {
       screen.getByRole("button", { name: en.settings.upload_chunk_size })
         .textContent,
     ).toContain("16 MiB");
+  });
+
+  it("renders the conflict dropdown with visible auto-apply copy and saves a fixed mode", () => {
+    render(<SettingsTab {...baseProps} />);
+
+    expect(screen.getByText(en.settings.upload_conflict_desc)).toBeTruthy();
+    const trigger = screen.getByRole("button", {
+      name: en.settings.upload_conflict_label,
+    });
+    expect(trigger.textContent).toContain(en.settings.upload_conflict_ask);
+
+    fireEvent.click(trigger);
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.upload_conflict_skip }),
+    );
+
+    expect(uploadSettingsMocks.setUploadConflictMode).toHaveBeenCalledWith(
+      "skip",
+    );
+    expect(localStorage.getItem("drplay_upload_conflict_mode")).toBe("skip");
+    expect(
+      screen.getByRole("button", { name: en.settings.upload_conflict_label })
+        .textContent,
+    ).toContain(en.settings.upload_conflict_skip);
   });
 });
 
