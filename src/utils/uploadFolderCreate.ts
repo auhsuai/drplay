@@ -1,5 +1,10 @@
 import { createFolder } from "./driveFiles";
 import { captureError } from "./errorLog";
+import { findFolderMergeTarget } from "./uploadConflictRules";
+import {
+  listDriveChildEntries,
+  type DriveLookupEntry,
+} from "./uploadDriveLookup";
 import { fileNameOf, parentDirOf } from "./uploadFolderPlan";
 import {
   persistFolderMap,
@@ -124,6 +129,11 @@ export async function createFolderTree(
   const pending = ordered.filter((dir) => map[dir] === undefined);
   if (pending.length === 0) return map;
 
+  // One child listing per target parent for this run: sibling directories share
+  // the same parent, so the second one reuses the cached listing. Cache entry
+  // data is never persisted - only the folder ids are.
+  const listingsByParent = new Map<string, DriveLookupEntry[]>();
+
   for (const dir of pending) {
     const parentDir = parentDirOf(dir);
     const targetParent = parentDir === "" ? parentId : map[parentDir];
@@ -138,8 +148,21 @@ export async function createFolderTree(
     }
 
     try {
-      const folder = await createFolder(token, fileNameOf(dir), targetParent);
-      map[dir] = folder.id;
+      const dirName = fileNameOf(dir);
+      let existingEntries = listingsByParent.get(targetParent);
+      if (existingEntries === undefined) {
+        existingEntries = await listDriveChildEntries(token, targetParent);
+        listingsByParent.set(targetParent, existingEntries);
+      }
+      const existingFolder = findFolderMergeTarget(existingEntries, dirName);
+      if (existingFolder !== null) {
+        // A folder of the same name already lives in the destination: reuse it
+        // (recursive merge) instead of creating a second folder on Drive.
+        map[dir] = existingFolder.id;
+      } else {
+        const folder = await createFolder(token, dirName, targetParent);
+        map[dir] = folder.id;
+      }
       createdDirs.push(dir);
     } catch (err: unknown) {
       void captureError({

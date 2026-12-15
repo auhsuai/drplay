@@ -3,6 +3,7 @@ import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../db/db";
 import { captureError } from "./errorLog";
+import { FOLDER_MIME } from "./driveTypes";
 import { USER_EMAIL_KEY } from "./storageKeys";
 import { UPLOAD_SESSION_TTL_MS } from "./uploadSessionStore";
 import {
@@ -11,6 +12,7 @@ import {
   createFolderTree,
   withMissingAncestors,
 } from "./uploadFolderCreate";
+import type { DriveLookupEntry } from "./uploadDriveLookup";
 
 // Drive has no "upload this folder" call, so a folder upload is: create each
 // directory, remember relDir -> folderId, then upload every file into its own
@@ -21,14 +23,25 @@ import {
 
 type FolderItem = { id: string; name: string; mimeType: string };
 
-const { createFolderMock } = vi.hoisted(() => ({
+const { createFolderMock, listDriveChildEntriesMock } = vi.hoisted(() => ({
   createFolderMock:
     vi.fn<
       (token: string, name: string, parentId: string) => Promise<FolderItem>
     >(),
+  listDriveChildEntriesMock:
+    vi.fn<
+      (
+        token: string,
+        parentId: string,
+        options?: { name?: string; folderOnly?: boolean; signal?: AbortSignal },
+      ) => Promise<DriveLookupEntry[]>
+    >(),
 }));
 
 vi.mock("./driveFiles", () => ({ createFolder: createFolderMock }));
+vi.mock("./uploadDriveLookup", () => ({
+  listDriveChildEntries: listDriveChildEntriesMock,
+}));
 vi.mock("./errorLog", () => ({ captureError: vi.fn(() => Promise.resolve()) }));
 
 const TOKEN = "token-secret-123";
@@ -64,13 +77,19 @@ function parents(): string[] {
   return createFolderMock.mock.calls.map((call) => call[2]);
 }
 
+function lookupParents(): string[] {
+  return listDriveChildEntriesMock.mock.calls.map((call) => call[1]);
+}
+
 beforeEach(async () => {
   await db.kv.clear();
   createFolderMock.mockReset();
+  listDriveChildEntriesMock.mockReset();
   vi.mocked(captureError).mockClear();
   createFolderMock.mockImplementation((_token, name) =>
     Promise.resolve(folderItem(name)),
   );
+  listDriveChildEntriesMock.mockResolvedValue([]);
 });
 
 describe("withMissingAncestors", () => {
@@ -117,6 +136,7 @@ describe("createFolderTree", () => {
       BATCH,
     );
     createFolderMock.mockClear();
+    listDriveChildEntriesMock.mockClear();
 
     const second = await createFolderTree(
       TOKEN,
@@ -126,17 +146,20 @@ describe("createFolderTree", () => {
     );
 
     expect(createFolderMock).not.toHaveBeenCalled();
+    expect(listDriveChildEntriesMock).not.toHaveBeenCalled();
     expect(second).toEqual(first);
   });
 
   it("only creates the directories a previous run did not reach", async () => {
     await createFolderTree(TOKEN, ROOT, ["a"], BATCH);
     createFolderMock.mockClear();
+    listDriveChildEntriesMock.mockClear();
 
     const map = await createFolderTree(TOKEN, ROOT, ["a", "a/b"], BATCH);
 
     expect(names()).toEqual(["b"]);
     expect(parents()).toEqual(["id-a"]);
+    expect(lookupParents()).toEqual(["id-a"]);
     expect(map).toEqual({ a: "id-a", "a/b": "id-b" });
   });
 
@@ -238,7 +261,125 @@ describe("createFolderTree", () => {
     const map = await createFolderTree(TOKEN, ROOT, [], BATCH);
 
     expect(createFolderMock).not.toHaveBeenCalled();
+    expect(listDriveChildEntriesMock).not.toHaveBeenCalled();
     expect(map).toEqual({});
     expect(await storedMap()).toBeUndefined();
+  });
+});
+
+describe("createFolderTree — merging with existing Drive folders", () => {
+  function existingFolder(
+    id: string,
+    name: string,
+    extra: Partial<DriveLookupEntry> = {},
+  ): DriveLookupEntry {
+    return { id, name, mimeType: FOLDER_MIME, ...extra };
+  }
+
+  it("reuses an existing same-name folder instead of creating a duplicate", async () => {
+    listDriveChildEntriesMock.mockImplementation((_token, parentId) =>
+      Promise.resolve(
+        parentId === ROOT ? [existingFolder("existing-a", "a")] : [],
+      ),
+    );
+
+    const map = await createFolderTree(TOKEN, ROOT, ["a", "a/b"], BATCH);
+
+    expect(names()).toEqual(["b"]);
+    expect(parents()).toEqual(["existing-a"]);
+    expect(lookupParents()).toEqual([ROOT, "existing-a"]);
+    expect(listDriveChildEntriesMock.mock.calls.map((call) => call[0])).toEqual(
+      [TOKEN, TOKEN],
+    );
+    expect(map).toEqual({ a: "existing-a", "a/b": "id-b" });
+    const stored = await storedMap();
+    expect(stored?.map).toEqual({ a: "existing-a", "a/b": "id-b" });
+    expect(stored?.dirs).toEqual(["a", "a/b"]);
+    expect(JSON.stringify(stored)).not.toContain(TOKEN);
+  });
+
+  it("merges recursively and lists each parent only once per tree", async () => {
+    listDriveChildEntriesMock.mockImplementation((_token, parentId) => {
+      if (parentId === ROOT) {
+        return Promise.resolve([existingFolder("id-old-a", "a")]);
+      }
+      if (parentId === "id-old-a") {
+        return Promise.resolve([
+          existingFolder("id-old-b", "b"),
+          existingFolder("id-old-c", "c"),
+        ]);
+      }
+      return Promise.resolve([]);
+    });
+
+    const map = await createFolderTree(TOKEN, ROOT, ["a", "a/b", "a/c"], BATCH);
+
+    expect(createFolderMock).not.toHaveBeenCalled();
+    // Both children share the reused parent id, so the cached listing is used
+    // for the second one instead of hitting Drive again.
+    expect(lookupParents()).toEqual([ROOT, "id-old-a"]);
+    expect(map).toEqual({
+      a: "id-old-a",
+      "a/b": "id-old-b",
+      "a/c": "id-old-c",
+    });
+  });
+
+  it("does not merge a file that happens to share the folder name", async () => {
+    listDriveChildEntriesMock.mockResolvedValue([
+      { id: "file-a", name: "a", mimeType: "audio/mpeg" },
+    ]);
+
+    const map = await createFolderTree(TOKEN, ROOT, ["a"], BATCH);
+
+    expect(names()).toEqual(["a"]);
+    expect(parents()).toEqual([ROOT]);
+    expect(map).toEqual({ a: "id-a" });
+  });
+
+  it("picks the newest duplicate folder deterministically (tie-break id desc)", async () => {
+    listDriveChildEntriesMock.mockResolvedValue([
+      existingFolder("id-old", "a", {
+        modifiedTime: "2024-01-01T00:00:00Z",
+      }),
+      existingFolder("id-new-a", "a", {
+        modifiedTime: "2025-01-01T00:00:00Z",
+      }),
+      existingFolder("id-new-b", "a", {
+        modifiedTime: "2025-01-01T00:00:00Z",
+      }),
+    ]);
+
+    const map = await createFolderTree(TOKEN, ROOT, ["a"], BATCH);
+
+    expect(createFolderMock).not.toHaveBeenCalled();
+    expect(map).toEqual({ a: "id-new-b" });
+  });
+
+  it("fails the batch on lookup error without creating a duplicate and keeps partial progress", async () => {
+    listDriveChildEntriesMock.mockImplementation((_token, parentId) =>
+      parentId === ROOT
+        ? Promise.resolve([])
+        : Promise.reject(new Error("drive lookup exploded")),
+    );
+
+    const attempt = createFolderTree(TOKEN, ROOT, ["a", "a/b"], BATCH);
+
+    await expect(attempt).rejects.toBeInstanceOf(UploadFolderCreateError);
+    await expect(attempt).rejects.toMatchObject({
+      code: "folder_create_failed",
+      relativeDir: "a/b",
+    });
+    expect(names()).toEqual(["a"]);
+    expect(lookupParents()).toEqual([ROOT, "id-a"]);
+    expect(vi.mocked(captureError)).toHaveBeenCalledTimes(1);
+    const report = vi.mocked(captureError).mock.calls[0]?.[0];
+    expect(report?.source).toBe("uploadFolderCreate");
+    expect(report?.message).toContain("a/b");
+    expect(report?.message).not.toContain(TOKEN);
+
+    const stored = await storedMap();
+    expect(stored?.map).toEqual({ a: "id-a" });
+    expect(stored?.dirs).toEqual(["a"]);
   });
 });
