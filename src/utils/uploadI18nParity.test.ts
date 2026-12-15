@@ -63,7 +63,36 @@ describe("upload locale parity (en vs vi)", () => {
     expect(enKeys).toContain("upload.errors.unknown");
     expect(enKeys).toContain("settings.upload_streams");
     expect(enKeys).toContain("settings.upload_conflict_label");
-    expect(enKeys).toContain("settings.upload_conflict_desc");
+    expect(enKeys).toContain("settings.upload_conflict_ask");
+    expect(enKeys).toContain("settings.upload_conflict_skip");
+    expect(enKeys).toContain("settings.upload_conflict_replace");
+    expect(enKeys).toContain("settings.upload_conflict_keep_both");
+    expect(enKeys).not.toContain("settings.upload_conflict_desc");
+  });
+
+  it("uses the short conflict labels in both locales", () => {
+    expect({
+      ask: readAt(en as Json, "settings.upload_conflict_ask"),
+      skip: readAt(en as Json, "settings.upload_conflict_skip"),
+      replace: readAt(en as Json, "settings.upload_conflict_replace"),
+      keepBoth: readAt(en as Json, "settings.upload_conflict_keep_both"),
+    }).toEqual({
+      ask: "Ask each time",
+      skip: "Skip",
+      replace: "Replace",
+      keepBoth: "Keep both",
+    });
+    expect({
+      ask: readAt(vi as Json, "settings.upload_conflict_ask"),
+      skip: readAt(vi as Json, "settings.upload_conflict_skip"),
+      replace: readAt(vi as Json, "settings.upload_conflict_replace"),
+      keepBoth: readAt(vi as Json, "settings.upload_conflict_keep_both"),
+    }).toEqual({
+      ask: "Hỏi mỗi lần",
+      skip: "Bỏ qua",
+      replace: "Thay thế",
+      keepBoth: "Giữ cả hai",
+    });
   });
 
   it("declares exactly the same keys in both locales", () => {

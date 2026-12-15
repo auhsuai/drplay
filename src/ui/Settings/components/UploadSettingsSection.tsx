@@ -35,9 +35,7 @@ import {
  * 12px inset as every other group. No hint line under the streams/chunk rows:
  * the queue lowers the chunk itself when `chunk × streams` would exceed its RAM
  * budget, so the note that used to explain that trade-off described something
- * the user cannot act on here. The conflict row is the one deliberate
- * exception: its description states that fixed choices auto-apply and “Ask
- * each time” is once per batch.
+ * the user cannot act on here. The conflict row stays label + dropdown only.
  *
  * ## Streams: an editable number, not a stepper-only widget
  *
@@ -235,15 +233,7 @@ export function UploadSettingsSection() {
           <div className={TILE_CLASS}>
             <Files aria-hidden="true" className={ICON_CLASS} />
           </div>
-          <div className="min-w-0">
-            <p className={LABEL_CLASS}>{t("settings.upload_conflict_label")}</p>
-            <p
-              data-testid="upload-conflict-description"
-              className="text-sm text-gray-500 dark:text-gray-400 max-w-[260px] sm:max-w-[420px] leading-snug"
-            >
-              {t("settings.upload_conflict_desc")}
-            </p>
-          </div>
+          <p className={LABEL_CLASS}>{t("settings.upload_conflict_label")}</p>
         </div>
 
         <div className="shrink-0">

@@ -650,10 +650,10 @@ describe("SettingsTab upload transfer settings", () => {
     ).toContain("16 MiB");
   });
 
-  it("renders the conflict dropdown with visible auto-apply copy and saves a fixed mode", () => {
+  it("renders the conflict dropdown with short copy and saves a fixed mode", () => {
     render(<SettingsTab {...baseProps} />);
 
-    expect(screen.getByText(en.settings.upload_conflict_desc)).toBeTruthy();
+    expect(screen.queryByTestId("upload-conflict-description")).toBeNull();
     const trigger = screen.getByRole("button", {
       name: en.settings.upload_conflict_label,
     });

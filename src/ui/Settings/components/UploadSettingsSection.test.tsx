@@ -87,14 +87,11 @@ describe("UploadSettingsSection conflict mode", () => {
     });
   }
 
-  it("renders the conflict label, visible auto-apply copy, and saved default", () => {
+  it("renders the conflict label and saved default without description copy", () => {
     render(<UploadSettingsSection />);
 
     expect(screen.getByText(en.settings.upload_conflict_label)).toBeTruthy();
-    const description = screen.getByText(en.settings.upload_conflict_desc);
-    expect(description).toBeTruthy();
-    expect(description.className).not.toContain("hidden");
-    expect(description.className).not.toContain("sr-only");
+    expect(screen.queryByTestId("upload-conflict-description")).toBeNull();
     expect(conflictTrigger().textContent).toContain(
       en.settings.upload_conflict_ask,
     );
@@ -124,7 +121,7 @@ describe("UploadSettingsSection conflict mode", () => {
     );
   });
 
-  it("renders every fixed choice with automatic wording", () => {
+  it("renders every fixed choice with short labels", () => {
     render(<UploadSettingsSection />);
     fireEvent.click(conflictTrigger());
 
@@ -139,14 +136,16 @@ describe("UploadSettingsSection conflict mode", () => {
         name: en.settings.upload_conflict_keep_both,
       }),
     ).toBeTruthy();
-    expect(en.settings.upload_conflict_skip.toLowerCase()).toContain(
-      "automatically",
-    );
-    expect(en.settings.upload_conflict_replace.toLowerCase()).toContain(
-      "automatically",
-    );
-    expect(en.settings.upload_conflict_keep_both.toLowerCase()).toContain(
-      "automatically",
-    );
+    expect({
+      ask: en.settings.upload_conflict_ask,
+      skip: en.settings.upload_conflict_skip,
+      replace: en.settings.upload_conflict_replace,
+      keepBoth: en.settings.upload_conflict_keep_both,
+    }).toEqual({
+      ask: "Ask each time",
+      skip: "Skip",
+      replace: "Replace",
+      keepBoth: "Keep both",
+    });
   });
 });
