@@ -356,32 +356,31 @@ export function SeekRail({
       onPointerMove={onPointerMove}
       onPointerLeave={onPointerLeave}
     >
-      <div
-        ref={bufferFillRef}
-        data-testid="buffer-fill"
-        className="absolute inset-0 overflow-hidden rounded-full pointer-events-none"
-      ></div>
-      {/* Skip-segment bands. This layer sits directly ABOVE the buffer layer and
-          BELOW the fill, so the blue fill covers the part already played: the
-          bands advertise what is still COMING, not what was skipped. Same
-          painting technique as `bufferedRange.ts` (inline % + static Tailwind
-          classes) and the same overflow-hidden clipper, so a band at 100% is cut
-          to the rail contour instead of spilling past its end.
+      {/* Skip-segment bands. This layer sits BELOW the buffer layer and BELOW
+          the fill, so the blue fill covers the part already played and the
+          buffered run stays visible where it crosses a band: the bands
+          advertise what is still COMING, not what was skipped.
+          Same painting technique as `bufferedRange.ts` (inline % + static
+          Tailwind classes) and the SAME `overflow-hidden rounded-full` clipper
+          as the buffer/fill layers, so a band at either rail end is cut to the
+          pill contour instead of showing square corners against the rounded
+          track.
           The head (left edge) is deliberately flat and only the tail carries
-          `rounded-r-sm` — identical reasoning to the buffer segment's
-          "negative head" (see `BUFFER_SEGMENT_BG` in bufferedRange.ts): a convex
-          cap at the seam where the fill meets a band would show the rail through
-          above/below it. */}
+          `rounded-r-full` — the SAME full radius as the rail pill — for the
+          same reason as the buffer segment's "negative head" (see
+          `BUFFER_SEGMENT_BG` in bufferedRange.ts): a convex cap at the seam
+          where the fill meets a band would show the rail through above/below
+          it. */}
       {(bands.length > 0 || chapterBands.length > 0) && (
         <div
           data-testid="skip-marker-layer"
-          className="absolute inset-0 overflow-hidden pointer-events-none"
+          className="absolute inset-0 overflow-hidden rounded-full pointer-events-none"
         >
           {bands.map(({ segment, left, width }) => (
             <div
               key={segment.id}
               data-testid="skip-marker"
-              className={`absolute top-0 bottom-0 rounded-r-sm pointer-events-none ${
+              className={`absolute top-0 bottom-0 rounded-r-full pointer-events-none ${
                 SKIP_CATEGORY_STYLE[segment.category].bar
               }`}
               style={{ left: `${String(left)}%`, width: `${String(width)}%` }}
@@ -403,7 +402,7 @@ export function SeekRail({
               data-testid="chapter-marker"
               data-chapter-start={band.key}
               title={band.title}
-              className={`absolute top-0 bottom-0 rounded-r-sm pointer-events-none ${band.barClass}`}
+              className={`absolute top-0 bottom-0 rounded-r-full pointer-events-none ${band.barClass}`}
               style={{
                 left: `${String(band.left)}%`,
                 width: `${String(band.width)}%`,
@@ -412,6 +411,17 @@ export function SeekRail({
           ))}
         </div>
       )}
+      {/* Buffered ranges sit ABOVE the skip-segment bands (and BELOW the hover
+          preview + fill) so the buffered run stays visible where it crosses a
+          coloured band instead of being tinted/masked by the band's alpha.
+          Its own `overflow-hidden rounded-full` clip keeps the buffer inside
+          the rail pill contour, and the blue fill drawn above still covers the
+          already-played part. */}
+      <div
+        ref={bufferFillRef}
+        data-testid="buffer-fill"
+        className="absolute inset-0 overflow-hidden rounded-full pointer-events-none"
+      ></div>
       {isHovering && (
         // Clip wrapper for the hover preview — mirrors buffer-fill's
         // `overflow-hidden rounded-full` so the preview's flat head is rounded

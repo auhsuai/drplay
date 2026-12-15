@@ -89,4 +89,18 @@ describe("S4b: the shell must not paint over the video rect", () => {
     const body = ruleBodyFor("html.drplay-host-visible .drplay-host-clear");
     expect(body).toContain("background-color: transparent");
   });
+
+  it("flips the host-clear background instantly — no color-transition veil over the video rect", () => {
+    // The app root opts into host transparency with `.drplay-host-clear` but
+    // also carries Tailwind `transition-colors duration-300` (theme switch).
+    // Without an explicit override, clearing its background-color animates
+    // white/#121212 -> transparent over 300ms, painting a fading opaque veil
+    // above the DComp video for the whole open/close slide and tinting the
+    // frame. The base rule must remove background-color from the transition
+    // list so the flip is instant in BOTH directions (adding/removing the
+    // marker class is governed by the after-change transition list).
+    const body = ruleBodyFor(".drplay-host-clear");
+    expect(body).toContain("transition-property");
+    expect(body).not.toContain("background-color");
+  });
 });

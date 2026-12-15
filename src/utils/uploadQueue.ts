@@ -7,7 +7,12 @@ import {
   resetUploadEventsForTests,
   subscribeUploads,
 } from "./uploadEvents";
-import { markCancelled, markPaused, markUploading } from "./uploadJobState";
+import {
+  markCancelled,
+  markPaused,
+  markQueued,
+  markUploading,
+} from "./uploadJobState";
 import {
   createUploadJob,
   isTerminalStatus,
@@ -227,9 +232,18 @@ async function runControl(
  */
 export async function pauseJob(id: string): Promise<boolean> {
   const job = jobs.get(id);
-  if (!job || job.status !== "uploading") return false;
+  if (!job) return false;
+  if (job.status === "queued") {
+    // A queued job has no worker yet: pausing is queue state only, so the
+    // pump skips it until the user resumes it.
+    markPaused(job);
+    return true;
+  }
+  if (job.status !== "uploading") return false;
   const ok = await runControl("pause_upload", id);
   if (!ok) return false;
+  // The worker stays parked in Rust until this job is resumed.
+  job.enginePaused = true;
   markPaused(job);
   return true;
 }
@@ -238,9 +252,20 @@ export async function pauseJob(id: string): Promise<boolean> {
 export async function resumeJob(id: string): Promise<boolean> {
   const job = jobs.get(id);
   if (!job || job.status !== "paused") return false;
-  const ok = await runControl("resume_upload", id);
-  if (!ok) return false;
-  markUploading(job);
+  if (job.enginePaused) {
+    // Live worker parked in Rust: clear its pause flag; it continues from
+    // the offset it held, on the same session.
+    const ok = await runControl("resume_upload", id);
+    if (!ok) return false;
+    markUploading(job);
+    return true;
+  }
+  // No live worker (paused while queued, or restored after a restart): hand
+  // it back to the pool. `start_file_upload` carries the persisted session
+  // URI + Drive id, so Rust queries the server offset instead of restarting
+  // from byte 0.
+  markQueued(job);
+  pump();
   return true;
 }
 

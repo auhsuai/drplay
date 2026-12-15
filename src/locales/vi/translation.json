@@ -835,6 +835,8 @@
     "group_expand": "Mở rộng {{name}}",
     "group_collapse": "Thu gọn {{name}}",
     "clear_finished": "Xoá đã xong",
+    "pause_all": "Tạm dừng tất cả",
+    "resume_all": "Tiếp tục tất cả",
     "cancel_all": "Huỷ tất cả",
     "cancel_all_confirm": "Bấm lần nữa để huỷ",
     "total_progress": "Tiến trình tải lên tổng",

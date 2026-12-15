@@ -121,7 +121,7 @@ export function UploadFolderGroup({ group, t }: UploadFolderGroupProps) {
         {open && (
           // Indented + hairline, so a nested row still reads as "inside this
           // folder" without a second icon column.
-          <ul className="pl-6 border-l border-gray-200 dark:border-white/10 ml-5">
+          <ul className="pl-6 border-l-[3px] border-gray-200 dark:border-white/10 ml-5">
             {group.jobs.map((job) => (
               <UploadJobRow key={job.id} job={job} t={t} />
             ))}

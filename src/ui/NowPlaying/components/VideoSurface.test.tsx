@@ -945,6 +945,17 @@ describe("VideoSurface black backdrop and transition gating", () => {
     expect(box(container).className).not.toContain("bg-black");
   });
 
+  it("a hidden host AFTER a frame was presented paints nothing — no placeholder tint over a playing video", () => {
+    // While the overlay slides open/closed the host is deliberately hidden
+    // until the slide settles (S4e). The surface still has a presented frame;
+    // painting the blue/green placeholder gradient over the video rect would
+    // show a coloured rectangle instead of the player background for the
+    // whole transition.
+    const { container } = render(<VideoSurface active={false} hasFirstFrame />);
+    expect(box(container).className).not.toContain("bg-gradient-to-br");
+    expect(box(container).className).not.toContain("bg-black");
+  });
+
   it("the slide tracker does NO per-frame work while the host is hidden", async () => {
     render(<VideoSurface active={false} />);
     const afterMount = rectCalls().length;

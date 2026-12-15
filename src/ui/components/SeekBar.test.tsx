@@ -392,7 +392,7 @@ describe("SeekBar buffer bar", () => {
     expect(buffer.className).not.toMatch(/\bbg-/);
   });
 
-  it("BUG regression: emitting progress renders a visible segment child (bg-gray-400) inside the transparent container", () => {
+  it("BUG regression: emitting progress renders a visible segment child (bg-gray-400 / dark:bg-gray-500) inside the transparent container", () => {
     renderSeekBar();
     const buffer = screen.getByTestId("buffer-fill");
     expect(buffer.childElementCount).toBe(0);
@@ -404,7 +404,11 @@ describe("SeekBar buffer bar", () => {
 
     expect(buffer.childElementCount).toBe(1);
     const seg = buffer.children[0] as HTMLElement;
-    expect(seg.className).toMatch(/\bbg-gray-400\b/);
+    const tokens = seg.className.split(" ");
+    expect(tokens).toContain("bg-gray-400");
+    expect(tokens).toContain("dark:bg-gray-500");
+    expect(tokens).not.toContain("bg-gray-500");
+    expect(tokens).not.toContain("dark:bg-gray-300");
     expect(seg.className).toContain("rounded-r-sm");
     expect(seg.className).not.toContain("rounded-l-full");
     expect(seg.className).not.toContain("rounded-full");
@@ -1613,9 +1617,7 @@ describe("SeekBar pill contour on every variant (unified rail design)", () => {
     expect(rail.className).not.toContain("hover:h-1.5");
   });
 
-  it("skip-segment bands keep their flat head + small tail radius inside the pill clip", () => {
-    // The bands are NOT re-rounded with the rail: a convex cap at the seam
-    // where the fill meets a band would show the rail through above/below it.
+  it("skip-segment bands get the rail's pill contour (full trailing radius + rounded-full marker clip) and the buffer paints above them", () => {
     useSkipSegmentsStore.setState({
       segments: [
         {
@@ -1638,9 +1640,19 @@ describe("SeekBar pill contour on every variant (unified rail design)", () => {
       act(() => {
         fakeController._emit("durationchange", { duration: 240 });
       });
+      const layer = screen.getByTestId("skip-marker-layer");
       const bands = screen.getAllByTestId("skip-marker");
-      expect(bands[0]?.className).toContain("rounded-r-sm");
-      expect(bands[0]?.className).not.toContain("rounded-full");
+      expect(layer.className).toContain("overflow-hidden");
+      expect(layer.className).toContain("rounded-full");
+      // The flat head is kept so the fill's convex cap meets it flush at the
+      // seam; the trailing corners use the SAME full radius as the rail pill.
+      expect(bands[0]?.className).toContain("rounded-r-full");
+      expect(bands[0]?.className).not.toContain("rounded-r-sm");
+      expect(bands[0]?.className).not.toContain("rounded-l-full");
+      const buffer = screen.getByTestId("buffer-fill");
+      expect(layer.compareDocumentPosition(buffer)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
     } finally {
       useSkipSegmentsStore.setState({ segments: [], activePrompt: null });
     }

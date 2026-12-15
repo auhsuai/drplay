@@ -3,7 +3,7 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db, type UploadSessionRow } from "../db/db";
 import { captureError } from "./errorLog";
-import { getUploadJobs, resetUploadsForTests } from "./uploadQueue";
+import { getUploadJobs, resetUploadsForTests, resumeJob } from "./uploadQueue";
 import { restorePendingUploads } from "./uploadRestore";
 import { resetUploadSessionPersistForTests } from "./uploadSessionPersist";
 import { setUploadStreams } from "./uploadSettings";
@@ -243,5 +243,65 @@ describe("restorePendingUploads", () => {
     await settle();
 
     expect(pruneFolderMapsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a paused session paused after restart without auto-resuming it", async () => {
+    calls.sizes.set(PATH_A, 2048);
+    await db.uploadSessions.put(
+      row({ status: "paused", uploadedBytes: 1024, fileId: "drive-file-1" }),
+    );
+
+    await expect(restorePendingUploads()).resolves.toBe(1);
+    await settle();
+
+    const restored = getUploadJobs();
+    expect(restored).toHaveLength(1);
+    expect(restored[0]).toMatchObject({
+      id: "up-a",
+      status: "paused",
+      uploaded: 1024,
+      fileId: "drive-file-1",
+    });
+    // Booting the app must never send a byte for a job the user paused.
+    expect(calls.start).toHaveLength(0);
+    await settle();
+    expect(calls.start).toHaveLength(0);
+  });
+
+  it("resumes a restored paused session through start_file_upload with its stored URI", async () => {
+    calls.sizes.set(PATH_A, 2048);
+    await db.uploadSessions.put(
+      row({ status: "paused", uploadedBytes: 1024, fileId: "drive-file-1" }),
+    );
+    await restorePendingUploads();
+    await settle();
+    expect(calls.start).toHaveLength(0);
+
+    await expect(resumeJob("up-a")).resolves.toBe(true);
+    await settle();
+
+    // After a restart Rust has no registered worker for this upload: resuming
+    // must hand the persisted session back to start_file_upload (the engine
+    // queries the server offset), never call resume_upload on a dead registry.
+    expect(calls.start).toHaveLength(1);
+    expect(calls.start[0]).toMatchObject({
+      uploadId: "up-a",
+      resumeSessionUri: "https://upload.example/session/SECRET-A",
+      clientGeneratedId: "drive-file-1",
+      chunkSize: CHUNK,
+    });
+    const commands = invokeMock.mock.calls.map((call: unknown[]) => {
+      const command: unknown = call[0];
+      return typeof command === "string" ? command : "";
+    });
+    expect(commands).not.toContain("resume_upload");
+    expect(getUploadJobs()[0]?.status).toBe("uploading");
+    await settle();
+    expect(
+      await db.uploadSessions.get([DEFAULT_USER_EMAIL, "up-a"]),
+    ).toMatchObject({
+      status: "uploading",
+      sessionUri: "https://upload.example/session/SECRET-A",
+    });
   });
 });

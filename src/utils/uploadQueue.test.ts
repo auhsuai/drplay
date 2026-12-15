@@ -353,6 +353,68 @@ describe("uploadQueue — controls", () => {
     expect(getUploadJobs()[0]?.status).toBe("uploading");
   });
 
+  it("pauses a queued job without touching Rust and resumes it by dispatching it", async () => {
+    setUploadStreams(1);
+    const ids = enqueueUploads([file("a.mp3"), file("b.mp3")], "folder-1");
+    await settle();
+    const first = ids[0] ?? "";
+    const second = ids[1] ?? "";
+    expect(getUploadJobs()[1]?.status).toBe("queued");
+
+    await expect(pauseJob(second)).resolves.toBe(true);
+    expect(getUploadJobs()[1]?.status).toBe("paused");
+    // A queued job has no worker yet: pausing is queue state only.
+    expect(calls.control).toEqual([]);
+
+    // Finishing the first job must NOT start the paused second job.
+    await resolveStart(first);
+    expect(getUploadJobs()[1]?.status).toBe("paused");
+    expect(calls.start).toHaveLength(1);
+
+    await expect(resumeJob(second)).resolves.toBe(true);
+    await settle();
+    // No live worker to resume: it goes back through start_file_upload.
+    expect(calls.control).toEqual([]);
+    expect(calls.start.map((request) => request.uploadId)).toEqual([
+      first,
+      second,
+    ]);
+    expect(getUploadJobs()[1]?.status).toBe("uploading");
+  });
+
+  it("restores a paused job without an engine worker by dispatching it with its session", async () => {
+    setUploadStreams(1);
+    const SESSION_URI = "https://upload.example/session/SECRET-restored";
+    enqueueUploads(
+      [
+        {
+          ...file("a.mp3", 2048),
+          uploadId: "up-restored",
+          resumeSessionUri: SESSION_URI,
+          clientGeneratedId: "drive-file-1",
+          uploaded: 1024,
+          startPaused: true,
+        },
+      ],
+      "folder-1",
+    );
+    await settle();
+    // Restored paused: no engine call until the user resumes it.
+    expect(getUploadJobs()[0]?.status).toBe("paused");
+    expect(calls.start).toHaveLength(0);
+
+    await expect(resumeJob("up-restored")).resolves.toBe(true);
+    await settle();
+    expect(calls.control).toEqual([]);
+    expect(calls.start).toHaveLength(1);
+    expect(calls.start[0]).toMatchObject({
+      uploadId: "up-restored",
+      resumeSessionUri: SESSION_URI,
+      clientGeneratedId: "drive-file-1",
+    });
+    expect(getUploadJobs()[0]?.status).toBe("uploading");
+  });
+
   it("ignores pause/resume/cancel for terminal or unknown jobs", async () => {
     setUploadStreams(1);
     enqueueUploads([file("a.mp3")], "folder-1");
@@ -430,6 +492,19 @@ describe("uploadQueue - clearFinishedJobs (P10)", () => {
       "f5.mp3",
       "f6.mp3",
     ]);
+  });
+
+  it("empties the queue once every finished job is cleared", async () => {
+    setUploadStreams(1);
+    const ids = enqueueUploads([file("a.mp3"), file("b.mp3")], "folder-1");
+    await settle();
+    await resolveStart(ids[0] ?? "");
+    await resolveStart(ids[1] ?? "");
+    expect(statuses()).toEqual(["succeeded", "succeeded"]);
+
+    clearFinishedJobs();
+
+    expect(getUploadJobs()).toEqual([]);
   });
 
   it("notifies once, and not at all when nothing is finished", async () => {

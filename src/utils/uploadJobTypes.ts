@@ -69,6 +69,12 @@ export interface UploadFileInput {
    */
   uploaded?: number | undefined;
   /**
+   * Restore a persisted session that the user had paused: the job is listed
+   * as `paused` and the pool leaves it alone until the user resumes it. Only
+   * the restore path sets this; a normal enqueue still starts queued.
+   */
+  startPaused?: boolean | undefined;
+  /**
    * One pick action = one batch (P9): `enqueueUploads` mints ONE id for the
    * whole call, and the restore path carries it over. A grouping key, not a
    * credential.
@@ -117,6 +123,15 @@ export interface UploadJob {
    *  answer cannot create a second file. NOT a credential (unlike the session
    *  URI), so `snapshotJob` copies it for the UI. */
   fileId?: string | undefined;
+  /**
+   * Internal, memory-only: true when the paused job still has a live Rust
+   * worker parked in `wait_for_resume`. A paused job restored after a restart
+   * (or paused while still queued) has no worker, so resuming it must go back
+   * through the pool (`start_file_upload` with its session URI) instead of
+   * signalling a registry entry that no longer exists. Never persisted and
+   * never copied by `snapshotJob`.
+   */
+  enginePaused?: boolean | undefined;
 }
 
 /** Progress payload from the Rust `Channel`, mirroring `UploadProgress`. */
@@ -224,7 +239,7 @@ export function createUploadJob(
     fileName: input.fileName,
     mimeType: input.mimeType,
     totalSize: input.totalSize,
-    status: error ? "failed" : "queued",
+    status: error ? "failed" : input.startPaused ? "paused" : "queued",
     uploaded: input.uploaded ?? 0,
     total: input.totalSize,
     // P9: the batch belongs to the PICK, so `enqueueUploads` passes one id in.

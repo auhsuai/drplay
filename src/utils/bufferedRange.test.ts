@@ -61,6 +61,21 @@ describe("updateBufferBar", () => {
     expect(seg.className).not.toContain("rounded-full");
   });
 
+  it("buffer segments keep the original buffer tone (light bg-gray-400 / dark:bg-gray-500)", () => {
+    const container = document.createElement("div");
+    const audio = makeAudio({
+      duration: DUR,
+      currentTime: 10,
+      ranges: [[0, 30]],
+    });
+    updateBufferBar(container, audio);
+    const tokens = (container.children[0] as HTMLElement).className.split(" ");
+    expect(tokens).toContain("bg-gray-400");
+    expect(tokens).toContain("dark:bg-gray-500");
+    expect(tokens).not.toContain("bg-gray-500");
+    expect(tokens).not.toContain("dark:bg-gray-300");
+  });
+
   it("BUG regression: the 2% negative-head pad does NOT move a range that already starts before playhead - 2% (start=0 stays at 0)", () => {
     const container = document.createElement("div");
     const audio = makeAudio({

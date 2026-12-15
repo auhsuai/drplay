@@ -346,6 +346,32 @@ describe("SeekRail skip-segment marker layer", () => {
     );
   });
 
+  it("BUG regression: clips the marker layer to the rail pill so bands cannot show square rail-end corners", () => {
+    renderRail({ segments: [makeSegment({ start: 0, end: 20 })] });
+
+    const layer = screen.getByTestId("skip-marker-layer");
+    expect(layer.className).toContain("overflow-hidden");
+    expect(layer.className).toContain("rounded-full");
+  });
+
+  it("BUG regression: marker bands carry the rail's full radius on their trailing corners (flat head kept for the fill seam)", () => {
+    renderRail({ segments: [makeSegment({ start: 0, end: 20 })] });
+
+    const band = markers()[0] as HTMLElement;
+    expect(band.className).toContain("rounded-r-full");
+    expect(band.className).not.toContain("rounded-r-sm");
+    expect(band.className).not.toContain("rounded-l-full");
+  });
+
+  it("BUG regression: chapter bands carry the same full trailing radius as the rail", () => {
+    renderRail({ chapters: [makeChapter({ start: 0, end: 20 })] });
+
+    const band = chapterMarkers()[0] as HTMLElement;
+    expect(band.className).toContain("rounded-r-full");
+    expect(band.className).not.toContain("rounded-r-sm");
+    expect(band.className).not.toContain("rounded-l-full");
+  });
+
   it("draws the marker layer BEFORE the fill clipper, so the fill covers the played part", () => {
     renderRail({ segments: [makeSegment()] });
 
@@ -360,13 +386,13 @@ describe("SeekRail skip-segment marker layer", () => {
     );
   });
 
-  it("draws the marker layer AFTER the buffer layer (buffer stays the bottom-most band)", () => {
+  it("BUG regression: draws the buffer layer AFTER the marker layer so buffered ranges stay visible over skip bands", () => {
     renderRail({ segments: [makeSegment()] });
 
     const buffer = screen.getByTestId("buffer-fill");
     const layer = screen.getByTestId("skip-marker-layer");
 
-    expect(buffer.compareDocumentPosition(layer)).toBe(
+    expect(layer.compareDocumentPosition(buffer)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
   });

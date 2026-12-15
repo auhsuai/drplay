@@ -733,6 +733,27 @@ describe("UploadPanel - collapse when finished (P10)", () => {
     expect(rows()).toHaveLength(2);
   });
 
+  it("locks the header count line against flex shrink when details expand the panel", () => {
+    // The panel is a max-height flex column. Expanding 11 rows makes the body's
+    // content taller than the panel, so the column has negative free space and
+    // shrinks its children. The count line is the only fixed-height sibling with
+    // `overflow-hidden` (automatic min-height 0), so without `shrink-0` flexbox
+    // crushes it to a sliver and clips the text under the title.
+    renderPanel({ jobs: elevenSucceeded() });
+
+    const countLine = screen.getByTestId("upload-panel-count").parentElement;
+    expect(countLine).not.toBeNull();
+    expect(countLine?.className).toContain("h-6");
+    expect(countLine?.className).toContain("overflow-hidden");
+    expect(countLine?.className).toContain("shrink-0");
+
+    expandDetails();
+    expect(screen.getByTestId("upload-panel-count").parentElement).toBe(
+      countLine,
+    );
+    expect(countLine?.className).toContain("shrink-0");
+  });
+
   it("offers 'Clear completed' only once a job has finished", () => {
     const { rerender } = renderPanel({
       jobs: [job({ id: "run", status: "uploading" })],
@@ -815,5 +836,86 @@ describe("UploadPanel - plural copy (P11)", () => {
     expect(screen.getByTestId("upload-panel-count").textContent).toBe(
       "0 of 1 file",
     );
+  });
+});
+
+describe("UploadPanel - Pause all / Resume all", () => {
+  it("shows Pause all while an active job exists and pauses only active jobs", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "run", status: "uploading", uploaded: 250 }),
+        job({ id: "wait", status: "queued", uploaded: 0 }),
+        job({ id: "hold", status: "paused", uploaded: 250 }),
+        job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+        job({ id: "bad", status: "failed", uploaded: 0 }),
+        job({ id: "gone", status: "cancelled", uploaded: 100 }),
+      ],
+    });
+
+    const pauseAll = screen.getByTestId("upload-panel-pause-all");
+    expect(pauseAll.textContent).toBe(en.upload.pause_all);
+    const resumeAll = screen.getByTestId("upload-panel-resume-all");
+    expect(resumeAll.textContent).toBe(en.upload.resume_all);
+
+    fireEvent.click(pauseAll);
+
+    expect(pauseJob).toHaveBeenCalledTimes(2);
+    expect(pauseJob).toHaveBeenCalledWith("run");
+    expect(pauseJob).toHaveBeenCalledWith("wait");
+    expect(pauseJob).not.toHaveBeenCalledWith("hold");
+    expect(pauseJob).not.toHaveBeenCalledWith("ok");
+    expect(pauseJob).not.toHaveBeenCalledWith("bad");
+    expect(pauseJob).not.toHaveBeenCalledWith("gone");
+    expect(resumeJob).not.toHaveBeenCalled();
+  });
+
+  it("shows Resume all while a paused job exists and resumes only paused jobs", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "hold", status: "paused", uploaded: 250 }),
+        job({ id: "hold2", status: "paused", uploaded: 100 }),
+        job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+        job({ id: "bad", status: "failed", uploaded: 0 }),
+      ],
+    });
+
+    const resumeAll = screen.getByTestId("upload-panel-resume-all");
+    expect(resumeAll.textContent).toBe(en.upload.resume_all);
+    // No active job: Pause all is gone while Resume all stays.
+    expect(screen.queryByTestId("upload-panel-pause-all")).toBeNull();
+
+    fireEvent.click(resumeAll);
+
+    expect(resumeJob).toHaveBeenCalledTimes(2);
+    expect(resumeJob).toHaveBeenCalledWith("hold");
+    expect(resumeJob).toHaveBeenCalledWith("hold2");
+    expect(resumeJob).not.toHaveBeenCalledWith("ok");
+    expect(resumeJob).not.toHaveBeenCalledWith("bad");
+    expect(pauseJob).not.toHaveBeenCalled();
+  });
+
+  it("hides both queue-wide pause buttons when nothing is active or paused", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+        job({ id: "bad", status: "failed", uploaded: 0 }),
+        job({ id: "gone", status: "cancelled", uploaded: 100 }),
+      ],
+    });
+
+    expect(screen.queryByTestId("upload-panel-pause-all")).toBeNull();
+    expect(screen.queryByTestId("upload-panel-resume-all")).toBeNull();
+  });
+
+  it("shows only Pause all when jobs are active but none are paused", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "run", status: "uploading", uploaded: 250 }),
+        job({ id: "wait", status: "queued", uploaded: 0 }),
+      ],
+    });
+
+    expect(screen.getByTestId("upload-panel-pause-all")).toBeTruthy();
+    expect(screen.queryByTestId("upload-panel-resume-all")).toBeNull();
   });
 });

@@ -156,7 +156,7 @@ export function UploadPanel({
           and go, and a wrapping meta block used to shove the whole list down
           mid-upload. The bar zone below reserves its 3px the same way, so the
           list never jumps when the aggregate bar appears or disappears. */}
-      <div className="flex items-center gap-x-3 h-6 px-4 overflow-hidden text-sm text-gray-600 dark:text-gray-300">
+      <div className="flex items-center gap-x-3 h-6 shrink-0 px-4 overflow-hidden text-sm text-gray-600 dark:text-gray-300">
         <span
           data-testid="upload-panel-count"
           className="shrink-0 whitespace-nowrap"

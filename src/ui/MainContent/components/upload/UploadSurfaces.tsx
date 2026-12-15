@@ -23,9 +23,12 @@ import { UploadFab } from "./UploadFab";
  * publishes `requestUploadPanel()` on a one-line bus (see `uploadPanelRequest`);
  * the subscription below is the only listener.
  *
- * The bubble is visible while ANY job needs attention — in flight OR failed.
- * P8's rule ("only while active") left a dead end: close the panel with one
- * failed file left and there was no way back to the retry button.
+ * The bubble is visible whenever the queue still holds a row — in flight,
+ * failed, or finished (`succeeded`/`cancelled`) history — so a closed panel can
+ * always be reopened to review the upload history. It hides only when the queue
+ * is empty (nothing enqueued yet, or "Clear completed" removed the last row)
+ * or while the panel is open. The badge keeps its original meaning: jobs that
+ * still need attention (in flight + failed).
  */
 interface UploadSurfacesProps {
   t: TFunction;
@@ -39,6 +42,8 @@ export function UploadSurfaces({ t }: UploadSurfacesProps) {
   // here instead of a second queue subscription.
   const failedCount = jobs.filter((job) => job.status === "failed").length;
   const attentionCount = activeCount + failedCount;
+  // Any row — including finished history — keeps the way back to the panel.
+  const hasJobs = jobs.length > 0;
 
   useEffect(
     () =>
@@ -51,7 +56,7 @@ export function UploadSurfaces({ t }: UploadSurfacesProps) {
   return (
     <>
       <UploadFab
-        visible={attentionCount > 0 && !isPanelOpen}
+        visible={hasJobs && !isPanelOpen}
         onClick={() => {
           setIsPanelOpen(true);
         }}

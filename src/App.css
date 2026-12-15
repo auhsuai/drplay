@@ -56,6 +56,20 @@ html.drplay-host-visible .drplay-host-clear {
   background-color: transparent;
 }
 
+/* The host marker flips on open/close of the Now Playing overlay. Every
+   host-clear surface must swap its background INSTANTLY when that happens:
+   the app root carries Tailwind `transition-colors duration-300` (theme
+   switch), so clearing its background-color used to fade opaque
+   white/#121212 -> transparent over 300ms ABOVE the DComp video, painting a
+   translucent veil through the clip hole (washed-out/tinted frame for the
+   whole open slide) and keeping the background transparent too long on close.
+   Keep the other colour transitions; drop only background-color from the
+   animated property list. Unlayered on purpose so it wins over Tailwind's
+   @layer utilities. */
+.drplay-host-clear {
+  transition-property: color, border-color, text-decoration-color, fill, stroke;
+}
+
 /* S4b (video-invisible-in-the-real-app fix): the rule above only reaches html,
    body and the two containers that opted in with .drplay-host-clear. The APP
    SHELL sits BELOW the Now Playing overlay in paint order, so every full-bleed

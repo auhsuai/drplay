@@ -12,6 +12,9 @@ export interface BufferedSource {
 // bar in PlayerBar/NowPlaying), so referencing them here keeps dynamic
 // segments styled without extra CSS. Positioning is done via inline styles to
 // stay robust regardless of Tailwind purging.
+// Tone: the existing buffer gray — gray-400 in light / gray-500 in dark. The
+// buffer layer paints above the skip-segment bands (see SeekRail) so the
+// buffered run stays visible where it crosses a band.
 // rounded-r-sm: the segment head (left edge) is deliberately FLAT ("negative"
 // head) — a convex left cap at the playhead would butt against the blue
 // fill's round right cap, two semicircles touching at a single point and

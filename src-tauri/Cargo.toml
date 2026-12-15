@@ -23,7 +23,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2"
+tauri-plugin-fs = "=2.7.1"
 tauri-plugin-clipboard-manager = "2"
 # File + stdout logger (R05-6): the app previously had no logger at all, so
 # every `log::*` call site was a no-op and release (windows_subsystem =

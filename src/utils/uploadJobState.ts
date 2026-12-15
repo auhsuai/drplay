@@ -30,9 +30,26 @@ const LOG_SOURCE = "uploadQueue";
 export function markUploading(job: UploadJob): void {
   job.status = "uploading";
   job.error = undefined;
+  // It is no longer parked in the engine: the next pause must signal Rust.
+  job.enginePaused = false;
   // Resume (P5b): the session this job already owns goes back to "uploading".
   // A first upload has no session yet, so this is a no-op until the engine
   // reports one.
+  noteUploadStatus(job, "uploading");
+  notifyUploadsNow();
+}
+
+/** Paused job goes back into the pool (no live engine worker to signal):
+ *  either it was paused while still queued, or the app restarted while it was
+ *  paused and the Rust registry no longer knows it. `pump` dispatches it
+ *  through `start_file_upload`, which carries the persisted session URI so the
+ *  engine asks the server for the offset. */
+export function markQueued(job: UploadJob): void {
+  job.status = "queued";
+  job.enginePaused = false;
+  // The user asked for the transfer to continue: record it as uploading in
+  // storage now so a crash while it waits for a slot does not revert it to
+  // paused.
   noteUploadStatus(job, "uploading");
   notifyUploadsNow();
 }

@@ -69,6 +69,20 @@ export function NowPlayingOverlay({
   const shellRef = useRef<HTMLDivElement | null>(null);
   const animRef = useRef<Animation | null>(null);
   const didMountRef = useRef(false);
+  // Native video host gate: the host is only shown once the slide is at rest
+  // (open). During the slide the panel does not cover the viewport, so showing
+  // the host early would expose the globally-cleared/transparent page behind
+  // the moving panel. A close hides immediately: reset on the closing render.
+  const [openSettled, setOpenSettled] = useState(isOpen);
+  if (!isOpen && openSettled) setOpenSettled(false);
+  const motionReduced =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const canAnimate =
+    typeof Element !== "undefined" &&
+    typeof Element.prototype.animate === "function";
+  const overlaySettled =
+    isOpen && (openSettled || motionReduced || !canAnimate);
 
   // Rail labels (hover tooltip, skip prompt) portal into this overlay, not into
   // `document.body`. WHY: the overlay is a `z-[9999]` layer painting OVER the
@@ -153,6 +167,9 @@ export function NowPlayingOverlay({
       );
       anim.cancel();
       if (animRef.current === anim) animRef.current = null;
+      // Only a completed OPEN slide unlocks the host. A cancelled animation
+      // (rapid toggle / unmount) or a finished close must not show it.
+      if (isOpen && type === "transitionend") setOpenSettled(true);
     };
     anim.onfinish = () => {
       finish("transitionend");
@@ -205,6 +222,7 @@ export function NowPlayingOverlay({
         <NowPlayingView
           currentTrack={currentTrack}
           isPlaying={isPlaying}
+          isOverlaySettled={overlaySettled}
           onTogglePlay={onTogglePlay}
           onNextTrack={onNextTrack}
           onPrevTrack={onPrevTrack}

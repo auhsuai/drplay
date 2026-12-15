@@ -1286,6 +1286,46 @@ describe("the first-frame readiness belongs to one LOAD", () => {
 // visible), off while closed (shell keeps its own background). Any drift either
 // way is a full-window hole, so it is asserted here rather than trusted.
 // ---------------------------------------------------------------------------
+describe("S4e: the host waits for the overlay open slide to settle", () => {
+  function marked(): boolean {
+    return document.documentElement.classList.contains("drplay-host-visible");
+  }
+
+  it("stays hidden + marker off while the overlay is still sliding in, then shows at rest", () => {
+    const props = baseProps();
+    const { rerender } = render(
+      <NowPlayingView
+        {...props}
+        currentTrack={VIDEO}
+        isOpen
+        isOverlaySettled={false}
+      />,
+    );
+
+    expect(visibleCalls()).toEqual([false]);
+    expect(marked()).toBe(false);
+
+    rerender(
+      <NowPlayingView
+        {...props}
+        currentTrack={VIDEO}
+        isOpen
+        isOverlaySettled
+      />,
+    );
+
+    expect(visibleCalls()).toEqual([false, true]);
+    expect(marked()).toBe(true);
+  });
+
+  it("omitted prop keeps the resting contract (direct callers treat isOpen as settled)", () => {
+    render(<NowPlayingView {...baseProps()} currentTrack={VIDEO} isOpen />);
+
+    expect(visibleCalls()).toEqual([true]);
+    expect(marked()).toBe(true);
+  });
+});
+
 describe("S4d: the host marker class follows the overlay", () => {
   function marked(): boolean {
     return document.documentElement.classList.contains("drplay-host-visible");

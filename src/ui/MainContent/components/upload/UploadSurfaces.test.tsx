@@ -33,8 +33,29 @@ vi.mock("../../../../hooks/useUploads", () => ({
 }));
 
 vi.mock("../UploadPanel", () => ({
-  UploadPanel: ({ open }: { open: boolean }) =>
-    open ? <div data-testid="upload-panel-open" /> : null,
+  UploadPanel: ({
+    open,
+    jobs,
+    onClose,
+  }: {
+    open: boolean;
+    jobs: UploadJob[];
+    onClose: () => void;
+  }) =>
+    open ? (
+      <div data-testid="upload-panel-open">
+        <button
+          type="button"
+          data-testid="upload-panel-close-mock"
+          onClick={onClose}
+        />
+        {jobs.map((item) => (
+          <span key={item.id} data-testid={`history-${item.id}`}>
+            {item.status}
+          </span>
+        ))}
+      </div>
+    ) : null,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -116,5 +137,58 @@ describe("UploadSurfaces", () => {
     });
 
     expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+  });
+
+  it("keeps the bubble after a completed upload so the history stays reachable", () => {
+    store.jobs = [
+      job({ id: "done", status: "succeeded", uploaded: 1000 }),
+      job({ id: "done2", status: "succeeded", uploaded: 1000 }),
+    ];
+    store.activeCount = 0;
+    render(<UploadSurfaces t={t} />);
+
+    expect(screen.getByTestId("upload-fab")).toBeTruthy();
+  });
+
+  it("reopens the panel with the finished history after it was closed", () => {
+    store.jobs = [
+      job({ id: "done", status: "succeeded", uploaded: 1000 }),
+      job({ id: "bad", status: "failed" }),
+    ];
+    store.activeCount = 0;
+    render(<UploadSurfaces t={t} />);
+
+    act(() => {
+      screen.getByTestId("upload-fab").click();
+    });
+    expect(screen.getByTestId("history-done").textContent).toBe("succeeded");
+    expect(screen.getByTestId("history-bad").textContent).toBe("failed");
+
+    act(() => {
+      screen.getByTestId("upload-panel-close-mock").click();
+    });
+    expect(screen.queryByTestId("upload-panel-open")).toBeNull();
+    // Switching the panel off must not lose the finished rows or their entry.
+    expect(screen.getByTestId("upload-fab")).toBeTruthy();
+
+    act(() => {
+      screen.getByTestId("upload-fab").click();
+    });
+    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+    expect(screen.getByTestId("history-done").textContent).toBe("succeeded");
+    expect(screen.getByTestId("history-bad").textContent).toBe("failed");
+  });
+
+  it("hides the bubble once every finished job has been cleared", () => {
+    store.jobs = [job({ id: "done", status: "succeeded", uploaded: 1000 })];
+    store.activeCount = 0;
+    const { rerender } = render(<UploadSurfaces t={t} />);
+    expect(screen.getByTestId("upload-fab")).toBeTruthy();
+
+    // Clear completed leaves nothing in the queue: now the bubble goes away.
+    store.jobs = [];
+    rerender(<UploadSurfaces t={t} />);
+
+    expect(screen.queryByTestId("upload-fab")).toBeNull();
   });
 });

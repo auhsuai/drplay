@@ -1,11 +1,13 @@
 import type { TFunction } from "i18next";
-import { RotateCcw } from "lucide-react";
+import { Pause, Play, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
   cancelJob,
   clearFinishedJobs,
   enqueueUploads,
+  pauseJob,
+  resumeJob,
   type UploadJob,
 } from "../../../../utils/uploadQueue";
 import {
@@ -64,6 +66,13 @@ export function UploadPanelFooter({
     };
   }, [armedKey]);
 
+  // Queue-wide pause/resume: two independent conditions, so a mixed queue
+  // offers both buttons at once.
+  const active = jobs.filter(
+    (job) => job.status === "uploading" || job.status === "queued",
+  );
+  const paused = jobs.filter((job) => job.status === "paused");
+
   const failed = jobs.filter((job) => job.status === "failed");
   const hasFinished = jobs.some((job) => isFinishedStatus(job.status));
 
@@ -79,6 +88,34 @@ export function UploadPanelFooter({
   return (
     <div className="flex items-center gap-3 px-4 py-3 border-t border-gray-200 dark:border-white/10">
       <div className="mr-auto flex items-center gap-1">
+        {active.length > 0 && (
+          <button
+            type="button"
+            data-testid="upload-panel-pause-all"
+            aria-label={t("upload.pause_all")}
+            onClick={() => {
+              for (const job of active) void pauseJob(job.id);
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+          >
+            <Pause className="w-4 h-4" aria-hidden="true" />
+            {t("upload.pause_all")}
+          </button>
+        )}
+        {paused.length > 0 && (
+          <button
+            type="button"
+            data-testid="upload-panel-resume-all"
+            aria-label={t("upload.resume_all")}
+            onClick={() => {
+              for (const job of paused) void resumeJob(job.id);
+            }}
+            className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+          >
+            <Play className="w-4 h-4" aria-hidden="true" />
+            {t("upload.resume_all")}
+          </button>
+        )}
         {cancelable.length > 0 && (
           <button
             type="button"

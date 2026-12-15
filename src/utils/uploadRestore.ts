@@ -162,6 +162,9 @@ function enqueueRestored(row: UploadSessionRow): void {
         totalSize: row.totalSize,
         chunkSize: row.chunkSize,
         uploaded: row.uploadedBytes,
+        // A row the user paused stays paused after boot: no byte is sent
+        // until the user resumes it.
+        startPaused: row.status === "paused",
         resumeSessionUri: row.sessionUri,
         // P6: the Drive id this session already owns. Sending it back is what
         // makes the retry idempotent: without it the engine would mint a fresh

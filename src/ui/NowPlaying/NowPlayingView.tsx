@@ -19,6 +19,15 @@ interface NowPlayingViewProps {
   onTogglePlayMode: () => void;
   onBack: () => void;
   isOpen: boolean;
+  /**
+   * The overlay's slide has finished and the panel is at rest. The native
+   * video host may only be shown then: while the 280ms slide runs the panel
+   * does not cover the viewport, and the global `drplay-host-visible` marker
+   * clears/hides the app shell, so an early host would show a bare/translucent
+   * frame with no shell behind the still-moving panel. Omitted (direct
+   * callers/tests) means "treat isOpen as already settled".
+   */
+  isOverlaySettled?: boolean | undefined;
   token: string | null;
   /** A full-screen modal covers the shell (login / folder selection). The
    *  native video host must hide then: CSS cannot blur or clip native child
@@ -93,6 +102,7 @@ export const NowPlayingView = memo(function NowPlayingView({
   onTogglePlayMode,
   onBack,
   isOpen,
+  isOverlaySettled,
   token,
   isShellLocked,
   isFullscreen = false,
@@ -104,10 +114,14 @@ export const NowPlayingView = memo(function NowPlayingView({
   chromeHoverHandlers,
   isPipActive = false,
 }: NowPlayingViewProps) {
+  // The native host only becomes visible once the overlay slide has settled;
+  // during the slide it stays hidden so the normal page background/shell can
+  // paint behind the panel instead of the global transparency clearing it.
+  const hostOpen = isOpen && (isOverlaySettled ?? true);
   const vm = useNowPlayingViewModel({
     currentTrack,
     token,
-    isOpen,
+    isOpen: hostOpen,
     isShellLocked,
     isPipActive,
     onTogglePlay,

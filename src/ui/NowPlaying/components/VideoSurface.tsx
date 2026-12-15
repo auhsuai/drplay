@@ -181,16 +181,26 @@ export function VideoSurface({
     // re-sends the new rect on the same rAF-coalesced path as any other
     // resize — fill mode only changes the class box.
     //
-    // S4 + visual polish, three states and no in-between:
-    //  * host hidden          -> the old placeholder gradient (unchanged).
+    // S4 + visual polish:
+    //  * host hidden, NO frame yet -> the old placeholder gradient (unchanged).
+    //  * host hidden, frame
+    //    presented                 -> paint NOTHING: the overlay is sliding
+    //                                 open/closed and the host is gate-hidden
+    //                                 until the slide settles; painting the
+    //                                 placeholder tint over the video rect
+    //                                 would show a coloured rectangle for the
+    //                                 whole transition instead of the player
+    //                                 background behind it.
     //  * host visible, NO
-    //    frame yet           -> solid opaque black. The DComp visual composites
-    //                             BELOW the webview, so this paint is legal and
-    //                             it is what hides the transparent page (and any
-    //                             stale frame of the previous item) behind an
-    //                             empty video rect.
+    //    frame yet                 -> solid opaque black. The DComp visual
+    //                                 composites BELOW the webview, so this
+    //                                 paint is legal and it is what hides the
+    //                                 transparent page (and any stale frame of
+    //                                 the previous item) behind an empty video
+    //                                 rect.
     //  * host visible, frame
-    //    presented           -> paint NOTHING; the DComp visual shows through.
+    //    presented                 -> paint NOTHING; the DComp visual shows
+    //                                 through.
     //
     // No `transition-all` here: it cross-faded the black first-frame cover into
     // the live picture over 700ms (the box looked like it faded in) and it also
@@ -202,7 +212,9 @@ export function VideoSurface({
       data-testid="video-surface"
       className={`${sizeClasses} overflow-hidden ${
         !active
-          ? "bg-gradient-to-br from-brand-primary/10 to-[#34A853]/10"
+          ? hasFirstFrame
+            ? ""
+            : "bg-gradient-to-br from-brand-primary/10 to-[#34A853]/10"
           : hasFirstFrame
             ? ""
             : "bg-black"

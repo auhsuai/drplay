@@ -302,6 +302,66 @@ describe("overlay -> VideoSurface rect sync bridge", () => {
   });
 });
 
+describe("overlay gates the native video host on the slide settling", () => {
+  function hostSettled(): unknown {
+    return viewMocks.props.value?.["isOverlaySettled"];
+  }
+
+  it("opening: unreleased during the slide, released only when it finishes", () => {
+    const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
+    expect(hostSettled()).toBe(false);
+
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(hostSettled()).toBe(false);
+
+    const animation = animations[0];
+    if (!animation) throw new Error("no animation");
+    act(() => {
+      animation.onfinish?.();
+    });
+
+    expect(hostSettled()).toBe(true);
+  });
+
+  it("closing hides immediately and stays hidden after the close slide", () => {
+    const { rerender } = render(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(hostSettled()).toBe(true);
+
+    rerender(<NowPlayingOverlay {...baseProps()} />);
+    expect(hostSettled()).toBe(false);
+
+    const animation = animations[animations.length - 1];
+    if (!animation) throw new Error("no animation");
+    act(() => {
+      animation.onfinish?.();
+    });
+
+    expect(hostSettled()).toBe(false);
+  });
+
+  it("rapid open -> close: the cancelled open animation cannot release the host", () => {
+    const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    const openAnimation = animations[0];
+    if (!openAnimation) throw new Error("no animation");
+    rerender(<NowPlayingOverlay {...baseProps()} />);
+
+    act(() => {
+      openAnimation.onfinish?.();
+    });
+
+    expect(hostSettled()).toBe(false);
+  });
+
+  it("reduced motion: there is no slide to wait for, so the host is released at once", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+
+    expect(hostSettled()).toBe(true);
+  });
+});
+
 describe("NowPlayingOverlay forwards the PiP surface ownership", () => {
   it("passes isPipActive down to NowPlayingView", () => {
     render(<NowPlayingOverlay {...baseProps()} isOpen isPipActive />);
