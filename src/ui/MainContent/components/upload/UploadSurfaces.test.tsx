@@ -9,10 +9,19 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import type { TFunction } from "i18next";
 import type { UploadJob } from "../../../../utils/uploadQueue";
 import {
+  dismissActiveBatch,
+  resetUploadConflictCoordinatorForTests,
+  submitUploadConflictBatch,
+} from "../../../../utils/uploadConflictCoordinator";
+import {
   requestUploadPanel,
   resetUploadPanelRequestForTests,
 } from "../../../../utils/uploadPanelRequest";
 import { UploadSurfaces } from "./UploadSurfaces";
+
+vi.mock("../../../../utils/errorLog", () => ({
+  captureError: vi.fn(() => Promise.resolve()),
+}));
 
 /** The panel and the bubble only need `t` to return a string; the copy itself is
  *  covered by the locale parity test. */
@@ -84,11 +93,13 @@ beforeEach(() => {
   store.activeCount = 0;
   store.aggregateBytesPerSec = 0;
   resetUploadPanelRequestForTests();
+  resetUploadConflictCoordinatorForTests();
 });
 
 afterEach(() => {
   cleanup();
   resetUploadPanelRequestForTests();
+  resetUploadConflictCoordinatorForTests();
 });
 
 describe("UploadSurfaces", () => {
@@ -205,5 +216,28 @@ describe("UploadSurfaces", () => {
     });
 
     expect(screen.getByTestId("history-dup").textContent).toBe("skipped");
+  });
+
+  it("mounts the conflict dialog host: nothing while idle, modal while a batch is active", () => {
+    render(<UploadSurfaces t={t} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    act(() => {
+      submitUploadConflictBatch("batch-1", [
+        {
+          uploadId: "u1",
+          fileName: "a.mp3",
+          existingName: "a.mp3",
+          existingId: "drive-1",
+          identical: false,
+        },
+      ]);
+    });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    act(() => {
+      dismissActiveBatch();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });

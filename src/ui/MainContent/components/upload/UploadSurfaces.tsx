@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import { useUploads } from "../../../../hooks/useUploads";
 import { subscribeUploadPanelRequest } from "../../../../utils/uploadPanelRequest";
 import { UploadPanel } from "../UploadPanel";
+import { UploadConflictDialog } from "./UploadConflictDialog";
 import { UploadFab } from "./UploadFab";
 
 /**
@@ -72,6 +73,9 @@ export function UploadSurfaces({ t }: UploadSurfacesProps) {
         aggregateBytesPerSec={aggregateBytesPerSec}
         t={t}
       />
+      {/* Duplicate-name prompt: the host renders nothing unless the conflict
+          coordinator has an active batch ("Ask each time" mode). */}
+      <UploadConflictDialog />
     </>
   );
 }

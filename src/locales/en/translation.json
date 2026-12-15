@@ -883,6 +883,23 @@
     "speed": "Speed",
     "eta": "Time left",
     "skipped_title": "Skipped files",
+    "conflict": {
+      "title": "Duplicate names found",
+      "count_one": "{{count}} file name conflict in this batch",
+      "count_other": "{{count}} file name conflicts in this batch",
+      "remaining_one": "{{count}} file left to decide",
+      "remaining_other": "{{count}} files left to decide",
+      "current_label": "File being uploaded",
+      "existing_label": "Already on Drive",
+      "identical": "Identical content — this file is already on Drive",
+      "apply_all": "Apply to all conflicting files in this batch",
+      "skip_label": "Skip",
+      "skip_desc": "Don't upload this file; the existing file on Drive stays unchanged",
+      "replace_label": "Replace",
+      "replace_desc": "Overwrite the existing file, keeping its ID and links",
+      "keep_both_label": "Keep both",
+      "keep_both_desc": "Upload as a new copy with (1), (2)… added to the name"
+    },
     "status": {
       "queued": "Waiting",
       "uploading": "Uploading",

@@ -883,6 +883,23 @@
     "speed": "Tốc độ",
     "eta": "Còn lại",
     "skipped_title": "Tệp bị bỏ qua",
+    "conflict": {
+      "title": "Phát hiện file trùng tên",
+      "count_one": "{{count}} file trùng tên trong đợt này",
+      "count_other": "{{count}} file trùng tên trong đợt này",
+      "remaining_one": "Còn {{count}} file cần quyết định",
+      "remaining_other": "Còn {{count}} file cần quyết định",
+      "current_label": "File đang tải lên",
+      "existing_label": "Đã có trên Drive",
+      "identical": "Nội dung giống hệt — file này đã có trên Drive",
+      "apply_all": "Áp dụng cho tất cả file trùng trong đợt này",
+      "skip_label": "Bỏ qua",
+      "skip_desc": "Không tải file này lên; file đã có trên Drive giữ nguyên",
+      "replace_label": "Thay thế",
+      "replace_desc": "Ghi đè file đã có, giữ nguyên ID và liên kết",
+      "keep_both_label": "Giữ cả hai",
+      "keep_both_desc": "Tải lên thành bản mới, thêm hậu tố (1), (2)… vào tên"
+    },
     "status": {
       "queued": "Đang chờ",
       "uploading": "Đang tải lên",
