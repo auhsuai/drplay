@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DOWNLOAD_FAB_STORAGE_KEY } from "./downloadFabPosition";
+import {
+  DEFAULT_UPLOAD_FAB_CORNER,
+  UPLOAD_FAB_MARGIN_PX,
+  UPLOAD_FAB_SIZE_PX,
+  UPLOAD_FAB_STORAGE_KEY,
+  loadUploadFabCorner,
+  saveUploadFabCorner,
+  snapUploadFabCorner,
+  uploadFabCornerPosition,
+} from "./uploadFabPosition";
+
+describe("upload FAB corner persistence", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("uses its own storage key, separate from the download FAB position key", () => {
+    expect(UPLOAD_FAB_STORAGE_KEY).toBe("drplay.uploadFab.corner");
+    expect(UPLOAD_FAB_STORAGE_KEY).not.toBe(DOWNLOAD_FAB_STORAGE_KEY);
+    expect(DEFAULT_UPLOAD_FAB_CORNER).toBe("bottom-left");
+    expect(UPLOAD_FAB_SIZE_PX).toBe(48);
+    expect(UPLOAD_FAB_MARGIN_PX).toBe(16);
+  });
+
+  it("defaults to bottom-left when nothing was saved", () => {
+    expect(loadUploadFabCorner()).toBe("bottom-left");
+  });
+
+  it("round-trips both bottom corners through localStorage", () => {
+    saveUploadFabCorner("bottom-right");
+    expect(loadUploadFabCorner()).toBe("bottom-right");
+    saveUploadFabCorner("bottom-left");
+    expect(loadUploadFabCorner()).toBe("bottom-left");
+  });
+
+  it("falls back to bottom-left for invalid values or broken JSON", () => {
+    localStorage.setItem(UPLOAD_FAB_STORAGE_KEY, "top-right");
+    expect(loadUploadFabCorner()).toBe("bottom-left");
+    localStorage.setItem(UPLOAD_FAB_STORAGE_KEY, "{not-json");
+    expect(loadUploadFabCorner()).toBe("bottom-left");
+    localStorage.setItem(UPLOAD_FAB_STORAGE_KEY, '{"corner":"bottom-right"}');
+    expect(loadUploadFabCorner()).toBe("bottom-left");
+  });
+
+  it("never touches the download FAB key", () => {
+    localStorage.setItem(
+      DOWNLOAD_FAB_STORAGE_KEY,
+      JSON.stringify({ x: 120, y: 300 }),
+    );
+    saveUploadFabCorner("bottom-right");
+    expect(localStorage.getItem(UPLOAD_FAB_STORAGE_KEY)).toBe("bottom-right");
+    expect(localStorage.getItem(DOWNLOAD_FAB_STORAGE_KEY)).toBe(
+      JSON.stringify({ x: 120, y: 300 }),
+    );
+  });
+
+  it("falls back to bottom-left when localStorage.getItem throws SecurityError", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("Access denied", "SecurityError");
+    });
+
+    expect(loadUploadFabCorner()).toBe("bottom-left");
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("uploadFabPosition"),
+      expect.objectContaining({ key: UPLOAD_FAB_STORAGE_KEY }),
+    );
+  });
+
+  it("does not throw when localStorage.setItem throws QuotaExceededError", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+
+    expect(() => {
+      saveUploadFabCorner("bottom-right");
+    }).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("uploadFabPosition"),
+      expect.objectContaining({ key: UPLOAD_FAB_STORAGE_KEY }),
+    );
+  });
+});
+
+describe("snapUploadFabCorner", () => {
+  it("snaps to the nearest bottom corner using the button center", () => {
+    // 800×600 container, 48px button, 16px margin: right x=736, bottom y=536.
+    const left = snapUploadFabCorner({ x: 100, y: 200 }, 800, 600);
+    expect(left).toEqual({
+      corner: "bottom-left",
+      position: { x: 16, y: 536 },
+    });
+
+    const right = snapUploadFabCorner({ x: 600, y: 100 }, 800, 600);
+    expect(right).toEqual({
+      corner: "bottom-right",
+      position: { x: 736, y: 536 },
+    });
+  });
+
+  it("always snaps to the bottom edge even when dropped near the top", () => {
+    const snapped = snapUploadFabCorner({ x: 16, y: 16 }, 800, 600);
+    expect(snapped.corner).toBe("bottom-left");
+    expect(snapped.position.y).toBe(536);
+  });
+
+  it("clamps an out-of-bounds drop before choosing the corner", () => {
+    const snapped = snapUploadFabCorner({ x: 5000, y: -500 }, 800, 600);
+    expect(snapped).toEqual({
+      corner: "bottom-right",
+      position: { x: 736, y: 536 },
+    });
+  });
+
+  it("breaks an exact horizontal tie toward bottom-left", () => {
+    // Center at 400: x = 400 - 48 / 2 = 376.
+    const snapped = snapUploadFabCorner({ x: 376, y: 300 }, 800, 600);
+    expect(snapped.corner).toBe("bottom-left");
+  });
+});
+
+describe("uploadFabCornerPosition", () => {
+  it("anchors either bottom corner with the 16px inner margin", () => {
+    expect(uploadFabCornerPosition("bottom-left", 800, 600)).toEqual({
+      x: 16,
+      y: 536,
+    });
+    expect(uploadFabCornerPosition("bottom-right", 800, 600)).toEqual({
+      x: 736,
+      y: 536,
+    });
+  });
+
+  it("never leaves the content area on a tiny container", () => {
+    expect(uploadFabCornerPosition("bottom-right", 40, 40)).toEqual({
+      x: 16,
+      y: 16,
+    });
+  });
+});

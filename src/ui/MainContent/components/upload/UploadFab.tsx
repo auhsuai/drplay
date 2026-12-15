@@ -1,18 +1,29 @@
+import { useState } from "react";
+import type { CSSProperties } from "react";
 import { Upload } from "lucide-react";
+import { useFabPointerDrag } from "../../../../hooks/useFabPointerDrag";
+import type { FabPosition } from "../../../../utils/downloadFabPosition";
+import {
+  UPLOAD_FAB_MARGIN_PX,
+  UPLOAD_FAB_SIZE_PX,
+  loadUploadFabCorner,
+  saveUploadFabCorner,
+  snapUploadFabCorner,
+  uploadFabCornerPosition,
+  type UploadFabCorner,
+} from "../../../../utils/uploadFabPosition";
 
 /**
  * Floating upload bubble (P7): the upload counterpart of `DownloadFab`.
  *
- * Deliberately NOT a second instance of `DownloadFab`. That component owns a
- * draggable bubble whose position is persisted under ONE storage key, so two
- * instances would restore the same coordinates and paint exactly on top of each
- * other. The upload bubble is therefore a fixed, non-draggable pill on the
- * LEFT edge of the content area: the download bubble owns the right column (and
- * its panel too), so the two can never overlap whatever the user dragged the
- * download bubble to.
+ * Dragging uses the same pointer-capture rules (5px click threshold, clamped
+ * inside the content area), but the drop snaps to the nearest BOTTOM corner
+ * (bottom-left / bottom-right, 16px margin). The corner is persisted under
+ * its own storage key (`drplay.uploadFab.corner`) so the upload and download
+ * bubbles never restore shared coordinates.
  *
- * Visible only while a transfer is in flight (and while its panel is closed),
- * matching the download bubble's rule: no job, no button.
+ * Visible only while a transfer needs attention (and while its panel is
+ * closed), matching the download bubble's rule: no job, no button.
  */
 interface UploadFabProps {
   visible: boolean;
@@ -24,15 +35,74 @@ interface UploadFabProps {
 }
 
 export function UploadFab({ visible, onClick, badge, label }: UploadFabProps) {
+  const [corner, setCorner] = useState<UploadFabCorner>(() =>
+    loadUploadFabCorner(),
+  );
+  const [dragPosition, setDragPosition] = useState<FabPosition | null>(null);
+  const [wasVisible, setWasVisible] = useState(visible);
+
+  // Hiding the bubble (panel opens, or the job finishes) aborts a transient
+  // drag so the next show starts from the persisted corner. Adjusting state
+  // during render (guarded by the prop comparison) avoids an extra effect.
+  if (wasVisible !== visible) {
+    setWasVisible(visible);
+    if (!visible) setDragPosition(null);
+  }
+
+  const {
+    buttonRef,
+    handleClick,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handlePointerCancel,
+  } = useFabPointerDrag({
+    size: UPLOAD_FAB_SIZE_PX,
+    margin: UPLOAD_FAB_MARGIN_PX,
+    onClick,
+    getOrigin: (_container, rect) =>
+      uploadFabCornerPosition(corner, rect.width, rect.height),
+    onDragMove: setDragPosition,
+    onDragEnd: (position, container) => {
+      const snapped = snapUploadFabCorner(
+        position,
+        container.width,
+        container.height,
+      );
+      setCorner(snapped.corner);
+      setDragPosition(null);
+      saveUploadFabCorner(snapped.corner);
+    },
+    onDragCancel: () => {
+      setDragPosition(null);
+    },
+    suppressClickAfterDrag: true,
+  });
+
   if (!visible) return null;
+
+  // Anchoring on the bottom/right CSS edges keeps the button pinned to its
+  // chosen corner when the content area is resized.
+  const style: CSSProperties = dragPosition
+    ? { left: dragPosition.x, top: dragPosition.y }
+    : corner === "bottom-right"
+      ? { right: UPLOAD_FAB_MARGIN_PX, bottom: UPLOAD_FAB_MARGIN_PX }
+      : { left: UPLOAD_FAB_MARGIN_PX, bottom: UPLOAD_FAB_MARGIN_PX };
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       data-testid="upload-fab"
       aria-label={label}
-      onClick={onClick}
-      className="absolute left-4 bottom-4 z-40 w-12 h-12 rounded-full border border-gray-300 dark:border-white/25 bg-white dark:bg-[#2a2b2f] text-gray-900 dark:text-white shadow-xl flex items-center justify-center hover:shadow-2xl transition-shadow"
+      onClick={handleClick}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onLostPointerCapture={handlePointerCancel}
+      style={style}
+      className="absolute z-40 w-12 h-12 rounded-full bg-white/80 dark:bg-[#2a2b2f]/80 text-gray-900 dark:text-white shadow-xl flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing hover:shadow-2xl transition-shadow"
     >
       <Upload className="w-5 h-5 pointer-events-none" strokeWidth={2} />
       {badge !== undefined && (
