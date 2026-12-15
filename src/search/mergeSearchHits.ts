@@ -1,6 +1,7 @@
 import { sortByFields } from "./hitSort";
 import type { SearchSortSpec, SortableHitFields } from "./hitSort";
 import type { SearchHit } from "./searchEngine";
+import { EMPTY_PINNED_IDS, PIN_GROUP, pinGroupRank } from "../utils/pinSort";
 
 // Merge step for hybrid search (S4): the local MiniSearch list plus the remote
 // Drive list become ONE list the UI can render.
@@ -71,6 +72,7 @@ function toCap(limit: number): number {
  * @param sort the SAME spec sent to the engine.
  * @param limit maximum rows to return; 0/negative/non-finite means an empty page.
  * @param options the worker's pre-cap bookkeeping, when available.
+ * @param pinnedIds live pinned ids; orders the 4 pin groups BEFORE the cap.
  */
 export function mergeSearchHits(
   localHits: readonly SearchHit[],
@@ -78,6 +80,7 @@ export function mergeSearchHits(
   sort: SearchSortSpec,
   limit: number,
   options?: MergeSearchOptions,
+  pinnedIds: ReadonlySet<string> = EMPTY_PINNED_IDS,
 ): MergeSearchResult {
   // Local first: every local id is claimed before any remote hit is considered,
   // which is what makes "local wins" true regardless of remote order.
@@ -93,9 +96,36 @@ export function mergeSearchHits(
     addedFromRemote += 1;
   }
 
+  // Pin groups are the primary order: pinned folder > folder > pinned file >
+  // file. Partitioning first and sorting each bucket with the SAME sorter
+  // keeps the selected search sort inside each group (rank already encodes
+  // folder-first, so a bucket is single-kind and the sorter orders within it).
+  // This runs BEFORE the cap so a pinned hit can never be sliced away.
+  const pinnedFolders: SearchHit[] = [];
+  const folders: SearchHit[] = [];
+  const pinnedFiles: SearchHit[] = [];
+  const files: SearchHit[] = [];
+  for (const hit of merged) {
+    switch (pinGroupRank(hit, pinnedIds)) {
+      case PIN_GROUP.PINNED_FOLDER:
+        pinnedFolders.push(hit);
+        break;
+      case PIN_GROUP.FOLDER:
+        folders.push(hit);
+        break;
+      case PIN_GROUP.PINNED_FILE:
+        pinnedFiles.push(hit);
+        break;
+      case PIN_GROUP.FILE:
+        files.push(hit);
+        break;
+    }
+  }
   // One ordering for both sources. Relevance keeps `merged`'s order inside each
   // group (local before remote), because the sorter only partitions.
-  const sorted = sortByFields(merged, toSortableFields, sort);
+  const sorted = [pinnedFolders, folders, pinnedFiles, files]
+    .filter((group) => group.length > 0)
+    .flatMap((group) => sortByFields(group, toSortableFields, sort));
   const hits = sorted.slice(0, toCap(limit));
 
   // Local matches the worker counted but did not return still count as matches;

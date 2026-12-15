@@ -379,6 +379,136 @@ describe("mergeSearchHits", () => {
     });
   });
 
+  describe("pin grouping (pinned folder > folder > pinned file > file)", () => {
+    const pinnedSet = (...ids: string[]): ReadonlySet<string> => new Set(ids);
+
+    it("orders the four pin groups and keeps the incoming relevance order inside each", () => {
+      const local = [
+        makeHit("file-1", "file-1.mp3"),
+        makeHit("pinned-file-2", "pinned-file-2.mp3"),
+        makeHit("folder-1", "Folder One", { isFolder: true }),
+        makeHit("pinned-file-1", "pinned-file-1.mp3"),
+      ];
+      const remote = [
+        makeHit("folder-2", "Folder Two", { isFolder: true }),
+        makeHit("pinned-folder", "Pinned Folder", { isFolder: true }),
+      ];
+
+      const result = mergeSearchHits(
+        local,
+        remote,
+        RELEVANCE,
+        10,
+        undefined,
+        pinnedSet("pinned-folder", "pinned-file-1", "pinned-file-2"),
+      );
+
+      expect(idsOf(result.hits)).toEqual([
+        "pinned-folder",
+        "folder-1",
+        "folder-2",
+        "pinned-file-2",
+        "pinned-file-1",
+        "file-1",
+      ]);
+    });
+
+    it("keeps the selected search field sort inside each pin group", () => {
+      const local = [
+        makeHit("pfile-z", "zulu.mp3"),
+        makeHit("file-z", "mike.mp3"),
+        makeHit("pfile-a", "alpha.mp3"),
+      ];
+      const remote = [
+        makeHit("folder-z", "Zulu Folder", { isFolder: true }),
+        makeHit("folder-a", "Alpha Folder", { isFolder: true }),
+      ];
+
+      const result = mergeSearchHits(
+        local,
+        remote,
+        NAME_ASC,
+        10,
+        undefined,
+        pinnedSet("pfile-z", "pfile-a"),
+      );
+
+      expect(idsOf(result.hits)).toEqual([
+        "folder-a",
+        "folder-z",
+        "pfile-a",
+        "pfile-z",
+        "file-z",
+      ]);
+    });
+
+    it("applies pin groups before the cap so a pinned hit outside the old top is kept", () => {
+      const local = [
+        makeHit("l-1", "one.mp3"),
+        makeHit("l-2", "two.mp3"),
+        makeHit("l-3", "three.mp3"),
+        makeHit("l-pinned", "zzz-pinned.mp3"),
+      ];
+
+      const result = mergeSearchHits(
+        local,
+        [],
+        RELEVANCE,
+        2,
+        undefined,
+        pinnedSet("l-pinned"),
+      );
+
+      expect(idsOf(result.hits)).toEqual(["l-pinned", "l-1"]);
+      expect(result.hits).toHaveLength(2);
+      expect(result.totalMatches).toBe(4);
+      expect(result.truncated).toBe(true);
+    });
+
+    it("keeps a pinned folder above folders and a pinned file above files with name desc", () => {
+      const local = [
+        makeHit("folder-b", "Bravo", { isFolder: true }),
+        makeHit("pinned-folder-a", "Alpha", { isFolder: true }),
+        makeHit("file-b", "Bravo.mp3"),
+        makeHit("pinned-file-a", "Alpha.mp3"),
+      ];
+
+      const result = mergeSearchHits(
+        local,
+        [],
+        NAME_DESC,
+        10,
+        undefined,
+        pinnedSet("pinned-folder-a", "pinned-file-a"),
+      );
+
+      expect(idsOf(result.hits)).toEqual([
+        "pinned-folder-a",
+        "folder-b",
+        "pinned-file-a",
+        "file-b",
+      ]);
+    });
+
+    it("keeps the old ordering with an empty pinned set", () => {
+      const local = [
+        makeHit("file-a", "alpha.mp3"),
+        makeHit("folder-z", "Zulu", { isFolder: true }),
+      ];
+      const withoutPins = mergeSearchHits(local, [], NAME_ASC, 10);
+      const withEmptySet = mergeSearchHits(
+        local,
+        [],
+        NAME_ASC,
+        10,
+        undefined,
+        new Set<string>(),
+      );
+      expect(idsOf(withEmptySet.hits)).toEqual(idsOf(withoutPins.hits));
+      expect(idsOf(withEmptySet.hits)).toEqual(["folder-z", "file-a"]);
+    });
+  });
+
   describe("purity", () => {
     it("does not mutate or reorder the input lists, the sort spec or the hits", () => {
       const local = Object.freeze([

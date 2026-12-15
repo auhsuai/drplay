@@ -7,6 +7,7 @@ import type { SearchStatus } from "./useSearchWorker";
 import { useDriveRemoteSearch } from "./useDriveRemoteSearch";
 import type { SearchHit } from "../search/searchEngine";
 import { mergeSearchHits } from "../search/mergeSearchHits";
+import { usePinnedIds } from "./usePinnedIds";
 import { useDriveStore } from "../store/driveStore";
 
 const GLOBAL_SEARCH_LIMIT = 500;
@@ -91,6 +92,9 @@ export function useDriveSearch(
   const [searchQuery, setSearchQuery] = useState("");
   const [searchMode, setSearchMode] = useState<SearchMode>("global");
   const [searchSort, setSearchSort] = useState<SearchSort>(DEFAULT_SORT);
+  // One live pins read for the whole result list; pinned hits are grouped
+  // before the 500-row cap inside mergeSearchHits.
+  const pinnedIds = usePinnedIds();
 
   // The configured roots live in the store (set by useDriveInit /
   // useDriveRootSelector). Read at render so a root change re-renders and the
@@ -181,6 +185,7 @@ export function useDriveSearch(
       { field: searchSort.field, dir: searchSort.dir },
       GLOBAL_SEARCH_LIMIT,
       { localTotalMatches: totalMatches, localTruncated: truncated },
+      pinnedIds,
     );
     return {
       items: result.hits.map((hit) =>
@@ -202,6 +207,7 @@ export function useDriveSearch(
     totalMatches,
     truncated,
     t,
+    pinnedIds,
   ]);
 
   return {

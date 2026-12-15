@@ -8,6 +8,8 @@ import { stripAudioExtension } from "../utils/pathUtils";
 import { getCurrentUserEmail } from "../utils/storageKeys";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import { SORT_COLLATOR } from "../utils/naturalSortCollator";
+import { EMPTY_PINNED_IDS, pinGroupRank } from "../utils/pinSort";
+import { usePinnedIds } from "./usePinnedIds";
 import { useDriveStore } from "../store/driveStore";
 import { useAuthStore } from "../store/authStore";
 
@@ -26,12 +28,17 @@ export function sortDriveItems(
   sortOption: string,
   collator: Intl.Collator,
   cachedTitle: (id: string) => string | undefined,
+  pinnedIds: ReadonlySet<string> = EMPTY_PINNED_IDS,
 ): DriveItem[] {
   // Copy-on-sort: output order is identical to the original in-place
   // restItems.sort() but the input array is never mutated.
   return [...items].sort((a, b) => {
-    if (a.isFolder && !b.isFolder) return -1;
-    if (!a.isFolder && b.isFolder) return 1;
+    // Primary order: pinned folder > folder > pinned file > file. The rank
+    // already encodes folders-first, so the switch below only orders items
+    // that share the same folder/pin group.
+    const rankA = pinGroupRank(a, pinnedIds);
+    const rankB = pinGroupRank(b, pinnedIds);
+    if (rankA !== rankB) return rankA - rankB;
 
     switch (sortOption) {
       case "name desc": {
@@ -97,6 +104,10 @@ export function useDriveListing({
   // file id). The store's live root list is the single source of that data.
   const rootFolders = useDriveStore((state) => state.rootFolders);
   const isVirtualRoot = currentFolderId === VIRTUAL_ROOT_ID;
+  // One live pins read per listing (never per row); the memoized empty set
+  // keeps `pinnedIds` identity stable when nothing is pinned, so adding it to
+  // the items memo cannot loop.
+  const pinnedIds = usePinnedIds();
 
   // Reactive owner (same source as useSearchWorker/useDriveExplorer): the auth
   // store is live, localStorage is only the pre-hydration fallback. An account
@@ -146,7 +157,13 @@ export function useDriveListing({
         isFolder: true,
         parentId: VIRTUAL_ROOT_ID,
       }));
-      return sortDriveItems(rootItems, sortOption, SORT_COLLATOR, cachedTitle);
+      return sortDriveItems(
+        rootItems,
+        sortOption,
+        SORT_COLLATOR,
+        cachedTitle,
+        pinnedIds,
+      );
     }
     if (!dbFiles) return [];
     const _items: DriveItem[] = dbFiles.map((file) => {
@@ -180,8 +197,21 @@ export function useDriveListing({
       };
     });
 
-    return sortDriveItems(_items, sortOption, SORT_COLLATOR, cachedTitle);
-  }, [dbFiles, currentFolderName, sortOption, isVirtualRoot, rootFolders]);
+    return sortDriveItems(
+      _items,
+      sortOption,
+      SORT_COLLATOR,
+      cachedTitle,
+      pinnedIds,
+    );
+  }, [
+    dbFiles,
+    currentFolderName,
+    sortOption,
+    isVirtualRoot,
+    rootFolders,
+    pinnedIds,
+  ]);
 
   return { items, dbFiles, isListingPending };
 }

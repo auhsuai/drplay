@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
-import { afterEach, describe, it, expect } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, it, expect } from "vitest";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { DriveItem } from "../types";
 import { sortDriveItems, useDriveListing } from "./useDriveListing";
-import { db } from "../db/db";
+import { db, type DriveFile } from "../db/db";
 import { useDriveStore } from "../store/driveStore";
+import { useAuthStore } from "../store/authStore";
+import { USER_EMAIL_KEY } from "../utils/storageKeys";
 import { VIRTUAL_ROOT_ID, VIRTUAL_ROOT_NAME } from "../utils/driveConstants";
 
 // Contract for the extracted pure sort (useDriveListing.ts). Behavior is
@@ -151,6 +153,198 @@ describe("sortDriveItems", () => {
     const snapshot = [...items];
     sortDriveItems(items, "name", COLLATOR, noCache);
     expect(items).toEqual(snapshot);
+  });
+
+  describe("pin grouping (pinned folder > folder > pinned file > file)", () => {
+    const pinnedSet = (...ids: string[]): ReadonlySet<string> => new Set(ids);
+
+    it("orders pinned folder > folder > pinned file > file regardless of name order", () => {
+      const items = [
+        makeItem("file-a", "A-file.mp3"),
+        makeItem("pinned-file-z", "Z-pinned-file.mp3"),
+        makeItem("folder-z", "Z-folder", { isFolder: true }),
+        makeItem("pinned-folder-z", "Z-pinned-folder", { isFolder: true }),
+      ];
+      const sorted = sortDriveItems(
+        items,
+        "name",
+        COLLATOR,
+        noCache,
+        pinnedSet("pinned-folder-z", "pinned-file-z"),
+      );
+      expect(sorted.map((i) => i.id)).toEqual([
+        "pinned-folder-z",
+        "folder-z",
+        "pinned-file-z",
+        "file-a",
+      ]);
+    });
+
+    it("never lets a pinned file rise above an unpinned folder", () => {
+      const items = [
+        makeItem("pinned-file", "A.mp3"),
+        makeItem("folder", "Z folder", { isFolder: true }),
+      ];
+      const sorted = sortDriveItems(
+        items,
+        "name desc",
+        COLLATOR,
+        noCache,
+        pinnedSet("pinned-file"),
+      );
+      expect(sorted.map((i) => i.id)).toEqual(["folder", "pinned-file"]);
+    });
+
+    it("applies every sortOption inside each pin group", () => {
+      const items = [
+        makeItem("file-alpha", "Alpha.mp3", {
+          size: 10,
+          modifiedTime: "2025-01-01T00:00:00.000Z",
+        }),
+        makeItem("file-zed", "Zed.mp3", {
+          size: 1000,
+          modifiedTime: "2024-01-01T00:00:00.000Z",
+        }),
+        makeItem("file-unpinned", "Middle.mp3", {
+          size: 500,
+          modifiedTime: "2024-06-01T00:00:00.000Z",
+        }),
+      ];
+      const pinnedIds = pinnedSet("file-alpha", "file-zed");
+      const cases: Array<{ option: string; expected: string[] }> = [
+        {
+          option: "name",
+          expected: ["file-alpha", "file-zed", "file-unpinned"],
+        },
+        {
+          option: "name desc",
+          expected: ["file-zed", "file-alpha", "file-unpinned"],
+        },
+        {
+          option: "modifiedTime",
+          expected: ["file-zed", "file-alpha", "file-unpinned"],
+        },
+        {
+          option: "modifiedTime desc",
+          expected: ["file-alpha", "file-zed", "file-unpinned"],
+        },
+        {
+          option: "size",
+          expected: ["file-alpha", "file-zed", "file-unpinned"],
+        },
+        {
+          option: "size desc",
+          expected: ["file-zed", "file-alpha", "file-unpinned"],
+        },
+      ];
+      for (const { option, expected } of cases) {
+        const sorted = sortDriveItems(
+          items,
+          option,
+          COLLATOR,
+          noCache,
+          pinnedIds,
+        );
+        expect(
+          sorted.map((i) => i.id),
+          option,
+        ).toEqual(expected);
+      }
+    });
+
+    it("keeps the existing cachedTitle and raw-title tie-break inside a pin group", () => {
+      const cache: Record<string, string> = { p1: "Aaa", p2: "Zzz" };
+      const items = [
+        makeItem("p1", "Zed.mp3", {
+          modifiedTime: "2024-01-01T00:00:00.000Z",
+          size: 10,
+        }),
+        makeItem("p2", "Alpha.mp3", {
+          modifiedTime: "2024-01-01T00:00:00.000Z",
+          size: 10,
+        }),
+      ];
+      const pinnedIds = pinnedSet("p1", "p2");
+      const byName = sortDriveItems(
+        items,
+        "name",
+        COLLATOR,
+        (id) => cache[id],
+        pinnedIds,
+      );
+      // name uses cachedTitle: p1 "Aaa" before p2 "Zzz".
+      expect(byName.map((i) => i.id)).toEqual(["p1", "p2"]);
+      const byTime = sortDriveItems(
+        items,
+        "modifiedTime",
+        COLLATOR,
+        (id) => cache[id],
+        pinnedIds,
+      );
+      // Equal times fall back to the RAW title ("Alpha" p2 before "Zed" p1).
+      expect(byTime.map((i) => i.id)).toEqual(["p2", "p1"]);
+    });
+
+    it("does not mutate the input array when pins are provided", () => {
+      const items = [
+        makeItem("file-a", "Alpha.mp3"),
+        makeItem("file-z", "Zeta.mp3"),
+      ];
+      const snapshot = [...items];
+      sortDriveItems(items, "name", COLLATOR, noCache, pinnedSet("file-z"));
+      expect(items).toEqual(snapshot);
+    });
+
+    it("keeps the old ordering when no pinned ids are passed", () => {
+      const items = [
+        makeItem("file-a", "Alpha.mp3"),
+        makeItem("folder-z", "Zeta", { isFolder: true }),
+      ];
+      const withoutPins = sortDriveItems(items, "name", COLLATOR, noCache);
+      const withEmptySet = sortDriveItems(
+        items,
+        "name",
+        COLLATOR,
+        noCache,
+        new Set<string>(),
+      );
+      expect(withEmptySet.map((i) => i.id)).toEqual(
+        withoutPins.map((i) => i.id),
+      );
+      expect(withEmptySet.map((i) => i.id)).toEqual(["folder-z", "file-a"]);
+    });
+
+    it("returns an unpinned item to its normal sorted position", () => {
+      const items = [
+        makeItem("file-a", "Alpha.mp3"),
+        makeItem("file-m", "Middle.mp3"),
+        makeItem("file-z", "Zeta.mp3"),
+      ];
+      const whilePinned = sortDriveItems(
+        items,
+        "name",
+        COLLATOR,
+        noCache,
+        pinnedSet("file-z"),
+      );
+      expect(whilePinned.map((i) => i.id)).toEqual([
+        "file-z",
+        "file-a",
+        "file-m",
+      ]);
+      const afterUnpin = sortDriveItems(
+        items,
+        "name",
+        COLLATOR,
+        noCache,
+        new Set<string>(),
+      );
+      expect(afterUnpin.map((i) => i.id)).toEqual([
+        "file-a",
+        "file-m",
+        "file-z",
+      ]);
+    });
   });
 });
 
@@ -319,5 +513,138 @@ describe("useDriveListing virtual root (multi-root)", () => {
     expect(result.current.items[0]?.trackInfo?.modifiedTime).toBe(
       "2026-05-01T00:00:00.000Z",
     );
+  });
+});
+
+describe("useDriveListing pin ordering (integration)", () => {
+  const EMAIL = "pins-listing@example.com";
+  const FOLDER_ID = "folder-pins";
+
+  function makeRow(
+    id: string,
+    name: string,
+    opts: { isFolder?: boolean; parentId?: string } = {},
+  ): DriveFile {
+    return {
+      id,
+      name,
+      mimeType: opts.isFolder
+        ? "application/vnd.google-apps.folder"
+        : "audio/mpeg",
+      parentId: opts.parentId ?? FOLDER_ID,
+      trashed: false,
+      isFolder: opts.isFolder ?? false,
+      modifiedTime: "2024-01-01T00:00:00.000Z",
+      size: 100,
+      userEmail: EMAIL,
+    };
+  }
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await db.files.clear();
+    await db.metadataCache.clear();
+    await db.pins.clear();
+    localStorage.setItem(USER_EMAIL_KEY, EMAIL);
+    act(() => {
+      useAuthStore.setState({
+        userProfile: { name: EMAIL, email: EMAIL, picture: "" },
+      });
+      useDriveStore.setState({ rootFolders: [] });
+    });
+  });
+
+  afterEach(async () => {
+    await db.files.clear();
+    await db.metadataCache.clear();
+    await db.pins.clear();
+    localStorage.clear();
+    act(() => {
+      useAuthStore.setState({ userProfile: null });
+      useDriveStore.setState({ rootFolders: [] });
+    });
+  });
+
+  it("moves a pinned file to its pin group and back when unpinned", async () => {
+    await db.files.bulkPut([
+      makeRow("folder-z", "Zeta Folder", { isFolder: true }),
+      makeRow("file-a", "Alpha.mp3"),
+      makeRow("file-z", "Zeta.mp3"),
+    ]);
+    await db.pins.put({
+      id: "file-z",
+      userEmail: EMAIL,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    const view = renderHook(() =>
+      useDriveListing({
+        currentFolderId: FOLDER_ID,
+        currentFolderName: "Pins",
+        sortOption: "name",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(view.result.current.items.map((i) => i.id)).toEqual([
+        "folder-z",
+        "file-z",
+        "file-a",
+      ]);
+    });
+
+    await act(async () => {
+      await db.pins.delete([EMAIL, "file-z"]);
+    });
+    await waitFor(() => {
+      expect(view.result.current.items.map((i) => i.id)).toEqual([
+        "folder-z",
+        "file-a",
+        "file-z",
+      ]);
+    });
+    view.unmount();
+  });
+
+  it("pins a configured root folder in the virtual root and restores it after unpin", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        { id: "root-Z", name: "Zeta" },
+        { id: "root-A", name: "Alpha" },
+      ],
+    });
+    await db.pins.put({
+      id: "root-Z",
+      userEmail: EMAIL,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    const view = renderHook(() =>
+      useDriveListing({
+        currentFolderId: VIRTUAL_ROOT_ID,
+        currentFolderName: VIRTUAL_ROOT_NAME,
+        sortOption: "name",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(view.result.current.items.map((i) => i.id)).toEqual([
+        "root-Z",
+        "root-A",
+      ]);
+    });
+
+    await act(async () => {
+      await db.pins.delete([EMAIL, "root-Z"]);
+    });
+    await waitFor(() => {
+      expect(view.result.current.items.map((i) => i.id)).toEqual([
+        "root-A",
+        "root-Z",
+      ]);
+    });
+    view.unmount();
   });
 });
