@@ -22,6 +22,14 @@ import {
   type UploadFileInput,
   type UploadJob,
 } from "./uploadJobTypes";
+import {
+  cancelUploadConflictPreflight,
+  classifyUploadPreflight,
+  resetUploadConflictFlowForTests,
+  startUploadConflictPreflight,
+  type UploadPreflightHost,
+} from "./uploadConflictFlow";
+import { resetUploadConflictCoordinatorForTests } from "./uploadConflictCoordinator";
 import { resetPathGatesForTests } from "./uploadPathGate";
 import {
   adoptUploadSession,
@@ -64,6 +72,24 @@ let activeCount = 0;
 let busy = false;
 /** Stream count -> semaphore, reused across passes (see the header comment). */
 const semaphores = new Map<number, Semaphore>();
+/** Jobs whose conflict preflight (lookup / dialog decision) is not done yet:
+ *  the pump may not hand them a stream slot. */
+const pendingPreflight = new Set<string>();
+
+const preflightHost: UploadPreflightHost = {
+  release(job) {
+    pendingPreflight.delete(job.id);
+    if (jobs.get(job.id) !== job) return;
+    if (job.status === "queued" && job.conflictAction === "skip") {
+      markSkipped(job);
+      return;
+    }
+    if (job.status === "queued") pump();
+  },
+  isCurrent(job) {
+    return jobs.get(job.id) === job;
+  },
+};
 
 function newUploadId(): string {
   if (
@@ -87,7 +113,13 @@ function semaphoreFor(size: number): Semaphore {
 function nextQueuedJob(): UploadJob | null {
   for (const id of order) {
     const job = jobs.get(id);
-    if (job && job.status === "queued") return job;
+    if (!job || job.status !== "queued") continue;
+    if (pendingPreflight.has(id)) continue;
+    if (job.conflictAction === "skip") {
+      markSkipped(job);
+      continue;
+    }
+    return job;
   }
   return null;
 }
@@ -150,6 +182,7 @@ export function enqueueUploads(
   parentId: string,
 ): string[] {
   const ids: string[] = [];
+  const preflightJobs: UploadJob[] = [];
   // P9: ONE batch for the whole call — a 10-file multi-select is one batch, not
   // ten. A caller that already owns the id (the restore path, which persists it)
   // keeps it, so a restarted job does not land in a brand-new group.
@@ -175,6 +208,18 @@ export function enqueueUploads(
         message: `upload-rejected (${invalid.code}): ${input.fileName}`,
       });
     }
+    const preflight = classifyUploadPreflight(job);
+    if (preflight === "skip") {
+      markSkipped(job);
+    } else if (preflight === "lookup") {
+      pendingPreflight.add(id);
+      preflightJobs.push(job);
+    }
+  }
+  // Mark every preflight job pending BEFORE the first pump: the pool must never
+  // dispatch a job whose duplicates were not checked yet.
+  if (preflightJobs.length > 0) {
+    startUploadConflictPreflight(preflightJobs, preflightHost);
   }
   notifyUploadsNow();
   pump();
@@ -253,6 +298,11 @@ export async function pauseJob(id: string): Promise<boolean> {
 export async function resumeJob(id: string): Promise<boolean> {
   const job = jobs.get(id);
   if (!job || job.status !== "paused") return false;
+  if (job.conflictAction === "skip") {
+    markSkipped(job);
+    pendingPreflight.delete(id);
+    return true;
+  }
   if (job.enginePaused) {
     // Live worker parked in Rust: clear its pause flag; it continues from
     // the offset it held, on the same session.
@@ -281,6 +331,8 @@ export async function cancelJob(id: string): Promise<boolean> {
 
   const wasRunning = job.status === "uploading" || job.status === "paused";
   markCancelled(job);
+  pendingPreflight.delete(id);
+  cancelUploadConflictPreflight(id);
   if (wasRunning) await runControl("cancel_upload", id);
   // A cancel that emptied a queue slot can be followed immediately by the next
   // file; a running job's own finally does the same when it settles.
@@ -317,6 +369,8 @@ export function clearFinishedJobs(): void {
   if (finished.size === 0) return;
   for (const id of finished) {
     jobs.delete(id);
+    pendingPreflight.delete(id);
+    cancelUploadConflictPreflight(id);
   }
   // Rebuild `order` instead of splicing per id: one pass, and the surviving jobs
   // keep their enqueue order.
@@ -346,10 +400,13 @@ export function clearFinishedJobs(): void {
  * blindly.
  */
 export function discardAllUploads(): void {
-  if (jobs.size === 0 && order.length === 0) return;
+  const hadJobs = jobs.size > 0 || order.length > 0;
   jobs.clear();
   order.length = 0;
-  notifyUploadsNow();
+  pendingPreflight.clear();
+  resetUploadConflictFlowForTests();
+  resetUploadConflictCoordinatorForTests();
+  if (hadJobs) notifyUploadsNow();
 }
 
 export { subscribeUploads };
@@ -370,6 +427,9 @@ export function resetUploadsForTests(): void {
   activeCount = 0;
   busy = false;
   semaphores.clear();
+  pendingPreflight.clear();
+  resetUploadConflictFlowForTests();
+  resetUploadConflictCoordinatorForTests();
   resetPathGatesForTests();
   resetUploadSessionPersistForTests();
   resetUploadEventsForTests();

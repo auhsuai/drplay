@@ -66,6 +66,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("./tokenRefresh", () => ({ getValidToken: getValidTokenMock }));
 
 vi.mock("./errorLog", () => ({ captureError: vi.fn(() => Promise.resolve()) }));
+// Slice 4b: queue preflight performs a Drive child lookup; these tests only
+// exercise the pool, so every folder is empty.
+vi.mock("./uploadDriveLookup", () => ({
+  listDriveChildEntries: vi.fn(() => Promise.resolve([])),
+}));
 
 function file(name: string, totalSize = 1024): UploadFileInput {
   return {
@@ -623,11 +628,18 @@ describe("uploadQueue - path scope + token", () => {
   it("registers a file path once, even across enqueues", async () => {
     // 4 streams so all three jobs are in flight at once: the dedupe has to
     // hold for concurrent uploads of the same path, not just sequential ones.
+    // Distinct file names sidestep the Slice 4b same-batch conflict dialog.
     setUploadStreams(4);
     const shared = file("a.mp3");
-    enqueueUploads([shared, shared], "folder-1");
+    enqueueUploads(
+      [
+        { ...shared, fileName: "a-copy.mp3" },
+        { ...shared, fileName: "b-copy.mp3" },
+      ],
+      "folder-1",
+    );
     await settle();
-    enqueueUploads([shared], "folder-2");
+    enqueueUploads([{ ...shared, fileName: "c-copy.mp3" }], "folder-2");
     await settle();
 
     expect(calls.register).toEqual([shared.filePath]);
@@ -636,7 +648,11 @@ describe("uploadQueue - path scope + token", () => {
 
   it("fails the job with `auth` when no token is available, then continues", async () => {
     setUploadStreams(1);
-    getValidTokenMock.mockResolvedValueOnce(null);
+    // First call is the conflict preflight lookup token; the upload attempt
+    // itself then gets no token.
+    getValidTokenMock
+      .mockResolvedValueOnce("token-1")
+      .mockResolvedValueOnce(null);
     const ids = enqueueUploads([file("a.mp3"), file("b.mp3")], "folder-1");
     await settle();
 
@@ -649,7 +665,9 @@ describe("uploadQueue - path scope + token", () => {
 
   it("fails the job with `auth` when the token call throws, then continues", async () => {
     setUploadStreams(1);
-    getValidTokenMock.mockRejectedValueOnce(new Error("refresh exploded"));
+    getValidTokenMock
+      .mockResolvedValueOnce("token-1")
+      .mockRejectedValueOnce(new Error("refresh exploded"));
     const ids = enqueueUploads([file("a.mp3"), file("b.mp3")], "folder-1");
     await settle();
 

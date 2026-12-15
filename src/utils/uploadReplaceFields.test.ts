@@ -49,6 +49,9 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 vi.mock("./tokenRefresh", () => ({ getValidToken: getValidTokenMock }));
 vi.mock("./errorLog", () => ({ captureError: vi.fn(() => Promise.resolve()) }));
+vi.mock("./uploadDriveLookup", () => ({
+  listDriveChildEntries: vi.fn(() => Promise.resolve([])),
+}));
 
 const PATH_A = "C:\\music\\a.mp3";
 const SIZE = 2048;
