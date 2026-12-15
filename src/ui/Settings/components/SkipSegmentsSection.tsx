@@ -95,6 +95,7 @@ const SECTION_TOGGLE_TESTID = "skip-segments-section-toggle";
 const SECTION_CHEVRON_TESTID = "skip-segments-section-chevron";
 const SECTION_PANEL_TESTID = "skip-segments-section-panel";
 const CATEGORY_GRID_TESTID = "skip-segments-category-grid";
+const CATEGORY_GUIDE_TESTID = "skip-segments-category-guide";
 
 /** Per-category test id, so a cell is addressable without guessing its order. */
 function categoryTestId(category: SkipCategory): string {
@@ -149,6 +150,16 @@ export const CATEGORY_GRID_BASE_CLASS =
 
 export const CATEGORY_GRID_CLASS =
   "grid grid-cols-2 gap-x-0 max-w-[620px] pl-24";
+
+/**
+ * Vertical rail continuing the panel's tree guide through the category grid.
+ * The grid's wrapper starts at the panel content's left edge; the parent child
+ * tile above is indented `pl-8` (32px) and is 48px wide, so its centre sits
+ * 32 + 24 = 56px in (`left-14`), independent of the panel's own border width.
+ * 2px thick with the same hairline tokens as the panel rail.
+ */
+const CATEGORY_GUIDE_CLASS =
+  "absolute top-0 bottom-0 left-14 border-l-2 border-gray-200 dark:border-[#2f3036]";
 
 /** One cell: dot + name + control, with breathing room before the hairline. */
 export const CATEGORY_CELL_CLASS =
@@ -485,14 +496,15 @@ export function SkipSegmentsSection(): React.JSX.Element {
       <div
         id={SECTION_PANEL_ID}
         data-testid={SECTION_PANEL_TESTID}
-        // Same tree guide as `ShortcutsSection`: a hairline under the CENTRE of
-        // the section's 48px tile brackets the panel rows to the section, so
-        // both collapsible sections in Settings read as one family. The row is
-        // inset 12px, so the tile centre is 12+24=36px — hence `ml-9` (not the
-        // old `ml-6`, which assumed a row with no horizontal padding).
+        // Same 2px tree guide as `ShortcutsSection`/`WatchBarSection`: a 2px
+        // hairline under the CENTRE of the section's 48px tile brackets the
+        // panel rows to the section, so every collapsible section in Settings
+        // reads as one family. The row is inset 12px, so the tile centre is
+        // 12+24=36px — hence `ml-9` (not the old `ml-6`, which assumed a row
+        // with no horizontal padding).
         className={`flex flex-col gap-2${
           isSectionOpen
-            ? " ml-9 border-l border-gray-200 pl-2 dark:border-[#2f3036]"
+            ? " ml-9 border-l-2 border-gray-200 pl-2 dark:border-[#2f3036]"
             : ""
         }`}
       >
@@ -507,58 +519,65 @@ export function SkipSegmentsSection(): React.JSX.Element {
               </p>
             </div>
 
-            <div
-              data-testid={CATEGORY_GRID_TESTID}
-              className={CATEGORY_GRID_CLASS}
-            >
-              {SKIP_CATEGORY_ORDER.map((category, index) => {
-                const label = categoryLabel(category);
-                const action = categoryActions[category];
-                const isLastColumn =
-                  index % SKIP_GRID_COLUMNS === SKIP_GRID_COLUMNS - 1;
-                return (
-                  <div
-                    key={category}
-                    data-testid={categoryTestId(category)}
-                    className={`${CATEGORY_CELL_CLASS} ${
-                      isLastColumn ? "" : CATEGORY_DIVIDER_CLASS
-                    }`}
-                  >
-                    {/* The dot stays whatever the action: the setting decides
-                        what the player DOES, not whether the category exists. */}
-                    <span
-                      aria-hidden="true"
-                      className={`${SKIP_CATEGORY_STYLE[category].dot} ${DOT_CLASS}`}
-                    />
-                    <span
-                      data-testid={categoryNameTestId(category)}
-                      className={`${SECTION_CHILD_LABEL_CLASS} flex-1 min-w-0 truncate`}
-                    >
-                      {label}
-                    </span>
+            <div className="relative">
+              <div
+                aria-hidden="true"
+                data-testid={CATEGORY_GUIDE_TESTID}
+                className={CATEGORY_GUIDE_CLASS}
+              />
+              <div
+                data-testid={CATEGORY_GRID_TESTID}
+                className={CATEGORY_GRID_CLASS}
+              >
+                {SKIP_CATEGORY_ORDER.map((category, index) => {
+                  const label = categoryLabel(category);
+                  const action = categoryActions[category];
+                  const isLastColumn =
+                    index % SKIP_GRID_COLUMNS === SKIP_GRID_COLUMNS - 1;
+                  return (
                     <div
-                      data-testid={categoryActionTestId(category)}
-                      className="shrink-0"
+                      key={category}
+                      data-testid={categoryTestId(category)}
+                      className={`${CATEGORY_CELL_CLASS} ${
+                        isLastColumn ? "" : CATEGORY_DIVIDER_CLASS
+                      }`}
                     >
-                      <OptionDropdown
-                        ariaLabel={categoryActionAriaLabel(
-                          label,
-                          actionLabel(action),
-                        )}
-                        value={action}
-                        options={actionOptions}
-                        triggerClassName={CATEGORY_DROPDOWN_TRIGGER_CLASS}
-                        menuClassName={CATEGORY_DROPDOWN_MENU_CLASS}
-                        onChange={(value) => {
-                          if (isSkipAction(value)) {
-                            setCategoryAction(category, value);
-                          }
-                        }}
+                      {/* The dot stays whatever the action: the setting decides
+                          what the player DOES, not whether the category exists. */}
+                      <span
+                        aria-hidden="true"
+                        className={`${SKIP_CATEGORY_STYLE[category].dot} ${DOT_CLASS}`}
                       />
+                      <span
+                        data-testid={categoryNameTestId(category)}
+                        className={`${SECTION_CHILD_LABEL_CLASS} flex-1 min-w-0 truncate`}
+                      >
+                        {label}
+                      </span>
+                      <div
+                        data-testid={categoryActionTestId(category)}
+                        className="shrink-0"
+                      >
+                        <OptionDropdown
+                          ariaLabel={categoryActionAriaLabel(
+                            label,
+                            actionLabel(action),
+                          )}
+                          value={action}
+                          options={actionOptions}
+                          triggerClassName={CATEGORY_DROPDOWN_TRIGGER_CLASS}
+                          menuClassName={CATEGORY_DROPDOWN_MENU_CLASS}
+                          onChange={(value) => {
+                            if (isSkipAction(value)) {
+                              setCategoryAction(category, value);
+                            }
+                          }}
+                        />
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
 
             {/* ---- Folder scope --------------------------------------------

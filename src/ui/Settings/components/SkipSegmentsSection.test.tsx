@@ -73,6 +73,7 @@ const SECTION = "skip-segments-section";
 const TOGGLE = "skip-segments-section-toggle";
 const PANEL = "skip-segments-section-panel";
 const GRID = "skip-segments-category-grid";
+const CATEGORY_GUIDE = "skip-segments-category-guide";
 
 const copy = en.skip_segments.settings;
 const actionCopy = en.skip_segments.action;
@@ -254,6 +255,84 @@ describe("SkipSegmentsSection — disclosure", () => {
     expect(screen.queryByTestId("skip-segments-mode-hint")).toBeNull();
     expect(screen.queryByText(copy.mode_hint_auto)).toBeNull();
     expect(screen.queryByText(copy.mode_hint_manual)).toBeNull();
+  });
+});
+
+describe("SkipSegmentsSection — tree guide", () => {
+  it("draws no panel rail and no category guide while collapsed", () => {
+    render(<SkipSegmentsSection />);
+
+    const panelClasses = screen.getByTestId(PANEL).className.split(/\s+/);
+    expect(panelClasses).not.toContain("border-l-2");
+    expect(panelClasses).not.toContain("border-l");
+    expect(panelClasses).not.toContain("ml-9");
+    expect(screen.queryByTestId(CATEGORY_GUIDE)).toBeNull();
+  });
+
+  it("gives the open panel a 2px rail with the shared Settings hairline tokens", () => {
+    renderOpen();
+
+    const panelClasses = screen.getByTestId(PANEL).className.split(/\s+/);
+    for (const token of [
+      "ml-9",
+      "pl-2",
+      "border-l-2",
+      "border-gray-200",
+      "dark:border-[#2f3036]",
+    ]) {
+      expect(panelClasses).toContain(token);
+    }
+    // 2px only: the old 1px `border-l` token must not survive next to it.
+    expect(panelClasses).not.toContain("border-l");
+  });
+
+  it("continues the guide through the category grid at the parent tile centre", () => {
+    renderOpen();
+
+    const grid = screen.getByTestId(GRID);
+    const wrapper = grid.parentElement as HTMLElement;
+    expect(wrapper.className.split(/\s+/)).toContain("relative");
+
+    const guide = screen.getByTestId(CATEGORY_GUIDE);
+    expect(guide.parentElement).toBe(wrapper);
+    expect(guide.getAttribute("aria-hidden")).toBe("true");
+
+    const guideClasses = guide.className.split(/\s+/);
+    for (const token of [
+      "absolute",
+      "top-0",
+      "bottom-0",
+      "left-14",
+      "border-l-2",
+      "border-gray-200",
+      "dark:border-[#2f3036]",
+    ]) {
+      expect(guideClasses).toContain(token);
+    }
+    // Geometry: pl-8 (32px) + half of the parent's 48px tile (24px) = 56px,
+    // i.e. `left-14` from the wrapper's left edge = the child tile's centre.
+    expect(guideClasses.filter((token) => token.startsWith("left-"))).toEqual([
+      "left-14",
+    ]);
+  });
+
+  it("wraps the grid without changing its pl-24 layout or indent", () => {
+    renderOpen();
+
+    const grid = screen.getByTestId(GRID);
+    const wrapper = grid.parentElement as HTMLElement;
+    const gridClasses = grid.className.split(/\s+/);
+    for (const token of [
+      "grid",
+      "grid-cols-2",
+      "gap-x-0",
+      "max-w-[620px]",
+      "pl-24",
+    ]) {
+      expect(gridClasses).toContain(token);
+    }
+    const wrapperClasses = wrapper.className.split(/\s+/);
+    expect(wrapperClasses).toEqual(["relative"]);
   });
 });
 
