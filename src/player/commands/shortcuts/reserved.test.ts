@@ -25,6 +25,7 @@ const PLAIN_F5: KeyBinding = { key: "F5" };
 const CTRL_F: KeyBinding = { key: "f", ctrl: true };
 const CTRL_D: KeyBinding = { key: "d", ctrl: true };
 const PLAIN_BACKSPACE: KeyBinding = { key: "Backspace" };
+const CTRL_A: KeyBinding = { key: "a", ctrl: true };
 
 /** Reserved in every build: owned by a surface that never goes through the registry. */
 const ALWAYS_RESERVED: readonly KeyBinding[] = [
@@ -34,6 +35,7 @@ const ALWAYS_RESERVED: readonly KeyBinding[] = [
   CTRL_F,
   CTRL_D,
   PLAIN_BACKSPACE,
+  CTRL_A,
 ];
 
 /** Dev tooling only: dead chords in a packaged build, so bindable there. */
@@ -152,6 +154,7 @@ describe("reserved — reason and reasonKey metadata", () => {
         "search-focus",
         "search-scope",
         "navigate-back",
+        "select-all",
         "debug-panel",
       ]),
     );
@@ -162,6 +165,7 @@ describe("reserved — reason and reasonKey metadata", () => {
       "search-focus",
       "search-scope",
       "navigate-back",
+      "select-all",
       "devtools",
       "devtools",
       "devtools",
@@ -234,6 +238,18 @@ describe("reserved — exact chord shapes", () => {
     expect(find(prod, CTRL_F)?.reason).toBe("search-focus");
     // Ctrl+Shift+F is a different chord and stays bindable.
     expect(find(prod, { key: "f", ctrl: true, shift: true })).toBeNull();
+  });
+
+  it("keeps Ctrl+A reserved in both builds and leaves other A chords bindable", async () => {
+    const dev = await loadReserved(true);
+    const prod = await loadReserved(false);
+    expect(find(dev, CTRL_A)?.reason).toBe("select-all");
+    expect(find(prod, CTRL_A)?.reason).toBe("select-all");
+    // CapsLock reports the upper-case key; the canonical binding still matches.
+    expect(find(prod, { key: "A", ctrl: true })?.reason).toBe("select-all");
+    expect(find(prod, { key: "a" })).toBeNull();
+    expect(find(prod, { key: "a", ctrl: true, shift: true })).toBeNull();
+    expect(find(prod, { key: "a", ctrl: true, alt: true })).toBeNull();
   });
 
   it("keeps Escape and Tab reserved in both builds", async () => {

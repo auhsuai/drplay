@@ -124,6 +124,7 @@ const RESERVED_REASON_KEYS: Readonly<Record<ReservedReason, string>> = {
   "search-focus": "shortcuts.reserved.search_focus",
   "search-scope": "shortcuts.reserved.search_scope",
   "navigate-back": "shortcuts.reserved.navigate_back",
+  "select-all": "shortcuts.reserved.select_all",
   "debug-panel": "shortcuts.reserved.debug_panel",
 };
 

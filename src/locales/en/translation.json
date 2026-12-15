@@ -802,6 +802,7 @@
       "search_focus": "Opening search is a built-in shortcut.",
       "search_scope": "Switching search scope is a built-in shortcut.",
       "navigate_back": "Going back a folder is a built-in shortcut.",
+      "select_all": "Selecting all items is a built-in shortcut.",
       "debug_panel": "The debug panel is a built-in shortcut."
     },
     "group": {

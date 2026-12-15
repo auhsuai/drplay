@@ -802,6 +802,7 @@
       "search_focus": "Mở tìm kiếm là phím tắt có sẵn.",
       "search_scope": "Đổi phạm vi tìm kiếm là phím tắt có sẵn.",
       "navigate_back": "Lùi lại một thư mục là phím tắt có sẵn.",
+      "select_all": "Chọn tất cả mục là phím tắt có sẵn.",
       "debug_panel": "Bảng gỡ lỗi là phím tắt có sẵn."
     },
     "group": {

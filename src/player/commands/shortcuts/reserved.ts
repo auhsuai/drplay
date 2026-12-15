@@ -24,6 +24,7 @@ export type ReservedReason =
   | "search-focus"
   | "search-scope"
   | "navigate-back"
+  | "select-all"
   | "debug-panel";
 
 export interface ReservedChord {
@@ -72,6 +73,10 @@ function toChord(seed: ReservedChordSeed, devOnly: boolean): ReservedChord {
  * - Ctrl+D: `useMainContentKeyboard.ts:84-88` flips the search scope.
  * - Backspace (no modifiers): `useMainContentKeyboard.ts:133` and
  *   `HomeTab.tsx:76` navigate back one folder.
+ * - Ctrl+A: list multi-select "select all" (`src/utils/selectionShortcuts.ts`),
+ *   owned by the list surfaces (My Drive/search, Playlist, Queue, Trash) rather
+ *   than the player registry. Reserved so a player command cannot bind it and
+ *   double-fire alongside the surfaces.
  */
 const ALWAYS_RESERVED_SEEDS: readonly ReservedChordSeed[] = [
   { binding: { key: "Escape" }, reason: "overlay-close" },
@@ -80,6 +85,7 @@ const ALWAYS_RESERVED_SEEDS: readonly ReservedChordSeed[] = [
   { binding: { key: "f", ctrl: true }, reason: "search-focus" },
   { binding: { key: "d", ctrl: true }, reason: "search-scope" },
   { binding: { key: "Backspace" }, reason: "navigate-back" },
+  { binding: { key: "a", ctrl: true }, reason: "select-all" },
 ];
 
 /**
