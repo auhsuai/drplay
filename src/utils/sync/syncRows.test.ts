@@ -6,7 +6,11 @@ vi.mock("../errorLog", () => ({ captureError: vi.fn() }));
 
 import type { Track } from "../../types";
 import { db } from "../../db/db";
-import { TOMBSTONE_MAX_AGE_MS, toSyncedTrack } from "./syncDocs";
+import {
+  TOMBSTONE_MAX_AGE_MS,
+  parseCollectionsDoc,
+  toSyncedTrack,
+} from "./syncDocs";
 import type { PlaylistDocRow } from "./syncDocs";
 import {
   applyCollectionsMerge,
@@ -49,6 +53,7 @@ async function clearAll(): Promise<void> {
   await db.recentTracks.clear();
   await db.playCounts.clear();
   await db.folderVisits.clear();
+  await db.pins.clear();
 }
 
 beforeEach(async () => {
@@ -112,6 +117,66 @@ describe("collectCollectionsDoc", () => {
     expect(doc.favorites[0]?.track.id).toBe("t1");
     expect(doc.favorites[0]?.track).not.toHaveProperty("queueItemId");
   });
+
+  it("includes only this account's pins with stamp fallbacks and tombstones", async () => {
+    await db.pins.put({
+      id: "pin1",
+      userEmail: EMAIL,
+      createdAt: 100,
+      updatedAt: 200,
+    });
+    await db.pins.put({
+      id: "pin2",
+      userEmail: EMAIL,
+      createdAt: 300,
+      deleted: true,
+    });
+    await db.pins.put({
+      id: "pin3",
+      userEmail: EMAIL,
+      createdAt: 400,
+    });
+    await db.pins.put({
+      id: "pin1",
+      userEmail: OTHER_EMAIL,
+      createdAt: 500,
+      updatedAt: 600,
+    });
+
+    const doc = await collectCollectionsDoc(EMAIL, NOW_ISO);
+
+    expect(doc.pins).toHaveLength(3);
+    expect(doc.pins.find((row) => row.id === "pin1")).toEqual({
+      id: "pin1",
+      updatedAt: 200,
+      createdAt: 100,
+    });
+    expect(doc.pins.find((row) => row.id === "pin2")).toEqual({
+      id: "pin2",
+      updatedAt: 300,
+      createdAt: 300,
+      deleted: true,
+    });
+    expect(doc.pins.find((row) => row.id === "pin3")).toEqual({
+      id: "pin3",
+      updatedAt: 400,
+      createdAt: 400,
+    });
+
+    // Round-trip: what collect writes parses back identically.
+    const parsed = parseCollectionsDoc(JSON.parse(JSON.stringify(doc)));
+    expect(parsed?.pins).toEqual(doc.pins);
+  });
+
+  it("keeps deleted absent for live pins and uses 0 when both stamps are missing", async () => {
+    await db.pins.put({ id: "legacy", userEmail: EMAIL });
+
+    const doc = await collectCollectionsDoc(EMAIL, NOW_ISO);
+
+    const row = doc.pins.find((entry) => entry.id === "legacy");
+    expect(row).toEqual({ id: "legacy", updatedAt: 0, createdAt: 0 });
+    expect(row === undefined ? null : "deleted" in row).toBe(false);
+  });
 });
 
 describe("applyCollectionsMerge", () => {
@@ -135,11 +200,19 @@ describe("applyCollectionsMerge", () => {
 
     await applyCollectionsMerge(
       {
-        doc: { v: 1, updatedAt: NOW_ISO, favorites: [], playlists: [] },
+        doc: {
+          v: 1,
+          updatedAt: NOW_ISO,
+          favorites: [],
+          playlists: [],
+          pins: [],
+        },
         favoritesToWrite: [],
         favoritesToDelete: [],
         playlistsToWrite: [remoteRow],
         playlistsToDelete: [],
+        pinsToWrite: [],
+        pinsToDelete: [],
       },
       EMAIL,
     );
@@ -156,7 +229,13 @@ describe("applyCollectionsMerge", () => {
 
   it("writes favorites flat and deletes idempotently", async () => {
     const merged = {
-      doc: { v: 1 as const, updatedAt: NOW_ISO, favorites: [], playlists: [] },
+      doc: {
+        v: 1 as const,
+        updatedAt: NOW_ISO,
+        favorites: [],
+        playlists: [],
+        pins: [],
+      },
       favoritesToWrite: [
         {
           id: "t1",
@@ -168,6 +247,8 @@ describe("applyCollectionsMerge", () => {
       favoritesToDelete: [],
       playlistsToWrite: [],
       playlistsToDelete: [],
+      pinsToWrite: [],
+      pinsToDelete: [],
     };
     await applyCollectionsMerge(merged, EMAIL);
 
@@ -209,11 +290,19 @@ describe("applyCollectionsMerge", () => {
       tracks: [],
     });
     const merged = {
-      doc: { v: 1 as const, updatedAt: NOW_ISO, favorites: [], playlists: [] },
+      doc: {
+        v: 1 as const,
+        updatedAt: NOW_ISO,
+        favorites: [],
+        playlists: [],
+        pins: [],
+      },
       favoritesToWrite: [],
       favoritesToDelete: [],
       playlistsToWrite: [],
       playlistsToDelete: ["p1", "p2"],
+      pinsToWrite: [],
+      pinsToDelete: [],
     };
 
     await applyCollectionsMerge(merged, EMAIL);
@@ -223,6 +312,73 @@ describe("applyCollectionsMerge", () => {
     expect((await db.playlists.get("p2"))?.userEmail).toBe(OTHER_EMAIL);
 
     await expect(applyCollectionsMerge(merged, EMAIL)).resolves.toBeUndefined();
+  });
+
+  it("writes pins under the requested account and deletes tombstones only for that account", async () => {
+    await db.pins.put({
+      id: "pin-other",
+      userEmail: OTHER_EMAIL,
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    await db.pins.put({
+      id: "pin-del",
+      userEmail: EMAIL,
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    await db.pins.put({
+      id: "pin-del",
+      userEmail: OTHER_EMAIL,
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    const merged = {
+      doc: {
+        v: 1 as const,
+        updatedAt: NOW_ISO,
+        favorites: [],
+        playlists: [],
+        pins: [],
+      },
+      favoritesToWrite: [],
+      favoritesToDelete: [],
+      playlistsToWrite: [],
+      playlistsToDelete: [],
+      pinsToWrite: [
+        { id: "pin-new", updatedAt: 300, createdAt: 200 },
+        { id: "pin-gone", updatedAt: 400, createdAt: 100, deleted: true },
+      ],
+      pinsToDelete: ["pin-del"],
+    };
+
+    await applyCollectionsMerge(merged, EMAIL);
+
+    expect(await db.pins.get([EMAIL, "pin-new"])).toEqual({
+      id: "pin-new",
+      userEmail: EMAIL,
+      createdAt: 200,
+      updatedAt: 300,
+    });
+    expect(await db.pins.get([EMAIL, "pin-gone"])).toEqual({
+      id: "pin-gone",
+      userEmail: EMAIL,
+      createdAt: 100,
+      updatedAt: 400,
+      deleted: true,
+    });
+    expect(await db.pins.get([EMAIL, "pin-del"])).toBeUndefined();
+    // Another account's row with the same id is untouched.
+    expect(await db.pins.get([OTHER_EMAIL, "pin-del"])).toBeDefined();
+    expect(await db.pins.get([OTHER_EMAIL, "pin-other"])).toBeDefined();
+
+    // Delete is idempotent.
+    await expect(
+      applyCollectionsMerge(
+        { ...merged, pinsToWrite: [], pinsToDelete: ["pin-del"] },
+        EMAIL,
+      ),
+    ).resolves.toBeUndefined();
   });
 });
 
@@ -419,6 +575,41 @@ describe("pruneLocalTombstones", () => {
       updatedAt: now - 400 * DAY_MS,
       tracks: [],
     });
+
+    await db.pins.put({
+      id: "old-pin",
+      userEmail: EMAIL,
+      createdAt: 1,
+      updatedAt: now - 31 * DAY_MS,
+      deleted: true,
+    });
+    await db.pins.put({
+      id: "fresh-pin",
+      userEmail: EMAIL,
+      createdAt: 1,
+      updatedAt: now - DAY_MS,
+      deleted: true,
+    });
+    await db.pins.put({
+      id: "future-pin",
+      userEmail: EMAIL,
+      createdAt: 1,
+      updatedAt: now + DAY_MS,
+      deleted: true,
+    });
+    await db.pins.put({
+      id: "live-pin",
+      userEmail: EMAIL,
+      createdAt: 1,
+      updatedAt: now - 400 * DAY_MS,
+    });
+    await db.pins.put({
+      id: "other-pin",
+      userEmail: OTHER_EMAIL,
+      createdAt: 1,
+      updatedAt: now - 31 * DAY_MS,
+      deleted: true,
+    });
   }
 
   it("deletes only tombstones older than TOMBSTONE_MAX_AGE_MS", async () => {
@@ -436,6 +627,12 @@ describe("pruneLocalTombstones", () => {
     expect(await db.playlists.get("old-pl")).toBeUndefined();
     expect(await db.playlists.get("fresh-pl")).toBeDefined();
     expect(await db.playlists.get("live-pl")).toBeDefined();
+
+    expect(await db.pins.get([EMAIL, "old-pin"])).toBeUndefined();
+    expect(await db.pins.get([EMAIL, "fresh-pin"])).toBeDefined();
+    expect(await db.pins.get([EMAIL, "future-pin"])).toBeDefined();
+    expect(await db.pins.get([EMAIL, "live-pin"])).toBeDefined();
+    expect(await db.pins.get([OTHER_EMAIL, "other-pin"])).toBeDefined();
   });
 
   it("a tombstone exactly at the age limit survives (strict > comparison)", async () => {
@@ -449,9 +646,17 @@ describe("pruneLocalTombstones", () => {
       updatedAt: now - TOMBSTONE_MAX_AGE_MS,
       deleted: true,
     });
+    await db.pins.put({
+      id: "edge-pin",
+      userEmail: EMAIL,
+      createdAt: 1,
+      updatedAt: now - TOMBSTONE_MAX_AGE_MS,
+      deleted: true,
+    });
 
     await pruneLocalTombstones(EMAIL, now);
 
     expect(await db.favorites.get([EMAIL, "edge-fav"])).toBeDefined();
+    expect(await db.pins.get([EMAIL, "edge-pin"])).toBeDefined();
   });
 });

@@ -23,6 +23,7 @@ import type {
   FolderVisitDocRow,
   HistoryCollectionsDoc,
   HistoryWatchDoc,
+  PinDocRow,
   PlayCountDocRow,
   PlaylistDocRow,
   RecentTrackDocRow,
@@ -210,7 +211,7 @@ export async function applyWatchMerge(
 // ─── Collections: read ──────────────────────────────────────────────────────
 
 /**
- * The current account's favorites + playlists as a document.
+ * The current account's favorites + playlists + pins as a document.
  *
  * `coverImage` is DELIBERATELY absent from every playlist row: a cover is a
  * data URL and 15 of them measured 600.6 KB (`docs/sync-measurement.md` §5, ~40
@@ -252,7 +253,15 @@ export async function collectCollectionsDoc(
       // NO coverImage — see the header.
     }));
 
-    return { v: 1, updatedAt: nowIso, favorites, playlists };
+    const pinRows = await db.pins.where("userEmail").equals(email).toArray();
+    const pins: PinDocRow[] = pinRows.map((row) => ({
+      id: row.id,
+      updatedAt: row.updatedAt ?? row.createdAt ?? 0,
+      createdAt: row.createdAt ?? 0,
+      ...(row.deleted === true ? { deleted: true } : {}),
+    }));
+
+    return { v: 1, updatedAt: nowIso, favorites, playlists, pins };
   } catch (e: unknown) {
     await logSyncRowsFailure("collect-collections-failed", e);
     return emptyCollectionsDoc(nowIso);
@@ -279,49 +288,70 @@ export async function applyCollectionsMerge(
   email: string,
 ): Promise<void> {
   try {
-    await db.transaction("rw", [db.favorites, db.playlists], async () => {
-      for (const row of result.favoritesToWrite) {
-        if (row.id === "") continue;
-        await db.favorites.put({
-          // Favorites rows are FLAT Tracks (not nested under `track`).
-          ...trackFromSynced(row.track),
-          userEmail: email,
-          createdAt: row.createdAt,
-          updatedAt: row.updatedAt,
-          ...(row.deleted === true ? { deleted: true } : {}),
-        });
-      }
-      for (const id of result.favoritesToDelete) {
-        if (id === "") continue;
-        await db.favorites.delete([email, id]);
-      }
+    await db.transaction(
+      "rw",
+      [db.favorites, db.playlists, db.pins],
+      async () => {
+        for (const row of result.favoritesToWrite) {
+          if (row.id === "") continue;
+          await db.favorites.put({
+            // Favorites rows are FLAT Tracks (not nested under `track`).
+            ...trackFromSynced(row.track),
+            userEmail: email,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            ...(row.deleted === true ? { deleted: true } : {}),
+          });
+        }
+        for (const id of result.favoritesToDelete) {
+          if (id === "") continue;
+          await db.favorites.delete([email, id]);
+        }
 
-      for (const row of result.playlistsToWrite) {
-        if (row.id === "") continue;
-        const existing = await db.playlists.get(row.id);
-        await db.playlists.put({
-          id: row.id,
-          userEmail: email,
-          name: row.name,
-          createdAt: row.createdAt,
-          updatedAt: row.updatedAt,
-          tracks: row.tracks.map(trackFromSynced),
-          ...(row.pinned === undefined ? {} : { pinned: row.pinned }),
-          ...(row.deleted === true ? { deleted: true } : {}),
-          // Keep THIS machine's cover: the document never carries one.
-          ...(existing?.coverImage === undefined
-            ? {}
-            : { coverImage: existing.coverImage }),
-        });
-      }
-      for (const id of result.playlistsToDelete) {
-        if (id === "") continue;
-        const existing = await db.playlists.get(id);
-        if (existing === undefined) continue;
-        if (existing.userEmail !== email) continue;
-        await db.playlists.delete(id);
-      }
-    });
+        for (const row of result.playlistsToWrite) {
+          if (row.id === "") continue;
+          const existing = await db.playlists.get(row.id);
+          await db.playlists.put({
+            id: row.id,
+            userEmail: email,
+            name: row.name,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            tracks: row.tracks.map(trackFromSynced),
+            ...(row.pinned === undefined ? {} : { pinned: row.pinned }),
+            ...(row.deleted === true ? { deleted: true } : {}),
+            // Keep THIS machine's cover: the document never carries one.
+            ...(existing?.coverImage === undefined
+              ? {}
+              : { coverImage: existing.coverImage }),
+          });
+        }
+        for (const id of result.playlistsToDelete) {
+          if (id === "") continue;
+          const existing = await db.playlists.get(id);
+          if (existing === undefined) continue;
+          if (existing.userEmail !== email) continue;
+          await db.playlists.delete(id);
+        }
+
+        for (const row of result.pinsToWrite) {
+          if (row.id === "") continue;
+          await db.pins.put({
+            id: row.id,
+            userEmail: email,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            ...(row.deleted === true ? { deleted: true } : {}),
+          });
+        }
+        for (const id of result.pinsToDelete) {
+          if (id === "") continue;
+          // Compound PK [userEmail+id]: the account prefix keeps a delete
+          // instruction from reaching another account's pin of the same item.
+          await db.pins.delete([email, id]);
+        }
+      },
+    );
   } catch (e: unknown) {
     await logSyncRowsFailure("apply-collections-failed", e);
   }
@@ -383,5 +413,19 @@ export async function pruneLocalTombstones(
     }
   } catch (e: unknown) {
     await logSyncRowsFailure("prune-playlists-failed", e);
+  }
+
+  try {
+    const pinRows = await db.pins.where("userEmail").equals(email).toArray();
+    const expiredPins = pinRows.filter(
+      (row) => row.deleted === true && isExpired(row.updatedAt),
+    );
+    if (expiredPins.length > 0) {
+      await db.pins.bulkDelete(
+        expiredPins.map((row): [string, string] => [email, row.id]),
+      );
+    }
+  } catch (e: unknown) {
+    await logSyncRowsFailure("prune-pins-failed", e);
   }
 }

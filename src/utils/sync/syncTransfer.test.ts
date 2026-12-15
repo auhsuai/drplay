@@ -206,6 +206,14 @@ function playlistDocRow(
   };
 }
 
+function pinDocRow(
+  id: string,
+  updatedAt: number,
+  extra: JsonObject = {},
+): JsonObject {
+  return { id, updatedAt, createdAt: 50, ...extra };
+}
+
 async function seedRecent(id: string, watchUpdatedAt: number): Promise<void> {
   await db.recentTracks.put({
     id,
@@ -237,6 +245,7 @@ async function clearDb(): Promise<void> {
   await db.folderVisits.clear();
   await db.favorites.clear();
   await db.playlists.clear();
+  await db.pins.clear();
 }
 
 beforeEach(async () => {
@@ -415,6 +424,36 @@ describe("buildSyncExport (three documents, nothing secret)", () => {
     expect(serialized).not.toContain("coverImage");
     expect(serialized).not.toContain("base64");
   });
+
+  it("1b. exports the account's pins inside the collections document", async () => {
+    await db.pins.put({
+      id: "pin-live",
+      userEmail: EMAIL,
+      createdAt: 10,
+      updatedAt: 20,
+    });
+    await db.pins.put({
+      id: "pin-tomb",
+      userEmail: EMAIL,
+      createdAt: 10,
+      updatedAt: 30,
+      deleted: true,
+    });
+    await db.pins.put({
+      id: "pin-other",
+      userEmail: "other@example.com",
+      createdAt: 10,
+      updatedAt: 40,
+    });
+
+    const doc = await buildSyncExport(NOW_ISO, EMAIL);
+
+    const pins = doc.documents["history-collections"].pins;
+    expect(pins).toEqual([
+      { id: "pin-live", updatedAt: 20, createdAt: 10 },
+      { id: "pin-tomb", updatedAt: 30, createdAt: 10, deleted: true },
+    ]);
+  });
 });
 
 describe("parseImportFile (validate everything before anything is written)", () => {
@@ -527,6 +566,7 @@ describe("parseImportFile (validate everything before anything is written)", () 
       folderVisits: 0,
       favorites: 0,
       playlists: 1,
+      pins: 0,
     });
     expect(Object.keys(file.settings.settings)).toEqual([LANGUAGE_KEY]);
     expect(file.watch?.recentTracks.map((row) => row.id)).toEqual(["r1"]);
@@ -534,6 +574,36 @@ describe("parseImportFile (validate everything before anything is written)", () 
     expect(file.collections?.playlists[0]?.id).toBe("p1");
     expect(JSON.stringify(file.collections)).not.toContain("coverImage");
     expect(JSON.stringify(file.collections)).not.toContain("base64");
+  });
+
+  it("2c-bis. counts invalid pin rows as dropped without rejecting the file", async () => {
+    const doc = await validSyncFile();
+    const documents = asRecord(doc["documents"]);
+    documents["history-collections"] = collectionsEnvelope({
+      pins: [
+        pinDocRow("p1", 100),
+        { id: "p-bad", updatedAt: 0, createdAt: 1 },
+        { id: "", updatedAt: 100, createdAt: 1 },
+      ],
+    });
+
+    const file = mustFile(parseImportFile(JSON.stringify(doc), NOW_ISO));
+
+    expect(file.dropped.pins).toBe(2);
+    expect(file.collections?.pins.map((row) => row.id)).toEqual(["p1"]);
+  });
+
+  it("2c-ter. accepts an old export whose collections document has no pins key", async () => {
+    const legacyDoc = await validSyncFile();
+    const documents = asRecord(legacyDoc["documents"]);
+    documents["history-collections"] = collectionsEnvelope({
+      favorites: [favoriteDocRow("f1", 200)],
+    });
+
+    const file = mustFile(parseImportFile(JSON.stringify(legacyDoc), NOW_ISO));
+
+    expect(file.collections?.pins).toEqual([]);
+    expect(file.dropped.pins).toBe(0);
   });
 
   it("2d. never throws on garbage and writes nothing", () => {
@@ -714,6 +784,13 @@ describe("planSyncImport (real counts, zero writes)", () => {
         // The local playlist is newer (500 > 400), so the file contributes it
         // to nothing.
         unchanged: 1,
+        removed: 0,
+        rejected: 0,
+      },
+      pins: {
+        added: 0,
+        updated: 0,
+        unchanged: 0,
         removed: 0,
         rejected: 0,
       },
@@ -973,6 +1050,88 @@ describe("applySyncImport (shared write path, conditional dirty flags)", () => {
       history: false,
       collections: false,
     });
+  });
+
+  it("5e. pins follow LWW, tombstones remove live rows and an old file lacking pins keeps local pins", async () => {
+    await db.pins.put({
+      id: "p1",
+      userEmail: EMAIL,
+      createdAt: 10,
+      updatedAt: 100,
+    });
+    await db.pins.put({
+      id: "p2",
+      userEmail: EMAIL,
+      createdAt: 10,
+      updatedAt: 1000,
+    });
+    await db.pins.put({
+      id: "p3",
+      userEmail: EMAIL,
+      createdAt: 10,
+      updatedAt: 100,
+    });
+    const file = importFileWith({
+      settings: settingsEnvelope({}),
+      watch: watchEnvelope({}),
+      collections: collectionsEnvelope({
+        pins: [
+          pinDocRow("p1", 200),
+          pinDocRow("p2", 500),
+          pinDocRow("p3", 200, { deleted: true }),
+          pinDocRow("p4", 300),
+          { id: "bad", updatedAt: "soon", createdAt: 1 },
+        ],
+      }),
+    });
+
+    const plan = await planSyncImport(file, EMAIL, NOW_ISO);
+
+    expect(plan.collections?.pins).toEqual({
+      added: 1,
+      updated: 1,
+      unchanged: 1,
+      removed: 1,
+      rejected: 1,
+    });
+    expect(plan.totals.collections).toBe(3);
+    expect(plan.totals.skipped).toBe(1);
+    // Nothing written yet.
+    expect((await db.pins.get([EMAIL, "p1"]))?.updatedAt).toBe(100);
+    expect(await db.pins.get([EMAIL, "p4"])).toBeUndefined();
+
+    const result = await applySyncImport(plan, EMAIL);
+    expect(result.collections).toBe(3);
+    expect(readDirtyFlags().collections).toBe(true);
+    expect((await db.pins.get([EMAIL, "p1"]))?.updatedAt).toBe(200);
+    expect((await db.pins.get([EMAIL, "p2"]))?.updatedAt).toBe(1000);
+    expect(await db.pins.get([EMAIL, "p3"])).toBeUndefined();
+    expect((await db.pins.get([EMAIL, "p4"]))?.updatedAt).toBe(300);
+
+    // An old export (collections doc without `pins`) must not delete local pins.
+    await clearDb();
+    await db.pins.put({
+      id: "keep-me",
+      userEmail: EMAIL,
+      createdAt: 10,
+      updatedAt: 100,
+    });
+    const oldFile = importFileWith({
+      settings: settingsEnvelope({}),
+      watch: watchEnvelope({}),
+      collections: collectionsEnvelope({}),
+    });
+    const oldPlan = await planSyncImport(oldFile, EMAIL, NOW_ISO);
+    expect(oldPlan.collections?.pins).toEqual({
+      added: 0,
+      updated: 0,
+      unchanged: 0,
+      removed: 0,
+      rejected: 0,
+    });
+    expect(oldPlan.totals.collections).toBe(0);
+    await applySyncImport(oldPlan, EMAIL);
+    expect((await db.pins.get([EMAIL, "keep-me"]))?.updatedAt).toBe(100);
   });
 
   it("6c. marks ONLY the part that actually changed", async () => {

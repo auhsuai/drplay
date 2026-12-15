@@ -170,6 +170,7 @@ export interface ImportedFile {
     folderVisits: number;
     favorites: number;
     playlists: number;
+    pins: number;
   };
 }
 
@@ -200,6 +201,7 @@ export interface WatchImportPlan {
 export interface CollectionsImportPlan {
   favorites: RowImportPlan;
   playlists: RowImportPlan;
+  pins: RowImportPlan;
 }
 
 /** What the toast/confirm dialog shows, derived from the per-table plans. */
@@ -238,6 +240,7 @@ const DROP_TABLES = {
   folderVisits: "folderVisits",
   favorites: "favorites",
   playlists: "playlists",
+  pins: "pins",
 } as const;
 
 /** "No delete instructions", for the tables the watch merge never removes from. */
@@ -313,6 +316,7 @@ function emptyDropped(): ImportedFile["dropped"] {
     folderVisits: 0,
     favorites: 0,
     playlists: 0,
+    pins: 0,
   };
 }
 
@@ -431,6 +435,7 @@ function parseSyncFile(
   dropped.folderVisits = stats[DROP_TABLES.folderVisits] ?? 0;
   dropped.favorites = stats[DROP_TABLES.favorites] ?? 0;
   dropped.playlists = stats[DROP_TABLES.playlists] ?? 0;
+  dropped.pins = stats[DROP_TABLES.pins] ?? 0;
 
   return {
     ok: true,
@@ -666,6 +671,14 @@ function planCollectionsFile(
       new Set(merged.playlistsToDelete),
       dropped.playlists,
     ),
+    pins: planTable(
+      file.pins,
+      idsOf(local.pins),
+      liveIdsOf(local.pins),
+      idsOf(merged.pinsToWrite),
+      new Set(merged.pinsToDelete),
+      dropped.pins,
+    ),
   };
 }
 
@@ -685,7 +698,9 @@ function tallyTotals(
       ? []
       : [watch.recentTracks, watch.playCounts, watch.folderVisits];
   const collectionPlans =
-    collections === null ? [] : [collections.favorites, collections.playlists];
+    collections === null
+      ? []
+      : [collections.favorites, collections.playlists, collections.pins];
 
   let watchWrites = 0;
   for (const plan of watchPlans) watchWrites += writeCount(plan);
@@ -737,7 +752,11 @@ function emptyImportPlan(file: ImportedFile): SyncImportPlan {
     collections:
       file.collections === null
         ? null
-        : { favorites: emptyRowPlan(), playlists: emptyRowPlan() },
+        : {
+            favorites: emptyRowPlan(),
+            playlists: emptyRowPlan(),
+            pins: emptyRowPlan(),
+          },
     totals: { settings: 0, watch: 0, collections: 0, unchanged: 0, skipped: 0 },
     isEmpty: true,
   };
@@ -881,7 +900,9 @@ export async function applySyncImport(
         merged.favoritesToWrite.length +
         merged.favoritesToDelete.length +
         merged.playlistsToWrite.length +
-        merged.playlistsToDelete.length;
+        merged.playlistsToDelete.length +
+        merged.pinsToWrite.length +
+        merged.pinsToDelete.length;
       if (collectionsCount > 0) markDirty("collections");
     }
   } catch (error) {

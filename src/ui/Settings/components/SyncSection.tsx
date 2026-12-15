@@ -88,7 +88,7 @@ type SettingsCopyKey = {
  * ## Why export/import ignore the master switch
  *
  * The two file rows move EVERYTHING the sync feature knows — settings, watch
- * history & positions, favorites & playlists — through a file the user picks on
+ * history & positions, favorites, playlists & pins — through a file the user picks on
  * THIS machine (`utils/sync/syncTransfer`), and they merge with the very same
  * rules the cloud path uses. No server, no account, no timer is involved, so
  * disabling them with the master switch would hide the only way to back up (or
@@ -103,6 +103,14 @@ const LOG_SOURCE = "settings/sync-section";
 /** Error NAME only: a DOM/IndexedDB message can quote a path or a row payload. */
 function errorKind(error: unknown): string {
   return error instanceof Error ? error.name : "unknown";
+}
+
+/**
+ * Count pins defensively: a collections document from before Pin to Top has no
+ * `pins` key, so the runtime shape is checked instead of trusting the type.
+ */
+function countPins(collections: { pins?: unknown }): number {
+  return Array.isArray(collections.pins) ? collections.pins.length : 0;
 }
 
 const TILE_CLASS =
@@ -285,8 +293,8 @@ export function SyncSection() {
   };
 
   /**
-   * Save all three documents — settings, watch history & positions, favorites &
-   * playlists — to a file the USER places.
+   * Save all three documents — settings, watch history & positions, favorites,
+   * playlists & pins — to a file the USER places.
    *
    * The file is only ever written to the path chosen in the OS save dialog (the
    * app never drops it into a folder of its own choosing), and the dialog is
@@ -327,7 +335,9 @@ export function SyncSection() {
               watch.playCounts.length +
               watch.folderVisits.length,
             collections:
-              collections.favorites.length + collections.playlists.length,
+              collections.favorites.length +
+              collections.playlists.length +
+              countPins(collections),
           }),
         );
       } finally {

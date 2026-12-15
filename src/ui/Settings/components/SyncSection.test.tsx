@@ -172,6 +172,7 @@ async function clearUserTables(): Promise<void> {
   await db.folderVisits.clear();
   await db.favorites.clear();
   await db.playlists.clear();
+  await db.pins.clear();
 }
 
 beforeEach(async () => {
@@ -474,6 +475,7 @@ describe("SyncSection — export / import to a file", () => {
     settings: Record<string, { value: string; updatedAt: string }>;
     recentTracks?: readonly Record<string, unknown>[];
     favorites?: readonly Record<string, unknown>[];
+    pins?: readonly Record<string, unknown>[];
   }): File {
     const doc = {
       app: "drplay",
@@ -498,6 +500,7 @@ describe("SyncSection — export / import to a file", () => {
           updatedAt: NOW_ISO,
           favorites: documents.favorites ?? [],
           playlists: [],
+          ...(documents.pins === undefined ? {} : { pins: documents.pins }),
         },
       },
     };
@@ -608,6 +611,12 @@ describe("SyncSection — export / import to a file", () => {
       coverImage: "data:image/jpeg;base64,AAAA",
       tracks: [],
     });
+    await db.pins.put({
+      id: "pin1",
+      userEmail: UI_EMAIL,
+      createdAt: 100,
+      updatedAt: 200,
+    });
     mount(makeState());
 
     fireEvent.click(
@@ -639,7 +648,10 @@ describe("SyncSection — export / import to a file", () => {
       documents: {
         settings: { settings: Record<string, { value: string }> };
         "history-watch": unknown;
-        "history-collections": { playlists: { name: string }[] };
+        "history-collections": {
+          playlists: { name: string }[];
+          pins: { id: string }[];
+        };
       };
     };
     expect(parsed.app).toBe("drplay");
@@ -656,13 +668,16 @@ describe("SyncSection — export / import to a file", () => {
     expect(parsed.documents["history-collections"].playlists[0]?.name).toBe(
       "Mix",
     );
+    expect(parsed.documents["history-collections"].pins).toEqual([
+      { id: "pin1", updatedAt: 200, createdAt: 100 },
+    ]);
     expect(text).not.toContain("token-must-not-travel");
     expect(text).not.toContain("coverImage");
     expect(text).not.toContain("base64");
 
     await waitFor(() => {
       expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
-        exportDone({ settings: 1, watch: 0, collections: 1 }),
+        exportDone({ settings: 1, watch: 0, collections: 2 }),
       );
     });
     expect(vi.mocked(showErrorToast)).not.toHaveBeenCalled();
@@ -798,6 +813,52 @@ describe("SyncSection — export / import to a file", () => {
       collections: true,
     });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("15b. pins in the file are previewed and applied in the collections count", async () => {
+    mount(makeState());
+
+    pickFile(
+      syncExportFile({
+        settings: {},
+        favorites: [
+          {
+            id: "f1",
+            updatedAt: 200,
+            createdAt: 100,
+            track: syncedTrack("f1"),
+          },
+        ],
+        pins: [{ id: "pin1", updatedAt: 300, createdAt: 100 }],
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog", {
+      name: en.settings.sync_import_title,
+    });
+    expect(
+      within(dialog).getByText(
+        previewBody({
+          settings: 0,
+          watch: 0,
+          collections: 2,
+          unchanged: 0,
+          skipped: 0,
+        }),
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.settings.sync_import_confirm }),
+    );
+
+    await waitFor(() => {
+      expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(
+        importDone({ settings: 0, watch: 0, collections: 2, skipped: 0 }),
+      );
+    });
+    expect((await db.pins.get([UI_EMAIL, "pin1"]))?.updatedAt).toBe(300);
+    expect(readDirtyFlags().collections).toBe(true);
   });
 
   it("16. a legacy settings-only file still imports", async () => {

@@ -628,7 +628,9 @@ function collectionsConfig(
           merged.favoritesToWrite.length > 0 ||
           merged.favoritesToDelete.length > 0 ||
           merged.playlistsToWrite.length > 0 ||
-          merged.playlistsToDelete.length > 0,
+          merged.playlistsToDelete.length > 0 ||
+          merged.pinsToWrite.length > 0 ||
+          merged.pinsToDelete.length > 0,
       };
     },
     // A local tombstone may only expire once the other device has it.

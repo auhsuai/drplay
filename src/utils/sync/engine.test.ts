@@ -268,6 +268,7 @@ async function clearDb(): Promise<void> {
   await db.folderVisits.clear();
   await db.favorites.clear();
   await db.playlists.clear();
+  await db.pins.clear();
 }
 
 beforeEach(async () => {
@@ -728,6 +729,93 @@ describe("collections", () => {
     expect((await db.playlists.get("p1"))?.name).toBe("Mix");
     expect(worker.putCalls).toBe(0);
     expect(worker.doc("history-collections")).toMatchObject({ v: 2 });
+  });
+
+  it("adopts a newer remote pin and reports pulled when only pins changed", async () => {
+    const now = Date.now();
+    worker.seed("history-collections", {
+      v: 1,
+      updatedAt: new Date(now - 6000).toISOString(),
+      favorites: [],
+      playlists: [],
+      pins: [{ id: "pin1", updatedAt: now - 1000, createdAt: now - 2000 }],
+    });
+
+    const outcome = await runSyncCycle(options("both", COLLECTIONS_ONLY));
+
+    expect(outcome.parts.collections).toBe("pulled");
+    expect(await db.pins.get([EMAIL, "pin1"])).toEqual({
+      id: "pin1",
+      userEmail: EMAIL,
+      createdAt: now - 2000,
+      updatedAt: now - 1000,
+    });
+  });
+
+  it("accepts an old cloud document without pins and publishes local pins", async () => {
+    const now = Date.now();
+    await db.pins.put({
+      id: "pin1",
+      userEmail: EMAIL,
+      createdAt: now - 2000,
+      updatedAt: now - 1000,
+    });
+    worker.seed("history-collections", {
+      v: 1,
+      updatedAt: new Date(now - 6000).toISOString(),
+      favorites: [],
+      playlists: [],
+    });
+
+    const outcome = await runSyncCycle(options("both", COLLECTIONS_ONLY));
+
+    expect(outcome.parts.collections).toBe("pushed");
+    const remote = requireCollectionsDoc(worker);
+    expect(remote.pins.map((row) => row.id)).toEqual(["pin1"]);
+  });
+
+  it("prunes an expired pin tombstone only after the push succeeds", async () => {
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    await db.pins.put({
+      id: "pin-old",
+      userEmail: EMAIL,
+      createdAt: now - 40 * dayMs,
+      updatedAt: now - 31 * dayMs,
+      deleted: true,
+    });
+    const emptyDoc = {
+      v: 1,
+      updatedAt: new Date(now - 6000).toISOString(),
+      favorites: [],
+      playlists: [],
+      pins: [],
+    };
+    worker.seed("history-collections", emptyDoc);
+    worker.forcedPutStatuses.push(500);
+
+    const failedOutcome = await runSyncCycle(options("both", COLLECTIONS_ONLY));
+    expect(failedOutcome.parts.collections).toBe("failed");
+    expect((await db.pins.get([EMAIL, "pin-old"]))?.deleted).toBe(true);
+
+    // The next push carries the tombstone and only then may local pruning run.
+    worker.seed("history-collections", {
+      ...emptyDoc,
+      pins: [
+        {
+          id: "pin-old",
+          updatedAt: now - 31 * dayMs,
+          createdAt: now - 40 * dayMs,
+          deleted: true,
+        },
+      ],
+    });
+    const successOutcome = await runSyncCycle(
+      options("both", COLLECTIONS_ONLY),
+    );
+    expect(successOutcome.parts.collections).toBe("pushed");
+    expect(await db.pins.get([EMAIL, "pin-old"])).toBeUndefined();
+    expect(requireCollectionsDoc(worker).pins).toEqual([]);
   });
 
   it("keeps this machine's cover image when a remote row wins", async () => {

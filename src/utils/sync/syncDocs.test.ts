@@ -28,6 +28,7 @@ import type {
   FolderVisitDocRow,
   HistoryCollectionsDoc,
   HistoryWatchDoc,
+  PinDocRow,
   PlayCountDocRow,
   PlaylistDocRow,
   RecentTrackDocRow,
@@ -78,13 +79,24 @@ function watchDoc(rows: {
 function collectionsDoc(rows: {
   favorites?: FavoriteDocRow[];
   playlists?: PlaylistDocRow[];
+  pins?: PinDocRow[];
 }): HistoryCollectionsDoc {
   return {
     v: 1,
     updatedAt: T1,
     favorites: rows.favorites ?? [],
     playlists: rows.playlists ?? [],
+    pins: rows.pins ?? [],
   };
+}
+
+function pinRow(
+  id: string,
+  updatedAt: number,
+  extra: { deleted?: boolean } = {},
+): PinDocRow {
+  const row: PinDocRow = { id, updatedAt, createdAt: 1 };
+  return extra.deleted === true ? { ...row, deleted: true } : row;
 }
 
 function recentRow(
@@ -160,6 +172,7 @@ describe("empty builders", () => {
       updatedAt: NOW_ISO,
       favorites: [],
       playlists: [],
+      pins: [],
     });
   });
 });
@@ -429,6 +442,109 @@ describe("mergeCollections", () => {
 
     expect(merged.doc.favorites).toHaveLength(1);
   });
+
+  it("merges pins by LWW, tie to remote and no write when identical", () => {
+    const localWins = mergeCollections(
+      collectionsDoc({ pins: [pinRow("pin1", 200)] }),
+      collectionsDoc({ pins: [pinRow("pin1", 100)] }),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(localWins.doc.pins).toEqual([pinRow("pin1", 200)]);
+    expect(localWins.pinsToWrite).toEqual([]);
+    expect(localWins.pinsToDelete).toEqual([]);
+
+    const remoteWins = mergeCollections(
+      collectionsDoc({ pins: [pinRow("pin1", 100)] }),
+      collectionsDoc({ pins: [pinRow("pin1", 200)] }),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(remoteWins.doc.pins).toEqual([pinRow("pin1", 200)]);
+    expect(remoteWins.pinsToWrite).toEqual([pinRow("pin1", 200)]);
+
+    // Tie: remote wins, but only when it differs from local.
+    const tiedDifferent = mergeCollections(
+      collectionsDoc({ pins: [pinRow("pin1", 200, { deleted: true })] }),
+      collectionsDoc({ pins: [pinRow("pin1", 200)] }),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(tiedDifferent.doc.pins).toEqual([pinRow("pin1", 200)]);
+    expect(tiedDifferent.pinsToWrite).toEqual([pinRow("pin1", 200)]);
+
+    const tiedSame = mergeCollections(
+      collectionsDoc({ pins: [pinRow("pin1", 200)] }),
+      collectionsDoc({ pins: [pinRow("pin1", 200)] }),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(tiedSame.doc.pins).toEqual([pinRow("pin1", 200)]);
+    expect(tiedSame.pinsToWrite).toEqual([]);
+  });
+
+  it("propagates a pin tombstone and keeps a newer local one", () => {
+    const remoteDeleted = mergeCollections(
+      collectionsDoc({ pins: [pinRow("pin1", NOW_MS - 2000)] }),
+      collectionsDoc({
+        pins: [pinRow("pin1", NOW_MS - 1000, { deleted: true })],
+      }),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(remoteDeleted.doc.pins[0]?.deleted).toBe(true);
+    expect(remoteDeleted.pinsToDelete).toEqual(["pin1"]);
+    expect(remoteDeleted.pinsToWrite).toEqual([]);
+
+    const localDeleted = mergeCollections(
+      collectionsDoc({
+        pins: [pinRow("pin1", NOW_MS - 1000, { deleted: true })],
+      }),
+      collectionsDoc({ pins: [pinRow("pin1", NOW_MS - 2000)] }),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(localDeleted.doc.pins[0]?.deleted).toBe(true);
+    expect(localDeleted.pinsToDelete).toEqual([]);
+  });
+
+  it("prunes an expired pin tombstone only when both sides carry it", () => {
+    const old = NOW_MS - TOMBSTONE_MAX_AGE_MS - 24 * 60 * 60 * 1000;
+
+    const merged = mergeCollections(
+      collectionsDoc({ pins: [pinRow("pin1", old, { deleted: true })] }),
+      collectionsDoc({
+        pins: [pinRow("pin1", old - 1000, { deleted: true })],
+      }),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(merged.doc.pins).toEqual([]);
+
+    const unseen = mergeCollections(
+      collectionsDoc({ pins: [pinRow("pin1", old, { deleted: true })] }),
+      collectionsDoc({}),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(unseen.doc.pins).toHaveLength(1);
+    expect(unseen.pinsToDelete).toEqual([]);
+
+    const future = NOW_MS + 24 * 60 * 60 * 1000;
+    const futureMerged = mergeCollections(
+      collectionsDoc({ pins: [pinRow("pin1", future, { deleted: true })] }),
+      collectionsDoc({
+        pins: [
+          pinRow("pin1", NOW_MS - TOMBSTONE_MAX_AGE_MS * 2, {
+            deleted: true,
+          }),
+        ],
+      }),
+      NOW_MS,
+      NOW_ISO,
+    );
+    expect(futureMerged.doc.pins).toHaveLength(1);
+  });
 });
 
 describe("parseCollectionsDoc", () => {
@@ -456,6 +572,98 @@ describe("parseCollectionsDoc", () => {
     if (row === undefined) throw new Error("expected one playlist");
     expect("coverImage" in row).toBe(false);
     expect(row.name).toBe("Mix");
+  });
+
+  it("treats an old document without pins as an empty pins table", () => {
+    const warns: string[] = [];
+    const doc = must(
+      parseCollectionsDoc(
+        {
+          v: 1,
+          updatedAt: T1,
+          favorites: [],
+          playlists: [],
+        },
+        (message) => warns.push(message),
+      ),
+    );
+
+    expect(doc.pins).toEqual([]);
+    expect(warns).toEqual([]);
+  });
+
+  it("parses pins and keeps only known fields", () => {
+    const doc = must(
+      parseCollectionsDoc({
+        v: 1,
+        updatedAt: T1,
+        favorites: [],
+        playlists: [],
+        pins: [
+          { id: "pin1", updatedAt: 100, createdAt: 50 },
+          {
+            id: "pin2",
+            updatedAt: 200,
+            createdAt: 40,
+            deleted: true,
+            extra: "ignored",
+          },
+        ],
+      }),
+    );
+
+    expect(doc.pins).toEqual([
+      { id: "pin1", updatedAt: 100, createdAt: 50 },
+      { id: "pin2", updatedAt: 200, createdAt: 40, deleted: true },
+    ]);
+    expect(Object.keys(doc.pins[1] ?? {})).not.toContain("extra");
+  });
+
+  it("drops invalid pin rows, counts them in stats and warns once", () => {
+    const warns: string[] = [];
+    const stats: DocParseStats = {};
+    const doc = must(
+      parseCollectionsDoc(
+        {
+          v: 1,
+          updatedAt: T1,
+          favorites: [],
+          playlists: [],
+          pins: [
+            { id: "ok", updatedAt: 10, createdAt: 1 },
+            { id: "", updatedAt: 10, createdAt: 1 },
+            { id: "bad-updated", updatedAt: 0, createdAt: 1 },
+            { id: "bad-updated-type", updatedAt: "soon", createdAt: 1 },
+            { id: "bad-created", updatedAt: 10, createdAt: "never" },
+            { id: "bad-deleted", updatedAt: 10, createdAt: 1, deleted: "yes" },
+            null,
+          ],
+        },
+        (message) => warns.push(message),
+        stats,
+      ),
+    );
+
+    expect(doc.pins.map((row) => row.id)).toEqual(["ok"]);
+    expect(stats).toEqual({ pins: 6 });
+    expect(warns).toEqual(["remote-doc-rows-dropped (table=pins, count=6)"]);
+  });
+
+  it("rejects the whole document when pins is present but not an array", () => {
+    const warns: string[] = [];
+    const doc = parseCollectionsDoc(
+      {
+        v: 1,
+        updatedAt: T1,
+        favorites: [],
+        playlists: [],
+        pins: {},
+      },
+      (message) => warns.push(message),
+    );
+
+    expect(doc).toBeNull();
+    expect(warns).toContain("remote-doc-malformed: pins is not an array");
   });
 
   it("drops a bad favourite row and reports one aggregated warn", () => {

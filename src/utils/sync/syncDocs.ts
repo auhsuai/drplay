@@ -201,6 +201,14 @@ export interface FavoriteDocRow {
   track: SyncedTrack;
 }
 
+/** A pinned item id; the item's metadata lives in `files`, so only the id travels. */
+export interface PinDocRow {
+  id: string;
+  updatedAt: number;
+  createdAt: number;
+  deleted?: boolean;
+}
+
 /** No `coverImage` on purpose: see the header (40 KB of data URL per playlist). */
 export interface PlaylistDocRow {
   id: string;
@@ -217,6 +225,7 @@ export interface HistoryCollectionsDoc {
   updatedAt: string;
   favorites: FavoriteDocRow[];
   playlists: PlaylistDocRow[];
+  pins: PinDocRow[];
 }
 
 export function emptySettingsDoc(nowIso: string): SettingsDoc {
@@ -239,6 +248,7 @@ export function emptyCollectionsDoc(nowIso: string): HistoryCollectionsDoc {
     updatedAt: nowIso,
     favorites: [],
     playlists: [],
+    pins: [],
   };
 }
 
@@ -549,6 +559,25 @@ function parseFavoriteRow(raw: unknown): FavoriteDocRow | null {
   };
 }
 
+function parsePinRow(raw: unknown): PinDocRow | null {
+  if (!isRecord(raw)) return null;
+  const id = raw["id"];
+  const updatedAt = raw["updatedAt"];
+  const createdAt = raw["createdAt"];
+  if (!isNonEmptyString(id)) return null;
+  if (!isFiniteNumber(updatedAt) || updatedAt <= 0) return null;
+  if (!isFiniteNumber(createdAt)) return null;
+  const deleted = optionalBoolean(raw["deleted"]);
+  if (deleted === null) return null;
+
+  return {
+    id,
+    updatedAt,
+    createdAt,
+    ...(deleted === undefined ? {} : { deleted }),
+  };
+}
+
 /** Tracks of a playlist: a broken entry is dropped, the playlist is kept. */
 function parseTrackList(raw: unknown): SyncedTrack[] | null {
   if (!Array.isArray(raw)) return null;
@@ -604,7 +633,11 @@ export function parseCollectionsDoc(
 
   const favorites = readTable(doc, "favorites", onWarn);
   const playlists = readTable(doc, "playlists", onWarn);
-  if (favorites === null || playlists === null) return null;
+  // Backward compatibility: documents written before Pin to Top have no `pins`
+  // key at all. Absent means "no pins yet", never a corrupt document; a key
+  // that IS present but is not an array stays fatal like the other tables.
+  const pins = doc["pins"] === undefined ? [] : readTable(doc, "pins", onWarn);
+  if (favorites === null || playlists === null || pins === null) return null;
 
   return {
     v: HISTORY_DOC_VERSION,
@@ -623,6 +656,7 @@ export function parseCollectionsDoc(
       onWarn,
       stats,
     ),
+    pins: collectRows(pins, "pins", parsePinRow, onWarn, stats),
   };
 }
 
@@ -738,6 +772,15 @@ function sameFavoriteRow(a: FavoriteDocRow, b: FavoriteDocRow): boolean {
     a.createdAt === b.createdAt &&
     a.deleted === b.deleted &&
     sameSyncedTrack(a.track, b.track)
+  );
+}
+
+function samePinRow(a: PinDocRow, b: PinDocRow): boolean {
+  return (
+    a.id === b.id &&
+    a.updatedAt === b.updatedAt &&
+    a.createdAt === b.createdAt &&
+    a.deleted === b.deleted
   );
 }
 
@@ -983,6 +1026,8 @@ export interface CollectionsMergeResult {
   favoritesToDelete: string[];
   playlistsToWrite: PlaylistDocRow[];
   playlistsToDelete: string[];
+  pinsToWrite: PinDocRow[];
+  pinsToDelete: string[];
 }
 
 export function mergeCollections(
@@ -993,6 +1038,7 @@ export function mergeCollections(
 ): CollectionsMergeResult {
   const remoteFavorites = indexById(remote?.favorites ?? []);
   const remotePlaylists = indexById(remote?.playlists ?? []);
+  const remotePins = indexById(remote?.pins ?? []);
 
   const favorites = indexById(local.favorites);
   const favoriteWrites = new Map<string, FavoriteDocRow>();
@@ -1028,10 +1074,28 @@ export function mergeCollections(
     else playlistWrites.set(remoteRow.id, resolved.row);
   }
 
+  const pins = indexById(local.pins);
+  const pinWrites = new Map<string, PinDocRow>();
+  const pinDeletes: string[] = [];
+  for (const remoteRow of remotePins.values()) {
+    const localRow = pins.get(remoteRow.id);
+    const resolved = resolveRow(
+      localRow,
+      remoteRow,
+      (row) => row.updatedAt,
+      samePinRow,
+    );
+    pins.set(remoteRow.id, resolved.row);
+    if (!resolved.writeLocal) continue;
+    if (resolved.row.deleted === true) pinDeletes.push(remoteRow.id);
+    else pinWrites.set(remoteRow.id, resolved.row);
+  }
+
   // Pruning happens on the merged document only: the local delete instructions
   // above must survive, because the local row still has to go away.
   pruneExpiredTombstones(favorites, remoteFavorites, nowMs);
   pruneExpiredTombstones(playlists, remotePlaylists, nowMs);
+  pruneExpiredTombstones(pins, remotePins, nowMs);
 
   return {
     doc: {
@@ -1039,10 +1103,13 @@ export function mergeCollections(
       updatedAt: nowIso,
       favorites: [...favorites.values()],
       playlists: [...playlists.values()],
+      pins: [...pins.values()],
     },
     favoritesToWrite: [...favoriteWrites.values()],
     favoritesToDelete: favoriteDeletes,
     playlistsToWrite: [...playlistWrites.values()],
     playlistsToDelete: playlistDeletes,
+    pinsToWrite: [...pinWrites.values()],
+    pinsToDelete: pinDeletes,
   };
 }
