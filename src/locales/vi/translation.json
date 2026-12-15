@@ -179,6 +179,8 @@
   "rename": "Đổi tên",
   "pin_to_top": "Ghim lên đầu",
   "unpin_from_top": "Bỏ ghim",
+  "pin_failed": "Không ghim được mục này. Thử lại nhé.",
+  "unpin_failed": "Không bỏ ghim được mục này. Thử lại nhé.",
   "remove_from_playlist": "Bỏ khỏi danh sách phát",
   "player": {
     "no_track": "Chưa có nội dung nào đang phát",

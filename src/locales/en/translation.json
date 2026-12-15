@@ -179,6 +179,8 @@
   "rename": "Rename",
   "pin_to_top": "Pin to top",
   "unpin_from_top": "Unpin from top",
+  "pin_failed": "Couldn't pin this item. Please try again.",
+  "unpin_failed": "Couldn't unpin this item. Please try again.",
   "remove_from_playlist": "Remove from playlist",
   "player": {
     "no_track": "Nothing is playing",

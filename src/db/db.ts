@@ -62,6 +62,22 @@ export type FavoriteTableRow = Track & {
   deleted?: boolean | undefined;
 };
 
+/**
+ * Row shape of the `pins` table (Pin to Top): one pinned Drive item id per
+ * account. The item's title/isFolder live in `files` already, so only the id
+ * and the sync stamps are stored.
+ *
+ * `deleted` is the sync tombstone flag (plain optional property, not indexed):
+ * reads hide it, and `updatedAt` is the indexed LWW stamp for sync.
+ */
+export interface PinTableRow {
+  id: string;
+  userEmail: string;
+  createdAt?: number | undefined;
+  updatedAt?: number | undefined;
+  deleted?: boolean | undefined;
+}
+
 export interface PlaylistRow {
   id: string;
   name: string;
@@ -306,6 +322,7 @@ export class DriveDatabase extends Dexie {
   // version bump — Dexie persists plain properties and only a new INDEX needs
   // a new schema version; same precedent as UploadSessionRow.fileId).
   favorites!: Table<FavoriteTableRow, [string, string]>; // Compound PK [userEmail+id] (schema v7)
+  pins!: Table<PinTableRow, [string, string]>; // Compound PK [userEmail+id] (schema v16)
   errorLogs!: Table<ErrorLogEntry, string>; // Primary key is 'id', index on 'ts'
   kv!: Table<KvRow, string>;
   playlists!: Table<PlaylistRow, string>;
@@ -584,6 +601,16 @@ export class DriveDatabase extends Dexie {
     // ("uploading" or "paused") never scans the table.
     this.version(15).stores({
       uploadSessions: "[userEmail+uploadId], userEmail, status, updatedAt",
+    });
+
+    // Version 16 adds the per-account pinned-items table (Pin to Top).
+    //
+    // Keyed by [userEmail+id] like every other per-user collection so two
+    // accounts pinning the same Drive id never overwrite each other. `updatedAt`
+    // is indexed as the sync LWW clock. Plain add: no existing table is touched
+    // and there is nothing to copy, so no `.upgrade()` (same as v13/v14/v15).
+    this.version(16).stores({
+      pins: "[userEmail+id], updatedAt",
     });
 
     // Bind the public table names to the new compound-key tables so app code
