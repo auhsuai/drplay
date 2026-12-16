@@ -19,35 +19,75 @@ import {
   peaksRange,
   setViewPins,
 } from "../../audioEditor/native";
+import { collectSnapCandidates, snapFrameInView } from "../../audioEditor/snap";
+import {
+  moveClip,
+  selectClipRange,
+  splitClipAtFrame,
+  stretchClipEdge,
+  toggleClipSelection,
+  trimClipEdge,
+  type EditTransform,
+} from "../../audioEditor/editing";
 import { captureError } from "../../utils/errorLog";
 import {
   drawClipLayer,
   drawPlayheadLayer,
   drawWaveformLayer,
+  hitTestClipAt,
   type CachedPcm,
   type CachedPeaks,
   type SourceRuntimeInfo,
   type WaveformCaches,
 } from "./waveformDrawing";
 
+export interface WaveformSelection {
+  startFrame: Frame;
+  endFrame: Frame;
+  trackIds: string[];
+}
+
 export interface WaveformLanesProps {
   edl: Edl;
   view: FrameTimelineView;
   trackHeight: number;
-  selection: { startFrame: Frame; endFrame: Frame } | null;
+  selection: WaveformSelection | null;
   sources: Record<string, SourceRuntimeInfo>;
   waveformVersion: number;
-  snapFrame: Frame | null;
+  splitToolActive: boolean;
   getPlayheadFrame: () => Frame;
   onViewChange: (view: FrameTimelineView) => void;
-  onSelectionChange: (
-    selection: { startFrame: Frame; endFrame: Frame } | null,
-  ) => void;
+  onSelectionChange: (selection: WaveformSelection | null) => void;
   onSeek: (frame: Frame) => void;
   onSelectTrack: (trackId: string) => void;
+  onSelectClips: (clipIds: string[], trackId?: string) => void;
+  onApplyEdit: (label: string, transform: EditTransform) => void;
 }
 
 const MAX_CACHED_PEAK_RANGES = 12;
+const MOVE_DRAG_THRESHOLD_PX = 3;
+
+type DragKind =
+  | "select"
+  | "move"
+  | "trim-left"
+  | "trim-right"
+  | "stretch-left"
+  | "stretch-right";
+
+interface DragState {
+  kind: DragKind;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startFrameRaw: Frame;
+  startTrackIndex: number;
+  currentTrackIndex: number;
+  moved: boolean;
+  baseEdl: Edl;
+  clipId: string | null;
+  previewEdl: Edl | null;
+}
 
 function visibleClipSourceRange(
   clip: Clip,
@@ -98,12 +138,14 @@ export function WaveformLanes({
   selection,
   sources,
   waveformVersion,
-  snapFrame,
+  splitToolActive,
   getPlayheadFrame,
   onViewChange,
   onSelectionChange,
   onSeek,
   onSelectTrack,
+  onSelectClips,
+  onApplyEdit,
 }: WaveformLanesProps) {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const waveformCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -111,14 +153,22 @@ export function WaveformLanes({
   const playheadCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [size, setSize] = useState({ width: 900, height: 300 });
   const [renderTick, setRenderTick] = useState(0);
+  const [previewEdl, setPreviewEdl] = useState<Edl | null>(null);
+  const [snapFrame, setSnapFrame] = useState<Frame | null>(null);
+  const [cursor, setCursor] = useState<string>("default");
   const cachesRef = useRef<WaveformCaches>({
     peaks: new Map(),
     pcm: new Map(),
   });
   const viewRef = useRef(view);
   const getPlayheadRef = useRef(getPlayheadFrame);
-  const snapFrameRef = useRef(snapFrame);
+  const snapFrameRef = useRef<Frame | null>(null);
   const sourceIdsRef = useRef<string[]>([]);
+  const dragRef = useRef<DragState | null>(null);
+  const selectionRef = useRef(selection);
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
   useEffect(() => {
     sourceIdsRef.current = Object.keys(sources);
   }, [sources]);
@@ -136,16 +186,14 @@ export function WaveformLanes({
   useEffect(() => {
     getPlayheadRef.current = getPlayheadFrame;
   }, [getPlayheadFrame]);
-  useEffect(() => {
-    snapFrameRef.current = snapFrame;
-  }, [snapFrame]);
-  const dragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startFrame: Frame;
-    moved: boolean;
-  } | null>(null);
 
+  const setSnapGuide = (frame: Frame | null): void => {
+    if (snapFrameRef.current === frame) return;
+    snapFrameRef.current = frame;
+    setSnapFrame(frame);
+  };
+
+  const displayEdl = previewEdl ?? edl;
   const lanesHeight = Math.max(size.height, edl.tracks.length * trackHeight);
 
   useEffect(() => {
@@ -372,7 +420,7 @@ export function WaveformLanes({
         ctx: waveformCtx,
         width: size.width,
         height: lanesHeight,
-        edl,
+        edl: displayEdl,
         view,
         trackHeight,
         lanesTop: 0,
@@ -386,7 +434,7 @@ export function WaveformLanes({
         ctx: clipCtx,
         width: size.width,
         height: lanesHeight,
-        edl,
+        edl: displayEdl,
         view,
         trackHeight,
         lanesTop: 0,
@@ -394,7 +442,7 @@ export function WaveformLanes({
       });
     }
   }, [
-    edl,
+    displayEdl,
     view,
     trackHeight,
     lanesHeight,
@@ -405,7 +453,7 @@ export function WaveformLanes({
     waveformVersion,
   ]);
 
-  // Playhead layer: ~60 fps RAF redraw of the overlay canvas only.
+  // Playhead + snap guide layer: ~60 fps RAF redraw of the overlay canvas only.
   useEffect(() => {
     const canvas = playheadCanvasRef.current;
     if (!canvas) return;
@@ -416,6 +464,7 @@ export function WaveformLanes({
     if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
     let raf = 0;
     let lastX = Number.NaN;
+    let lastSnap: string | null = null;
     const tick = () => {
       const ctx = canvas.getContext("2d");
       if (ctx) {
@@ -425,15 +474,22 @@ export function WaveformLanes({
         const x =
           (Number(playheadFrame - currentView.viewStartFrame) + 0) /
           currentView.framesPerPixel;
-        if (!Number.isFinite(lastX) || Math.abs(x - lastX) > 0.05) {
+        const snap = snapFrameRef.current;
+        const snapKey = snap === null ? null : String(snap);
+        if (
+          !Number.isFinite(lastX) ||
+          Math.abs(x - lastX) > 0.05 ||
+          snapKey !== lastSnap
+        ) {
           lastX = x;
+          lastSnap = snapKey;
           drawPlayheadLayer(
             ctx,
             size.width,
             lanesHeight,
             currentView,
             playheadFrame,
-            snapFrameRef.current,
+            snap,
           );
         }
       }
@@ -484,51 +540,394 @@ export function WaveformLanes({
     };
   }, [edl.sampleRate, onViewChange]);
 
+  const snapCandidatesWithoutClip = (
+    baseEdl: Edl,
+    excludeClipId: string | null,
+  ): Frame[] => {
+    const snapEdl =
+      excludeClipId === null
+        ? baseEdl
+        : {
+            ...baseEdl,
+            clips: baseEdl.clips.filter((clip) => clip.id !== excludeClipId),
+          };
+    return collectSnapCandidates(
+      snapEdl,
+      getPlayheadRef.current(),
+      selectionRef.current,
+    );
+  };
+
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
     const frame = pixelToFrameInView(x, view);
-    const trackIndex = Math.min(
-      edl.tracks.length - 1,
-      Math.max(0, Math.floor(y / trackHeight)),
-    );
-    const track = edl.tracks[trackIndex];
+    const rawTrackIndex = Math.floor(y / trackHeight);
+    const trackIndexValid =
+      rawTrackIndex >= 0 && rawTrackIndex < edl.tracks.length;
+    const track = trackIndexValid ? edl.tracks[rawTrackIndex] : undefined;
     if (track) onSelectTrack(track.id);
+
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture unavailable in synthetic/jsdom events.
+    }
+
+    if (splitToolActive) {
+      if (!track) return;
+      const hit = hitTestClipAt(
+        edl,
+        view,
+        trackHeight,
+        0,
+        x,
+        y,
+        edl.selectedClipIds,
+      );
+      if (!hit) return;
+      const clip = hit.clip;
+      const clipEnd = clip.startFrame + clip.durationFrames;
+      if (frame > clip.startFrame && frame < clipEnd) {
+        const clipId = clip.id;
+        const cutFrame = frame;
+        onApplyEdit("Split clip", (state) =>
+          splitClipAtFrame(state, clipId, cutFrame),
+        );
+      }
+      return;
+    }
+
+    const hit = hitTestClipAt(
+      edl,
+      view,
+      trackHeight,
+      0,
+      x,
+      y,
+      edl.selectedClipIds,
+    );
+    if (hit) {
+      const clip = hit.clip;
+      if (event.shiftKey) {
+        const existingOnTrack = edl.selectedClipIds.filter((id) => {
+          const selected = edl.clips.find((c) => c.id === id);
+          return selected?.trackId === clip.trackId;
+        });
+        const anchorId =
+          existingOnTrack.length > 0
+            ? (existingOnTrack[existingOnTrack.length - 1] ?? clip.id)
+            : clip.id;
+        const ids = selectClipRange(
+          edl,
+          clip.trackId,
+          anchorId,
+          clip.id,
+          edl.selectedClipIds,
+        );
+        onSelectClips(ids, clip.trackId);
+        return;
+      }
+      if (event.ctrlKey || event.metaKey) {
+        const toggled = toggleClipSelection(edl, clip.id);
+        onSelectClips(
+          toggled.selectedClipIds,
+          toggled.selectedTrackId ?? undefined,
+        );
+        return;
+      }
+      if (
+        hit.region === "trim-left" ||
+        hit.region === "trim-right" ||
+        hit.region === "stretch-left" ||
+        hit.region === "stretch-right"
+      ) {
+        dragRef.current = {
+          kind: hit.region,
+          pointerId: event.pointerId,
+          startX: x,
+          startY: y,
+          startFrameRaw: frame,
+          startTrackIndex: rawTrackIndex,
+          currentTrackIndex: rawTrackIndex,
+          moved: false,
+          baseEdl: edl,
+          clipId: clip.id,
+          previewEdl: null,
+        };
+        return;
+      }
+      if (hit.region === "header") {
+        onSelectClips([clip.id], clip.trackId);
+        dragRef.current = {
+          kind: "move",
+          pointerId: event.pointerId,
+          startX: x,
+          startY: y,
+          startFrameRaw: frame,
+          startTrackIndex: rawTrackIndex,
+          currentTrackIndex: rawTrackIndex,
+          moved: false,
+          baseEdl: edl,
+          clipId: clip.id,
+          previewEdl: null,
+        };
+        return;
+      }
+      // Body: drag creates a time-range selection.
+    }
+    if (edl.selectedClipIds.length > 0) onSelectClips([]);
+    if (edl.tracks.length === 0) return;
+    const selectTrackIndex = Math.min(
+      edl.tracks.length - 1,
+      Math.max(0, rawTrackIndex),
+    );
     dragRef.current = {
+      kind: "select",
       pointerId: event.pointerId,
       startX: x,
-      startFrame: frame,
+      startY: y,
+      startFrameRaw: frame,
+      startTrackIndex: selectTrackIndex,
+      currentTrackIndex: selectTrackIndex,
       moved: false,
+      baseEdl: edl,
+      clipId: null,
+      previewEdl: null,
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
-    if (!drag) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - rect.left;
-    if (!drag.moved && Math.abs(x - drag.startX) > 3) {
+    const y = event.clientY - rect.top;
+    if (!drag) {
+      if (splitToolActive) {
+        setCursor("crosshair");
+        const candidates = snapCandidatesWithoutClip(edl, null);
+        const target = pixelToFrameInView(Math.max(0, x), view);
+        setSnapGuide(snapFrameInView(target, candidates, view.framesPerPixel));
+        return;
+      }
+      const hit = hitTestClipAt(
+        edl,
+        view,
+        trackHeight,
+        0,
+        x,
+        y,
+        edl.selectedClipIds,
+      );
+      if (hit) {
+        if (
+          hit.region === "trim-left" ||
+          hit.region === "trim-right" ||
+          hit.region === "stretch-left" ||
+          hit.region === "stretch-right"
+        ) {
+          setCursor("ew-resize");
+        } else if (hit.region === "header") {
+          setCursor("grab");
+        } else {
+          setCursor("text");
+        }
+      } else {
+        setCursor("default");
+      }
+      const candidates = snapCandidatesWithoutClip(edl, null);
+      const target = pixelToFrameInView(Math.max(0, x), view);
+      setSnapGuide(snapFrameInView(target, candidates, view.framesPerPixel));
+      return;
+    }
+    if (event.pointerId !== drag.pointerId) return;
+    if (
+      !drag.moved &&
+      (Math.abs(x - drag.startX) > MOVE_DRAG_THRESHOLD_PX ||
+        Math.abs(y - drag.startY) > MOVE_DRAG_THRESHOLD_PX)
+    ) {
       drag.moved = true;
     }
-    if (drag.moved) {
-      const frame = pixelToFrameInView(x, view);
-      onSelectionChange({
-        startFrame: frame < drag.startFrame ? frame : drag.startFrame,
-        endFrame: frame < drag.startFrame ? drag.startFrame : frame,
-      });
+    if (!drag.moved) return;
+
+    if (drag.kind === "select") {
+      const rawFrame = pixelToFrameInView(Math.max(0, x), view);
+      const candidates = snapCandidatesWithoutClip(drag.baseEdl, null);
+      const startSnapped = snapFrameInView(
+        drag.startFrameRaw,
+        candidates,
+        view.framesPerPixel,
+      );
+      const endSnapped = snapFrameInView(
+        rawFrame,
+        candidates,
+        view.framesPerPixel,
+      );
+      let startFrame = startSnapped ?? drag.startFrameRaw;
+      let endFrame = endSnapped ?? rawFrame;
+      if (endFrame < startFrame) {
+        const temp = startFrame;
+        startFrame = endFrame;
+        endFrame = temp;
+      }
+      setSnapGuide(endSnapped ?? startSnapped ?? null);
+      const currentTrackIndex = Math.min(
+        drag.baseEdl.tracks.length - 1,
+        Math.max(0, Math.floor(y / trackHeight)),
+      );
+      drag.currentTrackIndex = currentTrackIndex;
+      const lo = Math.min(drag.startTrackIndex, currentTrackIndex);
+      const hi = Math.max(drag.startTrackIndex, currentTrackIndex);
+      const trackIds = drag.baseEdl.tracks
+        .slice(lo, hi + 1)
+        .map((track) => track.id);
+      if (endFrame > startFrame) {
+        onSelectionChange({ startFrame, endFrame, trackIds });
+      }
+      return;
     }
+
+    const clipId = drag.clipId;
+    if (clipId === null) return;
+    const clip = drag.baseEdl.clips.find((c) => c.id === clipId);
+    if (!clip) return;
+
+    if (drag.kind === "move") {
+      const rawFrame = pixelToFrameInView(Math.max(0, x), view);
+      let newStart = clip.startFrame + (rawFrame - drag.startFrameRaw);
+      if (newStart < 0n) newStart = 0n;
+      const trackIndexRaw = Math.floor(y / trackHeight);
+      const targetTrackId =
+        trackIndexRaw >= drag.baseEdl.tracks.length
+          ? null
+          : (drag.baseEdl.tracks[Math.max(0, trackIndexRaw)]?.id ?? null);
+      const candidates = snapCandidatesWithoutClip(drag.baseEdl, clip.id);
+      const leftSnap = snapFrameInView(
+        newStart,
+        candidates,
+        view.framesPerPixel,
+      );
+      const rightSnap = snapFrameInView(
+        newStart + clip.durationFrames,
+        candidates,
+        view.framesPerPixel,
+      );
+      let guide: Frame | null = null;
+      if (leftSnap !== null && rightSnap !== null) {
+        const leftDist = Math.abs(Number(leftSnap - newStart));
+        const rightDist = Math.abs(
+          Number(rightSnap - (newStart + clip.durationFrames)),
+        );
+        if (leftDist <= rightDist) {
+          newStart = leftSnap;
+          guide = leftSnap;
+        } else {
+          newStart += rightSnap - (newStart + clip.durationFrames);
+          guide = rightSnap;
+        }
+      } else if (leftSnap !== null) {
+        newStart = leftSnap;
+        guide = leftSnap;
+      } else if (rightSnap !== null) {
+        newStart += rightSnap - (newStart + clip.durationFrames);
+        guide = rightSnap;
+      }
+      if (newStart < 0n) {
+        newStart = 0n;
+        guide = null;
+      }
+      setSnapGuide(guide);
+      const nextEdl = moveClip(drag.baseEdl, clip.id, newStart, targetTrackId);
+      const changed = nextEdl !== drag.baseEdl;
+      drag.previewEdl = changed ? nextEdl : null;
+      setPreviewEdl(changed ? nextEdl : null);
+      return;
+    }
+
+    // Trim / stretch handle drag (preview only, one command on release).
+    const rawTarget = pixelToFrameInView(Math.max(0, x), view);
+    const candidates = snapCandidatesWithoutClip(drag.baseEdl, clip.id);
+    const snapped = snapFrameInView(rawTarget, candidates, view.framesPerPixel);
+    const target = snapped ?? rawTarget;
+    setSnapGuide(snapped);
+    let nextEdl: Edl;
+    if (drag.kind === "trim-left" || drag.kind === "trim-right") {
+      nextEdl = trimClipEdge(
+        drag.baseEdl,
+        clip.id,
+        drag.kind === "trim-left" ? "left" : "right",
+        target,
+      );
+    } else {
+      nextEdl = stretchClipEdge(
+        drag.baseEdl,
+        clip.id,
+        drag.kind === "stretch-left" ? "left" : "right",
+        target,
+      );
+    }
+    const changed = nextEdl !== drag.baseEdl;
+    drag.previewEdl = changed ? nextEdl : null;
+    setPreviewEdl(changed ? nextEdl : null);
   };
 
-  const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+  const finishPointerDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    commit: boolean,
+  ) => {
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
-    event.currentTarget.releasePointerCapture(drag.pointerId);
-    if (!drag.moved) {
-      onSeek(drag.startFrame);
+    try {
+      event.currentTarget.releasePointerCapture(drag.pointerId);
+    } catch {
+      // Pointer capture release is best-effort.
+    }
+    setSnapGuide(null);
+    if (drag.kind === "select") {
+      if (commit && !drag.moved) {
+        onSeek(drag.startFrameRaw);
+      }
+      return;
+    }
+    if (commit && drag.previewEdl !== null) {
+      const finalEdl = drag.previewEdl;
+      const label =
+        drag.kind === "move"
+          ? "Move clip"
+          : drag.kind.startsWith("trim")
+            ? "Trim clip"
+            : "Stretch clip";
+      onApplyEdit(label, () => finalEdl);
+    }
+    setPreviewEdl(null);
+  };
+
+  const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
+    finishPointerDrag(event, true);
+  };
+
+  const handlePointerCancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    finishPointerDrag(event, false);
+  };
+
+  const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const hit = hitTestClipAt(
+      edl,
+      view,
+      trackHeight,
+      0,
+      x,
+      y,
+      edl.selectedClipIds,
+    );
+    if (hit) {
+      onSelectClips([hit.clip.id], hit.clip.trackId);
     }
   };
 
@@ -536,15 +935,26 @@ export function WaveformLanes({
     <div
       ref={wrapperRef}
       data-testid="editor-lanes"
+      data-selected-clips={edl.selectedClipIds.join(",")}
+      data-snap-frame={snapFrame !== null ? String(snapFrame) : ""}
+      data-split-tool={String(splitToolActive)}
       className="relative h-full w-full min-h-0 overflow-hidden select-none"
       style={{
         background: AUDIO_EDITOR_COLORS.waveformBackground,
         touchAction: "none",
+        cursor,
       }}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onPointerLeave={() => {
+        if (!dragRef.current) {
+          setSnapGuide(null);
+          setCursor("default");
+        }
+      }}
+      onDoubleClick={handleDoubleClick}
     >
       <canvas
         ref={waveformCanvasRef}
@@ -562,7 +972,11 @@ export function WaveformLanes({
       />
       {/* Snap guide is drawn on the playhead canvas layer; keep a stable
           non-visual hook for layout tests. */}
-      <span data-testid="editor-snap-guide" hidden />
+      <span
+        data-testid="editor-snap-guide"
+        data-frame={snapFrame !== null ? String(snapFrame) : ""}
+        hidden
+      />
       <canvas
         ref={playheadCanvasRef}
         data-testid="editor-playhead"

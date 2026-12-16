@@ -8,7 +8,10 @@ export interface EngineTrackConfig {
   volumeDb: number;
   muted: boolean;
   solo: boolean;
+  channels: number;
 }
+
+export type StretchPreset = "default" | "speech";
 
 export interface EngineClipConfig {
   id: string;
@@ -18,6 +21,7 @@ export interface EngineClipConfig {
   durationFrames: number;
   offsetFrames: number;
   stretch: number;
+  pitchSemitones: number;
   sourceSampleRate: number;
 }
 
@@ -25,7 +29,13 @@ export interface EngineConfig {
   sampleRate: number;
   tracks: EngineTrackConfig[];
   clips: EngineClipConfig[];
+  formantCompensation: boolean;
+  stretchPreset: StretchPreset;
 }
+
+/** Podcast voice preset; detailed dialog/toggles arrive in phase 6. */
+export const DEFAULT_FORMANT_COMPENSATION = false;
+export const DEFAULT_STRETCH_PRESET: StretchPreset = "speech";
 
 function baseName(fileName: string): string {
   const dot = fileName.lastIndexOf(".");
@@ -106,6 +116,8 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
       offsetFrames: 0n,
       sourceId: sourceFile.id,
       stretch: 1,
+      pitchSemitones: 0,
+      sourceFormat: toFormatInfo(sourceInfo),
     },
     {
       id: `${dubTrackId}-clip`,
@@ -117,6 +129,8 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
       offsetFrames: 0n,
       sourceId: dubFile.id,
       stretch: 1,
+      pitchSemitones: 0,
+      sourceFormat: toFormatInfo(dubInfo),
     },
   ];
   return {
@@ -124,6 +138,7 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
     tracks,
     clips,
     selectedTrackId: sourceTrackId,
+    selectedClipIds: [],
   };
 }
 
@@ -141,9 +156,10 @@ export function buildEngineConfig(edl: Edl): EngineConfig {
   for (const clip of edl.clips) {
     if (!clip.sourceId) continue;
     const track = edl.tracks.find((t) => t.id === clip.trackId);
+    const sourceFormat = clip.sourceFormat ?? track?.format;
     const sourceSampleRate =
-      track?.format?.sampleRate && track.format.sampleRate > 0
-        ? track.format.sampleRate
+      sourceFormat?.sampleRate && sourceFormat.sampleRate > 0
+        ? sourceFormat.sampleRate
         : edl.sampleRate;
     clips.push({
       id: clip.id,
@@ -153,6 +169,10 @@ export function buildEngineConfig(edl: Edl): EngineConfig {
       durationFrames: Number(clip.durationFrames),
       offsetFrames: Number(clip.offsetFrames),
       stretch: clip.stretch && clip.stretch > 0 ? clip.stretch : 1,
+      pitchSemitones:
+        clip.pitchSemitones && Number.isFinite(clip.pitchSemitones)
+          ? clip.pitchSemitones
+          : 0,
       sourceSampleRate,
     });
   }
@@ -163,7 +183,13 @@ export function buildEngineConfig(edl: Edl): EngineConfig {
       volumeDb: track.volumeDb,
       muted: track.muted,
       solo: track.solo,
+      channels:
+        track.format?.channels && track.format.channels > 0
+          ? track.format.channels
+          : 0,
     })),
     clips,
+    formantCompensation: DEFAULT_FORMANT_COMPENSATION,
+    stretchPreset: DEFAULT_STRETCH_PRESET,
   };
 }

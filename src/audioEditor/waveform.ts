@@ -79,6 +79,23 @@ export function sourceFrameForTimelineFrame(
   return BigInt(Math.max(0, frame));
 }
 
+/**
+ * Inverse mapping helper: timeline duration (project frames) covered by a
+ * source span (source frames) for a clip with the given stretch.
+ */
+export function timelineFramesForSourceSpan(
+  sourceSpanFrames: number,
+  stretch: number,
+  projectSampleRate: number,
+  sourceSampleRate: number,
+): number {
+  if (sourceSampleRate <= 0 || projectSampleRate <= 0) return 0;
+  const safeStretch = stretch > 0 && Number.isFinite(stretch) ? stretch : 1;
+  return (
+    (sourceSpanFrames * projectSampleRate * safeStretch) / sourceSampleRate
+  );
+}
+
 export function sampleDotStyle(pixelsPerSample: number): {
   visible: boolean;
   radius: number;

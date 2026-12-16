@@ -7,6 +7,13 @@ import {
 import type { OpenSourceInfo } from "./native";
 import type { EpisodeFile } from "./episodeScan";
 
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) {
+    throw new Error("expected value to be defined");
+  }
+  return value;
+}
+
 const sourceFile: EpisodeFile = {
   id: "src-id",
   name: "271.flac",
@@ -99,5 +106,40 @@ describe("real episode -> EDL", () => {
     const bottom = cfg.clips.find((c) => c.sourceId === "dub-id");
     expect(bottom?.sourceSampleRate).toBe(48000);
     expect(projectDurationFrames(edl)).toBe(192000n);
+  });
+
+  it("keeps the clip's source format/pitch when pasted onto another-format track", () => {
+    const edl = buildEpisodeEdl({
+      episode: 271,
+      sourceFile,
+      dubFile,
+      sourceInfo,
+      dubInfo,
+      projectSampleRate: 48000,
+    });
+    const topClip = must(edl.clips.find((c) => c.sourceId === "src-id"));
+    const dubTrack = must(edl.tracks.find((t) => t.name === "271_dub"));
+    const moved = {
+      ...edl,
+      clips: [
+        {
+          ...topClip,
+          id: "pasted",
+          trackId: dubTrack.id,
+          pitchSemitones: 2,
+          stretch: 1.5,
+        },
+      ],
+    };
+    const cfg = buildEngineConfig(moved);
+    const clip = must(cfg.clips.find((c) => c.id === "pasted"));
+    // Destination track is 48k mp3 mono, but the clip's source is 44.1k flac.
+    expect(dubTrack.format?.sampleRate).toBe(48000);
+    expect(clip.sourceSampleRate).toBe(44100);
+    expect(clip.pitchSemitones).toBe(2);
+    expect(clip.stretch).toBe(1.5);
+    expect(cfg.formantCompensation).toBe(false);
+    expect(cfg.stretchPreset).toBe("speech");
+    expect(cfg.tracks.find((t) => t.id === dubTrack.id)?.channels).toBe(1);
   });
 });

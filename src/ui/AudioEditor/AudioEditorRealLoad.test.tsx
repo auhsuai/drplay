@@ -315,14 +315,16 @@ describe("AudioEditorScreen real episode loading", () => {
     });
     HTMLElement.prototype.setPointerCapture = vi.fn();
     HTMLElement.prototype.releasePointerCapture = vi.fn();
+    // Phase 3: the clip header selects/moves a clip, so the range selection
+    // drag starts inside the waveform body (below the 18px header strip).
     fireEvent.pointerDown(lanes, {
       button: 0,
       pointerId: 1,
       clientX: 60,
-      clientY: 20,
+      clientY: 60,
     });
-    fireEvent.pointerMove(lanes, { pointerId: 1, clientX: 180, clientY: 20 });
-    fireEvent.pointerUp(lanes, { pointerId: 1, clientX: 180, clientY: 20 });
+    fireEvent.pointerMove(lanes, { pointerId: 1, clientX: 180, clientY: 60 });
+    fireEvent.pointerUp(lanes, { pointerId: 1, clientX: 180, clientY: 60 });
     // framesPerPixel = 600 at 80 px/s; x=60 -> 36000, x=180 -> 108000.
     fireEvent.keyDown(window, { key: " " });
     await waitFor(() => {

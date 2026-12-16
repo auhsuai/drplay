@@ -2,12 +2,34 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, LayoutDashboard, Settings } from "lucide-react";
 import {
   UndoStack,
-  selectTrackCommand,
   setTrackMutedCommand,
   setTrackSoloCommand,
   setTrackVolumeCommand,
   type Edl,
+  type EdlCommand,
 } from "../../audioEditor/edl";
+import {
+  changePitch,
+  copySelection,
+  cutSelection,
+  deleteSelection,
+  duplicateSelection,
+  editCommand,
+  isStretchOutOfQualityRange,
+  joinCheck,
+  joinClips,
+  pasteClipboard,
+  renameClip,
+  rippleDeleteSelection,
+  selectAllClips,
+  setClipSelection,
+  silenceSelection,
+  splitAtFrames,
+  trimToSelection,
+  type EdlClipboard,
+  type EditTransform,
+} from "../../audioEditor/editing";
+import { projectDurationFrames } from "../../audioEditor/project";
 import {
   DEFAULT_PROJECT_SAMPLE_RATE,
   frameToPixelInView,
@@ -51,22 +73,19 @@ import {
   openSource,
   type OpenSourceInfo,
 } from "../../audioEditor/native";
-import {
-  buildEngineConfig,
-  buildEpisodeEdl,
-  projectDurationFrames,
-} from "../../audioEditor/project";
+import { buildEngineConfig, buildEpisodeEdl } from "../../audioEditor/project";
 import type {
   EpisodeDriveFile,
   EpisodeEntry,
 } from "../../audioEditor/episodeScan";
 import { getValidToken } from "../../utils/tokenRefresh";
 import { captureError } from "../../utils/errorLog";
-import { showErrorToast } from "../../utils/simpleToast";
+import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
 import { AudioEditorWorkspace } from "./AudioEditorWorkspace";
 import { AudioEditorDashboard } from "./AudioEditorDashboard";
 import { EditorSettingsDialog } from "./EditorSettingsDialog";
 import type { SourceRuntimeInfo } from "./waveformDrawing";
+import type { WaveformSelection } from "./WaveformLanes";
 
 const INITIAL_PIXELS_PER_SECOND = 80;
 const ZOOM_IN_FACTOR = 1.25;
@@ -126,9 +145,11 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     ),
     viewStartFrame: 0n,
   }));
-  const [selection, setSelection] = useState<{
-    startFrame: Frame;
-    endFrame: Frame;
+  const [selection, setSelection] = useState<WaveformSelection | null>(null);
+  const [splitToolActive, setSplitToolActive] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<{
+    clipId: string;
+    value: string;
   } | null>(null);
   const [playheadFrame, setPlayheadFrame] = useState<Frame>(() =>
     secondsToFrames(SAMPLE_PLAYHEAD_SECONDS, DEFAULT_PROJECT_SAMPLE_RATE),
@@ -174,6 +195,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     sourcesRef.current = sources;
   }, [sources]);
   const sessionsRef = useRef<SourceDownloadSession[]>([]);
+  const clipboardRef = useRef<EdlClipboard>({ items: [] });
   const loadAbortRef = useRef<AbortController | null>(null);
   const enginePollRef = useRef<{
     basePosition: number;
@@ -342,10 +364,74 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   );
 
   const runCommand = useCallback(
-    (command: ReturnType<typeof setTrackMutedCommand>) => {
-      setEdl((current) => undoStack.execute(current, command));
+    (command: EdlCommand) => {
+      try {
+        const next = undoStack.execute(edlRef.current, command);
+        edlRef.current = next;
+        setEdl(next);
+      } catch (err) {
+        void captureError({
+          level: "warn",
+          source: "audioEditorEdit",
+          message: `command-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+        showErrorToast("Edit failed: invalid edit state");
+      }
     },
     [undoStack],
+  );
+
+  const applyEdit = useCallback(
+    (label: string, transform: EditTransform) => {
+      if (isPlayingRef.current) {
+        void pauseRealPlayback();
+      }
+      try {
+        const command = editCommand(`edit:${label}`, label, transform);
+        const next = undoStack.execute(edlRef.current, command);
+        edlRef.current = next;
+        setEdl(next);
+        if (
+          label === "Stretch clip" &&
+          next.clips.some(
+            (clip) =>
+              Math.abs((clip.stretch ?? 1) - 1) > 1e-6 &&
+              isStretchOutOfQualityRange(clip),
+          )
+        ) {
+          showInfoToast("Stretch outside 0.5×–2× may reduce audio quality");
+        }
+      } catch (err) {
+        void captureError({
+          level: "warn",
+          source: "audioEditorEdit",
+          message: `edit-failed: ${label}: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+        showErrorToast("Edit failed: invalid edit state");
+      }
+    },
+    [pauseRealPlayback, undoStack],
+  );
+
+  const handleSelectClips = useCallback(
+    (clipIds: string[], trackId?: string) => {
+      if (clipIds.length > 0 && selectionRef.current !== null) {
+        selectionRef.current = null;
+        setSelection(null);
+      }
+      const next = setClipSelection(edlRef.current, clipIds, trackId);
+      edlRef.current = next;
+      setEdl(next);
+    },
+    [],
+  );
+
+  const handleSelectionChange = useCallback(
+    (next: WaveformSelection | null) => {
+      selectionRef.current = next;
+      setSelection(next);
+    },
+    [],
   );
 
   const schedulePeakBuild = (sourceId: string): void => {
@@ -532,6 +618,11 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       setSources(nextSources);
       setEdl(nextEdl);
       edlRef.current = nextEdl;
+      undoStack.clear();
+      clipboardRef.current = { items: [] };
+      setSplitToolActive(false);
+      setRenameTarget(null);
+      selectionRef.current = null;
       setSelection(null);
       setView({
         framesPerPixel: pixelsPerSecondToFramesPerPixel(
@@ -666,6 +757,33 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     );
   }, [tracksSignature, projectReady]);
 
+  // Reconfigure the engine when clip edits change the EDL geometry/pitch.
+  const clipsSignature = JSON.stringify({
+    tracks: edl.tracks.map((track) => track.id),
+    clips: edl.clips.map((clip) => [
+      clip.id,
+      clip.trackId,
+      clip.sourceId ?? "",
+      String(clip.startFrame),
+      String(clip.durationFrames),
+      String(clip.offsetFrames),
+      clip.stretch ?? 1,
+      clip.pitchSemitones ?? 0,
+    ]),
+  });
+  useEffect(() => {
+    if (!projectReady) return;
+    void engineConfigure(buildEngineConfig(edlRef.current)).catch(
+      (err: unknown) => {
+        void captureError({
+          level: "warn",
+          source: "audioEditorPlayback",
+          message: `reconfigure-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+      },
+    );
+  }, [clipsSignature, projectReady]);
+
   // Stop audio and release engine/PCM/threads when leaving the editor.
   useEffect(() => {
     return () => {
@@ -683,6 +801,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         shortcut === "toggle-dashboard" || shortcut === "export";
       if (isEditableTarget(event.target) && !isGlobalEditorShortcut) return;
       if (isDashboardOpen && !isGlobalEditorShortcut) return;
+      if (renameTarget !== null && !isGlobalEditorShortcut) return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -716,15 +835,168 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           });
           break;
         }
-        case "undo":
-          setEdl((current) => undoStack.undo(current));
+        case "undo": {
+          if (isPlayingRef.current) void pauseRealPlayback();
+          const next = undoStack.undo(edlRef.current);
+          edlRef.current = next;
+          setEdl(next);
           break;
-        case "redo":
-          setEdl((current) => undoStack.redo(current));
+        }
+        case "redo": {
+          if (isPlayingRef.current) void pauseRealPlayback();
+          const next = undoStack.redo(edlRef.current);
+          edlRef.current = next;
+          setEdl(next);
           break;
+        }
+        case "split-clip": {
+          const sel = selectionRef.current;
+          const frames: Frame[] = [];
+          if (sel && sel.endFrame > sel.startFrame) {
+            frames.push(sel.startFrame, sel.endFrame);
+          } else {
+            frames.push(getPlayheadFrame());
+          }
+          const current = edlRef.current;
+          if (splitAtFrames(current, frames) !== current) {
+            applyEdit("Split clip", (state) => splitAtFrames(state, frames));
+          }
+          break;
+        }
+        case "split-tool":
+          setSplitToolActive((active) => !active);
+          break;
+        case "join-clips": {
+          const current = edlRef.current;
+          const ids = [...current.selectedClipIds];
+          const check = joinCheck(current, ids);
+          if (!check.ok) {
+            showErrorToast(`Cannot join clips: ${check.reason}`);
+            break;
+          }
+          applyEdit("Join clips", (state) => joinClips(state, ids));
+          break;
+        }
+        case "pitch-up":
+        case "pitch-down": {
+          const ids = [...edlRef.current.selectedClipIds];
+          if (ids.length === 0) break;
+          const delta = shortcut === "pitch-up" ? 1 : -1;
+          applyEdit(delta > 0 ? "Pitch up" : "Pitch down", (state) =>
+            changePitch(state, ids, delta),
+          );
+          break;
+        }
+        case "copy": {
+          const current = edlRef.current;
+          const board = copySelection(
+            current,
+            selectionRef.current,
+            current.selectedClipIds,
+          );
+          if (board.items.length > 0) clipboardRef.current = board;
+          break;
+        }
+        case "cut": {
+          const current = edlRef.current;
+          const result = cutSelection(
+            current,
+            selectionRef.current,
+            current.selectedClipIds,
+          );
+          if (result.clipboard.items.length === 0) break;
+          clipboardRef.current = result.clipboard;
+          const nextEdl = result.edl;
+          applyEdit("Cut", () => nextEdl);
+          break;
+        }
+        case "paste": {
+          const board = clipboardRef.current;
+          if (board.items.length === 0) break;
+          const startFrame = getPlayheadFrame();
+          const targetTrackId = edlRef.current.selectedTrackId;
+          applyEdit("Paste", (state) =>
+            pasteClipboard(state, board, startFrame, targetTrackId),
+          );
+          break;
+        }
+        case "delete-selection": {
+          const current = edlRef.current;
+          const sel = selectionRef.current;
+          const ids = [...current.selectedClipIds];
+          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+            break;
+          }
+          applyEdit("Delete", (state) => deleteSelection(state, sel, ids));
+          break;
+        }
+        case "ripple-delete": {
+          const current = edlRef.current;
+          const sel = selectionRef.current;
+          const ids = [...current.selectedClipIds];
+          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+            break;
+          }
+          applyEdit("Ripple delete", (state) =>
+            rippleDeleteSelection(state, sel, ids),
+          );
+          break;
+        }
+        case "duplicate": {
+          const current = edlRef.current;
+          const sel = selectionRef.current;
+          const ids = [...current.selectedClipIds];
+          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+            break;
+          }
+          applyEdit("Duplicate", (state) =>
+            duplicateSelection(state, sel, ids),
+          );
+          break;
+        }
+        case "silence-selection": {
+          const current = edlRef.current;
+          const sel = selectionRef.current;
+          const ids = [...current.selectedClipIds];
+          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+            break;
+          }
+          applyEdit("Silence selection", (state) =>
+            silenceSelection(state, sel, ids),
+          );
+          break;
+        }
+        case "trim": {
+          const current = edlRef.current;
+          const sel = selectionRef.current;
+          const ids = [...current.selectedClipIds];
+          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+            break;
+          }
+          applyEdit("Trim to selection", (state) =>
+            trimToSelection(state, sel, ids),
+          );
+          break;
+        }
+        case "select-all": {
+          const { edl: next } = selectAllClips(edlRef.current);
+          edlRef.current = next;
+          setEdl(next);
+          selectionRef.current = null;
+          setSelection(null);
+          break;
+        }
+        case "rename-clip": {
+          const current = edlRef.current;
+          const selectedId = current.selectedClipIds[0];
+          const clip = selectedId
+            ? current.clips.find((c) => c.id === selectedId)
+            : undefined;
+          if (clip) setRenameTarget({ clipId: clip.id, value: clip.name });
+          break;
+        }
         default:
-          // Edit/pitch/silence/trim/split/rename commands are phase 3/6
-          // stubs; matching keys are intentionally no-ops in phase 2.
+          // Pitch and Speed dialog (pitch-speed) lands in phase 6.
           break;
       }
     };
@@ -734,16 +1006,34 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     };
   }, [
     isDashboardOpen,
+    renameTarget,
     onExport,
     undoStack,
     togglePlayback,
     pauseRealPlayback,
     startRealPlayback,
+    applyEdit,
+    getPlayheadFrame,
   ]);
 
   const handleViewportWidthChange = useCallback((width: number) => {
     viewportWidthRef.current = width;
   }, []);
+
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameClipId = renameTarget?.clipId ?? null;
+  useEffect(() => {
+    if (renameClipId !== null) renameInputRef.current?.focus();
+  }, [renameClipId]);
+
+  const commitRename = () => {
+    if (!renameTarget) return;
+    const { clipId, value } = renameTarget;
+    setRenameTarget(null);
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    applyEdit("Rename clip", (state) => renameClip(state, clipId, trimmed));
+  };
 
   const toolbarButtonClass =
     "flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors";
@@ -827,12 +1117,19 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           sources={sourceRuntime}
           waveformVersion={waveformVersion}
           loadingStatus={loadingStatus}
+          splitToolActive={splitToolActive}
           onViewChange={setView}
-          onSelectionChange={setSelection}
+          onSelectionChange={handleSelectionChange}
           onSeek={handleSeek}
           onSelectTrack={(trackId) => {
-            runCommand(selectTrackCommand(trackId));
+            const current = edlRef.current;
+            if (current.selectedTrackId === trackId) return;
+            const next = { ...current, selectedTrackId: trackId };
+            edlRef.current = next;
+            setEdl(next);
           }}
+          onSelectClips={handleSelectClips}
+          onApplyEdit={applyEdit}
           onVolumeChange={(trackId, volumeDb) => {
             runCommand(setTrackVolumeCommand(trackId, volumeDb));
           }}
@@ -854,6 +1151,63 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             setIsSettingsOpen(false);
           }}
         />
+      ) : null}
+
+      {renameTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Rename clip"
+            className="w-72 rounded-xl border p-4 shadow-2xl"
+            style={{
+              background: colors.panelBackground,
+              borderColor: colors.border,
+            }}
+          >
+            <label
+              htmlFor="editor-rename-clip-input"
+              className="block text-xs mb-1"
+              style={{ color: colors.textSecondary }}
+            >
+              Clip name
+            </label>
+            <input
+              id="editor-rename-clip-input"
+              ref={renameInputRef}
+              aria-label="Rename clip"
+              value={renameTarget.value}
+              onChange={(event) => {
+                setRenameTarget({
+                  clipId: renameTarget.clipId,
+                  value: event.target.value,
+                });
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  commitRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setRenameTarget(null);
+                }
+              }}
+              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              style={{
+                background: colors.appBackground,
+                color: colors.textPrimary,
+                border: `1px solid ${colors.border}`,
+              }}
+            />
+            <p
+              className="mt-2 text-[11px]"
+              style={{ color: colors.textSecondary }}
+            >
+              Enter to save · Esc to cancel
+            </p>
+          </div>
+        </div>
       ) : null}
     </main>
   );

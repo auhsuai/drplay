@@ -20,6 +20,11 @@ import {
   type PeakBucketView,
 } from "../../audioEditor/waveform";
 import type { PeakBucket } from "../../audioEditor/peaks";
+import {
+  clipSpeedPercent,
+  clipStretch,
+  isStretchOutOfQualityRange,
+} from "../../audioEditor/editing";
 
 export interface SourceRuntimeInfo {
   sampleRate: number;
@@ -58,10 +63,177 @@ export interface WaveformDrawInput {
   caches: WaveformCaches;
 }
 
-const CLIP_HEADER_HEIGHT = 18;
-const CLIP_INSET_Y = 6;
-const CLIP_RADIUS = 5;
+export const CLIP_HEADER_HEIGHT = 18;
+export const CLIP_INSET_Y = 6;
+export const CLIP_RADIUS = 5;
+export const TRIM_HANDLE_WIDTH = 10;
+export const TRIM_HANDLE_HEIGHT = 10;
+export const STRETCH_HANDLE_WIDTH = 16;
+export const STRETCH_HANDLE_HEIGHT = 12;
 const COUNT = 96;
+
+export type ClipHitRegion =
+  | "trim-left"
+  | "trim-right"
+  | "stretch-left"
+  | "stretch-right"
+  | "header"
+  | "body";
+
+export interface ClipHit {
+  clip: Clip;
+  region: ClipHitRegion;
+}
+
+/** Pointer hit-test shared by drawing and interaction (canvas coordinates). */
+export function hitTestClipAt(
+  edl: Edl,
+  view: FrameTimelineView,
+  trackHeight: number,
+  lanesTop: number,
+  x: number,
+  y: number,
+  selectedClipIds: readonly string[],
+): ClipHit | null {
+  if (trackHeight <= 0) return null;
+  const trackIndex = Math.floor((y - lanesTop) / trackHeight);
+  if (trackIndex < 0 || trackIndex >= edl.tracks.length) return null;
+  const track = edl.tracks[trackIndex];
+  if (!track) return null;
+  for (const clip of edl.clips) {
+    if (clip.trackId !== track.id) continue;
+    const geom = clipGeometry(clip, view, trackIndex, trackHeight, lanesTop);
+    if (
+      y < geom.top ||
+      y > geom.bottom ||
+      x < geom.left ||
+      x > geom.right ||
+      geom.right <= geom.left
+    ) {
+      continue;
+    }
+    const selected = selectedClipIds.includes(clip.id);
+    if (selected) {
+      const topTrimBottom = geom.clipTop + TRIM_HANDLE_HEIGHT;
+      if (y <= topTrimBottom) {
+        if (x <= geom.left + TRIM_HANDLE_WIDTH) {
+          return { clip, region: "trim-left" };
+        }
+        if (x >= geom.right - TRIM_HANDLE_WIDTH) {
+          return { clip, region: "trim-right" };
+        }
+      }
+      const bottomStretchTop =
+        geom.clipTop + geom.clipHeight - STRETCH_HANDLE_HEIGHT;
+      if (y >= bottomStretchTop) {
+        if (x <= geom.left + STRETCH_HANDLE_WIDTH) {
+          return { clip, region: "stretch-left" };
+        }
+        if (x >= geom.right - STRETCH_HANDLE_WIDTH) {
+          return { clip, region: "stretch-right" };
+        }
+      }
+    }
+    if (y >= geom.clipTop && y <= geom.clipTop + CLIP_HEADER_HEIGHT) {
+      return { clip, region: "header" };
+    }
+    return { clip, region: "body" };
+  }
+  return null;
+}
+
+function drawClockGlyph(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  color: string,
+): void {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx, cy - 2.5);
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + 2, cy + 0.5);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSelectedClipHandles(
+  ctx: CanvasRenderingContext2D,
+  geom: ClipGeometry,
+  opacity: number,
+): void {
+  const colors = AUDIO_EDITOR_COLORS;
+  const clipWidth = Math.max(1, geom.right - geom.left);
+  const trimWidth = Math.min(TRIM_HANDLE_WIDTH, Math.max(4, clipWidth / 3));
+  const stretchWidth = Math.min(
+    STRETCH_HANDLE_WIDTH,
+    Math.max(8, clipWidth / 2.2),
+  );
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.fillStyle = colors.focusBorder;
+  // Top trim handles.
+  roundedRectPath(ctx, geom.left, geom.clipTop, trimWidth, 8, CLIP_RADIUS);
+  ctx.fill();
+  roundedRectPath(
+    ctx,
+    geom.right - trimWidth,
+    geom.clipTop,
+    trimWidth,
+    8,
+    CLIP_RADIUS,
+  );
+  ctx.fill();
+  // Bottom stretch handles with clock glyph.
+  const stretchH = Math.min(STRETCH_HANDLE_HEIGHT, geom.clipHeight / 2);
+  const stretchY = geom.clipTop + geom.clipHeight - stretchH;
+  for (const [x, cx] of [
+    [geom.left, geom.left + stretchWidth / 2],
+    [geom.right - stretchWidth, geom.right - stretchWidth / 2],
+  ] as const) {
+    roundedRectPath(ctx, x, stretchY, stretchWidth, stretchH, CLIP_RADIUS);
+    ctx.fill();
+    drawClockGlyph(ctx, cx, stretchY + stretchH / 2, colors.waveformBackground);
+  }
+  ctx.restore();
+}
+
+function drawStretchBadge(
+  ctx: CanvasRenderingContext2D,
+  clip: Clip,
+  geom: ClipGeometry,
+  opacity: number,
+): void {
+  if (Math.abs(clipStretch(clip) - 1) < 1e-9) return;
+  const colors = AUDIO_EDITOR_COLORS;
+  const percent = Math.round(clipSpeedPercent(clip));
+  const warning = isStretchOutOfQualityRange(clip);
+  const text = `${String(percent)}%${warning ? " !" : ""}`;
+  ctx.save();
+  ctx.globalAlpha = opacity;
+  ctx.font = "600 9px system-ui, sans-serif";
+  const textWidth = ctx.measureText(text).width;
+  const badgeWidth = textWidth + 8;
+  const badgeHeight = 12;
+  const x = geom.right - badgeWidth - 4;
+  const y = geom.clipTop + 3;
+  roundedRectPath(ctx, x, y, badgeWidth, badgeHeight, 4);
+  ctx.fillStyle = colors.panelBackground;
+  ctx.fill();
+  ctx.strokeStyle = warning ? colors.snapGuide : colors.focusBorder;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = colors.textPrimary;
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + 4, y + badgeHeight / 2 + 0.5);
+  ctx.restore();
+}
 
 function sampleWaveformHeights(seed: string): number[] {
   let hash = 0;
@@ -483,7 +655,11 @@ export interface ClipLayerInput {
   view: FrameTimelineView;
   trackHeight: number;
   lanesTop: number;
-  selection: { startFrame: Frame; endFrame: Frame } | null;
+  selection: {
+    startFrame: Frame;
+    endFrame: Frame;
+    trackIds?: readonly string[];
+  } | null;
 }
 
 export function drawClipLayer(input: ClipLayerInput): void {
@@ -494,6 +670,8 @@ export function drawClipLayer(input: ClipLayerInput): void {
   const selectedTrackIndex = edl.tracks.findIndex(
     (t) => t.id === edl.selectedTrackId,
   );
+  const selectedClipIds = edl.selectedClipIds;
+  const hasClipSelection = selectedClipIds.length > 0;
   edl.tracks.forEach((track, trackIndex) => {
     const laneTop = lanesTop + trackIndex * trackHeight;
     if (trackIndex === selectedTrackIndex) {
@@ -511,7 +689,9 @@ export function drawClipLayer(input: ClipLayerInput): void {
     for (const clip of clips) {
       const geom = clipGeometry(clip, view, trackIndex, trackHeight, lanesTop);
       if (geom.right < 0 || geom.left > width) continue;
-      const clipSelected = edl.selectedTrackId === track.id;
+      const clipSelected = hasClipSelection
+        ? selectedClipIds.includes(clip.id)
+        : edl.selectedTrackId === track.id;
       const clipWidth = Math.max(1, geom.right - geom.left);
       ctx.save();
       ctx.globalAlpha = style.opacity;
@@ -561,19 +741,46 @@ export function drawClipLayer(input: ClipLayerInput): void {
         geom.clipTop + CLIP_HEADER_HEIGHT / 2 + 0.5,
       );
       ctx.restore();
+      drawStretchBadge(ctx, clip, geom, style.opacity);
+      if (selectedClipIds.includes(clip.id)) {
+        drawSelectedClipHandles(ctx, geom, style.opacity);
+      }
     }
   });
-  if (selection) {
+  if (selection && selection.endFrame > selection.startFrame) {
     const a = frameToPixelInView(selection.startFrame, view);
     const b = frameToPixelInView(selection.endFrame, view);
     const x = Math.max(0, Math.min(a, b));
     const x2 = Math.min(width, Math.max(a, b));
     if (x2 > x) {
-      ctx.fillStyle = "rgba(126, 177, 255, 0.18)";
-      ctx.fillRect(x, 0, x2 - x, height);
+      const trackFilter =
+        selection.trackIds && selection.trackIds.length > 0
+          ? new Set(selection.trackIds)
+          : null;
+      ctx.save();
+      ctx.globalAlpha = 0.18;
       ctx.fillStyle = AUDIO_EDITOR_COLORS.focusBorder;
-      ctx.fillRect(x, 0, 1, height);
-      ctx.fillRect(x2 - 1, 0, 1, height);
+      edl.tracks.forEach((track, trackIndex) => {
+        if (trackFilter && !trackFilter.has(track.id)) return;
+        const laneTop = lanesTop + trackIndex * trackHeight;
+        const laneHeight = Math.min(trackHeight, height - laneTop);
+        if (laneHeight <= 0) return;
+        ctx.fillRect(x, laneTop, x2 - x, laneHeight);
+      });
+      ctx.restore();
+      ctx.fillStyle = AUDIO_EDITOR_COLORS.focusBorder;
+      edl.tracks.forEach((track, trackIndex) => {
+        if (trackFilter && !trackFilter.has(track.id)) return;
+        const laneTop = lanesTop + trackIndex * trackHeight;
+        if (laneTop >= height) return;
+        ctx.fillRect(x, laneTop, 1, Math.min(trackHeight, height - laneTop));
+        ctx.fillRect(
+          x2 - 1,
+          laneTop,
+          1,
+          Math.min(trackHeight, height - laneTop),
+        );
+      });
     }
   }
 }

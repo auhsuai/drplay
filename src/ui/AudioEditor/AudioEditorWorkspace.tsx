@@ -13,10 +13,10 @@ import {
   TRACK_LEVEL_STYLES,
   getTrackVisualLevel,
 } from "../../audioEditor/theme";
-import { SAMPLE_SNAP_SECONDS } from "../../audioEditor/sampleProject";
 import { formatRulerLabel, rulerStepSeconds } from "../../audioEditor/waveform";
 import { projectDurationFrames } from "../../audioEditor/project";
-import { WaveformLanes } from "./WaveformLanes";
+import type { EditTransform } from "../../audioEditor/editing";
+import { WaveformLanes, type WaveformSelection } from "./WaveformLanes";
 import type { SourceRuntimeInfo } from "./waveformDrawing";
 
 const TRACK_HEIGHT_REMEMBERED = 96;
@@ -34,16 +34,17 @@ interface AudioEditorWorkspaceProps {
   view: FrameTimelineView;
   playheadFrame: Frame;
   getPlayheadFrame: () => Frame;
-  selection: { startFrame: Frame; endFrame: Frame } | null;
+  selection: WaveformSelection | null;
   sources: Record<string, SourceRuntimeInfo>;
   waveformVersion: number;
   loadingStatus?: string | null;
+  splitToolActive: boolean;
   onViewChange: (view: FrameTimelineView) => void;
-  onSelectionChange: (
-    selection: { startFrame: Frame; endFrame: Frame } | null,
-  ) => void;
+  onSelectionChange: (selection: WaveformSelection | null) => void;
   onSeek: (frame: Frame) => void;
   onSelectTrack: (trackId: string) => void;
+  onSelectClips: (clipIds: string[], trackId?: string) => void;
+  onApplyEdit: (label: string, transform: EditTransform) => void;
   onVolumeChange: (trackId: string, volumeDb: number) => void;
   onToggleMute: (trackId: string, muted: boolean) => void;
   onToggleSolo: (trackId: string, solo: boolean) => void;
@@ -61,10 +62,13 @@ export function AudioEditorWorkspace({
   sources,
   waveformVersion,
   loadingStatus,
+  splitToolActive,
   onViewChange,
   onSelectionChange,
   onSeek,
   onSelectTrack,
+  onSelectClips,
+  onApplyEdit,
   onVolumeChange,
   onToggleMute,
   onToggleSolo,
@@ -105,9 +109,48 @@ export function AudioEditorWorkspace({
   }, [onViewportWidthChange, viewportWidth]);
 
   const hasRealClips = edl.clips.some((clip) => clip.sourceId);
-  const snapFrame: Frame | null = hasRealClips
-    ? null
-    : secondsToFrames(SAMPLE_SNAP_SECONDS, edl.sampleRate);
+  const playheadX = frameToPixelInView(playheadFrame, view);
+  const edlState = useMemo(
+    () =>
+      JSON.stringify({
+        sampleRate: edl.sampleRate,
+        selectedTrackId: edl.selectedTrackId,
+        selectedClipIds: edl.selectedClipIds,
+        tracks: edl.tracks.map((track) => ({
+          id: track.id,
+          name: track.name,
+          volumeDb: track.volumeDb,
+          muted: track.muted,
+          solo: track.solo,
+          format: track.format
+            ? {
+                ...track.format,
+                durationFrames: String(track.format.durationFrames),
+              }
+            : null,
+        })),
+        clips: edl.clips.map((clip) => ({
+          ...clip,
+          startFrame: String(clip.startFrame),
+          durationFrames: String(clip.durationFrames),
+          offsetFrames: String(clip.offsetFrames),
+          sourceFormat: clip.sourceFormat
+            ? {
+                ...clip.sourceFormat,
+                durationFrames: String(clip.sourceFormat.durationFrames),
+              }
+            : undefined,
+        })),
+        selection: selection
+          ? {
+              startFrame: String(selection.startFrame),
+              endFrame: String(selection.endFrame),
+              trackIds: selection.trackIds,
+            }
+          : null,
+      }),
+    [edl, selection],
+  );
 
   const contentFrames = useMemo(() => {
     if (!hasRealClips) {
@@ -274,6 +317,28 @@ export function AudioEditorWorkspace({
                   </div>
                 );
               })}
+              <div
+                data-testid="editor-ruler-playhead"
+                className="absolute top-0 bottom-0 pointer-events-none"
+                style={{ left: playheadX, color: colors.playhead }}
+                aria-hidden="true"
+              >
+                <div
+                  className="absolute top-0 bottom-0 w-px"
+                  style={{ background: colors.playhead }}
+                />
+                <div
+                  className="absolute bottom-0"
+                  style={{
+                    left: -4,
+                    width: 0,
+                    height: 0,
+                    borderLeft: "4px solid transparent",
+                    borderRight: "4px solid transparent",
+                    borderBottom: `6px solid ${colors.playhead}`,
+                  }}
+                />
+              </div>
             </div>
 
             {/* Canvas layers */}
@@ -289,12 +354,14 @@ export function AudioEditorWorkspace({
                 selection={selection}
                 sources={sources}
                 waveformVersion={waveformVersion}
-                snapFrame={snapFrame}
+                splitToolActive={splitToolActive}
                 getPlayheadFrame={getPlayheadFrame}
                 onViewChange={onViewChange}
                 onSelectionChange={onSelectionChange}
                 onSeek={onSeek}
                 onSelectTrack={onSelectTrack}
+                onSelectClips={onSelectClips}
+                onApplyEdit={onApplyEdit}
               />
             </div>
           </div>
@@ -343,6 +410,13 @@ export function AudioEditorWorkspace({
         aria-hidden="true"
       >
         {String(playheadFrame)}
+      </span>
+      <span
+        data-testid="editor-edl-state"
+        className="sr-only"
+        aria-hidden="true"
+      >
+        {edlState}
       </span>
     </div>
   );

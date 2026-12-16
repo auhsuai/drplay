@@ -33,8 +33,16 @@ export interface Clip {
   offsetFrames: Frame;
   /** Backend source id for real episodes (absent on phase-1 sample data). */
   sourceId?: string;
-  /** Timeline/source stretch ratio; 1 in phase 2. */
+  /** Timeline/source stretch ratio: timeline duration = source span * stretch. */
   stretch?: number;
+  /** Pitch shift in semitones; duration is unaffected. */
+  pitchSemitones?: number;
+  /**
+   * Source file format carried by the clip. Tracks carry the format of the
+   * file loaded on them; a clip moved/pasted to another track keeps its own
+   * source format so playback/export can convert to the target track format.
+   */
+  sourceFormat?: AudioFormatInfo;
 }
 
 export interface Edl {
@@ -42,6 +50,7 @@ export interface Edl {
   tracks: Track[];
   clips: Clip[];
   selectedTrackId: string | null;
+  selectedClipIds: string[];
 }
 
 export interface EdlCommand {
@@ -63,6 +72,7 @@ export function createEdl(input: {
     tracks: input.tracks,
     clips: input.clips ?? [],
     selectedTrackId: null,
+    selectedClipIds: [],
   };
 }
 
@@ -179,6 +189,11 @@ export class UndoStack {
 
   get canRedo(): boolean {
     return this.redoEntries.length > 0;
+  }
+
+  clear(): void {
+    this.undoEntries.length = 0;
+    this.redoEntries.length = 0;
   }
 
   execute(edl: Edl, command: EdlCommand): Edl {

@@ -12,6 +12,8 @@ use cpal::{FromSample, Sample};
 use rtrb::{Consumer, Producer, RingBuffer};
 use serde::{Deserialize, Serialize};
 
+use audio_stretch::Stretch;
+
 use super::decode::DecodedChunk;
 use super::source::AeError;
 
@@ -26,6 +28,9 @@ const MAX_PLAUSIBLE_LATENCY_SECS: u64 = 5;
 const TRACK_RAMP_SECONDS: f64 = 0.008; // 8 ms linear monitoring ramp
 const SINC_RADIUS: i64 = 8; // 16-tap windowed sinc
 const RENDER_SLEEP_MS: u64 = 2;
+const STRETCH_SEED: u64 = 0x5eed_abcd;
+const STRETCH_SPEECH_TONALITY_LIMIT_HZ: f32 = 8000.0;
+const STRETCH_MIN_EXTRA_INPUT_FRAMES: usize = 256;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +39,10 @@ pub struct EngineTrack {
     pub volume_db: f32,
     pub muted: bool,
     pub solo: bool,
+    /// Destination track channel count from its format (1 = mono downmix;
+    /// 0/2 = stereo passthrough).
+    #[serde(default)]
+    pub channels: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -47,6 +56,9 @@ pub struct EngineClip {
     pub offset_frames: u64,
     #[serde(default = "default_stretch")]
     pub stretch: f64,
+    /// Pitch shift in semitones; duration is unaffected.
+    #[serde(default)]
+    pub pitch_semitones: f64,
     /// Source sample rate when known; 0 lets the first chunk probe it.
     #[serde(default)]
     pub source_sample_rate: u32,
@@ -56,12 +68,26 @@ fn default_stretch() -> f64 {
     1.0
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum StretchPreset {
+    #[default]
+    Default,
+    Speech,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineConfig {
     pub sample_rate: u32,
     pub tracks: Vec<EngineTrack>,
     pub clips: Vec<EngineClip>,
+    /// Voice-optimised formant compensation; dialog toggle lands in phase 6.
+    #[serde(default)]
+    pub formant_compensation: bool,
+    /// Speech preset keeps a tonality limit for voice material.
+    #[serde(default)]
+    pub stretch_preset: StretchPreset,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -188,8 +214,9 @@ impl Mixer {
             } else {
                 0.0
             };
+            let mono_target = track.channels == 1;
             // Load the chunks needed by every clip of this track for this block.
-            let mut clip_sources: Vec<(usize, Option<ClipSource>)> = Vec::new();
+            let mut clip_sources: Vec<PreparedClip> = Vec::new();
             for (clip_idx, clip) in self.config.clips.iter().enumerate() {
                 if clip.track_id != track.id
                     || clip.duration_frames == 0
@@ -201,8 +228,25 @@ impl Mixer {
                 if clip_end <= start_frame || clip.start_frame >= block_end {
                     continue;
                 }
-                let src = load_clip_chunks(provider, clip, project_sr, start_frame, block_end);
-                clip_sources.push((clip_idx, src));
+                if clip_needs_stretch_dsp(clip) {
+                    let samples = render_stretched_block(
+                        provider,
+                        clip,
+                        project_sr,
+                        start_frame,
+                        frames,
+                        self.config.formant_compensation,
+                        self.config.stretch_preset,
+                    );
+                    clip_sources.push(PreparedClip::Stretched { clip_idx, samples });
+                } else if let Some(src) =
+                    load_clip_chunks(provider, clip, project_sr, start_frame, block_end)
+                {
+                    clip_sources.push(PreparedClip::Direct {
+                        clip_idx,
+                        source: src,
+                    });
+                }
             }
             let gain_state = self
                 .gains
@@ -217,20 +261,43 @@ impl Mixer {
                 let timeline_frame = start_frame + i as u64;
                 let mut l = 0f32;
                 let mut r = 0f32;
-                for (clip_idx, src) in &clip_sources {
-                    let Some(src) = src else { continue };
-                    let clip = &self.config.clips[*clip_idx];
-                    let clip_end = clip.start_frame.saturating_add(clip.duration_frames);
-                    if timeline_frame < clip.start_frame || timeline_frame >= clip_end {
-                        continue;
+                for prepared in &clip_sources {
+                    match prepared {
+                        PreparedClip::Direct { clip_idx, source } => {
+                            let clip = &self.config.clips[*clip_idx];
+                            let clip_end =
+                                clip.start_frame.saturating_add(clip.duration_frames);
+                            if timeline_frame < clip.start_frame || timeline_frame >= clip_end {
+                                continue;
+                            }
+                            let src_pos = clip_source_position(
+                                clip,
+                                timeline_frame,
+                                project_sr,
+                                source.sample_rate,
+                            );
+                            if src_pos < 0.0 {
+                                continue;
+                            }
+                            l += source.sample(src_pos, 0);
+                            r += source.sample(src_pos, 1);
+                        }
+                        PreparedClip::Stretched { clip_idx, samples } => {
+                            let clip = &self.config.clips[*clip_idx];
+                            let clip_end =
+                                clip.start_frame.saturating_add(clip.duration_frames);
+                            if timeline_frame < clip.start_frame || timeline_frame >= clip_end {
+                                continue;
+                            }
+                            l += samples[i * 2];
+                            r += samples[i * 2 + 1];
+                        }
                     }
-                    let src_pos =
-                        clip_source_position(clip, timeline_frame, project_sr, src.sample_rate);
-                    if src_pos < 0.0 {
-                        continue;
-                    }
-                    l += src.sample(src_pos, 0);
-                    r += src.sample(src_pos, 1);
+                }
+                if mono_target {
+                    let mono = (l + r) * 0.5;
+                    l = mono;
+                    r = mono;
                 }
                 out[i * 2] = flush_denormal(out[i * 2] + l * gain);
                 out[i * 2 + 1] = flush_denormal(out[i * 2 + 1] + r * gain);
@@ -248,6 +315,23 @@ impl Mixer {
     }
 }
 
+/// Single timeline-relative -> source-frame conversion shared by direct
+/// playback, stretched playback and (phase 4) export rendering.
+fn clip_source_position_rel(
+    clip: &EngineClip,
+    delta_frames: f64,
+    project_sr: u32,
+    source_sr: u32,
+) -> f64 {
+    let rate_ratio = f64::from(source_sr) / f64::from(project_sr.max(1));
+    let stretch = if clip.stretch.is_finite() && clip.stretch > 0.0 {
+        clip.stretch
+    } else {
+        1.0
+    };
+    clip.offset_frames as f64 + delta_frames * rate_ratio / stretch
+}
+
 fn clip_source_position(
     clip: &EngineClip,
     timeline_frame: u64,
@@ -255,14 +339,190 @@ fn clip_source_position(
     source_sr: u32,
 ) -> f64 {
     let delta = timeline_frame as f64 - clip.start_frame as f64;
-    let rate_ratio = f64::from(source_sr) / f64::from(project_sr.max(1));
-    clip.offset_frames as f64 + delta * rate_ratio / clip.stretch
+    clip_source_position_rel(clip, delta, project_sr, source_sr)
 }
 
 struct ClipSource {
     sample_rate: u32,
     chunks: Vec<Option<Arc<DecodedChunk>>>,
     first_chunk: u64,
+}
+
+enum PreparedClip {
+    Direct {
+        clip_idx: usize,
+        source: ClipSource,
+    },
+    Stretched {
+        clip_idx: usize,
+        samples: Vec<f32>,
+    },
+}
+
+fn clip_needs_stretch_dsp(clip: &EngineClip) -> bool {
+    let stretch_changed = clip.stretch.is_finite()
+        && clip.stretch > 0.0
+        && (clip.stretch - 1.0).abs() > 1e-9;
+    let pitch_changed =
+        clip.pitch_semitones.is_finite() && clip.pitch_semitones.abs() > 1e-9;
+    stretch_changed || pitch_changed
+}
+
+fn resolve_clip_source_rate(
+    provider: &dyn ChunkProvider,
+    clip: &EngineClip,
+    project_sr: u32,
+) -> Option<u32> {
+    if clip.source_sample_rate > 0 {
+        return Some(clip.source_sample_rate);
+    }
+    let fallback_chunk = (clip.offset_frames / u64::from(project_sr.max(1))).max(0);
+    provider
+        .chunk(&clip.source_id, fallback_chunk)
+        .or_else(|| provider.chunk(&clip.source_id, 0))
+        .map(|chunk| chunk.sample_rate)
+}
+
+fn load_clip_source_for_positions(
+    provider: &dyn ChunkProvider,
+    clip: &EngineClip,
+    source_sr: u32,
+    first_src_pos: f64,
+    last_src_pos: f64,
+) -> Option<ClipSource> {
+    let sr = f64::from(source_sr.max(1));
+    let first = (first_src_pos.max(0.0) / sr).floor() as u64;
+    let last = ((last_src_pos.max(0.0) + SINC_RADIUS as f64 + 1.0) / sr).floor() as u64;
+    if last < first {
+        return None;
+    }
+    let mut chunks = Vec::new();
+    for idx in first..=last {
+        chunks.push(provider.chunk(&clip.source_id, idx));
+    }
+    if chunks.is_empty() {
+        return None;
+    }
+    Some(ClipSource {
+        sample_rate: source_sr,
+        chunks,
+        first_chunk: first,
+    })
+}
+
+/// Render one block of a stretched/pitched clip with the Signalsmith Stretch
+/// port. Output frames are aligned to the clip's timeline mapping (latency
+/// compensated by `exact`), and the pre-roll tail is flushed so the clip end
+/// is not cut short.
+fn render_stretched_block(
+    provider: &dyn ChunkProvider,
+    clip: &EngineClip,
+    project_sr: u32,
+    block_start: u64,
+    frames: usize,
+    formant_compensation: bool,
+    stretch_preset: StretchPreset,
+) -> Vec<f32> {
+    let mut out = vec![0f32; frames * 2];
+    if frames == 0 || clip.duration_frames == 0 {
+        return out;
+    }
+    let stretch = if clip.stretch.is_finite() && clip.stretch > 0.0 {
+        clip.stretch
+    } else {
+        1.0
+    };
+    let pitch = if clip.pitch_semitones.is_finite() {
+        clip.pitch_semitones
+    } else {
+        0.0
+    };
+    let clip_end = clip.start_frame.saturating_add(clip.duration_frames);
+    let block_end = block_start.saturating_add(frames as u64);
+    let overlap_start = block_start.max(clip.start_frame);
+    let overlap_end = block_end.min(clip_end);
+    if overlap_end <= overlap_start {
+        return out;
+    }
+    let project_sr = project_sr.max(1);
+    let Some(source_sr) = resolve_clip_source_rate(provider, clip, project_sr) else {
+        return out;
+    };
+    if source_sr == 0 {
+        return out;
+    }
+
+    let mut dsp = Stretch::with_seed(STRETCH_SEED);
+    dsp.preset_default(2, project_sr as f32, false);
+    if formant_compensation {
+        dsp.set_formant_semitones(0.0, true);
+    }
+    if pitch.abs() > 1e-9 {
+        let tonality = match stretch_preset {
+            StretchPreset::Speech => {
+                (STRETCH_SPEECH_TONALITY_LIMIT_HZ / project_sr as f32).min(0.5)
+            }
+            StretchPreset::Default => 0.0,
+        };
+        dsp.set_transpose_semitones(pitch as f32, tonality);
+    }
+
+    let playback_rate = 1.0 / stretch;
+    let seek_len = dsp.output_seek_length(playback_rate as f32);
+    let wanted_out =
+        (((seek_len + STRETCH_MIN_EXTRA_INPUT_FRAMES) as f64) * stretch).ceil() as usize;
+    let m = (overlap_end - overlap_start) as usize;
+    let m_out = wanted_out.max(m);
+    let n_in = (((m_out as f64) / stretch).ceil() as usize).max(1);
+    let actual_rate = n_in as f64 / m_out as f64;
+    let pre_roll = m_out - m;
+    let t0 = (overlap_start - clip.start_frame) as f64;
+    let duration = clip.duration_frames as f64;
+
+    let tau_start = t0 - pre_roll as f64;
+    let tau_end = tau_start + (n_in.saturating_sub(1) as f64) / actual_rate;
+    let clamped_start = tau_start.max(0.0).min(duration);
+    let clamped_end = tau_end.max(0.0).min(duration);
+    let src_start = clip_source_position_rel(clip, clamped_start, project_sr, source_sr);
+    let src_end = clip_source_position_rel(clip, clamped_end, project_sr, source_sr);
+    let Some(source) =
+        load_clip_source_for_positions(provider, clip, source_sr, src_start, src_end)
+    else {
+        return out;
+    };
+
+    let mut input_ch0 = vec![0f32; n_in];
+    let mut input_ch1 = vec![0f32; n_in];
+    for k in 0..n_in {
+        let tau = tau_start + k as f64 / actual_rate;
+        if tau < 0.0 || tau >= duration {
+            continue;
+        }
+        let src_pos = clip_source_position_rel(clip, tau, project_sr, source_sr);
+        input_ch0[k] = source.sample(src_pos, 0);
+        input_ch1[k] = source.sample(src_pos, 1);
+    }
+    let input = vec![input_ch0, input_ch1];
+    let mut output = vec![vec![0f32; m_out]; 2];
+    if !dsp.exact(&input, n_in, &mut output, m_out) {
+        log::warn!(
+            "[audio_editor] stretch exact failed (clip={}, n_in={}, m_out={})",
+            clip.id,
+            n_in,
+            m_out
+        );
+        return out;
+    }
+    let base = (overlap_start - block_start) as usize;
+    for i in 0..m {
+        let idx = base + i;
+        if idx >= frames {
+            break;
+        }
+        out[idx * 2] = output[0][pre_roll + i];
+        out[idx * 2 + 1] = output[1][pre_roll + i];
+    }
+    out
 }
 
 impl ClipSource {
@@ -853,6 +1113,8 @@ fn run_render_thread(
                         sample_rate: cfg.sample_rate,
                         tracks: cfg.tracks,
                         clips: cfg.clips,
+                        formant_compensation: cfg.formant_compensation,
+                        stretch_preset: cfg.stretch_preset,
                     });
                     mixer = Some(m);
                 }
@@ -1020,8 +1282,8 @@ mod tests {
         let mut mixer = Mixer::new(EngineConfig {
             sample_rate: sr,
             tracks: vec![
-                EngineTrack { id: "source".into(), volume_db: 0.0, muted: false, solo: false },
-                EngineTrack { id: "dub".into(), volume_db: -6.0, muted: false, solo: false },
+                EngineTrack { id: "source".into(), volume_db: 0.0, muted: false, solo: false, channels: 0 },
+                EngineTrack { id: "dub".into(), volume_db: -6.0, muted: false, solo: false, channels: 0 },
             ],
             clips: vec![
                 EngineClip {
@@ -1032,6 +1294,7 @@ mod tests {
                     duration_frames: sr as u64,
                     offset_frames: 0,
                     stretch: 1.0,
+                    pitch_semitones: 0.0,
                     source_sample_rate: 0,
                 },
                 EngineClip {
@@ -1042,9 +1305,12 @@ mod tests {
                     duration_frames: sr as u64,
                     offset_frames: 0,
                     stretch: 1.0,
+                    pitch_semitones: 0.0,
                     source_sample_rate: 0,
                 },
             ],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Default,
         });
         let block = mixer.mix_block(&provider, 0, 64);
         let gain = db_to_linear(-6.0);
@@ -1063,21 +1329,25 @@ mod tests {
         let mut cfg = EngineConfig {
             sample_rate: sr,
             tracks: vec![
-                EngineTrack { id: "source".into(), volume_db: 0.0, muted: false, solo: false },
-                EngineTrack { id: "dub".into(), volume_db: 0.0, muted: false, solo: false },
+                EngineTrack { id: "source".into(), volume_db: 0.0, muted: false, solo: false, channels: 0 },
+                EngineTrack { id: "dub".into(), volume_db: 0.0, muted: false, solo: false, channels: 0 },
             ],
             clips: vec![
                 EngineClip {
                     id: "c1".into(), track_id: "source".into(), source_id: "source".into(),
                     start_frame: 0, duration_frames: sr as u64, offset_frames: 0, stretch: 1.0,
+                    pitch_semitones: 0.0,
                     source_sample_rate: 0,
                 },
                 EngineClip {
                     id: "c2".into(), track_id: "dub".into(), source_id: "dub".into(),
                     start_frame: 0, duration_frames: sr as u64, offset_frames: 0, stretch: 1.0,
+                    pitch_semitones: 0.0,
                     source_sample_rate: 0,
                 },
             ],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Default,
         };
         let mut mixer = Mixer::new(cfg.clone());
         let _ = mixer.mix_block(&provider, 0, 64);
@@ -1106,12 +1376,15 @@ mod tests {
         let provider = provider_with(vec![("src", 0, source)]);
         let mut mixer = Mixer::new(EngineConfig {
             sample_rate: 48000,
-            tracks: vec![EngineTrack { id: "t".into(), volume_db: 0.0, muted: false, solo: false }],
+            tracks: vec![EngineTrack { id: "t".into(), volume_db: 0.0, muted: false, solo: false, channels: 0 }],
             clips: vec![EngineClip {
                 id: "c".into(), track_id: "t".into(), source_id: "src".into(),
                 start_frame: 0, duration_frames: 48000, offset_frames: 0, stretch: 1.0,
+                    pitch_semitones: 0.0,
                     source_sample_rate: 0,
             }],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Default,
         });
         let block = mixer.mix_block(&provider, 0, 9600); // 200 ms
         // Compare against ideal 10 kHz sine at 48 kHz.
@@ -1221,6 +1494,7 @@ mod tests {
                 volume_db: 0.0,
                 muted: false,
                 solo: false,
+                channels: 0,
             }],
             clips: vec![EngineClip {
                 id: "clip-a".into(),
@@ -1230,8 +1504,11 @@ mod tests {
                 duration_frames: sr as u64 * 4,
                 offset_frames: 0,
                 stretch: 1.0,
+                pitch_semitones: 0.0,
                 source_sample_rate: sr,
             }],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Default,
         };
         let p0 = playback_pin_plan(&config, 0, 1024);
         let keys0 = p0.get("playback:clip-a").unwrap();
@@ -1257,5 +1534,327 @@ mod tests {
         fill_callback(&mut out, 2, &mut consumer, &shared);
         assert!(out[0] > 30000);
         assert!(out[1] < -30000);
+    }
+
+    // ---- Phase 3: stretch / pitch DSP (Signalsmith Stretch port) ----
+
+    fn tone_chunk(sr: u32, freq: f32, seconds: usize, onset_seconds: f32) -> Arc<DecodedChunk> {
+        let frames = sr as usize * seconds;
+        let onset = (onset_seconds * sr as f32).round() as usize;
+        let data: Vec<f32> = (0..frames)
+            .map(|i| {
+                if i < onset {
+                    0.0
+                } else {
+                    (2.0 * std::f32::consts::PI * freq * i as f32 / sr as f32).sin() * 0.5
+                }
+            })
+            .collect();
+        Arc::new(DecodedChunk {
+            sample_rate: sr,
+            channels: 1,
+            start_frame: 0,
+            frames,
+            data: vec![data],
+            packets_decoded: 1,
+        })
+    }
+
+    fn dsp_mixer(
+        clip: EngineClip,
+    ) -> Mixer {
+        Mixer::new(EngineConfig {
+            sample_rate: 48000,
+            tracks: vec![EngineTrack {
+                id: "t".into(),
+                volume_db: 0.0,
+                muted: false,
+                solo: false,
+                channels: 0,
+            }],
+            clips: vec![clip],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Speech,
+        })
+    }
+
+    fn mix_span(
+        mixer: &mut Mixer,
+        provider: &dyn ChunkProvider,
+        total_frames: usize,
+        block: usize,
+    ) -> Vec<f32> {
+        let mut out = Vec::with_capacity(total_frames * 2);
+        let mut pos = 0u64;
+        while out.len() < total_frames * 2 {
+            let remaining = total_frames - out.len() / 2;
+            let n = block.min(remaining);
+            let block_out = mixer.mix_block(provider, pos, n);
+            out.extend_from_slice(&block_out);
+            pos += n as u64;
+        }
+        out
+    }
+
+    fn rms(left: &[f32], channels: usize, start: usize, end: usize) -> f32 {
+        let mut sum = 0f64;
+        let mut count = 0usize;
+        for i in start..end.min(left.len() / channels) {
+            let v = f64::from(left[i * channels]);
+            sum += v * v;
+            count += 1;
+        }
+        if count == 0 {
+            0.0
+        } else {
+            (sum / count as f64).sqrt() as f32
+        }
+    }
+
+    fn dominant_frequency(
+        samples: &[f32],
+        channels: usize,
+        start: usize,
+        end: usize,
+        min_hz: f32,
+        max_hz: f32,
+    ) -> f32 {
+        let sr = 48000.0f64;
+        let win_len = (end - start).max(1) as f64;
+        let power_at = |freq: f64| -> f64 {
+            let mut re = 0f64;
+            let mut im = 0f64;
+            for i in start..end.min(samples.len() / channels) {
+                let v = f64::from(samples[i * channels]);
+                let n = (i - start) as f64;
+                let w = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * n / win_len).cos();
+                let phase = 2.0 * std::f64::consts::PI * freq * i as f64 / sr;
+                re += v * w * phase.cos();
+                im += v * w * phase.sin();
+            }
+            (re * re + im * im).sqrt()
+        };
+        let mut best_f = f64::from(min_hz);
+        let mut best_p = -1.0;
+        let mut f = f64::from(min_hz);
+        while f <= f64::from(max_hz) {
+            let p = power_at(f);
+            if p > best_p {
+                best_p = p;
+                best_f = f;
+            }
+            f += 2.0;
+        }
+        let coarse = best_f;
+        let mut g = (coarse - 2.0).max(f64::from(min_hz));
+        while g <= (coarse + 2.0).min(f64::from(max_hz)) {
+            let p = power_at(g);
+            if p > best_p {
+                best_p = p;
+                best_f = g;
+            }
+            g += 0.25;
+        }
+        best_f as f32
+    }
+
+    #[test]
+    fn stretch_2x_keeps_440hz_pitch_and_full_timeline_length() {
+        let sr = 48000u32;
+        let source = tone_chunk(sr, 440.0, 1, 0.0);
+        let provider = provider_with(vec![("src", 0, source)]);
+        let mut mixer = dsp_mixer(EngineClip {
+            id: "c".into(),
+            track_id: "t".into(),
+            source_id: "src".into(),
+            start_frame: 0,
+            duration_frames: 96000, // 1s source stretched to 2s
+            offset_frames: 0,
+            stretch: 2.0,
+            pitch_semitones: 0.0,
+            source_sample_rate: sr,
+        });
+        let out = mix_span(&mut mixer, &provider, 96000, 4096);
+        let freq = dominant_frequency(&out, 2, 40000, 80000, 150.0, 900.0);
+        assert!(
+            (freq - 440.0).abs() < 8.0,
+            "stretched pitch drifted: {freq} Hz"
+        );
+        assert!(rms(&out, 2, 0, 4800) > 0.1, "clip start has latency/silence");
+        assert!(rms(&out, 2, 91200, 96000) > 0.1, "clip tail was cut short");
+        // Nothing renders past the clip end.
+        let after = mixer.mix_block(&provider, 96000, 1024);
+        assert!(after.iter().all(|v| v.abs() < 1e-6));
+    }
+
+    #[test]
+    fn pitch_up_7_semitones_shifts_440_to_659_without_changing_length() {
+        let sr = 48000u32;
+        let source = tone_chunk(sr, 440.0, 1, 0.0);
+        let provider = provider_with(vec![("src", 0, source)]);
+        let mut mixer = dsp_mixer(EngineClip {
+            id: "c".into(),
+            track_id: "t".into(),
+            source_id: "src".into(),
+            start_frame: 0,
+            duration_frames: 48000,
+            offset_frames: 0,
+            stretch: 1.0,
+            pitch_semitones: 7.0,
+            source_sample_rate: sr,
+        });
+        let out = mix_span(&mut mixer, &provider, 48000, 4096);
+        let expected = 440.0 * 2.0f32.powf(7.0 / 12.0);
+        let freq = dominant_frequency(&out, 2, 12000, 36000, 150.0, 900.0);
+        assert!(
+            (freq - expected).abs() < 10.0,
+            "pitch shift expected {expected:.1} Hz, got {freq} Hz"
+        );
+        assert!(rms(&out, 2, 0, 4800) > 0.1, "clip start has latency/silence");
+        assert!(rms(&out, 2, 43200, 48000) > 0.1, "clip tail was cut short");
+        let after = mixer.mix_block(&provider, 48000, 1024);
+        assert!(after.iter().all(|v| v.abs() < 1e-6));
+    }
+
+    #[test]
+    fn stretch_preserves_onset_position_within_clip() {
+        let sr = 48000u32;
+        // 0.25s of silence then a tone: at stretch 2x the onset lands at 0.5s.
+        let source = tone_chunk(sr, 440.0, 1, 0.25);
+        let provider = provider_with(vec![("src", 0, source)]);
+        let mut mixer = dsp_mixer(EngineClip {
+            id: "c".into(),
+            track_id: "t".into(),
+            source_id: "src".into(),
+            start_frame: 0,
+            duration_frames: 96000,
+            offset_frames: 0,
+            stretch: 2.0,
+            pitch_semitones: 0.0,
+            source_sample_rate: sr,
+        });
+        let out = mix_span(&mut mixer, &provider, 96000, 4096);
+        let before = rms(&out, 2, 4800, 16800); // 0.10s..0.35s timeline
+        let after = rms(&out, 2, 31200, 45600); // 0.65s..0.95s timeline
+        assert!(before < 0.03, "audio started too early: {before}");
+        assert!(after > 0.1, "audio missing after stretched onset: {after}");
+    }
+
+    #[test]
+    fn fixture_ffmpeg_tone_flac_stretches_and_pitches_correctly() {
+        use crate::audio_editor::decode::decode_one_second_chunk;
+        let bytes = include_bytes!("fixtures/tone.flac");
+        let path = std::env::temp_dir().join(format!(
+            "drplay_ae_dsp_fixture_{}.flac",
+            std::process::id()
+        ));
+        std::fs::write(&path, bytes).unwrap();
+        let chunk = decode_one_second_chunk(&path, 0, 44100).expect("decode tone.flac");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(chunk.sample_rate, 44100);
+        let provider = provider_with(vec![("tone", 0, Arc::new(chunk))]);
+
+        // Fixture is a 440 Hz mono tone at 44.1 kHz; 2x stretch in a 48 kHz
+        // project must keep 440 Hz over the 2s timeline.
+        let mut stretched = dsp_mixer(EngineClip {
+            id: "stretch".into(),
+            track_id: "t".into(),
+            source_id: "tone".into(),
+            start_frame: 0,
+            duration_frames: 96000,
+            offset_frames: 0,
+            stretch: 2.0,
+            pitch_semitones: 0.0,
+            source_sample_rate: 44100,
+        });
+        let out_stretch = mix_span(&mut stretched, &provider, 96000, 4096);
+        let stretched_freq =
+            dominant_frequency(&out_stretch, 2, 40000, 80000, 150.0, 900.0);
+        assert!(
+            (stretched_freq - 440.0).abs() < 8.0,
+            "fixture stretch pitch drifted: {stretched_freq} Hz"
+        );
+        assert!(rms(&out_stretch, 2, 91200, 96000) > 0.01);
+
+        // +7 semitones without changing the 1s timeline length (~659.3 Hz).
+        let mut shifted = dsp_mixer(EngineClip {
+            id: "pitch".into(),
+            track_id: "t".into(),
+            source_id: "tone".into(),
+            start_frame: 0,
+            duration_frames: 48000,
+            offset_frames: 0,
+            stretch: 1.0,
+            pitch_semitones: 7.0,
+            source_sample_rate: 44100,
+        });
+        let out_pitch = mix_span(&mut shifted, &provider, 48000, 4096);
+        let pitch_freq = dominant_frequency(&out_pitch, 2, 12000, 36000, 150.0, 1000.0);
+        let expected = 440.0 * 2.0f32.powf(7.0 / 12.0);
+        assert!(
+            (pitch_freq - expected).abs() < 10.0,
+            "fixture pitch expected {expected:.1} Hz, got {pitch_freq} Hz"
+        );
+    }
+
+    #[test]
+    fn mono_target_track_downmixes_stereo_clip_to_both_channels() {
+        let sr = 48000;
+        let provider = provider_with(vec![("stereo", 0, constant_chunk(sr, 2, 1, 0.5, 0.25))]);
+        let mut mixer = Mixer::new(EngineConfig {
+            sample_rate: sr,
+            tracks: vec![EngineTrack {
+                id: "mono-track".into(),
+                volume_db: 0.0,
+                muted: false,
+                solo: false,
+                channels: 1,
+            }],
+            clips: vec![EngineClip {
+                id: "c".into(),
+                track_id: "mono-track".into(),
+                source_id: "stereo".into(),
+                start_frame: 0,
+                duration_frames: sr as u64,
+                offset_frames: 0,
+                stretch: 1.0,
+                pitch_semitones: 0.0,
+                source_sample_rate: sr,
+            }],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Default,
+        });
+        let block = mixer.mix_block(&provider, 0, 64);
+        let expected = (0.5 + 0.25) * 0.5;
+        assert!((block[0] - expected).abs() < 1e-4);
+        assert!((block[1] - expected).abs() < 1e-4);
+    }
+
+    #[test]
+    fn fast_stretch_with_down_pitch_maps_length_and_frequency() {
+        let sr = 48000u32;
+        let source = tone_chunk(sr, 440.0, 1, 0.0);
+        let provider = provider_with(vec![("src", 0, source)]);
+        let mut mixer = dsp_mixer(EngineClip {
+            id: "c".into(),
+            track_id: "t".into(),
+            source_id: "src".into(),
+            start_frame: 0,
+            duration_frames: 24000, // 1s source squeezed into 0.5s
+            offset_frames: 0,
+            stretch: 0.5,
+            pitch_semitones: -12.0,
+            source_sample_rate: sr,
+        });
+        let out = mix_span(&mut mixer, &provider, 24000, 4096);
+        let freq = dominant_frequency(&out, 2, 6000, 18000, 120.0, 700.0);
+        assert!(
+            (freq - 220.0).abs() < 8.0,
+            "combined stretch+pitch expected 220 Hz, got {freq} Hz"
+        );
+        assert!(rms(&out, 2, 0, 2400) > 0.1);
+        assert!(rms(&out, 2, 21600, 24000) > 0.1, "clip tail was cut short");
+        let after = mixer.mix_block(&provider, 24000, 1024);
+        assert!(after.iter().all(|v| v.abs() < 1e-6));
     }
 }
