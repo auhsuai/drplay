@@ -191,6 +191,8 @@ describe("AudioEditorScreen real episode loading", () => {
           case "audio_editor_release_owner":
           case "audio_editor_release_source":
             return Promise.resolve(undefined);
+          case "audio_editor_sync_source_refs":
+            return Promise.resolve({ missing: [] });
           case "audio_editor_render_export":
             return Promise.resolve({
               path: "C:/cache/exports/export-1.mp3",
@@ -477,6 +479,53 @@ describe("AudioEditorScreen real episode loading", () => {
     });
     await waitFor(() => {
       expect(exportArtifactToDriveMock).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("syncs source clip refcounts on load, delete and undo", async () => {
+    render(<AudioEditorScreen token="test-token" />);
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard/ }));
+    const openButton = await screen.findByRole("button", {
+      name: "Open episode 271",
+    });
+    fireEvent.click(openButton);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-track-source-src-271"),
+      ).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      const call = invokeMock.mock.calls.find(
+        ([cmd]) => cmd === "audio_editor_sync_source_refs",
+      );
+      expect(call?.[1]).toEqual({
+        refs: [
+          { sourceId: "dub-271", count: 1 },
+          { sourceId: "src-271", count: 1 },
+        ],
+      });
+    });
+
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "Delete" });
+    await waitFor(() => {
+      const calls = invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === "audio_editor_sync_source_refs",
+      );
+      expect(calls[calls.length - 1]?.[1]).toEqual({ refs: [] });
+    });
+
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    await waitFor(() => {
+      const calls = invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === "audio_editor_sync_source_refs",
+      );
+      expect(calls[calls.length - 1]?.[1]).toEqual({
+        refs: [
+          { sourceId: "dub-271", count: 1 },
+          { sourceId: "src-271", count: 1 },
+        ],
+      });
     });
   });
 

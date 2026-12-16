@@ -64,6 +64,15 @@ export interface DeviceInfoResponse {
   channels: number;
 }
 
+export interface SourceRefCount {
+  sourceId: string;
+  count: number;
+}
+
+export interface SyncSourceRefsResult {
+  missing: string[];
+}
+
 export interface ExportArtifact {
   path: string;
   format: string;
@@ -256,6 +265,14 @@ export async function setViewPins(
 
 export async function releaseSource(sourceId: string): Promise<void> {
   await invoke("audio_editor_release_source", { sourceId });
+}
+
+export function syncSourceRefs(
+  refs: readonly SourceRefCount[],
+): Promise<SyncSourceRefsResult> {
+  return invoke<SyncSourceRefsResult>("audio_editor_sync_source_refs", {
+    refs: [...refs],
+  });
 }
 
 export function base64ToBytes(base64: string): Uint8Array {

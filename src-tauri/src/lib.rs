@@ -390,6 +390,7 @@ pub fn run() {
             audio_editor::audio_editor_set_view_pins,
             audio_editor::audio_editor_release_owner,
             audio_editor::audio_editor_release_source,
+            audio_editor::audio_editor_sync_source_refs,
             audio_editor::audio_editor_engine_device_info,
             audio_editor::audio_editor_engine_configure,
             audio_editor::audio_editor_engine_update_tracks,

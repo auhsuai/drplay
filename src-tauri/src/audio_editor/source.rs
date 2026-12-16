@@ -183,8 +183,10 @@ struct SourceCacheEntry {
     md5: String,
     bytes: u64,
     last_used: u64,
+    /// Number of live clips referencing this source. Kept out of the persisted
+    /// index (it resets on restart).
     #[serde(skip)]
-    pinned: bool,
+    refs: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
@@ -219,6 +221,18 @@ impl SourceCache {
             index = SourceCacheIndex::default();
         }
         index.version = 1;
+        // Clean orphan temp/malformed entries before rebuilding the index.
+        if let Ok(read_dir) = fs::read_dir(&sources_root) {
+            for entry in read_dir.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if path.is_file() && name.contains(".tmp-") {
+                    let _ = fs::remove_file(&path);
+                } else if path.is_file() && name != "index.json" {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
         // Rebuild entries from disk (id/size-md5 dirs) so stale entries vanish.
         let mut entries = HashMap::new();
         if let Ok(ids) = fs::read_dir(&sources_root) {
@@ -228,24 +242,47 @@ impl SourceCache {
                     continue;
                 }
                 let file_id = id_dir.file_name().to_string_lossy().to_string();
+                if file_id.is_empty() || file_id.contains('.') {
+                    let _ = fs::remove_dir_all(&id_path);
+                    continue;
+                }
                 if let Ok(keys) = fs::read_dir(&id_path) {
                     for key_dir in keys.flatten() {
                         let key_path = key_dir.path();
                         if !key_path.is_dir() {
+                            let _ = fs::remove_file(&key_path);
                             continue;
                         }
                         let key_name = key_dir.file_name().to_string_lossy().to_string();
                         let (size_bytes, md5) = match key_name.split_once('-') {
-                            Some((size, md5)) => (
-                                size.parse::<u64>().unwrap_or(0),
-                                if md5 == "nomd5" {
-                                    String::new()
-                                } else {
-                                    md5.to_string()
-                                },
-                            ),
-                            None => continue,
+                            Some((size, md5))
+                                if !md5.is_empty()
+                                    && !md5.contains('.')
+                                    && size.parse::<u64>().is_ok() =>
+                            {
+                                (
+                                    size.parse::<u64>().unwrap_or(0),
+                                    if md5 == "nomd5" {
+                                        String::new()
+                                    } else {
+                                        md5.to_string()
+                                    },
+                                )
+                            }
+                            _ => {
+                                let _ = fs::remove_dir_all(&key_path);
+                                continue;
+                            }
                         };
+                        // Any leftover temp files inside the version dir are orphans.
+                        if let Ok(files) = fs::read_dir(&key_path) {
+                            for file in files.flatten() {
+                                let name = file.file_name().to_string_lossy().to_string();
+                                if name.contains(".tmp-") {
+                                    let _ = fs::remove_file(file.path());
+                                }
+                            }
+                        }
                         let bytes = dir_size(&key_path);
                         let saved_entry = index.entries.get(&key_name);
                         let (name, last_used) = match saved_entry {
@@ -266,11 +303,12 @@ impl SourceCache {
                                 md5,
                                 bytes,
                                 last_used,
-                                pinned: false,
+                                refs: 0,
                             },
                         );
                     }
                 }
+                let _ = fs::remove_dir(&id_path);
             }
         }
         index.entries = entries;
@@ -330,12 +368,12 @@ impl SourceCache {
         let key = Self::entry_key(meta);
         inner.index.next_tick += 1;
         let tick = inner.index.next_tick;
-        let pinned = inner
+        let refs = inner
             .index
             .entries
             .get(&key)
-            .map(|e| e.pinned)
-            .unwrap_or(false);
+            .map(|e| e.refs)
+            .unwrap_or(0);
         inner.index.entries.insert(
             key.clone(),
             SourceCacheEntry {
@@ -345,7 +383,7 @@ impl SourceCache {
                 md5: meta.md5.clone(),
                 bytes,
                 last_used: tick,
-                pinned,
+                refs,
             },
         );
         self.enforce_budget_locked(inner, protect.or(Some(key.as_str())));
@@ -358,23 +396,69 @@ impl SourceCache {
         }
     }
 
-    pub fn pin(&self, meta: &SourceMeta, pinned: bool) {
+    /// Add one clip reference to a cached source (refcount, never a bool).
+    pub fn add_ref(&self, meta: &SourceMeta) -> u32 {
         let key = Self::entry_key(meta);
-        if let Ok(mut inner) = self.inner.lock() {
-            if let Some(entry) = inner.index.entries.get_mut(&key) {
-                entry.pinned = pinned;
-            }
-            if !pinned {
-                self.enforce_budget_locked(&mut inner, Some(&key));
-            }
-            self.persist_locked(&inner);
-        }
+        let Ok(mut inner) = self.inner.lock() else {
+            return 0;
+        };
+        let Some(entry) = inner.index.entries.get_mut(&key) else {
+            return 0;
+        };
+        entry.refs = entry.refs.saturating_add(1);
+        let refs = entry.refs;
+        self.persist_locked(&inner);
+        refs
     }
 
-    pub fn unpin_all(&self) {
+    /// Release one clip reference. When the count reaches 0 the entry becomes
+    /// LRU-evictable and the budget is enforced immediately.
+    pub fn release_ref(&self, meta: &SourceMeta) -> u32 {
+        let key = Self::entry_key(meta);
+        let Ok(mut inner) = self.inner.lock() else {
+            return 0;
+        };
+        let mut refs = 0;
+        if let Some(entry) = inner.index.entries.get_mut(&key) {
+            entry.refs = entry.refs.saturating_sub(1);
+            refs = entry.refs;
+        }
+        if refs == 0 {
+            self.enforce_budget_locked(&mut inner, None);
+        }
+        self.persist_locked(&inner);
+        refs
+    }
+
+    /// Set the absolute clip reference count for a cached source.
+    pub fn set_ref_count(&self, meta: &SourceMeta, count: u32) -> bool {
+        let key = Self::entry_key(meta);
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        let Some(entry) = inner.index.entries.get_mut(&key) else {
+            return false;
+        };
+        entry.refs = count;
+        if count == 0 {
+            self.enforce_budget_locked(&mut inner, None);
+        }
+        self.persist_locked(&inner);
+        true
+    }
+
+    pub fn ref_count(&self, meta: &SourceMeta) -> u32 {
+        let key = Self::entry_key(meta);
+        self.inner
+            .lock()
+            .map(|inner| inner.index.entries.get(&key).map(|e| e.refs).unwrap_or(0))
+            .unwrap_or(0)
+    }
+
+    pub fn clear_refs(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             for entry in inner.index.entries.values_mut() {
-                entry.pinned = false;
+                entry.refs = 0;
             }
             self.enforce_budget_locked(&mut inner, None);
             self.persist_locked(&inner);
@@ -391,7 +475,7 @@ impl SourceCache {
                 .index
                 .entries
                 .iter()
-                .filter(|(k, e)| !e.pinned && protect != Some(k.as_str()))
+                .filter(|(k, e)| e.refs == 0 && protect != Some(k.as_str()))
                 .min_by_key(|(_, e)| e.last_used)
                 .map(|(k, _)| k.clone());
             let Some(victim) = victim else {
@@ -425,6 +509,31 @@ impl SourceCache {
             .unwrap_or(0)
     }
 
+    /// A Drive file id maps to one current version: drop older (size, md5)
+    /// entries for the same id so changed files do not leave stale cache dirs.
+    fn purge_other_versions(&self, meta: &SourceMeta) {
+        let new_key = Self::entry_key(meta);
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        let stale: Vec<String> = inner
+            .index
+            .entries
+            .iter()
+            .filter(|(k, e)| {
+                k.as_str() != new_key.as_str() && e.file_id == sanitize_file_id(&meta.file_id)
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        if !stale.is_empty() {
+            for key in stale {
+                inner.index.entries.remove(&key);
+                remove_dir_entry(&self.root.join("sources"), &key);
+            }
+            self.persist_locked(&inner);
+        }
+    }
+
     pub fn prepare(
         &self,
         meta: &SourceMeta,
@@ -437,6 +546,7 @@ impl SourceCache {
             return Err(AeError::new("invalid_source", "file size is zero"));
         }
         let chunk_size = chunk_size.clamp(MIN_CHUNK_SIZE, MAX_CHUNK_SIZE);
+        self.purge_other_versions(meta);
         let path = self.source_path(meta);
         let dir = path
             .parent()
@@ -1022,9 +1132,9 @@ mod tests {
         cache.prepare(&a, DEFAULT_CHUNK_SIZE).unwrap();
         cache.prepare(&b, DEFAULT_CHUNK_SIZE).unwrap();
         assert_eq!(cache.entry_count(), 2);
-        cache.pin(&a, true);
-        // Third 2 KiB source exceeds the 4 KiB budget: oldest unpinned b is
-        // evicted, pinned a stays.
+        assert_eq!(cache.add_ref(&a), 1);
+        // Third 2 KiB source exceeds the 4 KiB budget: oldest unreferenced b
+        // is evicted, referenced a stays.
         let rec_c = cache.prepare(&c, DEFAULT_CHUNK_SIZE).unwrap();
         assert!(cache.source_path(&a).exists());
         assert!(!cache.source_path(&b).exists());
@@ -1047,7 +1157,89 @@ mod tests {
         let reopened = cache.prepare(&good, DEFAULT_CHUNK_SIZE).unwrap();
         assert!(reopened.done.is_empty());
         assert_eq!(fs::metadata(&reopened.path).unwrap().len(), good.size_bytes);
-        cache.unpin_all();
+        cache.clear_refs();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn source_cache_refcounts_keep_entry_until_last_reference_released() {
+        let root = temp_root("refs");
+        let cache = SourceCache::new(root.clone(), 4096);
+        let meta = |id: &str| SourceMeta {
+            file_id: id.into(),
+            name: format!("{id}.wav"),
+            size_bytes: 2048,
+            md5: format!("m{id}"),
+        };
+        let a = meta("a");
+        let b = meta("b");
+        cache.prepare(&a, DEFAULT_CHUNK_SIZE).unwrap();
+        cache.prepare(&b, DEFAULT_CHUNK_SIZE).unwrap();
+        assert_eq!(cache.add_ref(&a), 1);
+        assert_eq!(cache.add_ref(&a), 2);
+        assert_eq!(cache.ref_count(&a), 2);
+        // Releasing one of two clip references keeps the source pinned.
+        assert_eq!(cache.release_ref(&a), 1);
+        let c = meta("c");
+        cache.prepare(&c, DEFAULT_CHUNK_SIZE).unwrap();
+        assert!(cache.source_path(&a).exists());
+        assert!(!cache.source_path(&b).exists());
+        assert!(cache.total_bytes() <= 4096);
+        // Last reference released -> refcount 0 (evictable / deletable).
+        assert_eq!(cache.release_ref(&a), 0);
+        // Same semantics through absolute sync.
+        cache.prepare(&a, DEFAULT_CHUNK_SIZE).unwrap();
+        assert!(cache.set_ref_count(&a, 2));
+        assert_eq!(cache.ref_count(&a), 2);
+        cache.set_ref_count(&a, 0);
+        assert_eq!(cache.ref_count(&a), 0);
+        // Explicit removal deletes the cached directory.
+        let a_path = cache.source_path(&a);
+        let a_dir = a_path.parent().unwrap().to_path_buf();
+        cache.discard(&a);
+        assert!(!a_dir.exists());
+        assert!(!cache.source_path(&a).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn source_cache_changed_version_removes_old_key_dir() {
+        let root = temp_root("version");
+        let cache = SourceCache::new(root.clone(), DEFAULT_SOURCE_DISK_BUDGET_BYTES);
+        let old = SourceMeta {
+            file_id: "same".into(),
+            name: "a.flac".into(),
+            size_bytes: 1024,
+            md5: "oldmd5".into(),
+        };
+        let old_rec = cache.prepare(&old, DEFAULT_CHUNK_SIZE).unwrap();
+        let old_dir = old_rec.path.parent().unwrap().to_path_buf();
+        assert!(old_dir.exists());
+        let new = SourceMeta {
+            md5: "newmd5".into(),
+            ..old
+        };
+        let _ = cache.prepare(&new, DEFAULT_CHUNK_SIZE).unwrap();
+        assert!(!old_dir.exists(), "stale cache version must be purged");
+        assert_eq!(cache.entry_count(), 1);
+        assert!(cache.total_bytes() <= 2 * 1024);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn source_cache_startup_removes_orphans_and_temp_index_files() {
+        let root = temp_root("orphans");
+        let sources = root.join("sources");
+        fs::create_dir_all(sources.join("id_1/1024-md5")).unwrap();
+        fs::write(sources.join("id_1/1024-md5/a.wav"), b"payload").unwrap();
+        fs::create_dir_all(sources.join("id_1/badkey")).unwrap();
+        fs::write(sources.join("id_1/badkey/junk.wav"), b"junk").unwrap();
+        fs::write(sources.join("index.json.tmp-999"), b"{}").unwrap();
+        let cache = SourceCache::new(root.clone(), DEFAULT_SOURCE_DISK_BUDGET_BYTES);
+        assert!(!sources.join("id_1/badkey").exists());
+        assert!(!sources.join("index.json.tmp-999").exists());
+        assert!(sources.join("id_1/1024-md5/a.wav").exists());
+        assert_eq!(cache.entry_count(), 1);
         let _ = fs::remove_dir_all(&root);
     }
 

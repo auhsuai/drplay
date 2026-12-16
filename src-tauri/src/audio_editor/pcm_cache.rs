@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,14 @@ pub const PEAKS_BYTES_PER_BUCKET_PER_CHANNEL: usize = 6;
 pub const PEAK_LEVELS: [u32; 5] = [256, 1024, 4096, 16384, 65536];
 const PCM_CHUNK_MAGIC: &[u8; 4] = b"AEPC";
 const PCM_CHUNK_VERSION: u16 = 1;
+/// Upper bound for a single cached 1-second PCM chunk file (guards corrupt
+/// headers from triggering an unbounded read/alloc).
+const MAX_PCM_CHUNK_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// Upper bound for a decompressed BBC peaks blob (~64 MiB, far above a 24h
+/// stereo 48 kHz file) so a corrupt gzip stream cannot exhaust memory.
+const MAX_PEAKS_DECOMPRESSED_BYTES: u64 = 64 * 1024 * 1024;
+const CACHE_KINDS: [&str; 3] = ["pcm", "peaks", "seek"];
+static CACHE_WRITE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeakBucket {
@@ -407,7 +416,7 @@ impl PcmMemoryCache {
         if bytes > self.max_bytes {
             return false;
         }
-        if let Some((old, old_bytes)) = self.entries.remove(&key) {
+        if let Some((_old, old_bytes)) = self.entries.remove(&key) {
             self.used_bytes = self.used_bytes.saturating_sub(old_bytes);
             if let Some(pos) = self.order.iter().position(|k| k == &key) {
                 self.order.remove(pos);
@@ -482,6 +491,19 @@ impl PcmMemoryCache {
         self.refcounts.remove(key);
     }
 
+    /// Drop every cached chunk whose key starts with `prefix` (source removal).
+    pub fn remove_prefix(&mut self, prefix: &str) {
+        let keys: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect();
+        for key in keys {
+            self.remove(&key);
+        }
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
         self.order.clear();
@@ -549,6 +571,18 @@ impl DiskCache {
         budgets.insert("peaks".to_string(), peaks_budget);
         budgets.insert("seek".to_string(), seek_budget);
         let _ = fs::create_dir_all(&root);
+        // Orphan/tmp cleanup: only the index itself lives at root.
+        if let Ok(read_dir) = fs::read_dir(&root) {
+            for entry in read_dir.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.contains(".tmp-") {
+                        let _ = fs::remove_file(&path);
+                    }
+                }
+            }
+        }
         let saved: Option<DiskCacheIndex> = fs::read(root.join("cache_index.json"))
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok());
@@ -556,11 +590,12 @@ impl DiskCache {
         if index.version != 1 {
             index = DiskCacheIndex::default();
         }
-        // Rebuild from disk so missing/stale entries cannot pin budget.
+        // Rebuild from disk so missing/stale entries cannot pin budget; delete
+        // malformed keys/temp files so corrupt cache never leaks disk space.
         let mut found: Vec<(String, String, u64, std::time::SystemTime)> = Vec::new();
-        for kind in ["pcm", "peaks", "seek"] {
+        for kind in CACHE_KINDS {
             let kind_dir = root.join(kind);
-            collect_files(&kind_dir, &root, kind, &mut found);
+            clean_and_collect_kind(&kind_dir, &root, kind, &mut found);
         }
         found.sort_by_key(|(_, _, _, mtime)| *mtime);
         let mut entries = HashMap::new();
@@ -597,7 +632,7 @@ impl DiskCache {
             inner: Mutex::new(inner),
         };
         if let Ok(mut guard) = cache.inner.lock() {
-            for kind in ["pcm", "peaks", "seek"] {
+            for kind in CACHE_KINDS {
                 cache.enforce_budget_locked(&mut guard, kind, None);
             }
             cache.persist_locked(&guard);
@@ -666,6 +701,22 @@ impl DiskCache {
         let Some(key) = self.rel_key(path) else {
             return;
         };
+        if let Some(budget) = self.budgets.get(kind).copied() {
+            if bytes > budget {
+                let _ = fs::remove_file(path);
+                if let Some(old) = inner.index.entries.remove(&key) {
+                    let _ = old;
+                }
+                log::warn!(
+                    "[audio_editor] cache entry larger than budget skipped (kind={}, bytes={}, budget={})",
+                    kind,
+                    bytes,
+                    budget
+                );
+                self.persist_locked(inner);
+                return;
+            }
+        }
         inner.index.next_tick += 1;
         let tick = inner.index.next_tick;
         inner.index.entries.insert(
@@ -676,6 +727,10 @@ impl DiskCache {
                 last_used: tick,
             },
         );
+        // Protect the freshly written/touched entry while evicting older
+        // unpinned entries. Entries larger than the budget were rejected above;
+        // any remaining temporary overshoot is due to pinned entries and is
+        // resolved when they are unpinned/released.
         self.enforce_budget_locked(inner, kind, protect.or(Some(key.as_str())));
         self.persist_locked(inner);
     }
@@ -715,7 +770,17 @@ impl DiskCache {
                 return;
             };
             let path = self.path_for_key(&victim);
-            let _ = fs::remove_file(&path);
+            if path.exists() {
+                if let Err(err) = fs::remove_file(&path) {
+                    log::warn!(
+                        "[audio_editor] cache eviction failed (kind={}, key={}): {}",
+                        kind,
+                        victim,
+                        err
+                    );
+                    return;
+                }
+            }
             inner.index.entries.remove(&victim);
             prune_empty_dirs(&path, &self.root);
         }
@@ -726,6 +791,10 @@ impl DiskCache {
             return;
         };
         self.register_entry_locked(&mut inner, kind, path, bytes, None);
+    }
+
+    pub fn remove_entry(&self, path: &Path) {
+        self.remove_path(path);
     }
 
     fn remove_path(&self, path: &Path) {
@@ -776,14 +845,133 @@ impl DiskCache {
             *count = count.saturating_sub(1);
             if *count == 0 {
                 inner.pins.remove(&key);
+            } else {
+                return;
             }
+        } else {
+            return;
+        }
+        if let Some(kind) = inner.index.entries.get(&key).map(|e| e.kind.clone()) {
+            self.enforce_budget_locked(&mut inner, &kind, None);
+            self.persist_locked(&inner);
         }
     }
 
     pub fn clear_pins(&self) {
         if let Ok(mut inner) = self.inner.lock() {
             inner.pins.clear();
+            for kind in CACHE_KINDS {
+                self.enforce_budget_locked(&mut inner, kind, None);
+            }
+            self.persist_locked(&inner);
         }
+    }
+
+    fn remove_source_kinds(&self, source_id: &str, kinds: &[&str]) {
+        let sid = sanitize_file_id(source_id);
+        let mut inner = match self.inner.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        for kind in kinds {
+            let dir = self.root.join(kind).join(&sid);
+            if dir.exists() {
+                if let Err(err) = fs::remove_dir_all(&dir) {
+                    log::warn!(
+                        "[audio_editor] failed to delete {} cache dir for source: {}",
+                        kind,
+                        err
+                    );
+                }
+            }
+            let prefix = format!("{kind}/{sid}/");
+            let keys: Vec<String> = inner
+                .index
+                .entries
+                .keys()
+                .filter(|k| k.starts_with(&prefix))
+                .cloned()
+                .collect();
+            for key in keys {
+                inner.index.entries.remove(&key);
+                inner.pins.remove(&key);
+            }
+        }
+        self.persist_locked(&inner);
+    }
+
+    /// Delete every cached artifact (PCM chunks, peaks, seek index) for a
+    /// source id. Used when the last clip referencing the source is removed.
+    pub fn remove_source(&self, source_id: &str) {
+        self.remove_source_kinds(source_id, &CACHE_KINDS);
+    }
+
+    /// Delete PCM + seek caches for a source while keeping its peaks file
+    /// (peaks survive editor close within the disk budget).
+    pub fn remove_source_pcm_and_seek(&self, source_id: &str) {
+        self.remove_source_kinds(source_id, &["pcm", "seek"]);
+    }
+
+    /// When a Drive file changes (new size/md5), drop cached artifacts for
+    /// every other version of the same source id so stale keys never linger.
+    pub fn purge_other_versions(&self, source_id: &str, keep_size: u64, keep_md5: &str) {
+        let sid = sanitize_file_id(source_id);
+        let keep_md5 = sanitize_file_id(if keep_md5.is_empty() {
+            "nomd5"
+        } else {
+            keep_md5
+        });
+        let keep_version = format!("{keep_size}-{keep_md5}");
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        for kind in CACHE_KINDS {
+            let source_dir = self.root.join(kind).join(&sid);
+            let Ok(read_dir) = fs::read_dir(&source_dir) else {
+                continue;
+            };
+            for entry in read_dir.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name == keep_version {
+                    continue;
+                }
+                let path = entry.path();
+                if path.is_dir() {
+                    if let Err(err) = fs::remove_dir_all(&path) {
+                        log::warn!(
+                            "[audio_editor] failed to purge stale {} cache version: {}",
+                            kind,
+                            err
+                        );
+                    }
+                } else {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+        let keep_prefixes: Vec<String> = CACHE_KINDS
+            .iter()
+            .map(|kind| format!("{kind}/{sid}/{keep_version}/"))
+            .collect();
+        let source_prefixes: Vec<String> = CACHE_KINDS
+            .iter()
+            .map(|kind| format!("{kind}/{sid}/"))
+            .collect();
+        let stale: Vec<String> = inner
+            .index
+            .entries
+            .keys()
+            .filter(|key| {
+                source_prefixes.iter().any(|p| key.starts_with(p))
+                    && !keep_prefixes.iter().any(|p| key.starts_with(p))
+            })
+            .cloned()
+            .collect();
+        for key in stale {
+            inner.index.entries.remove(&key);
+            inner.pins.remove(&key);
+        }
+        self.persist_locked(&inner);
     }
 
     pub fn total_bytes(&self, kind: &str) -> u64 {
@@ -825,8 +1013,20 @@ impl DiskCache {
         channels: u32,
     ) -> Option<Arc<DecodedChunk>> {
         let path = self.chunk_path(source_id, size, md5, chunk_index);
+        let too_big = fs::metadata(&path)
+            .map(|m| m.len() > MAX_PCM_CHUNK_FILE_BYTES)
+            .unwrap_or(false);
+        if too_big {
+            log::warn!(
+                "[audio_editor] discarding oversized PCM cache chunk {}",
+                path.display()
+            );
+            self.remove_path(&path);
+            return None;
+        }
         let bytes = fs::read(&path).ok()?;
-        match decode_chunk_file(&bytes, size, md5, sample_rate, channels) {
+        let expected_start = chunk_index.saturating_mul(u64::from(sample_rate));
+        match decode_chunk_file(&bytes, size, md5, sample_rate, channels, expected_start) {
             Some(chunk) => {
                 self.touch_path("pcm", &path, bytes.len() as u64);
                 Some(Arc::new(chunk))
@@ -860,19 +1060,23 @@ impl DiskCache {
         let raw = fs::read(&path).ok()?;
         let mut decoder = flate2::read::GzDecoder::new(raw.as_slice());
         let mut out = Vec::new();
-        match decoder.read_to_end(&mut out) {
-            Ok(_) if decode_peaks_header(&out).is_some() => {
-                self.touch_path("peaks", &path, raw.len() as u64);
-                Some(out)
-            }
-            _ => {
-                log::warn!(
-                    "[audio_editor] discarding invalid peaks cache {}",
-                    path.display()
-                );
-                self.remove_path(&path);
-                None
-            }
+        let read = decoder
+            .by_ref()
+            .take(MAX_PEAKS_DECOMPRESSED_BYTES + 1)
+            .read_to_end(&mut out);
+        let valid = read.is_ok()
+            && out.len() as u64 <= MAX_PEAKS_DECOMPRESSED_BYTES
+            && decode_peaks_header(&out).is_some();
+        if valid {
+            self.touch_path("peaks", &path, raw.len() as u64);
+            Some(out)
+        } else {
+            log::warn!(
+                "[audio_editor] discarding invalid peaks cache {}",
+                path.display()
+            );
+            self.remove_path(&path);
+            None
         }
     }
 
@@ -901,6 +1105,10 @@ impl DiskCache {
         let path = self.seek_path(source_id, size, md5);
         let bytes = fs::read(&path).ok()?;
         if serde_json::from_slice::<serde_json::Value>(&bytes).is_err() {
+            log::warn!(
+                "[audio_editor] discarding invalid seek cache {}",
+                path.display()
+            );
             self.remove_path(&path);
             return None;
         }
@@ -936,7 +1144,38 @@ impl DiskCache {
     }
 }
 
-fn collect_files(
+fn valid_cache_key(kind: &str, key: &str) -> bool {
+    let parts: Vec<&str> = key.split('/').collect();
+    if parts.len() != 4 || parts[0] != kind {
+        return false;
+    }
+    let source_id = parts[1];
+    let version = parts[2];
+    let file = parts[3];
+    if source_id.is_empty() || source_id.contains('.') {
+        return false;
+    }
+    let Some((size, md5)) = version.split_once('-') else {
+        return false;
+    };
+    if size.parse::<u64>().is_err() || md5.is_empty() {
+        return false;
+    }
+    if file.contains(".tmp-") {
+        return false;
+    }
+    match kind {
+        "pcm" => file
+            .strip_suffix(".pcm")
+            .map(|stem| !stem.is_empty() && stem.parse::<u64>().is_ok())
+            .unwrap_or(false),
+        "peaks" => file == "base.peaks.gz",
+        "seek" => file == "seek-index.json",
+        _ => false,
+    }
+}
+
+fn clean_and_collect_kind(
     dir: &Path,
     root: &Path,
     kind: &str,
@@ -951,16 +1190,58 @@ fn collect_files(
             continue;
         };
         if meta.is_dir() {
-            collect_files(&path, root, kind, out);
+            let rel = path
+                .strip_prefix(root)
+                .ok()
+                .map(|p| {
+                    p.components()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                        .collect::<Vec<_>>()
+                        .join("/")
+                })
+                .unwrap_or_default();
+            // Directory depth: kind/source or kind/source/version.
+            let parts: Vec<&str> = rel.split('/').collect();
+            let source_ok = parts
+                .get(1)
+                .map(|s| !s.is_empty() && !s.contains('.'))
+                .unwrap_or(false);
+            let valid_dir = match parts.len() {
+                2 => source_ok,
+                3 => {
+                    source_ok
+                        && parts[2]
+                            .split_once('-')
+                            .map(|(size, md5)| {
+                                size.parse::<u64>().is_ok()
+                                    && !md5.is_empty()
+                                    && !md5.contains('.')
+                            })
+                            .unwrap_or(false)
+                }
+                _ => false,
+            };
+            if !valid_dir {
+                let _ = fs::remove_dir_all(&path);
+                continue;
+            }
+            clean_and_collect_kind(&path, root, kind, out);
+            // Remove directory if cleanup left it empty.
+            let _ = fs::remove_dir(&path);
         } else if meta.is_file() {
-            if let Ok(rel) = path.strip_prefix(root) {
-                let key = rel
+            let rel = match path.strip_prefix(root) {
+                Ok(p) => p
                     .components()
                     .map(|c| c.as_os_str().to_string_lossy().to_string())
                     .collect::<Vec<_>>()
-                    .join("/");
+                    .join("/"),
+                Err(_) => continue,
+            };
+            if valid_cache_key(kind, &rel) {
                 let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-                out.push((key, kind.to_string(), meta.len(), mtime));
+                out.push((rel, kind.to_string(), meta.len(), mtime));
+            } else {
+                let _ = fs::remove_file(&path);
             }
         }
     }
@@ -1012,8 +1293,9 @@ fn decode_chunk_file(
     expected_md5: &str,
     expected_sr: u32,
     expected_channels: u32,
+    expected_start_frame: u64,
 ) -> Option<DecodedChunk> {
-    if bytes.len() < 28 || &bytes[0..4] != PCM_CHUNK_MAGIC {
+    if bytes.len() < 34 || &bytes[0..4] != PCM_CHUNK_MAGIC {
         return None;
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
@@ -1029,7 +1311,11 @@ fn decode_chunk_file(
     let md5_start = 34usize;
     let md5_end = md5_start + md5_len;
     let md5 = bytes.get(md5_start..md5_end).and_then(|b| std::str::from_utf8(b).ok())?;
-    if channels != expected_channels || sr != expected_sr || size != expected_size {
+    if channels != expected_channels
+        || sr != expected_sr
+        || size != expected_size
+        || start_frame != expected_start_frame
+    {
         return None;
     }
     if !expected_md5.is_empty() && !md5.eq_ignore_ascii_case(expected_md5) {
@@ -1062,32 +1348,42 @@ fn decode_chunk_file(
 }
 
 pub fn atomic_write_checked(path: &Path, bytes: &[u8]) -> Result<(), AeError> {
+    let seq = CACHE_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_extension(format!(
-        "{}.tmp-{}",
+        "{}.tmp-{}-{}",
         path.extension().and_then(|e| e.to_str()).unwrap_or("bin"),
-        std::process::id()
+        std::process::id(),
+        seq
     ));
-    {
+    let write_result = (|| -> Result<(), AeError> {
         let mut f = File::create(&tmp)
             .map_err(|e| AeError::new("io", format!("create cache temp file: {e}")))?;
         f.write_all(bytes)
             .map_err(|e| AeError::new("io", format!("write cache temp file: {e}")))?;
         f.sync_all()
             .map_err(|e| AeError::new("io", format!("sync cache temp file: {e}")))?;
+        Ok(())
+    })();
+    if let Err(err) = write_result {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
     }
     // Verify the temp bytes before publish (guards truncated disk writes).
-    if let Ok(mut check) = File::open(&tmp) {
-        let mut first = Vec::new();
-        let _ = check.read_to_end(&mut first);
-        if first.len() != bytes.len() {
-            let _ = fs::remove_file(&tmp);
-            return Err(AeError::new("io", "cache temp verification failed"));
-        }
+    let verified = fs::metadata(&tmp)
+        .map(|m| m.len() == bytes.len() as u64)
+        .unwrap_or(false);
+    if !verified {
+        let _ = fs::remove_file(&tmp);
+        return Err(AeError::new("io", "cache temp verification failed"));
     }
     if path.exists() {
         let _ = fs::remove_file(path);
     }
-    fs::rename(&tmp, path).map_err(|e| AeError::new("io", format!("publish cache file: {e}")))
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(AeError::new("io", format!("publish cache file: {err}")));
+    }
+    Ok(())
 }
 
 /// Decode PCM for a frame range (used by small-zoom waveform lookups).
@@ -1323,6 +1619,138 @@ mod tests {
         assert!(!pb.exists(), "oldest unpinned peaks entry evicted");
         assert!(cache.peaks_path("c", 1000, "m3").exists());
         assert!(cache.total_bytes("peaks") <= one * 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pcm_cache_remove_prefix_releases_only_that_source() {
+        let mut cache = PcmMemoryCache::new(4096);
+        cache.insert("s1:0".into(), chunk(48000, 2, 100, 0, 0.1));
+        cache.insert("s1:1".into(), chunk(48000, 2, 100, 48000, 0.2));
+        cache.insert("s2:0".into(), chunk(48000, 2, 100, 0, 0.3));
+        assert!(cache.pin("s1:0"));
+        cache.remove_prefix("s1:");
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.used_bytes(), 800);
+        assert!(cache.get("s1:0").is_none());
+        assert!(cache.get("s1:1").is_none());
+        assert!(cache.get("s2:0").is_some());
+    }
+
+    #[test]
+    fn disk_chunk_rejects_truncated_and_wrong_chunk_index_without_panic() {
+        let dir = temp_dir("corrupt_chunk");
+        let cache = DiskCache::new(dir.clone());
+        // Truncated header (28..33 bytes) must be discarded, never panic.
+        let path = cache.chunk_path("src", 1000, "md5", 0);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut truncated = vec![0u8; 30];
+        truncated[0..4].copy_from_slice(PCM_CHUNK_MAGIC);
+        truncated[4..6].copy_from_slice(&PCM_CHUNK_VERSION.to_le_bytes());
+        truncated[6..8].copy_from_slice(&2u16.to_le_bytes());
+        truncated[8..12].copy_from_slice(&44100u32.to_le_bytes());
+        truncated[12..16].copy_from_slice(&128u32.to_le_bytes());
+        fs::write(&path, &truncated).unwrap();
+        assert!(cache.read_chunk("src", 1000, "md5", 0, 44100, 2).is_none());
+        assert!(!path.exists());
+
+        // A chunk encoded with start_frame 0 must not be served as chunk 5.
+        let c = chunk(44100, 2, 128, 0, 0.25);
+        cache.write_chunk("src", 1000, "md5", 5, &c).unwrap();
+        assert!(cache.read_chunk("src", 1000, "md5", 5, 44100, 2).is_none());
+        assert!(!cache.chunk_path("src", 1000, "md5", 5).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn disk_cache_startup_removes_tmp_and_malformed_entries() {
+        let dir = temp_dir("orphans");
+        fs::create_dir_all(dir.join("pcm/stray")).unwrap();
+        fs::create_dir_all(dir.join("peaks/stray/badkey")).unwrap();
+        fs::write(dir.join("pcm/stray/leftover.pcm.tmp-999"), b"1234").unwrap();
+        fs::write(dir.join("pcm/stray/notachunk.pcm"), b"1234").unwrap();
+        fs::write(dir.join("peaks/stray/badkey/base.peaks.gz"), b"1234").unwrap();
+        fs::write(dir.join("cache_index.json.tmp-999"), b"{}").unwrap();
+        // Valid entry written through the cache API must survive reopen.
+        let cache = DiskCache::with_budgets(dir.clone(), 100_000, 100_000, 100_000);
+        let c = chunk(44100, 2, 128, 0, 0.1);
+        cache.write_chunk("good", 1000, "md5", 0, &c).unwrap();
+        let valid = cache.chunk_path("good", 1000, "md5", 0);
+        assert!(valid.exists());
+
+        let reopened = DiskCache::with_budgets(dir.clone(), 100_000, 100_000, 100_000);
+        assert!(valid.exists(), "valid cache entry must survive startup");
+        assert!(!dir.join("pcm/stray/leftover.pcm.tmp-999").exists());
+        assert!(!dir.join("pcm/stray/notachunk.pcm").exists());
+        assert!(!dir.join("peaks/stray/badkey/base.peaks.gz").exists());
+        assert!(!dir.join("cache_index.json.tmp-999").exists());
+        assert_eq!(reopened.entry_count("pcm"), 1);
+        assert_eq!(reopened.entry_count("peaks"), 0);
+        assert!(reopened.total_bytes("pcm") <= 100_000);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn disk_cache_unpin_restores_budget_and_oversized_entry_is_not_kept() {
+        let dir = temp_dir("budget");
+        // Two chunks (~840 bytes each) fit in 1700; a third fits only once a
+        // pinned entry is released and enforcement runs on unpin.
+        let cache = DiskCache::with_budgets(dir.clone(), 1700, 100_000, 100_000);
+        let c = chunk(48000, 2, 100, 0, 0.1);
+        cache.write_chunk("src", 1000, "md5", 0, &c).unwrap();
+        cache.write_chunk("src", 1000, "md5", 1, &c).unwrap();
+        let p0 = cache.chunk_path("src", 1000, "md5", 0);
+        let p1 = cache.chunk_path("src", 1000, "md5", 1);
+        assert!(cache.pin_file(&p0) && cache.pin_file(&p1));
+        cache.write_chunk("src", 1000, "md5", 2, &c).unwrap();
+        let p2 = cache.chunk_path("src", 1000, "md5", 2);
+        assert!(p2.exists());
+        assert!(cache.total_bytes("pcm") > 1700, "all live entries pinned");
+        cache.unpin_file(&p0);
+        assert!(
+            cache.total_bytes("pcm") <= 1700,
+            "unpinning must enforce the budget, got {}",
+            cache.total_bytes("pcm")
+        );
+        assert!(!p0.exists());
+        cache.unpin_file(&p1);
+        assert!(cache.total_bytes("pcm") <= 1700);
+
+        // A single entry larger than the budget is never kept long-term.
+        let small_dir = temp_dir("oversized");
+        let small = DiskCache::with_budgets(small_dir.clone(), 500, 100_000, 100_000);
+        small.write_chunk("src", 1000, "md5", 0, &c).unwrap();
+        assert!(small.total_bytes("pcm") <= 500);
+        assert!(!small.chunk_path("src", 1000, "md5", 0).exists());
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&small_dir);
+    }
+
+    #[test]
+    fn disk_cache_purge_other_versions_removes_stale_key_artifacts() {
+        let dir = temp_dir("purge_versions");
+        let cache = DiskCache::with_budgets(dir.clone(), 100_000, 100_000, 100_000);
+        let c = chunk(48000, 2, 100, 0, 0.1);
+        cache.write_chunk("src", 1000, "old", 0, &c).unwrap();
+        let peaks = encode_peaks(
+            48000,
+            256,
+            &[vec![PeakBucket { min: 0, max: 10, rms: 100 }; 8]],
+        );
+        cache.write_peaks("src", 1000, "old", &peaks).unwrap();
+        cache.write_chunk("src", 1000, "new", 0, &c).unwrap();
+        cache.write_peaks("src", 1000, "new", &peaks).unwrap();
+        let old_chunk = cache.chunk_path("src", 1000, "old", 0);
+        let old_peaks = cache.peaks_path("src", 1000, "old");
+        let new_chunk = cache.chunk_path("src", 1000, "new", 0);
+        let new_peaks = cache.peaks_path("src", 1000, "new");
+        cache.purge_other_versions("src", 1000, "new");
+        assert!(!old_chunk.exists());
+        assert!(!old_peaks.exists());
+        assert!(new_chunk.exists());
+        assert!(new_peaks.exists());
+        assert_eq!(cache.entry_count("pcm"), 1);
+        assert_eq!(cache.entry_count("peaks"), 1);
         let _ = fs::remove_dir_all(&dir);
     }
 

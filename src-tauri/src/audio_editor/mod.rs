@@ -115,11 +115,31 @@ pub struct DeviceInfo {
     pub channels: u32,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceRefCount {
+    pub source_id: String,
+    pub count: u32,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncSourceRefsResult {
+    /// Sources still referenced by clips but not prepared/opened on the
+    /// backend (e.g. undo after the last clip was removed). The UI re-loads
+    /// these from Drive.
+    pub missing: Vec<String>,
+}
+
 pub struct AudioEditorCore {
     source_cache: SourceCache,
     registry: Mutex<HashMap<String, Arc<Mutex<SourceRecord>>>>,
     open: Mutex<HashMap<String, Arc<OpenSource>>>,
     owners: Mutex<HashMap<String, HashSet<String>>>,
+    /// Current clip reference count per source id (synced from the EDL).
+    source_refs: Mutex<HashMap<String, u32>>,
+    /// Serializes replay of out-of-order EDL ref sync commands.
+    sync_lock: Mutex<()>,
     pcm_mem: Mutex<PcmMemoryCache>,
     disk: DiskCache,
     inflight: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -163,6 +183,8 @@ impl AudioEditorCore {
             registry: Mutex::new(HashMap::new()),
             open: Mutex::new(HashMap::new()),
             owners: Mutex::new(HashMap::new()),
+            source_refs: Mutex::new(HashMap::new()),
+            sync_lock: Mutex::new(()),
             pcm_mem: Mutex::new(PcmMemoryCache::new(pcm_ram_budget)),
             disk: DiskCache::with_budgets(
                 cache_dir,
@@ -178,7 +200,18 @@ impl AudioEditorCore {
     pub fn prepare(&self, meta: &SourceMeta, chunk_size: Option<u64>) -> Result<PrepareResult, AeError> {
         let chunk_size = chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE);
         let record = self.source_cache.prepare(meta, chunk_size)?;
-        self.source_cache.pin(meta, true);
+        // The UI syncs clip references as soon as an episode starts loading,
+        // before the download/prepare round-trip finishes: apply that count so
+        // files being downloaded cannot be LRU-evicted mid-load.
+        let desired_refs = self
+            .source_refs
+            .lock()
+            .ok()
+            .and_then(|refs| refs.get(&meta.file_id).copied())
+            .unwrap_or(0);
+        if desired_refs > 0 {
+            self.source_cache.set_ref_count(meta, desired_refs);
+        }
         let result = PrepareResult {
             file_id: record.meta.file_id.clone(),
             path: record.path.to_string_lossy().to_string(),
@@ -365,9 +398,21 @@ impl AudioEditorCore {
         self.sync_owner_pins(&format!("view:{source_id}"), &keys)
     }
 
-    /// Release one source: all its owners/pins, open decode state and source
-    /// cache pin (the downloaded file stays as an evictable LRU entry).
-    pub fn release_source(&self, source_id: &str) {
+    fn source_meta(&self, source_id: &str) -> Option<SourceMeta> {
+        if let Some(open) = self.get_open(source_id) {
+            return Some(open.meta.clone());
+        }
+        let slot = self
+            .registry
+            .lock()
+            .ok()
+            .and_then(|reg| reg.get(source_id).cloned())?;
+        slot.lock().ok().map(|record| record.meta.clone())
+    }
+
+    /// Remove every pin owner referencing `source_id`, releasing PCM RAM/disk
+    /// pins. Returns the removed PCM chunk keys.
+    fn release_owner_pins_for_source(&self, source_id: &str) -> Vec<String> {
         let owners_to_release: Vec<(String, Vec<String>)> = self
             .owners
             .lock()
@@ -399,6 +444,7 @@ impl AudioEditorCore {
                 out
             })
             .unwrap_or_default();
+        let mut released = Vec::new();
         for (_owner, keys) in owners_to_release {
             for key in keys {
                 if let Some((sid, chunk_index)) = Self::parse_pcm_key(&key) {
@@ -408,42 +454,187 @@ impl AudioEditorCore {
                     if let Some(path) = self.pcm_disk_path_for(sid, chunk_index) {
                         self.disk.unpin_file(&path);
                     }
+                    released.push(key);
                 }
             }
         }
+        released
+    }
+
+    /// Delete a source from runtime + all caches when its clip refcount hits 0
+    /// (file/track removed from the project). Immediate, not periodic GC.
+    fn delete_source_internal(&self, source_id: &str, meta: &SourceMeta) {
+        self.release_owner_pins_for_source(source_id);
+        if let Ok(mut mem) = self.pcm_mem.lock() {
+            mem.remove_prefix(&format!("{source_id}:"));
+        }
+        self.disk.remove_source(source_id);
+        self.source_cache.discard(meta);
         let open = self
             .open
             .lock()
             .ok()
             .and_then(|mut map| map.remove(source_id));
         if let Some(open) = open {
-            if open.peaks_pinned.swap(false, Ordering::AcqRel) {
-                let path = self
-                    .disk
-                    .peaks_path(source_id, open.info.size_bytes, &open.info.md5);
-                self.disk.unpin_file(&path);
-            }
-            self.source_cache.pin(&open.meta, false);
+            open.peaks_pinned.store(false, Ordering::Release);
         }
         if let Ok(mut reg) = self.registry.lock() {
             reg.remove(source_id);
         }
     }
 
-    /// Full editor dispose/switch: release every owner, open source and pin.
+    /// Sync clip references per source from the EDL (split/join/trim/paste/
+    /// delete/undo/redo/track removal). A source whose count drops to 0 is
+    /// deleted from RAM and disk immediately; a source still referenced keeps
+    /// its cache and pins. Returns sources that are referenced but not loaded.
+    pub fn sync_source_refs(
+        &self,
+        refs: &[SourceRefCount],
+    ) -> Result<SyncSourceRefsResult, AeError> {
+        let _sync_guard = self
+            .sync_lock
+            .lock()
+            .map_err(|_| AeError::new("lock", "source refs sync lock poisoned"))?;
+        let mut desired: HashMap<String, u32> = HashMap::new();
+        for item in refs {
+            if item.source_id.trim().is_empty() || item.count == 0 {
+                continue;
+            }
+            let slot = desired.entry(item.source_id.clone()).or_insert(0);
+            *slot = slot.saturating_add(item.count);
+        }
+        let old = self
+            .source_refs
+            .lock()
+            .map_err(|_| AeError::new("lock", "source refs lock poisoned"))?
+            .clone();
+        let mut missing = Vec::new();
+        let mut all_ids: HashSet<String> = old.keys().cloned().collect();
+        all_ids.extend(desired.keys().cloned());
+        for source_id in all_ids {
+            let old_count = old.get(&source_id).copied().unwrap_or(0);
+            let new_count = desired.get(&source_id).copied().unwrap_or(0);
+            if new_count == 0 {
+                if old_count > 0 {
+                    if let Some(meta) = self.source_meta(&source_id) {
+                        self.delete_source_internal(&source_id, &meta);
+                    } else {
+                        self.release_owner_pins_for_source(&source_id);
+                        if let Ok(mut mem) = self.pcm_mem.lock() {
+                            mem.remove_prefix(&format!("{source_id}:"));
+                        }
+                        self.disk.remove_source(&source_id);
+                        if let Ok(mut open) = self.open.lock() {
+                            open.remove(&source_id);
+                        }
+                        if let Ok(mut reg) = self.registry.lock() {
+                            reg.remove(&source_id);
+                        }
+                    }
+                }
+                continue;
+            }
+            match self.source_meta(&source_id) {
+                Some(meta) => {
+                    if !self.source_cache.set_ref_count(&meta, new_count) {
+                        missing.push(source_id);
+                    }
+                }
+                None => missing.push(source_id),
+            }
+        }
+        if let Ok(mut guard) = self.source_refs.lock() {
+            *guard = desired;
+        }
+        missing.sort();
+        Ok(SyncSourceRefsResult { missing })
+    }
+
+    /// Remove a source explicitly (file/track removed from the project): all
+    /// owners/pins, PCM RAM/disk, peaks/seek disk caches and the downloaded
+    /// source file are deleted immediately.
+    pub fn release_source(&self, source_id: &str) {
+        let _guard = self.sync_lock.lock().ok();
+        if let Ok(mut refs) = self.source_refs.lock() {
+            refs.remove(source_id);
+        }
+        let meta = self.open.lock().ok().and_then(|map| {
+            map.get(source_id).map(|open| open.meta.clone())
+        });
+        let meta = meta.or_else(|| {
+            self.registry
+                .lock()
+                .ok()
+                .and_then(|reg| reg.get(source_id).cloned())
+                .and_then(|slot| slot.lock().ok().map(|rec| rec.meta.clone()))
+        });
+        match meta {
+            Some(meta) => self.delete_source_internal(source_id, &meta),
+            None => {
+                self.release_owner_pins_for_source(source_id);
+                if let Ok(mut mem) = self.pcm_mem.lock() {
+                    mem.remove_prefix(&format!("{source_id}:"));
+                }
+                self.disk.remove_source(source_id);
+                if let Ok(mut open) = self.open.lock() {
+                    open.remove(source_id);
+                }
+                if let Ok(mut reg) = self.registry.lock() {
+                    reg.remove(source_id);
+                }
+            }
+        }
+    }
+
+    /// Full editor dispose/switch: stop pins and clear PCM RAM, delete source
+    /// files and PCM/seek disk caches for the closed project; peaks stay on
+    /// disk as an LRU cache within the approved peaks budget (9A.6).
     pub fn release_all(&self) {
-        self.owners.lock().ok().map(|mut owners| owners.clear());
+        let _guard = self.sync_lock.lock().ok();
+        let mut metas: HashMap<String, SourceMeta> = HashMap::new();
+        if let Ok(open) = self.open.lock() {
+            for (id, item) in open.iter() {
+                metas.insert(id.clone(), item.meta.clone());
+            }
+        }
+        if let Ok(reg) = self.registry.lock() {
+            for (id, slot) in reg.iter() {
+                if let Ok(record) = slot.lock() {
+                    metas.entry(id.clone()).or_insert_with(|| record.meta.clone());
+                }
+            }
+        }
+        let ref_ids: Vec<String> = self
+            .source_refs
+            .lock()
+            .map(|refs| refs.keys().cloned().collect())
+            .unwrap_or_default();
+        if let Ok(mut owners) = self.owners.lock() {
+            owners.clear();
+        }
         if let Ok(mut mem) = self.pcm_mem.lock() {
             mem.clear();
         }
-        self.disk.clear_pins();
         if let Ok(mut open) = self.open.lock() {
             open.clear();
         }
         if let Ok(mut reg) = self.registry.lock() {
             reg.clear();
         }
-        self.source_cache.unpin_all();
+        if let Ok(mut refs) = self.source_refs.lock() {
+            refs.clear();
+        }
+        for (id, meta) in &metas {
+            self.disk.remove_source_pcm_and_seek(id);
+            self.source_cache.discard(meta);
+        }
+        for id in ref_ids {
+            if !metas.contains_key(&id) {
+                self.disk.remove_source_pcm_and_seek(&id);
+            }
+        }
+        self.source_cache.clear_refs();
+        self.disk.clear_pins();
     }
 
     pub fn open_source(&self, source_id: &str) -> Result<OpenSourceResult, AeError> {
@@ -463,7 +654,12 @@ impl AudioEditorCore {
         // Validate cached source (size + md5 when complete); mismatches are
         // discarded so stale/corrupt bytes are never opened.
         self.source_cache.validate_for_open(&record)?;
-        self.source_cache.pin(&record.meta, true);
+        // File version changed -> rebuild every derived cache under the new key.
+        self.disk.purge_other_versions(
+            source_id,
+            record.meta.size_bytes,
+            &record.meta.md5,
+        );
         // Seek index cache (keyed by id/size/md5) in the budgeted disk cache.
         let cached = self
             .disk
@@ -505,6 +701,13 @@ impl AudioEditorCore {
         {
             if decode_peaks_header(&bytes).is_some() && peaks.load_base_peaks(&bytes) {
                 peaks_cached = true;
+            } else {
+                // Header/sample-rate/channel mismatch: stale key content must
+                // not be used and must not stay on disk.
+                let path = self
+                    .disk
+                    .peaks_path(source_id, final_info.size_bytes, &final_info.md5);
+                self.disk.remove_entry(&path);
             }
         }
         let peaks_pinned = AtomicBool::new(false);
@@ -627,69 +830,72 @@ impl AudioEditorCore {
                 .clone()
         };
         let _guard = inflight_lock.lock().ok()?;
-        if let Ok(mut cache) = self.pcm_mem.lock() {
-            if let Some(c) = cache.get(&key) {
+        let decoded = (|| -> Option<Arc<DecodedChunk>> {
+            if let Ok(mut cache) = self.pcm_mem.lock() {
+                if let Some(c) = cache.get(&key) {
+                    return Some(c);
+                }
+            }
+            if let Some(c) = self.disk.read_chunk(
+                source_id,
+                open.info.size_bytes,
+                &open.info.md5,
+                chunk_index,
+                open.info.sample_rate,
+                open.info.channels,
+            ) {
+                if let Ok(mut cache) = self.pcm_mem.lock() {
+                    cache.insert(key.clone(), c.clone());
+                }
                 return Some(c);
             }
-        }
-        if let Some(c) = self.disk.read_chunk(
-            source_id,
-            open.info.size_bytes,
-            &open.info.md5,
-            chunk_index,
-            open.info.sample_rate,
-            open.info.channels,
-        ) {
-            if let Ok(mut cache) = self.pcm_mem.lock() {
-                cache.insert(key, c.clone());
+            if !Self::chunk_ready(&open, chunk_index) {
+                return None;
             }
-            return Some(c);
-        }
-        if !Self::chunk_ready(&open, chunk_index) {
-            return None;
-        }
-        let sr = open.info.sample_rate.max(1);
-        let start_frame = chunk_index.saturating_mul(u64::from(sr));
-        if open.info.duration_frames > 0 && start_frame >= open.info.duration_frames {
-            return None;
-        }
-        let record = open.record_snapshot().ok()?;
-        let chunk = match decode_one_second_chunk(&record.path, chunk_index, sr) {
-            Ok(c) => Arc::new(c),
-            Err(err) => {
+            let sr = open.info.sample_rate.max(1);
+            let start_frame = chunk_index.saturating_mul(u64::from(sr));
+            if open.info.duration_frames > 0 && start_frame >= open.info.duration_frames {
+                return None;
+            }
+            let record = open.record_snapshot().ok()?;
+            let chunk = match decode_one_second_chunk(&record.path, chunk_index, sr) {
+                Ok(c) => Arc::new(c),
+                Err(err) => {
+                    log::warn!(
+                        "[audio_editor] decode failed (source={}, chunk={}, code={})",
+                        source_id,
+                        chunk_index,
+                        err.code
+                    );
+                    return None;
+                }
+            };
+            if let Ok(mut peaks) = open.peaks.lock() {
+                peaks.insert_chunk(&chunk);
+            }
+            if let Err(err) = self.disk.write_chunk(
+                source_id,
+                open.info.size_bytes,
+                &open.info.md5,
+                chunk_index,
+                &chunk,
+            ) {
                 log::warn!(
-                    "[audio_editor] decode failed (source={}, chunk={}, code={})",
+                    "[audio_editor] PCM disk cache write failed (source={}, chunk={}, code={})",
                     source_id,
                     chunk_index,
                     err.code
                 );
-                return None;
             }
-        };
-        if let Ok(mut peaks) = open.peaks.lock() {
-            peaks.insert_chunk(&chunk);
-        }
-        if let Err(err) = self.disk.write_chunk(
-            source_id,
-            open.info.size_bytes,
-            &open.info.md5,
-            chunk_index,
-            &chunk,
-        ) {
-            log::warn!(
-                "[audio_editor] PCM disk cache write failed (source={}, chunk={}, code={})",
-                source_id,
-                chunk_index,
-                err.code
-            );
-        }
-        if let Ok(mut cache) = self.pcm_mem.lock() {
-            cache.insert(key, chunk.clone());
-        }
+            if let Ok(mut cache) = self.pcm_mem.lock() {
+                cache.insert(key.clone(), chunk.clone());
+            }
+            Some(chunk)
+        })();
         if let Ok(mut map) = self.inflight.lock() {
-            map.remove(&format!("{source_id}:{chunk_index}"));
+            map.remove(&key);
         }
-        Some(chunk)
+        decoded
     }
 
     fn ensure_peaks_for_chunk(&self, source_id: &str, chunk_index: u64) {
@@ -890,6 +1096,37 @@ impl ChunkProvider for CoreProvider {
 }
 
 static EXPORT_SEQ: AtomicU64 = AtomicU64::new(1);
+/// Failed-upload export temp files are kept for debugging but bounded: on
+/// dispose/switch only the newest few remain.
+const EXPORT_TEMP_KEEP_FILES: usize = 3;
+
+fn cleanup_export_dir(dir: &std::path::Path, keep: usize) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, String, PathBuf)> = Vec::new();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        files.push((modified, entry.file_name().to_string_lossy().to_string(), path));
+    }
+    files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+    for (_, name, path) in files.into_iter().skip(keep) {
+        if let Err(err) = std::fs::remove_file(&path) {
+            log::warn!(
+                "[audio_editor] export temp cleanup failed ({}): {}",
+                name,
+                err
+            );
+        }
+    }
+}
 
 pub struct AudioEditorState {
     pub core: Arc<AudioEditorCore>,
@@ -900,6 +1137,7 @@ pub struct AudioEditorState {
 impl AudioEditorState {
     pub fn new(root: PathBuf, cache_dir: PathBuf) -> Self {
         let export_dir = cache_dir.join("exports");
+        cleanup_export_dir(&export_dir, EXPORT_TEMP_KEEP_FILES);
         Self {
             core: Arc::new(AudioEditorCore::new(root, cache_dir)),
             export_dir,
@@ -943,6 +1181,7 @@ impl AudioEditorState {
             handle.shutdown();
         }
         self.core.clear_memory();
+        cleanup_export_dir(&self.export_dir, EXPORT_TEMP_KEEP_FILES);
         Ok(())
     }
 }
@@ -1048,6 +1287,14 @@ pub async fn audio_editor_release_source(
 ) -> Result<(), AeError> {
     state.core.release_source(&source_id);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn audio_editor_sync_source_refs(
+    state: State<'_, AudioEditorState>,
+    refs: Vec<SourceRefCount>,
+) -> Result<SyncSourceRefsResult, AeError> {
+    state.core.sync_source_refs(&refs)
 }
 
 #[tauri::command]
@@ -1162,7 +1409,12 @@ pub async fn audio_editor_render_export(
             std::process::id()
         ));
         let provider = CoreProvider { core };
-        crate::audio_editor::export::render_export(&provider, &request, &path)
+        let result = crate::audio_editor::export::render_export(&provider, &request, &path);
+        if result.is_err() {
+            // Partial render output is useless and must not accumulate.
+            let _ = std::fs::remove_file(&path);
+        }
+        result
     })
     .await
     .map_err(|e| AeError::new("join", format!("export task failed: {e}")))?
@@ -1390,6 +1642,219 @@ mod tests {
         let _ = fs::remove_dir_all(root.parent().unwrap());
     }
 
+    fn md5_hex(bytes: &[u8]) -> String {
+        use md5::{Digest, Md5};
+        let mut h = Md5::new();
+        h.update(bytes);
+        format!("{:x}", h.finalize())
+    }
+
+    fn install_complete_source(
+        core: &AudioEditorCore,
+        meta: &SourceMeta,
+        payload: &[u8],
+    ) -> PathBuf {
+        let rec = core.source_cache.prepare(meta, DEFAULT_CHUNK_SIZE).unwrap();
+        fs::write(&rec.path, payload).unwrap();
+        let mut sidecar = rec.path.as_os_str().to_os_string();
+        sidecar.push(".chunks");
+        let bitmap = serde_json::json!({
+            "version": 1,
+            "chunkSize": rec.chunk_size,
+            "chunkCount": rec.chunk_count,
+            "sizeBytes": meta.size_bytes,
+            "md5": meta.md5,
+            "done": (0..rec.chunk_count).collect::<Vec<u32>>(),
+        });
+        fs::write(
+            PathBuf::from(sidecar),
+            serde_json::to_vec(&bitmap).unwrap(),
+        )
+        .unwrap();
+        let prepared = core.prepare(meta, None).unwrap();
+        assert!(prepared.complete);
+        rec.path
+    }
+
+    #[test]
+    fn sync_source_refs_keeps_referenced_source_and_deletes_on_last_clip() {
+        let (root, cache) = temp_dirs("refs_life");
+        let payload = wav_bytes(48000, 2, 2.0, 440.0);
+        let md5 = md5_hex(&payload);
+        let meta = SourceMeta {
+            file_id: "life-1".into(),
+            name: "life.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5,
+        };
+        let core = AudioEditorCore::new(root.clone(), cache.clone());
+        let source_file = install_complete_source(&core, &meta, &payload);
+        let info = core.open_source("life-1").unwrap();
+        assert_eq!(info.sample_rate, 48000);
+        assert!(core.decode_chunk("life-1", 0).is_some());
+        let progress = core.build_peaks_step("life-1", &[0, 1]).unwrap();
+        assert!(progress.fully_ready);
+        let peaks_path = core
+            .disk
+            .peaks_path("life-1", meta.size_bytes, &meta.md5);
+        let chunk_path = core.disk.chunk_path("life-1", meta.size_bytes, &meta.md5, 0);
+        let seek_path = core.disk.seek_path("life-1", meta.size_bytes, &meta.md5);
+        assert!(source_file.exists() && peaks_path.exists() && chunk_path.exists() && seek_path.exists());
+        core.set_view_pins("life-1", &[0]).unwrap();
+        core.sync_owner_pins("playback:clip-1", &[("life-1".into(), 0)])
+            .unwrap();
+        {
+            let mem = core.pcm_mem.lock().unwrap();
+            assert_eq!(mem.ref_count("life-1:0"), 2);
+        }
+
+        // Two clips reference the source: refcount = 2.
+        let two = core
+            .sync_source_refs(&[SourceRefCount {
+                source_id: "life-1".into(),
+                count: 2,
+            }])
+            .unwrap();
+        assert!(two.missing.is_empty());
+        assert_eq!(core.source_cache.ref_count(&meta), 2);
+        // Removing one clip keeps the source and all caches alive.
+        let one = core
+            .sync_source_refs(&[SourceRefCount {
+                source_id: "life-1".into(),
+                count: 1,
+            }])
+            .unwrap();
+        assert!(one.missing.is_empty());
+        assert_eq!(core.source_cache.ref_count(&meta), 1);
+        assert!(source_file.exists());
+        assert!(peaks_path.exists());
+        assert!(chunk_path.exists());
+        assert!(seek_path.exists());
+        assert!(core.pcm_window("life-1", 0, 10).is_ok());
+
+        // Last clip removed -> refcount 0 deletes RAM + disk immediately.
+        let none = core.sync_source_refs(&[]).unwrap();
+        assert!(none.missing.is_empty());
+        assert_eq!(core.source_cache.ref_count(&meta), 0);
+        assert_eq!(core.source_cache.entry_count(), 0);
+        assert!(!source_file.exists(), "source cache file must be deleted");
+        assert!(!peaks_path.exists(), "peaks cache file must be deleted");
+        assert!(!chunk_path.exists(), "PCM disk chunk must be deleted");
+        assert!(!seek_path.exists(), "seek cache file must be deleted");
+        assert_eq!(core.pcm_mem.lock().unwrap().used_bytes(), 0);
+        assert_eq!(core.pcm_mem.lock().unwrap().len(), 0);
+        assert_eq!(core.disk.total_bytes("pcm"), 0);
+        assert_eq!(core.disk.total_bytes("peaks"), 0);
+        assert_eq!(core.disk.total_bytes("seek"), 0);
+        assert!(core.pcm_window("life-1", 0, 10).is_err());
+
+        // Re-appearing reference (undo after deletion) is reported as missing.
+        let back = core
+            .sync_source_refs(&[SourceRefCount {
+                source_id: "life-1".into(),
+                count: 1,
+            }])
+            .unwrap();
+        assert_eq!(back.missing, vec!["life-1".to_string()]);
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn release_all_dispose_frees_pcm_ram_deletes_source_pcm_keeps_peaks() {
+        let (root, cache) = temp_dirs("dispose_life");
+        let payload = wav_bytes(48000, 2, 2.0, 330.0);
+        let md5 = md5_hex(&payload);
+        let meta = SourceMeta {
+            file_id: "dispose-1".into(),
+            name: "dispose.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5,
+        };
+        let core = AudioEditorCore::new(root.clone(), cache.clone());
+        let source_file = install_complete_source(&core, &meta, &payload);
+        core.open_source("dispose-1").unwrap();
+        assert!(core.decode_chunk("dispose-1", 0).is_some());
+        assert!(core.build_peaks_step("dispose-1", &[0, 1]).unwrap().fully_ready);
+        let peaks_path = core
+            .disk
+            .peaks_path("dispose-1", meta.size_bytes, &meta.md5);
+        let chunk_path = core
+            .disk
+            .chunk_path("dispose-1", meta.size_bytes, &meta.md5, 0);
+        let seek_path = core
+            .disk
+            .seek_path("dispose-1", meta.size_bytes, &meta.md5);
+        core.set_view_pins("dispose-1", &[0]).unwrap();
+        core.sync_source_refs(&[SourceRefCount {
+            source_id: "dispose-1".into(),
+            count: 1,
+        }])
+        .unwrap();
+
+        core.release_all();
+        assert_eq!(core.pcm_mem.lock().unwrap().used_bytes(), 0);
+        assert!(!source_file.exists(), "source deleted on dispose/switch");
+        assert!(!chunk_path.exists(), "PCM disk cache deleted on dispose");
+        assert!(!seek_path.exists(), "seek cache deleted on dispose");
+        assert!(peaks_path.exists(), "peaks stay within disk LRU budget");
+        assert!(core.disk.total_bytes("peaks") <= DEFAULT_PEAKS_DISK_BUDGET_BYTES);
+        assert!(core.pcm_window("dispose-1", 0, 10).is_err());
+
+        // Reopening the same file after dispose rebuilds source but reuses peaks.
+        let core2 = AudioEditorCore::new(root.clone(), cache.clone());
+        install_complete_source(&core2, &meta, &payload);
+        let info2 = core2.open_source("dispose-1").unwrap();
+        assert!(info2.peaks_cached, "peaks cache must survive editor close");
+        core2.release_source("dispose-1");
+        assert!(!core2.source_cache.source_path(&meta).exists());
+        assert!(!core2.disk.peaks_path("dispose-1", meta.size_bytes, &meta.md5).exists());
+        assert_eq!(core2.disk.total_bytes("peaks"), 0);
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn decode_chunk_does_not_leak_inflight_on_none() {
+        let (root, cache) = temp_dirs("inflight");
+        let payload = wav_bytes(48000, 2, 1.0, 220.0);
+        let md5 = md5_hex(&payload);
+        let meta = SourceMeta {
+            file_id: "inflight-1".into(),
+            name: "inflight.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5,
+        };
+        let core = AudioEditorCore::new(root.clone(), cache);
+        install_complete_source(&core, &meta, &payload);
+        core.open_source("inflight-1").unwrap();
+        assert!(core.decode_chunk("inflight-1", 99).is_none());
+        assert!(core.decode_chunk("inflight-1", 98).is_none());
+        assert!(
+            core.inflight.lock().unwrap().is_empty(),
+            "inflight entries must be removed on every return path"
+        );
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn dispose_cleanup_bounds_failed_export_temp_files() {
+        let (root, cache) = temp_dirs("exports_cleanup");
+        let state = AudioEditorState::new(root.clone(), cache.clone());
+        let export_dir = cache.join("exports");
+        fs::create_dir_all(&export_dir).unwrap();
+        for i in 1..=5 {
+            fs::write(export_dir.join(format!("export-{i}.mp3")), b"x").unwrap();
+        }
+        state.dispose_engine().unwrap();
+        let remaining: Vec<String> = fs::read_dir(&export_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(remaining.len(), 3, "temp exports bounded, got {remaining:?}");
+        assert!(remaining.contains(&"export-5.mp3".to_string()));
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
     #[test]
     fn prepare_resets_bitmap_when_md5_changes_or_cache_broken() {
         let (root, cache) = temp_dirs("reset");
@@ -1422,6 +1887,590 @@ mod tests {
         let reset = core.prepare(&meta, None).unwrap();
         assert!(!reset.complete);
         assert!(reset.done_chunks.is_empty());
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[cfg(windows)]
+    fn process_memory_bytes() -> (u64, u64) {
+        #[repr(C)]
+        #[derive(Default)]
+        struct ProcessMemoryCounters {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set_size: usize,
+            working_set_size: usize,
+            quota_peak_paged_pool_usage: usize,
+            quota_paged_pool_usage: usize,
+            quota_peak_non_paged_pool_usage: usize,
+            quota_non_paged_pool_usage: usize,
+            pagefile_usage: usize,
+            peak_pagefile_usage: usize,
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetCurrentProcess() -> *mut std::ffi::c_void;
+            fn GetProcessMemoryInfo(
+                process: *mut std::ffi::c_void,
+                counters: *mut ProcessMemoryCounters,
+                cb: u32,
+            ) -> i32;
+        }
+        let mut counters = ProcessMemoryCounters {
+            cb: std::mem::size_of::<ProcessMemoryCounters>() as u32,
+            ..Default::default()
+        };
+        let ok = unsafe {
+            GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) != 0
+        };
+        if ok {
+            (
+                counters.working_set_size as u64,
+                counters.peak_working_set_size as u64,
+            )
+        } else {
+            (0, 0)
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn process_memory_bytes() -> (u64, u64) {
+        (0, 0)
+    }
+
+    fn tree_bytes(path: &std::path::Path) -> u64 {
+        let Ok(read_dir) = fs::read_dir(path) else {
+            return 0;
+        };
+        let mut total = 0;
+        for entry in read_dir.flatten() {
+            let p = entry.path();
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_dir() {
+                    total += tree_bytes(&p);
+                } else if meta.is_file() {
+                    total += meta.len();
+                }
+            }
+        }
+        total
+    }
+
+    fn tree_files(path: &std::path::Path) -> usize {
+        let Ok(read_dir) = fs::read_dir(path) else {
+            return 0;
+        };
+        let mut count = 0;
+        for entry in read_dir.flatten() {
+            let p = entry.path();
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_dir() {
+                    count += tree_files(&p);
+                } else if meta.is_file() {
+                    count += 1;
+                }
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn prepare_applies_early_synced_source_refs() {
+        let (root, cache) = temp_dirs("early_refs");
+        let payload = wav_bytes(48000, 1, 1.0, 440.0);
+        let md5 = md5_hex(&payload);
+        let meta = SourceMeta {
+            file_id: "early-1".into(),
+            name: "early.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5,
+        };
+        let core = AudioEditorCore::new(root.clone(), cache);
+        // UI syncs refs before prepare/download completes.
+        let synced = core
+            .sync_source_refs(&[SourceRefCount {
+                source_id: "early-1".into(),
+                count: 1,
+            }])
+            .unwrap();
+        assert_eq!(synced.missing, vec!["early-1".to_string()]);
+        install_complete_source(&core, &meta, &payload);
+        assert_eq!(core.source_cache.ref_count(&meta), 1);
+        // Tracked source can be deleted from cache even before it was opened.
+        core.sync_source_refs(&[]).unwrap();
+        assert_eq!(core.source_cache.entry_count(), 0);
+        assert!(!core.source_cache.source_path(&meta).exists());
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn multiple_pin_owners_refcount_pcm_and_free_on_last_release() {
+        let (root, cache) = temp_dirs("owner_refs");
+        let payload = wav_bytes(48000, 2, 1.0, 440.0);
+        let md5 = md5_hex(&payload);
+        let meta = SourceMeta {
+            file_id: "own-1".into(),
+            name: "own.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5,
+        };
+        let core = AudioEditorCore::new(root.clone(), cache);
+        install_complete_source(&core, &meta, &payload);
+        core.open_source("own-1").unwrap();
+        assert!(core.decode_chunk("own-1", 0).is_some());
+        core.sync_owner_pins("view:own-1", &[("own-1".into(), 0)])
+            .unwrap();
+        core.sync_owner_pins("playback:c1", &[("own-1".into(), 0)])
+            .unwrap();
+        {
+            let mem = core.pcm_mem.lock().unwrap();
+            assert_eq!(mem.ref_count("own-1:0"), 2);
+        }
+        core.release_owner("view:own-1");
+        {
+            let mut mem = core.pcm_mem.lock().unwrap();
+            assert_eq!(mem.ref_count("own-1:0"), 1);
+            assert!(mem.get("own-1:0").is_some());
+        }
+        core.release_owner("playback:c1");
+        {
+            let mut mem = core.pcm_mem.lock().unwrap();
+            assert_eq!(mem.ref_count("own-1:0"), 0);
+            assert!(mem.get("own-1:0").is_none());
+        }
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn closed_episode_peaks_stay_within_disk_budget_lru() {
+        let payload = wav_bytes(48000, 1, 2.0, 550.0);
+        let md5 = md5_hex(&payload);
+        // First measure one compressed peaks file size with default budgets.
+        let (probe_root, probe_cache) = temp_dirs("peaks_probe");
+        let probe = AudioEditorCore::new(probe_root.clone(), probe_cache.clone());
+        let probe_meta = SourceMeta {
+            file_id: "probe".into(),
+            name: "probe.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5: md5.clone(),
+        };
+        install_complete_source(&probe, &probe_meta, &payload);
+        probe.open_source("probe").unwrap();
+        assert!(probe.build_peaks_step("probe", &[0, 1]).unwrap().fully_ready);
+        probe.release_all();
+        let one_peaks = probe.disk.total_bytes("peaks");
+        assert!(one_peaks > 0);
+        let _ = fs::remove_dir_all(probe_root.parent().unwrap());
+
+        // Budget for exactly one peaks file: closing episode N keeps only its
+        // peaks and evicts the previous one (LRU), always within budget.
+        let (root, cache) = temp_dirs("peaks_budget_loop");
+        let core = AudioEditorCore::with_budgets(
+            root.clone(),
+            cache.clone(),
+            8 * 1024 * 1024,
+            8 * 1024 * 1024,
+            8 * 1024 * 1024,
+            one_peaks,
+            1024 * 1024,
+        );
+        let mut last_peaks: Option<PathBuf> = None;
+        for i in 0..3 {
+            let id = format!("peaks-ep-{i}");
+            let meta = SourceMeta {
+                file_id: id.clone(),
+                name: "p.wav".into(),
+                size_bytes: payload.len() as u64,
+                md5: md5.clone(),
+            };
+            install_complete_source(&core, &meta, &payload);
+            core.open_source(&id).unwrap();
+            assert!(core.build_peaks_step(&id, &[0, 1]).unwrap().fully_ready);
+            let peaks_path = core.disk.peaks_path(&id, meta.size_bytes, &meta.md5);
+            assert!(peaks_path.exists());
+            core.release_all();
+            assert!(peaks_path.exists(), "latest closed episode peaks kept");
+            if let Some(prev) = last_peaks.take() {
+                assert!(!prev.exists(), "older peaks evicted by budget LRU");
+            }
+            last_peaks = Some(peaks_path);
+            assert!(
+                core.disk.total_bytes("peaks") <= one_peaks,
+                "peaks disk {} > budget {}",
+                core.disk.total_bytes("peaks"),
+                one_peaks
+            );
+        }
+        assert_eq!(core.disk.entry_count("peaks"), 1);
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    /// Phase 5 benchmark (run explicitly): 10 consecutive episodes through the
+    /// real cache/decode/peaks/edit/export/release pipeline with real fixtures.
+    /// `cargo test --lib audio_editor::tests::bench_cache_loop_10_episodes -- --ignored --nocapture`
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore]
+    async fn bench_cache_loop_10_episodes() {
+        use crate::audio_editor::engine::{EngineClip, StretchPreset};
+        use crate::audio_editor::export::{render_export, ExportOptions, ExportRenderRequest};
+        use crate::audio_editor::source::MIN_CHUNK_SIZE;
+
+        let (root, cache) = temp_dirs("bench10");
+        let export_dir = cache.join("exports");
+        fs::create_dir_all(&export_dir).unwrap();
+        let core = Arc::new(AudioEditorCore::new(root.clone(), cache.clone()));
+
+        let flac = include_bytes!("fixtures/tone.flac").to_vec();
+        let mp3 = include_bytes!("fixtures/tone.mp3").to_vec();
+        let md5_flac = md5_hex(&flac);
+        let md5_mp3 = md5_hex(&mp3);
+        let flac_len = flac.len() as u64;
+        let mp3_len = mp3.len() as u64;
+
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let base_url = format!("http://127.0.0.1:{port}");
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+        let server_thread = std::thread::spawn(move || {
+            let flac = flac;
+            let mp3 = mp3;
+            loop {
+                if stop_rx.try_recv().is_ok() {
+                    break;
+                }
+                match server.recv_timeout(Duration::from_millis(20)) {
+                    Ok(Some(req)) => {
+                        let url = req.url().to_string();
+                        let body = if url.contains("-dub") { &mp3 } else { &flac };
+                        let range = req
+                            .headers()
+                            .iter()
+                            .find(|h| {
+                                h.field.as_str().as_str().eq_ignore_ascii_case("range")
+                            })
+                            .map(|h| h.value.as_str().to_string())
+                            .unwrap_or_default();
+                        let rest = range.trim_start_matches("bytes=");
+                        let (start, end) = rest.split_once('-').unwrap_or(("0", "0"));
+                        let start: usize = start.parse().unwrap_or(0);
+                        let end: usize = end
+                            .parse()
+                            .unwrap_or(body.len().saturating_sub(1))
+                            .min(body.len().saturating_sub(1));
+                        let slice = body[start..=end].to_vec();
+                        let resp = tiny_http::Response::from_data(slice)
+                            .with_status_code(206)
+                            .with_header(
+                                tiny_http::Header::from_bytes(
+                                    &b"Content-Range"[..],
+                                    format!("bytes {start}-{end}/{}", body.len()).as_bytes(),
+                                )
+                                .unwrap(),
+                            );
+                        let _ = req.respond(resp);
+                    }
+                    Ok(None) | Err(_) => {}
+                }
+            }
+        });
+
+        let (mut baseline_ws, _) = process_memory_bytes();
+        if baseline_ws == 0 {
+            baseline_ws = 0;
+        }
+        let mut max_ws = baseline_ws;
+        let mut process_peak_ws = baseline_ws;
+        let mut max_pcm_ram = 0usize;
+        let mut max_source_disk = 0u64;
+        let mut max_pcm_disk = 0u64;
+        let mut max_peaks_disk = 0u64;
+        let mut max_seek_disk = 0u64;
+        let mut max_episode_cache_total = 0u64;
+        let mut first_episode_peak_ws = 0u64;
+        let episodes = 10usize;
+        for episode in 0..episodes {
+            let src_id = format!("bench-{episode}-src");
+            let dub_id = format!("bench-{episode}-dub");
+            let src_meta = SourceMeta {
+                file_id: src_id.clone(),
+                name: "tone.flac".into(),
+                size_bytes: flac_len,
+                md5: md5_flac.clone(),
+            };
+            let dub_meta = SourceMeta {
+                file_id: dub_id.clone(),
+                name: "tone.mp3".into(),
+                size_bytes: mp3_len,
+                md5: md5_mp3.clone(),
+            };
+            for meta in [&src_meta, &dub_meta] {
+                let downloaded = core
+                    .download_chunk_with_base(meta, Some(MIN_CHUNK_SIZE), 0, "tok", &base_url)
+                    .await
+                    .unwrap();
+                assert!(downloaded.complete);
+            }
+            core.sync_source_refs(&[
+                SourceRefCount {
+                    source_id: src_id.clone(),
+                    count: 1,
+                },
+                SourceRefCount {
+                    source_id: dub_id.clone(),
+                    count: 1,
+                },
+            ])
+            .unwrap();
+            let src_info = core.open_source(&src_id).unwrap();
+            let dub_info = core.open_source(&dub_id).unwrap();
+            for info in [&src_info, &dub_info] {
+                let sr = info.sample_rate.max(1);
+                let chunks = ((info.duration_frames + u64::from(sr) - 1) / u64::from(sr)) as u64;
+                for idx in 0..chunks {
+                    assert!(core.decode_chunk(&info.source_id, idx).is_some());
+                }
+                let indices: Vec<u64> = (0..chunks).collect();
+                let progress = core.build_peaks_step(&info.source_id, &indices).unwrap();
+                assert!(progress.fully_ready);
+                let view: Vec<u64> = indices.iter().take(2).copied().collect();
+                core.set_view_pins(&info.source_id, &view).unwrap();
+                core.sync_owner_pins(
+                    &format!("playback:clip-{}", info.source_id),
+                    &[(info.source_id.clone(), 0)],
+                )
+                .unwrap();
+            }
+            {
+                let mem = core.pcm_mem.lock().unwrap();
+                assert_eq!(mem.ref_count(&format!("{src_id}:0")), 2);
+                assert_eq!(mem.ref_count(&format!("{dub_id}:0")), 2);
+            }
+
+            let project_sr = 48000u32;
+            let clip_frames = 24000u64; // 0.5s export, keeps 10x4 formats quick
+            let config = EngineConfig {
+                sample_rate: project_sr,
+                tracks: vec![
+                    EngineTrack {
+                        id: "t-src".into(),
+                        volume_db: 0.0,
+                        muted: false,
+                        solo: false,
+                        channels: src_info.channels,
+                    },
+                    EngineTrack {
+                        id: "t-dub".into(),
+                        volume_db: 0.0,
+                        muted: false,
+                        solo: false,
+                        channels: dub_info.channels,
+                    },
+                ],
+                clips: vec![
+                    EngineClip {
+                        id: "c-src".into(),
+                        track_id: "t-src".into(),
+                        source_id: src_id.clone(),
+                        start_frame: 0,
+                        duration_frames: clip_frames,
+                        offset_frames: 0,
+                        stretch: 1.0,
+                        pitch_semitones: 0.0,
+                        source_sample_rate: src_info.sample_rate,
+                    },
+                    EngineClip {
+                        id: "c-dub".into(),
+                        track_id: "t-dub".into(),
+                        source_id: dub_id.clone(),
+                        start_frame: 0,
+                        duration_frames: clip_frames,
+                        offset_frames: 0,
+                        stretch: 1.0,
+                        pitch_semitones: 0.0,
+                        source_sample_rate: dub_info.sample_rate,
+                    },
+                ],
+                formant_compensation: false,
+                stretch_preset: StretchPreset::Speech,
+            };
+            let mut export_bytes = 0u64;
+            let mut snapped_export_peak = 0u64;
+            for (fmt, bit_depth) in [("wav", 16u32), ("flac", 24), ("mp3", 16), ("m4a", 16)] {
+                let options = ExportOptions {
+                    format: fmt.to_string(),
+                    channels: "stereo".to_string(),
+                    output_channels: 2,
+                    channel_matrix: None,
+                    sample_rate: project_sr,
+                    bit_depth,
+                    bit_rate_mode: "constant".to_string(),
+                    quality: 2,
+                    bitrate_kbps: 128,
+                    flac_level: 1,
+                };
+                let request = ExportRenderRequest {
+                    config: config.clone(),
+                    options,
+                };
+                let out_path = export_dir.join(format!("bench-{episode}-{episode}.{fmt}"));
+                let provider = CoreProvider { core: core.clone() };
+                let artifact = render_export(&provider, &request, &out_path).unwrap();
+                assert_eq!(artifact.format, fmt);
+                assert!(artifact.size_bytes > 0);
+                export_bytes += artifact.size_bytes;
+                snapped_export_peak = snapped_export_peak.max(tree_bytes(&export_dir));
+                // Success/skip deletes the temp artifact immediately.
+                let _ = fs::remove_file(&out_path);
+            }
+
+            // Release pins and take "during episode" measurements.
+            let (ws, peak_ws) = process_memory_bytes();
+            let pcm_ram_used = core.pcm_mem.lock().unwrap().used_bytes();
+            let source_disk = core.source_cache.total_bytes();
+            let pcm_disk = core.disk.total_bytes("pcm");
+            let peaks_disk = core.disk.total_bytes("peaks");
+            let seek_disk = core.disk.total_bytes("seek");
+            let actual_pcm_disk = tree_bytes(&cache.join("pcm"));
+            let actual_peaks_disk = tree_bytes(&cache.join("peaks"));
+            let actual_seek_disk = tree_bytes(&cache.join("seek"));
+            let sources_dir = root.join("sources");
+            let source_index_bytes = fs::metadata(sources_dir.join("index.json"))
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let actual_source_disk = tree_bytes(&sources_dir) - source_index_bytes;
+            let episode_total = source_disk + pcm_disk + peaks_disk + seek_disk;
+            assert_eq!(pcm_disk, actual_pcm_disk, "index matches PCM files on disk");
+            assert_eq!(peaks_disk, actual_peaks_disk, "index matches peaks files on disk");
+            assert_eq!(seek_disk, actual_seek_disk, "index matches seek files on disk");
+            assert_eq!(source_disk, actual_source_disk, "source index matches disk");
+            assert!(pcm_ram_used <= DEFAULT_PCM_MEMORY_BUDGET_BYTES);
+            assert!(pcm_disk <= DEFAULT_PCM_DISK_BUDGET_BYTES);
+            assert!(peaks_disk <= DEFAULT_PEAKS_DISK_BUDGET_BYTES);
+            assert!(seek_disk <= DEFAULT_SEEK_DISK_BUDGET_BYTES);
+            assert!(source_disk <= DEFAULT_SOURCE_DISK_BUDGET_BYTES);
+            max_ws = max_ws.max(ws);
+            process_peak_ws = process_peak_ws.max(peak_ws);
+            max_pcm_ram = max_pcm_ram.max(pcm_ram_used);
+            max_source_disk = max_source_disk.max(source_disk);
+            max_pcm_disk = max_pcm_disk.max(pcm_disk);
+            max_peaks_disk = max_peaks_disk.max(peaks_disk);
+            max_seek_disk = max_seek_disk.max(seek_disk);
+            max_episode_cache_total = max_episode_cache_total.max(episode_total);
+            if episode == 0 {
+                first_episode_peak_ws = ws;
+            }
+
+            let src_file = core.source_cache.source_path(&src_meta);
+            let dub_file = core.source_cache.source_path(&dub_meta);
+            let src_peaks = core
+                .disk
+                .peaks_path(&src_id, src_meta.size_bytes, &src_meta.md5);
+            let dub_peaks = core
+                .disk
+                .peaks_path(&dub_id, dub_meta.size_bytes, &dub_meta.md5);
+            let src_chunk = core
+                .disk
+                .chunk_path(&src_id, src_meta.size_bytes, &src_meta.md5, 0);
+            let src_seek = core
+                .disk
+                .seek_path(&src_id, src_meta.size_bytes, &src_meta.md5);
+            assert!(src_file.exists() && dub_file.exists());
+            assert!(src_peaks.exists() && src_chunk.exists() && src_seek.exists());
+
+            let mode = if episode % 2 == 0 {
+                // Deleting the last clip: refcount 0 releases everything.
+                core.sync_source_refs(&[]).unwrap();
+                assert!(!src_file.exists() && !dub_file.exists());
+                assert!(!src_peaks.exists() && !dub_peaks.exists());
+                assert!(!src_chunk.exists() && !src_seek.exists());
+                assert_eq!(core.disk.total_bytes("pcm"), 0);
+                assert_eq!(core.disk.total_bytes("seek"), 0);
+                if episode == 0 {
+                    // No earlier closed episode kept peaks -> disk is empty.
+                    assert_eq!(core.disk.total_bytes("peaks"), 0);
+                }
+                assert!(core.disk.total_bytes("peaks") <= DEFAULT_PEAKS_DISK_BUDGET_BYTES);
+                "sync-zero"
+            } else {
+                // Closing/switching the editor: release PCM RAM + source/PCM/seek
+                // disk caches; peaks stay in the disk LRU budget.
+                core.release_all();
+                assert!(!src_file.exists() && !dub_file.exists());
+                assert!(!src_chunk.exists() && !src_seek.exists());
+                assert!(src_peaks.exists(), "peaks cached across editor close");
+                assert_eq!(core.disk.total_bytes("pcm"), 0);
+                assert_eq!(core.disk.total_bytes("seek"), 0);
+                assert!(core.disk.total_bytes("peaks") <= DEFAULT_PEAKS_DISK_BUDGET_BYTES);
+                "dispose"
+            };
+            assert_eq!(core.pcm_mem.lock().unwrap().used_bytes(), 0);
+            assert_eq!(core.pcm_mem.lock().unwrap().len(), 0);
+            assert_eq!(core.source_cache.entry_count(), 0);
+            assert_eq!(core.source_cache.total_bytes(), 0);
+            assert!(core.inflight.lock().unwrap().is_empty());
+            let (after_ws, _) = process_memory_bytes();
+            let after_source = core.source_cache.total_bytes();
+            let after_pcm = core.disk.total_bytes("pcm");
+            let after_peaks = core.disk.total_bytes("peaks");
+            let after_seek = core.disk.total_bytes("seek");
+            let after_total = after_source + after_pcm + after_peaks + after_seek;
+            eprintln!(
+                "episode {:02}: during ws={} MiB pcm_ram={} B source={} B pcm_disk={} B peaks={} B seek={} B total={} B export_bytes={} B export_dir_peak={} B | release={} after ws={} MiB source={} B pcm_disk={} B peaks={} B seek={} B total={} B",
+                episode,
+                ws / (1024 * 1024),
+                pcm_ram_used,
+                source_disk,
+                pcm_disk,
+                peaks_disk,
+                seek_disk,
+                episode_total,
+                export_bytes,
+                snapped_export_peak,
+                mode,
+                after_ws / (1024 * 1024),
+                after_source,
+                after_pcm,
+                after_peaks,
+                after_seek,
+                after_total
+            );
+            assert!(after_source == 0 && after_pcm == 0 && after_seek == 0);
+        }
+
+        let _ = stop_tx.send(());
+        let _ = server_thread.join();
+        let (final_ws, _) = process_memory_bytes();
+        let final_peaks = core.disk.total_bytes("peaks");
+        let final_peaks_files = tree_files(&cache.join("peaks"));
+        let final_cache_files = tree_files(&cache);
+        core.release_all();
+        // After final dispose source files gone; peaks still within budget.
+        assert_eq!(core.source_cache.total_bytes(), 0);
+        assert_eq!(core.disk.total_bytes("pcm"), 0);
+        assert_eq!(core.disk.total_bytes("seek"), 0);
+        assert!(final_peaks <= DEFAULT_PEAKS_DISK_BUDGET_BYTES);
+        eprintln!(
+            "BENCH SUMMARY episodes={} baseline_ws={} MiB final_ws={} MiB max_ws={} MiB episode0_ws={} MiB process_peak_ws={} MiB max_pcm_ram={} B max_source_disk={} B max_pcm_disk={} B max_peaks_disk={} B max_seek_disk={} B max_episode_cache_total={} B final_peaks_disk={} B final_peaks_files={} total_cache_files_before_cleanup={} budgets_pcm_ram={} pcm_disk={} peaks_disk={} seek_disk={} source_disk={}",
+            episodes,
+            baseline_ws / (1024 * 1024),
+            final_ws / (1024 * 1024),
+            max_ws / (1024 * 1024),
+            first_episode_peak_ws / (1024 * 1024),
+            process_peak_ws / (1024 * 1024),
+            max_pcm_ram,
+            max_source_disk,
+            max_pcm_disk,
+            max_peaks_disk,
+            max_seek_disk,
+            max_episode_cache_total,
+            final_peaks,
+            final_peaks_files,
+            final_cache_files,
+            DEFAULT_PCM_MEMORY_BUDGET_BYTES,
+            DEFAULT_PCM_DISK_BUDGET_BYTES,
+            DEFAULT_PEAKS_DISK_BUDGET_BYTES,
+            DEFAULT_SEEK_DISK_BUDGET_BYTES,
+            DEFAULT_SOURCE_DISK_BUDGET_BYTES
+        );
         let _ = fs::remove_dir_all(root.parent().unwrap());
     }
 }

@@ -75,7 +75,9 @@ import {
   engineUpdateTracks,
   openSource,
   renderExport,
+  syncSourceRefs,
   type OpenSourceInfo,
+  type SourceRefCount,
 } from "../../audioEditor/native";
 import { buildEngineConfig, buildEpisodeEdl } from "../../audioEditor/project";
 import {
@@ -230,6 +232,10 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const waveformStartAtRef = useRef<number>(0);
   const buildQueueRef = useRef<Map<string, number[]>>(new Map());
   const buildBusyRef = useRef<Set<string>>(new Set());
+  const sourceMetasRef = useRef<Record<string, SourceMeta>>({});
+  const lastSourceRefsKeyRef = useRef("");
+  const restoringSourcesRef = useRef<Set<string>>(new Set());
+  const sourceRefsChainRef = useRef<Promise<void>>(Promise.resolve());
 
   const sourceRuntime = useMemo(() => toSourceRuntime(sources), [sources]);
 
@@ -454,51 +460,142 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     [],
   );
 
-  const schedulePeakBuild = (sourceId: string): void => {
-    if (buildBusyRef.current.has(sourceId)) return;
-    buildBusyRef.current.add(sourceId);
-    void (async () => {
-      try {
-        while (!loadAbortRef.current?.signal.aborted) {
-          const queue = buildQueueRef.current.get(sourceId) ?? [];
-          if (queue.length === 0) break;
-          const batch = queue.splice(0, PEAK_BUILD_BATCH);
-          buildQueueRef.current.set(sourceId, queue);
-          const progress = await buildPeaksStep(sourceId, batch);
-          setWaveformVersion((v) => v + 1);
-          if (progress.fullyReady) {
-            waveformDoneRef.current.add(sourceId);
+  const schedulePeakBuild = useCallback((sourceId: string): void => {
+    const schedule = (id: string): void => {
+      if (buildBusyRef.current.has(id)) return;
+      buildBusyRef.current.add(id);
+      void (async () => {
+        try {
+          while (!loadAbortRef.current?.signal.aborted) {
+            const queue = buildQueueRef.current.get(id) ?? [];
+            if (queue.length === 0) break;
+            const batch = queue.splice(0, PEAK_BUILD_BATCH);
+            buildQueueRef.current.set(id, queue);
+            const progress = await buildPeaksStep(id, batch);
+            setWaveformVersion((v) => v + 1);
+            if (progress.fullyReady) {
+              waveformDoneRef.current.add(id);
+            }
+          }
+        } catch (err) {
+          void captureError({
+            level: "warn",
+            source: "audioEditorWaveform",
+            message: `peaks-build-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          });
+        } finally {
+          buildBusyRef.current.delete(id);
+          const remaining = buildQueueRef.current.get(id) ?? [];
+          if (remaining.length > 0 && !loadAbortRef.current?.signal.aborted) {
+            schedule(id);
           }
         }
-      } catch (err) {
+        const expectedSources = Object.keys(sourcesRef.current);
+        if (
+          expectedSources.length > 0 &&
+          expectedSources.every((sid) => waveformDoneRef.current.has(sid))
+        ) {
+          const elapsed = Math.round(
+            performance.now() - waveformStartAtRef.current,
+          );
+          setLoadMetrics((prev) =>
+            prev.waveformReadyMs === undefined
+              ? { ...prev, waveformReadyMs: elapsed }
+              : prev,
+          );
+        }
+      })();
+    };
+    schedule(sourceId);
+  }, []);
+
+  const restoreSource = useCallback(
+    async (meta: SourceMeta): Promise<void> => {
+      const sourceId = meta.fileId;
+      if (restoringSourcesRef.current.has(sourceId)) return;
+      restoringSourcesRef.current.add(sourceId);
+      try {
+        const resolveToken = async (force: boolean): Promise<string | null> => {
+          try {
+            const fresh = await getValidToken(force);
+            if (fresh) return fresh;
+          } catch {
+            // fall through to prop token
+          }
+          if (!force && token) return token;
+          return null;
+        };
+        sessionsRef.current = sessionsRef.current.filter(
+          (session) => session.meta.fileId !== sourceId,
+        );
+        const session = new SourceDownloadSession(
+          meta,
+          {
+            getToken: resolveToken,
+            onChunkDone: (idx) => {
+              const queue = buildQueueRef.current.get(sourceId) ?? [];
+              queue.push(idx);
+              buildQueueRef.current.set(sourceId, queue);
+              setWaveformVersion((v) => v + 1);
+              schedulePeakBuild(sourceId);
+            },
+          },
+          AUDIO_DOWNLOAD_CHUNK_SIZE,
+        );
+        sessionsRef.current = [...sessionsRef.current, session];
+        const prepared = await session.ensurePrepared();
+        const run = session.start();
+        await session.waitForChunks(
+          headerChunksFor(meta.name, prepared.chunkCount),
+        );
+        if (session.isCancelled()) return;
+        const info = await openSource(sourceId);
+        sourcesRef.current = { ...sourcesRef.current, [sourceId]: info };
+        lastSourceRefsKeyRef.current = "";
+        setSources(sourcesRef.current);
+        await run.catch(() => undefined);
+      } catch (err: unknown) {
         void captureError({
           level: "warn",
-          source: "audioEditorWaveform",
-          message: `peaks-build-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          source: "audioEditorCache",
+          message: `restore-source-failed (${sourceId}): ${err instanceof Error ? err.message : "unknown"}`,
         });
       } finally {
-        buildBusyRef.current.delete(sourceId);
-        const remaining = buildQueueRef.current.get(sourceId) ?? [];
-        if (remaining.length > 0 && !loadAbortRef.current?.signal.aborted) {
-          schedulePeakBuild(sourceId);
-        }
+        restoringSourcesRef.current.delete(sourceId);
       }
-      const expectedSources = Object.keys(sourcesRef.current);
-      if (
-        expectedSources.length > 0 &&
-        expectedSources.every((id) => waveformDoneRef.current.has(id))
-      ) {
-        const elapsed = Math.round(
-          performance.now() - waveformStartAtRef.current,
-        );
-        setLoadMetrics((prev) =>
-          prev.waveformReadyMs === undefined
-            ? { ...prev, waveformReadyMs: elapsed }
-            : prev,
-        );
-      }
-    })();
-  };
+    },
+    [schedulePeakBuild, token],
+  );
+
+  // Serialize ref sync calls so rapid edits arrive at the backend in order.
+  const queueSourceRefsSync = useCallback(
+    (
+      refs: readonly SourceRefCount[],
+      handleMissing: boolean,
+    ): Promise<void> => {
+      const next = sourceRefsChainRef.current
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            const result = await syncSourceRefs(refs);
+            if (!handleMissing) return;
+            for (const sourceId of result.missing) {
+              const meta = sourceMetasRef.current[sourceId];
+              if (meta) void restoreSource(meta);
+            }
+          } catch (err: unknown) {
+            void captureError({
+              level: "warn",
+              source: "audioEditorCache",
+              message: `source-refs-sync-failed: ${err instanceof Error ? err.message : "unknown"}`,
+            });
+          }
+        });
+      sourceRefsChainRef.current = next;
+      return next;
+    },
+    [restoreSource],
+  );
 
   const handleOpenEpisode = async (
     entry: EpisodeEntry,
@@ -510,6 +607,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     buildQueueRef.current.clear();
     buildBusyRef.current.clear();
     waveformDoneRef.current.clear();
+    restoringSourcesRef.current.clear();
     enginePollRef.current = null;
     setIsPlaying(false);
     setProjectReady(false);
@@ -552,6 +650,18 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       }
       const sourceMeta = toSourceMeta(files.source);
       const dubMeta = toSourceMeta(files.dub);
+      sourceMetasRef.current = {
+        [sourceMeta.fileId]: sourceMeta,
+        [dubMeta.fileId]: dubMeta,
+      };
+      // Register the clip reference count before downloading so the source
+      // cache cannot LRU-evict files while they are being loaded.
+      const earlyRefs = [
+        { sourceId: sourceMeta.fileId, count: 1 },
+        { sourceId: dubMeta.fileId, count: 1 },
+      ].sort((a, b) => a.sourceId.localeCompare(b.sourceId));
+      await queueSourceRefsSync(earlyRefs, false);
+      if (isSignalAborted(controller.signal)) return;
       const onChunkDone = (sourceId: string) => (idx: number) => {
         const queue = buildQueueRef.current.get(sourceId) ?? [];
         queue.push(idx);
@@ -652,6 +762,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       };
       sourcesRef.current = nextSources;
       setSources(nextSources);
+      lastSourceRefsKeyRef.current = "";
       setEdl(nextEdl);
       edlRef.current = nextEdl;
       episodeNumberRef.current = entry.episode;
@@ -892,6 +1003,23 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       },
     );
   }, [clipsSignature, projectReady]);
+
+  // Keep backend source cache refcounts synced with the EDL clip references.
+  useEffect(() => {
+    const counts = new Map<string, number>();
+    for (const clip of edl.clips) {
+      if (!clip.sourceId) continue;
+      counts.set(clip.sourceId, (counts.get(clip.sourceId) ?? 0) + 1);
+    }
+    const refs = [...counts.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([sourceId, count]) => ({ sourceId, count }));
+    const key = JSON.stringify(refs);
+    if (key === lastSourceRefsKeyRef.current) return;
+    if (refs.length === 0 && lastSourceRefsKeyRef.current === "") return;
+    lastSourceRefsKeyRef.current = key;
+    void queueSourceRefsSync(refs, true);
+  }, [edl, queueSourceRefsSync, sources]);
 
   // Stop audio and release engine/PCM/threads when leaving the editor.
   useEffect(() => {
