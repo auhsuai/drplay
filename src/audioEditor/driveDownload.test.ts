@@ -138,6 +138,34 @@ describe("SourceDownloadSession Range chunk scheduling", () => {
     expect(session.isComplete()).toBe(true);
   });
 
+  it("start resolves immediately when prepare reports a complete cached source", async () => {
+    const invoke = vi.fn((cmd: string) => {
+      if (cmd === "audio_editor_prepare_source") {
+        return Promise.resolve({
+          fileId: "f",
+          path: "p",
+          chunkSize: AUDIO_DOWNLOAD_CHUNK_SIZE,
+          chunkCount: 2,
+          doneChunks: [0, 1],
+          complete: true,
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${cmd}`));
+    });
+    const session = new SourceDownloadSession(
+      { ...meta, fileId: "f", sizeBytes: 100 },
+      {
+        invoke: invoke as never,
+        getToken: () => Promise.resolve("tok"),
+        sleep: () => Promise.resolve(),
+      },
+    );
+    await expect(session.start()).resolves.toBeUndefined();
+    expect(session.isComplete()).toBe(true);
+    // A second call also resolves (startPromise is settled).
+    await expect(session.start()).resolves.toBeUndefined();
+  });
+
   it("cancels remaining chunks and prioritizes a playhead chunk", async () => {
     const requested: number[] = [];
     const releases: (() => void)[] = [];

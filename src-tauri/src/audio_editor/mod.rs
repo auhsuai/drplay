@@ -6,6 +6,7 @@ pub mod decode;
 pub mod engine;
 pub mod export;
 pub mod pcm_cache;
+pub mod project_store;
 pub mod source;
 
 use std::collections::{HashMap, HashSet};
@@ -1130,6 +1131,7 @@ fn cleanup_export_dir(dir: &std::path::Path, keep: usize) {
 
 pub struct AudioEditorState {
     pub core: Arc<AudioEditorCore>,
+    project_root: PathBuf,
     export_dir: PathBuf,
     engine: Mutex<Option<Arc<EngineHandle>>>,
 }
@@ -1139,6 +1141,7 @@ impl AudioEditorState {
         let export_dir = cache_dir.join("exports");
         cleanup_export_dir(&export_dir, EXPORT_TEMP_KEEP_FILES);
         Self {
+            project_root: root.clone(),
             core: Arc::new(AudioEditorCore::new(root, cache_dir)),
             export_dir,
             engine: Mutex::new(None),
@@ -1418,6 +1421,27 @@ pub async fn audio_editor_render_export(
     })
     .await
     .map_err(|e| AeError::new("join", format!("export task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn audio_editor_save_project(
+    state: State<'_, AudioEditorState>,
+    project_json: String,
+) -> Result<(), AeError> {
+    let root = state.project_root.clone();
+    tokio::task::spawn_blocking(move || project_store::save_project(&root, &project_json))
+        .await
+        .map_err(|e| AeError::new("join", format!("save project task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn audio_editor_load_project(
+    state: State<'_, AudioEditorState>,
+) -> Result<project_store::ProjectLoadResult, AeError> {
+    let root = state.project_root.clone();
+    tokio::task::spawn_blocking(move || project_store::load_project(&root))
+        .await
+        .map_err(|e| AeError::new("join", format!("load project task failed: {e}")))?
 }
 
 #[tauri::command]
@@ -2276,6 +2300,7 @@ mod tests {
                         stretch: 1.0,
                         pitch_semitones: 0.0,
                         source_sample_rate: src_info.sample_rate,
+                        formant_compensation: None,
                     },
                     EngineClip {
                         id: "c-dub".into(),
@@ -2287,6 +2312,7 @@ mod tests {
                         stretch: 1.0,
                         pitch_semitones: 0.0,
                         source_sample_rate: dub_info.sample_rate,
+                        formant_compensation: None,
                     },
                 ],
                 formant_compensation: false,

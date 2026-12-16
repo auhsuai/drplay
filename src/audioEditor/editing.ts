@@ -91,6 +91,12 @@ export function clipSpeedPercent(clip: Pick<Clip, "stretch">): number {
   return 100 / clipStretch(clip);
 }
 
+/** Exact speed value for inputs (up to 3 decimals, like auda clip speed). */
+export function formatSpeedPercentValue(percent: number): string {
+  if (!Number.isFinite(percent)) return "100";
+  return String(Math.round(percent * 1000) / 1000);
+}
+
 export function isStretchOutOfQualityRange(
   clip: Pick<Clip, "stretch">,
 ): boolean {
@@ -153,6 +159,12 @@ export function validateEdl(edl: Edl): string[] {
       !Number.isFinite(clip.pitchSemitones)
     ) {
       errors.push(`clip ${clip.id} has invalid pitch`);
+    }
+    if (
+      clip.formantCompensation !== undefined &&
+      typeof clip.formantCompensation !== "boolean"
+    ) {
+      errors.push(`clip ${clip.id} has invalid formant compensation`);
     }
     const total = clipSourceTotalFrames(clip, edl);
     if (total !== null && Number.isFinite(stretch) && stretch > 0) {
@@ -747,6 +759,349 @@ export function changePitch(
     clips.push(clip);
   }
   return changed ? { ...edl, clips } : edl;
+}
+
+export interface ClipPitchSpeedSettings {
+  semitones: number;
+  cents: number;
+  /** Playback speed percentage (100 = original). */
+  speedPercent: number;
+  formantCompensation: boolean;
+}
+
+export const MIN_CLIP_SPEED_PERCENT = 1;
+export const MAX_CLIP_SPEED_PERCENT = 1000;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * Return a copy of the clip at the new playback speed. The source span stays
+ * the same, so speed 200% halves the timeline duration (auda semantics).
+ */
+function clipWithSpeedPercent(
+  edl: Edl,
+  clip: Clip,
+  speedPercent: number,
+): Clip | null {
+  if (!isFiniteNumber(speedPercent) || speedPercent <= 0) return null;
+  const newStretch = 100 / speedPercent;
+  if (!Number.isFinite(newStretch) || newStretch <= 0) return null;
+  const oldStretch = clipStretch(clip);
+  if (Math.abs(newStretch - oldStretch) < STRETCH_EPSILON) {
+    return { ...clip, stretch: newStretch };
+  }
+  const srcRate = sourceRateFor(edl, clip);
+  const sourceEnd = clipSourceEndFrame(clip, edl);
+  const sourceSpan = Number(sourceEnd - clip.offsetFrames);
+  let nextDuration: number;
+  if (sourceSpan > 0 && srcRate > 0) {
+    // Floor keeps the mapped source end inside the original span (invariant).
+    nextDuration = Math.floor(
+      (sourceSpan * edl.sampleRate * newStretch) / srcRate,
+    );
+  } else {
+    nextDuration = Math.round(
+      (Number(clip.durationFrames) * newStretch) / oldStretch,
+    );
+  }
+  if (!Number.isFinite(nextDuration) || nextDuration < 1) nextDuration = 1;
+  return {
+    ...clip,
+    stretch: newStretch,
+    durationFrames: BigInt(Math.round(nextDuration)),
+  };
+}
+
+/** Set one clip's exact playback speed percentage as an undoable EDL edit. */
+export function setClipSpeedPercent(
+  edl: Edl,
+  clipId: string,
+  speedPercent: number,
+): Edl {
+  const clip = edl.clips.find((c) => c.id === clipId);
+  if (!clip) return edl;
+  const nextClip = clipWithSpeedPercent(edl, clip, speedPercent);
+  if (!nextClip) return edl;
+  if (
+    nextClip.durationFrames === clip.durationFrames &&
+    Math.abs(clipStretch(nextClip) - clipStretch(clip)) < STRETCH_EPSILON
+  ) {
+    return edl;
+  }
+  return replaceClip(edl, clipId, () => nextClip) ?? edl;
+}
+
+/**
+ * Apply the Pitch and speed dialog values to every selected clip as one edit:
+ * semitones + cents shift pitch (length unaffected), speed percent scales
+ * timeline length keeping source span, and Optimize for voice sets formant
+ * compensation per clip.
+ */
+export function applyPitchAndSpeed(
+  edl: Edl,
+  clipIds: readonly string[],
+  settings: ClipPitchSpeedSettings,
+): Edl {
+  const { semitones, cents, speedPercent, formantCompensation } = settings;
+  if (
+    !isFiniteNumber(semitones) ||
+    !isFiniteNumber(cents) ||
+    !isFiniteNumber(speedPercent) ||
+    speedPercent <= 0 ||
+    !Number.isFinite(semitones + cents / 100)
+  ) {
+    return edl;
+  }
+  const wanted = new Set(clipIds);
+  const ids = filterSelected(edl, clipIds).filter((id) => wanted.has(id));
+  if (ids.length === 0) return edl;
+  const pitch = semitones + cents / 100;
+  let current = edl;
+  for (const id of ids) {
+    const clip = current.clips.find((c) => c.id === id);
+    if (!clip) continue;
+    const withSpeed = clipWithSpeedPercent(current, clip, speedPercent);
+    if (!withSpeed) continue;
+    const nextClip: Clip = {
+      ...withSpeed,
+      pitchSemitones: pitch,
+      formantCompensation,
+    };
+    const unchanged =
+      Math.abs(clipPitch(clip) - pitch) < PITCH_EPSILON &&
+      (clip.formantCompensation ?? false) === formantCompensation &&
+      nextClip.durationFrames === clip.durationFrames &&
+      Math.abs(clipStretch(nextClip) - clipStretch(clip)) < STRETCH_EPSILON;
+    if (unchanged) continue;
+    const replaced = replaceClip(current, id, () => nextClip);
+    if (replaced) current = replaced;
+  }
+  return current;
+}
+
+export interface TrackSetup {
+  format: string;
+  channels: number;
+  sampleRate: number;
+  bitDepth: number | null;
+}
+
+const VALID_TRACK_BIT_DEPTHS = new Set([16, 24, 32]);
+const DEFAULT_TRACK_CHANNELS = 2;
+const DEFAULT_TRACK_BIT_DEPTH = 24;
+const MIN_TRACK_SAMPLE_RATE = 1000;
+const MAX_TRACK_SAMPLE_RATE = 384000;
+const MAX_TRACK_CHANNELS = 8;
+
+function trackClipsEndFrame(edl: Edl, trackId: string): Frame {
+  let max: Frame = 0n;
+  for (const clip of edl.clips) {
+    if (clip.trackId !== trackId) continue;
+    const end = clip.startFrame + clip.durationFrames;
+    if (end > max) max = end;
+  }
+  return max;
+}
+
+function resolvedTrackFormat(edl: Edl, track: Track): AudioFormatInfo {
+  if (track.format) return track.format;
+  return {
+    format: "wav",
+    channels: DEFAULT_TRACK_CHANNELS,
+    sampleRate: edl.sampleRate,
+    bitDepth: DEFAULT_TRACK_BIT_DEPTH,
+    durationFrames: trackClipsEndFrame(edl, track.id),
+    sizeBytes: 0,
+    md5: "",
+  };
+}
+
+function replaceTrackFormat(
+  edl: Edl,
+  trackId: string,
+  nextFormat: AudioFormatInfo,
+): Edl {
+  return {
+    ...edl,
+    tracks: edl.tracks.map((track) =>
+      track.id === trackId ? { ...track, format: nextFormat } : track,
+    ),
+  };
+}
+
+function scaledFormatDuration(
+  format: AudioFormatInfo,
+  newSampleRate: number,
+): Frame {
+  if (format.sampleRate <= 0 || format.sampleRate === newSampleRate) {
+    return format.durationFrames;
+  }
+  return BigInt(
+    Math.round(
+      (Number(format.durationFrames) * newSampleRate) / format.sampleRate,
+    ),
+  );
+}
+
+export function renameTrack(edl: Edl, trackId: string, name: string): Edl {
+  const trimmed = name.trim();
+  if (!trimmed) return edl;
+  const track = findTrack(edl, trackId);
+  if (!track || track.name === trimmed) return edl;
+  return {
+    ...edl,
+    tracks: edl.tracks.map((t) =>
+      t.id === trackId ? { ...t, name: trimmed } : t,
+    ),
+  };
+}
+
+function uniqueTrackName(edl: Edl, base: string): string {
+  const names = new Set(edl.tracks.map((t) => t.name));
+  if (!names.has(base)) return base;
+  let suffix = 2;
+  while (names.has(`${base} ${String(suffix)}`)) suffix++;
+  return `${base} ${String(suffix)}`;
+}
+
+export function duplicateTrack(edl: Edl, trackId: string): Edl {
+  const track = findTrack(edl, trackId);
+  if (!track) return edl;
+  const index = edl.tracks.findIndex((t) => t.id === trackId);
+  const usedTracks = new Set(edl.tracks.map((t) => t.id));
+  const newTrackId = uniqueId(`${trackId}~copy`, usedTracks);
+  const newTrack: Track = {
+    ...track,
+    id: newTrackId,
+    name: uniqueTrackName(edl, `${track.name} copy`),
+    ...(track.format ? { format: { ...track.format } } : {}),
+  };
+  const usedClips = new Set(edl.clips.map((c) => c.id));
+  const clonedClips: Clip[] = edl.clips
+    .filter((clip) => clip.trackId === trackId)
+    .map((clip) => ({
+      ...clip,
+      id: uniqueId(`${clip.id}~copy`, usedClips),
+      trackId: newTrackId,
+      ...(clip.sourceFormat ? { sourceFormat: { ...clip.sourceFormat } } : {}),
+    }));
+  const tracks = [...edl.tracks];
+  tracks.splice(index + 1, 0, newTrack);
+  return {
+    ...edl,
+    tracks,
+    clips: [...edl.clips, ...clonedClips],
+  };
+}
+
+export function deleteTrack(edl: Edl, trackId: string): Edl {
+  const index = edl.tracks.findIndex((t) => t.id === trackId);
+  if (index < 0) return edl;
+  const tracks = edl.tracks.filter((t) => t.id !== trackId);
+  const clips = edl.clips.filter((clip) => clip.trackId !== trackId);
+  let selectedTrackId = edl.selectedTrackId;
+  if (selectedTrackId === trackId) {
+    selectedTrackId =
+      tracks[index]?.id ?? tracks[index - 1]?.id ?? tracks[0]?.id ?? null;
+  }
+  return {
+    ...edl,
+    tracks,
+    clips,
+    selectedTrackId,
+    selectedClipIds: filterSelected({ ...edl, clips }, edl.selectedClipIds),
+  };
+}
+
+/** Track menu Format: 16/24-bit PCM or 32-bit Float (auda sample format). */
+export function setTrackSampleFormat(
+  edl: Edl,
+  trackId: string,
+  bitDepth: number,
+): Edl {
+  const track = findTrack(edl, trackId);
+  if (!track || !VALID_TRACK_BIT_DEPTHS.has(bitDepth)) return edl;
+  const base = resolvedTrackFormat(edl, track);
+  const nextFormatName =
+    (base.format === "wav" || base.format === "flac") &&
+    !(base.format === "flac" && bitDepth === 32)
+      ? base.format
+      : "wav";
+  if (base.format === nextFormatName && base.bitDepth === bitDepth) return edl;
+  return replaceTrackFormat(edl, trackId, {
+    ...base,
+    format: nextFormatName,
+    bitDepth,
+  });
+}
+
+/** Track menu Rate / Resample track: change the track's project sample rate. */
+export function setTrackSampleRate(
+  edl: Edl,
+  trackId: string,
+  sampleRate: number,
+): Edl {
+  if (
+    !Number.isInteger(sampleRate) ||
+    sampleRate < MIN_TRACK_SAMPLE_RATE ||
+    sampleRate > MAX_TRACK_SAMPLE_RATE
+  ) {
+    return edl;
+  }
+  const track = findTrack(edl, trackId);
+  if (!track) return edl;
+  const base = resolvedTrackFormat(edl, track);
+  if (base.sampleRate === sampleRate) return edl;
+  return replaceTrackFormat(edl, trackId, {
+    ...base,
+    sampleRate,
+    durationFrames: scaledFormatDuration(base, sampleRate),
+  });
+}
+
+/**
+ * Apply the dashboard audio setup (format/channels/rate/bit depth) to one
+ * track. Only the project EDL changes; source files on Drive are untouched.
+ * Playback and export convert every clip on the track to the track format via
+ * the existing engine resampler/channel mixer.
+ */
+export function applyTrackSetup(
+  edl: Edl,
+  trackId: string,
+  setup: TrackSetup,
+): Edl {
+  if (
+    !setup.format.trim() ||
+    !Number.isInteger(setup.channels) ||
+    setup.channels < 1 ||
+    setup.channels > MAX_TRACK_CHANNELS ||
+    !Number.isInteger(setup.sampleRate) ||
+    setup.sampleRate < MIN_TRACK_SAMPLE_RATE ||
+    setup.sampleRate > MAX_TRACK_SAMPLE_RATE ||
+    (setup.bitDepth !== null && !VALID_TRACK_BIT_DEPTHS.has(setup.bitDepth))
+  ) {
+    return edl;
+  }
+  const track = findTrack(edl, trackId);
+  if (!track) return edl;
+  const base = resolvedTrackFormat(edl, track);
+  const next: AudioFormatInfo = {
+    ...base,
+    format: setup.format.trim().toLowerCase(),
+    channels: setup.channels,
+    sampleRate: setup.sampleRate,
+    bitDepth: setup.bitDepth,
+    durationFrames: scaledFormatDuration(base, setup.sampleRate),
+  };
+  const unchanged =
+    base.format === next.format &&
+    base.channels === next.channels &&
+    base.sampleRate === next.sampleRate &&
+    base.bitDepth === next.bitDepth;
+  if (unchanged) return edl;
+  return replaceTrackFormat(edl, trackId, next);
 }
 
 export function renameClip(edl: Edl, clipId: string, name: string): Edl {

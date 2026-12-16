@@ -204,6 +204,56 @@ function drawSelectedClipHandles(
   ctx.restore();
 }
 
+export const STRETCH_BADGE_FONT = "600 9px system-ui, sans-serif";
+const STRETCH_BADGE_HEIGHT = 12;
+const STRETCH_BADGE_PADDING_X = 8;
+const STRETCH_BADGE_GAP = 4;
+
+export interface StretchBadgeBounds {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  text: string;
+}
+
+function stretchBadgeText(clip: Clip): string {
+  const percent = Math.round(clipSpeedPercent(clip));
+  const warning = isStretchOutOfQualityRange(clip);
+  return `${String(percent)}%${warning ? " !" : ""}`;
+}
+
+function badgeBoundsForGeometry(
+  clip: Clip,
+  geom: ClipGeometry,
+  measureText: (text: string) => number,
+): StretchBadgeBounds | null {
+  if (Math.abs(clipStretch(clip) - 1) < 1e-9) return null;
+  const text = stretchBadgeText(clip);
+  const width = measureText(text) + STRETCH_BADGE_PADDING_X;
+  return {
+    left: geom.right - width - STRETCH_BADGE_GAP,
+    top: geom.clipTop + 3,
+    width,
+    height: STRETCH_BADGE_HEIGHT,
+    text,
+  };
+}
+
+/** Screen-space badge rectangle for click-to-edit hit testing. */
+export function stretchBadgeBoundsForClip(
+  clip: Clip,
+  view: FrameTimelineView,
+  trackIndex: number,
+  trackHeight: number,
+  lanesTop: number,
+  measureText: (text: string) => number,
+): StretchBadgeBounds | null {
+  if (Math.abs(clipStretch(clip) - 1) < 1e-9) return null;
+  const geom = clipGeometry(clip, view, trackIndex, trackHeight, lanesTop);
+  return badgeBoundsForGeometry(clip, geom, measureText);
+}
+
 function drawStretchBadge(
   ctx: CanvasRenderingContext2D,
   clip: Clip,
@@ -212,18 +262,20 @@ function drawStretchBadge(
 ): void {
   if (Math.abs(clipStretch(clip) - 1) < 1e-9) return;
   const colors = AUDIO_EDITOR_COLORS;
-  const percent = Math.round(clipSpeedPercent(clip));
-  const warning = isStretchOutOfQualityRange(clip);
-  const text = `${String(percent)}%${warning ? " !" : ""}`;
   ctx.save();
   ctx.globalAlpha = opacity;
-  ctx.font = "600 9px system-ui, sans-serif";
-  const textWidth = ctx.measureText(text).width;
-  const badgeWidth = textWidth + 8;
-  const badgeHeight = 12;
-  const x = geom.right - badgeWidth - 4;
-  const y = geom.clipTop + 3;
-  roundedRectPath(ctx, x, y, badgeWidth, badgeHeight, 4);
+  ctx.font = STRETCH_BADGE_FONT;
+  const badge = badgeBoundsForGeometry(
+    clip,
+    geom,
+    (text) => ctx.measureText(text).width,
+  );
+  if (!badge) {
+    ctx.restore();
+    return;
+  }
+  const warning = isStretchOutOfQualityRange(clip);
+  roundedRectPath(ctx, badge.left, badge.top, badge.width, badge.height, 4);
   ctx.fillStyle = colors.panelBackground;
   ctx.fill();
   ctx.strokeStyle = warning ? colors.snapGuide : colors.focusBorder;
@@ -231,7 +283,7 @@ function drawStretchBadge(
   ctx.stroke();
   ctx.fillStyle = colors.textPrimary;
   ctx.textBaseline = "middle";
-  ctx.fillText(text, x + 4, y + badgeHeight / 2 + 0.5);
+  ctx.fillText(badge.text, badge.left + 4, badge.top + badge.height / 2 + 0.5);
   ctx.restore();
 }
 

@@ -182,7 +182,13 @@ export class SourceDownloadSession {
     try {
       const prepared = await this.ensurePrepared();
       if (prepared.complete) {
-        this.finishSuccess();
+        if (this.settled) {
+          // runPrepare already marked a fully cached source settled before
+          // start() attached its waiter; still resolve the start promise.
+          this.startResolve?.();
+        } else {
+          this.finishSuccess();
+        }
         await promise;
         return;
       }

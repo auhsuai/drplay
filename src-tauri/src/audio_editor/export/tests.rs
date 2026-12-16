@@ -94,6 +94,7 @@ fn clip(
         stretch: 1.0,
         pitch_semitones: 0.0,
         source_sample_rate: source_sr,
+        formant_compensation: None,
     }
 }
 

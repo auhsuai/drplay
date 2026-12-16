@@ -72,6 +72,9 @@ pub struct EngineClip {
     /// Source sample rate when known; 0 lets the first chunk probe it.
     #[serde(default)]
     pub source_sample_rate: u32,
+    /// Per-clip Optimize for voice override; None falls back to the config.
+    #[serde(default)]
+    pub formant_compensation: Option<bool>,
 }
 
 fn default_stretch() -> f64 {
@@ -285,7 +288,7 @@ impl Mixer {
                         project_sr,
                         start_frame,
                         frames,
-                        self.config.formant_compensation,
+                        clip_formant_compensation(clip, &self.config),
                         self.config.stretch_preset,
                         track_channels,
                         quality,
@@ -426,6 +429,11 @@ enum PreparedClip {
         clip_idx: usize,
         samples: Vec<f32>,
     },
+}
+
+fn clip_formant_compensation(clip: &EngineClip, config: &EngineConfig) -> bool {
+    clip.formant_compensation
+        .unwrap_or(config.formant_compensation)
 }
 
 fn clip_needs_stretch_dsp(clip: &EngineClip) -> bool {
@@ -1422,6 +1430,7 @@ mod tests {
                     stretch: 1.0,
                     pitch_semitones: 0.0,
                     source_sample_rate: 0,
+                    formant_compensation: None,
                 },
                 EngineClip {
                     id: "c2".into(),
@@ -1433,6 +1442,7 @@ mod tests {
                     stretch: 1.0,
                     pitch_semitones: 0.0,
                     source_sample_rate: 0,
+                    formant_compensation: None,
                 },
             ],
             formant_compensation: false,
@@ -1464,12 +1474,14 @@ mod tests {
                     start_frame: 0, duration_frames: sr as u64, offset_frames: 0, stretch: 1.0,
                     pitch_semitones: 0.0,
                     source_sample_rate: 0,
+                    formant_compensation: None,
                 },
                 EngineClip {
                     id: "c2".into(), track_id: "dub".into(), source_id: "dub".into(),
                     start_frame: 0, duration_frames: sr as u64, offset_frames: 0, stretch: 1.0,
                     pitch_semitones: 0.0,
                     source_sample_rate: 0,
+                    formant_compensation: None,
                 },
             ],
             formant_compensation: false,
@@ -1508,6 +1520,7 @@ mod tests {
                 start_frame: 0, duration_frames: 48000, offset_frames: 0, stretch: 1.0,
                     pitch_semitones: 0.0,
                     source_sample_rate: 0,
+                    formant_compensation: None,
             }],
             formant_compensation: false,
             stretch_preset: StretchPreset::Default,
@@ -1572,6 +1585,7 @@ mod tests {
                 stretch: 1.0,
                 pitch_semitones: 0.0,
                 source_sample_rate: sr,
+                formant_compensation: None,
             }],
             formant_compensation: false,
             stretch_preset: StretchPreset::Default,
@@ -1679,6 +1693,7 @@ mod tests {
                 stretch: 1.0,
                 pitch_semitones: 0.0,
                 source_sample_rate: sr,
+                formant_compensation: None,
             }],
             formant_compensation: false,
             stretch_preset: StretchPreset::Default,
@@ -1846,6 +1861,7 @@ mod tests {
             stretch: 2.0,
             pitch_semitones: 0.0,
             source_sample_rate: sr,
+            formant_compensation: None,
         });
         let out = mix_span(&mut mixer, &provider, 96000, 4096);
         let freq = dominant_frequency(&out, 2, 40000, 80000, 150.0, 900.0);
@@ -1875,6 +1891,7 @@ mod tests {
             stretch: 1.0,
             pitch_semitones: 7.0,
             source_sample_rate: sr,
+            formant_compensation: None,
         });
         let out = mix_span(&mut mixer, &provider, 48000, 4096);
         let expected = 440.0 * 2.0f32.powf(7.0 / 12.0);
@@ -1905,6 +1922,7 @@ mod tests {
             stretch: 2.0,
             pitch_semitones: 0.0,
             source_sample_rate: sr,
+            formant_compensation: None,
         });
         let out = mix_span(&mut mixer, &provider, 96000, 4096);
         let before = rms(&out, 2, 4800, 16800); // 0.10s..0.35s timeline
@@ -1939,6 +1957,7 @@ mod tests {
             stretch: 2.0,
             pitch_semitones: 0.0,
             source_sample_rate: 44100,
+            formant_compensation: None,
         });
         let out_stretch = mix_span(&mut stretched, &provider, 96000, 4096);
         let stretched_freq =
@@ -1960,6 +1979,7 @@ mod tests {
             stretch: 1.0,
             pitch_semitones: 7.0,
             source_sample_rate: 44100,
+            formant_compensation: None,
         });
         let out_pitch = mix_span(&mut shifted, &provider, 48000, 4096);
         let pitch_freq = dominant_frequency(&out_pitch, 2, 12000, 36000, 150.0, 1000.0);
@@ -1993,6 +2013,7 @@ mod tests {
                 stretch: 1.0,
                 pitch_semitones: 0.0,
                 source_sample_rate: sr,
+                formant_compensation: None,
             }],
             formant_compensation: false,
             stretch_preset: StretchPreset::Default,
@@ -2018,6 +2039,7 @@ mod tests {
             stretch: 0.5,
             pitch_semitones: -12.0,
             source_sample_rate: sr,
+            formant_compensation: None,
         });
         let out = mix_span(&mut mixer, &provider, 24000, 4096);
         let freq = dominant_frequency(&out, 2, 6000, 18000, 120.0, 700.0);
@@ -2029,5 +2051,41 @@ mod tests {
         assert!(rms(&out, 2, 21600, 24000) > 0.1, "clip tail was cut short");
         let after = mixer.mix_block(&provider, 24000, 1024);
         assert!(after.iter().all(|v| v.abs() < 1e-6));
+    }
+
+    #[test]
+    fn per_clip_formant_override_precedence_and_serde_default() {
+        let sr = 48000u32;
+        let base_config = EngineConfig {
+            sample_rate: sr,
+            tracks: vec![],
+            clips: vec![],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Speech,
+        };
+        let clip: EngineClip = serde_json::from_value(serde_json::json!({
+            "id": "c",
+            "trackId": "t",
+            "sourceId": "s",
+            "startFrame": 0,
+            "durationFrames": 10,
+            "offsetFrames": 0
+        }))
+        .unwrap();
+        assert_eq!(clip.formant_compensation, None);
+        assert!(!clip_formant_compensation(&clip, &base_config));
+        let mut cfg = base_config.clone();
+        cfg.formant_compensation = true;
+        assert!(clip_formant_compensation(&clip, &cfg));
+        let override_off = EngineClip {
+            formant_compensation: Some(false),
+            ..clip.clone()
+        };
+        assert!(!clip_formant_compensation(&override_off, &cfg));
+        let override_on = EngineClip {
+            formant_compensation: Some(true),
+            ..clip
+        };
+        assert!(clip_formant_compensation(&override_on, &base_config));
     }
 }

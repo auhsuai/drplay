@@ -37,6 +37,8 @@ export interface Clip {
   stretch?: number;
   /** Pitch shift in semitones; duration is unaffected. */
   pitchSemitones?: number;
+  /** Voice-optimised formant compensation for this clip (Optimize for voice). */
+  formantCompensation?: boolean;
   /**
    * Source file format carried by the clip. Tracks carry the format of the
    * file loaded on them; a clip moved/pasted to another track keeps its own

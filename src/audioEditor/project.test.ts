@@ -4,6 +4,7 @@ import {
   buildEpisodeEdl,
   projectDurationFrames,
 } from "./project";
+import { applyTrackSetup } from "./editing";
 import type { OpenSourceInfo } from "./native";
 import type { EpisodeFile } from "./episodeScan";
 
@@ -328,5 +329,74 @@ describe("real episode -> EDL", () => {
     expect(cfg.formantCompensation).toBe(false);
     expect(cfg.stretchPreset).toBe("speech");
     expect(cfg.tracks.find((t) => t.id === dubTrack.id)?.channels).toBe(1);
+  });
+
+  it("passes per-clip Optimize for voice (formantCompensation) to the engine", () => {
+    const edl = buildEpisodeEdl({
+      episode: 271,
+      sourceFile,
+      dubFile,
+      sourceInfo,
+      dubInfo,
+      projectSampleRate: 48000,
+    });
+    const edited = {
+      ...edl,
+      clips: edl.clips.map((clip) =>
+        clip.sourceId === "dub-id"
+          ? { ...clip, formantCompensation: true, pitchSemitones: 2 }
+          : clip,
+      ),
+    };
+    const cfg = buildEngineConfig(edited);
+    expect(cfg.clips.find((c) => c.sourceId === "dub-id")).toMatchObject({
+      formantCompensation: true,
+      pitchSemitones: 2,
+    });
+    expect(
+      "formantCompensation" in
+        (cfg.clips.find((c) => c.sourceId === "src-id") ?? {}),
+    ).toBe(false);
+  });
+
+  it("Apply setup converts the track's project format/channels without touching clip source data", () => {
+    const edl = buildEpisodeEdl({
+      episode: 271,
+      sourceFile,
+      dubFile,
+      sourceInfo,
+      dubInfo,
+      projectSampleRate: 48000,
+    });
+    const dubTrack = must(edl.tracks.find((t) => t.name === "271_dub"));
+    const dubClipBefore = must(
+      edl.clips.find((c) => c.trackId === dubTrack.id),
+    );
+    const converted = applyTrackSetup(edl, dubTrack.id, {
+      format: "wav",
+      channels: 2,
+      sampleRate: 96000,
+      bitDepth: 24,
+    });
+    const trackAfter = must(converted.tracks.find((t) => t.id === dubTrack.id));
+    expect(trackAfter.format).toMatchObject({
+      format: "wav",
+      channels: 2,
+      sampleRate: 96000,
+      bitDepth: 24,
+    });
+    const clipAfter = must(
+      converted.clips.find((c) => c.id === dubClipBefore.id),
+    );
+    // Clip keeps real source format/rate and timeline geometry; playback/export
+    // resamples it to project rate and converts to the track's channels.
+    expect(clipAfter.sourceFormat).toEqual(dubClipBefore.sourceFormat);
+    expect(clipAfter.durationFrames).toBe(dubClipBefore.durationFrames);
+    expect(clipAfter.offsetFrames).toBe(dubClipBefore.offsetFrames);
+    const cfg = buildEngineConfig(converted);
+    expect(cfg.tracks.find((t) => t.id === dubTrack.id)?.channels).toBe(2);
+    expect(
+      cfg.clips.find((c) => c.id === dubClipBefore.id)?.sourceSampleRate,
+    ).toBe(48000);
   });
 });

@@ -24,6 +24,8 @@ export interface EngineClipConfig {
   stretch: number;
   pitchSemitones: number;
   sourceSampleRate: number;
+  /** Per-clip Optimize for voice; falls back to the global config flag. */
+  formantCompensation?: boolean;
 }
 
 export interface EngineConfig {
@@ -219,6 +221,9 @@ export function buildEngineConfig(edl: Edl): EngineConfig {
           ? clip.pitchSemitones
           : 0,
       sourceSampleRate,
+      ...(typeof clip.formantCompensation === "boolean"
+        ? { formantCompensation: clip.formantCompensation }
+        : {}),
     });
   }
   return {

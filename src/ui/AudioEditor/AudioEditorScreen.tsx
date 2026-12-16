@@ -9,23 +9,33 @@ import {
   type EdlCommand,
 } from "../../audioEditor/edl";
 import {
+  applyPitchAndSpeed,
+  applyTrackSetup,
   changePitch,
+  clipPitch,
+  clipSpeedPercent,
   copySelection,
   cutSelection,
   deleteSelection,
+  deleteTrack,
   duplicateSelection,
+  duplicateTrack,
   editCommand,
   isStretchOutOfQualityRange,
   joinCheck,
   joinClips,
   pasteClipboard,
   renameClip,
+  renameTrack,
   rippleDeleteSelection,
   selectAllClips,
   setClipSelection,
+  setTrackSampleFormat,
+  setTrackSampleRate,
   silenceSelection,
   splitAtFrames,
   trimToSelection,
+  type ClipPitchSpeedSettings,
   type EdlClipboard,
   type EditTransform,
 } from "../../audioEditor/editing";
@@ -79,6 +89,16 @@ import {
   type OpenSourceInfo,
   type SourceRefCount,
 } from "../../audioEditor/native";
+import {
+  checkSourceOnDrive,
+  createProjectDocument,
+  loadProjectDocument,
+  projectDocumentToState,
+  ProjectStoreError,
+  saveProjectDocument,
+} from "../../audioEditor/projectStore";
+import { PitchSpeedDialog } from "./PitchSpeedDialog";
+import { ResampleTrackDialog } from "./ResampleTrackDialog";
 import { buildEngineConfig, buildEpisodeEdl } from "../../audioEditor/project";
 import {
   buildExportRenderRequest,
@@ -109,6 +129,7 @@ const ZOOM_OUT_FACTOR = 0.8;
 const ENGINE_POLL_INTERVAL_MS = 200;
 const ENGINE_FIRST_POLL_DELAY_MS = 120;
 const PEAK_BUILD_BATCH = 4;
+const AUTOSAVE_DEBOUNCE_MS = 400;
 
 interface AudioEditorScreenProps {
   /** Export hook; the real Drive/export pipeline is wired in a later phase. */
@@ -147,6 +168,27 @@ function headerChunksFor(name: string, chunkCount: number): number[] {
   return chunks;
 }
 
+function sourceRefsForEdl(edl: Edl): SourceRefCount[] {
+  const counts = new Map<string, number>();
+  for (const clip of edl.clips) {
+    if (!clip.sourceId) continue;
+    counts.set(clip.sourceId, (counts.get(clip.sourceId) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([sourceId, count]) => ({ sourceId, count }));
+}
+
+interface RestoreSourceOptions {
+  expected?: { md5: string; sizeBytes: number };
+  verifyDrive?: boolean;
+}
+
+interface RestoreSourceOutcome {
+  ok: boolean;
+  error?: string;
+}
+
 export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const colors = AUDIO_EDITOR_COLORS;
   const [edl, setEdl] = useState<Edl>(createSampleEdl);
@@ -167,6 +209,22 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     clipId: string;
     value: string;
   } | null>(null);
+  const [pitchSpeedTarget, setPitchSpeedTarget] = useState<{
+    clipIds: string[];
+    clipLabel: string;
+    initial: ClipPitchSpeedSettings;
+  } | null>(null);
+  const [trackRenameTarget, setTrackRenameTarget] = useState<{
+    trackId: string;
+    value: string;
+  } | null>(null);
+  const [resampleTrackTarget, setResampleTrackTarget] = useState<{
+    trackId: string;
+    trackName: string;
+    currentRate: number;
+  } | null>(null);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [autosaveReady, setAutosaveReady] = useState(false);
   const [playheadFrame, setPlayheadFrame] = useState<Frame>(() =>
     secondsToFrames(SAMPLE_PLAYHEAD_SECONDS, DEFAULT_PROJECT_SAMPLE_RATE),
   );
@@ -236,8 +294,31 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const lastSourceRefsKeyRef = useRef("");
   const restoringSourcesRef = useRef<Set<string>>(new Set());
   const sourceRefsChainRef = useRef<Promise<void>>(Promise.resolve());
+  const restoringProjectRef = useRef(false);
+  const restoreStartedRef = useRef(false);
+  const activeProjectRef = useRef(false);
+  const autosaveReadyRef = useRef(false);
+  const autosaveChainRef = useRef<Promise<void>>(Promise.resolve());
 
   const sourceRuntime = useMemo(() => toSourceRuntime(sources), [sources]);
+
+  const resolveAccessToken = useCallback(
+    async (force: boolean): Promise<string | null> => {
+      try {
+        const fresh = await getValidToken(force);
+        if (fresh) return fresh;
+      } catch {
+        // fall through to prop token for non-refresh calls
+      }
+      if (!force && token) return token;
+      return null;
+    },
+    [token],
+  );
+
+  useEffect(() => {
+    autosaveReadyRef.current = autosaveReady;
+  }, [autosaveReady]);
 
   const updateEditorSettings = (next: EditorSettings) => {
     setEditorSettings(next);
@@ -418,7 +499,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         edlRef.current = next;
         setEdl(next);
         if (
-          label === "Stretch clip" &&
+          (label === "Stretch clip" || label === "Pitch and speed") &&
           next.clips.some(
             (clip) =>
               Math.abs((clip.stretch ?? 1) - 1) > 1e-6 &&
@@ -510,28 +591,55 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   }, []);
 
   const restoreSource = useCallback(
-    async (meta: SourceMeta): Promise<void> => {
+    async (
+      meta: SourceMeta,
+      options?: RestoreSourceOptions,
+    ): Promise<RestoreSourceOutcome> => {
       const sourceId = meta.fileId;
-      if (restoringSourcesRef.current.has(sourceId)) return;
+      if (restoringSourcesRef.current.has(sourceId)) {
+        return { ok: false, error: `${meta.name}: already loading` };
+      }
       restoringSourcesRef.current.add(sourceId);
+      let session: SourceDownloadSession | null = null;
       try {
-        const resolveToken = async (force: boolean): Promise<string | null> => {
-          try {
-            const fresh = await getValidToken(force);
-            if (fresh) return fresh;
-          } catch {
-            // fall through to prop token
+        if (options?.verifyDrive) {
+          const accessToken = await resolveAccessToken(false);
+          if (!accessToken) {
+            return {
+              ok: false,
+              error: `${meta.name}: sign in to Google Drive to reload sources`,
+            };
           }
-          if (!force && token) return token;
-          return null;
-        };
+          const expected = options.expected ?? {
+            md5: meta.md5,
+            sizeBytes: meta.sizeBytes,
+          };
+          const check = await checkSourceOnDrive(
+            {
+              id: sourceId,
+              name: meta.name,
+              sizeBytes: expected.sizeBytes,
+              md5: expected.md5,
+            },
+            accessToken,
+          );
+          if (check.status === "missing") {
+            return { ok: false, error: `${meta.name} was deleted on Drive` };
+          }
+          if (check.status === "changed") {
+            return { ok: false, error: `${meta.name} changed on Drive` };
+          }
+          if (check.status === "unverified") {
+            return { ok: false, error: `${meta.name}: ${check.message}` };
+          }
+        }
         sessionsRef.current = sessionsRef.current.filter(
-          (session) => session.meta.fileId !== sourceId,
+          (existing) => existing.meta.fileId !== sourceId,
         );
-        const session = new SourceDownloadSession(
+        session = new SourceDownloadSession(
           meta,
           {
-            getToken: resolveToken,
+            getToken: resolveAccessToken,
             onChunkDone: (idx) => {
               const queue = buildQueueRef.current.get(sourceId) ?? [];
               queue.push(idx);
@@ -548,23 +656,45 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         await session.waitForChunks(
           headerChunksFor(meta.name, prepared.chunkCount),
         );
-        if (session.isCancelled()) return;
+        if (session.isCancelled()) {
+          return { ok: false, error: `${meta.name}: cancelled` };
+        }
         const info = await openSource(sourceId);
+        if (
+          options?.expected &&
+          (info.md5.toLowerCase() !== options.expected.md5.toLowerCase() ||
+            info.sizeBytes !== options.expected.sizeBytes)
+        ) {
+          session.cancel();
+          sessionsRef.current = sessionsRef.current.filter(
+            (existing) => existing !== session,
+          );
+          return { ok: false, error: `${meta.name} changed on Drive` };
+        }
         sourcesRef.current = { ...sourcesRef.current, [sourceId]: info };
         lastSourceRefsKeyRef.current = "";
         setSources(sourcesRef.current);
         await run.catch(() => undefined);
+        return { ok: true };
       } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "unknown";
         void captureError({
           level: "warn",
           source: "audioEditorCache",
-          message: `restore-source-failed (${sourceId}): ${err instanceof Error ? err.message : "unknown"}`,
+          message: `restore-source-failed (${sourceId}): ${message}`,
         });
+        if (session) {
+          session.cancel();
+          sessionsRef.current = sessionsRef.current.filter(
+            (existing) => existing !== session,
+          );
+        }
+        return { ok: false, error: `${meta.name}: ${message}` };
       } finally {
         restoringSourcesRef.current.delete(sourceId);
       }
     },
-    [schedulePeakBuild, token],
+    [resolveAccessToken, schedulePeakBuild],
   );
 
   // Serialize ref sync calls so rapid edits arrive at the backend in order.
@@ -630,18 +760,16 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     audioReadyAtRef.current = null;
     setLoadMetrics({});
     setIsDashboardOpen(false);
+    setProjectError(null);
+    setAutosaveReady(false);
+    autosaveReadyRef.current = false;
+    activeProjectRef.current = false;
+    setPitchSpeedTarget(null);
+    setTrackRenameTarget(null);
+    setResampleTrackTarget(null);
     setLoadingStatus(`Loading episode ${String(entry.episode)}…`);
 
-    const resolveToken = async (force: boolean) => {
-      try {
-        const fresh = await getValidToken(force);
-        if (fresh) return fresh;
-      } catch {
-        // fall through to prop token for non-refresh calls
-      }
-      if (!force && token) return token;
-      return null;
-    };
+    const resolveToken = async (force: boolean) => resolveAccessToken(force);
 
     try {
       const accessToken = await resolveToken(false);
@@ -827,6 +955,9 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       const audioMs = Math.round(audioReadyAtRef.current - loadedAtRef.current);
       setLoadMetrics((prev) => ({ ...prev, audioReadyMs: audioMs }));
       setLoadingStatus(null);
+      activeProjectRef.current = true;
+      autosaveReadyRef.current = true;
+      setAutosaveReady(true);
     } catch (err) {
       if (isSignalAborted(controller.signal)) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -839,6 +970,285 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       showErrorToast(`Could not load episode: ${message}`);
       for (const session of sessionsRef.current) session.cancel();
     }
+  };
+
+  const restoreSavedProject = useCallback(async (): Promise<void> => {
+    if (restoringProjectRef.current) return;
+    restoringProjectRef.current = true;
+    try {
+      let outcome;
+      try {
+        outcome = await loadProjectDocument();
+      } catch (err) {
+        if (
+          err instanceof ProjectStoreError &&
+          err.code === "project_unavailable"
+        ) {
+          return;
+        }
+        throw err;
+      }
+      if (outcome.status === "none") return;
+      const doc = outcome.doc;
+      const state = projectDocumentToState(doc);
+
+      loadAbortRef.current?.abort();
+      for (const session of sessionsRef.current) session.cancel();
+      sessionsRef.current = [];
+      buildQueueRef.current.clear();
+      buildBusyRef.current.clear();
+      waveformDoneRef.current.clear();
+      restoringSourcesRef.current.clear();
+      enginePollRef.current = null;
+      setIsPlaying(false);
+      setProjectReady(false);
+      projectReadyRef.current = false;
+      try {
+        await disposeEditor();
+      } catch {
+        // No engine/source state exists yet on a fresh app start.
+      }
+      sourcesRef.current = {};
+      setSources({});
+      setWaveformVersion((v) => v + 1);
+      const controller = new AbortController();
+      loadAbortRef.current = controller;
+      waveformStartAtRef.current = performance.now();
+      setAutosaveReady(false);
+      autosaveReadyRef.current = false;
+      activeProjectRef.current = false;
+
+      setEdl(state.edl);
+      edlRef.current = state.edl;
+      setView(state.view);
+      viewRef.current = state.view;
+      playheadRef.current = state.playheadFrame;
+      setPlayheadFrame(state.playheadFrame);
+      selectionRef.current = state.selection;
+      setSelection(state.selection);
+      episodeNumberRef.current = doc.episode;
+      undoStack.clear();
+      clipboardRef.current = { items: [] };
+      setSplitToolActive(false);
+      setRenameTarget(null);
+      setPitchSpeedTarget(null);
+      setTrackRenameTarget(null);
+      setResampleTrackTarget(null);
+
+      const metaMap: Record<string, SourceMeta> = {};
+      for (const source of doc.sources) {
+        metaMap[source.id] = {
+          fileId: source.id,
+          name: source.name,
+          sizeBytes: source.sizeBytes,
+          md5: source.md5,
+        };
+      }
+      for (const clip of state.edl.clips) {
+        if (!clip.sourceId || metaMap[clip.sourceId]) continue;
+        metaMap[clip.sourceId] = {
+          fileId: clip.sourceId,
+          name: clip.sourceName,
+          sizeBytes: clip.sourceFormat?.sizeBytes ?? 0,
+          md5: clip.sourceFormat?.md5 ?? "",
+        };
+      }
+      sourceMetasRef.current = metaMap;
+      const refs = sourceRefsForEdl(state.edl);
+      const refsKey = JSON.stringify(refs);
+      lastSourceRefsKeyRef.current = refsKey;
+      setLoadingStatus("Restoring project...");
+      if (refs.length > 0) await queueSourceRefsSync(refs, false);
+
+      const metas = Object.values(metaMap);
+      const results = await Promise.all(
+        metas.map((meta) => {
+          const saved = doc.sources.find((item) => item.id === meta.fileId);
+          return restoreSource(meta, {
+            verifyDrive: true,
+            expected: {
+              md5: saved?.md5 ?? meta.md5,
+              sizeBytes: saved?.sizeBytes ?? meta.sizeBytes,
+            },
+          });
+        }),
+      );
+      if (isSignalAborted(controller.signal)) return;
+      if (outcome.recoveredFromBackup) {
+        showInfoToast("Recovered project from backup");
+      }
+      const errors = results.flatMap((result) =>
+        result.ok ? [] : [result.error ?? "source unavailable"],
+      );
+      if (errors.length > 0) {
+        const message = errors.join("; ");
+        setProjectError(message);
+        showErrorToast(`Project restored; ${message}`);
+      } else {
+        setProjectError(null);
+      }
+      if (refs.length > 0) {
+        lastSourceRefsKeyRef.current = refsKey;
+        await queueSourceRefsSync(refs, false);
+      }
+      lastSourceRefsKeyRef.current = refsKey;
+      try {
+        await engineConfigure(buildEngineConfig(state.edl));
+        if (!isSignalAborted(controller.signal)) {
+          setProjectReady(true);
+          projectReadyRef.current = true;
+        }
+      } catch (err) {
+        void captureError({
+          level: "warn",
+          source: "audioEditorPlayback",
+          message: `restore-engine-configure-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+        showErrorToast("Audio output device unavailable");
+      }
+      if (isSignalAborted(controller.signal)) return;
+      setLoadingStatus(null);
+      activeProjectRef.current = true;
+      autosaveReadyRef.current = true;
+      setAutosaveReady(true);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      void captureError({
+        level: "warn",
+        source: "audioEditorProject",
+        message: `restore-project-failed: ${message}`,
+      });
+      setProjectError(`Could not restore project: ${message}`);
+      showErrorToast(`Could not restore project: ${message}`);
+      setLoadingStatus(null);
+    } finally {
+      restoringProjectRef.current = false;
+    }
+  }, [queueSourceRefsSync, restoreSource, undoStack]);
+
+  useEffect(() => {
+    if (restoreStartedRef.current) return;
+    restoreStartedRef.current = true;
+    void restoreSavedProject();
+  }, [restoreSavedProject]);
+
+  const persistProject = useCallback(async (): Promise<void> => {
+    if (!activeProjectRef.current) return;
+    const doc = createProjectDocument({
+      episode: episodeNumberRef.current,
+      edl: edlRef.current,
+      view: viewRef.current,
+      playheadFrame: playheadRef.current,
+      selection: selectionRef.current,
+    });
+    autosaveChainRef.current = autosaveChainRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          await saveProjectDocument(doc);
+        } catch (err) {
+          void captureError({
+            level: "warn",
+            source: "audioEditorProject",
+            message: `autosave-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          });
+        }
+      });
+    await autosaveChainRef.current;
+  }, []);
+
+  useEffect(() => {
+    if (!autosaveReady) return;
+    const timer = setTimeout(() => {
+      void persistProject();
+    }, AUTOSAVE_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [edl, view, playheadFrame, selection, autosaveReady, persistProject]);
+
+  const handleRenameTrack = useCallback((trackId: string) => {
+    const track = edlRef.current.tracks.find((item) => item.id === trackId);
+    if (!track) return;
+    setTrackRenameTarget({ trackId, value: track.name });
+  }, []);
+
+  const handleDuplicateTrack = useCallback(
+    (trackId: string) => {
+      applyEdit("Duplicate track", (state) => duplicateTrack(state, trackId));
+    },
+    [applyEdit],
+  );
+
+  const handleDeleteTrack = useCallback(
+    (trackId: string) => {
+      applyEdit("Delete track", (state) => deleteTrack(state, trackId));
+    },
+    [applyEdit],
+  );
+
+  const handleTrackFormat = useCallback(
+    (trackId: string, bitDepth: 16 | 24 | 32) => {
+      applyEdit("Track format", (state) =>
+        setTrackSampleFormat(state, trackId, bitDepth),
+      );
+    },
+    [applyEdit],
+  );
+
+  const handleTrackRate = useCallback(
+    (trackId: string, sampleRate: number) => {
+      applyEdit("Track rate", (state) =>
+        setTrackSampleRate(state, trackId, sampleRate),
+      );
+    },
+    [applyEdit],
+  );
+
+  const handleResampleTrack = useCallback((trackId: string) => {
+    const current = edlRef.current;
+    const track = current.tracks.find((item) => item.id === trackId);
+    if (!track) return;
+    setResampleTrackTarget({
+      trackId,
+      trackName: track.name,
+      currentRate: track.format?.sampleRate ?? current.sampleRate,
+    });
+  }, []);
+
+  const handleApplySetup = useCallback(
+    (trackId: string) => {
+      const settings = normalizeDashboardSettings(dashboardSettingsRef.current);
+      const channels =
+        settings.channels === "mono"
+          ? 1
+          : settings.channels === "stereo"
+            ? 2
+            : settings.customChannelCount;
+      const bitDepth =
+        settings.format === "mp3" || settings.format === "m4a"
+          ? null
+          : settings.bitDepth;
+      const setup = {
+        format: settings.format,
+        channels,
+        sampleRate: settings.sampleRate,
+        bitDepth,
+      };
+      applyEdit("Apply setup", (state) =>
+        applyTrackSetup(state, trackId, setup),
+      );
+    },
+    [applyEdit],
+  );
+
+  const applyPitchSpeed = (values: ClipPitchSpeedSettings) => {
+    const target = pitchSpeedTarget;
+    if (!target) return;
+    setPitchSpeedTarget(null);
+    applyEdit("Pitch and speed", (state) =>
+      applyPitchAndSpeed(state, target.clipIds, values),
+    );
   };
 
   const runExport = useCallback(async (): Promise<void> => {
@@ -960,9 +1370,15 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     };
   }, [projectReady, isPlaying]);
 
-  // Push volume/mute/solo changes to the engine at block boundaries.
+  // Push volume/mute/solo/channel changes to the engine at block boundaries.
   const tracksSignature = JSON.stringify(
-    edl.tracks.map((t) => [t.id, t.volumeDb, t.muted, t.solo]),
+    edl.tracks.map((t) => [
+      t.id,
+      t.volumeDb,
+      t.muted,
+      t.solo,
+      t.format?.channels ?? 0,
+    ]),
   );
   useEffect(() => {
     if (!projectReady) return;
@@ -989,6 +1405,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       String(clip.offsetFrames),
       clip.stretch ?? 1,
       clip.pitchSemitones ?? 0,
+      clip.formantCompensation ?? false,
     ]),
   });
   useEffect(() => {
@@ -1006,14 +1423,8 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   // Keep backend source cache refcounts synced with the EDL clip references.
   useEffect(() => {
-    const counts = new Map<string, number>();
-    for (const clip of edl.clips) {
-      if (!clip.sourceId) continue;
-      counts.set(clip.sourceId, (counts.get(clip.sourceId) ?? 0) + 1);
-    }
-    const refs = [...counts.entries()]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([sourceId, count]) => ({ sourceId, count }));
+    if (restoringProjectRef.current) return;
+    const refs = sourceRefsForEdl(edl);
     const key = JSON.stringify(refs);
     if (key === lastSourceRefsKeyRef.current) return;
     if (refs.length === 0 && lastSourceRefsKeyRef.current === "") return;
@@ -1024,11 +1435,14 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   // Stop audio and release engine/PCM/threads when leaving the editor.
   useEffect(() => {
     return () => {
+      if (autosaveReadyRef.current && activeProjectRef.current) {
+        void persistProject();
+      }
       loadAbortRef.current?.abort();
       for (const session of sessionsRef.current) session.cancel();
       void disposeEditor().catch(() => undefined);
     };
-  }, []);
+  }, [persistProject]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1038,7 +1452,12 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         shortcut === "toggle-dashboard" || shortcut === "export";
       if (isEditableTarget(event.target) && !isGlobalEditorShortcut) return;
       if (isDashboardOpen && !isGlobalEditorShortcut) return;
-      if (renameTarget !== null && !isGlobalEditorShortcut) return;
+      const modalOpen =
+        renameTarget !== null ||
+        pitchSpeedTarget !== null ||
+        trackRenameTarget !== null ||
+        resampleTrackTarget !== null;
+      if (modalOpen && !isGlobalEditorShortcut) return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -1122,6 +1541,32 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           applyEdit(delta > 0 ? "Pitch up" : "Pitch down", (state) =>
             changePitch(state, ids, delta),
           );
+          break;
+        }
+        case "pitch-speed": {
+          const current = edlRef.current;
+          const ids = current.selectedClipIds.filter((id) =>
+            current.clips.some((clip) => clip.id === id),
+          );
+          const clip = current.clips.find((item) => item.id === ids[0]);
+          if (ids.length === 0 || !clip) {
+            showErrorToast("Select a clip first");
+            break;
+          }
+          const pitch = clipPitch(clip);
+          const semitones = Math.trunc(pitch);
+          const cents = Math.round((pitch - semitones) * 100);
+          setPitchSpeedTarget({
+            clipIds: ids,
+            clipLabel:
+              ids.length > 1 ? `${String(ids.length)} clips` : clip.name,
+            initial: {
+              semitones,
+              cents,
+              speedPercent: clipSpeedPercent(clip),
+              formantCompensation: clip.formantCompensation === true,
+            },
+          });
           break;
         }
         case "copy": {
@@ -1233,7 +1678,6 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           break;
         }
         default:
-          // Pitch and Speed dialog (pitch-speed) lands in phase 6.
           break;
       }
     };
@@ -1244,6 +1688,9 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   }, [
     isDashboardOpen,
     renameTarget,
+    pitchSpeedTarget,
+    trackRenameTarget,
+    resampleTrackTarget,
     runExport,
     undoStack,
     togglePlayback,
@@ -1270,6 +1717,31 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     const trimmed = value.trim();
     if (!trimmed) return;
     applyEdit("Rename clip", (state) => renameClip(state, clipId, trimmed));
+  };
+
+  const trackRenameInputRef = useRef<HTMLInputElement | null>(null);
+  const trackRenameId = trackRenameTarget?.trackId ?? null;
+  useEffect(() => {
+    if (trackRenameId !== null) trackRenameInputRef.current?.focus();
+  }, [trackRenameId]);
+
+  const commitTrackRename = () => {
+    if (!trackRenameTarget) return;
+    const { trackId, value } = trackRenameTarget;
+    setTrackRenameTarget(null);
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    applyEdit("Rename track", (state) => renameTrack(state, trackId, trimmed));
+  };
+
+  const resampleTarget = resampleTrackTarget;
+  const commitResampleTrack = (sampleRate: number) => {
+    if (!resampleTarget) return;
+    const trackId = resampleTarget.trackId;
+    setResampleTrackTarget(null);
+    applyEdit("Resample track", (state) =>
+      setTrackSampleRate(state, trackId, sampleRate),
+    );
   };
 
   const toolbarButtonClass =
@@ -1354,6 +1826,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           sources={sourceRuntime}
           waveformVersion={waveformVersion}
           loadingStatus={loadingStatus}
+          projectError={projectError}
           splitToolActive={splitToolActive}
           onViewChange={setView}
           onSelectionChange={handleSelectionChange}
@@ -1376,6 +1849,13 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           onToggleSolo={(trackId, solo) => {
             runCommand(setTrackSoloCommand(trackId, solo));
           }}
+          onRenameTrack={handleRenameTrack}
+          onDuplicateTrack={handleDuplicateTrack}
+          onDeleteTrack={handleDeleteTrack}
+          onTrackFormat={handleTrackFormat}
+          onTrackRate={handleTrackRate}
+          onResampleTrack={handleResampleTrack}
+          onApplySetup={handleApplySetup}
           onViewportWidthChange={handleViewportWidthChange}
         />
       )}
@@ -1388,6 +1868,85 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             setIsSettingsOpen(false);
           }}
         />
+      ) : null}
+
+      {pitchSpeedTarget ? (
+        <PitchSpeedDialog
+          clipLabel={pitchSpeedTarget.clipLabel}
+          initial={pitchSpeedTarget.initial}
+          onApply={applyPitchSpeed}
+          onClose={() => {
+            setPitchSpeedTarget(null);
+          }}
+        />
+      ) : null}
+
+      {resampleTarget ? (
+        <ResampleTrackDialog
+          trackName={resampleTarget.trackName}
+          currentRate={resampleTarget.currentRate}
+          onResample={commitResampleTrack}
+          onClose={() => {
+            setResampleTrackTarget(null);
+          }}
+        />
+      ) : null}
+
+      {trackRenameTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Rename track"
+            className="w-72 rounded-xl border p-4 shadow-2xl"
+            style={{
+              background: colors.panelBackground,
+              borderColor: colors.border,
+            }}
+          >
+            <label
+              htmlFor="editor-rename-track-input"
+              className="block text-xs mb-1"
+              style={{ color: colors.textSecondary }}
+            >
+              Track name
+            </label>
+            <input
+              id="editor-rename-track-input"
+              ref={trackRenameInputRef}
+              aria-label="Rename track"
+              value={trackRenameTarget.value}
+              onChange={(event) => {
+                setTrackRenameTarget({
+                  trackId: trackRenameTarget.trackId,
+                  value: event.target.value,
+                });
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  commitTrackRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  setTrackRenameTarget(null);
+                }
+              }}
+              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              style={{
+                background: colors.appBackground,
+                color: colors.textPrimary,
+                border: `1px solid ${colors.border}`,
+              }}
+            />
+            <p
+              className="mt-2 text-[11px]"
+              style={{ color: colors.textSecondary }}
+            >
+              Enter to save · Esc to cancel
+            </p>
+          </div>
+        </div>
       ) : null}
 
       <UploadConflictDialog />

@@ -3,6 +3,8 @@ import type { AudioFormatInfo, Clip, Edl, Track } from "./edl";
 import { UndoStack } from "./edl";
 import { sourceFrameForTimelineFrame } from "./waveform";
 import {
+  applyPitchAndSpeed,
+  applyTrackSetup,
   assertEdlInvariants,
   changePitch,
   copySelection,
@@ -11,14 +13,20 @@ import {
   duplicateSelection,
   editCommand,
   isStretchOutOfQualityRange,
+  deleteTrack,
+  duplicateTrack,
   joinCheck,
   joinClips,
   moveClip,
   pasteClipboard,
   renameClip,
+  renameTrack,
   rippleDeleteSelection,
   selectAllClips,
   selectClipRange,
+  setClipSpeedPercent,
+  setTrackSampleFormat,
+  setTrackSampleRate,
   silenceSelection,
   splitAtFrames,
   stretchClipEdge,
@@ -636,5 +644,137 @@ describe("clipboard, delete, ripple, silence, trim, duplicate", () => {
       ),
     );
     expect(stack.undo(applied)).toEqual(base);
+  });
+});
+
+describe("phase 6 pitch/speed and track commands", () => {
+  it("applies semitones/cents, speed percent (keeping source span), and voice formant as one edit", () => {
+    const base = edl([clip("a", "t1", 0, 2), clip("b", "t1", 4, 2)]);
+    const result = applyPitchAndSpeed(base, ["a", "b"], {
+      semitones: -2,
+      cents: -50,
+      speedPercent: 200,
+      formantCompensation: true,
+    });
+    assertEdlInvariants(result);
+    for (const id of ["a", "b"]) {
+      const c = must(result.clips.find((x) => x.id === id));
+      expect(c.pitchSemitones).toBeCloseTo(-2.5, 6);
+      expect(c.stretch).toBeCloseTo(0.5, 6);
+      expect(c.formantCompensation).toBe(true);
+      // 2s timeline at stretch 1 -> 1s at 200% speed.
+      expect(c.durationFrames).toBe(BigInt(SR));
+    }
+    // 50% speed keeps the same source span over twice the timeline length.
+    const slow = setClipSpeedPercent(base, "b", 50);
+    assertEdlInvariants(slow);
+    const b = must(slow.clips.find((x) => x.id === "b"));
+    expect(b.stretch).toBeCloseTo(2, 6);
+    expect(b.durationFrames).toBe(BigInt(4 * SR));
+    expect(b.pitchSemitones).toBe(0);
+  });
+
+  it("ignores invalid speed and empty selection", () => {
+    const base = edl([clip("a", "t1", 0, 2)]);
+    expect(setClipSpeedPercent(base, "a", 0)).toBe(base);
+    expect(setClipSpeedPercent(base, "a", Number.NaN)).toBe(base);
+    expect(
+      applyPitchAndSpeed(base, [], {
+        semitones: 1,
+        cents: 0,
+        speedPercent: 100,
+        formantCompensation: false,
+      }),
+    ).toBe(base);
+  });
+
+  it("renames, duplicates and deletes tracks undoably with clips and formats", () => {
+    const base = {
+      ...edl([clip("a", "t1", 0, 2), clip("b", "t2", 0, 2)]),
+      selectedTrackId: "t1",
+      selectedClipIds: ["a"],
+    };
+    const renamed = renameTrack(base, "t1", "  Voice  ");
+    expect(renamed.tracks.find((t) => t.id === "t1")?.name).toBe("Voice");
+    expect(renameTrack(base, "t1", "   ")).toBe(base);
+
+    const dup = duplicateTrack(base, "t1");
+    assertEdlInvariants(dup);
+    expect(dup.tracks).toHaveLength(3);
+    const newTrack = must(dup.tracks[1]);
+    expect(newTrack.id).not.toBe("t1");
+    expect(newTrack.name).toBe("t1 copy");
+    expect(newTrack.format).toEqual(base.tracks[0]?.format);
+    const dupClips = dup.clips.filter((c) => c.trackId === newTrack.id);
+    expect(dupClips).toHaveLength(1);
+    expect(dupClips[0]?.sourceId).toBe("src-a");
+    expect(dupClips[0]?.id).not.toBe("a");
+    expect(dup.tracks[2]?.id).toBe("t2");
+
+    const deleted = deleteTrack(base, "t1");
+    assertEdlInvariants(deleted);
+    expect(deleted.tracks.map((t) => t.id)).toEqual(["t2"]);
+    expect(deleted.clips.map((c) => c.id)).toEqual(["b"]);
+    expect(deleted.selectedClipIds).toEqual([]);
+    expect(deleted.selectedTrackId).toBe("t2");
+
+    const stack = new UndoStack();
+    const apply = (transform: (state: Edl) => Edl) =>
+      stack.execute(base, editCommand("t", "Track", transform));
+    expect(stack.undo(apply((s) => deleteTrack(s, "t1")))).toEqual(base);
+    expect(stack.undo(apply((s) => duplicateTrack(s, "t1")))).toEqual(base);
+    expect(stack.undo(apply((s) => renameTrack(s, "t1", "X")))).toEqual(base);
+  });
+
+  it("changes track format/rate/apply setup without touching clip source formats or timing", () => {
+    const fmt = format(10, 44100, 2, "flac");
+    const base = {
+      ...edl(
+        [clip("a", "t1", 0, 2, { sourceFormat: fmt, pitchSemitones: 0.5 })],
+        [track("t1", fmt), track("t2", format(10, 48000, 1, "wav"))],
+      ),
+    };
+    const pcm = setTrackSampleFormat(base, "t1", 24);
+    expect(pcm.tracks[0]?.format).toMatchObject({
+      format: "flac",
+      bitDepth: 24,
+    });
+    const float32 = setTrackSampleFormat(pcm, "t1", 32);
+    expect(float32.tracks[0]?.format).toMatchObject({
+      format: "wav",
+      bitDepth: 32,
+    });
+
+    const rate = setTrackSampleRate(base, "t1", 48000);
+    assertEdlInvariants(rate);
+    expect(rate.tracks[0]?.format?.sampleRate).toBe(48000);
+    // Duration in frame units scales with the track rate; clip timing is untouched.
+    expect(rate.tracks[0]?.format?.durationFrames).toBe(BigInt(10 * 48000));
+    expect(rate.clips[0]?.sourceFormat).toEqual(fmt);
+    expect(rate.clips[0]?.startFrame).toBe(base.clips[0]?.startFrame);
+    expect(rate.clips[0]?.durationFrames).toBe(base.clips[0]?.durationFrames);
+    expect(rate.clips[0]?.stretch).toBe(1);
+    expect(rate.clips[0]?.pitchSemitones).toBe(0.5);
+
+    const applied = applyTrackSetup(rate, "t1", {
+      format: "mp3",
+      channels: 1,
+      sampleRate: 22050,
+      bitDepth: null,
+    });
+    assertEdlInvariants(applied);
+    expect(applied.tracks[0]?.format).toMatchObject({
+      format: "mp3",
+      channels: 1,
+      sampleRate: 22050,
+      bitDepth: null,
+    });
+    expect(applied.tracks[0]?.format?.durationFrames).toBe(BigInt(10 * 22050));
+    expect(applied.tracks[1]).toEqual(rate.tracks[1]);
+    expect(applied.clips[0]?.startFrame).toBe(base.clips[0]?.startFrame);
+    expect(applied.clips[0]?.durationFrames).toBe(
+      base.clips[0]?.durationFrames,
+    );
+    expect(applied.clips[0]?.pitchSemitones).toBe(0.5);
   });
 });

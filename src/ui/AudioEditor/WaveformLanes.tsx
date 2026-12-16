@@ -21,8 +21,11 @@ import {
 } from "../../audioEditor/native";
 import { collectSnapCandidates, snapFrameInView } from "../../audioEditor/snap";
 import {
+  clipSpeedPercent,
+  formatSpeedPercentValue,
   moveClip,
   selectClipRange,
+  setClipSpeedPercent,
   splitClipAtFrame,
   stretchClipEdge,
   toggleClipSelection,
@@ -35,9 +38,12 @@ import {
   drawPlayheadLayer,
   drawWaveformLayer,
   hitTestClipAt,
+  STRETCH_BADGE_FONT,
+  stretchBadgeBoundsForClip,
   type CachedPcm,
   type CachedPeaks,
   type SourceRuntimeInfo,
+  type StretchBadgeBounds,
   type WaveformCaches,
 } from "./waveformDrawing";
 
@@ -87,6 +93,48 @@ interface DragState {
   baseEdl: Edl;
   clipId: string | null;
   previewEdl: Edl | null;
+}
+
+interface StretchBadgeHit {
+  clip: Clip;
+  bounds: StretchBadgeBounds;
+}
+
+function stretchBadgeHitAt(
+  edl: Edl,
+  view: FrameTimelineView,
+  trackHeight: number,
+  lanesTop: number,
+  x: number,
+  y: number,
+  measureText: (text: string) => number,
+): StretchBadgeHit | null {
+  if (trackHeight <= 0) return null;
+  const trackIndex = Math.floor((y - lanesTop) / trackHeight);
+  if (trackIndex < 0 || trackIndex >= edl.tracks.length) return null;
+  const track = edl.tracks[trackIndex];
+  if (!track) return null;
+  for (const clip of edl.clips) {
+    if (clip.trackId !== track.id) continue;
+    const bounds = stretchBadgeBoundsForClip(
+      clip,
+      view,
+      trackIndex,
+      trackHeight,
+      lanesTop,
+      measureText,
+    );
+    if (!bounds) continue;
+    if (
+      x >= bounds.left - 2 &&
+      x <= bounds.left + bounds.width + 2 &&
+      y >= bounds.top - 2 &&
+      y <= bounds.top + bounds.height + 2
+    ) {
+      return { clip, bounds };
+    }
+  }
+  return null;
 }
 
 function visibleClipSourceRange(
@@ -156,6 +204,17 @@ export function WaveformLanes({
   const [previewEdl, setPreviewEdl] = useState<Edl | null>(null);
   const [snapFrame, setSnapFrame] = useState<Frame | null>(null);
   const [cursor, setCursor] = useState<string>("default");
+  const [badgeEdit, setBadgeEdit] = useState<{
+    clipId: string;
+    value: string;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const badgeInputRef = useRef<HTMLInputElement | null>(null);
+  const badgeCancelRef = useRef(false);
+  const badgeOpenRef = useRef(false);
   const cachesRef = useRef<WaveformCaches>({
     peaks: new Map(),
     pcm: new Map(),
@@ -195,6 +254,25 @@ export function WaveformLanes({
 
   const displayEdl = previewEdl ?? edl;
   const lanesHeight = Math.max(size.height, edl.tracks.length * trackHeight);
+
+  const measureBadgeText = (text: string): number => {
+    const ctx = clipCanvasRef.current?.getContext("2d");
+    if (!ctx) return text.length * 5.5;
+    ctx.save();
+    ctx.font = STRETCH_BADGE_FONT;
+    const width = ctx.measureText(text).width;
+    ctx.restore();
+    return width;
+  };
+
+  const badgeEditClipId = badgeEdit?.clipId ?? null;
+
+  useEffect(() => {
+    if (badgeEditClipId !== null) {
+      badgeInputRef.current?.focus();
+      badgeInputRef.current?.select();
+    }
+  }, [badgeEditClipId]);
 
   useEffect(() => {
     const element = wrapperRef.current;
@@ -570,6 +648,27 @@ export function WaveformLanes({
     const track = trackIndexValid ? edl.tracks[rawTrackIndex] : undefined;
     if (track) onSelectTrack(track.id);
 
+    const badgeClipHit = splitToolActive
+      ? null
+      : stretchBadgeHitAt(edl, view, trackHeight, 0, x, y, measureBadgeText);
+    if (badgeClipHit) {
+      // Keep the browser's mousedown default from stealing focus from the
+      // input that appears in this same gesture (would trigger blur/commit).
+      event.preventDefault();
+      badgeCancelRef.current = false;
+      badgeOpenRef.current = true;
+      onSelectClips([badgeClipHit.clip.id], badgeClipHit.clip.trackId);
+      setBadgeEdit({
+        clipId: badgeClipHit.clip.id,
+        value: formatSpeedPercentValue(clipSpeedPercent(badgeClipHit.clip)),
+        left: badgeClipHit.bounds.left,
+        top: badgeClipHit.bounds.top,
+        width: badgeClipHit.bounds.width,
+        height: badgeClipHit.bounds.height,
+      });
+      return;
+    }
+
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -913,6 +1012,25 @@ export function WaveformLanes({
     finishPointerDrag(event, false);
   };
 
+  const commitBadgeEdit = () => {
+    if (!badgeOpenRef.current) return;
+    const edit = badgeEdit;
+    if (!edit) return;
+    badgeOpenRef.current = false;
+    setBadgeEdit(null);
+    const raw = edit.value.trim().replace(",", ".");
+    if (!raw) return;
+    const percent = Number(raw);
+    if (!Number.isFinite(percent) || percent <= 0) return;
+    const clip = edl.clips.find((c) => c.id === edit.clipId);
+    if (!clip) return;
+    if (Math.abs(clipSpeedPercent(clip) - percent) < 0.0005) return;
+    const clipId = edit.clipId;
+    onApplyEdit("Stretch clip", (state) =>
+      setClipSpeedPercent(state, clipId, percent),
+    );
+  };
+
   const handleDoubleClick = (event: React.MouseEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - rect.left;
@@ -984,6 +1102,57 @@ export function WaveformLanes({
         style={{ width: size.width, height: lanesHeight }}
         aria-hidden="true"
       />
+      {badgeEdit ? (
+        <input
+          ref={badgeInputRef}
+          aria-label="Stretch percent"
+          type="number"
+          min={1}
+          step={0.001}
+          value={badgeEdit.value}
+          onChange={(event) => {
+            setBadgeEdit({
+              ...badgeEdit,
+              value: event.target.value,
+            });
+          }}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+          }}
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+          }}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Enter") {
+              event.preventDefault();
+              commitBadgeEdit();
+            } else if (event.key === "Escape") {
+              event.preventDefault();
+              badgeCancelRef.current = true;
+              badgeOpenRef.current = false;
+              setBadgeEdit(null);
+            }
+          }}
+          onBlur={() => {
+            if (badgeCancelRef.current) {
+              badgeCancelRef.current = false;
+              return;
+            }
+            commitBadgeEdit();
+          }}
+          className="absolute z-10 rounded-md px-1.5 text-[11px] tabular-nums outline-none"
+          style={{
+            left: Math.max(0, badgeEdit.left - 4),
+            top: Math.max(0, badgeEdit.top - 4),
+            width: Math.max(56, badgeEdit.width + 8),
+            height: 20,
+            background: AUDIO_EDITOR_COLORS.panelBackground,
+            color: AUDIO_EDITOR_COLORS.textPrimary,
+            border: `1px solid ${AUDIO_EDITOR_COLORS.focusBorder}`,
+          }}
+        />
+      ) : null}
     </div>
   );
 }

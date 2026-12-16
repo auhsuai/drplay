@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { MoreHorizontal, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import type { Edl, Track } from "../../audioEditor/edl";
 import {
   framesPerPixelToPixelsPerSecond,
@@ -18,6 +18,7 @@ import { projectDurationFrames } from "../../audioEditor/project";
 import type { EditTransform } from "../../audioEditor/editing";
 import { WaveformLanes, type WaveformSelection } from "./WaveformLanes";
 import type { SourceRuntimeInfo } from "./waveformDrawing";
+import { TrackMenu, type TrackFormatBitDepth } from "./TrackMenu";
 
 const TRACK_HEIGHT_REMEMBERED = 96;
 const TRACK_HEIGHT_FIT = 64;
@@ -38,6 +39,7 @@ interface AudioEditorWorkspaceProps {
   sources: Record<string, SourceRuntimeInfo>;
   waveformVersion: number;
   loadingStatus?: string | null;
+  projectError?: string | null;
   splitToolActive: boolean;
   onViewChange: (view: FrameTimelineView) => void;
   onSelectionChange: (selection: WaveformSelection | null) => void;
@@ -48,7 +50,24 @@ interface AudioEditorWorkspaceProps {
   onVolumeChange: (trackId: string, volumeDb: number) => void;
   onToggleMute: (trackId: string, muted: boolean) => void;
   onToggleSolo: (trackId: string, solo: boolean) => void;
+  onRenameTrack: (trackId: string) => void;
+  onDuplicateTrack: (trackId: string) => void;
+  onDeleteTrack: (trackId: string) => void;
+  onTrackFormat: (trackId: string, bitDepth: TrackFormatBitDepth) => void;
+  onTrackRate: (trackId: string, sampleRate: number) => void;
+  onResampleTrack: (trackId: string) => void;
+  onApplySetup: (trackId: string) => void;
   onViewportWidthChange?: (width: number) => void;
+}
+
+interface TrackMenuCallbacks {
+  onRename: (trackId: string) => void;
+  onDuplicate: (trackId: string) => void;
+  onDelete: (trackId: string) => void;
+  onFormat: (trackId: string, bitDepth: TrackFormatBitDepth) => void;
+  onRate: (trackId: string, sampleRate: number) => void;
+  onResample: (trackId: string) => void;
+  onApplySetup: (trackId: string) => void;
 }
 
 export function AudioEditorWorkspace({
@@ -62,6 +81,7 @@ export function AudioEditorWorkspace({
   sources,
   waveformVersion,
   loadingStatus,
+  projectError,
   splitToolActive,
   onViewChange,
   onSelectionChange,
@@ -72,6 +92,13 @@ export function AudioEditorWorkspace({
   onVolumeChange,
   onToggleMute,
   onToggleSolo,
+  onRenameTrack,
+  onDuplicateTrack,
+  onDeleteTrack,
+  onTrackFormat,
+  onTrackRate,
+  onResampleTrack,
+  onApplySetup,
   onViewportWidthChange,
 }: AudioEditorWorkspaceProps) {
   const colors = AUDIO_EDITOR_COLORS;
@@ -218,6 +245,16 @@ export function AudioEditorWorkspace({
               {loadingStatus}
             </span>
           ) : null}
+          {projectError ? (
+            <span
+              data-testid="editor-project-error"
+              role="alert"
+              className="text-xs truncate"
+              style={{ color: colors.snapGuide }}
+            >
+              {projectError}
+            </span>
+          ) : null}
         </div>
         <button
           type="button"
@@ -273,6 +310,16 @@ export function AudioEditorWorkspace({
                   }}
                   onToggleSolo={() => {
                     onToggleSolo(track.id, !track.solo);
+                  }}
+                  fallbackSampleRate={edl.sampleRate}
+                  menuCallbacks={{
+                    onRename: onRenameTrack,
+                    onDuplicate: onDuplicateTrack,
+                    onDelete: onDeleteTrack,
+                    onFormat: onTrackFormat,
+                    onRate: onTrackRate,
+                    onResample: onResampleTrack,
+                    onApplySetup,
                   }}
                 />
               ))}
@@ -426,6 +473,8 @@ function TrackPanel({
   track,
   level,
   height,
+  fallbackSampleRate,
+  menuCallbacks,
   onSelect,
   onVolumeChange,
   onToggleMute,
@@ -434,6 +483,8 @@ function TrackPanel({
   track: Track;
   level: "selected" | "normal" | "muted";
   height: number;
+  fallbackSampleRate: number;
+  menuCallbacks: TrackMenuCallbacks;
   onSelect: () => void;
   onVolumeChange: (volumeDb: number) => void;
   onToggleMute: () => void;
@@ -497,16 +548,17 @@ function TrackPanel({
           >
             S
           </button>
-          <button
-            type="button"
-            aria-label={`More actions ${track.name}`}
-            className="w-6 h-6 rounded-md flex items-center justify-center transition-colors hover:bg-white/10"
-            style={{ color: colors.textSecondary }}
-            // shortcut: track context menu content lands in phase 3.
-            onClick={() => undefined}
-          >
-            <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
-          </button>
+          <TrackMenu
+            track={track}
+            fallbackSampleRate={fallbackSampleRate}
+            onRename={menuCallbacks.onRename}
+            onDuplicate={menuCallbacks.onDuplicate}
+            onDelete={menuCallbacks.onDelete}
+            onFormat={menuCallbacks.onFormat}
+            onRate={menuCallbacks.onRate}
+            onResample={menuCallbacks.onResample}
+            onApplySetup={menuCallbacks.onApplySetup}
+          />
         </div>
       </div>
       <div
