@@ -1,0 +1,191 @@
+import type { Frame } from "./timeline";
+
+// Edit Decision List model: immutable state transformed by reversible
+// commands. Audio engine work (phase 2+) reads this same model.
+
+export interface Track {
+  id: string;
+  name: string;
+  volumeDb: number;
+  muted: boolean;
+  solo: boolean;
+}
+
+export interface Clip {
+  id: string;
+  name: string;
+  sourceName: string;
+  trackId: string;
+  startFrame: Frame;
+  durationFrames: Frame;
+  offsetFrames: Frame;
+}
+
+export interface Edl {
+  sampleRate: number;
+  tracks: Track[];
+  clips: Clip[];
+  selectedTrackId: string | null;
+}
+
+export interface EdlCommand {
+  id: string;
+  label: string;
+  apply(edl: Edl): Edl;
+  revert(edl: Edl): Edl;
+}
+
+export const UNDO_STACK_CAPACITY = 200;
+
+export function createEdl(input: {
+  sampleRate: number;
+  tracks: Track[];
+  clips?: Clip[];
+}): Edl {
+  return {
+    sampleRate: input.sampleRate,
+    tracks: input.tracks,
+    clips: input.clips ?? [],
+    selectedTrackId: null,
+  };
+}
+
+function updateTrack(
+  edl: Edl,
+  trackId: string,
+  patch: (track: Track) => Track,
+): Edl {
+  return {
+    ...edl,
+    tracks: edl.tracks.map((track) =>
+      track.id === trackId ? patch(track) : track,
+    ),
+  };
+}
+
+export function setTrackVolumeCommand(
+  trackId: string,
+  volumeDb: number,
+): EdlCommand {
+  let previous: number | null = null;
+  return {
+    id: `track-volume:${trackId}`,
+    label: `Set ${trackId} volume`,
+    apply(edl) {
+      previous = edl.tracks.find((t) => t.id === trackId)?.volumeDb ?? null;
+      return updateTrack(edl, trackId, (track) => ({ ...track, volumeDb }));
+    },
+    revert(edl) {
+      if (previous === null) return edl;
+      const restore = previous;
+      return updateTrack(edl, trackId, (track) => ({
+        ...track,
+        volumeDb: restore,
+      }));
+    },
+  };
+}
+
+export function setTrackMutedCommand(
+  trackId: string,
+  muted: boolean,
+): EdlCommand {
+  let previous = false;
+  return {
+    id: `track-muted:${trackId}`,
+    label: `${muted ? "Mute" : "Unmute"} ${trackId}`,
+    apply(edl) {
+      previous = edl.tracks.find((t) => t.id === trackId)?.muted ?? false;
+      return updateTrack(edl, trackId, (track) => ({ ...track, muted }));
+    },
+    revert(edl) {
+      return updateTrack(edl, trackId, (track) => ({
+        ...track,
+        muted: previous,
+      }));
+    },
+  };
+}
+
+export function setTrackSoloCommand(
+  trackId: string,
+  solo: boolean,
+): EdlCommand {
+  let previous = false;
+  return {
+    id: `track-solo:${trackId}`,
+    label: `${solo ? "Solo" : "Unsolo"} ${trackId}`,
+    apply(edl) {
+      previous = edl.tracks.find((t) => t.id === trackId)?.solo ?? false;
+      return updateTrack(edl, trackId, (track) => ({ ...track, solo }));
+    },
+    revert(edl) {
+      return updateTrack(edl, trackId, (track) => ({
+        ...track,
+        solo: previous,
+      }));
+    },
+  };
+}
+
+export function selectTrackCommand(trackId: string | null): EdlCommand {
+  let previous: string | null = null;
+  return {
+    id: "select-track",
+    label: "Select track",
+    apply(edl) {
+      previous = edl.selectedTrackId;
+      return { ...edl, selectedTrackId: trackId };
+    },
+    revert(edl) {
+      return { ...edl, selectedTrackId: previous };
+    },
+  };
+}
+
+interface StackEntry {
+  command: EdlCommand;
+}
+
+export class UndoStack {
+  private readonly undoEntries: StackEntry[] = [];
+  private readonly redoEntries: StackEntry[] = [];
+  private readonly capacity: number;
+
+  constructor(capacity: number = UNDO_STACK_CAPACITY) {
+    if (capacity < 1) throw new Error("UndoStack capacity must be >= 1");
+    this.capacity = capacity;
+  }
+
+  get canUndo(): boolean {
+    return this.undoEntries.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoEntries.length > 0;
+  }
+
+  execute(edl: Edl, command: EdlCommand): Edl {
+    const next = command.apply(edl);
+    this.undoEntries.push({ command });
+    if (this.undoEntries.length > this.capacity) {
+      this.undoEntries.splice(0, this.undoEntries.length - this.capacity);
+    }
+    this.redoEntries.length = 0;
+    return next;
+  }
+
+  undo(edl: Edl): Edl {
+    const entry = this.undoEntries.pop();
+    if (!entry) return edl;
+    this.redoEntries.push(entry);
+    return entry.command.revert(edl);
+  }
+
+  redo(edl: Edl): Edl {
+    const entry = this.redoEntries.pop();
+    if (!entry) return edl;
+    this.undoEntries.push(entry);
+    return entry.command.apply(edl);
+  }
+}

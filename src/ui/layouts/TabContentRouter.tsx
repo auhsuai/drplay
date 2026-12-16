@@ -31,6 +31,11 @@ const SettingsTab = React.lazy(() =>
     default: module.SettingsTab,
   })),
 );
+const AudioEditorScreen = React.lazy(() =>
+  import("../AudioEditor/AudioEditorScreen").then((module) => ({
+    default: module.AudioEditorScreen,
+  })),
+);
 
 interface TabContentRouterProps {
   activeTab: TabKey;
@@ -189,6 +194,8 @@ export function TabContentRouter({
             }}
             currentTrack={currentTrack}
           />
+        ) : activeTab === TABS.audioEditor ? (
+          <AudioEditorScreen />
         ) : activeTab === TABS.settings ? (
           <SettingsTab
             theme={theme}

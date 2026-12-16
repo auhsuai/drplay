@@ -45,6 +45,7 @@ vi.mock("lucide-react", () => {
     "HardDrive",
     "Settings",
     "Heart",
+    "AudioLines",
     "Plus",
     "ListMusic",
     "LogOut",
@@ -1058,5 +1059,33 @@ describe("Sidebar playlist more menu", () => {
       expect(mocks.deletePlaylist).toHaveBeenCalledWith("pl-2");
     });
     expect(onTabChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("Sidebar audio editor item", () => {
+  beforeEach(() => {
+    mocks.getPlaylists.mockResolvedValue([]);
+    mocks.getDriveStorageQuota.mockResolvedValue(makeQuota());
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders Audio Editor next to the main tabs and switches to it", () => {
+    const onTabChange = vi.fn();
+    render(<Sidebar {...baseProps({ onTabChange })} />);
+
+    const label = screen.getByText("Audio Editor");
+    fireEvent.click(label.closest('[role="button"]') ?? label);
+
+    expect(onTabChange).toHaveBeenCalledWith("Audio Editor");
+  });
+
+  it("marks Audio Editor active when its tab is selected", () => {
+    render(<Sidebar {...baseProps({ activeTab: "Audio Editor" })} />);
+
+    const label = screen.getByText("Audio Editor");
+    const item = label.closest('[role="button"]');
+    expect(item?.className).toContain("bg-brand-primary/10");
   });
 });

@@ -1,4 +1,4 @@
-import { Home, HardDrive, Heart } from "lucide-react";
+import { Home, HardDrive, Heart, AudioLines } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { TABS, type TabKey } from "../../utils/driveConstants";
 import { NavItem } from "./NavItem";
@@ -63,6 +63,15 @@ export function Sidebar({
           active={activeTab === TABS.likedSongs}
           onClick={() => {
             onTabChange(TABS.likedSongs);
+          }}
+          isSidebarOpen={isSidebarOpen}
+        />
+        <NavItem
+          icon={<AudioLines />}
+          label={t("sidebar.audio_editor")}
+          active={activeTab === TABS.audioEditor}
+          onClick={() => {
+            onTabChange(TABS.audioEditor);
           }}
           isSidebarOpen={isSidebarOpen}
         />

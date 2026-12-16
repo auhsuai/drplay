@@ -29,6 +29,7 @@
     "home": "Home",
     "my_drive": "My Drive",
     "liked_songs": "Liked",
+    "audio_editor": "Audio Editor",
     "create_playlist": "Create Playlist",
     "create_playlist_error": "Couldn't create the playlist. Please try again.",
     "settings": "Settings",
