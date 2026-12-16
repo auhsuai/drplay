@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use audio_stretch::Stretch;
 
+use super::channels::to_track_stereo;
 use super::decode::DecodedChunk;
 use super::source::AeError;
 
@@ -26,8 +27,17 @@ pub const COMMAND_QUEUE_CAPACITY: usize = 256;
 pub const FALLBACK_DEVICE_LATENCY_MS: u64 = 20;
 const MAX_PLAUSIBLE_LATENCY_SECS: u64 = 5;
 const TRACK_RAMP_SECONDS: f64 = 0.008; // 8 ms linear monitoring ramp
-const SINC_RADIUS: i64 = 8; // 16-tap windowed sinc
+const SINC_RADIUS: i64 = 8; // 16-tap windowed sinc (playback)
+const EXPORT_SINC_RADIUS: i64 = 32; // 64-tap Blackman-Harris sinc (export)
 const RENDER_SLEEP_MS: u64 = 2;
+
+/// Playback uses the realtime 16-tap kernel; export uses a 64-tap
+/// Blackman-Harris windowed sinc with downsampling cutoff scaling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResampleQuality {
+    Playback,
+    Export,
+}
 const STRETCH_SEED: u64 = 0x5eed_abcd;
 const STRETCH_SPEECH_TONALITY_LIMIT_HZ: f32 = 8000.0;
 const STRETCH_MIN_EXTRA_INPUT_FRAMES: usize = 256;
@@ -198,6 +208,41 @@ impl Mixer {
         start_frame: u64,
         frames: usize,
     ) -> Vec<f32> {
+        self.mix_block_inner(
+            provider,
+            start_frame,
+            frames,
+            true,
+            ResampleQuality::Playback,
+        )
+    }
+
+    /// Export mixdown: same clip mapping/stretch/channel/resample graph as
+    /// playback, but monitoring volume (volumeDb) is NOT applied. Mute/solo
+    /// decide which tracks are audible; audible tracks contribute at unity.
+    pub fn mix_block_export(
+        &mut self,
+        provider: &dyn ChunkProvider,
+        start_frame: u64,
+        frames: usize,
+    ) -> Vec<f32> {
+        self.mix_block_inner(
+            provider,
+            start_frame,
+            frames,
+            false,
+            ResampleQuality::Export,
+        )
+    }
+
+    fn mix_block_inner(
+        &mut self,
+        provider: &dyn ChunkProvider,
+        start_frame: u64,
+        frames: usize,
+        monitor_volume: bool,
+        quality: ResampleQuality,
+    ) -> Vec<f32> {
         let mut out = vec![0f32; frames * 2];
         if frames == 0 {
             return out;
@@ -209,12 +254,17 @@ impl Mixer {
 
         for track_idx in 0..self.config.tracks.len() {
             let track = self.config.tracks[track_idx].clone();
-            let target_gain = if is_audible(&track, any_solo) {
-                db_to_linear(track.volume_db)
+            let audible = is_audible(&track, any_solo);
+            let target_gain = if audible {
+                if monitor_volume {
+                    db_to_linear(track.volume_db)
+                } else {
+                    1.0
+                }
             } else {
                 0.0
             };
-            let mono_target = track.channels == 1;
+            let track_channels = track.channels;
             // Load the chunks needed by every clip of this track for this block.
             let mut clip_sources: Vec<PreparedClip> = Vec::new();
             for (clip_idx, clip) in self.config.clips.iter().enumerate() {
@@ -237,6 +287,8 @@ impl Mixer {
                         frames,
                         self.config.formant_compensation,
                         self.config.stretch_preset,
+                        track_channels,
+                        quality,
                     );
                     clip_sources.push(PreparedClip::Stretched { clip_idx, samples });
                 } else if let Some(src) =
@@ -248,15 +300,20 @@ impl Mixer {
                     });
                 }
             }
-            let gain_state = self
-                .gains
-                .entry(track.id.clone())
-                .or_insert(TrackGain {
-                    current: target_gain,
-                });
-            let mut gain = gain_state.current;
-            let step = (target_gain - gain) / ramp_frames as f32;
-            let has_step = (target_gain - gain).abs() > 1e-7;
+            let mut gain = target_gain;
+            let mut step = 0f32;
+            let mut has_step = false;
+            if monitor_volume {
+                let gain_state = self
+                    .gains
+                    .entry(track.id.clone())
+                    .or_insert(TrackGain {
+                        current: target_gain,
+                    });
+                gain = gain_state.current;
+                step = (target_gain - gain) / ramp_frames as f32;
+                has_step = (target_gain - gain).abs() > 1e-7;
+            }
             for i in 0..frames {
                 let timeline_frame = start_frame + i as u64;
                 let mut l = 0f32;
@@ -279,8 +336,15 @@ impl Mixer {
                             if src_pos < 0.0 {
                                 continue;
                             }
-                            l += source.sample(src_pos, 0);
-                            r += source.sample(src_pos, 1);
+                            let (sl, sr) = source.frame_at(
+                                src_pos,
+                                track_channels,
+                                quality,
+                                source.sample_rate,
+                                project_sr,
+                            );
+                            l += sl;
+                            r += sr;
                         }
                         PreparedClip::Stretched { clip_idx, samples } => {
                             let clip = &self.config.clips[*clip_idx];
@@ -294,7 +358,7 @@ impl Mixer {
                         }
                     }
                 }
-                if mono_target {
+                if track_channels == 1 {
                     let mono = (l + r) * 0.5;
                     l = mono;
                     r = mono;
@@ -309,7 +373,11 @@ impl Mixer {
                     }
                 }
             }
-            gain_state.current = if has_step { gain } else { target_gain };
+            if monitor_volume {
+                if let Some(gain_state) = self.gains.get_mut(&track.id) {
+                    gain_state.current = if has_step { gain } else { target_gain };
+                }
+            }
         }
         out
     }
@@ -317,7 +385,7 @@ impl Mixer {
 
 /// Single timeline-relative -> source-frame conversion shared by direct
 /// playback, stretched playback and (phase 4) export rendering.
-fn clip_source_position_rel(
+pub(crate) fn clip_source_position_rel(
     clip: &EngineClip,
     delta_frames: f64,
     project_sr: u32,
@@ -344,6 +412,7 @@ fn clip_source_position(
 
 struct ClipSource {
     sample_rate: u32,
+    channels: u32,
     chunks: Vec<Option<Arc<DecodedChunk>>>,
     first_chunk: u64,
 }
@@ -403,8 +472,15 @@ fn load_clip_source_for_positions(
     if chunks.is_empty() {
         return None;
     }
+    let channels = chunks
+        .iter()
+        .flatten()
+        .next()
+        .map(|chunk| chunk.data.len().max(1) as u32)
+        .unwrap_or(2);
     Some(ClipSource {
         sample_rate: source_sr,
+        channels,
         chunks,
         first_chunk: first,
     })
@@ -414,6 +490,7 @@ fn load_clip_source_for_positions(
 /// port. Output frames are aligned to the clip's timeline mapping (latency
 /// compensated by `exact`), and the pre-roll tail is flushed so the clip end
 /// is not cut short.
+#[allow(clippy::too_many_arguments)]
 fn render_stretched_block(
     provider: &dyn ChunkProvider,
     clip: &EngineClip,
@@ -422,6 +499,8 @@ fn render_stretched_block(
     frames: usize,
     formant_compensation: bool,
     stretch_preset: StretchPreset,
+    track_channels: u32,
+    quality: ResampleQuality,
 ) -> Vec<f32> {
     let mut out = vec![0f32; frames * 2];
     if frames == 0 || clip.duration_frames == 0 {
@@ -499,8 +578,15 @@ fn render_stretched_block(
             continue;
         }
         let src_pos = clip_source_position_rel(clip, tau, project_sr, source_sr);
-        input_ch0[k] = source.sample(src_pos, 0);
-        input_ch1[k] = source.sample(src_pos, 1);
+        let (l, r) = source.frame_at(
+            src_pos,
+            track_channels,
+            quality,
+            source_sr,
+            project_sr,
+        );
+        input_ch0[k] = l;
+        input_ch1[k] = r;
     }
     let input = vec![input_ch0, input_ch1];
     let mut output = vec![vec![0f32; m_out]; 2];
@@ -526,18 +612,35 @@ fn render_stretched_block(
 }
 
 impl ClipSource {
-    fn sample(&self, pos: f64, channel: usize) -> f32 {
+    /// Sample all source channels at `pos`, convert to the target track's
+    /// channel layout and return the stereo bus pair.
+    fn frame_at(
+        &self,
+        pos: f64,
+        target_channels: u32,
+        quality: ResampleQuality,
+        source_sr: u32,
+        project_sr: u32,
+    ) -> (f32, f32) {
         let sr = self.sample_rate;
         if sr == 0 {
-            return 0.0;
+            return (0.0, 0.0);
         }
-        // Equal-rate integer lookup still goes through the same accessor; the
-        // sinc kernel reduces to an identity at integer positions.
         let centered = pos.round();
-        if (pos - centered).abs() < 1e-9 {
-            return self.raw(centered as i64, channel);
-        }
-        self.sinc_sample(pos, channel)
+        let is_integer = (pos - centered).abs() < 1e-9;
+        let cutoff = (f64::from(project_sr.max(1)) / f64::from(source_sr.max(1))).min(1.0);
+        let radius = match quality {
+            ResampleQuality::Playback => SINC_RADIUS,
+            ResampleQuality::Export => EXPORT_SINC_RADIUS,
+        };
+        let sample = |channel: usize| -> f32 {
+            if is_integer {
+                self.raw(centered as i64, channel)
+            } else {
+                self.sinc_sample(pos, channel, quality, cutoff, radius)
+            }
+        };
+        to_track_stereo(self.channels, target_channels, sample)
     }
 
     fn raw(&self, frame: i64, channel: usize) -> f32 {
@@ -553,7 +656,6 @@ impl ClipSource {
         let Some(Some(chunk)) = self.chunks.get(rel as usize) else {
             return 0.0;
         };
-        // Mono sources feed both stereo outputs; missing channels are silent.
         let channel = if channel >= chunk.data.len() {
             if chunk.data.len() == 1 {
                 0
@@ -567,24 +669,41 @@ impl ClipSource {
         data.and_then(|c| c.get(local)).copied().unwrap_or(0.0)
     }
 
-    fn sinc_sample(&self, pos: f64, channel: usize) -> f32 {
-        // ratio not needed for kernel cutoff when source/project differs only
-        // slightly; use a normalized Hann-windowed sinc (16 taps).
+    fn sinc_sample(
+        &self,
+        pos: f64,
+        channel: usize,
+        quality: ResampleQuality,
+        cutoff: f64,
+        radius: i64,
+    ) -> f32 {
         let center = pos.floor() as i64;
         let mut sum = 0f64;
         let mut wsum = 0f64;
-        for k in (center - SINC_RADIUS + 1)..=(center + SINC_RADIUS) {
-            let x = k as f64 - pos;
+        for k in (center - radius + 1)..=(center + radius) {
+            let distance = k as f64 - pos;
+            let x = distance * cutoff;
             let sinc = if x.abs() < 1e-9 {
                 1.0
             } else {
                 let px = std::f64::consts::PI * x;
                 px.sin() / px
             };
-            let win = if x.abs() <= SINC_RADIUS as f64 {
-                0.5 * (1.0 + (std::f64::consts::PI * x / SINC_RADIUS as f64).cos())
-            } else {
-                0.0
+            let win = match quality {
+                ResampleQuality::Playback => {
+                    if distance.abs() <= radius as f64 {
+                        0.5 * (1.0 + (std::f64::consts::PI * distance / radius as f64).cos())
+                    } else {
+                        0.0
+                    }
+                }
+                ResampleQuality::Export => {
+                    // Blackman-Harris over the symmetric window |u| <= 1.
+                    let u = (distance / radius as f64).clamp(-1.0, 1.0);
+                    let pi_u = std::f64::consts::PI * u;
+                    0.35875 + 0.48829 * pi_u.cos() + 0.14128 * (2.0 * pi_u).cos()
+                        + 0.01168 * (3.0 * pi_u).cos()
+                }
             };
             let w = sinc * win;
             sum += f64::from(self.raw(k, channel)) * w;
@@ -635,8 +754,15 @@ fn load_clip_chunks(
     if chunks.is_empty() {
         return None;
     }
+    let channels = chunks
+        .iter()
+        .flatten()
+        .next()
+        .map(|chunk| chunk.data.len().max(1) as u32)
+        .unwrap_or(2);
     Some(ClipSource {
         sample_rate: source_sr,
+        channels,
         chunks,
         first_chunk,
     })
@@ -1407,6 +1533,53 @@ mod tests {
             direct_err > max_err * 2.0,
             "linear interpolation unexpectedly close ({direct_err} vs {max_err})"
         );
+    }
+
+    #[test]
+    fn playback_downmixes_51_clip_with_itu_coefficients_like_export() {
+        let sr = 48000u32;
+        let frames = sr as usize;
+        let values = [0.1f32, 0.2, 0.3, 0.9, 0.1, 0.2];
+        let data = values
+            .iter()
+            .map(|v| vec![*v; frames])
+            .collect::<Vec<_>>();
+        let chunk = Arc::new(DecodedChunk {
+            sample_rate: sr,
+            channels: 6,
+            start_frame: 0,
+            frames,
+            data,
+            packets_decoded: 1,
+        });
+        let provider = provider_with(vec![("surround", 0, chunk)]);
+        let mut mixer = Mixer::new(EngineConfig {
+            sample_rate: sr,
+            tracks: vec![EngineTrack {
+                id: "stereo".into(),
+                volume_db: 0.0,
+                muted: false,
+                solo: false,
+                channels: 2,
+            }],
+            clips: vec![EngineClip {
+                id: "c".into(),
+                track_id: "stereo".into(),
+                source_id: "surround".into(),
+                start_frame: 0,
+                duration_frames: sr as u64,
+                offset_frames: 0,
+                stretch: 1.0,
+                pitch_semitones: 0.0,
+                source_sample_rate: sr,
+            }],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Default,
+        });
+        let block = mixer.mix_block(&provider, 0, 64);
+        let c = std::f32::consts::FRAC_1_SQRT_2;
+        assert!((block[0] - (0.1 + c * 0.3 + c * 0.1)).abs() < 1e-4);
+        assert!((block[1] - (0.2 + c * 0.3 + c * 0.2)).abs() < 1e-4);
     }
 
     #[test]

@@ -125,6 +125,69 @@ describe("episode scan cache and progressive scan", () => {
     expect(loadEpisodeCache("src", "dub")).toEqual(result);
   });
 
+  it("scans the export folder as the third folder and keeps all page files", async () => {
+    const calls: string[] = [];
+    const listFolder = vi.fn((folderId: string) => {
+      calls.push(folderId);
+      if (folderId === "src") return Promise.resolve([file("10.wav")]);
+      if (folderId === "dub") return Promise.resolve([file("10_dub.wav")]);
+      return Promise.resolve([file("ok_10.wav")]);
+    });
+    const result = await scanEpisodes({
+      token: "tok",
+      sourceFolderId: "src",
+      dubFolderId: "dub",
+      exportFolderId: "out",
+      pattern: DEFAULT_EPISODE_PATTERN,
+      listFolder,
+    });
+    expect(calls).toEqual(["src", "dub", "out"]);
+    expect(result.exportFiles?.map((f) => f.name)).toEqual(["ok_10.wav"]);
+    expect(result.episodes.map((e) => e.episode)).toEqual([10]);
+  });
+
+  it("follows full Drive pagination with trashed=false for folder listing", async () => {
+    const pageCount = 12;
+    const pages = Array.from({ length: pageCount }, (_, index) => ({
+      files: [
+        {
+          ...file(`${String(10 + index)}.wav`),
+          id: String(10 + index),
+          size: "1000",
+          md5Checksum: `m${String(10 + index)}`,
+        },
+      ],
+      ...(index + 1 < pageCount
+        ? { nextPageToken: `page-${String(index + 2)}` }
+        : {}),
+    }));
+    let pageIndex = 0;
+    const driveFetchMock = vi.fn(() => {
+      const page = pages[pageIndex];
+      pageIndex += 1;
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve(page),
+      });
+    });
+    vi.doMock("../utils/driveApi", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../utils/driveApi")>();
+      return { ...actual, driveFetch: driveFetchMock };
+    });
+    vi.resetModules();
+    const mod = await import("./episodeScan");
+    const files = await mod.listDriveAudioEntries("tok", "folder-1");
+    expect(files).toHaveLength(pageCount);
+    expect(driveFetchMock).toHaveBeenCalledTimes(pageCount);
+    for (const call of driveFetchMock.mock.calls) {
+      const args = call as unknown[];
+      expect(String(args[0])).toContain("trashed%3Dfalse");
+    }
+    vi.doUnmock("../utils/driveApi");
+    vi.resetModules();
+  });
+
   it("fails clearly when folders are missing", async () => {
     await expect(
       scanEpisodes({

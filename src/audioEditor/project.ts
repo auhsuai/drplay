@@ -2,6 +2,7 @@ import type { Clip, Edl, Track, AudioFormatInfo } from "./edl";
 import type { Frame } from "./timeline";
 import type { OpenSourceInfo } from "./native";
 import type { EpisodeFile } from "./episodeScan";
+import type { MismatchHandling } from "./settings";
 
 export interface EngineTrackConfig {
   id: string;
@@ -70,13 +71,57 @@ export interface BuildEpisodeEdlInput {
   sourceInfo: OpenSourceInfo;
   dubInfo: OpenSourceInfo;
   projectSampleRate: number;
+  mismatchHandling?: MismatchHandling;
+}
+
+/** Convert a track's one-time load format to the target file's format. */
+function convertTrackFormat(
+  own: AudioFormatInfo,
+  target: AudioFormatInfo,
+): AudioFormatInfo {
+  const durationFrames =
+    own.sampleRate > 0 && target.sampleRate > 0
+      ? BigInt(
+          Math.round(
+            (Number(own.durationFrames) * target.sampleRate) / own.sampleRate,
+          ),
+        )
+      : own.durationFrames;
+  return {
+    ...own,
+    format: target.format,
+    channels: target.channels,
+    sampleRate: target.sampleRate,
+    bitDepth: target.bitDepth,
+    durationFrames,
+  };
 }
 
 /** Real episode EDL: source on the TOP track, dub on the BOTTOM track. */
 export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
-  const { sourceFile, dubFile, sourceInfo, dubInfo, projectSampleRate } = input;
+  const {
+    sourceFile,
+    dubFile,
+    sourceInfo,
+    dubInfo,
+    projectSampleRate,
+    mismatchHandling = "off",
+  } = input;
   const sourceTrackId = `source-${sourceFile.id}`;
   const dubTrackId = `dub-${dubFile.id}`;
+  const sourceFormat = toFormatInfo(sourceInfo);
+  const dubFormat = toFormatInfo(dubInfo);
+  // Mismatch mode 1 (source matches dub): source track takes the dub format.
+  // Mismatch mode 2 (dub matches source): dub track takes the source format.
+  // Clips keep the real source format; conversion happens in playback/export.
+  const sourceTrackFormat =
+    mismatchHandling === "matchSource"
+      ? convertTrackFormat(sourceFormat, dubFormat)
+      : sourceFormat;
+  const dubTrackFormat =
+    mismatchHandling === "matchDub"
+      ? convertTrackFormat(dubFormat, sourceFormat)
+      : dubFormat;
   const tracks: Track[] = [
     {
       id: sourceTrackId,
@@ -84,7 +129,7 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
       volumeDb: 0,
       muted: false,
       solo: false,
-      format: toFormatInfo(sourceInfo),
+      format: sourceTrackFormat,
     },
     {
       id: dubTrackId,
@@ -92,7 +137,7 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
       volumeDb: 0,
       muted: false,
       solo: false,
-      format: toFormatInfo(dubInfo),
+      format: dubTrackFormat,
     },
   ];
   const sourceDuration = sourceFramesToProjectFrames(
@@ -117,7 +162,7 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
       sourceId: sourceFile.id,
       stretch: 1,
       pitchSemitones: 0,
-      sourceFormat: toFormatInfo(sourceInfo),
+      sourceFormat: sourceFormat,
     },
     {
       id: `${dubTrackId}-clip`,
@@ -130,7 +175,7 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
       sourceId: dubFile.id,
       stretch: 1,
       pitchSemitones: 0,
-      sourceFormat: toFormatInfo(dubInfo),
+      sourceFormat: dubFormat,
     },
   ];
   return {

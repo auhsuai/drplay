@@ -85,7 +85,7 @@ fn build_hint(path: &Path) -> Hint {
     hint
 }
 
-fn open_reader(path: &Path) -> Result<ProbeResult, AeError> {
+pub(crate) fn open_reader(path: &Path) -> Result<ProbeResult, AeError> {
     let file = File::open(path)
         .map_err(|e| AeError::new("io", format!("open audio source: {e}")))?;
     let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
@@ -93,6 +93,7 @@ fn open_reader(path: &Path) -> Result<ProbeResult, AeError> {
     let options = FormatOptions {
         prebuild_seek_index: true,
         seek_index_fill_rate: 1,
+        enable_gapless: true,
         ..FormatOptions::default()
     };
     symphonia::default::get_probe()
@@ -100,7 +101,7 @@ fn open_reader(path: &Path) -> Result<ProbeResult, AeError> {
         .map_err(|e| AeError::new("probe_failed", format!("probe audio format: {e}")))
 }
 
-fn pick_track(reader: &dyn FormatReader) -> Result<Track, AeError> {
+pub(crate) fn pick_track(reader: &dyn FormatReader) -> Result<Track, AeError> {
     let track = reader
         .tracks()
         .iter()
@@ -118,7 +119,7 @@ fn channel_count(track: &Track) -> u32 {
         .unwrap_or(1)
 }
 
-fn make_decoder(track: &Track) -> Result<Box<dyn Decoder>, AeError> {
+pub(crate) fn make_decoder(track: &Track) -> Result<Box<dyn Decoder>, AeError> {
     symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
         .map_err(|e| AeError::new("decoder_failed", format!("create decoder: {e}")))
@@ -150,7 +151,11 @@ pub fn open_source_details(
         .sample_rate
         .or_else(|| parsed.as_ref().and_then(|p| p.sample_rate))
         .ok_or_else(|| AeError::new("metadata", "sample rate missing from source"))?;
-    let channels = channel_count(&track);
+    let channels = parsed
+        .as_ref()
+        .and_then(|p| p.channels)
+        .filter(|c| *c > 0)
+        .unwrap_or_else(|| channel_count(&track));
     let bit_depth = track
         .codec_params
         .bits_per_sample
@@ -1033,11 +1038,11 @@ pub fn decode_range(
         }
         let packet_start = cursor;
         let packet_end = packet_start + n_frames as u64;
-        // Apply trim_start/trim_end so gapless/MP3 delay is honored.
-        let trim_start = packet.trim_start() as u64;
-        let trim_end = packet.trim_end() as u64;
-        let effective_start = packet_start + trim_start;
-        let effective_end = packet_end.saturating_sub(trim_end);
+        // The decoder already trims gapless delay/padding from the decoded
+        // buffer when enable_gapless is on, so the packet's decoded frames
+        // map directly onto the presentation timeline.
+        let effective_start = packet_start;
+        let effective_end = packet_end;
         if effective_end > start_frame && effective_start < end_frame {
             let spec = *decoded.spec();
             let buf = buf_opt.get_or_insert_with(|| {
@@ -1065,10 +1070,7 @@ pub fn decode_range(
                 }
             }
         }
-        cursor = (packet_start + n_frames as u64).saturating_sub(trim_end);
-        if cursor <= packet_start {
-            cursor = packet_end;
-        }
+        cursor = packet_end;
     }
     Ok(DecodedChunk {
         sample_rate,

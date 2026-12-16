@@ -1,14 +1,16 @@
 //! Audio editor backend: Drive Range transfer store, Symphonia decode/seek,
 //! PCM caches, binary peaks and the three-thread playback engine.
 
+pub mod channels;
 pub mod decode;
 pub mod engine;
+pub mod export;
 pub mod pcm_cache;
 pub mod source;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
@@ -887,15 +889,20 @@ impl ChunkProvider for CoreProvider {
     }
 }
 
+static EXPORT_SEQ: AtomicU64 = AtomicU64::new(1);
+
 pub struct AudioEditorState {
     pub core: Arc<AudioEditorCore>,
+    export_dir: PathBuf,
     engine: Mutex<Option<Arc<EngineHandle>>>,
 }
 
 impl AudioEditorState {
     pub fn new(root: PathBuf, cache_dir: PathBuf) -> Self {
+        let export_dir = cache_dir.join("exports");
         Self {
             core: Arc::new(AudioEditorCore::new(root, cache_dir)),
+            export_dir,
             engine: Mutex::new(None),
         }
     }
@@ -1130,6 +1137,59 @@ pub async fn audio_editor_engine_state(
 #[tauri::command]
 pub async fn audio_editor_dispose(state: State<'_, AudioEditorState>) -> Result<(), AeError> {
     state.dispose_engine()
+}
+
+#[tauri::command]
+pub async fn audio_editor_render_export(
+    state: State<'_, AudioEditorState>,
+    request: crate::audio_editor::export::ExportRenderRequest,
+) -> Result<crate::audio_editor::export::ExportArtifact, AeError> {
+    let format = request.options.format.trim().to_ascii_lowercase();
+    if !matches!(format.as_str(), "wav" | "flac" | "mp3" | "m4a") {
+        return Err(AeError::new(
+            "invalid_options",
+            format!("unsupported export format {}", request.options.format),
+        ));
+    }
+    let core = state.core.clone();
+    let export_dir = state.export_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&export_dir)
+            .map_err(|e| AeError::new("io", format!("create export directory: {e}")))?;
+        let seq = EXPORT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = export_dir.join(format!(
+            "export-{}-{seq}.{format}",
+            std::process::id()
+        ));
+        let provider = CoreProvider { core };
+        crate::audio_editor::export::render_export(&provider, &request, &path)
+    })
+    .await
+    .map_err(|e| AeError::new("join", format!("export task failed: {e}")))?
+}
+
+#[tauri::command]
+pub async fn audio_editor_discard_export(
+    state: State<'_, AudioEditorState>,
+    path: String,
+) -> Result<(), AeError> {
+    let export_dir = state.export_dir.clone();
+    tokio::task::spawn_blocking(move || {
+        let dir = std::fs::canonicalize(&export_dir)
+            .map_err(|e| AeError::new("io", format!("export directory missing: {e}")))?;
+        let target = std::fs::canonicalize(&path)
+            .map_err(|e| AeError::new("io", format!("export file missing: {e}")))?;
+        if target.parent() != Some(dir.as_path()) {
+            return Err(AeError::new(
+                "invalid_path",
+                "refusing to discard a file outside the export cache",
+            ));
+        }
+        std::fs::remove_file(&target)
+            .map_err(|e| AeError::new("io", format!("discard export: {e}")))
+    })
+    .await
+    .map_err(|e| AeError::new("join", format!("discard export task failed: {e}")))?
 }
 
 /// Unused helper kept private: ensures peaks header size matches TS constant.

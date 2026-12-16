@@ -64,6 +64,37 @@ export interface DeviceInfoResponse {
   channels: number;
 }
 
+export interface ExportArtifact {
+  path: string;
+  format: string;
+  channels: number;
+  sampleRate: number;
+  bitDepth: number | null;
+  bitrateKbps: number | null;
+  durationFrames: number;
+  decodedFrames: number;
+  peak: number;
+  clippedSamples: number;
+  sizeBytes: number;
+  md5: string;
+}
+
+export interface ExportRenderRequest {
+  config: EngineConfig;
+  options: {
+    format: string;
+    channels: string;
+    outputChannels: number;
+    channelMatrix?: number[][];
+    sampleRate: number;
+    bitDepth: number;
+    bitRateMode: string;
+    quality: number;
+    bitrateKbps: number;
+    flacLevel: number;
+  };
+}
+
 export interface EngineStateResponse {
   playing: boolean;
   positionFrame: number;
@@ -194,6 +225,16 @@ export function engineState(): Promise<EngineStateResponse | null> {
 
 export async function disposeEditor(): Promise<void> {
   await invoke("audio_editor_dispose");
+}
+
+export function renderExport(
+  request: ExportRenderRequest,
+): Promise<ExportArtifact> {
+  return invoke<ExportArtifact>("audio_editor_render_export", { request });
+}
+
+export async function discardExport(path: string): Promise<void> {
+  await invoke("audio_editor_discard_export", { path });
 }
 
 export function chunkForFrame(

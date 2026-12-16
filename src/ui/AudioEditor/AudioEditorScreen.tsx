@@ -42,8 +42,10 @@ import {
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
 import { matchEditorShortcut } from "../../audioEditor/shortcuts";
 import {
+  formatEpisodeFileName,
   loadDashboardSettings,
   loadEditorSettings,
+  normalizeDashboardSettings,
   saveDashboardSettings,
   saveEditorSettings,
   type DashboardSettings,
@@ -62,6 +64,7 @@ import {
   buildPeaksStep,
   chunkForFrame,
   decodeChunk,
+  discardExport,
   disposeEditor,
   engineConfigure,
   engineDeviceInfo,
@@ -71,16 +74,27 @@ import {
   engineState,
   engineUpdateTracks,
   openSource,
+  renderExport,
   type OpenSourceInfo,
 } from "../../audioEditor/native";
 import { buildEngineConfig, buildEpisodeEdl } from "../../audioEditor/project";
+import {
+  buildExportRenderRequest,
+  proposeDashboardSettingsFromFormat,
+} from "../../audioEditor/exportOptions";
+import { exportArtifactToDrive } from "../../audioEditor/exportFlow";
+import { UploadConflictDialog } from "../MainContent/components/upload/UploadConflictDialog";
 import type {
   EpisodeDriveFile,
   EpisodeEntry,
 } from "../../audioEditor/episodeScan";
 import { getValidToken } from "../../utils/tokenRefresh";
 import { captureError } from "../../utils/errorLog";
-import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
+import {
+  showErrorToast,
+  showInfoToast,
+  showSuccessToast,
+} from "../../utils/simpleToast";
 import { AudioEditorWorkspace } from "./AudioEditorWorkspace";
 import { AudioEditorDashboard } from "./AudioEditorDashboard";
 import { EditorSettingsDialog } from "./EditorSettingsDialog";
@@ -176,9 +190,13 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const playheadRef = useRef<Frame>(playheadFrame);
   const viewportWidthRef = useRef(900);
   const sourcesRef = useRef<Record<string, OpenSourceInfo>>({});
+  const dashboardSettingsRef = useRef(dashboardSettings);
   useEffect(() => {
     edlRef.current = edl;
   }, [edl]);
+  useEffect(() => {
+    dashboardSettingsRef.current = dashboardSettings;
+  }, [dashboardSettings]);
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
@@ -195,6 +213,8 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     sourcesRef.current = sources;
   }, [sources]);
   const sessionsRef = useRef<SourceDownloadSession[]>([]);
+  const episodeNumberRef = useRef<number | null>(null);
+  const exportBusyRef = useRef(false);
   const clipboardRef = useRef<EdlClipboard>({ items: [] });
   const loadAbortRef = useRef<AbortController | null>(null);
   const enginePollRef = useRef<{
@@ -609,6 +629,22 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         sourceInfo,
         dubInfo,
         projectSampleRate,
+        mismatchHandling: dashboardSettingsRef.current.mismatchHandling,
+      });
+      const dubFormat = {
+        format: dubInfo.format,
+        channels: dubInfo.channels,
+        sampleRate: dubInfo.sampleRate,
+        bitDepth: dubInfo.bitDepth,
+        durationFrames: BigInt(dubInfo.durationFrames),
+        sizeBytes: dubInfo.sizeBytes,
+        md5: dubInfo.md5,
+      };
+      setDashboardSettings((prev) => {
+        const next = proposeDashboardSettingsFromFormat(prev, dubFormat);
+        dashboardSettingsRef.current = next;
+        saveDashboardSettings(next);
+        return next;
       });
       const nextSources: Record<string, OpenSourceInfo> = {
         [sourceInfo.sourceId]: sourceInfo,
@@ -618,6 +654,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       setSources(nextSources);
       setEdl(nextEdl);
       edlRef.current = nextEdl;
+      episodeNumberRef.current = entry.episode;
       undoStack.clear();
       clipboardRef.current = { items: [] };
       setSplitToolActive(false);
@@ -692,6 +729,78 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       for (const session of sessionsRef.current) session.cancel();
     }
   };
+
+  const runExport = useCallback(async (): Promise<void> => {
+    if (onExport) {
+      onExport();
+      return;
+    }
+    if (exportBusyRef.current) return;
+    const currentEdl = edlRef.current;
+    if (!currentEdl.clips.some((clip) => clip.sourceId)) {
+      showErrorToast("Open an episode before exporting");
+      return;
+    }
+    const settings = normalizeDashboardSettings(dashboardSettingsRef.current);
+    const exportFolderId = settings.exportFolderId.trim();
+    if (!exportFolderId) {
+      showErrorToast("Choose an export folder in Dashboard before exporting");
+      return;
+    }
+    const episode = episodeNumberRef.current;
+    if (episode === null) {
+      showErrorToast("Open an episode from Dashboard before exporting");
+      return;
+    }
+    exportBusyRef.current = true;
+    try {
+      const sessions = sessionsRef.current;
+      if (sessions.length > 0) {
+        await Promise.all(sessions.map((session) => session.start()));
+        const failure = sessions
+          .map((session) => session.getFailure())
+          .find((item) => item !== null);
+        if (failure) {
+          throw new Error(failure.message);
+        }
+      }
+      const request = buildExportRenderRequest(currentEdl, settings);
+      const artifact = await renderExport(request);
+      const fileName = formatEpisodeFileName(settings, episode);
+      const outcome = await exportArtifactToDrive({
+        artifact,
+        fileName,
+        parentId: exportFolderId,
+      });
+      if (outcome.status === "uploaded") {
+        const clipped =
+          artifact.clippedSamples > 0
+            ? ` (${String(artifact.clippedSamples)} samples clipped)`
+            : "";
+        showSuccessToast(`Exported ${outcome.name}${clipped}`);
+        void discardExport(artifact.path).catch((err: unknown) => {
+          void captureError({
+            level: "warn",
+            source: "audioEditorExport",
+            message: `discard-export-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          });
+        });
+      } else {
+        showInfoToast("Export skipped: a file with this name already exists");
+        void discardExport(artifact.path).catch(() => undefined);
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      void captureError({
+        level: "warn",
+        source: "audioEditorExport",
+        message: `export-failed: ${message}`,
+      });
+      showErrorToast(`Export failed: ${message}`);
+    } finally {
+      exportBusyRef.current = false;
+    }
+  }, [onExport]);
 
   // Engine state polling (5 Hz) while playing; RAF interpolates between samples.
   useEffect(() => {
@@ -811,7 +920,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           setIsDashboardOpen((open) => !open);
           break;
         case "export":
-          onExport?.();
+          void runExport();
           break;
         case "toggle-playback":
           togglePlayback();
@@ -1007,7 +1116,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   }, [
     isDashboardOpen,
     renameTarget,
-    onExport,
+    runExport,
     undoStack,
     togglePlayback,
     pauseRealPlayback,
@@ -1073,7 +1182,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           type="button"
           title="Ctrl+Shift+E"
           onClick={() => {
-            onExport?.();
+            void runExport();
           }}
           className={`${toolbarButtonClass} bg-brand-primary hover:bg-brand-hover text-white`}
         >
@@ -1152,6 +1261,8 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           }}
         />
       ) : null}
+
+      <UploadConflictDialog />
 
       {renameTarget ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">

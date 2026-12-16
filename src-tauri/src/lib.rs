@@ -398,6 +398,8 @@ pub fn run() {
             audio_editor::audio_editor_engine_seek,
             audio_editor::audio_editor_engine_state,
             audio_editor::audio_editor_dispose,
+            audio_editor::audio_editor_render_export,
+            audio_editor::audio_editor_discard_export,
             #[cfg(windows)] mpv_spawn,
             #[cfg(windows)] mpv_command,
             #[cfg(windows)] mpv_get_property,

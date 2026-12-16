@@ -20,7 +20,7 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
 export type ExportFormat = "wav" | "flac" | "mp3" | "m4a";
 export type MismatchHandling = "matchSource" | "matchDub" | "off";
 export type ChannelMode = "mono" | "stereo" | "custom";
-export type BitRateMode = "variable" | "constant" | "average";
+export type BitRateMode = "preset" | "variable" | "average" | "constant";
 
 export interface DashboardSettings {
   sourceFolderId: string;
@@ -34,11 +34,58 @@ export interface DashboardSettings {
   format: ExportFormat;
   mismatchHandling: MismatchHandling;
   channels: ChannelMode;
+  /** Destination channel count for custom mapping (1..8 depending on format). */
+  customChannelCount: number;
+  /** Custom mapping matrix: [destination channel][left, right] gains. */
+  channelMatrix: number[][];
   sampleRate: number;
   bitDepth: number;
   bitRateMode: BitRateMode;
+  /** MP3: preset index (0..3) or VBR quality (0..9). */
   quality: number;
-  levelDb: number;
+  /** MP3 average/constant and M4A AAC quality in kbps. */
+  bitrateKbps: number;
+  /** FLAC lossless compression level (0..8). */
+  flacLevel: number;
+}
+
+export const SAMPLE_RATES = [
+  8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200,
+  96000, 176400, 192000,
+];
+export const MP3_SAMPLE_RATES = [32000, 44100, 48000];
+export const AAC_SAMPLE_RATES = [
+  8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200,
+  96000,
+];
+export const WAV_BIT_DEPTHS = [16, 24, 32];
+export const FLAC_BIT_DEPTHS = [16, 24];
+export const MP3_BITRATES = [
+  8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+];
+export const FLAC_LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+export const M4A_KBPS_MIN = 98;
+export const M4A_KBPS_MAX = 320;
+export const M4A_MONO_KBPS_MAX = 160;
+export const MAX_CUSTOM_CHANNELS = 8;
+
+export function defaultChannelMatrix(channels: number): number[][] {
+  const count = Math.max(
+    1,
+    Math.min(MAX_CUSTOM_CHANNELS, Math.round(channels)),
+  );
+  if (count === 1) return [[0.5, 0.5]];
+  return Array.from({ length: count }, (_, index) => {
+    if (index === 0) return [1, 0];
+    if (index === 1) return [0, 1];
+    return [0, 0];
+  });
+}
+
+export function allowedChannelCounts(format: ExportFormat): number[] {
+  if (format === "mp3") return [1, 2];
+  if (format === "m4a") return [1, 2, 3, 4, 5, 6, 8];
+  return [1, 2, 3, 4, 5, 6, 7, 8];
 }
 
 export const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
@@ -52,11 +99,17 @@ export const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
   format: "wav",
   mismatchHandling: "off",
   channels: "stereo",
+  customChannelCount: 2,
+  channelMatrix: [
+    [1, 0],
+    [0, 1],
+  ],
   sampleRate: 48000,
   bitDepth: 24,
-  bitRateMode: "variable",
+  bitRateMode: "preset",
   quality: 2,
-  levelDb: 0,
+  bitrateKbps: 192,
+  flacLevel: 5,
 };
 
 const FORMATS: readonly ExportFormat[] = ["wav", "flac", "mp3", "m4a"];
@@ -67,17 +120,15 @@ const MISMATCH_MODES: readonly MismatchHandling[] = [
 ];
 const CHANNEL_MODES: readonly ChannelMode[] = ["mono", "stereo", "custom"];
 const BIT_RATE_MODES: readonly BitRateMode[] = [
+  "preset",
   "variable",
-  "constant",
   "average",
+  "constant",
 ];
-const SAMPLE_RATES = [
-  8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 192000,
-];
-const BIT_DEPTHS = [16, 24, 32];
 const MAX_QUALITY = 10;
-const MIN_LEVEL_DB = -60;
-const MAX_LEVEL_DB = 12;
+const MIN_BITRATE_KBPS = 8;
+const MAX_BITRATE_KBPS = 320;
+const MAX_FLAC_LEVEL = 8;
 
 function parseJson(raw: string | null): Record<string, unknown> | null {
   if (!raw) return null;
@@ -125,6 +176,153 @@ function pickNumber(
     : fallback;
 }
 
+function isFiniteMatrix(value: unknown): value is number[][] {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= MAX_CUSTOM_CHANNELS &&
+    value.every(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === 2 &&
+        row.every((cell) => typeof cell === "number" && Number.isFinite(cell)),
+    )
+  );
+}
+
+function pickMatrix(value: unknown, fallback: number[][]): number[][] {
+  return isFiniteMatrix(value)
+    ? value.map((row) => row.slice())
+    : fallback.map((row) => row.slice());
+}
+
+function pickClosest(allowed: readonly number[], value: number): number {
+  let best = allowed[0] ?? value;
+  let bestDistance = Math.abs(best - value);
+  for (const candidate of allowed) {
+    const distance = Math.abs(candidate - value);
+    if (distance < bestDistance) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function pickAllowedChannelCount(
+  format: ExportFormat,
+  requested: number,
+): number {
+  const allowed = allowedChannelCounts(format);
+  if (allowed.includes(requested)) return requested;
+  const below = allowed.filter((count) => count <= requested);
+  if (below.length > 0) return below[below.length - 1] ?? allowed[0] ?? 1;
+  return allowed[0] ?? 1;
+}
+
+function fitMatrix(matrix: number[][], count: number): number[][] {
+  const defaults = defaultChannelMatrix(count);
+  return Array.from({ length: count }, (_, index) => {
+    const row = matrix[index] ?? defaults[index] ?? [0, 0];
+    return [row[0] ?? 0, row[1] ?? 0];
+  });
+}
+
+export function normalizeDashboardSettings(
+  settings: DashboardSettings,
+): DashboardSettings {
+  const format = pickEnum(settings.format, FORMATS, "wav");
+  const bitRateMode = pickEnum(settings.bitRateMode, BIT_RATE_MODES, "preset");
+  const channels = pickEnum(settings.channels, CHANNEL_MODES, "stereo");
+  const rawCount = pickNumber(
+    settings.customChannelCount,
+    2,
+    (n) => Number.isInteger(n) && n >= 1 && n <= MAX_CUSTOM_CHANNELS,
+  );
+  const customChannelCount = pickAllowedChannelCount(format, rawCount);
+  const matrixInput = isFiniteMatrix(settings.channelMatrix)
+    ? settings.channelMatrix
+    : defaultChannelMatrix(customChannelCount);
+  const channelMatrix = fitMatrix(matrixInput, customChannelCount);
+
+  let sampleRate = pickNumber(
+    settings.sampleRate,
+    48000,
+    (n) => Number.isInteger(n) && n >= 8000 && n <= 192000,
+  );
+  if (format === "mp3" && !MP3_SAMPLE_RATES.includes(sampleRate)) {
+    sampleRate = pickClosest(MP3_SAMPLE_RATES, sampleRate);
+  } else if (format === "m4a" && !AAC_SAMPLE_RATES.includes(sampleRate)) {
+    sampleRate = pickClosest(AAC_SAMPLE_RATES, sampleRate);
+  }
+
+  const allowedDepths =
+    format === "flac"
+      ? FLAC_BIT_DEPTHS
+      : format === "wav"
+        ? WAV_BIT_DEPTHS
+        : WAV_BIT_DEPTHS;
+  const depthInput = pickNumber(
+    settings.bitDepth,
+    24,
+    (n) => n === 16 || n === 24 || n === 32,
+  );
+  const bitDepth = allowedDepths.includes(depthInput)
+    ? depthInput
+    : pickClosest(allowedDepths, depthInput);
+
+  let quality = Math.round(
+    pickNumber(settings.quality, 2, (n) => n >= 0 && n <= MAX_QUALITY),
+  );
+  if (bitRateMode === "preset") quality = Math.min(3, quality);
+  else if (bitRateMode === "variable") quality = Math.min(9, quality);
+
+  let bitrateKbps =
+    typeof settings.bitrateKbps === "number" &&
+    Number.isFinite(settings.bitrateKbps)
+      ? Math.round(settings.bitrateKbps)
+      : 192;
+  bitrateKbps = Math.min(
+    MAX_BITRATE_KBPS,
+    Math.max(MIN_BITRATE_KBPS, bitrateKbps),
+  );
+  if (format === "mp3") {
+    bitrateKbps = Math.min(
+      MAX_BITRATE_KBPS,
+      Math.max(MIN_BITRATE_KBPS, bitrateKbps),
+    );
+  } else if (format === "m4a") {
+    const outputChannels =
+      channels === "mono" ? 1 : channels === "stereo" ? 2 : customChannelCount;
+    const maxKbps = outputChannels === 1 ? M4A_MONO_KBPS_MAX : M4A_KBPS_MAX;
+    bitrateKbps = Math.min(maxKbps, Math.max(M4A_KBPS_MIN, bitrateKbps));
+  }
+
+  const flacLevel = Math.round(
+    pickNumber(settings.flacLevel, 5, (n) => n >= 0 && n <= MAX_FLAC_LEVEL),
+  );
+  const mismatchHandling = pickEnum(
+    settings.mismatchHandling,
+    MISMATCH_MODES,
+    "off",
+  );
+
+  return {
+    ...settings,
+    format,
+    mismatchHandling,
+    channels,
+    customChannelCount,
+    channelMatrix,
+    sampleRate,
+    bitDepth,
+    bitRateMode,
+    quality,
+    bitrateKbps,
+    flacLevel,
+  };
+}
+
 export function loadEditorSettings(): EditorSettings {
   const raw = parseJson(
     safeLocalStorageGet(
@@ -164,8 +362,13 @@ export function loadDashboardSettings(): DashboardSettings {
     ),
   );
   const d = DEFAULT_DASHBOARD_SETTINGS;
-  if (!raw) return { ...d };
-  return {
+  if (!raw) {
+    return normalizeDashboardSettings({
+      ...d,
+      channelMatrix: d.channelMatrix.map((row) => row.slice()),
+    });
+  }
+  const loaded: DashboardSettings = {
     sourceFolderId: pickString(raw.sourceFolderId, d.sourceFolderId),
     dubFolderId: pickString(raw.dubFolderId, d.dubFolderId),
     exportFolderId: pickString(raw.exportFolderId, d.exportFolderId),
@@ -180,11 +383,19 @@ export function loadDashboardSettings(): DashboardSettings {
       d.mismatchHandling,
     ),
     channels: pickEnum(raw.channels, CHANNEL_MODES, d.channels),
-    sampleRate: pickNumber(raw.sampleRate, d.sampleRate, (n) =>
-      SAMPLE_RATES.includes(n),
+    customChannelCount: pickNumber(
+      raw.customChannelCount,
+      d.customChannelCount,
+      (n) => Number.isInteger(n) && n >= 1 && n <= MAX_CUSTOM_CHANNELS,
+    ),
+    channelMatrix: pickMatrix(raw.channelMatrix, defaultChannelMatrix(2)),
+    sampleRate: pickNumber(
+      raw.sampleRate,
+      d.sampleRate,
+      (n) => Number.isInteger(n) && n >= 8000 && n <= 192000,
     ),
     bitDepth: pickNumber(raw.bitDepth, d.bitDepth, (n) =>
-      BIT_DEPTHS.includes(n),
+      WAV_BIT_DEPTHS.includes(n),
     ),
     bitRateMode: pickEnum(raw.bitRateMode, BIT_RATE_MODES, d.bitRateMode),
     quality: pickNumber(
@@ -192,12 +403,19 @@ export function loadDashboardSettings(): DashboardSettings {
       d.quality,
       (n) => Number.isInteger(n) && n >= 0 && n <= MAX_QUALITY,
     ),
-    levelDb: pickNumber(
-      raw.levelDb,
-      d.levelDb,
-      (n) => n >= MIN_LEVEL_DB && n <= MAX_LEVEL_DB,
+    bitrateKbps: pickNumber(
+      raw.bitrateKbps,
+      d.bitrateKbps,
+      (n) =>
+        Number.isInteger(n) && n >= MIN_BITRATE_KBPS && n <= MAX_BITRATE_KBPS,
+    ),
+    flacLevel: pickNumber(
+      raw.flacLevel,
+      d.flacLevel,
+      (n) => Number.isInteger(n) && n >= 0 && n <= MAX_FLAC_LEVEL,
     ),
   };
+  return normalizeDashboardSettings(loaded);
 }
 
 export function saveDashboardSettings(settings: DashboardSettings): void {
@@ -209,6 +427,39 @@ export function saveDashboardSettings(settings: DashboardSettings): void {
   );
 }
 
+const RESERVED_WINDOWS_NAMES = new Set([
+  "CON",
+  "PRN",
+  "AUX",
+  "NUL",
+  ...Array.from({ length: 9 }, (_, index) => `COM${String(index + 1)}`),
+  ...Array.from({ length: 9 }, (_, index) => `LPT${String(index + 1)}`),
+]);
+
+const FORBIDDEN_FILE_CHARS = '<>:"/\\|?*';
+
+function sanitizeForbiddenChars(value: string): string {
+  let out = "";
+  for (const ch of value) {
+    const code = ch.charCodeAt(0);
+    out += code < 0x20 || FORBIDDEN_FILE_CHARS.includes(ch) ? "_" : ch;
+  }
+  return out;
+}
+
+/** Drive and Windows forbid <>:"/\|?* and control characters. */
+export function sanitizeFileName(name: string): string {
+  const replaced = sanitizeForbiddenChars(name).replace(/[. ]+$/g, "");
+  if (!replaced) return "export";
+  const dot = replaced.lastIndexOf(".");
+  const stem = dot > 0 ? replaced.slice(0, dot) : replaced;
+  const extension = dot > 0 ? replaced.slice(dot) : "";
+  const safeStem = RESERVED_WINDOWS_NAMES.has(stem.toUpperCase())
+    ? `_${stem}`
+    : stem;
+  return `${safeStem}${extension}`;
+}
+
 export function formatEpisodeFileName(
   settings: Pick<
     DashboardSettings,
@@ -216,7 +467,9 @@ export function formatEpisodeFileName(
   >,
   episode: number,
 ): string {
-  const extension = settings.fileExtension.replace(/^\.+/, "");
+  const extension = sanitizeForbiddenChars(
+    settings.fileExtension.replace(/^\.+/, ""),
+  );
   const base = `${settings.namePrefix}${String(episode)}${settings.nameSuffix}`;
-  return extension ? `${base}.${extension}` : base;
+  return sanitizeFileName(extension ? `${base}.${extension}` : base);
 }

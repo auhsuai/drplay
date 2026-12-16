@@ -178,22 +178,91 @@ describe("AudioEditorScreen workspace", () => {
     render(<AudioEditorScreen />);
     await user.click(screen.getByRole("button", { name: /Dashboard/ }));
 
+    // WAV: channels, sample rate, bit depth (no FLAC level, no lossy fields).
     expect(screen.getByLabelText("Bit depth")).toBeInTheDocument();
     expect(screen.getByLabelText("Sample rate")).toBeInTheDocument();
     expect(screen.getByLabelText("Channels")).toBeInTheDocument();
     expect(screen.getByLabelText("Format mismatch")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Level")).toBeNull();
+    expect(screen.queryByLabelText("Level dB")).toBeNull();
+    expect(screen.queryByLabelText("Bit rate mode")).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Format" }));
     await user.click(screen.getByRole("button", { name: "MP3" }));
     expect(screen.queryByLabelText("Bit depth")).toBeNull();
     expect(screen.getByLabelText("Bit rate mode")).toBeInTheDocument();
     expect(screen.getByLabelText("Quality")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Level")).toBeNull();
+    expect(screen.queryByLabelText("Level dB")).toBeNull();
     expect(loadDashboardSettings().format).toBe("mp3");
+
+    // Preset mode offers Audacity presets; variable mode offers LAME 0..9.
+    await user.click(screen.getByRole("button", { name: "Bit rate mode" }));
+    await user.click(screen.getByRole("button", { name: "Variable" }));
+    await user.click(screen.getByRole("button", { name: "Quality" }));
+    expect(screen.getByRole("button", { name: "9" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "2" }));
+    expect(loadDashboardSettings().bitRateMode).toBe("variable");
+    expect(loadDashboardSettings().quality).toBe(2);
+
+    await user.click(screen.getByRole("button", { name: "Bit rate mode" }));
+    await user.click(screen.getByRole("button", { name: "Constant" }));
+    await user.click(screen.getByRole("button", { name: "Quality" }));
+    await user.click(screen.getByRole("button", { name: "128 kbps" }));
+    expect(loadDashboardSettings().bitrateKbps).toBe(128);
+
+    await user.click(screen.getByRole("button", { name: "Format" }));
+    await user.click(screen.getByRole("button", { name: "M4A" }));
+    expect(screen.queryByLabelText("Bit rate mode")).toBeNull();
+    expect(screen.queryByLabelText("Bit depth")).toBeNull();
+    expect(screen.getByLabelText("Quality")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Format" }));
     await user.click(screen.getByRole("button", { name: "FLAC" }));
     expect(screen.getByLabelText("Bit depth")).toBeInTheDocument();
+    expect(screen.getByLabelText("Level")).toBeInTheDocument();
     expect(screen.queryByLabelText("Quality")).toBeNull();
+  });
+
+  it("edits the custom channel mapping matrix and persists it", async () => {
+    const user = userEvent.setup();
+    render(<AudioEditorScreen />);
+    await user.click(screen.getByRole("button", { name: /Dashboard/ }));
+
+    expect(screen.queryByLabelText("Channel count")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Channels" }));
+    await user.click(screen.getByRole("button", { name: "Custom mapping" }));
+    expect(screen.getByLabelText("Channel count")).toBeInTheDocument();
+    expect(screen.getByLabelText("Channel 1 left")).toHaveValue(1);
+    expect(screen.getByLabelText("Channel 1 right")).toHaveValue(0);
+
+    await user.click(screen.getByRole("button", { name: "Channel count" }));
+    await user.click(screen.getByRole("button", { name: "3" }));
+    expect(screen.getByLabelText("Channel 3 left")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Channel 3 left"), {
+      target: { value: "0.5" },
+    });
+    fireEvent.change(screen.getByLabelText("Channel 3 right"), {
+      target: { value: "0.25" },
+    });
+    const saved = loadDashboardSettings();
+    expect(saved.channels).toBe("custom");
+    expect(saved.customChannelCount).toBe(3);
+    expect(saved.channelMatrix[2]).toEqual([0.5, 0.25]);
+  });
+
+  it("normalizes incompatible fields when switching format", async () => {
+    const user = userEvent.setup();
+    render(<AudioEditorScreen />);
+    await user.click(screen.getByRole("button", { name: /Dashboard/ }));
+    await user.click(screen.getByRole("button", { name: "Bit depth" }));
+    await user.click(screen.getByRole("button", { name: "32-bit float" }));
+    expect(loadDashboardSettings().bitDepth).toBe(32);
+
+    await user.click(screen.getByRole("button", { name: "Format" }));
+    await user.click(screen.getByRole("button", { name: "FLAC" }));
+    expect(loadDashboardSettings().bitDepth).toBe(24);
+    expect(loadDashboardSettings().fileExtension).toBe("flac");
   });
 
   it("persists editor settings from the settings dialog with two toggles", async () => {

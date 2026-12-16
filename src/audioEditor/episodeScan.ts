@@ -7,7 +7,9 @@ import { safeLocalStorageGet, safeLocalStorageSet } from "../utils/storageKeys";
 
 export const DEFAULT_EPISODE_PATTERN = "(\\d+)(?!.*\\d)";
 export const EPISODE_CACHE_KEY = "drplay_audio_editor_episode_cache";
-const MAX_PAGES = 10;
+// Safety cap: a folder listing that never stops paginating fails loudly
+// instead of silently truncating episodes.
+const MAX_PAGES = 100;
 const AUDIO_EXTENSIONS = new Set([
   "wav",
   "wave",
@@ -42,8 +44,10 @@ export interface EpisodeEntry {
 export interface EpisodeScanResult {
   sourceFolderId: string;
   dubFolderId: string;
+  exportFolderId?: string;
   scannedAt: number;
   episodes: EpisodeEntry[];
+  exportFiles?: EpisodeDriveFile[];
 }
 
 export function isSelectableEpisode(entry: EpisodeEntry): boolean {
@@ -218,8 +222,11 @@ export async function listDriveAudioEntries(
   const base = `${DRIVE_FILES_URL}?q=${encodeURIComponent(query)}&fields=${fields}&orderBy=name&pageSize=${String(PAGINATION_PAGE_SIZE)}`;
   const all: EpisodeDriveFile[] = [];
   let pageToken: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page++) {
+  for (let page = 0; ; page++) {
     if (signal?.aborted) break;
+    if (page >= MAX_PAGES && pageToken) {
+      throw new Error("Failed to list audio folder (pagination limit)");
+    }
     const url = pageToken
       ? `${base}&pageToken=${encodeURIComponent(pageToken)}`
       : base;
@@ -267,6 +274,7 @@ export interface ScanEpisodesInput {
   token: string;
   sourceFolderId: string;
   dubFolderId: string;
+  exportFolderId?: string | undefined;
   pattern: string;
   signal?: AbortSignal;
   listFolder?: (
@@ -274,7 +282,7 @@ export interface ScanEpisodesInput {
     signal?: AbortSignal,
   ) => Promise<EpisodeDriveFile[]>;
   onProgress?: (partial: {
-    folder: "source" | "dub";
+    folder: "source" | "dub" | "export";
     files: EpisodeDriveFile[];
   }) => void;
 }
@@ -291,6 +299,7 @@ export async function scanEpisodes(
   }
   let sourceFiles: EpisodeDriveFile[];
   let dubFiles: EpisodeDriveFile[];
+  let exportFiles: EpisodeDriveFile[] = [];
   try {
     if (input.listFolder) {
       sourceFiles = await input.listFolder(sourceFolderId, signal);
@@ -329,6 +338,28 @@ export async function scanEpisodes(
       dubFiles = dubAcc;
       input.onProgress?.({ folder: "dub", files: dubFiles });
     }
+    const exportFolderId = input.exportFolderId?.trim() ?? "";
+    if (exportFolderId) {
+      if (input.listFolder) {
+        exportFiles = await input.listFolder(exportFolderId, signal);
+      } else {
+        const exportAcc: EpisodeDriveFile[] = [];
+        await listDriveAudioEntries(
+          token,
+          exportFolderId,
+          signal,
+          (pageFiles) => {
+            exportAcc.push(...pageFiles);
+            input.onProgress?.({
+              folder: "export",
+              files: [...exportAcc],
+            });
+          },
+        );
+        exportFiles = exportAcc;
+      }
+      input.onProgress?.({ folder: "export", files: exportFiles });
+    }
   } catch (err) {
     if (signal?.aborted) throw err;
     const message = err instanceof Error ? err.message : String(err);
@@ -342,8 +373,12 @@ export async function scanEpisodes(
   const result: EpisodeScanResult = {
     sourceFolderId,
     dubFolderId,
+    ...(input.exportFolderId?.trim()
+      ? { exportFolderId: input.exportFolderId.trim() }
+      : {}),
     scannedAt: Date.now(),
     episodes: groupEpisodes(sourceFiles, dubFiles, pattern),
+    exportFiles,
   };
   saveEpisodeCache(result);
   return result;

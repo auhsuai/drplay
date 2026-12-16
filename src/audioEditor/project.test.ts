@@ -108,6 +108,193 @@ describe("real episode -> EDL", () => {
     expect(projectDurationFrames(edl)).toBe(192000n);
   });
 
+  it("converts the source track format to the dub format on load (matchSource)", () => {
+    const edl = buildEpisodeEdl({
+      episode: 271,
+      sourceFile,
+      dubFile,
+      sourceInfo,
+      dubInfo,
+      projectSampleRate: 48000,
+      mismatchHandling: "matchSource",
+    });
+    const top = must(edl.tracks.find((t) => t.name === "271"));
+    const bottom = must(edl.tracks.find((t) => t.name === "271_dub"));
+    expect(top.format).toMatchObject({
+      format: "mp3",
+      channels: 1,
+      sampleRate: 48000,
+      bitDepth: null,
+      durationFrames: 144000n,
+    });
+    expect(bottom.format).toMatchObject({
+      format: "mp3",
+      channels: 1,
+      sampleRate: 48000,
+    });
+    // The clip keeps the real source format so decoding/resampling is correct.
+    const topClip = must(edl.clips.find((c) => c.trackId === top.id));
+    expect(topClip.sourceFormat).toMatchObject({
+      format: "flac",
+      channels: 2,
+      sampleRate: 44100,
+    });
+  });
+
+  it("converts the dub track format to the source format on load (matchDub)", () => {
+    const edl = buildEpisodeEdl({
+      episode: 271,
+      sourceFile,
+      dubFile,
+      sourceInfo,
+      dubInfo,
+      projectSampleRate: 48000,
+      mismatchHandling: "matchDub",
+    });
+    const top = must(edl.tracks.find((t) => t.name === "271"));
+    const bottom = must(edl.tracks.find((t) => t.name === "271_dub"));
+    expect(top.format).toMatchObject({
+      format: "flac",
+      channels: 2,
+      sampleRate: 44100,
+    });
+    expect(bottom.format).toMatchObject({
+      format: "flac",
+      channels: 2,
+      sampleRate: 44100,
+      bitDepth: 24,
+      durationFrames: 176400n,
+    });
+    const bottomClip = must(edl.clips.find((c) => c.trackId === bottom.id));
+    expect(bottomClip.sourceFormat).toMatchObject({
+      format: "mp3",
+      channels: 1,
+      sampleRate: 48000,
+    });
+  });
+
+  it("keeps each track's own format when mismatch handling is off", () => {
+    const edl = buildEpisodeEdl({
+      episode: 271,
+      sourceFile,
+      dubFile,
+      sourceInfo,
+      dubInfo,
+      projectSampleRate: 48000,
+      mismatchHandling: "off",
+    });
+    const top = must(edl.tracks.find((t) => t.name === "271"));
+    const bottom = must(edl.tracks.find((t) => t.name === "271_dub"));
+    expect(top.format?.format).toBe("flac");
+    expect(top.format?.sampleRate).toBe(44100);
+    expect(bottom.format?.format).toBe("mp3");
+    expect(bottom.format?.sampleRate).toBe(48000);
+  });
+
+  it("handles a real WAV 44.1k stereo + FLAC 48k mono pair in all 3 mismatch modes", () => {
+    // Metadata measured from the committed ffmpeg fixtures
+    // mismatch_source_44100_stereo.wav and mismatch_dub_48000_mono.flac.
+    const realSourceInfo: OpenSourceInfo = {
+      sourceId: "real-src",
+      format: "wav",
+      channels: 2,
+      sampleRate: 44100,
+      bitDepth: 16,
+      durationFrames: 4410,
+      sizeBytes: 17718,
+      md5: "real-src-md5",
+      seekAnchors: 1,
+      peaksCached: false,
+    };
+    const realDubInfo: OpenSourceInfo = {
+      sourceId: "real-dub",
+      format: "flac",
+      channels: 1,
+      sampleRate: 48000,
+      bitDepth: 24,
+      durationFrames: 4800,
+      sizeBytes: 14605,
+      md5: "real-dub-md5",
+      seekAnchors: 1,
+      peaksCached: false,
+    };
+    const realSourceFile: EpisodeFile = {
+      id: "real-src",
+      name: "mismatch_source_44100_stereo.wav",
+      mimeType: "audio/wav",
+      sizeBytes: 17718,
+      md5: "real-src-md5",
+    };
+    const realDubFile: EpisodeFile = {
+      id: "real-dub",
+      name: "mismatch_dub_48000_mono.flac",
+      mimeType: "audio/flac",
+      sizeBytes: 14605,
+      md5: "real-dub-md5",
+    };
+    const expected = {
+      off: {
+        source: { format: "wav", channels: 2, sampleRate: 44100, bitDepth: 16 },
+        dub: { format: "flac", channels: 1, sampleRate: 48000, bitDepth: 24 },
+      },
+      matchSource: {
+        source: {
+          format: "flac",
+          channels: 1,
+          sampleRate: 48000,
+          bitDepth: 24,
+        },
+        dub: { format: "flac", channels: 1, sampleRate: 48000, bitDepth: 24 },
+      },
+      matchDub: {
+        source: { format: "wav", channels: 2, sampleRate: 44100, bitDepth: 16 },
+        dub: { format: "wav", channels: 2, sampleRate: 44100, bitDepth: 16 },
+      },
+    } as const;
+    for (const mode of ["off", "matchSource", "matchDub"] as const) {
+      const edl = buildEpisodeEdl({
+        episode: 1,
+        sourceFile: realSourceFile,
+        dubFile: realDubFile,
+        sourceInfo: realSourceInfo,
+        dubInfo: realDubInfo,
+        projectSampleRate: 48000,
+        mismatchHandling: mode,
+      });
+      const top = must(edl.tracks.find((t) => t.id === "source-real-src"));
+      const bottom = must(edl.tracks.find((t) => t.id === "dub-real-dub"));
+      expect(top.format).toMatchObject(expected[mode].source);
+      expect(bottom.format).toMatchObject(expected[mode].dub);
+      // Clips never lose their real source format, even after load-time
+      // track format conversion.
+      expect(
+        must(edl.clips.find((c) => c.id === "source-real-src-clip"))
+          .sourceFormat,
+      ).toMatchObject({
+        format: "wav",
+        channels: 2,
+        sampleRate: 44100,
+        bitDepth: 16,
+      });
+      expect(
+        must(edl.clips.find((c) => c.id === "dub-real-dub-clip")).sourceFormat,
+      ).toMatchObject({
+        format: "flac",
+        channels: 1,
+        sampleRate: 48000,
+        bitDepth: 24,
+      });
+      expect(
+        must(edl.clips.find((c) => c.id === "source-real-src-clip"))
+          .durationFrames,
+      ).toBe(4800n);
+      expect(
+        must(edl.clips.find((c) => c.id === "dub-real-dub-clip"))
+          .durationFrames,
+      ).toBe(4800n);
+    }
+  });
+
   it("keeps the clip's source format/pitch when pasted onto another-format track", () => {
     const edl = buildEpisodeEdl({
       episode: 271,

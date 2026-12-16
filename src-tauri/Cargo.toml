@@ -83,6 +83,13 @@ rtrb = "0.4"
 # Pure-Rust port of Signalsmith Stretch 1.3.2 (MIT): time-stretch + pitch
 # shift with formant compensation, no C/C++ toolchain needed.
 audio-stretch = "0.1.0"
+# Phase 4 export: pure-Rust FLAC encoder (Apache-2.0), pure-Rust AAC-LC/M4A
+# encoder (MIT), LAME MP3 encoder bindings (LGPL-3.0), and high-quality sinc
+# resampler (MIT/Apache-2.0).
+flacenc = { version = "0.5.1", default-features = false }
+mp3lame-encoder = "0.3.0"
+rubato = "5.1.1"
+syom = "0.10.3"
 
 [dev-dependencies]
 sevenz-rust2 = { version = "0.24", default-features = false, features = ["compress"] }

@@ -111,5 +111,43 @@ describe("audio editor settings persistence", () => {
         12,
       ),
     ).toBe("edit_12_final.FLAC");
+    expect(
+      formatEpisodeFileName(
+        { namePrefix: "a/b:", nameSuffix: "?", fileExtension: "wa*v" },
+        7,
+      ),
+    ).toBe("a_b_7_.wa_v");
+  });
+
+  it("round-trips format-specific export options and rejects invalid matrices", () => {
+    const next = {
+      ...DEFAULT_DASHBOARD_SETTINGS,
+      format: "flac" as const,
+      bitRateMode: "preset" as const,
+      quality: 1,
+      bitrateKbps: 256,
+      flacLevel: 8,
+      customChannelCount: 3,
+      channelMatrix: [
+        [1, 0],
+        [0, 1],
+        [0.5, 0.5],
+      ],
+    };
+    saveDashboardSettings(next);
+    expect(loadDashboardSettings()).toEqual(next);
+
+    localStorage.setItem(
+      DASHBOARD_SETTINGS_KEY,
+      JSON.stringify({
+        flacLevel: 99,
+        bitrateKbps: 1,
+        customChannelCount: 0,
+        channelMatrix: [[1, "bad"]],
+      }),
+    );
+    expect(loadDashboardSettings()).toEqual({
+      ...DEFAULT_DASHBOARD_SETTINGS,
+    });
   });
 });

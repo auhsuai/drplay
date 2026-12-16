@@ -13,10 +13,16 @@ import {
   saveDashboardSettings,
 } from "../../audioEditor/settings";
 import { saveEpisodeCache } from "../../audioEditor/episodeScan";
+import { showSuccessToast } from "../../utils/simpleToast";
 
 const invokeMock = vi.fn();
+const exportArtifactToDriveMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args) as Promise<unknown>,
+}));
+vi.mock("../../audioEditor/exportFlow", () => ({
+  exportArtifactToDrive: (...args: unknown[]) =>
+    exportArtifactToDriveMock(...args) as Promise<unknown>,
 }));
 vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
@@ -101,6 +107,15 @@ describe("AudioEditorScreen real episode loading", () => {
   beforeEach(() => {
     localStorage.clear();
     invokeMock.mockReset();
+    exportArtifactToDriveMock.mockReset();
+    exportArtifactToDriveMock.mockResolvedValue({
+      status: "uploaded",
+      fileId: "drive-new",
+      name: "ok_271.mp3",
+      sizeBytes: 12345,
+      md5: "abc123",
+    });
+    vi.mocked(showSuccessToast).mockClear();
     invokeMock.mockImplementation(
       (cmd: string, args?: Record<string, unknown>) => {
         switch (cmd) {
@@ -175,6 +190,23 @@ describe("AudioEditorScreen real episode loading", () => {
           case "audio_editor_set_view_pins":
           case "audio_editor_release_owner":
           case "audio_editor_release_source":
+            return Promise.resolve(undefined);
+          case "audio_editor_render_export":
+            return Promise.resolve({
+              path: "C:/cache/exports/export-1.mp3",
+              format: "mp3",
+              channels: 1,
+              sampleRate: 44100,
+              bitDepth: null,
+              bitrateKbps: 192,
+              durationFrames: 176400,
+              decodedFrames: 176400,
+              peak: 0.5,
+              clippedSamples: 0,
+              sizeBytes: 12345,
+              md5: "abc123",
+            });
+          case "audio_editor_discard_export":
             return Promise.resolve(undefined);
           case "audio_editor_dispose":
             return Promise.resolve(undefined);
@@ -269,6 +301,13 @@ describe("AudioEditorScreen real episode loading", () => {
         }),
       ]),
     );
+    // Real dub metadata proposes the dashboard export options.
+    expect(loadDashboardSettings()).toMatchObject({
+      format: "mp3",
+      channels: "mono",
+      sampleRate: 44100,
+      fileExtension: "mp3",
+    });
 
     // Space starts playback from the playhead through the engine.
     fireEvent.keyDown(window, { key: " " });
@@ -339,6 +378,105 @@ describe("AudioEditorScreen real episode loading", () => {
     expect(selectionPlay?.[1]).toEqual({
       startFrame: 36000,
       endFrame: 108000,
+    });
+  });
+
+  it("applies the dashboard mismatch mode once on load without touching source formats", async () => {
+    saveDashboardSettings({
+      ...loadDashboardSettings(),
+      sourceFolderId: "src-folder",
+      dubFolderId: "dub-folder",
+      mismatchHandling: "matchSource",
+    });
+    render(<AudioEditorScreen token="test-token" />);
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard/ }));
+    const openButton = await screen.findByRole("button", {
+      name: "Open episode 271",
+    });
+    fireEvent.click(openButton);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-track-source-src-271"),
+      ).toBeInTheDocument();
+    });
+    const configureCall = invokeMock.mock.calls.find(
+      ([cmd]) => cmd === "audio_editor_engine_configure",
+    );
+    const config = (
+      configureCall?.[1] as {
+        config: {
+          tracks: { id: string; channels: number }[];
+          clips: { sourceId: string; sourceSampleRate: number }[];
+        };
+      }
+    ).config;
+    const sourceTrack = config.tracks.find((t) => t.id === "source-src-271");
+    const dubTrack = config.tracks.find((t) => t.id === "dub-dub-271");
+    expect(sourceTrack?.channels).toBe(1);
+    expect(dubTrack?.channels).toBe(1);
+    const sourceClip = config.clips.find((c) => c.sourceId === "src-271");
+    expect(sourceClip?.sourceSampleRate).toBe(48000);
+  });
+
+  it("exports the loaded episode directly with dashboard settings and Ctrl+Shift+E without a dialog", async () => {
+    saveDashboardSettings({
+      ...loadDashboardSettings(),
+      sourceFolderId: "src-folder",
+      dubFolderId: "dub-folder",
+      exportFolderId: "out-folder",
+      namePrefix: "ok_",
+    });
+    render(<AudioEditorScreen token="test-token" />);
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard/ }));
+    const openButton = await screen.findByRole("button", {
+      name: "Open episode 271",
+    });
+    fireEvent.click(openButton);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-track-dub-dub-271"),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await waitFor(() => {
+      expect(exportArtifactToDriveMock).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const renderCall = invokeMock.mock.calls.find(
+      ([cmd]) => cmd === "audio_editor_render_export",
+    );
+    const renderArgs = renderCall?.[1] as
+      | {
+          request: {
+            options: { format: string; channels: string; sampleRate: number };
+          };
+        }
+      | undefined;
+    expect(renderArgs?.request.options).toMatchObject({
+      format: "mp3",
+      channels: "mono",
+      sampleRate: 44100,
+    });
+    const uploadArgs = exportArtifactToDriveMock.mock.calls[0]?.[0] as
+      | {
+          fileName: string;
+          parentId: string;
+          artifact: { path: string };
+        }
+      | undefined;
+    expect(uploadArgs?.fileName).toBe("ok_271.mp3");
+    expect(uploadArgs?.parentId).toBe("out-folder");
+    expect(uploadArgs?.artifact.path).toBe("C:/cache/exports/export-1.mp3");
+    expect(showSuccessToast).toHaveBeenCalledWith("Exported ok_271.mp3");
+
+    fireEvent.keyDown(window, {
+      key: "E",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    await waitFor(() => {
+      expect(exportArtifactToDriveMock).toHaveBeenCalledTimes(2);
     });
   });
 
