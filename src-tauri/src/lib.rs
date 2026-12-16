@@ -39,6 +39,9 @@ pub mod file_upload;
 // few KB of the streaming file through the localhost proxy. Cross-platform on
 // purpose — it parses bytes, so it has nothing to say about the OS.
 mod chapters;
+// Audio editor backend (chunked Drive transfer, Symphonia decode/peaks,
+// three-thread cpal engine). Commands are reached through the module path.
+pub mod audio_editor;
 // Optional downloadable mpv.exe fallback (S1 slice): the self-contained
 // download/verify/extract/install service plus its two IPC commands. Engine
 // SELECTION is not here -- `player::engine_state()` is only read.
@@ -269,6 +272,23 @@ pub fn run() {
                 );
             }
 
+            // Audio editor state: chunked source files live under app data,
+            // PCM/peaks/seek caches under app cache.
+            if let (Ok(data_dir), Ok(cache_dir)) =
+                (app.path().app_data_dir(), app.path().app_cache_dir())
+            {
+                let editor_root = data_dir.join("audio_editor");
+                let editor_cache = cache_dir.join("audio_editor");
+                app.manage(crate::audio_editor::AudioEditorState::new(
+                    editor_root,
+                    editor_cache,
+                ));
+            } else {
+                log::warn!(
+                    "[audio_editor] app data/cache dir unavailable - audio editor state disabled"
+                );
+            }
+
             setup_tray(app)?;
 
             // Windows media flyout (SMTC): the app-owned session must be
@@ -359,6 +379,25 @@ pub fn run() {
             // Embedded chapter metadata: reads the chapter list of the track
             // the player is streaming, through the same proxy URL.
             chapters::read_chapters,
+            audio_editor::audio_editor_prepare_source,
+            audio_editor::audio_editor_download_chunk,
+            audio_editor::audio_editor_open_source,
+            audio_editor::audio_editor_decode_chunk,
+            audio_editor::audio_editor_peaks_range,
+            audio_editor::audio_editor_build_peaks_step,
+            audio_editor::audio_editor_pcm_window,
+            audio_editor::audio_editor_chunk_for_frame,
+            audio_editor::audio_editor_set_view_pins,
+            audio_editor::audio_editor_release_owner,
+            audio_editor::audio_editor_release_source,
+            audio_editor::audio_editor_engine_device_info,
+            audio_editor::audio_editor_engine_configure,
+            audio_editor::audio_editor_engine_update_tracks,
+            audio_editor::audio_editor_engine_play,
+            audio_editor::audio_editor_engine_pause,
+            audio_editor::audio_editor_engine_seek,
+            audio_editor::audio_editor_engine_state,
+            audio_editor::audio_editor_dispose,
             #[cfg(windows)] mpv_spawn,
             #[cfg(windows)] mpv_command,
             #[cfg(windows)] mpv_get_property,

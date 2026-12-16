@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { FolderOpen } from "lucide-react";
 import { OptionDropdown } from "../components/OptionDropdown";
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
@@ -11,10 +11,36 @@ import {
   type MismatchHandling,
 } from "../../audioEditor/settings";
 import { SAMPLE_EPISODES } from "../../audioEditor/sampleProject";
+import {
+  groupEpisodes,
+  isSelectableEpisode,
+  loadEpisodeCache,
+  scanEpisodes,
+  type EpisodeDriveFile,
+  type EpisodeEntry,
+} from "../../audioEditor/episodeScan";
 
 interface AudioEditorDashboardProps {
   settings: DashboardSettings;
   onChange: (patch: Partial<DashboardSettings>) => void;
+  token?: string | null | undefined;
+  onOpenEpisode?: (
+    entry: EpisodeEntry,
+    files: { source: EpisodeDriveFile; dub: EpisodeDriveFile },
+  ) => void;
+}
+
+function episodeIssueLabel(issue: EpisodeEntry["issues"][number]): string {
+  switch (issue) {
+    case "missingSource":
+      return "Missing source";
+    case "missingDub":
+      return "Missing dub";
+    case "duplicateSource":
+      return "Duplicate source";
+    case "duplicateDub":
+      return "Duplicate dub";
+  }
 }
 
 const INPUT_CLASS =
@@ -69,10 +95,115 @@ const DROPDOWN_MENU_CLASS =
 export function AudioEditorDashboard({
   settings,
   onChange,
+  token,
+  onOpenEpisode,
 }: AudioEditorDashboardProps) {
   const colors = AUDIO_EDITOR_COLORS;
   const isLossless = settings.format === "wav" || settings.format === "flac";
   const isLossy = settings.format === "mp3" || settings.format === "m4a";
+  const hasFolders = Boolean(
+    settings.sourceFolderId.trim() && settings.dubFolderId.trim(),
+  );
+  const [realEpisodes, setRealEpisodes] = useState<EpisodeEntry[] | null>(null);
+  const [scannedAt, setScannedAt] = useState<number | null>(null);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const aborted = () => controller.signal.aborted;
+    const run = async () => {
+      await Promise.resolve();
+      if (aborted()) return;
+      if (!hasFolders) {
+        setRealEpisodes(null);
+        setScannedAt(null);
+        setIsScanning(false);
+        setScanError(null);
+        return;
+      }
+      const cached = loadEpisodeCache(
+        settings.sourceFolderId,
+        settings.dubFolderId,
+      );
+      if (cached) {
+        setRealEpisodes(cached.episodes);
+        setScannedAt(cached.scannedAt);
+      }
+      setScanError(null);
+      if (!token) {
+        setIsScanning(false);
+        if (!cached) {
+          setRealEpisodes(null);
+          setScanError("Sign in to Google Drive to scan episode folders");
+        }
+        return;
+      }
+      let sourceFiles: EpisodeDriveFile[] = [];
+      let dubFiles: EpisodeDriveFile[] = [];
+      setIsScanning(true);
+      try {
+        const result = await scanEpisodes({
+          token,
+          sourceFolderId: settings.sourceFolderId,
+          dubFolderId: settings.dubFolderId,
+          pattern: settings.episodePattern,
+          signal: controller.signal,
+          onProgress: (partial) => {
+            if (aborted()) return;
+            if (partial.folder === "source") sourceFiles = partial.files;
+            else dubFiles = partial.files;
+            if (sourceFiles.length > 0 || dubFiles.length > 0) {
+              setRealEpisodes(
+                groupEpisodes(sourceFiles, dubFiles, settings.episodePattern),
+              );
+            }
+          },
+        });
+        if (aborted()) return;
+        setRealEpisodes(result.episodes);
+        setScannedAt(result.scannedAt);
+        setIsScanning(false);
+      } catch (err: unknown) {
+        if (aborted()) return;
+        setIsScanning(false);
+        setScanError(err instanceof Error ? err.message : "Folder scan failed");
+      }
+    };
+    void run();
+    return () => {
+      controller.abort();
+    };
+  }, [
+    hasFolders,
+    settings.sourceFolderId,
+    settings.dubFolderId,
+    settings.episodePattern,
+    token,
+  ]);
+
+  const episodeRows = useMemo(() => {
+    if (!hasFolders) {
+      return SAMPLE_EPISODES.map((item) => ({
+        key: `sample-${String(item.episode)}`,
+        episode: item.episode,
+        output: formatEpisodeFileName(settings, item.episode),
+        issues: !item.hasSource
+          ? ["Missing source"]
+          : !item.hasDub
+            ? ["Missing dub"]
+            : [],
+        entry: null as EpisodeEntry | null,
+      }));
+    }
+    return (realEpisodes ?? []).map((entry) => ({
+      key: `real-${String(entry.episode)}`,
+      episode: entry.episode,
+      output: formatEpisodeFileName(settings, entry.episode),
+      issues: entry.issues.map(episodeIssueLabel),
+      entry,
+    }));
+  }, [hasFolders, realEpisodes, settings]);
 
   return (
     <div
@@ -177,6 +308,22 @@ export function AudioEditorDashboard({
             </Field>
           </div>
 
+          {hasFolders ? (
+            <div
+              className="flex items-center gap-3 text-xs"
+              style={{ color: colors.textSecondary }}
+            >
+              {isScanning ? <span>Scanning folders…</span> : null}
+              {scannedAt ? (
+                <span data-testid="episode-last-scanned">
+                  Last scanned {new Date(scannedAt).toLocaleTimeString()}
+                </span>
+              ) : null}
+              {scanError ? (
+                <span className="text-amber-400">{scanError}</span>
+              ) : null}
+            </div>
+          ) : null}
           <div
             className="rounded-xl border overflow-hidden"
             style={{ borderColor: colors.border }}
@@ -192,29 +339,48 @@ export function AudioEditorDashboard({
               <span>Output</span>
             </div>
             <ul>
-              {SAMPLE_EPISODES.map((item) => {
-                const missing = !item.hasSource
-                  ? "Missing source"
-                  : !item.hasDub
-                    ? "Missing dub"
-                    : null;
+              {episodeRows.map((row) => {
+                const selectable =
+                  row.entry !== null &&
+                  isSelectableEpisode(row.entry) &&
+                  onOpenEpisode !== undefined;
                 return (
-                  <li
-                    key={item.episode}
-                    className="grid grid-cols-[80px_1fr_auto] gap-3 items-center px-4 py-2.5 text-sm border-b last:border-b-0"
-                    style={{ borderColor: colors.border }}
-                  >
-                    <span style={{ color: colors.textPrimary }}>
-                      {item.episode}
-                    </span>
-                    <span style={{ color: colors.textPrimary }}>
-                      {formatEpisodeFileName(settings, item.episode)}
-                    </span>
-                    {missing ? (
-                      <span className="text-xs font-medium text-amber-400">
-                        {missing}
+                  <li key={row.key}>
+                    <button
+                      type="button"
+                      disabled={!selectable}
+                      aria-label={
+                        row.entry
+                          ? `Open episode ${String(row.episode)}`
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (row.entry && row.entry.source && row.entry.dub) {
+                          onOpenEpisode?.(row.entry, {
+                            source: row.entry.source,
+                            dub: row.entry.dub,
+                          });
+                        }
+                      }}
+                      className={`w-full text-left grid grid-cols-[80px_1fr_auto] gap-3 items-center px-4 py-2.5 text-sm border-b last:border-b-0 ${
+                        selectable
+                          ? "cursor-pointer hover:bg-white/5"
+                          : "cursor-default"
+                      }`}
+                      style={{ borderColor: colors.border }}
+                    >
+                      <span style={{ color: colors.textPrimary }}>
+                        {row.episode}
                       </span>
-                    ) : null}
+                      <span style={{ color: colors.textPrimary }}>
+                        {row.output}
+                      </span>
+                      {row.issues.length > 0 ? (
+                        <span className="text-xs font-medium text-amber-400">
+                          {row.issues.join(", ")}
+                        </span>
+                      ) : null}
+                    </button>
                   </li>
                 );
               })}

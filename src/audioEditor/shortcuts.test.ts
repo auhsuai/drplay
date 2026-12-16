@@ -26,13 +26,14 @@ describe("matchEditorShortcut", () => {
     ).toBe("export");
   });
 
-  it("matches transport and editing shortcuts from the spec", () => {
+  it("matches the spec 6.1/6.2 shortcut table exactly", () => {
     expect(matchEditorShortcut(key(" "))).toBe("toggle-playback");
     expect(matchEditorShortcut(key("i", { ctrlKey: true }))).toBe("split-clip");
     expect(matchEditorShortcut(key("j", { ctrlKey: true }))).toBe("join-clips");
+    // Ctrl+Shift+P opens Pitch and Speed, never plays selection.
     expect(
       matchEditorShortcut(key("P", { ctrlKey: true, shiftKey: true })),
-    ).toBe("play-selection");
+    ).toBe("pitch-speed");
     expect(matchEditorShortcut(key("z", { ctrlKey: true }))).toBe("undo");
     expect(
       matchEditorShortcut(key("Z", { ctrlKey: true, shiftKey: true })),
@@ -45,18 +46,22 @@ describe("matchEditorShortcut", () => {
       "ripple-delete",
     );
     expect(matchEditorShortcut(key("d", { ctrlKey: true }))).toBe("duplicate");
+    // Ctrl+L silences the selection.
     expect(matchEditorShortcut(key("l", { ctrlKey: true }))).toBe(
-      "toggle-loop",
+      "silence-selection",
     );
     expect(matchEditorShortcut(key("t", { ctrlKey: true }))).toBe("trim");
-    expect(matchEditorShortcut(key("s"))).toBe("solo-selected");
+    // S activates the split tool (not solo).
+    expect(matchEditorShortcut(key("s"))).toBe("split-tool");
     expect(matchEditorShortcut(key("a", { ctrlKey: true }))).toBe("select-all");
-    expect(matchEditorShortcut(key("F2"))).toBe("rename-track");
+    // F2 renames the selected clip (not the track).
+    expect(matchEditorShortcut(key("F2"))).toBe("rename-clip");
+    // Alt+Up/Down pitch ±1 semitone (never move tracks).
     expect(matchEditorShortcut(key("ArrowUp", { altKey: true }))).toBe(
-      "move-track-up",
+      "pitch-up",
     );
     expect(matchEditorShortcut(key("ArrowDown", { altKey: true }))).toBe(
-      "move-track-down",
+      "pitch-down",
     );
     expect(matchEditorShortcut(key("=", { ctrlKey: true }))).toBe("zoom-in");
     expect(matchEditorShortcut(key("-", { ctrlKey: true }))).toBe("zoom-out");
@@ -66,5 +71,7 @@ describe("matchEditorShortcut", () => {
     expect(matchEditorShortcut(key("z"))).toBeNull();
     expect(matchEditorShortcut(key("Escape"))).toBeNull();
     expect(matchEditorShortcut(key("k", { ctrlKey: true }))).toBeNull();
+    expect(matchEditorShortcut(key("ArrowUp"))).toBeNull();
+    expect(matchEditorShortcut(key("p", { ctrlKey: true }))).toBeNull();
   });
 });

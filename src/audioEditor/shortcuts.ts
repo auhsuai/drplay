@@ -16,7 +16,7 @@ export type EditorShortcut =
   | "toggle-playback"
   | "split-clip"
   | "join-clips"
-  | "play-selection"
+  | "pitch-speed"
   | "undo"
   | "redo"
   | "copy"
@@ -25,13 +25,13 @@ export type EditorShortcut =
   | "delete-selection"
   | "ripple-delete"
   | "duplicate"
-  | "toggle-loop"
+  | "silence-selection"
   | "trim"
-  | "solo-selected"
+  | "split-tool"
   | "select-all"
-  | "rename-track"
-  | "move-track-up"
-  | "move-track-down"
+  | "rename-clip"
+  | "pitch-up"
+  | "pitch-down"
   | "zoom-in"
   | "zoom-out";
 
@@ -49,11 +49,13 @@ export function matchEditorShortcut(
   if (ctrl && shift && key === "e") return "export";
   if (plain && key === " ") return "toggle-playback";
 
-  if (alt && !ctrl && !shift && key === "arrowup") return "move-track-up";
-  if (alt && !ctrl && !shift && key === "arrowdown") return "move-track-down";
+  // Pitch clip ±1 semitone (dialog in phase 6; phase 2 stubs the command).
+  if (alt && !ctrl && !shift && key === "arrowup") return "pitch-up";
+  if (alt && !ctrl && !shift && key === "arrowdown") return "pitch-down";
 
   if (ctrl && shift && key === "z") return "redo";
-  if (ctrl && shift && key === "p") return "play-selection";
+  // Ctrl+Shift+P opens Pitch and Speed (phase 6 dialog); never plays selection.
+  if (ctrl && shift && key === "p") return "pitch-speed";
   if (ctrl && !shift && !alt) {
     switch (key) {
       case "z":
@@ -71,7 +73,7 @@ export function matchEditorShortcut(
       case "d":
         return "duplicate";
       case "l":
-        return "toggle-loop";
+        return "silence-selection";
       case "t":
         return "trim";
       case "a":
@@ -87,8 +89,10 @@ export function matchEditorShortcut(
 
   if (shift && !ctrl && !alt && key === "delete") return "ripple-delete";
   if (plain && key === "delete") return "delete-selection";
-  if (plain && key === "s") return "solo-selected";
-  if (plain && key === "f2") return "rename-track";
+  // S activates the split tool (not solo; Mute/Solo use the track buttons).
+  if (plain && key === "s") return "split-tool";
+  // F2 renames the selected clip (not the track).
+  if (plain && key === "f2") return "rename-clip";
 
   return null;
 }

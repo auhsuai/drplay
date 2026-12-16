@@ -1,0 +1,1334 @@
+//! Symphonia-backed decoding for the audio editor.
+//!
+//! Every source gets a fast container seek index (WAV byte math, FLAC
+//! SEEKTABLE, MP3 frame scan, M4A sample table) built once on open. Decoding
+//! is requested in 1-second frame-aligned chunks: seek to the nearest packet
+//! at/before the chunk start, decode forward and trim to the exact frame.
+
+use std::fs::File;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use symphonia::core::audio::{SampleBuffer, Signal};
+use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::{
+    FormatOptions, FormatReader, SeekMode, SeekTo, Track,
+};
+use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::{Hint, ProbeResult};
+use symphonia::core::units::Time;
+
+use super::source::AeError;
+
+pub const PEAK_BASE_FRAMES: u64 = 256;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SeekAnchor {
+    pub frame: u64,
+    pub byte_offset: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceFormatInfo {
+    pub format: String,
+    pub channels: u32,
+    pub sample_rate: u32,
+    pub bit_depth: Option<u32>,
+    pub duration_frames: u64,
+    pub size_bytes: u64,
+    pub md5: String,
+    pub seek_anchors: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct DecodedChunk {
+    pub sample_rate: u32,
+    pub channels: u32,
+    pub start_frame: u64,
+    pub frames: usize,
+    pub data: Vec<Vec<f32>>,
+    pub packets_decoded: u32,
+}
+
+impl DecodedChunk {
+    pub fn bytes(&self) -> usize {
+        self.data.iter().map(|c| c.len() * 4).sum()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ParsedContainer {
+    format: String,
+    sample_rate: Option<u32>,
+    channels: Option<u32>,
+    bit_depth: Option<u32>,
+    duration_frames: Option<u64>,
+    anchors: Vec<SeekAnchor>,
+}
+
+pub fn format_from_extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+fn build_hint(path: &Path) -> Hint {
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    hint
+}
+
+fn open_reader(path: &Path) -> Result<ProbeResult, AeError> {
+    let file = File::open(path)
+        .map_err(|e| AeError::new("io", format!("open audio source: {e}")))?;
+    let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
+    let hint = build_hint(path);
+    let options = FormatOptions {
+        prebuild_seek_index: true,
+        seek_index_fill_rate: 1,
+        ..FormatOptions::default()
+    };
+    symphonia::default::get_probe()
+        .format(&hint, mss, &options, &MetadataOptions::default())
+        .map_err(|e| AeError::new("probe_failed", format!("probe audio format: {e}")))
+}
+
+fn pick_track(reader: &dyn FormatReader) -> Result<Track, AeError> {
+    let track = reader
+        .tracks()
+        .iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .cloned()
+        .ok_or_else(|| AeError::new("no_track", "no decodable audio track"))?;
+    Ok(track)
+}
+
+fn channel_count(track: &Track) -> u32 {
+    track
+        .codec_params
+        .channels
+        .map(|c| c.count() as u32)
+        .unwrap_or(1)
+}
+
+fn make_decoder(track: &Track) -> Result<Box<dyn Decoder>, AeError> {
+    symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(|e| AeError::new("decoder_failed", format!("create decoder: {e}")))
+}
+
+pub fn open_source(
+    path: &Path,
+    size_bytes: u64,
+    md5: &str,
+) -> Result<SourceFormatInfo, AeError> {
+    open_source_details(path, size_bytes, md5).map(|(info, _)| info)
+}
+
+pub fn open_source_details(
+    path: &Path,
+    size_bytes: u64,
+    md5: &str,
+) -> Result<(SourceFormatInfo, Vec<SeekAnchor>), AeError> {
+    let parsed = parse_container(path);
+    let probe = open_reader(path)?;
+    let track = pick_track(probe.format.as_ref())?;
+    let format = if parsed.as_ref().map(|p| !p.format.is_empty()).unwrap_or(false) {
+        parsed.as_ref().unwrap().format.clone()
+    } else {
+        normalize_format_name("", path)
+    };
+    let sample_rate = track
+        .codec_params
+        .sample_rate
+        .or_else(|| parsed.as_ref().and_then(|p| p.sample_rate))
+        .ok_or_else(|| AeError::new("metadata", "sample rate missing from source"))?;
+    let channels = channel_count(&track);
+    let bit_depth = track
+        .codec_params
+        .bits_per_sample
+        .map(|b| b as u32)
+        .or_else(|| parsed.as_ref().and_then(|p| p.bit_depth));
+    let duration_frames = track
+        .codec_params
+        .n_frames
+        .or_else(|| parsed.as_ref().and_then(|p| p.duration_frames))
+        .unwrap_or(0);
+    let mut anchors = parsed.map(|p| p.anchors).unwrap_or_default();
+    // Symphonia reports n_frames for WAV/FLAC/M4A; when missing fall back to
+    // the parser duration or the seek index tail.
+    let duration_frames = if duration_frames > 0 {
+        duration_frames
+    } else {
+        let parsed_duration = parse_container(path)
+            .and_then(|p| p.duration_frames)
+            .unwrap_or(0);
+        let top_bucket_end = anchors
+            .last()
+            .map(|a| a.frame + u64::from(sample_rate))
+            .unwrap_or(0);
+        parsed_duration.max(top_bucket_end)
+    };
+    anchors.sort_by_key(|a| a.frame);
+    anchors.dedup_by_key(|a| a.frame);
+    let info = SourceFormatInfo {
+        format,
+        channels,
+        sample_rate,
+        bit_depth,
+        duration_frames,
+        size_bytes,
+        md5: md5.to_string(),
+        seek_anchors: anchors.len() as u32,
+    };
+    Ok((info, anchors))
+}
+
+fn normalize_format_name(short_name: &str, path: &Path) -> String {
+    let lower = short_name.to_ascii_lowercase();
+    if lower.contains("wav") || lower.contains("riff") {
+        "wav".into()
+    } else if lower.contains("flac") {
+        "flac".into()
+    } else if lower.contains("mp3") || lower.contains("mpeg") {
+        "mp3".into()
+    } else if lower.contains("mp4") || lower.contains("m4a") || lower.contains("isom") {
+        "m4a".into()
+    } else {
+        let ext = format_from_extension(path);
+        if ext.is_empty() {
+            lower
+        } else {
+            ext
+        }
+    }
+}
+
+/// Build the explicit seek index for a source. Returns entries sorted by frame.
+pub fn build_seek_index(path: &Path) -> Vec<SeekAnchor> {
+    parse_container(path).map(|p| p.anchors).unwrap_or_default()
+}
+
+fn parse_container(path: &Path) -> Option<ParsedContainer> {
+    match format_from_extension(path).as_str() {
+        "wav" | "wave" => parse_wav(path),
+        "flac" => parse_flac(path),
+        "mp3" => parse_mp3(path),
+        "m4a" | "mp4" | "aac" => parse_m4a(path),
+        _ => {
+            // Sniff magic bytes as a fallback.
+            let head = std::fs::read(path).ok()?;
+            if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
+                parse_wav(path)
+            } else if head.starts_with(b"fLaC") {
+                parse_flac(path)
+            } else if head.len() > 8 && &head[4..8] == b"ftyp" {
+                parse_m4a(path)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+fn read_u16_le(b: &[u8], o: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(o..o + 2)?.try_into().ok()?))
+}
+fn read_u32_le(b: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
+}
+fn read_u64_le(b: &[u8], o: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(b.get(o..o + 8)?.try_into().ok()?))
+}
+fn read_u16_be(b: &[u8], o: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(b.get(o..o + 2)?.try_into().ok()?))
+}
+fn read_u32_be(b: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?))
+}
+fn read_u64_be(b: &[u8], o: usize) -> Option<u64> {
+    Some(u64::from_be_bytes(b.get(o..o + 8)?.try_into().ok()?))
+}
+
+fn parse_wav(path: &Path) -> Option<ParsedContainer> {
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    use std::io::{Read, Seek, SeekFrom};
+    let mut header = vec![0u8; len.min(1024 * 1024) as usize];
+    file.read_exact(&mut header).ok()?;
+    if header.get(0..4) != Some(b"RIFF") || header.get(8..12) != Some(b"WAVE") {
+        return None;
+    }
+    let mut pos = 12usize;
+    let mut channels = None;
+    let mut sample_rate = None;
+    let mut bits = None;
+    let mut block_align = None;
+    let mut data_offset = None;
+    let mut data_len = None;
+    while pos + 8 <= header.len() {
+        let id = &header[pos..pos + 4];
+        let size = read_u32_le(&header, pos + 4)? as usize;
+        let body = pos + 8;
+        if id == b"fmt " {
+            channels = read_u16_le(&header, body + 2).map(|v| v as u32);
+            sample_rate = read_u32_le(&header, body + 4);
+            block_align = read_u16_le(&header, body + 12).map(|v| v as u64);
+            bits = read_u16_le(&header, body + 14).map(|v| v as u32);
+        } else if id == b"data" {
+            data_offset = Some(body as u64);
+            data_len = Some(size as u64);
+            break;
+        }
+        pos = body + size + (size & 1);
+        let _ = file.seek(SeekFrom::Start(0));
+    }
+    let sr = sample_rate?;
+    let ba = block_align.filter(|b| *b > 0)?;
+    let duration = data_len? / ba;
+    let second_frames = u64::from(sr);
+    let mut anchors = Vec::new();
+    let mut frame = 0u64;
+    while frame < duration {
+        let off = data_offset? + frame * ba;
+        anchors.push(SeekAnchor {
+            frame,
+            byte_offset: off,
+        });
+        frame += second_frames;
+    }
+    Some(ParsedContainer {
+        format: "wav".into(),
+        sample_rate,
+        channels,
+        bit_depth: bits,
+        duration_frames: Some(duration),
+        anchors,
+    })
+}
+
+fn parse_flac(path: &Path) -> Option<ParsedContainer> {
+    let file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = file;
+    let mut magic = [0u8; 4];
+    file.read_exact(&mut magic).ok()?;
+    if &magic != b"fLaC" {
+        return None;
+    }
+    let mut pos = 4u64;
+    let mut sample_rate = None;
+    let mut channels = None;
+    let mut bit_depth = None;
+    let mut total_samples = None;
+    let mut anchors: Vec<SeekAnchor> = Vec::new();
+    let mut first_audio = None;
+    loop {
+        let mut hdr = [0u8; 4];
+        file.read_exact(&mut hdr).ok()?;
+        pos += 4;
+        let is_last = hdr[0] & 0x80 != 0;
+        let block_type = hdr[0] & 0x7f;
+        let block_len = ((hdr[1] as usize) << 16) | ((hdr[2] as usize) << 8) | hdr[3] as usize;
+        let mut body = vec![0u8; block_len];
+        file.read_exact(&mut body).ok()?;
+        let body_start = pos;
+        pos += block_len as u64;
+        if block_type == 0 && block_len >= 34 {
+            // STREAMINFO: sample_rate 20 bits at byte 10, channels-1 3 bits, bps-1 5 bits
+            let packed = read_u64_be(&body, 10)?;
+            let sr = ((packed >> 44) & 0xFFFFF) as u32;
+            let ch = (((packed >> 41) & 0x7) + 1) as u32;
+            let bd = (((packed >> 36) & 0x1F) + 1) as u32;
+            let total = packed & 0xFFFFFFFFF;
+            sample_rate = Some(sr);
+            channels = Some(ch);
+            bit_depth = Some(bd);
+            total_samples = Some(total);
+        } else if block_type == 3 && block_len >= 18 {
+            // SEEKTABLE: 18-byte entries (sample_number u64, stream_offset u64, frames u16)
+            let mut off = 0;
+            while off + 18 <= body.len() {
+                let sample = read_u64_be(&body, off)?;
+                let stream_offset = read_u64_be(&body, off + 8)?;
+                if sample != u64::MAX {
+                    anchors.push(SeekAnchor {
+                        frame: sample,
+                        byte_offset: stream_offset,
+                    });
+                }
+                off += 18;
+            }
+        }
+        if is_last {
+            first_audio = Some(pos);
+            break;
+        }
+    }
+    // If a seektable was absent, synthesise coarse anchors from bitrate guess
+    // only when total samples are known; real seeking still uses symphonia.
+    if anchors.is_empty() {
+        if let (Some(sr), Some(total)) = (sample_rate, total_samples) {
+            let audio_start = first_audio.unwrap_or(pos);
+            let approx_bps = if len > audio_start {
+                (len - audio_start) as f64 / (total as f64 / sr as f64).max(0.001)
+            } else {
+                0.0
+            };
+            if approx_bps > 0.0 {
+                let mut frame = 0u64;
+                while frame < total {
+                    let byte_off = audio_start + ((frame as f64 / sr as f64) * approx_bps) as u64;
+                    anchors.push(SeekAnchor {
+                        frame,
+                        byte_offset: byte_off.min(len.saturating_sub(1)),
+                    });
+                    frame += u64::from(sr);
+                }
+            }
+        }
+    }
+    Some(ParsedContainer {
+        format: "flac".into(),
+        sample_rate,
+        channels,
+        bit_depth,
+        duration_frames: total_samples,
+        anchors,
+    })
+}
+
+fn mp3_header(data: &[u8], off: usize) -> Option<(u32, u32, u32, u32, usize)> {
+    // Returns (sample_rate, channels, samples_per_frame, bitrate_bps, frame_len)
+    let b0 = *data.get(off)?;
+    let b1 = *data.get(off + 1)?;
+    let b2 = *data.get(off + 2)?;
+    let b3 = *data.get(off + 3)?;
+    if b0 != 0xFF || b1 & 0xE0 != 0xE0 {
+        return None;
+    }
+    let version_bits = (b1 >> 3) & 0x03;
+    let layer_bits = (b1 >> 1) & 0x03;
+    if version_bits == 1 || layer_bits == 0 {
+        return None;
+    }
+    let bitrate_idx = (b2 >> 4) & 0x0F;
+    let sr_idx = (b2 >> 2) & 0x03;
+    let padding = ((b2 >> 1) & 0x01) as u32;
+    let channels = if (b3 >> 6) == 3 { 1 } else { 2 };
+    const BITRATES_V1_L3: [u32; 16] = [
+        0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0,
+    ];
+    const BITRATES_V2_L3: [u32; 16] = [
+        0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0,
+    ];
+    let mpeg1 = version_bits == 3;
+    let bitrate_kbps = if mpeg1 {
+        *BITRATES_V1_L3.get(bitrate_idx as usize)?
+    } else {
+        *BITRATES_V2_L3.get(bitrate_idx as usize)?
+    };
+    if bitrate_kbps == 0 {
+        return None;
+    }
+    let base_sr = match sr_idx {
+        0 => 44100,
+        1 => 48000,
+        2 => 32000,
+        _ => return None,
+    };
+    let sample_rate = match version_bits {
+        3 => base_sr,
+        2 => base_sr / 2,
+        0 => base_sr / 4,
+        _ => return None,
+    };
+    let samples_per_frame = if mpeg1 { 1152 } else { 576 };
+    let bitrate_bps = bitrate_kbps * 1000;
+    let frame_len = ((samples_per_frame / 8) * bitrate_bps / sample_rate) as usize + padding as usize;
+    if frame_len < 4 {
+        return None;
+    }
+    Some((sample_rate, channels, samples_per_frame, bitrate_bps, frame_len))
+}
+
+fn parse_mp3(path: &Path) -> Option<ParsedContainer> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    // Skip ID3v2 if present.
+    let mut pos = 0u64;
+    let mut id3 = [0u8; 10];
+    if file.read_exact(&mut id3).is_ok() && &id3[0..3] == b"ID3" {
+        let size = ((id3[6] as u64 & 0x7F) << 21)
+            | ((id3[7] as u64 & 0x7F) << 14)
+            | ((id3[8] as u64 & 0x7F) << 7)
+            | (id3[9] as u64 & 0x7F);
+        pos = 10 + size + if id3[5] & 0x10 != 0 { 10 } else { 0 };
+    }
+    // Read incrementally to find the first valid frame.
+    let mut sample_rate = None;
+    let mut channels = None;
+    let mut anchors: Vec<SeekAnchor> = Vec::new();
+    let mut total_frames = 0u64;
+    let mut next_anchor_frame = 0u64;
+    let mut found_first = false;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut file_pos = pos;
+    let mut consumed = 0usize;
+    let mut available = 0usize;
+    file.seek(SeekFrom::Start(pos)).ok()?;
+    loop {
+        let n = file.read(&mut buf[available..]).ok()?;
+        if n == 0 {
+            break;
+        }
+        available += n;
+        consumed = 0;
+        while consumed + 4 <= available {
+            if let Some((sr, ch, spf, _br, frame_len)) = mp3_header(&buf, consumed) {
+                let abs_off = file_pos + consumed as u64;
+                if !found_first {
+                    // Skip Xing/Info frame as a headerless info frame: still a valid frame.
+                    found_first = true;
+                    sample_rate = Some(sr);
+                    channels = Some(ch);
+                }
+                if sr != sample_rate.unwrap_or(sr) {
+                    consumed += 1;
+                    continue;
+                }
+                if total_frames >= next_anchor_frame {
+                    anchors.push(SeekAnchor {
+                        frame: total_frames,
+                        byte_offset: abs_off,
+                    });
+                    next_anchor_frame = total_frames + u64::from(sr);
+                }
+                total_frames += u64::from(spf);
+                consumed += frame_len;
+            } else {
+                consumed += 1;
+            }
+        }
+        // Shift remaining bytes.
+        if consumed > 0 {
+            let remaining = available - consumed;
+            buf.copy_within(consumed..available, 0);
+            available = remaining;
+            file_pos += consumed as u64;
+            consumed = 0;
+        }
+        if file_pos + available as u64 >= len {
+            break;
+        }
+    }
+    Some(ParsedContainer {
+        format: "mp3".into(),
+        sample_rate,
+        channels,
+        bit_depth: None,
+        duration_frames: if total_frames > 0 {
+            Some(total_frames)
+        } else {
+            None
+        },
+        anchors,
+    })
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Mp4Box {
+    kind: [u8; 4],
+    body_start: u64,
+    end: u64,
+    body_len: u64,
+}
+
+fn read_at(file: &mut File, offset: u64, len: usize) -> Option<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut buf = vec![0u8; len];
+    file.read_exact(&mut buf).ok()?;
+    Some(buf)
+}
+
+fn read_mp4_box(file: &mut File, offset: u64, parent_end: u64) -> Option<Mp4Box> {
+    if offset.checked_add(8)? > parent_end {
+        return None;
+    }
+    let header = read_at(file, offset, 8)?;
+    let size32 = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as u64;
+    let kind = [header[4], header[5], header[6], header[7]];
+    let (header_len, size) = if size32 == 1 {
+        let ext = read_at(file, offset.checked_add(8)?, 8)?;
+        (
+            16u64,
+            u64::from_be_bytes(ext.as_slice().try_into().ok()?),
+        )
+    } else if size32 == 0 {
+        (8u64, parent_end.checked_sub(offset)?)
+    } else {
+        (8u64, size32)
+    };
+    if size < header_len || offset.checked_add(size)? > parent_end {
+        return None;
+    }
+    Some(Mp4Box {
+        kind,
+        body_start: offset + header_len,
+        end: offset + size,
+        body_len: size - header_len,
+    })
+}
+
+fn mp4_child_boxes(file: &mut File, start: u64, end: u64) -> Vec<Mp4Box> {
+    let mut out = Vec::new();
+    let mut offset = start;
+    while let Some(info) = read_mp4_box(file, offset, end) {
+        out.push(info);
+        if info.end <= offset {
+            break;
+        }
+        offset = info.end;
+    }
+    out
+}
+
+enum Mp4SampleSizes {
+    Uniform(u32, usize),
+    Table(Vec<u32>),
+}
+
+impl Mp4SampleSizes {
+    fn count(&self) -> usize {
+        match self {
+            Mp4SampleSizes::Uniform(_, count) => *count,
+            Mp4SampleSizes::Table(table) => table.len(),
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<u32> {
+        match self {
+            Mp4SampleSizes::Uniform(size, count) => {
+                if index < *count {
+                    Some(*size)
+                } else {
+                    None
+                }
+            }
+            Mp4SampleSizes::Table(table) => table.get(index).copied(),
+        }
+    }
+}
+
+fn parse_m4a(path: &Path) -> Option<ParsedContainer> {
+    let mut file = File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+
+    // Only box headers are read until the moov box is located; mdat payload
+    // is never loaded into RAM.
+    let mut offset = 0u64;
+    let mut moov: Option<Mp4Box> = None;
+    while let Some(info) = read_mp4_box(&mut file, offset, file_len) {
+        if &info.kind == b"moov" {
+            moov = Some(info);
+            break;
+        }
+        if info.end <= offset {
+            break;
+        }
+        offset = info.end;
+    }
+    let moov = moov?;
+    let moov_children = mp4_child_boxes(&mut file, moov.body_start, moov.end);
+
+    let mut stbl_range: Option<(u64, u64)> = None;
+    let mut sample_rate = None;
+    let mut channels = None;
+    let mut bit_depth = None;
+    let mut timescale = 0u32;
+    let mut mdhd_duration_ts = 0u64;
+
+    for trak in moov_children.iter().filter(|b| &b.kind == b"trak") {
+        let trak_children = mp4_child_boxes(&mut file, trak.body_start, trak.end);
+        let mut is_sound = false;
+        let mut local_timescale = 0u32;
+        let mut local_duration_ts = 0u64;
+        let mut local_stbl: Option<(u64, u64)> = None;
+        for mdia in trak_children.iter().filter(|b| &b.kind == b"mdia") {
+            let mdia_children = mp4_child_boxes(&mut file, mdia.body_start, mdia.end);
+            for child in &mdia_children {
+                match &child.kind {
+                    b"hdlr" => {
+                        if child.body_len >= 12 {
+                            if let Some(body) = read_at(&mut file, child.body_start, 12) {
+                                if &body[8..12] == b"soun" {
+                                    is_sound = true;
+                                }
+                            }
+                        }
+                    }
+                    b"mdhd" => {
+                        if let Some(body) = read_at(
+                            &mut file,
+                            child.body_start,
+                            40.min(child.body_len as usize),
+                        ) {
+                            if body.first().copied()? == 1 && body.len() >= 32 {
+                                local_timescale = u32::from_be_bytes(
+                                    body[20..24].try_into().ok()?,
+                                );
+                                mdhd_duration_ts = u64::from_be_bytes(
+                                    body[24..32].try_into().ok()?,
+                                );
+                            } else if body.len() >= 20 {
+                                local_timescale = u32::from_be_bytes(
+                                    body[12..16].try_into().ok()?,
+                                );
+                                mdhd_duration_ts = u64::from(
+                                    u32::from_be_bytes(body[16..20].try_into().ok()?),
+                                );
+                            }
+                        }
+                    }
+                    b"minf" => {
+                        let minf_children =
+                            mp4_child_boxes(&mut file, child.body_start, child.end);
+                        for sub in &minf_children {
+                            if &sub.kind == b"stbl" {
+                                local_stbl = Some((sub.body_start, sub.end));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if is_sound {
+            timescale = local_timescale;
+            let _ = local_duration_ts;
+            stbl_range = local_stbl;
+            if let Some((sb, se)) = stbl_range {
+                let stbl_children = mp4_child_boxes(&mut file, sb, se);
+                for child in &stbl_children {
+                    if &child.kind == b"stsd" {
+                        if let Some(body) =
+                            read_at(&mut file, child.body_start, 44.min(child.body_len as usize))
+                        {
+                            // stsd fullbox(4) + entry_count(4); audio sample
+                            // entry starts at offset 8 within the body.
+                            if body.len() >= 44 {
+                                let entry = &body[8..];
+                                channels = Some(u16::from_be_bytes(
+                                    entry[24..26].try_into().ok()?,
+                                ) as u32);
+                                bit_depth = Some(u16::from_be_bytes(
+                                    entry[26..28].try_into().ok()?,
+                                ) as u32);
+                                sample_rate = Some(
+                                    u32::from_be_bytes(entry[32..36].try_into().ok()?) >> 16,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
+    let (stbl_start, stbl_end) = stbl_range?;
+    let stbl_children = mp4_child_boxes(&mut file, stbl_start, stbl_end);
+    let mut stts: Vec<(u32, u32)> = Vec::new();
+    let mut stsc: Vec<(u32, u32, u32)> = Vec::new();
+    let mut sample_sizes = Mp4SampleSizes::Table(Vec::new());
+    let mut chunk_offsets: Vec<u64> = Vec::new();
+    for child in &stbl_children {
+        match &child.kind {
+            b"stts" => {
+                if let Some(body) = read_at(&mut file, child.body_start, child.body_len as usize) {
+                    if body.len() >= 8 {
+                        let n = u32::from_be_bytes(body[4..8].try_into().ok()?) as usize;
+                        for i in 0..n {
+                            let off = 8 + i * 8;
+                            if off + 8 > body.len() {
+                                break;
+                            }
+                            let count = u32::from_be_bytes(body[off..off + 4].try_into().ok()?);
+                            let delta =
+                                u32::from_be_bytes(body[off + 4..off + 8].try_into().ok()?);
+                            stts.push((count, delta));
+                        }
+                    }
+                }
+            }
+            b"stsc" => {
+                if let Some(body) = read_at(&mut file, child.body_start, child.body_len as usize) {
+                    if body.len() >= 8 {
+                        let n = u32::from_be_bytes(body[4..8].try_into().ok()?) as usize;
+                        for i in 0..n {
+                            let off = 8 + i * 12;
+                            if off + 12 > body.len() {
+                                break;
+                            }
+                            let first_chunk =
+                                u32::from_be_bytes(body[off..off + 4].try_into().ok()?);
+                            let samples_per_chunk =
+                                u32::from_be_bytes(body[off + 4..off + 8].try_into().ok()?);
+                            let desc_idx =
+                                u32::from_be_bytes(body[off + 8..off + 12].try_into().ok()?);
+                            stsc.push((first_chunk, samples_per_chunk, desc_idx));
+                        }
+                    }
+                }
+            }
+            b"stsz" => {
+                let header = read_at(&mut file, child.body_start, 12.min(child.body_len as usize))?;
+                if header.len() >= 12 {
+                    let uniform = u32::from_be_bytes(header[4..8].try_into().ok()?);
+                    let count = u32::from_be_bytes(header[8..12].try_into().ok()?) as usize;
+                    if uniform > 0 {
+                        sample_sizes = Mp4SampleSizes::Uniform(uniform, count);
+                    } else {
+                        let bytes_len = count.checked_mul(4)?;
+                        let raw = read_at(&mut file, child.body_start + 12, bytes_len)?;
+                        let mut table = Vec::with_capacity(count);
+                        for i in 0..count {
+                            table.push(u32::from_be_bytes(
+                                raw[i * 4..i * 4 + 4].try_into().ok()?,
+                            ));
+                        }
+                        sample_sizes = Mp4SampleSizes::Table(table);
+                    }
+                }
+            }
+            b"stco" => {
+                if let Some(body) = read_at(&mut file, child.body_start, child.body_len as usize) {
+                    if body.len() >= 8 {
+                        let n = u32::from_be_bytes(body[4..8].try_into().ok()?) as usize;
+                        for i in 0..n {
+                            let off = 8 + i * 4;
+                            if off + 4 > body.len() {
+                                break;
+                            }
+                            chunk_offsets.push(u64::from(u32::from_be_bytes(
+                                body[off..off + 4].try_into().ok()?,
+                            )));
+                        }
+                    }
+                }
+            }
+            b"co64" => {
+                if let Some(body) = read_at(&mut file, child.body_start, child.body_len as usize) {
+                    if body.len() >= 8 {
+                        let n = u32::from_be_bytes(body[4..8].try_into().ok()?) as usize;
+                        for i in 0..n {
+                            let off = 8 + i * 8;
+                            if off + 8 > body.len() {
+                                break;
+                            }
+                            chunk_offsets.push(u64::from_be_bytes(
+                                body[off..off + 8].try_into().ok()?,
+                            ));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let sr = sample_rate?;
+    let total_samples = sample_sizes.count();
+    let mut anchors: Vec<SeekAnchor> = Vec::new();
+    let mut sample_index = 0usize;
+    let mut next_anchor_frame = 0u64;
+    let mut frame_cursor = 0u64;
+    let mut tts_idx = 0usize;
+    let mut tts_remaining = stts.first().map(|e| e.0).unwrap_or(0);
+    let mut tts_delta = stts.first().map(|e| e.1).unwrap_or(1);
+    let mut stsc_idx = 0usize;
+    for (chunk_pos, chunk_offset) in chunk_offsets.iter().enumerate() {
+        let chunk_idx = (chunk_pos + 1) as u32;
+        while stsc_idx + 1 < stsc.len() && stsc[stsc_idx + 1].0 <= chunk_idx {
+            stsc_idx += 1;
+        }
+        let samples_in_chunk = stsc.get(stsc_idx).map(|e| e.1).unwrap_or(0) as usize;
+        let mut byte_off = *chunk_offset;
+        for _ in 0..samples_in_chunk {
+            let Some(sample_size) = sample_sizes.get(sample_index) else {
+                break;
+            };
+            while tts_remaining == 0 && tts_idx + 1 < stts.len() {
+                tts_idx += 1;
+                tts_remaining = stts[tts_idx].0;
+                tts_delta = stts[tts_idx].1;
+            }
+            if frame_cursor >= next_anchor_frame {
+                anchors.push(SeekAnchor {
+                    frame: frame_cursor,
+                    byte_offset: byte_off,
+                });
+                next_anchor_frame = frame_cursor + u64::from(sr);
+            }
+            frame_cursor += u64::from(tts_delta);
+            if tts_remaining > 0 {
+                tts_remaining -= 1;
+            }
+            byte_off += u64::from(sample_size);
+            sample_index += 1;
+        }
+        if sample_index >= total_samples {
+            break;
+        }
+    }
+    let mdhd_frames = if timescale > 0 && mdhd_duration_ts > 0 {
+        (mdhd_duration_ts.saturating_mul(u64::from(sr)) / u64::from(timescale))
+    } else {
+        0
+    };
+    let duration_frames = mdhd_frames.max(frame_cursor).max(total_samples as u64);
+    Some(ParsedContainer {
+        format: "m4a".into(),
+        sample_rate: Some(sr),
+        channels,
+        bit_depth,
+        duration_frames: Some(duration_frames),
+        anchors,
+    })
+}
+
+fn time_base_to_frames(ts: u64, track: &Track, sample_rate: u32) -> u64 {
+    match track.codec_params.time_base {
+        Some(tb) if tb.numer > 0 && tb.denom > 0 => {
+            ((ts as u128) * u128::from(tb.numer) * u128::from(sample_rate)
+                / u128::from(tb.denom)) as u64
+        }
+        _ => ts,
+    }
+}
+
+/// Decode frames `[start_frame, start_frame + frame_count)` of the source,
+/// seeking to the nearest packet at/before `start_frame` first.
+pub fn decode_range(
+    path: &Path,
+    start_frame: u64,
+    frame_count: usize,
+) -> Result<DecodedChunk, AeError> {
+    let probe = open_reader(path)?;
+    let mut format = probe.format;
+    let track = pick_track(format.as_ref())?;
+    let track_id = track.id;
+    let sample_rate = track
+        .codec_params
+        .sample_rate
+        .ok_or_else(|| AeError::new("metadata", "sample rate missing"))?;
+    let channels = channel_count(&track);
+    // Lossy codecs (AAC/MP3) need a few warm-up frames before the target so
+    // MDCT overlap / bit reservoir reconstructs the first requested packet
+    // correctly; skip forward by timestamp when copying, never decode from
+    // frame 0.
+    let lossy = matches!(
+        format_from_extension(path).as_str(),
+        "mp3" | "m4a" | "mp4" | "aac" | "ogg" | "opus"
+    );
+    let seek_target = if lossy {
+        start_frame.saturating_sub(u64::from(sample_rate) / 10)
+    } else {
+        start_frame
+    };
+    // Use fractional seconds with sub-second precision for the seek target.
+    let total_secs = seek_target / u64::from(sample_rate);
+    let frac = (seek_target % u64::from(sample_rate)) as f64 / f64::from(sample_rate);
+    let seek_time = Time::new(total_secs, frac.min(0.999_999_999));
+    let mut start_cursor = seek_target;
+    let seek_result = format.seek(
+        SeekMode::Accurate,
+        SeekTo::Time {
+            time: seek_time,
+            track_id: Some(track_id),
+        },
+    );
+    match seek_result {
+        Ok(seeked) => {
+            let actual = time_base_to_frames(seeked.actual_ts, &track, sample_rate);
+            if actual <= seek_target.saturating_add(u64::from(sample_rate)) {
+                start_cursor = actual;
+            } else {
+                start_cursor = seek_target;
+            }
+        }
+        Err(SymphoniaError::ResetRequired) => {
+            // Re-probe after a container reset; fall back to decoding from start.
+            let probe = open_reader(path)?;
+            format = probe.format;
+            start_cursor = 0;
+        }
+        Err(_) => {
+            // Unseekable source: restart from frame 0 (bounded fallback).
+            let probe = open_reader(path)?;
+            format = probe.format;
+            start_cursor = 0;
+        }
+    }
+    let track = pick_track(format.as_ref())?;
+    let mut decoder = make_decoder(&track)?;
+    let mut out = vec![vec![0f32; frame_count]; channels as usize];
+    let end_frame = start_frame.saturating_add(frame_count as u64);
+    let mut cursor = start_cursor;
+    let mut packets_decoded = 0u32;
+    // SampleBuffer is created lazily from the first decoded buffer's spec.
+    let mut buf_opt: Option<SampleBuffer<f32>> = None;
+
+    loop {
+        if cursor >= end_frame {
+            break;
+        }
+        let packet = match format.next_packet() {
+            Ok(p) => p,
+            Err(SymphoniaError::IoError(e))
+                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                break;
+            }
+            Err(e) => {
+                log::warn!("[audio_editor] decode packet error: {e}");
+                break;
+            }
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(d) => d,
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::IoError(e))
+                if e.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder = make_decoder(&track)?;
+                continue;
+            }
+            Err(e) => {
+                log::warn!("[audio_editor] decode error: {e}");
+                break;
+            }
+        };
+        packets_decoded += 1;
+        let n_frames = decoded.frames();
+        if n_frames == 0 {
+            continue;
+        }
+        let packet_start = cursor;
+        let packet_end = packet_start + n_frames as u64;
+        // Apply trim_start/trim_end so gapless/MP3 delay is honored.
+        let trim_start = packet.trim_start() as u64;
+        let trim_end = packet.trim_end() as u64;
+        let effective_start = packet_start + trim_start;
+        let effective_end = packet_end.saturating_sub(trim_end);
+        if effective_end > start_frame && effective_start < end_frame {
+            let spec = *decoded.spec();
+            let buf = buf_opt.get_or_insert_with(|| {
+                SampleBuffer::<f32>::new(decoded.capacity() as u64, spec)
+            });
+            if buf.capacity() < decoded.capacity() {
+                *buf = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+            }
+            buf.copy_interleaved_ref(decoded);
+            let samples = buf.samples();
+            let interleaved_channels = spec.channels.count();
+            for f in 0..n_frames {
+                let abs = effective_start + f as u64;
+                if abs < start_frame || abs >= end_frame {
+                    continue;
+                }
+                let out_idx = (abs - start_frame) as usize;
+                for ch in 0..(channels as usize) {
+                    let src_ch = ch.min(interleaved_channels.saturating_sub(1));
+                    if let Some(v) = samples.get(f * interleaved_channels + src_ch) {
+                        if let Some(dst) = out.get_mut(ch).and_then(|c| c.get_mut(out_idx)) {
+                            *dst = *v;
+                        }
+                    }
+                }
+            }
+        }
+        cursor = (packet_start + n_frames as u64).saturating_sub(trim_end);
+        if cursor <= packet_start {
+            cursor = packet_end;
+        }
+    }
+    Ok(DecodedChunk {
+        sample_rate,
+        channels,
+        start_frame,
+        frames: frame_count,
+        data: out,
+        packets_decoded,
+    })
+}
+
+/// Decode one 1-second frame-aligned chunk of the source.
+pub fn decode_one_second_chunk(
+    path: &Path,
+    chunk_index: u64,
+    sample_rate: u32,
+) -> Result<DecodedChunk, AeError> {
+    let start = chunk_index.saturating_mul(u64::from(sample_rate));
+    decode_range(path, start, sample_rate as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_file(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "drplay_ae_decode_{}_{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(name)
+    }
+
+    pub fn write_wav(path: &Path, sample_rate: u32, channels: u16, seconds: f32, freq: f32) {
+        let frames = (sample_rate as f32 * seconds) as u32;
+        let bits = 16u16;
+        let block_align = channels * bits / 8;
+        let data_len = frames * u32::from(block_align);
+        let mut f = std::fs::File::create(path).unwrap();
+        f.write_all(b"RIFF").unwrap();
+        f.write_all(&(36 + data_len).to_le_bytes()).unwrap();
+        f.write_all(b"WAVE").unwrap();
+        f.write_all(b"fmt ").unwrap();
+        f.write_all(&16u32.to_le_bytes()).unwrap();
+        f.write_all(&1u16.to_le_bytes()).unwrap();
+        f.write_all(&channels.to_le_bytes()).unwrap();
+        f.write_all(&sample_rate.to_le_bytes()).unwrap();
+        f.write_all(&(sample_rate * u32::from(block_align)).to_le_bytes()).unwrap();
+        f.write_all(&block_align.to_le_bytes()).unwrap();
+        f.write_all(&bits.to_le_bytes()).unwrap();
+        f.write_all(b"data").unwrap();
+        f.write_all(&data_len.to_le_bytes()).unwrap();
+        for i in 0..frames {
+            let t = i as f32 / sample_rate as f32;
+            let v = (2.0 * std::f32::consts::PI * freq * t).sin() * 0.5;
+            let s = (v * 32767.0) as i16;
+            for c in 0..channels {
+                let sample = if c == 0 { s } else { s / 2 };
+                f.write_all(&sample.to_le_bytes()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn wav_metadata_and_direct_seek_index() {
+        let path = temp_file("tone.wav");
+        write_wav(&path, 48000, 2, 3.0, 440.0);
+        let info = open_source(&path, std::fs::metadata(&path).unwrap().len(), "md5").unwrap();
+        assert_eq!(info.format, "wav");
+        assert_eq!(info.sample_rate, 48000);
+        assert_eq!(info.channels, 2);
+        assert_eq!(info.bit_depth, Some(16));
+        assert_eq!(info.duration_frames, 144000);
+        let anchors = build_seek_index(&path);
+        assert_eq!(anchors.len(), 3);
+        assert_eq!(anchors[0].frame, 0);
+        assert_eq!(anchors[2].frame, 96000);
+        // data header is 44 bytes; frame 96000 * 4 bytes = 384000
+        assert_eq!(anchors[1].byte_offset, 44 + 48000 * 4);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn decodes_exact_second_chunk_without_decoding_from_start() {
+        let path = temp_file("tone.wav");
+        write_wav(&path, 48000, 2, 6.0, 440.0);
+        let chunk = decode_one_second_chunk(&path, 4, 48000).unwrap();
+        assert_eq!(chunk.start_frame, 192000);
+        assert_eq!(chunk.frames, 48000);
+        assert_eq!(chunk.channels, 2);
+        assert!(chunk.packets_decoded > 0);
+        // One second at 48 kHz is ~42 WAV packets (~1152 frames each); seeking
+        // to 4s must not walk the preceding ~170 packets from the file start.
+        assert!(
+            chunk.packets_decoded <= 60,
+            "seek decoded too many packets: {}",
+            chunk.packets_decoded
+        );
+        // Verify first frame matches expected sine at t=4.0s (phase 0).
+        let first = chunk.data[0][0];
+        assert!(first.abs() < 0.05, "unexpected start sample {first}");
+        // Peak around quarter period.
+        let peak = chunk.data[0].iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.4 && peak < 0.6, "unexpected peak {peak}");
+        // Right channel is half amplitude.
+        let peak_r = chunk.data[1].iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!((peak_r - peak / 2.0).abs() < 0.05);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn decodes_directly_by_atomic_frame_range() {
+        let path = temp_file("tone.wav");
+        write_wav(&path, 44100, 1, 2.0, 1000.0);
+        let chunk = decode_range(&path, 500, 300).unwrap();
+        assert_eq!(chunk.frames, 300);
+        assert_eq!(chunk.data.len(), 1);
+        // Compare with decoding at frame 0.
+        let whole = decode_range(&path, 0, 1500).unwrap();
+        for i in 0..300 {
+            assert!((chunk.data[0][i] - whole.data[0][500 + i]).abs() < 1e-6);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn mp3_header_parser_and_frame_anchors() {
+        // Synthetic MP3: 90 valid MPEG1 Layer III 128kbps 44.1kHz frames
+        // (90 * 1152 = 103680 frames > 2 seconds -> 3 per-second anchors).
+        let mut bytes = vec![0u8; 417 * 90];
+        let mut off = 0usize;
+        for _ in 0..90 {
+            // 0xFF FB 90 00: MPEG1 L3, 128kbps, 44.1kHz, no padding, stereo
+            bytes[off] = 0xFF;
+            bytes[off + 1] = 0xFB;
+            bytes[off + 2] = 0x90;
+            bytes[off + 3] = 0x00;
+            // frame_len = floor((1152/8)*128000/44100) + padding = 417
+            off += 417;
+        }
+        let path = temp_file("fake.mp3");
+        std::fs::write(&path, &bytes).unwrap();
+        let parsed = parse_mp3(&path).unwrap();
+        assert_eq!(parsed.sample_rate, Some(44100));
+        assert_eq!(parsed.channels, Some(2));
+        assert_eq!(parsed.duration_frames, Some(90 * 1152));
+        // 44.1 kHz: second anchor lands at frame 39 * 1152 = 44928.
+        assert_eq!(parsed.anchors.len(), 3);
+        assert_eq!(parsed.anchors[0].frame, 0);
+        assert_eq!(parsed.anchors[0].byte_offset, 0);
+        assert_eq!(parsed.anchors[1].frame, 39 * 1152);
+        assert_eq!(parsed.anchors[1].byte_offset, 39 * 417);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    fn verify_real_fixture(
+        name: &str,
+        bytes: &[u8],
+        expected_format: &str,
+        lossless: bool,
+    ) {
+        let path = temp_file(name);
+        std::fs::write(&path, bytes).unwrap();
+        let (info, anchors) = open_source_details(&path, bytes.len() as u64, "fixture-md5")
+            .unwrap_or_else(|e| panic!("open {name}: {e}"));
+        assert_eq!(info.format, expected_format, "{name} format");
+        assert_eq!(info.sample_rate, 44100, "{name} sample rate");
+        assert_eq!(info.channels, 1, "{name} channels");
+        assert!(
+            info.duration_frames >= 44100 * 2 && info.duration_frames <= 44100 * 3,
+            "{name} duration {}",
+            info.duration_frames
+        );
+        let parsed_anchors = build_seek_index(&path);
+        assert!(
+            parsed_anchors.len() >= 2,
+            "{name} seek anchors: {}",
+            parsed_anchors.len()
+        );
+        assert_eq!(parsed_anchors[0].frame, 0, "{name} first anchor");
+        assert_eq!(anchors.len(), parsed_anchors.len());
+
+        // Seek into the second second and decode exactly 1 second.
+        let chunk = decode_one_second_chunk(&path, 1, 44100)
+            .unwrap_or_else(|e| panic!("decode chunk {name}: {e}"));
+        assert_eq!(chunk.frames, 44100);
+        assert_eq!(chunk.start_frame, 44100);
+        assert_eq!(chunk.channels, 1);
+        assert!(
+            chunk.packets_decoded > 0 && chunk.packets_decoded <= 300,
+            "{name} decoded {} packets for chunk 1 (should seek, not walk from start)",
+            chunk.packets_decoded
+        );
+        let peak = chunk.data[0]
+            .iter()
+            .fold(0f32, |m, v| m.max(v.abs()));
+        assert!(
+            peak > 0.03 && peak < 1.0,
+            "{name} decoded peak {peak} not plausible for 440 Hz fixture"
+        );
+        // Mid-chunk atomic range must match the full chunk samples. Lossy
+        // codecs can differ slightly when seeking mid-frame (bit reservoir /
+        // priming context), so require exactness for lossless and a small
+        // tolerance for MP3/AAC.
+        let mid = decode_range(&path, 44100 + 1000, 200).unwrap();
+        let mut sum_diff = 0f32;
+        let mut max_diff = 0f32;
+        for i in 0..200 {
+            let diff = (mid.data[0][i] - chunk.data[0][1000 + i]).abs();
+            sum_diff += diff;
+            max_diff = max_diff.max(diff);
+        }
+        let mean_diff = sum_diff / 200.0;
+        if lossless {
+            assert!(max_diff < 1e-4, "{name} atomic range mismatch: {max_diff}");
+        } else {
+            let mid_peak = mid.data[0]
+                .iter()
+                .fold(0f32, |m, v| m.max(v.abs()));
+            assert!(mid_peak > 0.03, "{name} lossy mid-range silent");
+            assert!(
+                mean_diff < 0.08 && max_diff < 0.2,
+                "{name} lossy seek mismatch mean={mean_diff} max={max_diff}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn decodes_real_flac_mp3_m4a_fixtures_with_seek_index() {
+        verify_real_fixture(
+            "tone.flac",
+            include_bytes!("fixtures/tone.flac"),
+            "flac",
+            true,
+        );
+        verify_real_fixture(
+            "tone.mp3",
+            include_bytes!("fixtures/tone.mp3"),
+            "mp3",
+            false,
+        );
+        verify_real_fixture(
+            "tone.m4a",
+            include_bytes!("fixtures/tone.m4a"),
+            "m4a",
+            false,
+        );
+        verify_real_fixture(
+            "tone_tail.m4a",
+            include_bytes!("fixtures/tone_tail.m4a"),
+            "m4a",
+            false,
+        );
+    }
+}

@@ -1,28 +1,29 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { MoreHorizontal, Plus } from "lucide-react";
-import type { Clip, Edl, Track } from "../../audioEditor/edl";
+import type { Edl, Track } from "../../audioEditor/edl";
 import {
-  frameToPixel,
-  framesToSeconds,
-  type TimelineView,
+  framesPerPixelToPixelsPerSecond,
+  frameToPixelInView,
+  secondsToFrames,
+  type Frame,
+  type FrameTimelineView,
 } from "../../audioEditor/timeline";
 import {
   AUDIO_EDITOR_COLORS,
   TRACK_LEVEL_STYLES,
   getTrackVisualLevel,
 } from "../../audioEditor/theme";
-import {
-  SAMPLE_PLAYHEAD_SECONDS,
-  SAMPLE_SNAP_SECONDS,
-} from "../../audioEditor/sampleProject";
+import { SAMPLE_SNAP_SECONDS } from "../../audioEditor/sampleProject";
+import { formatRulerLabel, rulerStepSeconds } from "../../audioEditor/waveform";
+import { projectDurationFrames } from "../../audioEditor/project";
+import { WaveformLanes } from "./WaveformLanes";
+import type { SourceRuntimeInfo } from "./waveformDrawing";
 
 const TRACK_HEIGHT_REMEMBERED = 96;
 const TRACK_HEIGHT_FIT = 64;
 const RULER_HEIGHT = 28;
-const WAVEFORM_BARS = 96;
-const RULER_SECONDS_HORIZON = 60;
 const SCROLLBAR_VIEWPORT_FALLBACK = 900;
-const TIMELINE_CONTENT_SECONDS = 20;
+const FALLBACK_RULER_HORIZON_PX = 2400;
 const MIN_DB = -60;
 const MAX_DB = 6;
 
@@ -30,69 +31,97 @@ interface AudioEditorWorkspaceProps {
   edl: Edl;
   isPlaying: boolean;
   fitTrackHeight: boolean;
-  pixelsPerSecond: number;
-  scrollX: number;
-  onScrollXChange: (scrollX: number) => void;
+  view: FrameTimelineView;
+  playheadFrame: Frame;
+  getPlayheadFrame: () => Frame;
+  selection: { startFrame: Frame; endFrame: Frame } | null;
+  sources: Record<string, SourceRuntimeInfo>;
+  waveformVersion: number;
+  loadingStatus?: string | null;
+  onViewChange: (view: FrameTimelineView) => void;
+  onSelectionChange: (
+    selection: { startFrame: Frame; endFrame: Frame } | null,
+  ) => void;
+  onSeek: (frame: Frame) => void;
   onSelectTrack: (trackId: string) => void;
   onVolumeChange: (trackId: string, volumeDb: number) => void;
   onToggleMute: (trackId: string, muted: boolean) => void;
   onToggleSolo: (trackId: string, solo: boolean) => void;
-}
-
-function waveformHeights(seed: string): number[] {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  }
-  const bars: number[] = [];
-  for (let i = 0; i < WAVEFORM_BARS; i++) {
-    const wave = Math.sin((i + Math.abs(hash % 17)) * 0.37) * 0.5 + 0.5;
-    const noise = ((hash >> (i % 16)) & 0xff) / 255;
-    bars.push(
-      Math.max(
-        6,
-        Math.round((0.25 + 0.75 * wave * (0.55 + 0.45 * noise)) * 100),
-      ),
-    );
-  }
-  return bars;
+  onViewportWidthChange?: (width: number) => void;
 }
 
 export function AudioEditorWorkspace({
   edl,
   isPlaying,
   fitTrackHeight,
-  pixelsPerSecond,
-  scrollX,
-  onScrollXChange,
+  view,
+  playheadFrame,
+  getPlayheadFrame,
+  selection,
+  sources,
+  waveformVersion,
+  loadingStatus,
+  onViewChange,
+  onSelectionChange,
+  onSeek,
   onSelectTrack,
   onVolumeChange,
   onToggleMute,
   onToggleSolo,
+  onViewportWidthChange,
 }: AudioEditorWorkspaceProps) {
   const colors = AUDIO_EDITOR_COLORS;
-  const view: TimelineView = {
-    sampleRate: edl.sampleRate,
-    pixelsPerSecond,
-    scrollX,
-  };
   const trackHeight = fitTrackHeight
     ? TRACK_HEIGHT_FIT
     : TRACK_HEIGHT_REMEMBERED;
   const anySolo = edl.tracks.some((track) => track.solo);
-  const playheadX = frameToPixel(
-    BigInt(Math.round(SAMPLE_PLAYHEAD_SECONDS * edl.sampleRate)),
-    view,
+  const pixelsPerSecond = framesPerPixelToPixelsPerSecond(
+    view.framesPerPixel,
+    edl.sampleRate,
   );
-  const snapX = frameToPixel(
-    BigInt(Math.round(SAMPLE_SNAP_SECONDS * edl.sampleRate)),
-    view,
+  const timelineRef = useRef<HTMLDivElement | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(
+    SCROLLBAR_VIEWPORT_FALLBACK,
   );
-  const contentWidth = TIMELINE_CONTENT_SECONDS * pixelsPerSecond;
-  const maxScroll = Math.max(0, contentWidth - SCROLLBAR_VIEWPORT_FALLBACK);
+
+  useEffect(() => {
+    const element = timelineRef.current;
+    if (!element) return;
+    const update = () => {
+      const width = Math.max(
+        1,
+        Math.round(element.getBoundingClientRect().width),
+      );
+      setViewportWidth((prev) => (prev === width ? prev : width));
+    };
+    update();
+    onViewportWidthChange?.(viewportWidth);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [onViewportWidthChange, viewportWidth]);
+
+  const hasRealClips = edl.clips.some((clip) => clip.sourceId);
+  const snapFrame: Frame | null = hasRealClips
+    ? null
+    : secondsToFrames(SAMPLE_SNAP_SECONDS, edl.sampleRate);
+
+  const contentFrames = useMemo(() => {
+    if (!hasRealClips) {
+      return secondsToFrames(20, edl.sampleRate);
+    }
+    const duration = Number(projectDurationFrames(edl));
+    return BigInt(Math.max(duration + edl.sampleRate * 2, edl.sampleRate * 10));
+  }, [edl, hasRealClips]);
+  const contentWidth = Number(contentFrames) / view.framesPerPixel;
+  const scrollX = frameToPixelInView(0n, view);
+  const maxScroll = Math.max(0, contentWidth - viewportWidth);
   const thumbWidthPct = Math.min(
     100,
-    (SCROLLBAR_VIEWPORT_FALLBACK / contentWidth) * 100,
+    (viewportWidth / Math.max(1, contentWidth)) * 100,
   );
   const thumbLeftPct =
     maxScroll > 0
@@ -100,21 +129,26 @@ export function AudioEditorWorkspace({
         (100 - thumbWidthPct)
       : 0;
 
-  const clipsByTrack = useMemo(() => {
-    const map = new Map<string, Clip[]>();
-    for (const clip of edl.clips) {
-      const list = map.get(clip.trackId) ?? [];
-      list.push(clip);
-      map.set(clip.trackId, list);
-    }
-    return map;
-  }, [edl.clips]);
-
-  const rulerStep = pixelsPerSecond < 50 ? 5 : 1;
+  const rulerStep = rulerStepSeconds(pixelsPerSecond);
   const ticks: number[] = [];
-  for (let s = 0; s <= RULER_SECONDS_HORIZON; s += rulerStep) {
-    const x = s * pixelsPerSecond - scrollX;
-    if (x >= -80 && x <= 2400) ticks.push(s);
+  const startSeconds = Number(view.viewStartFrame) / edl.sampleRate;
+  const endSeconds =
+    (Number(view.viewStartFrame) +
+      FALLBACK_RULER_HORIZON_PX * view.framesPerPixel) /
+    edl.sampleRate;
+  const firstTick = Math.floor(startSeconds / rulerStep) * rulerStep;
+  const maxTicks = Math.min(
+    400,
+    Math.ceil((endSeconds - firstTick) / rulerStep) + 2,
+  );
+  for (let i = 0; i < maxTicks; i++) {
+    const t = firstTick + i * rulerStep;
+    if (t < 0) continue;
+    const frame = secondsToFrames(t, edl.sampleRate);
+    const x = frameToPixelInView(frame, view);
+    if (x > -120 && x < FALLBACK_RULER_HORIZON_PX) {
+      ticks.push(t);
+    }
   }
 
   return (
@@ -125,15 +159,26 @@ export function AudioEditorWorkspace({
       className="flex-1 min-h-0 flex flex-col"
     >
       <div className="flex items-center justify-between px-4 py-3">
-        <h1
-          className="text-lg font-semibold"
-          style={{ color: colors.textPrimary }}
-        >
-          Tracks
-        </h1>
+        <div className="flex items-baseline gap-3 min-w-0">
+          <h1
+            className="text-lg font-semibold"
+            style={{ color: colors.textPrimary }}
+          >
+            Tracks
+          </h1>
+          {loadingStatus ? (
+            <span
+              data-testid="editor-loading-status"
+              className="text-xs truncate"
+              style={{ color: colors.textSecondary }}
+            >
+              {loadingStatus}
+            </span>
+          ) : null}
+        </div>
         <button
           type="button"
-          // shortcut: add-track workflow lands in phase 2 with real audio import.
+          // shortcut: add-track workflow lands with file import in a later phase.
           onClick={() => undefined}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-primary hover:bg-brand-hover text-white text-sm font-medium transition-colors"
         >
@@ -199,84 +244,57 @@ export function AudioEditorWorkspace({
             {/* Ruler */}
             <div
               data-testid="editor-ruler"
-              className="shrink-0 relative border-b"
+              className="shrink-0 relative border-b overflow-hidden"
               style={{
                 height: RULER_HEIGHT,
                 borderColor: colors.border,
                 background: colors.panelBackground,
               }}
             >
-              {ticks.map((s) => (
-                <div
-                  key={s}
-                  className="absolute top-0 bottom-0 flex items-end pb-1 text-[10px]"
-                  style={{
-                    left: s * pixelsPerSecond - scrollX,
-                    color: colors.textSecondary,
-                  }}
-                >
-                  <span
-                    className="absolute top-0 bottom-0 w-px"
-                    style={{ background: colors.border }}
-                    aria-hidden="true"
-                  />
-                  <span className="pl-1">{s}s</span>
-                </div>
-              ))}
-            </div>
-
-            {/* Lanes */}
-            <div
-              id="editor-timeline"
-              className="flex-1 min-h-0 relative overflow-hidden"
-            >
-              {edl.tracks.map((track) => {
-                const level = getTrackVisualLevel(
-                  track,
-                  anySolo,
-                  edl.selectedTrackId === track.id,
-                );
-                const style = TRACK_LEVEL_STYLES[level];
-                const clips = clipsByTrack.get(track.id) ?? [];
+              {ticks.map((seconds) => {
+                const frame = secondsToFrames(seconds, edl.sampleRate);
+                const left = frameToPixelInView(frame, view);
                 return (
                   <div
-                    key={track.id}
-                    data-testid={`editor-lane-${track.id}`}
-                    className="relative border-b"
+                    key={seconds}
+                    className="absolute top-0 bottom-0 flex items-end pb-1 text-[10px]"
                     style={{
-                      height: trackHeight,
-                      borderColor: colors.border,
-                      boxShadow:
-                        edl.selectedTrackId === track.id
-                          ? `inset 0 0 0 2px ${colors.focusBorder}`
-                          : undefined,
+                      left,
+                      color: colors.textSecondary,
                     }}
                   >
-                    {clips.map((clip) => (
-                      <ClipView
-                        key={clip.id}
-                        clip={clip}
-                        view={view}
-                        levelStyle={style}
-                        selected={edl.selectedTrackId === track.id}
-                      />
-                    ))}
+                    <span
+                      className="absolute top-0 bottom-0 w-px"
+                      style={{ background: colors.border }}
+                      aria-hidden="true"
+                    />
+                    <span className="pl-1 whitespace-nowrap">
+                      {formatRulerLabel(seconds, rulerStep)}
+                    </span>
                   </div>
                 );
               })}
+            </div>
 
-              {/* Vertical guides: yellow snap guide + white playhead */}
-              <div
-                data-testid="editor-snap-guide"
-                aria-hidden="true"
-                className="absolute top-0 bottom-0 w-px z-10 pointer-events-none"
-                style={{ left: snapX, background: colors.snapGuide }}
-              />
-              <div
-                data-testid="editor-playhead"
-                aria-hidden="true"
-                className="absolute top-0 bottom-0 w-0.5 z-20 pointer-events-none"
-                style={{ left: playheadX, background: colors.playhead }}
+            {/* Canvas layers */}
+            <div
+              id="editor-timeline"
+              ref={timelineRef}
+              className="flex-1 min-h-0 relative overflow-hidden"
+            >
+              <WaveformLanes
+                edl={edl}
+                view={view}
+                trackHeight={trackHeight}
+                selection={selection}
+                sources={sources}
+                waveformVersion={waveformVersion}
+                snapFrame={snapFrame}
+                getPlayheadFrame={getPlayheadFrame}
+                onViewChange={onViewChange}
+                onSelectionChange={onSelectionChange}
+                onSeek={onSeek}
+                onSelectTrack={onSelectTrack}
               />
             </div>
           </div>
@@ -300,7 +318,12 @@ export function AudioEditorWorkspace({
               1,
               Math.max(0, (event.clientX - rect.left) / rect.width),
             );
-            onScrollXChange(ratio * maxScroll);
+            onViewChange({
+              framesPerPixel: view.framesPerPixel,
+              viewStartFrame: BigInt(
+                Math.round(ratio * maxScroll * view.framesPerPixel),
+              ),
+            });
           }}
         >
           <div
@@ -313,6 +336,14 @@ export function AudioEditorWorkspace({
           />
         </div>
       </div>
+      {/* Playhead frame kept by parent; attribute makes seek position testable. */}
+      <span
+        data-testid="editor-playhead-frame"
+        className="sr-only"
+        aria-hidden="true"
+      >
+        {String(playheadFrame)}
+      </span>
     </div>
   );
 }
@@ -429,72 +460,6 @@ function TrackPanel({
           {track.volumeDb.toFixed(1)} dB
         </span>
       </div>
-    </div>
-  );
-}
-
-function ClipView({
-  clip,
-  view,
-  levelStyle,
-  selected,
-}: {
-  clip: Clip;
-  view: TimelineView;
-  levelStyle: {
-    clipBackground: string;
-    clipHeader: string;
-    waveform: string;
-    opacity: number;
-  };
-  selected: boolean;
-}) {
-  const colors = AUDIO_EDITOR_COLORS;
-  const left = frameToPixel(clip.startFrame, view);
-  const width =
-    framesToSeconds(clip.durationFrames, view.sampleRate) *
-    view.pixelsPerSecond;
-  const bars = useMemo(() => waveformHeights(clip.name), [clip.name]);
-  const barStep = 100 / WAVEFORM_BARS;
-
-  return (
-    <div
-      data-testid={`editor-clip-${clip.id}`}
-      className="absolute top-1.5 bottom-1.5 rounded-md overflow-hidden border z-0"
-      style={{
-        left,
-        width,
-        background: levelStyle.clipBackground,
-        borderColor: selected ? colors.focusBorder : colors.border,
-        opacity: levelStyle.opacity,
-      }}
-    >
-      <div
-        className="h-[18px] px-1.5 flex items-center text-[11px] font-semibold truncate"
-        style={{
-          background: levelStyle.clipHeader,
-          color: colors.waveformSelected,
-        }}
-      >
-        {clip.name}
-      </div>
-      <svg
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
-        className="w-full h-[calc(100%-18px)] block"
-        aria-hidden="true"
-      >
-        {bars.map((height, index) => (
-          <rect
-            key={index}
-            x={index * barStep}
-            y={50 - height / 2}
-            width={barStep * 0.62}
-            height={height}
-            fill={levelStyle.waveform}
-          />
-        ))}
-      </svg>
     </div>
   );
 }

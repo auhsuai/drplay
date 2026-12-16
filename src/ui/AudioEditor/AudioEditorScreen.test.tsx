@@ -53,11 +53,12 @@ describe("AudioEditorScreen workspace", () => {
       screen.getByRole("button", { name: "Editor settings" }),
     ).toBeInTheDocument();
 
-    // Sample tracks + clip headers.
+    // Sample tracks + canvas clip/waveform layers.
     expect(
       screen.getByText("271_dub", { selector: "span" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("al_271")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-waveform-layer")).toBeInTheDocument();
+    expect(screen.getByTestId("editor-clip-layer")).toBeInTheDocument();
     expect(screen.getByTestId("editor-track-271_dub")).toBeInTheDocument();
     expect(screen.getByTestId("editor-track-272_dub")).toBeInTheDocument();
     expect(screen.getByTestId("editor-track-273_dub")).toBeInTheDocument();

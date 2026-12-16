@@ -1,0 +1,360 @@
+// @vitest-environment jsdom
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { encodePeaks, buildPeaks } from "../../audioEditor/peaks";
+import {
+  loadDashboardSettings,
+  saveDashboardSettings,
+} from "../../audioEditor/settings";
+import { saveEpisodeCache } from "../../audioEditor/episodeScan";
+
+const invokeMock = vi.fn();
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args) as Promise<unknown>,
+}));
+vi.mock("../../utils/errorLog", () => ({
+  captureError: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("../../utils/simpleToast", () => ({
+  showErrorToast: vi.fn(),
+  showSuccessToast: vi.fn(),
+  showInfoToast: vi.fn(),
+}));
+vi.mock("../../utils/tokenRefresh", () => ({
+  getValidToken: vi.fn().mockResolvedValue("test-token"),
+}));
+vi.mock("../../audioEditor/episodeScan", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../audioEditor/episodeScan")>();
+  return {
+    ...actual,
+    scanEpisodes: vi.fn(
+      (input: { sourceFolderId: string; dubFolderId: string }) => {
+        const cached = actual.loadEpisodeCache(
+          input.sourceFolderId,
+          input.dubFolderId,
+        );
+        if (!cached) return Promise.reject(new Error("no cache"));
+        return Promise.resolve(cached);
+      },
+    ),
+  };
+});
+
+import { AudioEditorScreen } from "./AudioEditorScreen";
+
+function base64(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
+function peaksResponse(
+  levelFrames: number,
+  startFrame: number,
+  endFrame: number,
+) {
+  const alignedStart = Math.floor(startFrame / levelFrames) * levelFrames;
+  const alignedEnd =
+    Math.ceil(Math.max(endFrame, alignedStart + levelFrames) / levelFrames) *
+    levelFrames;
+  const bucketCount = Math.max(1, (alignedEnd - alignedStart) / levelFrames);
+  const empty = buildPeaks(new Float32Array(levelFrames), levelFrames, 48000);
+  const base = empty.channels[0]?.[0] ?? { min: 0, max: 0, rms: 0 };
+  const channel = Array.from({ length: bucketCount }, () => ({ ...base }));
+  return {
+    sampleRate: 48000,
+    levelFrames,
+    startFrame: alignedStart,
+    dataBase64: base64(
+      encodePeaks({
+        sampleRate: 48000,
+        framesPerBucket: levelFrames,
+        bucketCount,
+        channels: [channel],
+      }),
+    ),
+    ready: Array.from({ length: bucketCount }, () => true),
+  };
+}
+
+function engineState(positionFrame: number, playing: boolean) {
+  return {
+    playing,
+    positionFrame,
+    underrunCount: 0,
+    deviceSampleRate: 48000,
+    deviceChannels: 2,
+    errorCount: 0,
+    configured: true,
+  };
+}
+
+describe("AudioEditorScreen real episode loading", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(
+      (cmd: string, args?: Record<string, unknown>) => {
+        switch (cmd) {
+          case "audio_editor_prepare_source": {
+            const meta = args?.meta as { fileId: string };
+            return Promise.resolve({
+              fileId: meta.fileId,
+              path: `C:/tmp/${meta.fileId}`,
+              chunkSize: 6 * 1024 * 1024,
+              chunkCount: 1,
+              doneChunks: [],
+              complete: false,
+            });
+          }
+          case "audio_editor_download_chunk":
+            return Promise.resolve({
+              chunkIndex: args?.chunkIndex ?? 0,
+              doneChunks: [args?.chunkIndex ?? 0],
+              complete: true,
+            });
+          case "audio_editor_engine_device_info":
+            return Promise.resolve({ sampleRate: 48000, channels: 2 });
+          case "audio_editor_open_source": {
+            const sourceId = args?.sourceId as string;
+            const isDub = sourceId === "dub-271";
+            return Promise.resolve({
+              sourceId,
+              format: isDub ? "mp3" : "flac",
+              channels: isDub ? 1 : 2,
+              sampleRate: isDub ? 44100 : 48000,
+              bitDepth: isDub ? null : 24,
+              durationFrames: isDub ? 44100 * 4 : 48000 * 3,
+              sizeBytes: isDub ? 1000 : 2000,
+              md5: `md5-${sourceId}`,
+              seekAnchors: 3,
+              peaksCached: false,
+            });
+          }
+          case "audio_editor_engine_configure":
+          case "audio_editor_engine_update_tracks":
+            return Promise.resolve(engineState(0, false));
+          case "audio_editor_engine_play":
+            return Promise.resolve(
+              engineState(Number(args?.startFrame ?? 0), true),
+            );
+          case "audio_editor_engine_pause":
+            return Promise.resolve(engineState(48000, false));
+          case "audio_editor_engine_seek":
+            return Promise.resolve(
+              engineState(Number(args?.frame ?? 0), false),
+            );
+          case "audio_editor_engine_state":
+            return Promise.resolve(engineState(24000, true));
+          case "audio_editor_decode_chunk":
+            return Promise.resolve(true);
+          case "audio_editor_build_peaks_step":
+            return Promise.resolve({
+              readyBuckets: 563,
+              totalBuckets: 563,
+              fullyReady: true,
+            });
+          case "audio_editor_peaks_range":
+            return Promise.resolve(
+              peaksResponse(
+                Number(args?.levelFrames ?? 256),
+                Number(args?.startFrame ?? 0),
+                Number(args?.endFrame ?? 0),
+              ),
+            );
+          case "audio_editor_chunk_for_frame":
+            return Promise.resolve(0);
+          case "audio_editor_set_view_pins":
+          case "audio_editor_release_owner":
+          case "audio_editor_release_source":
+            return Promise.resolve(undefined);
+          case "audio_editor_dispose":
+            return Promise.resolve(undefined);
+          default:
+            return Promise.reject(new Error(`unexpected command ${cmd}`));
+        }
+      },
+    );
+    const settings = {
+      ...loadDashboardSettings(),
+      sourceFolderId: "src-folder",
+      dubFolderId: "dub-folder",
+      episodePattern: "(\\d+)(?!.*\\d)",
+    };
+    saveDashboardSettings(settings);
+    saveEpisodeCache({
+      sourceFolderId: "src-folder",
+      dubFolderId: "dub-folder",
+      scannedAt: 1000,
+      episodes: [
+        {
+          episode: 271,
+          source: {
+            id: "src-271",
+            name: "271.flac",
+            mimeType: "audio/flac",
+            sizeBytes: 2000,
+            md5: "md5-src-271",
+          },
+          dub: {
+            id: "dub-271",
+            name: "271_dub.mp3",
+            mimeType: "audio/mpeg",
+            sizeBytes: 1000,
+            md5: "md5-dub-271",
+          },
+          issues: [],
+        },
+      ],
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("loads cached dashboard episode into source-top/dub-bottom tracks and drives engine", async () => {
+    render(<AudioEditorScreen token="test-token" />);
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard/ }));
+    const openButton = await screen.findByRole("button", {
+      name: "Open episode 271",
+    });
+    expect(screen.getByTestId("episode-last-scanned")).toBeInTheDocument();
+    fireEvent.click(openButton);
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-track-source-src-271"),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByTestId("editor-track-dub-dub-271")).toBeInTheDocument();
+    // Source track renders first (top) and dub below.
+    const top = screen.getByTestId("editor-track-source-src-271");
+    const bottom = screen.getByTestId("editor-track-dub-dub-271");
+    expect(
+      top.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // Metadata commands ran for both files and engine was configured.
+    expect(
+      invokeMock.mock.calls.some(([cmd]) => cmd === "audio_editor_open_source"),
+    ).toBe(true);
+    const configureCall = invokeMock.mock.calls.find(
+      ([cmd]) => cmd === "audio_editor_engine_configure",
+    );
+    expect(configureCall).toBeTruthy();
+    const config = (
+      configureCall?.[1] as { config: { tracks: unknown[]; clips: unknown[] } }
+    ).config;
+    expect(config.tracks).toHaveLength(2);
+    expect(config.clips).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceId: "src-271",
+          sourceSampleRate: 48000,
+          durationFrames: 144000,
+        }),
+        expect.objectContaining({
+          sourceId: "dub-271",
+          sourceSampleRate: 44100,
+          durationFrames: 192000,
+        }),
+      ]),
+    );
+
+    // Space starts playback from the playhead through the engine.
+    fireEvent.keyDown(window, { key: " " });
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(
+          ([cmd]) => cmd === "audio_editor_engine_play",
+        ),
+      ).toBe(true);
+    });
+    const playCall = invokeMock.mock.calls.find(
+      ([cmd]) => cmd === "audio_editor_engine_play",
+    );
+    expect(playCall?.[1]).toEqual({ startFrame: 0, endFrame: 192000 });
+
+    // Ctrl+Shift+P opens Pitch and Speed (phase 6 stub): must never play.
+    fireEvent.keyDown(window, { key: " " }); // stop first
+    const playCallsBefore = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "audio_editor_engine_play",
+    ).length;
+    fireEvent.keyDown(window, {
+      key: "P",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(
+      invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === "audio_editor_engine_play",
+      ).length,
+    ).toBe(playCallsBefore);
+
+    // Drag a selection; Space plays that selection range instead of playhead.
+    const lanes = screen.getByTestId("editor-lanes");
+    lanes.getBoundingClientRect = () => ({
+      left: 0,
+      top: 0,
+      width: 990,
+      height: 192,
+      right: 990,
+      bottom: 192,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    HTMLElement.prototype.setPointerCapture = vi.fn();
+    HTMLElement.prototype.releasePointerCapture = vi.fn();
+    fireEvent.pointerDown(lanes, {
+      button: 0,
+      pointerId: 1,
+      clientX: 60,
+      clientY: 20,
+    });
+    fireEvent.pointerMove(lanes, { pointerId: 1, clientX: 180, clientY: 20 });
+    fireEvent.pointerUp(lanes, { pointerId: 1, clientX: 180, clientY: 20 });
+    // framesPerPixel = 600 at 80 px/s; x=60 -> 36000, x=180 -> 108000.
+    fireEvent.keyDown(window, { key: " " });
+    await waitFor(() => {
+      const calls = invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === "audio_editor_engine_play",
+      );
+      expect(calls.length).toBeGreaterThan(playCallsBefore);
+    });
+    const selectionPlay = invokeMock.mock.calls
+      .filter(([cmd]) => cmd === "audio_editor_engine_play")
+      .pop();
+    expect(selectionPlay?.[1]).toEqual({
+      startFrame: 36000,
+      endFrame: 108000,
+    });
+  });
+
+  it("stops playback and disposes engine/PCM when leaving the editor", async () => {
+    const view = render(<AudioEditorScreen token="test-token" />);
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard/ }));
+    const openButton = await screen.findByRole("button", {
+      name: "Open episode 271",
+    });
+    fireEvent.click(openButton);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-track-source-src-271"),
+      ).toBeInTheDocument();
+    });
+    view.unmount();
+    expect(
+      invokeMock.mock.calls.some(([cmd]) => cmd === "audio_editor_dispose"),
+    ).toBe(true);
+  });
+});

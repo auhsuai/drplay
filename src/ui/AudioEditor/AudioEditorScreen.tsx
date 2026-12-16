@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, LayoutDashboard, Settings } from "lucide-react";
 import {
   UndoStack,
@@ -6,8 +6,17 @@ import {
   setTrackMutedCommand,
   setTrackSoloCommand,
   setTrackVolumeCommand,
+  type Edl,
 } from "../../audioEditor/edl";
-import { clampPixelsPerSecond } from "../../audioEditor/timeline";
+import {
+  DEFAULT_PROJECT_SAMPLE_RATE,
+  frameToPixelInView,
+  pixelsPerSecondToFramesPerPixel,
+  secondsToFrames,
+  zoomFramesPerPixelByFactor,
+  type Frame,
+  type FrameTimelineView,
+} from "../../audioEditor/timeline";
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
 import { matchEditorShortcut } from "../../audioEditor/shortcuts";
 import {
@@ -18,20 +27,58 @@ import {
   type DashboardSettings,
   type EditorSettings,
 } from "../../audioEditor/settings";
-import { createSampleEdl } from "../../audioEditor/sampleProject";
+import {
+  createSampleEdl,
+  SAMPLE_PLAYHEAD_SECONDS,
+} from "../../audioEditor/sampleProject";
+import {
+  AUDIO_DOWNLOAD_CHUNK_SIZE,
+  SourceDownloadSession,
+  type SourceMeta,
+} from "../../audioEditor/driveDownload";
+import {
+  buildPeaksStep,
+  chunkForFrame,
+  decodeChunk,
+  disposeEditor,
+  engineConfigure,
+  engineDeviceInfo,
+  enginePause,
+  enginePlay,
+  engineSeek,
+  engineState,
+  engineUpdateTracks,
+  openSource,
+  type OpenSourceInfo,
+} from "../../audioEditor/native";
+import {
+  buildEngineConfig,
+  buildEpisodeEdl,
+  projectDurationFrames,
+} from "../../audioEditor/project";
+import type {
+  EpisodeDriveFile,
+  EpisodeEntry,
+} from "../../audioEditor/episodeScan";
+import { getValidToken } from "../../utils/tokenRefresh";
+import { captureError } from "../../utils/errorLog";
+import { showErrorToast } from "../../utils/simpleToast";
 import { AudioEditorWorkspace } from "./AudioEditorWorkspace";
 import { AudioEditorDashboard } from "./AudioEditorDashboard";
 import { EditorSettingsDialog } from "./EditorSettingsDialog";
+import type { SourceRuntimeInfo } from "./waveformDrawing";
 
 const INITIAL_PIXELS_PER_SECOND = 80;
 const ZOOM_IN_FACTOR = 1.25;
 const ZOOM_OUT_FACTOR = 0.8;
-const WHEEL_ZOOM_IN_FACTOR = 1.15;
-const WHEEL_ZOOM_OUT_FACTOR = 0.85;
+const ENGINE_POLL_INTERVAL_MS = 200;
+const ENGINE_FIRST_POLL_DELAY_MS = 120;
+const PEAK_BUILD_BATCH = 4;
 
 interface AudioEditorScreenProps {
-  /** Export hook; the real Drive/export pipeline is wired in phase 2/4. */
+  /** Export hook; the real Drive/export pipeline is wired in a later phase. */
   onExport?: () => void;
+  token?: string | null;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -44,22 +91,105 @@ function isEditableTarget(target: EventTarget | null): boolean {
   );
 }
 
-export function AudioEditorScreen({ onExport }: AudioEditorScreenProps) {
+function toSourceMeta(file: EpisodeDriveFile): SourceMeta {
+  return {
+    fileId: file.id,
+    name: file.name,
+    sizeBytes: file.sizeBytes,
+    md5: file.md5,
+  };
+}
+
+function isSignalAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
+function headerChunksFor(name: string, chunkCount: number): number[] {
+  const chunks = [0];
+  if (/\.(m4a|mp4)$/i.test(name) && chunkCount > 1) {
+    chunks.push(chunkCount - 1);
+  }
+  return chunks;
+}
+
+export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const colors = AUDIO_EDITOR_COLORS;
-  const [edl, setEdl] = useState(createSampleEdl);
+  const [edl, setEdl] = useState<Edl>(createSampleEdl);
   const [undoStack] = useState(() => new UndoStack());
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [pixelsPerSecond, setPixelsPerSecond] = useState(
-    INITIAL_PIXELS_PER_SECOND,
+  const [view, setView] = useState<FrameTimelineView>(() => ({
+    framesPerPixel: pixelsPerSecondToFramesPerPixel(
+      INITIAL_PIXELS_PER_SECOND,
+      DEFAULT_PROJECT_SAMPLE_RATE,
+    ),
+    viewStartFrame: 0n,
+  }));
+  const [selection, setSelection] = useState<{
+    startFrame: Frame;
+    endFrame: Frame;
+  } | null>(null);
+  const [playheadFrame, setPlayheadFrame] = useState<Frame>(() =>
+    secondsToFrames(SAMPLE_PLAYHEAD_SECONDS, DEFAULT_PROJECT_SAMPLE_RATE),
   );
-  const [scrollX, setScrollX] = useState(0);
+  const [sources, setSources] = useState<Record<string, OpenSourceInfo>>({});
+  const [waveformVersion, setWaveformVersion] = useState(0);
+  const [loadingStatus, setLoadingStatus] = useState<string | null>(null);
+  const [projectReady, setProjectReady] = useState(false);
+  const [loadMetrics, setLoadMetrics] = useState<{
+    audioReadyMs?: number;
+    waveformReadyMs?: number;
+  }>({});
   const [editorSettings, setEditorSettings] =
     useState<EditorSettings>(loadEditorSettings);
   const [dashboardSettings, setDashboardSettings] = useState<DashboardSettings>(
     loadDashboardSettings,
   );
+
+  const edlRef = useRef(edl);
+  const viewRef = useRef(view);
+  const selectionRef = useRef(selection);
+  const projectReadyRef = useRef(projectReady);
+  const isPlayingRef = useRef(isPlaying);
+  const playheadRef = useRef<Frame>(playheadFrame);
+  const viewportWidthRef = useRef(900);
+  const sourcesRef = useRef<Record<string, OpenSourceInfo>>({});
+  useEffect(() => {
+    edlRef.current = edl;
+  }, [edl]);
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
+  useEffect(() => {
+    projectReadyRef.current = projectReady;
+  }, [projectReady]);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+  useEffect(() => {
+    sourcesRef.current = sources;
+  }, [sources]);
+  const sessionsRef = useRef<SourceDownloadSession[]>([]);
+  const loadAbortRef = useRef<AbortController | null>(null);
+  const enginePollRef = useRef<{
+    basePosition: number;
+    at: number;
+    playing: boolean;
+    endFrame: number;
+    sampleRate: number;
+  } | null>(null);
+  const loadedAtRef = useRef<number>(0);
+  const audioReadyAtRef = useRef<number | null>(null);
+  const waveformDoneRef = useRef<Set<string>>(new Set());
+  const waveformStartAtRef = useRef<number>(0);
+  const buildQueueRef = useRef<Map<string, number[]>>(new Map());
+  const buildBusyRef = useRef<Set<string>>(new Set());
+
+  const sourceRuntime = useMemo(() => toSourceRuntime(sources), [sources]);
 
   const updateEditorSettings = (next: EditorSettings) => {
     setEditorSettings(next);
@@ -71,6 +201,479 @@ export function AudioEditorScreen({ onExport }: AudioEditorScreenProps) {
     setDashboardSettings(next);
     saveDashboardSettings(next);
   };
+
+  const prioritizeDownloadsAt = useCallback((timelineFrame: number) => {
+    if (!projectReadyRef.current) return;
+    const currentEdl = edlRef.current;
+    const seen = new Set<string>();
+    for (const track of currentEdl.tracks) {
+      if (!track.format) continue;
+      const clip = currentEdl.clips.find((c) => c.trackId === track.id);
+      if (!clip?.sourceId || seen.has(clip.sourceId)) continue;
+      seen.add(clip.sourceId);
+      const sourceFrame = Math.max(
+        0,
+        Math.round(
+          ((timelineFrame -
+            Number(clip.startFrame) +
+            Number(clip.offsetFrames)) *
+            track.format.sampleRate) /
+            currentEdl.sampleRate,
+        ),
+      );
+      void chunkForFrame(clip.sourceId, sourceFrame)
+        .then((chunkIndex) => {
+          for (const session of sessionsRef.current) {
+            if (session.meta.fileId === clip.sourceId) {
+              session.prioritizeChunk(chunkIndex);
+              session.prioritizeChunk(chunkIndex + 1);
+            }
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, []);
+
+  const getPlayheadFrame = useCallback((): Frame => {
+    const poll = enginePollRef.current;
+    if (poll && poll.playing && projectReadyRef.current) {
+      const elapsedMs = performance.now() - poll.at;
+      const frame = poll.basePosition + (elapsedMs / 1000) * poll.sampleRate;
+      return BigInt(Math.max(0, Math.min(poll.endFrame, Math.round(frame))));
+    }
+    return playheadRef.current;
+  }, []);
+
+  const pauseRealPlayback = useCallback(async () => {
+    const current = getPlayheadFrame();
+    playheadRef.current = current;
+    setPlayheadFrame(current);
+    enginePollRef.current = null;
+    setIsPlaying(false);
+    try {
+      await enginePause();
+    } catch (err) {
+      void captureError({
+        level: "warn",
+        source: "audioEditorPlayback",
+        message: `pause-failed: ${err instanceof Error ? err.message : "unknown"}`,
+      });
+    }
+  }, [getPlayheadFrame]);
+
+  const startRealPlayback = useCallback(async () => {
+    const currentEdl = edlRef.current;
+    const sel = selectionRef.current;
+    const projectEnd = Number(projectDurationFrames(currentEdl));
+    // Space plays the selection when one exists, otherwise from playhead.
+    const start = sel ? Number(sel.startFrame) : Number(playheadRef.current);
+    const end = sel ? Number(sel.endFrame) : projectEnd;
+    if (end <= start) return;
+    try {
+      await engineConfigure(buildEngineConfig(currentEdl));
+      await enginePlay(start, end);
+      enginePollRef.current = {
+        basePosition: start,
+        at: performance.now(),
+        playing: true,
+        endFrame: end,
+        sampleRate: currentEdl.sampleRate,
+      };
+      setIsPlaying(true);
+      prioritizeDownloadsAt(start);
+    } catch (err) {
+      enginePollRef.current = null;
+      setIsPlaying(false);
+      void captureError({
+        level: "warn",
+        source: "audioEditorPlayback",
+        message: `play-failed: ${err instanceof Error ? err.message : "unknown"}`,
+      });
+      showErrorToast("Cannot start audio playback");
+    }
+  }, [prioritizeDownloadsAt]);
+
+  const togglePlayback = useCallback(() => {
+    if (!projectReadyRef.current) {
+      setIsPlaying((playing) => !playing);
+      return;
+    }
+    if (isPlayingRef.current) {
+      void pauseRealPlayback();
+    } else {
+      void startRealPlayback();
+    }
+  }, [pauseRealPlayback, startRealPlayback]);
+
+  const handleSeek = useCallback(
+    (frame: Frame) => {
+      const currentEdl = edlRef.current;
+      const maxFrame = projectReadyRef.current
+        ? projectDurationFrames(currentEdl)
+        : secondsToFrames(20, currentEdl.sampleRate);
+      const clamped = frame > maxFrame ? maxFrame : frame;
+      playheadRef.current = clamped;
+      setPlayheadFrame(clamped);
+      if (!projectReadyRef.current) return;
+      const end = Number(projectDurationFrames(currentEdl));
+      if (isPlayingRef.current) {
+        enginePollRef.current = {
+          basePosition: Number(clamped),
+          at: performance.now(),
+          playing: true,
+          endFrame: end,
+          sampleRate: currentEdl.sampleRate,
+        };
+      }
+      void engineSeek(Number(clamped)).catch((err: unknown) => {
+        void captureError({
+          level: "warn",
+          source: "audioEditorPlayback",
+          message: `seek-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+      });
+      prioritizeDownloadsAt(Number(clamped));
+      const chunkIndex = Math.floor(Number(clamped) / currentEdl.sampleRate);
+      for (const sourceId of Object.keys(sourcesRef.current)) {
+        void decodeChunk(sourceId, chunkIndex).catch(() => undefined);
+      }
+    },
+    [prioritizeDownloadsAt],
+  );
+
+  const runCommand = useCallback(
+    (command: ReturnType<typeof setTrackMutedCommand>) => {
+      setEdl((current) => undoStack.execute(current, command));
+    },
+    [undoStack],
+  );
+
+  const schedulePeakBuild = (sourceId: string): void => {
+    if (buildBusyRef.current.has(sourceId)) return;
+    buildBusyRef.current.add(sourceId);
+    void (async () => {
+      try {
+        while (!loadAbortRef.current?.signal.aborted) {
+          const queue = buildQueueRef.current.get(sourceId) ?? [];
+          if (queue.length === 0) break;
+          const batch = queue.splice(0, PEAK_BUILD_BATCH);
+          buildQueueRef.current.set(sourceId, queue);
+          const progress = await buildPeaksStep(sourceId, batch);
+          setWaveformVersion((v) => v + 1);
+          if (progress.fullyReady) {
+            waveformDoneRef.current.add(sourceId);
+          }
+        }
+      } catch (err) {
+        void captureError({
+          level: "warn",
+          source: "audioEditorWaveform",
+          message: `peaks-build-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+      } finally {
+        buildBusyRef.current.delete(sourceId);
+        const remaining = buildQueueRef.current.get(sourceId) ?? [];
+        if (remaining.length > 0 && !loadAbortRef.current?.signal.aborted) {
+          schedulePeakBuild(sourceId);
+        }
+      }
+      const expectedSources = Object.keys(sourcesRef.current);
+      if (
+        expectedSources.length > 0 &&
+        expectedSources.every((id) => waveformDoneRef.current.has(id))
+      ) {
+        const elapsed = Math.round(
+          performance.now() - waveformStartAtRef.current,
+        );
+        setLoadMetrics((prev) =>
+          prev.waveformReadyMs === undefined
+            ? { ...prev, waveformReadyMs: elapsed }
+            : prev,
+        );
+      }
+    })();
+  };
+
+  const handleOpenEpisode = async (
+    entry: EpisodeEntry,
+    files: { source: EpisodeDriveFile; dub: EpisodeDriveFile },
+  ): Promise<void> => {
+    loadAbortRef.current?.abort();
+    for (const session of sessionsRef.current) session.cancel();
+    sessionsRef.current = [];
+    buildQueueRef.current.clear();
+    buildBusyRef.current.clear();
+    waveformDoneRef.current.clear();
+    enginePollRef.current = null;
+    setIsPlaying(false);
+    setProjectReady(false);
+    projectReadyRef.current = false;
+    // Switch project: stop old audio stream and release PCM/source pins.
+    try {
+      await disposeEditor();
+    } catch {
+      // First load has no engine/source state yet.
+    }
+    sourcesRef.current = {};
+    setSources({});
+    setWaveformVersion((v) => v + 1);
+
+    const controller = new AbortController();
+    loadAbortRef.current = controller;
+    const startedAt = performance.now();
+    loadedAtRef.current = startedAt;
+    waveformStartAtRef.current = startedAt;
+    audioReadyAtRef.current = null;
+    setLoadMetrics({});
+    setIsDashboardOpen(false);
+    setLoadingStatus(`Loading episode ${String(entry.episode)}…`);
+
+    const resolveToken = async (force: boolean) => {
+      try {
+        const fresh = await getValidToken(force);
+        if (fresh) return fresh;
+      } catch {
+        // fall through to prop token for non-refresh calls
+      }
+      if (!force && token) return token;
+      return null;
+    };
+
+    try {
+      const accessToken = await resolveToken(false);
+      if (!accessToken) {
+        throw new Error("Sign in to Google Drive to load episodes");
+      }
+      const sourceMeta = toSourceMeta(files.source);
+      const dubMeta = toSourceMeta(files.dub);
+      const onChunkDone = (sourceId: string) => (idx: number) => {
+        const queue = buildQueueRef.current.get(sourceId) ?? [];
+        queue.push(idx);
+        buildQueueRef.current.set(sourceId, queue);
+        setWaveformVersion((v) => v + 1);
+        schedulePeakBuild(sourceId);
+      };
+      const sourceSession = new SourceDownloadSession(
+        sourceMeta,
+        {
+          getToken: resolveToken,
+          onChunkDone: onChunkDone(sourceMeta.fileId),
+        },
+        AUDIO_DOWNLOAD_CHUNK_SIZE,
+      );
+      const dubSession = new SourceDownloadSession(
+        dubMeta,
+        {
+          getToken: resolveToken,
+          onChunkDone: onChunkDone(dubMeta.fileId),
+        },
+        AUDIO_DOWNLOAD_CHUNK_SIZE,
+      );
+      sessionsRef.current = [sourceSession, dubSession];
+
+      const [srcPrepared, dubPrepared] = await Promise.all([
+        sourceSession.ensurePrepared(),
+        dubSession.ensurePrepared(),
+      ]);
+      if (isSignalAborted(controller.signal)) return;
+      const sourceRun = sourceSession.start();
+      const dubRun = dubSession.start();
+      await Promise.all([
+        sourceSession.waitForChunks(
+          headerChunksFor(files.source.name, srcPrepared.chunkCount),
+        ),
+        dubSession.waitForChunks(
+          headerChunksFor(files.dub.name, dubPrepared.chunkCount),
+        ),
+      ]);
+      if (isSignalAborted(controller.signal)) return;
+
+      setLoadingStatus("Reading metadata…");
+      let sourceInfo: OpenSourceInfo;
+      let dubInfo: OpenSourceInfo;
+      try {
+        [sourceInfo, dubInfo] = await Promise.all([
+          openSource(sourceMeta.fileId),
+          openSource(dubMeta.fileId),
+        ]);
+      } catch (firstErr) {
+        // Header chunk may not cover a trailing moov: fall back to waiting
+        // for the rest of the file before retrying metadata once.
+        await Promise.all([sourceRun, dubRun]);
+        if (isSignalAborted(controller.signal)) return;
+        if (sourceSession.getFailure() || dubSession.getFailure()) {
+          throw (
+            sourceSession.getFailure() ?? dubSession.getFailure() ?? firstErr
+          );
+        }
+        [sourceInfo, dubInfo] = await Promise.all([
+          openSource(sourceMeta.fileId),
+          openSource(dubMeta.fileId),
+        ]);
+      }
+      if (isSignalAborted(controller.signal)) return;
+
+      const device = await engineDeviceInfo().catch(() => null);
+      const projectSampleRate =
+        device?.sampleRate || DEFAULT_PROJECT_SAMPLE_RATE;
+      const nextEdl = buildEpisodeEdl({
+        episode: entry.episode,
+        sourceFile: files.source,
+        dubFile: files.dub,
+        sourceInfo,
+        dubInfo,
+        projectSampleRate,
+      });
+      const nextSources: Record<string, OpenSourceInfo> = {
+        [sourceInfo.sourceId]: sourceInfo,
+        [dubInfo.sourceId]: dubInfo,
+      };
+      sourcesRef.current = nextSources;
+      setSources(nextSources);
+      setEdl(nextEdl);
+      edlRef.current = nextEdl;
+      setSelection(null);
+      setView({
+        framesPerPixel: pixelsPerSecondToFramesPerPixel(
+          INITIAL_PIXELS_PER_SECOND,
+          projectSampleRate,
+        ),
+        viewStartFrame: 0n,
+      });
+      playheadRef.current = 0n;
+      setPlayheadFrame(0n);
+
+      if (sourceInfo.peaksCached)
+        waveformDoneRef.current.add(sourceInfo.sourceId);
+      if (dubInfo.peaksCached) waveformDoneRef.current.add(dubInfo.sourceId);
+
+      setLoadingStatus("Preparing playback…");
+      try {
+        await engineConfigure(buildEngineConfig(nextEdl));
+        if (!isSignalAborted(controller.signal)) {
+          setProjectReady(true);
+          projectReadyRef.current = true;
+        }
+      } catch (err) {
+        void captureError({
+          level: "warn",
+          source: "audioEditorPlayback",
+          message: `engine-configure-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+        showErrorToast("Audio output device unavailable");
+      }
+
+      const srcChunks = srcPrepared.doneChunks;
+      const dubChunks = dubPrepared.doneChunks;
+      const seedBuild = (sourceId: string, done: number[]) => {
+        if (done.length === 0 && !sourceSession.isComplete()) return;
+        const allDone =
+          sourceSession.meta.fileId === sourceId
+            ? sourceSession.getDoneChunks()
+            : dubSession.getDoneChunks();
+        const queue = buildQueueRef.current.get(sourceId) ?? [];
+        for (const idx of allDone) if (!queue.includes(idx)) queue.push(idx);
+        buildQueueRef.current.set(sourceId, queue);
+        schedulePeakBuild(sourceId);
+      };
+      seedBuild(sourceInfo.sourceId, srcChunks);
+      seedBuild(dubInfo.sourceId, dubChunks);
+
+      await Promise.all([
+        decodeChunk(sourceInfo.sourceId, 0).catch(() => false),
+        decodeChunk(dubInfo.sourceId, 0).catch(() => false),
+      ]);
+      if (isSignalAborted(controller.signal)) return;
+      audioReadyAtRef.current = performance.now();
+      const audioMs = Math.round(audioReadyAtRef.current - loadedAtRef.current);
+      setLoadMetrics((prev) => ({ ...prev, audioReadyMs: audioMs }));
+      setLoadingStatus(null);
+    } catch (err) {
+      if (isSignalAborted(controller.signal)) return;
+      const message = err instanceof Error ? err.message : String(err);
+      void captureError({
+        level: "warn",
+        source: "audioEditorLoad",
+        message: `episode-load-failed: ${message}`,
+      });
+      setLoadingStatus(null);
+      showErrorToast(`Could not load episode: ${message}`);
+      for (const session of sessionsRef.current) session.cancel();
+    }
+  };
+
+  // Engine state polling (5 Hz) while playing; RAF interpolates between samples.
+  useEffect(() => {
+    if (!projectReady || !isPlaying) return;
+    let cancelled = false;
+    const isCancelled = (): boolean => cancelled;
+    let intervalId: ReturnType<typeof setInterval> | undefined;
+    const poll = async () => {
+      if (isCancelled()) return;
+      try {
+        const state = await engineState();
+        if (isCancelled() || !state) return;
+        const current = enginePollRef.current;
+        const endFrame =
+          current?.endFrame ?? Number(projectDurationFrames(edlRef.current));
+        enginePollRef.current = {
+          basePosition: state.positionFrame,
+          at: performance.now(),
+          playing: state.playing,
+          endFrame,
+          sampleRate: edlRef.current.sampleRate,
+        };
+        playheadRef.current = BigInt(state.positionFrame);
+        setPlayheadFrame(BigInt(state.positionFrame));
+        if (!state.playing && current?.playing) {
+          setIsPlaying(false);
+        }
+      } catch (err) {
+        void captureError({
+          level: "warn",
+          source: "audioEditorPlayback",
+          message: `state-poll-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+      }
+    };
+    const timeoutId = setTimeout(() => {
+      void poll();
+      intervalId = setInterval(() => {
+        void poll();
+      }, ENGINE_POLL_INTERVAL_MS);
+    }, ENGINE_FIRST_POLL_DELAY_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+      if (intervalId !== undefined) clearInterval(intervalId);
+    };
+  }, [projectReady, isPlaying]);
+
+  // Push volume/mute/solo changes to the engine at block boundaries.
+  const tracksSignature = JSON.stringify(
+    edl.tracks.map((t) => [t.id, t.volumeDb, t.muted, t.solo]),
+  );
+  useEffect(() => {
+    if (!projectReady) return;
+    void engineUpdateTracks(buildEngineConfig(edlRef.current).tracks).catch(
+      (err: unknown) => {
+        void captureError({
+          level: "warn",
+          source: "audioEditorPlayback",
+          message: `update-tracks-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        });
+      },
+    );
+  }, [tracksSignature, projectReady]);
+
+  // Stop audio and release engine/PCM/threads when leaving the editor.
+  useEffect(() => {
+    return () => {
+      loadAbortRef.current?.abort();
+      for (const session of sessionsRef.current) session.cancel();
+      void disposeEditor().catch(() => undefined);
+    };
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -92,41 +695,36 @@ export function AudioEditorScreen({ onExport }: AudioEditorScreenProps) {
           onExport?.();
           break;
         case "toggle-playback":
-          setIsPlaying((playing) => !playing);
+          togglePlayback();
           break;
         case "zoom-in":
-          setPixelsPerSecond((pps) =>
-            clampPixelsPerSecond(pps * ZOOM_IN_FACTOR),
-          );
+        case "zoom-out": {
+          const factor =
+            shortcut === "zoom-in" ? ZOOM_IN_FACTOR : ZOOM_OUT_FACTOR;
+          setView((prev) => {
+            const playheadPx = frameToPixelInView(playheadRef.current, prev);
+            const anchorPx = Math.max(
+              0,
+              Math.min(viewportWidthRef.current, playheadPx),
+            );
+            return zoomFramesPerPixelByFactor(
+              prev,
+              edlRef.current.sampleRate,
+              factor,
+              anchorPx,
+            );
+          });
           break;
-        case "zoom-out":
-          setPixelsPerSecond((pps) =>
-            clampPixelsPerSecond(pps * ZOOM_OUT_FACTOR),
-          );
-          break;
+        }
         case "undo":
           setEdl((current) => undoStack.undo(current));
           break;
         case "redo":
           setEdl((current) => undoStack.redo(current));
           break;
-        case "solo-selected":
-          if (edl.selectedTrackId) {
-            const track = edl.tracks.find(
-              (item) => item.id === edl.selectedTrackId,
-            );
-            if (track) {
-              setEdl((current) =>
-                undoStack.execute(
-                  current,
-                  setTrackSoloCommand(track.id, !track.solo),
-                ),
-              );
-            }
-          }
-          break;
         default:
-          // Remaining edit commands are implemented in phases 3/6.
+          // Edit/pitch/silence/trim/split/rename commands are phase 3/6
+          // stubs; matching keys are intentionally no-ops in phase 2.
           break;
       }
     };
@@ -134,36 +732,18 @@ export function AudioEditorScreen({ onExport }: AudioEditorScreenProps) {
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [isDashboardOpen, onExport, edl.selectedTrackId, edl.tracks, undoStack]);
+  }, [
+    isDashboardOpen,
+    onExport,
+    undoStack,
+    togglePlayback,
+    pauseRealPlayback,
+    startRealPlayback,
+  ]);
 
-  useEffect(() => {
-    const handleWheel = (event: WheelEvent) => {
-      if (isDashboardOpen || !event.ctrlKey) return;
-      event.preventDefault();
-      setPixelsPerSecond((pps) =>
-        clampPixelsPerSecond(
-          pps *
-            (event.deltaY < 0 ? WHEEL_ZOOM_IN_FACTOR : WHEEL_ZOOM_OUT_FACTOR),
-        ),
-      );
-    };
-    const options = {
-      passive: false,
-      capture: true,
-    } as unknown as EventListenerOptions;
-    window.addEventListener("wheel", handleWheel as EventListener, options);
-    return () => {
-      window.removeEventListener(
-        "wheel",
-        handleWheel as EventListener,
-        options,
-      );
-    };
-  }, [isDashboardOpen]);
-
-  const runCommand = (command: ReturnType<typeof setTrackMutedCommand>) => {
-    setEdl((current) => undoStack.execute(current, command));
-  };
+  const handleViewportWidthChange = useCallback((width: number) => {
+    viewportWidthRef.current = width;
+  }, []);
 
   const toolbarButtonClass =
     "flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors";
@@ -171,6 +751,8 @@ export function AudioEditorScreen({ onExport }: AudioEditorScreenProps) {
   return (
     <main
       data-testid="editor-root"
+      data-load-audio-ms={loadMetrics.audioReadyMs}
+      data-load-waveform-ms={loadMetrics.waveformReadyMs}
       className="flex-1 min-h-0 flex flex-col"
       style={{ background: colors.appBackground, color: colors.textPrimary }}
     >
@@ -228,15 +810,26 @@ export function AudioEditorScreen({ onExport }: AudioEditorScreenProps) {
         <AudioEditorDashboard
           settings={dashboardSettings}
           onChange={updateDashboardSettings}
+          token={token}
+          onOpenEpisode={(entry, files) => {
+            void handleOpenEpisode(entry, files);
+          }}
         />
       ) : (
         <AudioEditorWorkspace
           edl={edl}
           isPlaying={isPlaying}
           fitTrackHeight={editorSettings.fitTrackHeight}
-          pixelsPerSecond={pixelsPerSecond}
-          scrollX={scrollX}
-          onScrollXChange={setScrollX}
+          view={view}
+          playheadFrame={playheadFrame}
+          getPlayheadFrame={getPlayheadFrame}
+          selection={selection}
+          sources={sourceRuntime}
+          waveformVersion={waveformVersion}
+          loadingStatus={loadingStatus}
+          onViewChange={setView}
+          onSelectionChange={setSelection}
+          onSeek={handleSeek}
           onSelectTrack={(trackId) => {
             runCommand(selectTrackCommand(trackId));
           }}
@@ -249,6 +842,7 @@ export function AudioEditorScreen({ onExport }: AudioEditorScreenProps) {
           onToggleSolo={(trackId, solo) => {
             runCommand(setTrackSoloCommand(trackId, solo));
           }}
+          onViewportWidthChange={handleViewportWidthChange}
         />
       )}
 
@@ -263,4 +857,18 @@ export function AudioEditorScreen({ onExport }: AudioEditorScreenProps) {
       ) : null}
     </main>
   );
+}
+
+function toSourceRuntime(
+  sources: Record<string, OpenSourceInfo>,
+): Record<string, SourceRuntimeInfo> {
+  const runtime: Record<string, SourceRuntimeInfo> = {};
+  for (const [id, info] of Object.entries(sources)) {
+    runtime[id] = {
+      sampleRate: info.sampleRate,
+      durationFrames: info.durationFrames,
+      channels: info.channels,
+    };
+  }
+  return runtime;
 }

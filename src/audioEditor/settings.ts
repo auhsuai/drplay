@@ -29,6 +29,8 @@ export interface DashboardSettings {
   namePrefix: string;
   nameSuffix: string;
   fileExtension: string;
+  /** Regex used to pull the episode number from a file name (first capture group). */
+  episodePattern: string;
   format: ExportFormat;
   mismatchHandling: MismatchHandling;
   channels: ChannelMode;
@@ -46,6 +48,7 @@ export const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
   namePrefix: "",
   nameSuffix: "",
   fileExtension: "wav",
+  episodePattern: "(\\d+)(?!.*\\d)",
   format: "wav",
   mismatchHandling: "off",
   channels: "stereo",
@@ -169,6 +172,7 @@ export function loadDashboardSettings(): DashboardSettings {
     namePrefix: pickString(raw.namePrefix, d.namePrefix),
     nameSuffix: pickString(raw.nameSuffix, d.nameSuffix),
     fileExtension: pickString(raw.fileExtension, d.fileExtension),
+    episodePattern: pickString(raw.episodePattern, d.episodePattern),
     format: pickEnum(raw.format, FORMATS, d.format),
     mismatchHandling: pickEnum(
       raw.mismatchHandling,

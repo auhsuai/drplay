@@ -195,7 +195,7 @@ export function TabContentRouter({
             currentTrack={currentTrack}
           />
         ) : activeTab === TABS.audioEditor ? (
-          <AudioEditorScreen />
+          <AudioEditorScreen token={token} />
         ) : activeTab === TABS.settings ? (
           <SettingsTab
             theme={theme}

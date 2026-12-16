@@ -3,12 +3,24 @@ import type { Frame } from "./timeline";
 // Edit Decision List model: immutable state transformed by reversible
 // commands. Audio engine work (phase 2+) reads this same model.
 
+export interface AudioFormatInfo {
+  format: string;
+  channels: number;
+  sampleRate: number;
+  bitDepth: number | null;
+  durationFrames: Frame;
+  sizeBytes: number;
+  md5: string;
+}
+
 export interface Track {
   id: string;
   name: string;
   volumeDb: number;
   muted: boolean;
   solo: boolean;
+  /** Real source format, kept per track in the EDL once a file is loaded. */
+  format?: AudioFormatInfo;
 }
 
 export interface Clip {
@@ -19,6 +31,10 @@ export interface Clip {
   startFrame: Frame;
   durationFrames: Frame;
   offsetFrames: Frame;
+  /** Backend source id for real episodes (absent on phase-1 sample data). */
+  sourceId?: string;
+  /** Timeline/source stretch ratio; 1 in phase 2. */
+  stretch?: number;
 }
 
 export interface Edl {
