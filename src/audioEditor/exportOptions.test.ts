@@ -235,6 +235,7 @@ describe("export render request", () => {
           name: "clip",
           sourceName: "271.flac",
           trackId: "dub",
+          color: TRACK_COLOR_PALETTE[0],
           startFrame: 0n,
           durationFrames: 48000n,
           offsetFrames: 0n,

@@ -68,6 +68,7 @@ function sampleEdl(): Edl {
         sourceName: "271.flac",
         sourceId: "src-271",
         trackId: "t1",
+        color: TRACK_COLOR_PALETTE[0],
         startFrame: 1000n,
         durationFrames: 24000n,
         offsetFrames: 500n,
@@ -82,6 +83,7 @@ function sampleEdl(): Edl {
         sourceName: "271_dub.mp3",
         sourceId: "dub-271",
         trackId: "t2",
+        color: TRACK_COLOR_PALETTE[1],
         startFrame: 0n,
         durationFrames: 48000n,
         offsetFrames: 0n,
@@ -249,6 +251,82 @@ describe("project document serialization", () => {
     expect(
       projectDocumentToState(parsed).edl.tracks.map((t) => t.color),
     ).toEqual(expected);
+  });
+
+  it("round-trips clip source colors across tracks and preserves custom hex exactly", () => {
+    const edl = sampleEdl();
+    edl.clips = edl.clips.map((clip, index) => ({
+      ...clip,
+      color: index === 0 ? TRACK_COLOR_PALETTE[4] : "#A1B2C3",
+    }));
+    const doc = createProjectDocument({
+      savedAt: 1,
+      episode: null,
+      edl,
+      view: { framesPerPixel: 600, viewStartFrame: 0n },
+      playheadFrame: 0n,
+      selection: null,
+    });
+    expect(doc.schemaVersion).toBe(1);
+    expect(doc.edl.clips.map((c) => c.color)).toEqual([
+      TRACK_COLOR_PALETTE[4],
+      "#A1B2C3",
+    ]);
+    const parsed = parseProjectDocument(JSON.stringify(doc));
+    expect(parsed.edl.clips.map((c) => c.color)).toEqual([
+      TRACK_COLOR_PALETTE[4],
+      "#A1B2C3",
+    ]);
+    const state = projectDocumentToState(parsed);
+    expect(state.edl.clips.map((c) => c.color)).toEqual([
+      TRACK_COLOR_PALETTE[4],
+      "#A1B2C3",
+    ]);
+  });
+
+  it("fills missing or invalid legacy clip colors from the owner track color", () => {
+    const doc = createProjectDocument({
+      savedAt: 1,
+      episode: null,
+      edl: sampleEdl(),
+      view: { framesPerPixel: 600, viewStartFrame: 0n },
+      playheadFrame: 0n,
+      selection: null,
+    });
+    const legacy = JSON.parse(JSON.stringify(doc)) as {
+      edl: {
+        tracks: Array<Record<string, unknown>>;
+        clips: Array<Record<string, unknown>>;
+      };
+    };
+    const firstClip = legacy.edl.clips[0];
+    const secondClip = legacy.edl.clips[1];
+    if (!firstClip || !secondClip) throw new Error("missing clips");
+    delete firstClip.color;
+    secondClip.color = "not-a-color";
+
+    const parsed = parseProjectDocument(JSON.stringify(legacy));
+    expect(parsed.edl.clips.map((c) => c.color)).toEqual([
+      TRACK_COLOR_PALETTE[0],
+      TRACK_COLOR_PALETTE[1],
+    ]);
+    expect(
+      projectDocumentToState(parsed).edl.clips.map((c) => c.color),
+    ).toEqual([TRACK_COLOR_PALETTE[0], TRACK_COLOR_PALETTE[1]]);
+    expect(
+      projectDocumentToState(
+        legacy as unknown as ProjectDocument,
+      ).edl.clips.map((c) => c.color),
+    ).toEqual([TRACK_COLOR_PALETTE[0], TRACK_COLOR_PALETTE[1]]);
+
+    // Even if legacy track colors are also absent, clips inherit the track's
+    // resolved palette color (not the clip's own index).
+    for (const track of legacy.edl.tracks) delete track.color;
+    const parsedNoTrackColor = parseProjectDocument(JSON.stringify(legacy));
+    expect(parsedNoTrackColor.edl.clips.map((c) => c.color)).toEqual([
+      TRACK_COLOR_PALETTE[0],
+      TRACK_COLOR_PALETTE[1],
+    ]);
   });
 
   it("drops dangling selection ids on restore (selection-safe)", () => {

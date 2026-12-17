@@ -99,6 +99,7 @@ function clip(
     stretch: 1,
     pitchSemitones: 0,
     ...extra,
+    color: extra.color ?? TRACK_COLOR_PALETTE[0],
   };
 }
 

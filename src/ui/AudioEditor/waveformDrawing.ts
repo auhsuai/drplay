@@ -706,7 +706,7 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
         ? edl.selectedClipIds.includes(clip.id)
         : edl.selectedTrackId === track.id;
       const style = getTrackLevelStyle(
-        track.color,
+        clip.color,
         getTrackVisualLevel(track, anySolo, clipSelected),
       );
       ctx.save();
@@ -798,7 +798,7 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
         ? edl.selectedClipIds.includes(clip.id)
         : edl.selectedTrackId === track.id;
       const style = getTrackLevelStyle(
-        track.color,
+        clip.color,
         getTrackVisualLevel(track, anySolo, clipSelected),
       );
       const srcInfo = clip.sourceId ? sources[clip.sourceId] : undefined;
@@ -862,7 +862,7 @@ export function drawClipLayer(input: ClipLayerInput): void {
         ? selectedClipIds.includes(clip.id)
         : edl.selectedTrackId === track.id;
       const style = getTrackLevelStyle(
-        track.color,
+        clip.color,
         getTrackVisualLevel(track, anySolo, clipSelected),
       );
       const clipWidth = Math.max(1, geom.right - geom.left);

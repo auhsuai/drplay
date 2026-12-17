@@ -1,5 +1,5 @@
 import type { Frame } from "./timeline";
-import { resolveTrackColor } from "./trackColors";
+import { resolveClipColor, resolveTrackColor } from "./trackColors";
 
 // Edit Decision List model: immutable state transformed by reversible
 // commands. Audio engine work (phase 2+) reads this same model.
@@ -34,6 +34,8 @@ export interface Clip {
   name: string;
   sourceName: string;
   trackId: string;
+  /** Source-track color (#rrggbb), kept when the clip moves to another track. */
+  color: string;
   startFrame: Frame;
   durationFrames: Frame;
   offsetFrames: Frame;
@@ -52,6 +54,9 @@ export interface Clip {
    */
   sourceFormat?: AudioFormatInfo;
 }
+
+/** Clip shape accepted by createEdl; color is normalized against its track. */
+export type ClipInput = Omit<Clip, "color"> & { color?: string };
 
 export interface Edl {
   sampleRate: number;
@@ -87,15 +92,21 @@ export const UNDO_STACK_CAPACITY = 200;
 export function createEdl(input: {
   sampleRate: number;
   tracks: TrackInput[];
-  clips?: Clip[];
+  clips?: ClipInput[];
 }): Edl {
+  const tracks: Track[] = input.tracks.map((track, index) => ({
+    ...track,
+    color: resolveTrackColor(track.color, index),
+  }));
+  const trackColors = new Map(tracks.map((track) => [track.id, track.color]));
+  const clips: Clip[] = (input.clips ?? []).map((clip, index) => ({
+    ...clip,
+    color: resolveClipColor(clip.color, trackColors.get(clip.trackId), index),
+  }));
   return {
     sampleRate: input.sampleRate,
-    tracks: input.tracks.map((track, index) => ({
-      ...track,
-      color: resolveTrackColor(track.color, index),
-    })),
-    clips: input.clips ?? [],
+    tracks,
+    clips,
     selectedTrackId: null,
     selectedClipIds: [],
   };

@@ -1,6 +1,7 @@
 import { createEdl } from "./edl";
 import type { Clip, Edl, TrackInput } from "./edl";
 import { DEFAULT_PROJECT_SAMPLE_RATE, secondsToFrames } from "./timeline";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
 
 export const SAMPLE_TRACK_NAMES = ["271_dub", "272_dub", "273_dub"] as const;
 
@@ -43,6 +44,7 @@ export function createSampleEdl(): Edl {
       name: "271_dub",
       sourceName: "271_dub",
       trackId: "271_dub",
+      color: TRACK_COLOR_PALETTE[0],
       startFrame: secondsToFrames(0, sr),
       durationFrames: secondsToFrames(6, sr),
       offsetFrames: 0n,
@@ -52,6 +54,7 @@ export function createSampleEdl(): Edl {
       name: "al_271",
       sourceName: "al_271",
       trackId: "271_dub",
+      color: TRACK_COLOR_PALETTE[0],
       startFrame: secondsToFrames(6.6, sr),
       durationFrames: secondsToFrames(3.4, sr),
       offsetFrames: 0n,
@@ -61,6 +64,7 @@ export function createSampleEdl(): Edl {
       name: "272_dub",
       sourceName: "272_dub",
       trackId: "272_dub",
+      color: TRACK_COLOR_PALETTE[1],
       startFrame: secondsToFrames(0.2, sr),
       durationFrames: secondsToFrames(5.5, sr),
       offsetFrames: 0n,
@@ -70,6 +74,7 @@ export function createSampleEdl(): Edl {
       name: "273_dub",
       sourceName: "273_dub",
       trackId: "273_dub",
+      color: TRACK_COLOR_PALETTE[2],
       startFrame: secondsToFrames(0.5, sr),
       durationFrames: secondsToFrames(6, sr),
       offsetFrames: 0n,

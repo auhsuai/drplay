@@ -7,7 +7,11 @@ import {
   type Track,
 } from "./edl";
 import { validateEdl } from "./editing";
-import { resolveTrackColor } from "./trackColors";
+import {
+  isTrackColor,
+  resolveClipColor,
+  resolveTrackColor,
+} from "./trackColors";
 import type { Frame, FrameTimelineView } from "./timeline";
 import { DRIVE_FILES_URL, authHeaders } from "../utils/driveFiles";
 import { driveFetch } from "../utils/driveHttp";
@@ -55,6 +59,8 @@ export interface SerializedClip {
   name: string;
   sourceName: string;
   trackId: string;
+  /** Source-track color (#rrggbb); optional for legacy schema-1 documents. */
+  color?: string;
   startFrame: string;
   durationFrames: string;
   offsetFrames: string;
@@ -156,6 +162,7 @@ function serializeClip(clip: Clip): SerializedClip {
     name: clip.name,
     sourceName: clip.sourceName,
     trackId: clip.trackId,
+    color: clip.color,
     startFrame: clip.startFrame.toString(),
     durationFrames: clip.durationFrames.toString(),
     offsetFrames: clip.offsetFrames.toString(),
@@ -345,6 +352,7 @@ function parseClip(value: unknown, index: number): SerializedClip {
     name: asString(rec.name, `${what}.name`),
     sourceName: asString(rec.sourceName, `${what}.sourceName`),
     trackId: asString(rec.trackId, `${what}.trackId`),
+    ...(isTrackColor(rec.color) ? { color: rec.color } : {}),
     startFrame: asFrameString(rec.startFrame, `${what}.startFrame`),
     durationFrames: asFrameString(rec.durationFrames, `${what}.durationFrames`),
     offsetFrames: asFrameString(rec.offsetFrames, `${what}.offsetFrames`),
@@ -413,7 +421,18 @@ export function parseProjectDocument(raw: string): ProjectDocument {
     throw invalid("edl.sampleRate");
   }
   const tracks = asArray(edlRec.tracks, "edl.tracks").map(parseTrack);
-  const clips = asArray(edlRec.clips, "edl.clips").map(parseClip);
+  const trackColors = new Map(
+    tracks.map((track, index) => [
+      track.id,
+      resolveTrackColor(track.color, index),
+    ]),
+  );
+  const clips = asArray(edlRec.clips, "edl.clips")
+    .map(parseClip)
+    .map((clip, index) => ({
+      ...clip,
+      color: resolveClipColor(clip.color, trackColors.get(clip.trackId), index),
+    }));
   const selectedTrackId =
     edlRec.selectedTrackId === null || edlRec.selectedTrackId === undefined
       ? null
@@ -483,11 +502,13 @@ export function projectDocumentToState(doc: ProjectDocument): ProjectState {
       ...(track.format ? { format: deserializeFormat(track.format) } : {}),
     };
   });
-  const clips: Clip[] = doc.edl.clips.map((clip) => ({
+  const trackColors = new Map(tracks.map((track) => [track.id, track.color]));
+  const clips: Clip[] = doc.edl.clips.map((clip, index) => ({
     id: clip.id,
     name: clip.name,
     sourceName: clip.sourceName,
     trackId: clip.trackId,
+    color: resolveClipColor(clip.color, trackColors.get(clip.trackId), index),
     startFrame: BigInt(clip.startFrame),
     durationFrames: BigInt(clip.durationFrames),
     offsetFrames: BigInt(clip.offsetFrames),

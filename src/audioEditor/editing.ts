@@ -26,6 +26,8 @@ export interface ClipboardItem {
   sourceId?: string;
   sourceFormat?: AudioFormatInfo;
   name: string;
+  /** Source-track color carried by the copied slice. */
+  color: string;
   relativeStartFrame: Frame;
   durationFrames: Frame;
   offsetFrames: Frame;
@@ -701,6 +703,12 @@ export function joinCheck(edl: Edl, clipIds: readonly string[]): JoinCheck {
         reason: "Clip source offsets are not continuous; cannot join",
       };
     }
+    if (prev.color.toLowerCase() !== cur.color.toLowerCase()) {
+      return {
+        ok: false,
+        reason: "Clips must have the same color to join",
+      };
+    }
   }
   let totalDuration = 0n;
   for (const clip of clips) totalDuration += clip.durationFrames;
@@ -1140,6 +1148,7 @@ function itemFromClip(
     ...(clip.sourceId !== undefined ? { sourceId: clip.sourceId } : {}),
     ...(format ? { sourceFormat: { ...format } } : {}),
     name: clip.name,
+    color: clip.color,
     relativeStartFrame,
     durationFrames,
     offsetFrames,
@@ -1260,6 +1269,7 @@ export function pasteClipboard(
       id,
       name: item.name,
       sourceName: item.sourceName,
+      color: item.color,
       ...(item.sourceId !== undefined ? { sourceId: item.sourceId } : {}),
       ...(item.sourceFormat ? { sourceFormat: { ...item.sourceFormat } } : {}),
       trackId: target.id,
@@ -1629,6 +1639,7 @@ export function duplicateSelection(
         id,
         name: item.name,
         sourceName: item.sourceName,
+        color: item.color,
         ...(item.sourceId !== undefined ? { sourceId: item.sourceId } : {}),
         ...(item.sourceFormat
           ? { sourceFormat: { ...item.sourceFormat } }

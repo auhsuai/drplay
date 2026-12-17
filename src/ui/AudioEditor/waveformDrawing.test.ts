@@ -49,6 +49,7 @@ const edl: Edl = {
       name: "a",
       sourceName: "a.wav",
       trackId: "t1",
+      color: TRACK_COLOR_PALETTE[0],
       startFrame: 0n,
       durationFrames: 10000n,
       offsetFrames: 0n,
@@ -58,6 +59,7 @@ const edl: Edl = {
       name: "b",
       sourceName: "b.wav",
       trackId: "t2",
+      color: TRACK_COLOR_PALETTE[1],
       startFrame: 0n,
       durationFrames: 10000n,
       offsetFrames: 0n,
@@ -342,6 +344,7 @@ function colorEdl(overrides: Partial<Edl> = {}): Edl {
         name: "a",
         sourceName: "a.wav",
         trackId: "t1",
+        color: TRACK_COLOR_PALETTE[0],
         startFrame: 0n,
         durationFrames: 200000n,
         offsetFrames: 0n,
@@ -351,6 +354,7 @@ function colorEdl(overrides: Partial<Edl> = {}): Edl {
         name: "b",
         sourceName: "b.wav",
         trackId: "t1",
+        color: TRACK_COLOR_PALETTE[0],
         startFrame: 250000n,
         durationFrames: 200000n,
         offsetFrames: 0n,
@@ -360,6 +364,7 @@ function colorEdl(overrides: Partial<Edl> = {}): Edl {
         name: "c",
         sourceName: "c.wav",
         trackId: "t2",
+        color: TRACK_COLOR_PALETTE[1],
         startFrame: 0n,
         durationFrames: 200000n,
         offsetFrames: 0n,
@@ -369,6 +374,7 @@ function colorEdl(overrides: Partial<Edl> = {}): Edl {
         name: "d",
         sourceName: "d.wav",
         trackId: "t3",
+        color: TRACK_COLOR_PALETTE[2],
         startFrame: 0n,
         durationFrames: 200000n,
         offsetFrames: 0n,
@@ -533,6 +539,105 @@ describe("per-track clip/header/waveform colors", () => {
       ["c", "#f0f5fa", 1],
       ["d", "#f0f5fa", 1],
     ]);
+  });
+});
+
+describe("clip source color rendering", () => {
+  it("renders a red-source clip on an orange track with red clip style, neutral lane and black waveform", () => {
+    const crossEdl: Edl = {
+      sampleRate: 48000,
+      selectedTrackId: "t1",
+      selectedClipIds: ["moved-red"],
+      tracks: [
+        {
+          id: "t1",
+          name: "t1",
+          volumeDb: 0,
+          muted: false,
+          solo: false,
+          color: TRACK_COLOR_PALETTE[0],
+        },
+        {
+          id: "t2",
+          name: "t2",
+          volumeDb: 0,
+          muted: false,
+          solo: false,
+          color: TRACK_COLOR_PALETTE[1],
+        },
+      ],
+      clips: [
+        {
+          id: "moved-red",
+          name: "moved-red",
+          sourceName: "red.wav",
+          trackId: "t2",
+          color: TRACK_COLOR_PALETTE[0],
+          startFrame: 0n,
+          durationFrames: 200000n,
+          offsetFrames: 0n,
+        },
+        {
+          id: "native-orange",
+          name: "native-orange",
+          sourceName: "orange.wav",
+          trackId: "t2",
+          color: TRACK_COLOR_PALETTE[1],
+          startFrame: 250000n,
+          durationFrames: 200000n,
+          offsetFrames: 0n,
+        },
+      ],
+    };
+    const ops = drawWave(crossEdl);
+    const laneBgs = ops.filter(
+      (op) => op.op === "fillRect" && op.w === 900 && op.h === 96,
+    );
+    expect(laneBgs.map((op) => op.style)).toEqual([
+      styleFor(0, "selected").laneBackground,
+      styleFor(1, "normal").laneBackground,
+    ]);
+    // Clip body + waveform follow clip.color (red source), not track.color.
+    expectClipColors(ops, 0, 96, clipColors("selected", 0));
+    expectClipColors(ops, 250, 96, clipColors("normal", 1));
+
+    const { ctx, ops: clipOps } = createRecordingContext();
+    drawClipLayer({
+      ctx,
+      width: 900,
+      height: 288,
+      edl: crossEdl,
+      view: colorsView,
+      trackHeight: 96,
+      lanesTop: 0,
+      selection: null,
+    });
+    const headers = clipOps.filter(
+      (op) => op.op === "fillRect" && Math.abs(op.h - 18) < 0.01,
+    );
+    const headerAt = (left: number, laneTop: number): DrawOp | undefined =>
+      headers.find(
+        (op) =>
+          Math.abs(op.x - left) < 0.01 && Math.abs(op.y - (laneTop + 6)) < 0.01,
+      );
+    expect(headerAt(0, 96)).toMatchObject({
+      style: styleFor(0, "selected").clipHeader,
+      alpha: 1,
+    });
+    expect(headerAt(250, 96)).toMatchObject({
+      style: styleFor(1, "normal").clipHeader,
+      alpha: 1,
+    });
+    expect(
+      clipOps
+        .filter((op) => op.op === "fillText")
+        .map((op) => [op.text, op.style]),
+    ).toEqual([
+      ["moved-red", styleFor(0, "selected").headerText],
+      ["native-orange", styleFor(1, "normal").headerText],
+    ]);
+    // Lane background is neutral (orange track normal lane) even for red clip.
+    expect(styleFor(1, "normal").laneBackground).toBe("#262b30");
   });
 });
 

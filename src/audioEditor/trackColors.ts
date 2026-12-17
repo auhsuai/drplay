@@ -30,6 +30,20 @@ export function resolveTrackColor(value: unknown, index: number): string {
 }
 
 /**
+ * Clip color keeps its source-track color; legacy/invalid clips fall back to
+ * the containing track's (resolved) color, then to palette order by clip index.
+ */
+export function resolveClipColor(
+  value: unknown,
+  ownerTrackColor: unknown,
+  fallbackIndex: number,
+): string {
+  if (isTrackColor(value)) return value;
+  if (isTrackColor(ownerTrackColor)) return ownerTrackColor;
+  return trackColorForIndex(fallbackIndex);
+}
+
+/**
  * Pick the least-recently-used palette color for a track inserted at
  * `insertIndex`, skipping the colors of the tracks before and after it.
  * Unused colors win in palette order; once all 7 are used the color whose last
