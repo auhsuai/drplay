@@ -2,6 +2,7 @@ import type { Clip, Edl } from "../../audioEditor/edl";
 import {
   TRACK_LEVEL_STYLES,
   AUDIO_EDITOR_COLORS,
+  TIME_SELECTION_STYLE,
 } from "../../audioEditor/theme";
 import { getTrackVisualLevel } from "../../audioEditor/theme";
 import {
@@ -51,6 +52,34 @@ export interface WaveformCaches {
   pcm: Map<string, CachedPcm>;
 }
 
+export interface TimeSelectionRange {
+  startFrame: Frame;
+  endFrame: Frame;
+  trackIds?: readonly string[];
+}
+
+export interface SelectionPixelSpan {
+  left: number;
+  right: number;
+}
+
+/** Shared crisp frame->pixel span for the waveform overlay, edges and ruler band. */
+export function selectionPixelSpan(
+  selection: { startFrame: Frame; endFrame: Frame } | null,
+  view: FrameTimelineView,
+  width: number,
+): SelectionPixelSpan | null {
+  if (!selection || selection.endFrame <= selection.startFrame || width <= 0) {
+    return null;
+  }
+  const a = frameToPixelInView(selection.startFrame, view);
+  const b = frameToPixelInView(selection.endFrame, view);
+  const left = Math.max(0, Math.round(Math.min(a, b)));
+  const right = Math.min(Math.round(width), Math.round(Math.max(a, b)));
+  if (right <= left) return null;
+  return { left, right };
+}
+
 export interface WaveformDrawInput {
   ctx: CanvasRenderingContext2D;
   width: number;
@@ -61,6 +90,7 @@ export interface WaveformDrawInput {
   lanesTop: number;
   sources: Record<string, SourceRuntimeInfo>;
   caches: WaveformCaches;
+  selection?: TimeSelectionRange | null;
 }
 
 export const CLIP_HEADER_HEIGHT = 18;
@@ -634,13 +664,25 @@ function drawRealClipWaveform(
 }
 
 export function drawWaveformLayer(input: WaveformDrawInput): void {
-  const { ctx, width, height, edl, view, trackHeight, lanesTop, sources } =
-    input;
+  const {
+    ctx,
+    width,
+    height,
+    edl,
+    view,
+    trackHeight,
+    lanesTop,
+    sources,
+    selection = null,
+  } = input;
   ctx.clearRect(0, 0, width, height);
   ctx.fillStyle = AUDIO_EDITOR_COLORS.waveformBackground;
   ctx.fillRect(0, 0, width, height);
   const anySolo = edl.tracks.some((t) => t.solo);
   const hasClipSelection = edl.selectedClipIds.length > 0;
+
+  // Pass 1: lane backgrounds + clip body fills; the time selection lightens
+  // these before waveform ink is painted on top.
   edl.tracks.forEach((track, trackIndex) => {
     const laneTop = lanesTop + trackIndex * trackHeight;
     if (laneTop > height || laneTop + trackHeight < 0) return;
@@ -676,6 +718,63 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
       ctx.fillStyle = style.clipBackground;
       ctx.fill();
       ctx.restore();
+    }
+  });
+
+  // Selection band per contiguous run of selected tracks so the overlay is
+  // continuous over lane separators and independent of selected/normal/muted.
+  const selectionSpan = selectionPixelSpan(selection, view, width);
+  if (selection && selectionSpan) {
+    const trackFilter =
+      selection.trackIds && selection.trackIds.length > 0
+        ? new Set(selection.trackIds)
+        : null;
+    ctx.save();
+    ctx.globalAlpha = TIME_SELECTION_STYLE.overlayAlpha;
+    ctx.fillStyle = TIME_SELECTION_STYLE.overlayColor;
+    let runStart = -1;
+    const flushRun = (endIndexExclusive: number): void => {
+      if (runStart < 0) return;
+      const top = Math.max(lanesTop, lanesTop + runStart * trackHeight);
+      const bottom = Math.min(
+        height,
+        lanesTop + endIndexExclusive * trackHeight,
+      );
+      if (bottom > top) {
+        ctx.fillRect(
+          selectionSpan.left,
+          top,
+          selectionSpan.right - selectionSpan.left,
+          bottom - top,
+        );
+      }
+      runStart = -1;
+    };
+    edl.tracks.forEach((track, index) => {
+      const selected = !trackFilter || trackFilter.has(track.id);
+      if (selected) {
+        if (runStart < 0) runStart = index;
+      } else {
+        flushRun(index);
+      }
+    });
+    flushRun(edl.tracks.length);
+    ctx.restore();
+  }
+
+  // Pass 2: waveform ink stays on top of the selection overlay.
+  edl.tracks.forEach((track, trackIndex) => {
+    const laneTop = lanesTop + trackIndex * trackHeight;
+    if (laneTop > height || laneTop + trackHeight < 0) return;
+    const clips = edl.clips.filter((c) => c.trackId === track.id);
+    for (const clip of clips) {
+      const geom = clipGeometry(clip, view, trackIndex, trackHeight, lanesTop);
+      if (geom.right < 0 || geom.left > width) continue;
+      const clipSelected = hasClipSelection
+        ? edl.selectedClipIds.includes(clip.id)
+        : edl.selectedTrackId === track.id;
+      const style =
+        TRACK_LEVEL_STYLES[getTrackVisualLevel(track, anySolo, clipSelected)];
       const srcInfo = clip.sourceId ? sources[clip.sourceId] : undefined;
       if (clip.sourceId && srcInfo) {
         ctx.save();
@@ -793,41 +892,33 @@ export function drawClipLayer(input: ClipLayerInput): void {
       }
     }
   });
-  if (selection && selection.endFrame > selection.startFrame) {
-    const a = frameToPixelInView(selection.startFrame, view);
-    const b = frameToPixelInView(selection.endFrame, view);
-    const x = Math.max(0, Math.min(a, b));
-    const x2 = Math.min(width, Math.max(a, b));
-    if (x2 > x) {
-      const trackFilter =
-        selection.trackIds && selection.trackIds.length > 0
-          ? new Set(selection.trackIds)
-          : null;
-      ctx.save();
-      ctx.globalAlpha = 0.18;
-      ctx.fillStyle = AUDIO_EDITOR_COLORS.focusBorder;
-      edl.tracks.forEach((track, trackIndex) => {
-        if (trackFilter && !trackFilter.has(track.id)) return;
-        const laneTop = lanesTop + trackIndex * trackHeight;
-        const laneHeight = Math.min(trackHeight, height - laneTop);
-        if (laneHeight <= 0) return;
-        ctx.fillRect(x, laneTop, x2 - x, laneHeight);
-      });
-      ctx.restore();
-      ctx.fillStyle = AUDIO_EDITOR_COLORS.focusBorder;
-      edl.tracks.forEach((track, trackIndex) => {
-        if (trackFilter && !trackFilter.has(track.id)) return;
-        const laneTop = lanesTop + trackIndex * trackHeight;
-        if (laneTop >= height) return;
-        ctx.fillRect(x, laneTop, 1, Math.min(trackHeight, height - laneTop));
-        ctx.fillRect(
-          x2 - 1,
-          laneTop,
-          1,
-          Math.min(trackHeight, height - laneTop),
-        );
-      });
-    }
+  const selectionSpan = selectionPixelSpan(selection, view, width);
+  if (selection && selectionSpan) {
+    const trackFilter =
+      selection.trackIds && selection.trackIds.length > 0
+        ? new Set(selection.trackIds)
+        : null;
+    const edgeWidth = Math.min(
+      TIME_SELECTION_STYLE.edgeWidthPx,
+      selectionSpan.right - selectionSpan.left,
+    );
+    ctx.save();
+    ctx.fillStyle = TIME_SELECTION_STYLE.edgeColor;
+    edl.tracks.forEach((track, trackIndex) => {
+      if (trackFilter && !trackFilter.has(track.id)) return;
+      const laneTop = lanesTop + trackIndex * trackHeight;
+      const top = Math.max(0, laneTop);
+      const bottom = Math.min(height, laneTop + trackHeight);
+      if (bottom <= top) return;
+      ctx.fillRect(selectionSpan.left, top, edgeWidth, bottom - top);
+      ctx.fillRect(
+        selectionSpan.right - edgeWidth,
+        top,
+        edgeWidth,
+        bottom - top,
+      );
+    });
+    ctx.restore();
   }
 }
 
@@ -893,8 +984,23 @@ export function drawPlayheadHandleLayer(
   height: number,
   view: FrameTimelineView,
   playheadFrame: Frame,
+  selection: TimeSelectionRange | null = null,
 ): void {
   ctx.clearRect(0, 0, width, height);
+  const selectionSpan = selectionPixelSpan(selection, view, width);
+  if (selection && selectionSpan) {
+    const bandTop = Math.round(height * TIME_SELECTION_STYLE.rulerBandTopRatio);
+    ctx.save();
+    ctx.globalAlpha = TIME_SELECTION_STYLE.rulerBandAlpha;
+    ctx.fillStyle = TIME_SELECTION_STYLE.overlayColor;
+    ctx.fillRect(
+      selectionSpan.left,
+      bandTop,
+      selectionSpan.right - selectionSpan.left,
+      height - bandTop,
+    );
+    ctx.restore();
+  }
   const geometry = playheadHandleGeometry(playheadFrame, view, height);
   if (geometry.right < 0 || geometry.left > width) return;
   const radius = Math.min(

@@ -520,6 +520,7 @@ export function WaveformLanes({
         lanesTop: 0,
         sources,
         caches: cachesRef.current,
+        selection,
       });
     }
     const clipCtx = setupCanvas(clipCanvasRef.current);

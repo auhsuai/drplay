@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AUDIO_EDITOR_COLORS,
+  TIME_SELECTION_STYLE,
   TRACK_LEVEL_STYLES,
   TRACK_SELECTED_BORDER,
   getTrackVisualLevel,
@@ -116,6 +117,19 @@ describe("audio editor track levels", () => {
         TRACK_LEVEL_STYLES.normal.waveform,
       ),
     ).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("audio editor time selection style", () => {
+  it("uses the auda selection highlight color at 30% opacity for overlay and ruler band", () => {
+    expect(TIME_SELECTION_STYLE).toMatchObject({
+      overlayColor: "#abe7ff",
+      overlayAlpha: 0.3,
+      rulerBandAlpha: 0.3,
+      rulerBandTopRatio: 0.5,
+      edgeColor: "#7eb1ff",
+    });
+    expect(AUDIO_EDITOR_COLORS.selectionHighlight).toBe("#abe7ff");
   });
 });
 

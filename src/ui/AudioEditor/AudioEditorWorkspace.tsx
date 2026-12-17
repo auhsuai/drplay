@@ -22,6 +22,7 @@ import { WaveformLanes, type WaveformSelection } from "./WaveformLanes";
 import {
   drawPlayheadHandleLayer,
   hitTestPlayheadHandle,
+  selectionPixelSpan,
   type SourceRuntimeInfo,
 } from "./waveformDrawing";
 import { TrackMenu, type TrackFormatBitDepth } from "./TrackMenu";
@@ -152,6 +153,7 @@ export function AudioEditorWorkspace({
   } | null>(null);
   const draggingPlayheadRef = useRef<Frame | null>(null);
   const viewRef = useRef(view);
+  const selectionRef = useRef(selection);
   const [draggingPlayheadFrame, setDraggingPlayheadFrame] =
     useState<Frame | null>(null);
   const [rulerCursor, setRulerCursor] = useState<
@@ -160,6 +162,9 @@ export function AudioEditorWorkspace({
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
+  useEffect(() => {
+    selectionRef.current = selection;
+  }, [selection]);
 
   const displayPlayheadFrame = draggingPlayheadFrame ?? playheadFrame;
   const getDisplayPlayheadFrame = useCallback((): Frame => {
@@ -190,20 +195,23 @@ export function AudioEditorWorkspace({
     if (!canvas) return;
     const dpr = Math.max(1, window.devicePixelRatio || 1);
     let raf = 0;
-    let lastX = Number.NaN;
-    let lastWidth = -1;
+    let lastKey = "";
     const tick = () => {
       const frame = getDisplayPlayheadFrame();
       const currentView = viewRef.current;
+      const currentSelection = selectionRef.current;
       const cssWidth = Math.max(1, viewportWidth);
       const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
       const pixelHeight = Math.max(1, Math.round(RULER_HEIGHT * dpr));
       if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
       if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
       const x = Math.round(frameToPixelInView(frame, currentView));
-      if (x !== lastX || cssWidth !== lastWidth) {
-        lastX = x;
-        lastWidth = cssWidth;
+      const span = selectionPixelSpan(currentSelection, currentView, cssWidth);
+      const key = `${String(x)}:${String(cssWidth)}:${
+        span ? `${String(span.left)}:${String(span.right)}` : ""
+      }`;
+      if (key !== lastKey) {
+        lastKey = key;
         const ctx = canvas.getContext("2d");
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -213,6 +221,7 @@ export function AudioEditorWorkspace({
             RULER_HEIGHT,
             currentView,
             frame,
+            currentSelection,
           );
         }
       }
