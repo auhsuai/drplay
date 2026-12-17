@@ -8,6 +8,7 @@ pub mod export;
 pub mod pcm_cache;
 pub mod project_store;
 pub mod source;
+pub mod workspace_cache;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -19,8 +20,8 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::audio_editor::decode::{
-    decode_one_second_chunk, open_source_details, DecodedChunk, SeekAnchor, SourceFormatInfo,
-    PEAK_BASE_FRAMES,
+    decode_one_second_chunk_from_workspace, open_source_details_from_workspace, DecodedChunk,
+    SeekAnchor, SourceFormatInfo, PEAK_BASE_FRAMES,
 };
 use crate::audio_editor::engine::{
     default_device_info, start_engine, ChunkProvider, EngineConfig, EngineHandle, EngineState,
@@ -32,8 +33,12 @@ use crate::audio_editor::pcm_cache::{
     DEFAULT_PEAKS_DISK_BUDGET_BYTES, DEFAULT_SEEK_DISK_BUDGET_BYTES, PEAKS_HEADER_BYTES,
 };
 use crate::audio_editor::source::{
-    download_chunk as transfer_download_chunk, AeError, ChunkResult, PrepareResult, SourceCache,
-    SourceMeta, SourceRecord, DEFAULT_CHUNK_SIZE, DEFAULT_SOURCE_DISK_BUDGET_BYTES,
+    download_chunk as transfer_download_chunk, sanitize_file_id, AeError, ChunkResult,
+    PrepareResult, SourceCache, SourceMeta, SourceRecord, DEFAULT_CHUNK_SIZE,
+    DEFAULT_SOURCE_DISK_BUDGET_BYTES,
+};
+use crate::audio_editor::workspace_cache::{
+    WorkspaceFileCache, DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES,
 };
 
 const DRIVE_BASE_URL: &str = "https://www.googleapis.com";
@@ -143,6 +148,9 @@ pub struct AudioEditorCore {
     sync_lock: Mutex<()>,
     pcm_mem: Mutex<PcmMemoryCache>,
     disk: DiskCache,
+    /// Two-tier RAM/temp cache holding whole workspace files (encoded source
+    /// bytes), capped at 700 MiB RAM with LRU spill to contiguous temp files.
+    workspace_files: WorkspaceFileCache,
     inflight: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     client: reqwest::Client,
 }
@@ -169,6 +177,29 @@ impl AudioEditorCore {
         peaks_disk_budget: u64,
         seek_disk_budget: u64,
     ) -> Self {
+        Self::with_budgets_and_workspace(
+            root,
+            cache_dir,
+            source_budget,
+            pcm_ram_budget,
+            pcm_disk_budget,
+            peaks_disk_budget,
+            seek_disk_budget,
+            DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES,
+        )
+    }
+
+    fn with_budgets_and_workspace(
+        root: PathBuf,
+        cache_dir: PathBuf,
+        source_budget: u64,
+        pcm_ram_budget: usize,
+        pcm_disk_budget: u64,
+        peaks_disk_budget: u64,
+        seek_disk_budget: u64,
+        workspace_ram_budget: u64,
+    ) -> Self {
+        let workspace_dir = cache_dir.join("workspace_files");
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::limited(5))
             .build()
@@ -193,8 +224,25 @@ impl AudioEditorCore {
                 peaks_disk_budget,
                 seek_disk_budget,
             ),
+            workspace_files: WorkspaceFileCache::new(workspace_dir, workspace_ram_budget),
             inflight: Mutex::new(HashMap::new()),
             client,
+        }
+    }
+
+    fn workspace_key(meta: &SourceMeta) -> String {
+        SourceCache::entry_key(meta)
+    }
+
+    fn remove_workspace_prefix(&self, source_id: &str) {
+        let prefix = format!("{}/", sanitize_file_id(source_id));
+        if let Err(err) = self.workspace_files.remove_prefix(&prefix) {
+            log::warn!(
+                "[audio_editor] workspace prefix cleanup failed (source={}, code={}, message={})",
+                source_id,
+                err.code,
+                err.message
+            );
         }
     }
 
@@ -273,8 +321,64 @@ impl AudioEditorCore {
             &self.client,
         )
         .await?;
+        // Mirror the downloaded chunk into the workspace two-tier file cache
+        // so open/edit/decode never has to re-fetch or re-prepare.
+        self.sync_chunk_to_workspace(meta, chunk_index)?;
         // Keep the shared registry slot in sync with the chunker's writes.
         Ok(result)
+    }
+
+    fn sync_chunk_to_workspace(
+        &self,
+        meta: &SourceMeta,
+        chunk_index: u32,
+    ) -> Result<(), AeError> {
+        use std::io::{Read, Seek, SeekFrom};
+        let record = {
+            let slot = {
+                let reg = self
+                    .registry
+                    .lock()
+                    .map_err(|_| AeError::new("lock", "registry lock poisoned"))?;
+                reg.get(&meta.file_id).cloned().ok_or_else(|| {
+                    AeError::new("invalid_source", "source record disappeared")
+                })?
+            };
+            let record = slot
+                .lock()
+                .map_err(|_| AeError::new("lock", "record lock poisoned"))?
+                .clone();
+            record
+        };
+        if chunk_index >= record.chunk_count {
+            return Err(AeError::new("invalid_chunk", "chunk index out of range"));
+        }
+        let start = u64::from(chunk_index) * record.chunk_size;
+        let end = (start + record.chunk_size).min(record.meta.size_bytes);
+        let len = (end - start) as usize;
+        let key = Self::workspace_key(meta);
+        self.workspace_files
+            .ensure(&key, &meta.name, meta.size_bytes)?;
+        let mut file = std::fs::File::open(&record.path).map_err(|err| {
+            AeError::new(
+                "workspace_source_read",
+                format!("open source for workspace chunk: {err}"),
+            )
+        })?;
+        file.seek(SeekFrom::Start(start)).map_err(|err| {
+            AeError::new(
+                "workspace_source_read",
+                format!("seek source for workspace chunk: {err}"),
+            )
+        })?;
+        let mut bytes = vec![0u8; len];
+        file.read_exact(&mut bytes).map_err(|err| {
+            AeError::new(
+                "workspace_source_read",
+                format!("read source chunk for workspace: {err}"),
+            )
+        })?;
+        self.workspace_files.write_at(&key, start, &bytes)
     }
 
     fn pcm_key(source_id: &str, chunk_index: u64) -> String {
@@ -471,6 +575,14 @@ impl AudioEditorCore {
         }
         self.disk.remove_source(source_id);
         self.source_cache.discard(meta);
+        if let Err(err) = self.workspace_files.remove(&Self::workspace_key(meta)) {
+            log::warn!(
+                "[audio_editor] workspace file remove failed (source={}, code={}, message={})",
+                source_id,
+                err.code,
+                err.message
+            );
+        }
         let open = self
             .open
             .lock()
@@ -525,6 +637,7 @@ impl AudioEditorCore {
                             mem.remove_prefix(&format!("{source_id}:"));
                         }
                         self.disk.remove_source(&source_id);
+                        self.remove_workspace_prefix(&source_id);
                         if let Ok(mut open) = self.open.lock() {
                             open.remove(&source_id);
                         }
@@ -577,6 +690,7 @@ impl AudioEditorCore {
                     mem.remove_prefix(&format!("{source_id}:"));
                 }
                 self.disk.remove_source(source_id);
+                self.remove_workspace_prefix(source_id);
                 if let Ok(mut open) = self.open.lock() {
                     open.remove(source_id);
                 }
@@ -636,6 +750,7 @@ impl AudioEditorCore {
         }
         self.source_cache.clear_refs();
         self.disk.clear_pins();
+        self.workspace_files.clear();
     }
 
     pub fn open_source(&self, source_id: &str) -> Result<OpenSourceResult, AeError> {
@@ -661,6 +776,20 @@ impl AudioEditorCore {
             record.meta.size_bytes,
             &record.meta.md5,
         );
+        // Whole workspace file lives in the two-tier RAM/temp cache; loading it
+        // here means later decode/edit/seek reads never touch Drive again.
+        let ws_key = Self::workspace_key(&record.meta);
+        if self.workspace_files.contains(&ws_key) {
+            self.workspace_files.touch(&ws_key)?;
+        } else {
+            self.workspace_files.replace_from_file(
+                &ws_key,
+                &record.meta.name,
+                &record.path,
+                record.meta.size_bytes,
+            )?;
+        }
+        let workspace_source = self.workspace_files.source(&ws_key)?;
         // Seek index cache (keyed by id/size/md5) in the budgeted disk cache.
         let cached = self
             .disk
@@ -674,8 +803,8 @@ impl AudioEditorCore {
         let (final_info, final_anchors) = match cached {
             Some(entry) => (entry.info, entry.anchors),
             None => {
-                let (info, anchors) = open_source_details(
-                    &record.path,
+                let (info, anchors) = open_source_details_from_workspace(
+                    &workspace_source,
                     record.meta.size_bytes,
                     &record.meta.md5,
                 )?;
@@ -858,19 +987,33 @@ impl AudioEditorCore {
             if open.info.duration_frames > 0 && start_frame >= open.info.duration_frames {
                 return None;
             }
-            let record = open.record_snapshot().ok()?;
-            let chunk = match decode_one_second_chunk(&record.path, chunk_index, sr) {
-                Ok(c) => Arc::new(c),
+            let ws_key = Self::workspace_key(&open.meta);
+            let workspace_source = match self.workspace_files.source(&ws_key) {
+                Ok(source) => source,
                 Err(err) => {
                     log::warn!(
-                        "[audio_editor] decode failed (source={}, chunk={}, code={})",
+                        "[audio_editor] workspace source unavailable (source={}, code={}, message={})",
                         source_id,
-                        chunk_index,
-                        err.code
+                        err.code,
+                        err.message
                     );
                     return None;
                 }
             };
+            let chunk =
+                match decode_one_second_chunk_from_workspace(&workspace_source, chunk_index, sr) {
+                    Ok(c) => Arc::new(c),
+                    Err(err) => {
+                        log::warn!(
+                            "[audio_editor] decode failed (source={}, chunk={}, code={}, message={})",
+                            source_id,
+                            chunk_index,
+                            err.code,
+                            err.message
+                        );
+                        return None;
+                    }
+                };
             if let Ok(mut peaks) = open.peaks.lock() {
                 peaks.insert_chunk(&chunk);
             }
@@ -913,6 +1056,8 @@ impl AudioEditorCore {
         let open = self
             .get_open(source_id)
             .ok_or_else(|| AeError::new("unknown_source", "source not open"))?;
+        self.workspace_files
+            .source(&Self::workspace_key(&open.meta))?;
         let sr = u64::from(open.info.sample_rate.max(1));
         let first_chunk = start_frame / sr;
         let last_chunk = end_frame.saturating_sub(1) / sr;
@@ -949,6 +1094,8 @@ impl AudioEditorCore {
         let open = self
             .get_open(source_id)
             .ok_or_else(|| AeError::new("unknown_source", "source not open"))?;
+        self.workspace_files
+            .source(&Self::workspace_key(&open.meta))?;
         for idx in chunk_indices {
             let _ = self.decode_chunk(source_id, *idx);
         }
@@ -995,6 +1142,8 @@ impl AudioEditorCore {
         let open = self
             .get_open(source_id)
             .ok_or_else(|| AeError::new("unknown_source", "source not open"))?;
+        self.workspace_files
+            .source(&Self::workspace_key(&open.meta))?;
         let sr = u64::from(open.info.sample_rate.max(1));
         let end_frame = end_frame
             .min(start_frame.saturating_add(PCM_WINDOW_MAX_FRAMES))
@@ -2496,6 +2645,363 @@ mod tests {
             DEFAULT_PEAKS_DISK_BUDGET_BYTES,
             DEFAULT_SEEK_DISK_BUDGET_BYTES,
             DEFAULT_SOURCE_DISK_BUDGET_BYTES
+        );
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn workspace_files_spill_to_temp_and_decode_serves_without_source_files() {
+        use crate::audio_editor::workspace_cache::WorkspaceTier;
+        let (root, cache) = temp_dirs("ws_tiers");
+        let payload_a = wav_bytes(48000, 2, 2.0, 440.0);
+        let payload_b = wav_bytes(48000, 2, 1.0, 660.0);
+        let meta_a = SourceMeta {
+            file_id: "ws-a".into(),
+            name: "a.wav".into(),
+            size_bytes: payload_a.len() as u64,
+            md5: md5_hex(&payload_a),
+        };
+        let meta_b = SourceMeta {
+            file_id: "ws-b".into(),
+            name: "b.wav".into(),
+            size_bytes: payload_b.len() as u64,
+            md5: md5_hex(&payload_b),
+        };
+        let one = payload_a.len() as u64;
+        let workspace_budget = one + 1024;
+        let core = AudioEditorCore::with_budgets_and_workspace(
+            root.clone(),
+            cache.clone(),
+            DEFAULT_SOURCE_DISK_BUDGET_BYTES,
+            DEFAULT_PCM_MEMORY_BUDGET_BYTES,
+            DEFAULT_PCM_DISK_BUDGET_BYTES,
+            DEFAULT_PEAKS_DISK_BUDGET_BYTES,
+            DEFAULT_SEEK_DISK_BUDGET_BYTES,
+            workspace_budget,
+        );
+        let source_file_a = install_complete_source(&core, &meta_a, &payload_a);
+        let source_file_b = install_complete_source(&core, &meta_b, &payload_b);
+        let key_a = SourceCache::entry_key(&meta_a);
+        let key_b = SourceCache::entry_key(&meta_b);
+        assert!(!core.workspace_files.contains(&key_a));
+
+        core.open_source("ws-a").unwrap();
+        assert_eq!(core.workspace_files.tier_of(&key_a), Some(WorkspaceTier::Ram));
+        core.open_source("ws-b").unwrap();
+        // Second open exceeds the RAM budget -> LRU entry a spills to temp.
+        assert_eq!(core.workspace_files.tier_of(&key_a), Some(WorkspaceTier::Temp));
+        assert_eq!(core.workspace_files.tier_of(&key_b), Some(WorkspaceTier::Ram));
+        assert_eq!(
+            core.workspace_files.ram_used_bytes(),
+            payload_b.len() as u64
+        );
+        assert!(core.workspace_files.ram_used_bytes() <= workspace_budget);
+        assert_eq!(core.workspace_files.temp_used_bytes(), one);
+        assert_eq!(core.workspace_files.temp_file_count(), 1);
+        assert_eq!(tree_bytes(core.workspace_files.temp_dir()), one);
+        assert_eq!(
+            core.workspace_files.read_range(&key_a, 0, 4).unwrap(),
+            b"RIFF"
+        );
+
+        // Workspace reads/decodes continue from RAM + temp even after the
+        // original source files are gone (no re-download, no re-prepare).
+        fs::remove_file(&source_file_a).unwrap();
+        fs::remove_file(&source_file_b).unwrap();
+        assert!(core.decode_chunk("ws-a", 0).is_some());
+        assert!(core.decode_chunk("ws-b", 0).is_some());
+        assert_eq!(core.pcm_window("ws-a", 0, 64).unwrap().frames, 64);
+
+        // Temp failure is reported with a clear code and leaves open/source
+        // metadata intact; the other workspace file keeps working.
+        let temp_path = fs::read_dir(core.workspace_files.temp_dir())
+            .unwrap()
+            .flatten()
+            .next()
+            .map(|e| e.path())
+            .unwrap();
+        fs::remove_file(&temp_path).unwrap();
+        let err = core.pcm_window("ws-a", 48000, 48064).unwrap_err();
+        assert_eq!(err.code, "workspace_temp_corrupt");
+        assert!(err.message.contains(&key_a), "context missing: {}", err.message);
+        assert!(core.get_open("ws-a").is_some(), "source open state must survive");
+        assert!(core.decode_chunk("ws-b", 0).is_some(), "other file still readable");
+
+        core.release_source("ws-a");
+        assert!(!core.workspace_files.contains(&key_a));
+        assert!(core.workspace_files.contains(&key_b));
+        core.release_all();
+        assert_eq!(core.workspace_files.entry_count(), 0);
+        assert_eq!(core.workspace_files.ram_used_bytes(), 0);
+        assert_eq!(core.workspace_files.temp_used_bytes(), 0);
+        assert_eq!(tree_files(core.workspace_files.temp_dir()), 0);
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn download_chunk_populates_workspace_cache_for_partial_and_complete_sources() {
+        use crate::audio_editor::source::MIN_CHUNK_SIZE;
+        use crate::audio_editor::workspace_cache::WorkspaceTier;
+        let (root, cache) = temp_dirs("ws_download");
+        let payload = wav_bytes(48000, 2, 22.0, 440.0);
+        assert!(payload.len() as u64 > MIN_CHUNK_SIZE);
+        let md5 = md5_hex(&payload);
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let base_url = format!("http://127.0.0.1:{port}");
+        let payload_srv = payload.clone();
+        let server_thread = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok(Some(req)) = server.recv_timeout(Duration::from_secs(5)) else {
+                    break;
+                };
+                let range = req
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case("range"))
+                    .map(|h| h.value.as_str().to_string())
+                    .unwrap_or_default();
+                let rest = range.trim_start_matches("bytes=");
+                let (s, e) = rest.split_once('-').unwrap();
+                let start: usize = s.parse().unwrap();
+                let end: usize = e.parse().unwrap();
+                let slice = payload_srv[start..=end].to_vec();
+                let resp = tiny_http::Response::from_data(slice)
+                    .with_status_code(206)
+                    .with_header(
+                        tiny_http::Header::from_bytes(
+                            &b"Content-Range"[..],
+                            format!("bytes {start}-{end}/{}", payload_srv.len()).as_bytes(),
+                        )
+                        .unwrap(),
+                    );
+                let _ = req.respond(resp);
+            }
+        });
+        let meta = SourceMeta {
+            file_id: "ws-dl".into(),
+            name: "dl.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5,
+        };
+        let core = AudioEditorCore::new(root.clone(), cache.clone());
+        let key = SourceCache::entry_key(&meta);
+        let chunk_len = MIN_CHUNK_SIZE as usize;
+        let first = core
+            .download_chunk_with_base(&meta, Some(MIN_CHUNK_SIZE), 0, "tok", &base_url)
+            .await
+            .unwrap();
+        assert!(!first.complete);
+        assert_eq!(core.workspace_files.tier_of(&key), Some(WorkspaceTier::Ram));
+        assert_eq!(
+            core.workspace_files.read_range(&key, 0, chunk_len).unwrap(),
+            payload[..chunk_len]
+        );
+        // Partial open reads metadata + chunk 0 straight from the workspace file.
+        let partial = core.open_source("ws-dl").unwrap();
+        assert_eq!(partial.format, "wav");
+        assert!(core.decode_chunk("ws-dl", 0).is_some());
+
+        let second = core
+            .download_chunk_with_base(&meta, Some(MIN_CHUNK_SIZE), 1, "tok", &base_url)
+            .await
+            .unwrap();
+        assert!(second.complete);
+        assert_eq!(core.workspace_files.read_all(&key).unwrap(), payload);
+        assert!(core.decode_chunk("ws-dl", 1).is_some());
+        // Complete open reuses the already-loaded workspace entry.
+        let full = core.open_source("ws-dl").unwrap();
+        assert_eq!(full.duration_frames, partial.duration_frames);
+        core.release_all();
+        assert_eq!(core.workspace_files.entry_count(), 0);
+        assert_eq!(tree_files(core.workspace_files.temp_dir()), 0);
+        server_thread.join().unwrap();
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    fn install_large_sparse_wav(
+        core: &AudioEditorCore,
+        id: &str,
+        file_bytes: u64,
+    ) -> SourceMeta {
+        let meta = SourceMeta {
+            file_id: id.into(),
+            name: format!("{id}.wav"),
+            size_bytes: file_bytes,
+            md5: String::new(),
+        };
+        let prepared = core.prepare(&meta, None).unwrap();
+        let data_len = (file_bytes - 44) as u32;
+        let channels = 1u16;
+        let sample_rate = 48000u32;
+        let block_align = channels * 2;
+        let mut header = Vec::with_capacity(44);
+        header.extend_from_slice(b"RIFF");
+        header.extend_from_slice(&(36 + data_len).to_le_bytes());
+        header.extend_from_slice(b"WAVE");
+        header.extend_from_slice(b"fmt ");
+        header.extend_from_slice(&16u32.to_le_bytes());
+        header.extend_from_slice(&1u16.to_le_bytes());
+        header.extend_from_slice(&channels.to_le_bytes());
+        header.extend_from_slice(&sample_rate.to_le_bytes());
+        header.extend_from_slice(&(sample_rate * u32::from(block_align)).to_le_bytes());
+        header.extend_from_slice(&block_align.to_le_bytes());
+        header.extend_from_slice(&16u16.to_le_bytes());
+        header.extend_from_slice(b"data");
+        header.extend_from_slice(&data_len.to_le_bytes());
+        {
+            use std::io::{Seek, SeekFrom};
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .open(&prepared.path)
+                .unwrap();
+            file.seek(SeekFrom::Start(0)).unwrap();
+            file.write_all(&header).unwrap();
+        }
+        let mut sidecar = PathBuf::from(&prepared.path);
+        let mut os = sidecar.as_os_str().to_os_string();
+        os.push(".chunks");
+        sidecar = PathBuf::from(os);
+        let bitmap = serde_json::json!({
+            "version": 1,
+            "chunkSize": prepared.chunk_size,
+            "chunkCount": prepared.chunk_count,
+            "sizeBytes": meta.size_bytes,
+            "md5": "",
+            "done": (0..prepared.chunk_count).collect::<Vec<u32>>(),
+        });
+        fs::write(sidecar, serde_json::to_vec(&bitmap).unwrap()).unwrap();
+        let done = core.prepare(&meta, None).unwrap();
+        assert!(done.complete);
+        meta
+    }
+
+    /// Acceptance (run explicitly): load 900 MiB of real workspace files
+    /// through the default 700 MiB RAM budget; verify RAM cap, temp spill,
+    /// transparent temp reads/decodes without source files, and cleanup.
+    /// `cargo test --manifest-path src-tauri/Cargo.toml --lib audio_editor::tests::acceptance_workspace_files_700mb_ram_temp -- --ignored --nocapture --test-threads=1`
+    #[test]
+    #[ignore]
+    fn acceptance_workspace_files_700mb_ram_temp() {
+        use crate::audio_editor::workspace_cache::{
+            WorkspaceTier, DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES,
+        };
+        use std::time::Instant;
+        let file_size = 300u64 * 1024 * 1024; // 300 MiB each, 3 files = 900 MiB
+        let (root, cache) = temp_dirs("ws_accept_700");
+        let core = AudioEditorCore::new(root.clone(), cache.clone());
+        assert_eq!(
+            core.workspace_files.ram_budget_bytes(),
+            DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES
+        );
+        let ids = ["ws-big-1", "ws-big-2", "ws-big-3"];
+        let metas: Vec<SourceMeta> = ids
+            .iter()
+            .map(|id| install_large_sparse_wav(&core, id, file_size))
+            .collect();
+        let keys: Vec<String> = metas
+            .iter()
+            .map(|meta| SourceCache::entry_key(meta))
+            .collect();
+        let (baseline_ws, _) = process_memory_bytes();
+        for (id, _meta) in ids.iter().zip(metas.iter()) {
+            let started = Instant::now();
+            let info = core.open_source(id).unwrap();
+            assert_eq!(info.size_bytes, file_size);
+            eprintln!(
+                "open {id}: elapsed={} ms workspace ram={} B temp={} B entries={}",
+                started.elapsed().as_millis(),
+                core.workspace_files.ram_used_bytes(),
+                core.workspace_files.temp_used_bytes(),
+                core.workspace_files.entry_count()
+            );
+        }
+        let (loaded_ws, peak_ws) = process_memory_bytes();
+        let ram_used = core.workspace_files.ram_used_bytes();
+        let temp_used = core.workspace_files.temp_used_bytes();
+        let actual_temp = tree_bytes(core.workspace_files.temp_dir());
+        let (temp_dir_meta_len, temp_files) = {
+            let mut len = 0u64;
+            let mut count = 0usize;
+            for entry in fs::read_dir(core.workspace_files.temp_dir())
+                .unwrap()
+                .flatten()
+            {
+                if entry.path().is_file() {
+                    len += entry.metadata().unwrap().len();
+                    count += 1;
+                }
+            }
+            (len, count)
+        };
+        eprintln!(
+            "ACCEPTANCE loaded: files={} total_loaded_bytes={} ram_budget={} ram_used={} temp_used={} entries={} tiers=[{:?},{:?},{:?}] actual_temp_bytes={} actual_temp_metadata_bytes={} temp_files={} baseline_rss={} MiB loaded_rss={} MiB peak_rss={} MiB",
+            3,
+            file_size * 3,
+            DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES,
+            ram_used,
+            temp_used,
+            core.workspace_files.entry_count(),
+            core.workspace_files.tier_of(&keys[0]),
+            core.workspace_files.tier_of(&keys[1]),
+            core.workspace_files.tier_of(&keys[2]),
+            actual_temp,
+            temp_dir_meta_len,
+            temp_files,
+            baseline_ws / (1024 * 1024),
+            loaded_ws / (1024 * 1024),
+            peak_ws / (1024 * 1024),
+        );
+        assert_eq!(core.workspace_files.tier_of(&keys[0]), Some(WorkspaceTier::Temp));
+        assert_eq!(core.workspace_files.tier_of(&keys[1]), Some(WorkspaceTier::Ram));
+        assert_eq!(core.workspace_files.tier_of(&keys[2]), Some(WorkspaceTier::Ram));
+        assert!(ram_used <= DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES);
+        assert_eq!(ram_used, 2 * file_size);
+        assert_eq!(temp_used, file_size);
+        assert_eq!(actual_temp, file_size);
+        assert_eq!(temp_files, 1);
+        // Transparent range read from the temp tier.
+        let header = core.workspace_files.read_range(&keys[0], 0, 12).unwrap();
+        assert_eq!(&header[..4], b"RIFF");
+        let started = Instant::now();
+        let probe = core
+            .workspace_files
+            .read_range(&keys[0], 200 * 1024 * 1024, 4 * 1024 * 1024)
+            .unwrap();
+        let temp_read_ms = started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(probe.len(), 4 * 1024 * 1024);
+        assert!(probe.iter().all(|b| *b == 0));
+        // Remove the sparse drive-cache files: decode must still work from
+        // workspace RAM/temp (no re-download, no re-prepare).
+        for meta in &metas {
+            fs::remove_file(core.source_cache.source_path(meta)).unwrap();
+        }
+        let started = Instant::now();
+        let temp_chunk = core.decode_chunk(ids[0], 0).unwrap();
+        let temp_decode_ms = started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(temp_chunk.frames, 48000);
+        let ram_chunk = core.decode_chunk(ids[2], 0).unwrap();
+        assert_eq!(ram_chunk.frames, 48000);
+        let (after_decode_ws, _) = process_memory_bytes();
+        eprintln!(
+            "ACCEPTANCE read/decode after deleting source files: temp_range_4MiB_ms={:.2} temp_decode_chunk_ms={:.2} pcm_ram_bytes={} rss_after_decode={} MiB",
+            temp_read_ms,
+            temp_decode_ms,
+            core.pcm_mem.lock().unwrap().used_bytes(),
+            after_decode_ws / (1024 * 1024)
+        );
+        core.release_all();
+        assert_eq!(core.workspace_files.entry_count(), 0);
+        assert_eq!(core.workspace_files.ram_used_bytes(), 0);
+        assert_eq!(core.workspace_files.temp_used_bytes(), 0);
+        assert_eq!(tree_files(core.workspace_files.temp_dir()), 0);
+        assert_eq!(tree_bytes(core.workspace_files.temp_dir()), 0);
+        eprintln!(
+            "ACCEPTANCE cleanup: entries={} ram={} B temp={} B temp_files={}",
+            core.workspace_files.entry_count(),
+            core.workspace_files.ram_used_bytes(),
+            core.workspace_files.temp_used_bytes(),
+            tree_files(core.workspace_files.temp_dir())
         );
         let _ = fs::remove_dir_all(root.parent().unwrap());
     }

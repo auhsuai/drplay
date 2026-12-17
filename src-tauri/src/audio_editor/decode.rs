@@ -5,7 +5,6 @@
 //! is requested in 1-second frame-aligned chunks: seek to the nearest packet
 //! at/before the chunk start, decode forward and trim to the exact frame.
 
-use std::fs::File;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +20,7 @@ use symphonia::core::probe::{Hint, ProbeResult};
 use symphonia::core::units::Time;
 
 use super::source::AeError;
+use super::workspace_cache::{WorkspaceFile, WorkspaceReader};
 
 pub const PEAK_BASE_FRAMES: u64 = 256;
 
@@ -77,19 +77,23 @@ pub fn format_from_extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn build_hint(path: &Path) -> Hint {
+fn build_hint_name(name: &str) -> Hint {
     let mut hint = Hint::new();
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+    if let Some(ext) = Path::new(name).extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
     hint
 }
 
 pub(crate) fn open_reader(path: &Path) -> Result<ProbeResult, AeError> {
-    let file = File::open(path)
-        .map_err(|e| AeError::new("io", format!("open audio source: {e}")))?;
-    let mss = MediaSourceStream::new(Box::new(file), MediaSourceStreamOptions::default());
-    let hint = build_hint(path);
+    let source = WorkspaceFile::from_path(path)?;
+    open_reader_from_workspace(&source)
+}
+
+fn open_reader_from_workspace(source: &WorkspaceFile) -> Result<ProbeResult, AeError> {
+    let reader = source.open_reader()?;
+    let mss = MediaSourceStream::new(Box::new(reader), MediaSourceStreamOptions::default());
+    let hint = build_hint_name(source.name());
     let options = FormatOptions {
         prebuild_seek_index: true,
         seek_index_fill_rate: 1,
@@ -130,7 +134,8 @@ pub fn open_source(
     size_bytes: u64,
     md5: &str,
 ) -> Result<SourceFormatInfo, AeError> {
-    open_source_details(path, size_bytes, md5).map(|(info, _)| info)
+    let source = WorkspaceFile::from_path(path)?;
+    open_source_details_from_workspace(&source, size_bytes, md5).map(|(info, _)| info)
 }
 
 pub fn open_source_details(
@@ -138,13 +143,22 @@ pub fn open_source_details(
     size_bytes: u64,
     md5: &str,
 ) -> Result<(SourceFormatInfo, Vec<SeekAnchor>), AeError> {
-    let parsed = parse_container(path);
-    let probe = open_reader(path)?;
+    let source = WorkspaceFile::from_path(path)?;
+    open_source_details_from_workspace(&source, size_bytes, md5)
+}
+
+pub fn open_source_details_from_workspace(
+    source: &WorkspaceFile,
+    size_bytes: u64,
+    md5: &str,
+) -> Result<(SourceFormatInfo, Vec<SeekAnchor>), AeError> {
+    let parsed = parse_container(source);
+    let probe = open_reader_from_workspace(source)?;
     let track = pick_track(probe.format.as_ref())?;
     let format = if parsed.as_ref().map(|p| !p.format.is_empty()).unwrap_or(false) {
         parsed.as_ref().unwrap().format.clone()
     } else {
-        normalize_format_name("", path)
+        normalize_format_name("", source)
     };
     let sample_rate = track
         .codec_params
@@ -172,7 +186,7 @@ pub fn open_source_details(
     let duration_frames = if duration_frames > 0 {
         duration_frames
     } else {
-        let parsed_duration = parse_container(path)
+        let parsed_duration = parse_container(source)
             .and_then(|p| p.duration_frames)
             .unwrap_or(0);
         let top_bucket_end = anchors
@@ -196,7 +210,7 @@ pub fn open_source_details(
     Ok((info, anchors))
 }
 
-fn normalize_format_name(short_name: &str, path: &Path) -> String {
+fn normalize_format_name(short_name: &str, source: &WorkspaceFile) -> String {
     let lower = short_name.to_ascii_lowercase();
     if lower.contains("wav") || lower.contains("riff") {
         "wav".into()
@@ -207,7 +221,7 @@ fn normalize_format_name(short_name: &str, path: &Path) -> String {
     } else if lower.contains("mp4") || lower.contains("m4a") || lower.contains("isom") {
         "m4a".into()
     } else {
-        let ext = format_from_extension(path);
+        let ext = source.extension();
         if ext.is_empty() {
             lower
         } else {
@@ -218,24 +232,31 @@ fn normalize_format_name(short_name: &str, path: &Path) -> String {
 
 /// Build the explicit seek index for a source. Returns entries sorted by frame.
 pub fn build_seek_index(path: &Path) -> Vec<SeekAnchor> {
-    parse_container(path).map(|p| p.anchors).unwrap_or_default()
+    match WorkspaceFile::from_path(path) {
+        Ok(source) => parse_container(&source)
+            .map(|p| p.anchors)
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
 
-fn parse_container(path: &Path) -> Option<ParsedContainer> {
-    match format_from_extension(path).as_str() {
-        "wav" | "wave" => parse_wav(path),
-        "flac" => parse_flac(path),
-        "mp3" => parse_mp3(path),
-        "m4a" | "mp4" | "aac" => parse_m4a(path),
+fn parse_container(source: &WorkspaceFile) -> Option<ParsedContainer> {
+    match source.extension().as_str() {
+        "wav" | "wave" => parse_wav(source),
+        "flac" => parse_flac(source),
+        "mp3" => parse_mp3_file(source),
+        "m4a" | "mp4" | "aac" => parse_m4a(source),
         _ => {
             // Sniff magic bytes as a fallback.
-            let head = std::fs::read(path).ok()?;
+            let head = source
+                .read_range(0, source.len().min(64) as usize)
+                .ok()?;
             if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WAVE") {
-                parse_wav(path)
+                parse_wav(source)
             } else if head.starts_with(b"fLaC") {
-                parse_flac(path)
+                parse_flac(source)
             } else if head.len() > 8 && &head[4..8] == b"ftyp" {
-                parse_m4a(path)
+                parse_m4a(source)
             } else {
                 None
             }
@@ -262,9 +283,9 @@ fn read_u64_be(b: &[u8], o: usize) -> Option<u64> {
     Some(u64::from_be_bytes(b.get(o..o + 8)?.try_into().ok()?))
 }
 
-fn parse_wav(path: &Path) -> Option<ParsedContainer> {
-    let mut file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
+fn parse_wav(source: &WorkspaceFile) -> Option<ParsedContainer> {
+    let mut file = source.open_reader().ok()?;
+    let len = source.len();
     use std::io::{Read, Seek, SeekFrom};
     let mut header = vec![0u8; len.min(1024 * 1024) as usize];
     file.read_exact(&mut header).ok()?;
@@ -319,9 +340,9 @@ fn parse_wav(path: &Path) -> Option<ParsedContainer> {
     })
 }
 
-fn parse_flac(path: &Path) -> Option<ParsedContainer> {
-    let file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
+fn parse_flac(source: &WorkspaceFile) -> Option<ParsedContainer> {
+    let file = source.open_reader().ok()?;
+    let len = source.len();
     use std::io::{Read, Seek, SeekFrom};
     let mut file = file;
     let mut magic = [0u8; 4];
@@ -465,10 +486,16 @@ fn mp3_header(data: &[u8], off: usize) -> Option<(u32, u32, u32, u32, usize)> {
     Some((sample_rate, channels, samples_per_frame, bitrate_bps, frame_len))
 }
 
+#[cfg(test)]
 fn parse_mp3(path: &Path) -> Option<ParsedContainer> {
+    let source = WorkspaceFile::from_path(path).ok()?;
+    parse_mp3_file(&source)
+}
+
+fn parse_mp3_file(source: &WorkspaceFile) -> Option<ParsedContainer> {
     use std::io::{Read, Seek, SeekFrom};
-    let mut file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
+    let mut file = source.open_reader().ok()?;
+    let len = source.len();
     // Skip ID3v2 if present.
     let mut pos = 0u64;
     let mut id3 = [0u8; 10];
@@ -558,7 +585,7 @@ struct Mp4Box {
     body_len: u64,
 }
 
-fn read_at(file: &mut File, offset: u64, len: usize) -> Option<Vec<u8>> {
+fn read_at(file: &mut WorkspaceReader, offset: u64, len: usize) -> Option<Vec<u8>> {
     use std::io::{Read, Seek, SeekFrom};
     file.seek(SeekFrom::Start(offset)).ok()?;
     let mut buf = vec![0u8; len];
@@ -566,7 +593,7 @@ fn read_at(file: &mut File, offset: u64, len: usize) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-fn read_mp4_box(file: &mut File, offset: u64, parent_end: u64) -> Option<Mp4Box> {
+fn read_mp4_box(file: &mut WorkspaceReader, offset: u64, parent_end: u64) -> Option<Mp4Box> {
     if offset.checked_add(8)? > parent_end {
         return None;
     }
@@ -595,7 +622,7 @@ fn read_mp4_box(file: &mut File, offset: u64, parent_end: u64) -> Option<Mp4Box>
     })
 }
 
-fn mp4_child_boxes(file: &mut File, start: u64, end: u64) -> Vec<Mp4Box> {
+fn mp4_child_boxes(file: &mut WorkspaceReader, start: u64, end: u64) -> Vec<Mp4Box> {
     let mut out = Vec::new();
     let mut offset = start;
     while let Some(info) = read_mp4_box(file, offset, end) {
@@ -635,9 +662,9 @@ impl Mp4SampleSizes {
     }
 }
 
-fn parse_m4a(path: &Path) -> Option<ParsedContainer> {
-    let mut file = File::open(path).ok()?;
-    let file_len = file.metadata().ok()?.len();
+fn parse_m4a(source: &WorkspaceFile) -> Option<ParsedContainer> {
+    let mut file = source.open_reader().ok()?;
+    let file_len = source.len();
 
     // Only box headers are read until the moov box is located; mdat payload
     // is never loaded into RAM.
@@ -927,7 +954,16 @@ pub fn decode_range(
     start_frame: u64,
     frame_count: usize,
 ) -> Result<DecodedChunk, AeError> {
-    let probe = open_reader(path)?;
+    let source = WorkspaceFile::from_path(path)?;
+    decode_range_from_workspace(&source, start_frame, frame_count)
+}
+
+fn decode_range_from_workspace(
+    source: &WorkspaceFile,
+    start_frame: u64,
+    frame_count: usize,
+) -> Result<DecodedChunk, AeError> {
+    let probe = open_reader_from_workspace(source)?;
     let mut format = probe.format;
     let track = pick_track(format.as_ref())?;
     let track_id = track.id;
@@ -941,7 +977,7 @@ pub fn decode_range(
     // correctly; skip forward by timestamp when copying, never decode from
     // frame 0.
     let lossy = matches!(
-        format_from_extension(path).as_str(),
+        source.extension().as_str(),
         "mp3" | "m4a" | "mp4" | "aac" | "ogg" | "opus"
     );
     let seek_target = if lossy {
@@ -972,13 +1008,13 @@ pub fn decode_range(
         }
         Err(SymphoniaError::ResetRequired) => {
             // Re-probe after a container reset; fall back to decoding from start.
-            let probe = open_reader(path)?;
+            let probe = open_reader_from_workspace(source)?;
             format = probe.format;
             start_cursor = 0;
         }
         Err(_) => {
             // Unseekable source: restart from frame 0 (bounded fallback).
-            let probe = open_reader(path)?;
+            let probe = open_reader_from_workspace(source)?;
             format = probe.format;
             start_cursor = 0;
         }
@@ -1088,8 +1124,17 @@ pub fn decode_one_second_chunk(
     chunk_index: u64,
     sample_rate: u32,
 ) -> Result<DecodedChunk, AeError> {
+    let source = WorkspaceFile::from_path(path)?;
+    decode_one_second_chunk_from_workspace(&source, chunk_index, sample_rate)
+}
+
+pub fn decode_one_second_chunk_from_workspace(
+    source: &WorkspaceFile,
+    chunk_index: u64,
+    sample_rate: u32,
+) -> Result<DecodedChunk, AeError> {
     let start = chunk_index.saturating_mul(u64::from(sample_rate));
-    decode_range(path, start, sample_rate as usize)
+    decode_range_from_workspace(source, start, sample_rate as usize)
 }
 
 #[cfg(test)]
