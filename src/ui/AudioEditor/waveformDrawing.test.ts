@@ -804,7 +804,9 @@ describe("playhead handle geometry and drawing", () => {
   });
 });
 
-const SELECTION_FILL = "#abe7ff";
+const SELECTION_FILL = "#ffffff";
+const SELECTION_ALPHA = 0.35;
+const RULER_BAND_ALPHA = 0.4;
 
 function drawWaveformWithSelection(
   selection: {
@@ -828,6 +830,14 @@ function drawWaveformWithSelection(
     selection,
   });
   return ops;
+}
+
+function isSelectionFill(op: DrawOp, alpha: number): boolean {
+  return (
+    op.op === "fillRect" &&
+    op.style === SELECTION_FILL &&
+    Math.abs(op.alpha - alpha) < 1e-9
+  );
 }
 
 function gridOps(ops: DrawOp[], alpha: number): DrawOp[] {
@@ -960,21 +970,22 @@ describe("adaptive waveform gridlines", () => {
   });
 });
 
-describe("time selection overlay and ruler band (auda)", () => {
+describe("time selection overlay and ruler band (white)", () => {
   const phView = { framesPerPixel: 600, viewStartFrame: 0n };
 
-  it("paints the light selection overlay above clip bodies and below waveform ink", () => {
+  it("paints the white selection overlay above clip bodies and below waveform ink", () => {
     const ops = drawWaveformWithSelection({
       startFrame: 50000n,
       endFrame: 150000n,
       trackIds: ["t1"],
     });
-    const overlayIndex = ops.findIndex(
-      (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
+    const overlayIndex = ops.findIndex((op) =>
+      isSelectionFill(op, SELECTION_ALPHA),
     );
     expect(overlayIndex).toBeGreaterThan(-1);
     expect(ops[overlayIndex]).toMatchObject({
-      alpha: 0.3,
+      style: "#ffffff",
+      alpha: SELECTION_ALPHA,
       x: 50,
       y: 0,
       w: 100,
@@ -1012,7 +1023,9 @@ describe("time selection overlay and ruler band (auda)", () => {
       { startFrame: 120000n, endFrame: 120000n, trackIds: ["t1"] },
     ]) {
       const ops = drawWaveformWithSelection(selection);
-      expect(ops.some((op) => op.style === SELECTION_FILL)).toBe(false);
+      expect(ops.some((op) => isSelectionFill(op, SELECTION_ALPHA))).toBe(
+        false,
+      );
     }
   });
 
@@ -1022,16 +1035,17 @@ describe("time selection overlay and ruler band (auda)", () => {
       endFrame: 150000n,
       trackIds: ["t1", "t2", "t3"],
     });
-    const allOverlays = allTracks.filter(
-      (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
+    const allOverlays = allTracks.filter((op) =>
+      isSelectionFill(op, SELECTION_ALPHA),
     );
     expect(allOverlays).toHaveLength(1);
     expect(allOverlays[0]).toMatchObject({
+      style: "#ffffff",
       x: 50,
       y: 0,
       w: 100,
       h: 288,
-      alpha: 0.3,
+      alpha: SELECTION_ALPHA,
     });
     const mutedBars = allTracks
       .map((op, index) => ({ op, index }))
@@ -1044,8 +1058,8 @@ describe("time selection overlay and ruler band (auda)", () => {
           op.w < 20,
       );
     expect(mutedBars.length).toBeGreaterThan(0);
-    const overlayIndex = allTracks.findIndex(
-      (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
+    const overlayIndex = allTracks.findIndex((op) =>
+      isSelectionFill(op, SELECTION_ALPHA),
     );
     for (const { op, index } of mutedBars) {
       expect(op.alpha).toBe(1);
@@ -1057,8 +1071,8 @@ describe("time selection overlay and ruler band (auda)", () => {
       endFrame: 150000n,
       trackIds: ["t1", "t2"],
     });
-    const twoOverlays = twoTracks.filter(
-      (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
+    const twoOverlays = twoTracks.filter((op) =>
+      isSelectionFill(op, SELECTION_ALPHA),
     );
     expect(twoOverlays).toHaveLength(1);
     expect(twoOverlays[0]).toMatchObject({ x: 50, y: 0, w: 100, h: 192 });
@@ -1135,18 +1149,40 @@ describe("time selection overlay and ruler band (auda)", () => {
       lanesTop: 0,
       selection: { startFrame: 50000n, endFrame: 150000n, trackIds: ["t1"] },
     });
-    expect(
-      ops.some((op) => op.op === "fillRect" && op.style === SELECTION_FILL),
-    ).toBe(false);
+    expect(ops.some((op) => isSelectionFill(op, SELECTION_ALPHA))).toBe(false);
     const edges = ops.filter(
       (op) =>
         op.op === "fillRect" &&
-        op.style === "#7eb1ff" &&
+        op.style === "#ffffff" &&
         op.alpha === 1 &&
         op.w === 1,
     );
     expect(edges.map((op) => op.x)).toEqual([50, 149]);
     expect(edges.every((op) => op.y === 0 && op.h === 96)).toBe(true);
+    expect(
+      ops.some((op) => op.op === "fillRect" && op.style === "#7eb1ff"),
+    ).toBe(false);
+
+    const cleared = createRecordingContext();
+    drawClipLayer({
+      ctx: cleared.ctx,
+      width: 900,
+      height: 288,
+      edl: colorEdl(),
+      view: colorsView,
+      trackHeight: 96,
+      lanesTop: 0,
+      selection: null,
+    });
+    expect(
+      cleared.ops.some(
+        (op) =>
+          op.op === "fillRect" &&
+          op.style === "#ffffff" &&
+          op.alpha === 1 &&
+          op.w === 1,
+      ),
+    ).toBe(false);
   });
 
   it("draws the ruler band at the shared pixel span under the white playhead handle and updates with preview spans", () => {
@@ -1156,16 +1192,17 @@ describe("time selection overlay and ruler band (auda)", () => {
       endFrame: 108000n,
       trackIds: ["271_dub"],
     });
-    const bandIndex = ops.findIndex(
-      (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
+    const bandIndex = ops.findIndex((op) =>
+      isSelectionFill(op, RULER_BAND_ALPHA),
     );
     expect(bandIndex).toBeGreaterThan(-1);
     expect(ops[bandIndex]).toMatchObject({
+      style: "#ffffff",
       x: 60,
       y: 14,
       w: 120,
       h: 14,
-      alpha: 0.3,
+      alpha: RULER_BAND_ALPHA,
     });
     const handleIndex = ops.findIndex(
       (op) => op.op === "fill" && op.style === "#ffffff",
@@ -1179,27 +1216,52 @@ describe("time selection overlay and ruler band (auda)", () => {
       endFrame: 120000n,
       trackIds: ["271_dub"],
     });
-    const resizedBand = resized.ops.find(
-      (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
+    const resizedBand = resized.ops.find((op) =>
+      isSelectionFill(op, RULER_BAND_ALPHA),
     );
     expect(resizedBand).toMatchObject({ x: 100, y: 14, w: 100, h: 14 });
 
     const none = createRecordingContext();
     drawPlayheadHandleLayer(none.ctx, 900, 28, phView, 86400n, null);
-    expect(
-      none.ops.some(
-        (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
-      ),
-    ).toBe(false);
+    expect(none.ops.some((op) => isSelectionFill(op, RULER_BAND_ALPHA))).toBe(
+      false,
+    );
     const invalid = createRecordingContext();
     drawPlayheadHandleLayer(invalid.ctx, 900, 28, phView, 86400n, {
       startFrame: 120000n,
       endFrame: 120000n,
     });
     expect(
-      invalid.ops.some(
-        (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
-      ),
+      invalid.ops.some((op) => isSelectionFill(op, RULER_BAND_ALPHA)),
     ).toBe(false);
+  });
+
+  it("draws the white ruler band at the exact same pixel span as the waveform overlay", () => {
+    const selection = {
+      startFrame: 36000n,
+      endFrame: 108000n,
+      trackIds: ["t1", "t2", "t3"],
+    };
+    const overlayOps = drawWaveformWithSelection(selection, phView);
+    const overlay = overlayOps.find((op) =>
+      isSelectionFill(op, SELECTION_ALPHA),
+    );
+    expect(overlay).toMatchObject({
+      style: "#ffffff",
+      x: 60,
+      w: 120,
+      alpha: SELECTION_ALPHA,
+    });
+    const { ctx, ops: rulerOps } = createRecordingContext();
+    drawPlayheadHandleLayer(ctx, 900, 28, phView, 86400n, selection);
+    const band = rulerOps.find((op) => isSelectionFill(op, RULER_BAND_ALPHA));
+    expect(band).toMatchObject({
+      style: "#ffffff",
+      x: overlay?.x,
+      w: overlay?.w,
+      y: 14,
+      h: 14,
+      alpha: RULER_BAND_ALPHA,
+    });
   });
 });

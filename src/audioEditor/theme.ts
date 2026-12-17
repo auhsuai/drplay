@@ -19,7 +19,7 @@ export const AUDIO_EDITOR_COLORS = {
   waveformSelected: "#201f32",
   clipHeaderNormal: "#595b90",
   clipHeaderSelected: "#9996fc",
-  selectionHighlight: "#abe7ff",
+  selectionHighlight: "#ffffff",
   focusBorder: "#7eb1ff",
   playhead: "#ffffff",
   snapGuide: "#fff200",
@@ -38,15 +38,16 @@ export const GRIDLINE_STYLE = {
   widthPx: 1,
 } as const;
 
-// Time-range selection overlay and ruler band, matching Audacity 4's
-// selection_highlight_color (#abe7ff) at 0.3 opacity (timelineSelRect and
-// TrackItemsContainer selectionRectangle); edges keep the focus border.
+// White time-range selection wash (like Audacity 4) so the selected span
+// lightens every track hue without a blue/purple cast; the ruler band shares
+// the same white color/span, and 1px edges stay crisp white. focusBorder stays
+// blue for the selected-track outline.
 export const TIME_SELECTION_STYLE = {
   overlayColor: AUDIO_EDITOR_COLORS.selectionHighlight,
-  overlayAlpha: 0.3,
-  rulerBandAlpha: 0.3,
+  overlayAlpha: 0.35,
+  rulerBandAlpha: 0.4,
   rulerBandTopRatio: 0.5,
-  edgeColor: AUDIO_EDITOR_COLORS.focusBorder,
+  edgeColor: AUDIO_EDITOR_COLORS.selectionHighlight,
   edgeWidthPx: 1,
 } as const;
 

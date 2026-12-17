@@ -264,15 +264,58 @@ describe("audio editor gridline style", () => {
 });
 
 describe("audio editor time selection style", () => {
-  it("uses the auda selection highlight color at 30% opacity for overlay and ruler band", () => {
+  it("uses a pure white selection overlay, ruler band and edges without blue cast", () => {
     expect(TIME_SELECTION_STYLE).toMatchObject({
-      overlayColor: "#abe7ff",
-      overlayAlpha: 0.3,
-      rulerBandAlpha: 0.3,
+      overlayColor: "#ffffff",
+      overlayAlpha: 0.35,
+      rulerBandAlpha: 0.4,
       rulerBandTopRatio: 0.5,
-      edgeColor: "#7eb1ff",
+      edgeColor: "#ffffff",
+      edgeWidthPx: 1,
     });
-    expect(AUDIO_EDITOR_COLORS.selectionHighlight).toBe("#abe7ff");
+    expect(AUDIO_EDITOR_COLORS.selectionHighlight).toBe("#ffffff");
+    expect(TIME_SELECTION_STYLE.overlayColor).toBe(
+      AUDIO_EDITOR_COLORS.selectionHighlight,
+    );
+    expect(TIME_SELECTION_STYLE.edgeColor).toBe(
+      TIME_SELECTION_STYLE.overlayColor,
+    );
+    expect(TIME_SELECTION_STYLE.edgeColor).not.toBe(
+      AUDIO_EDITOR_COLORS.focusBorder,
+    );
+    const channels = [1, 3, 5].map((i) =>
+      parseInt(TIME_SELECTION_STYLE.overlayColor.slice(i, i + 2), 16),
+    );
+    expect(channels).toEqual([255, 255, 255]);
+    expect(TIME_SELECTION_STYLE.overlayAlpha).toBeGreaterThanOrEqual(0.3);
+    expect(TIME_SELECTION_STYLE.rulerBandAlpha).toBeGreaterThanOrEqual(0.3);
+    expect(AUDIO_EDITOR_COLORS.focusBorder).toBe("#7eb1ff");
+  });
+
+  it("brightens every track clip toward white with a neutral overlay blend", () => {
+    for (const color of TRACK_COLOR_PALETTE) {
+      for (const level of LEVELS) {
+        const style = getTrackLevelStyle(color, level);
+        const composited = blendHex(
+          TIME_SELECTION_STYLE.overlayColor,
+          style.clipBackground,
+          TIME_SELECTION_STYLE.overlayAlpha,
+        );
+        expect(luminance(composited)).toBeGreaterThan(
+          luminance(style.clipBackground) + 0.1,
+        );
+        const bg = hexToRgb(style.clipBackground);
+        const out = hexToRgb(composited);
+        for (let channel = 0; channel < 3; channel++) {
+          expect(out[channel]).toBe(
+            Math.round(
+              (bg[channel] ?? 0) * (1 - TIME_SELECTION_STYLE.overlayAlpha) +
+                255 * TIME_SELECTION_STYLE.overlayAlpha,
+            ),
+          );
+        }
+      }
+    }
   });
 });
 
