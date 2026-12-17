@@ -703,18 +703,17 @@ export function joinCheck(edl: Edl, clipIds: readonly string[]): JoinCheck {
         reason: "Clip source offsets are not continuous; cannot join",
       };
     }
-    if (prev.color.toLowerCase() !== cur.color.toLowerCase()) {
-      return {
-        ok: false,
-        reason: "Clips must have the same color to join",
-      };
-    }
   }
   let totalDuration = 0n;
   for (const clip of clips) totalDuration += clip.durationFrames;
+  const ownerTrack = findTrack(edl, first.trackId);
   return {
     ok: true,
-    clip: { ...first, durationFrames: totalDuration },
+    clip: {
+      ...first,
+      color: ownerTrack?.color ?? first.color,
+      durationFrames: totalDuration,
+    },
     removedIds: clips.slice(1).map((c) => c.id),
   };
 }

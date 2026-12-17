@@ -25,6 +25,11 @@ import {
 import { buildEpisodeEdl } from "./project";
 import { createSampleEdl } from "./sampleProject";
 import { TRACK_COLOR_PALETTE } from "./trackColors";
+import {
+  createProjectDocument,
+  parseProjectDocument,
+  projectDocumentToState,
+} from "./projectStore";
 import type { EpisodeFile } from "./episodeScan";
 import type { OpenSourceInfo } from "./native";
 
@@ -302,12 +307,16 @@ describe("clip source color survives editing", () => {
   });
 });
 
-describe("join respects clip source colors", () => {
-  function pair(secondColor: string): Edl {
+describe("join assigns the containing track color", () => {
+  function pair(
+    trackColor: string,
+    firstColor: string,
+    secondColor: string,
+  ): Edl {
     const base = makeEdl(
-      [makeTrack("t1", RED)],
+      [makeTrack("t1", trackColor)],
       [
-        makeClip("a", "t1", RED, {
+        makeClip("a", "t1", firstColor, {
           sourceId: "same-src",
           sourceName: "same.wav",
           startFrame: 0n,
@@ -327,31 +336,143 @@ describe("join respects clip source colors", () => {
     return base;
   }
 
-  it("merges same-color adjacent clips into one clip keeping that color", () => {
-    const base = pair(RED);
+  it("joins different-color clips and gives the result the containing track color", () => {
+    const base = pair(ORANGE, RED, ORANGE);
+    const check = joinCheck(base, ["a", "b"]);
+    expect(check.ok).toBe(true);
+    if (!check.ok) throw new Error("expected join to be allowed");
+    expect(check.clip).toMatchObject({
+      id: "a",
+      trackId: "t1",
+      color: ORANGE,
+      startFrame: 0n,
+      durationFrames: BigInt(SR * 2),
+      offsetFrames: 0n,
+    });
+    expect(check.removedIds).toEqual(["b"]);
+    const joined = joinClips(base, ["a", "b"]);
+    expect(joined.clips).toHaveLength(1);
+    expect(joined.clips[0]).toMatchObject({
+      id: "a",
+      trackId: "t1",
+      color: ORANGE,
+      startFrame: 0n,
+      durationFrames: BigInt(SR * 2),
+      offsetFrames: 0n,
+    });
+  });
+
+  it("uses the track color even when clips share a different source color", () => {
+    const base = pair(ORANGE, RED, RED);
+    const check = joinCheck(base, ["a", "b"]);
+    expect(check.ok).toBe(true);
+    if (!check.ok) throw new Error("expected join to be allowed");
+    expect(check.clip.color).toBe(ORANGE);
+    expect(joinClips(base, ["a", "b"]).clips[0]?.color).toBe(ORANGE);
+  });
+
+  it("keeps the track color when clips and track already share a color", () => {
+    const base = pair(RED, RED, RED);
     const check = joinCheck(base, ["a", "b"]);
     expect(check.ok).toBe(true);
     if (!check.ok) throw new Error("expected join to be allowed");
     expect(check.clip.color).toBe(RED);
     expect(check.clip.durationFrames).toBe(BigInt(SR * 2));
+    expect(joinClips(base, ["a", "b"]).clips[0]?.color).toBe(RED);
+  });
+
+  it("joins three adjacent different-color clips into one clip using the track color", () => {
+    const base = makeEdl(
+      [makeTrack("t1", YELLOW)],
+      [
+        makeClip("a", "t1", RED, {
+          sourceId: "same-src",
+          sourceName: "same.wav",
+          startFrame: 0n,
+          durationFrames: BigInt(SR),
+          offsetFrames: 0n,
+        }),
+        makeClip("b", "t1", ORANGE, {
+          sourceId: "same-src",
+          sourceName: "same.wav",
+          startFrame: BigInt(SR),
+          durationFrames: BigInt(SR),
+          offsetFrames: BigInt(SR),
+        }),
+        makeClip("c", "t1", BLUE, {
+          sourceId: "same-src",
+          sourceName: "same.wav",
+          startFrame: BigInt(SR * 2),
+          durationFrames: BigInt(SR),
+          offsetFrames: BigInt(SR * 2),
+        }),
+      ],
+    );
+    base.selectedClipIds = ["a", "b", "c"];
+    const check = joinCheck(base, ["a", "b", "c"]);
+    expect(check.ok).toBe(true);
+    if (!check.ok) throw new Error("expected join to be allowed");
+    expect(check.clip).toMatchObject({
+      id: "a",
+      color: YELLOW,
+      durationFrames: BigInt(SR * 3),
+      offsetFrames: 0n,
+    });
+    expect(check.removedIds).toEqual(["b", "c"]);
+    const joined = joinClips(base, ["a", "b", "c"]);
+    expect(joined.clips).toHaveLength(1);
+    expect(joined.clips[0]?.color).toBe(YELLOW);
+  });
+
+  it("falls back to the first clip color when the containing track is missing", () => {
+    const base = pair(ORANGE, RED, ORANGE);
+    base.tracks = [];
+    const check = joinCheck(base, ["a", "b"]);
+    expect(check.ok).toBe(true);
+    if (!check.ok) throw new Error("expected join to be allowed");
+    expect(check.clip.color).toBe(RED);
     const joined = joinClips(base, ["a", "b"]);
     expect(joined.clips).toHaveLength(1);
     expect(joined.clips[0]?.color).toBe(RED);
   });
 
-  it("refuses to merge different-color clips and keeps both clips/colors intact", () => {
-    const base = pair(ORANGE);
-    const check = joinCheck(base, ["a", "b"]);
-    expect(check).toEqual({
-      ok: false,
-      reason: "Clips must have the same color to join",
-    });
-    const joined = joinClips(base, ["a", "b"]);
-    expect(joined.clips).toHaveLength(2);
-    expect(joined.clips.map((c) => [c.id, c.color])).toEqual([
+  it("undo restores each original clip color and redo reapplies the track color", () => {
+    const base = pair(ORANGE, RED, ORANGE);
+    const stack = new UndoStack();
+    const joined = stack.execute(
+      base,
+      editCommand("join", "Join clips", (edl) => joinClips(edl, ["a", "b"])),
+    );
+    expect(joined.clips).toHaveLength(1);
+    expect(joined.clips[0]?.color).toBe(ORANGE);
+    const undone = stack.undo(joined);
+    expect(undone.clips.map((c) => [c.id, c.color])).toEqual([
       ["a", RED],
       ["b", ORANGE],
     ]);
+    const redone = stack.redo(undone);
+    expect(redone.clips).toHaveLength(1);
+    expect(redone.clips[0]?.color).toBe(ORANGE);
+  });
+
+  it("save/reload round-trip keeps the joined clip track color", () => {
+    const base = pair(ORANGE, RED, ORANGE);
+    const joined = joinClips(base, ["a", "b"]);
+    expect(joined.clips[0]?.color).toBe(ORANGE);
+    const doc = createProjectDocument({
+      savedAt: 1,
+      episode: null,
+      edl: joined,
+      view: { framesPerPixel: 600, viewStartFrame: 0n },
+      playheadFrame: 0n,
+      selection: null,
+    });
+    expect(doc.edl.clips.map((c) => c.color)).toEqual([ORANGE]);
+    const parsed = parseProjectDocument(JSON.stringify(doc));
+    expect(parsed.edl.clips.map((c) => c.color)).toEqual([ORANGE]);
+    const state = projectDocumentToState(parsed);
+    expect(state.edl.clips).toHaveLength(1);
+    expect(state.edl.clips[0]?.color).toBe(ORANGE);
   });
 });
 
