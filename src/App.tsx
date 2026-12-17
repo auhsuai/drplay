@@ -215,10 +215,24 @@ function App() {
     handleNextTrack,
     handlePrevTrack,
     handleTogglePlay,
+    pausePlaybackIfPlaying,
     handleTogglePlayMode,
     handleSetPlayMode,
     loadNonce,
   } = usePlayer(accessToken);
+
+  // Entering Audio Editor (workspace or dashboard share this activeTab) stops
+  // any main player playback through the player's canonical pause path. It is
+  // a transition-only trigger: leaving editor or staying on it never resumes
+  // or re-pauses, and the helper itself is a no-op when already paused.
+  const previousActiveTabRef = useRef<TabKey>(activeTab);
+  useEffect(() => {
+    const previousTab = previousActiveTabRef.current;
+    previousActiveTabRef.current = activeTab;
+    if (previousTab !== TABS.audioEditor && activeTab === TABS.audioEditor) {
+      pausePlaybackIfPlaying();
+    }
+  }, [activeTab, pausePlaybackIfPlaying]);
 
   const isVideoActive =
     currentTrack !== null &&

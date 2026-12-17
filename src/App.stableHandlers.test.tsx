@@ -97,6 +97,7 @@ vi.mock("./hooks/usePlayer", () => ({
     handleNextTrack: mocks.playerHandlers.value.handleNextTrack,
     handlePrevTrack: mocks.playerHandlers.value.handlePrevTrack,
     handleTogglePlay: mocks.playerHandlers.value.handleTogglePlay,
+    pausePlaybackIfPlaying: vi.fn(),
     handleTogglePlayMode: mocks.playerHandlers.value.handleTogglePlayMode,
     loadNonce: 0,
   }),

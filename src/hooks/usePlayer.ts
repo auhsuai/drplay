@@ -171,6 +171,27 @@ export const usePlayer = (accessToken: string | null) => {
     handlePlayTrackRef.current = handlePlayTrack;
   }, [handlePlayTrack]);
 
+  // Shared pause path for the PlayerBar toggle and tab-entry auto-pause.
+  // Playing: abort a pending resume intent first (so a late token cannot flip
+  // playback back on), commit isPlaying=false with source "intent", then pause
+  // the engine. Already paused: only cancel a pending resume intent if one
+  // exists; never call audio.pause()/playTrack() or commit.
+  const pausePlaybackIfPlaying = useCallback(() => {
+    const { isPlaying: currentIsPlaying } = usePlayerStore.getState();
+    const resumeIntent = resumeIntentRef.current;
+    const hasPendingResume = resumeIntent?.isCurrent() === true;
+    if (!currentIsPlaying && !hasPendingResume) return;
+    if (hasPendingResume) {
+      abortCurrentIntent();
+    }
+    if (!currentIsPlaying) return;
+    commitIsPlaying("intent", false);
+    const committedTrack = usePlayerStore.getState().currentTrack;
+    if (committedTrack) {
+      audio.pause();
+    }
+  }, [audio]);
+
   const handleTogglePlay = useCallback(async () => {
     if (currentTrack) {
       if (!currentTrack.streamUrl && !isPlaying) {
@@ -245,29 +266,17 @@ export const usePlayer = (accessToken: string | null) => {
         }
       } else {
         const { isPlaying: currentIsPlaying } = usePlayerStore.getState();
-        // R5b: a pause (store is playing) while a resume attempt is still
-        // awaiting its token must cancel that attempt first — otherwise the
-        // late token commits URL + setIsPlaying(true) and overrides the
-        // user's pause. Play-intent toggles leave the attempt running: pause
-        // stays a synchronous store commit with the narrow H3 bind (killing
-        // an in-flight play attempt is the F5-6/A12 lane, not this slice).
         if (currentIsPlaying) {
-          const resumeIntent = resumeIntentRef.current;
-          if (resumeIntent?.isCurrent()) {
-            abortCurrentIntent();
-          }
-        }
-        commitIsPlaying("intent", !currentIsPlaying);
-        // R3.5: engine command at the pause/resume intent's commit point (the
-        // PlayerBar bridge is gone). Pause is unconditional once a track is
-        // loaded (the bridge's `if (!currentTrack) return` guard, same as
-        // before); resume replays the committed store track and consumes the
-        // one-shot restore hint exactly like the bridge did.
-        const committedTrack = usePlayerStore.getState().currentTrack;
-        if (committedTrack) {
-          if (currentIsPlaying) {
-            audio.pause();
-          } else {
+          // R5b/RC-6 pause branch lives in the shared helper so playerbar
+          // toggle and editor-entry auto-pause cannot drift.
+          pausePlaybackIfPlaying();
+        } else {
+          commitIsPlaying("intent", true);
+          // R3.5: engine command at the resume intent's commit point; resume
+          // replays the committed store track and consumes the one-shot
+          // restore hint exactly like the bridge did.
+          const committedTrack = usePlayerStore.getState().currentTrack;
+          if (committedTrack) {
             void audio.playTrack(
               committedTrack,
               consumeRestoreResume(committedTrack.id),
@@ -284,6 +293,7 @@ export const usePlayer = (accessToken: string | null) => {
     isPlaying,
     audio,
     t,
+    pausePlaybackIfPlaying,
   ]);
 
   // Bridge the OS media surface (Windows flyout / keyboard media keys) to the
@@ -323,6 +333,7 @@ export const usePlayer = (accessToken: string | null) => {
     handleNextTrack,
     handlePrevTrack,
     handleTogglePlay,
+    pausePlaybackIfPlaying,
     handleTogglePlayMode,
     handleSetPlayMode,
   };

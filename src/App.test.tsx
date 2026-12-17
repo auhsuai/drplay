@@ -109,6 +109,7 @@ const mocks = vi.hoisted(() => {
       handleNextTrack: vi.fn(),
       handlePrevTrack: vi.fn(),
       handleTogglePlay: vi.fn(),
+      pausePlaybackIfPlaying: vi.fn(),
       handleTogglePlayMode: vi.fn(),
       loadNonce: 0,
     })),
