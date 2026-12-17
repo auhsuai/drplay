@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { Check, FolderOpen, X } from "lucide-react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { OptionDropdown } from "../components/OptionDropdown";
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
 import {
@@ -46,7 +47,13 @@ import {
   scanEpisodes,
   type EpisodeDriveFile,
   type EpisodeEntry,
+  type EpisodeIssue,
 } from "../../audioEditor/episodeScan";
+import { formatEpisodeDuration } from "./durationFormat";
+import {
+  useEpisodeDuration,
+  type EpisodeDurationState,
+} from "./useEpisodeDuration";
 
 interface AudioEditorDashboardProps {
   settings: DashboardSettings;
@@ -69,6 +76,20 @@ function episodeIssueLabel(issue: EpisodeEntry["issues"][number]): string {
     case "duplicateDub":
       return "Duplicate dub";
   }
+}
+
+const EPISODE_ROW_HEIGHT_PX = 56;
+const EPISODE_LIST_MAX_HEIGHT_PX = 448;
+const EPISODE_LIST_OVERSCAN = 4;
+const EPISODE_GRID_CLASS =
+  "grid grid-cols-[64px_minmax(0,1fr)_minmax(0,1fr)] gap-3";
+
+interface DashboardEpisodeRow {
+  key: string;
+  episode: number;
+  output: string;
+  entry: EpisodeEntry | null;
+  sample: { hasSource: boolean; hasDub: boolean } | null;
 }
 
 const INPUT_CLASS =
@@ -220,28 +241,47 @@ export function AudioEditorDashboard({
     token,
   ]);
 
-  const episodeRows = useMemo(() => {
+  const episodeRows = useMemo<DashboardEpisodeRow[]>(() => {
     if (!hasFolders) {
       return SAMPLE_EPISODES.map((item) => ({
         key: `sample-${String(item.episode)}`,
         episode: item.episode,
         output: formatEpisodeFileName(settings, item.episode),
-        issues: !item.hasSource
-          ? ["Missing source"]
-          : !item.hasDub
-            ? ["Missing dub"]
-            : [],
-        entry: null as EpisodeEntry | null,
+        entry: null,
+        sample: { hasSource: item.hasSource, hasDub: item.hasDub },
       }));
     }
     return (realEpisodes ?? []).map((entry) => ({
       key: `real-${String(entry.episode)}`,
       episode: entry.episode,
       output: formatEpisodeFileName(settings, entry.episode),
-      issues: entry.issues.map(episodeIssueLabel),
       entry,
+      sample: null,
     }));
   }, [hasFolders, realEpisodes, settings]);
+
+  const episodeListRef = useRef<HTMLDivElement | null>(null);
+  // eslint-disable-next-line react-hooks/incompatible-library -- useVirtualizer is interior-mutable; React Compiler intentionally skips memoizing this component, so no stale cache can occur (TanStack/virtual#736).
+  const episodeVirtualizer = useVirtualizer({
+    count: episodeRows.length,
+    getScrollElement: () => episodeListRef.current,
+    estimateSize: () => EPISODE_ROW_HEIGHT_PX,
+    overscan: EPISODE_LIST_OVERSCAN,
+    getItemKey: (index) => episodeRows[index]?.key ?? index,
+    useFlushSync: false,
+  });
+  const virtualRows = episodeVirtualizer.getVirtualItems();
+  // Before the scroll element has been measured (first paint / no layout),
+  // render the leading overscan window so the list is never blank.
+  const renderedRows =
+    virtualRows.length > 0
+      ? virtualRows
+      : episodeRows.slice(0, EPISODE_LIST_OVERSCAN + 1).map((row, index) => ({
+          key: row.key,
+          index,
+          start: index * EPISODE_ROW_HEIGHT_PX,
+        }));
+  const episodeListHeight = episodeRows.length * EPISODE_ROW_HEIGHT_PX;
 
   return (
     <div
@@ -373,62 +413,55 @@ export function AudioEditorDashboard({
             style={{ borderColor: colors.border }}
           >
             <div
-              className="grid grid-cols-[80px_1fr] gap-3 px-4 py-2 text-xs font-semibold uppercase tracking-wider border-b"
+              className={`${EPISODE_GRID_CLASS} px-4 py-2 text-xs font-semibold uppercase tracking-wider border-b`}
               style={{
                 color: colors.textSecondary,
                 borderColor: colors.border,
               }}
             >
               <span>Episode</span>
-              <span>Output</span>
+              <span>Source</span>
+              <span>Dub</span>
             </div>
-            <ul>
-              {episodeRows.map((row) => {
-                const selectable =
-                  row.entry !== null &&
-                  isSelectableEpisode(row.entry) &&
-                  onOpenEpisode !== undefined;
-                return (
-                  <li key={row.key}>
-                    <button
-                      type="button"
-                      disabled={!selectable}
-                      aria-label={
-                        row.entry
-                          ? `Open episode ${String(row.episode)}`
-                          : undefined
-                      }
-                      onClick={() => {
-                        if (row.entry && row.entry.source && row.entry.dub) {
-                          onOpenEpisode?.(row.entry, {
-                            source: row.entry.source,
-                            dub: row.entry.dub,
-                          });
-                        }
+            <div
+              ref={episodeListRef}
+              data-testid="episode-list-scroll"
+              className="overflow-y-auto"
+              style={{ maxHeight: EPISODE_LIST_MAX_HEIGHT_PX }}
+            >
+              <div
+                style={{
+                  height: episodeListHeight,
+                  position: "relative",
+                  width: "100%",
+                }}
+              >
+                {renderedRows.map((virtualRow) => {
+                  const row = episodeRows[virtualRow.index];
+                  if (!row) return null;
+                  return (
+                    <div
+                      key={virtualRow.key}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        height: EPISODE_ROW_HEIGHT_PX,
+                        transform: `translateY(${String(virtualRow.start)}px)`,
                       }}
-                      className={`w-full text-left grid grid-cols-[80px_1fr_auto] gap-3 items-center px-4 py-2.5 text-sm border-b last:border-b-0 ${
-                        selectable
-                          ? "cursor-pointer hover:bg-white/5"
-                          : "cursor-default"
-                      }`}
-                      style={{ borderColor: colors.border }}
                     >
-                      <span style={{ color: colors.textPrimary }}>
-                        {row.episode}
-                      </span>
-                      <span style={{ color: colors.textPrimary }}>
-                        {row.output}
-                      </span>
-                      {row.issues.length > 0 ? (
-                        <span className="text-xs font-medium text-amber-400">
-                          {row.issues.join(", ")}
-                        </span>
-                      ) : null}
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                      <EpisodeRow
+                        row={row}
+                        token={token}
+                        isLast={virtualRow.index === episodeRows.length - 1}
+                        onOpenEpisode={onOpenEpisode}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </section>
 
@@ -668,6 +701,268 @@ export function AudioEditorDashboard({
         </section>
       </div>
     </div>
+  );
+}
+
+type EpisodeSide = "source" | "dub";
+
+function sideIssueLabel(entry: EpisodeEntry | null, side: EpisodeSide): string {
+  const duplicate: EpisodeIssue =
+    side === "source" ? "duplicateSource" : "duplicateDub";
+  const missing: EpisodeIssue =
+    side === "source" ? "missingSource" : "missingDub";
+  if (entry?.issues.includes(duplicate)) return episodeIssueLabel(duplicate);
+  return episodeIssueLabel(missing);
+}
+
+function EpisodeRow({
+  row,
+  token,
+  isLast,
+  onOpenEpisode,
+}: {
+  row: DashboardEpisodeRow;
+  token?: string | null | undefined;
+  isLast: boolean;
+  onOpenEpisode: AudioEditorDashboardProps["onOpenEpisode"];
+}) {
+  const colors = AUDIO_EDITOR_COLORS;
+  const entry = row.entry;
+  const selectable =
+    entry !== null && isSelectableEpisode(entry) && onOpenEpisode !== undefined;
+  return (
+    <button
+      type="button"
+      data-testid={`episode-row-${String(row.episode)}`}
+      disabled={!selectable}
+      aria-label={entry ? `Open episode ${String(row.episode)}` : undefined}
+      onClick={() => {
+        if (entry && entry.source && entry.dub) {
+          onOpenEpisode?.(entry, { source: entry.source, dub: entry.dub });
+        }
+      }}
+      className={`w-full h-full text-left ${EPISODE_GRID_CLASS} items-center px-4 text-sm ${
+        isLast ? "" : "border-b"
+      } ${selectable ? "cursor-pointer hover:bg-white/5" : "cursor-default"}`}
+      style={{ borderColor: colors.border }}
+    >
+      <span className="flex flex-col min-w-0 justify-center">
+        <span
+          className="text-sm font-medium leading-tight"
+          style={{ color: colors.textPrimary }}
+        >
+          {row.episode}
+        </span>
+        <span
+          className="text-xs truncate leading-tight"
+          title={row.output}
+          style={{ color: colors.textSecondary }}
+        >
+          {row.output}
+        </span>
+      </span>
+      {row.sample ? (
+        <>
+          <SampleCell
+            episode={row.episode}
+            side="source"
+            available={row.sample.hasSource}
+          />
+          <SampleCell
+            episode={row.episode}
+            side="dub"
+            available={row.sample.hasDub}
+          />
+        </>
+      ) : (
+        <>
+          {entry?.source ? (
+            <EpisodeFileCell
+              episode={row.episode}
+              side="source"
+              file={entry.source}
+              token={token}
+            />
+          ) : (
+            <MissingCell
+              episode={row.episode}
+              side="source"
+              label={sideIssueLabel(entry, "source")}
+            />
+          )}
+          {entry?.dub ? (
+            <EpisodeFileCell
+              episode={row.episode}
+              side="dub"
+              file={entry.dub}
+              token={token}
+            />
+          ) : (
+            <MissingCell
+              episode={row.episode}
+              side="dub"
+              label={sideIssueLabel(entry, "dub")}
+            />
+          )}
+        </>
+      )}
+    </button>
+  );
+}
+
+function EpisodeFileCell({
+  episode,
+  side,
+  file,
+  token,
+}: {
+  episode: number;
+  side: EpisodeSide;
+  file: EpisodeDriveFile;
+  token?: string | null | undefined;
+}) {
+  const colors = AUDIO_EDITOR_COLORS;
+  const duration = useEpisodeDuration({ file, token });
+  return (
+    <span
+      data-testid={`episode-${side}-${String(episode)}`}
+      data-state={duration.status}
+      className="flex items-center gap-2 min-w-0"
+    >
+      <span
+        className="flex-1 truncate text-sm"
+        title={file.name}
+        style={{ color: colors.textPrimary }}
+      >
+        {file.name}
+      </span>
+      <EpisodeDurationCell episode={episode} side={side} state={duration} />
+    </span>
+  );
+}
+
+function EpisodeDurationCell({
+  episode,
+  side,
+  state,
+}: {
+  episode: number;
+  side: EpisodeSide;
+  state: EpisodeDurationState;
+}) {
+  const colors = AUDIO_EDITOR_COLORS;
+  const testId = `episode-duration-${side}-${String(episode)}`;
+  const cellClass = "w-[84px] shrink-0 text-right text-xs whitespace-nowrap";
+  if (state.status === "loading") {
+    return (
+      <span
+        data-testid={testId}
+        data-state="loading"
+        aria-label="Loading duration"
+        title="Loading duration…"
+        className={`${cellClass} animate-pulse`}
+        style={{ color: colors.textSecondary }}
+      >
+        …
+      </span>
+    );
+  }
+  if (state.status === "error") {
+    const noDuration = state.reason === "no_duration";
+    const label = noDuration ? "No duration" : "Error";
+    const title = noDuration
+      ? "No trustworthy duration metadata"
+      : "Could not load duration metadata";
+    return (
+      <span
+        data-testid={testId}
+        data-state="error"
+        title={title}
+        aria-label={title}
+        className={`${cellClass} font-medium ${
+          noDuration ? "text-amber-400" : "text-red-400"
+        }`}
+      >
+        {label}
+      </span>
+    );
+  }
+  const formatted = formatEpisodeDuration(state.duration);
+  if (formatted === null) {
+    return (
+      <span
+        data-testid={testId}
+        data-state="error"
+        title="No trustworthy duration metadata"
+        aria-label="No trustworthy duration metadata"
+        className={`${cellClass} font-medium text-amber-400`}
+      >
+        No duration
+      </span>
+    );
+  }
+  return (
+    <span
+      data-testid={testId}
+      data-state="ready"
+      title={formatted}
+      className={`${cellClass} font-medium tabular-nums`}
+      style={{ color: colors.textSecondary }}
+    >
+      {formatted}
+    </span>
+  );
+}
+
+function MissingCell({
+  episode,
+  side,
+  label,
+}: {
+  episode: number;
+  side: EpisodeSide;
+  label: string;
+}) {
+  return (
+    <span
+      data-testid={`episode-${side}-${String(episode)}`}
+      data-state="missing"
+      className="text-xs font-medium text-amber-400 truncate"
+      title={label}
+    >
+      {label}
+    </span>
+  );
+}
+
+function SampleCell({
+  episode,
+  side,
+  available,
+}: {
+  episode: number;
+  side: EpisodeSide;
+  available: boolean;
+}) {
+  const colors = AUDIO_EDITOR_COLORS;
+  if (!available) {
+    return (
+      <MissingCell
+        episode={episode}
+        side={side}
+        label={side === "source" ? "Missing source" : "Missing dub"}
+      />
+    );
+  }
+  return (
+    <span
+      data-testid={`episode-${side}-${String(episode)}`}
+      data-state="sample"
+      className="text-xs"
+      style={{ color: colors.textSecondary }}
+    >
+      Sample
+    </span>
   );
 }
 
