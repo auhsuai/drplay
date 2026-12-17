@@ -11,8 +11,8 @@ import {
 } from "../../audioEditor/timeline";
 import {
   AUDIO_EDITOR_COLORS,
-  TRACK_LEVEL_STYLES,
   TRACK_SELECTED_BORDER,
+  getTrackLevelStyle,
   getTrackVisualLevel,
 } from "../../audioEditor/theme";
 import {
@@ -856,7 +856,7 @@ function TrackPanel({
   onToggleSolo: () => void;
 }) {
   const colors = AUDIO_EDITOR_COLORS;
-  const style = TRACK_LEVEL_STYLES[level];
+  const style = getTrackLevelStyle(track.color, level);
   return (
     <div
       data-testid={`editor-track-${track.id}`}
@@ -877,7 +877,7 @@ function TrackPanel({
       />
       <div
         className="flex items-center justify-between gap-2"
-        style={{ opacity: style.opacity }}
+        style={{ opacity: style.panelContentOpacity }}
       >
         <button
           type="button"
@@ -931,7 +931,7 @@ function TrackPanel({
       </div>
       <div
         className="flex items-center gap-2"
-        style={{ opacity: style.opacity }}
+        style={{ opacity: style.panelContentOpacity }}
       >
         <input
           type="range"

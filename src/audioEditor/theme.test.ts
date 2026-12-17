@@ -5,9 +5,88 @@ import {
   TIME_SELECTION_STYLE,
   TRACK_LEVEL_STYLES,
   TRACK_SELECTED_BORDER,
+  getTrackLevelStyle,
   getTrackVisualLevel,
   isTrackAudible,
+  type TrackLevelStyle,
+  type TrackVisualLevel,
 } from "./theme";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
+
+const LEVELS: readonly TrackVisualLevel[] = ["selected", "normal", "muted"];
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function srgbToLinear(value: number): number {
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+function luminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((v) => srgbToLinear(v / 255)) as [
+    number,
+    number,
+    number,
+  ];
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a: string, b: string): number {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+function blendHex(fg: string, bg: string, alpha: number): string {
+  const f = hexToRgb(fg);
+  const b = hexToRgb(bg);
+  return `#${f
+    .map((v, i) =>
+      Math.round(v * alpha + (b[i] ?? 0) * (1 - alpha))
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("")}`;
+}
+
+function oklch(hex: string): { L: number; C: number; h: number } {
+  const [r, g, b] = hexToRgb(hex).map((v) => srgbToLinear(v / 255)) as [
+    number,
+    number,
+    number,
+  ];
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const bStar = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const h = ((Math.atan2(bStar, a) * 180) / Math.PI + 360) % 360;
+  return { L, C: Math.hypot(a, bStar), h };
+}
+
+function hueDistance(a: number, b: number): number {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+function maxChannelDiff(a: string, b: string): number {
+  const ca = hexToRgb(a);
+  const cb = hexToRgb(b);
+  return Math.max(
+    Math.abs(ca[0] - cb[0]),
+    Math.abs(ca[1] - cb[1]),
+    Math.abs(ca[2] - cb[2]),
+  );
+}
+
+const NEUTRAL_LANES: Record<TrackVisualLevel, string> = {
+  selected: "#33383d",
+  normal: "#262b30",
+  muted: "#191f24",
+};
 
 describe("audio editor track levels", () => {
   it("mute beats solo on the same track", () => {
@@ -37,87 +116,139 @@ describe("audio editor track levels", () => {
     expect(isTrackAudible({ muted: false, solo: true }, true)).toBe(true);
   });
 
-  it("selected bright, normal medium, muted dim in all three channels", () => {
-    for (const key of [
-      "clipBackground",
-      "clipHeader",
-      "waveform",
-      "panelBackground",
-    ] as const) {
-      expect(TRACK_LEVEL_STYLES.selected[key]).not.toBe(
-        TRACK_LEVEL_STYLES.normal[key],
-      );
-      expect(TRACK_LEVEL_STYLES.normal[key]).not.toBe(
-        TRACK_LEVEL_STYLES.muted[key],
-      );
+  it("varies clip, header and panel colors per track and level", () => {
+    const clips = new Set<string>();
+    const headers = new Set<string>();
+    const panels = new Set<string>();
+    for (const color of TRACK_COLOR_PALETTE) {
+      for (const level of LEVELS) {
+        const style = getTrackLevelStyle(color, level);
+        for (const hex of [
+          style.clipBackground,
+          style.clipHeader,
+          style.waveform,
+          style.headerText,
+          style.panelBackground,
+          style.laneBackground,
+        ]) {
+          expect(hex).toMatch(/^#[0-9a-f]{6}$/);
+        }
+        expect(style.opacity).toBe(1);
+        expect(style.laneBackground).toBe(NEUTRAL_LANES[level]);
+        expect(style.panelBackground).not.toBe(style.laneBackground);
+        expect(
+          maxChannelDiff(style.panelBackground, style.laneBackground),
+        ).toBeGreaterThanOrEqual(8);
+        clips.add(style.clipBackground);
+        headers.add(style.clipHeader);
+        panels.add(style.panelBackground);
+      }
+      for (const key of [
+        "clipBackground",
+        "clipHeader",
+        "panelBackground",
+      ] as const) {
+        const values = LEVELS.map(
+          (level) => getTrackLevelStyle(color, level)[key],
+        );
+        expect(new Set(values).size).toBe(3);
+      }
     }
-    expect(TRACK_LEVEL_STYLES.muted.opacity).toBeLessThan(1);
-    expect(TRACK_LEVEL_STYLES.selected.opacity).toBe(1);
+    expect(clips.size).toBe(21);
+    expect(headers.size).toBe(21);
+    expect(panels.size).toBe(21);
   });
 
-  it("uses auda lavender for selected clips with dark waveform and 3 brightness levels", () => {
-    expect(TRACK_LEVEL_STYLES.selected).toMatchObject({
-      clipBackground: "#adabfc",
-      clipHeader: "#9996fc",
-      waveform: "#201f32",
-      panelBackground: "#33383d",
-      opacity: 1,
-    });
-    expect(TRACK_LEVEL_STYLES.normal).toMatchObject({
-      clipBackground: "#6c6cb0",
-      clipHeader: "#595b90",
-      waveform: "#24233a",
-      panelBackground: "#262b30",
-      opacity: 1,
-    });
-    expect(TRACK_LEVEL_STYLES.muted).toMatchObject({
-      clipBackground: "#5f5d9e",
-      clipHeader: "#47457f",
-      waveform: "#14131f",
-      panelBackground: "#191f24",
-    });
-    const luminance = (hex: string): number => {
-      const channels = [1, 3, 5].map((i) => {
-        const value = parseInt(hex.slice(i, i + 2), 16) / 255;
-        return value <= 0.03928
-          ? value / 12.92
-          : ((value + 0.055) / 1.055) ** 2.4;
-      });
-      return (
-        0.2126 * (channels[0] ?? 0) +
-        0.7152 * (channels[1] ?? 0) +
-        0.0722 * (channels[2] ?? 0)
+  it("preserves each track hue while separating lightness across the 3 levels", () => {
+    for (const color of TRACK_COLOR_PALETTE) {
+      const baseHue = oklch(color).h;
+      const styles = LEVELS.map((level) =>
+        getTrackLevelStyle(color, level),
+      ) as [TrackLevelStyle, TrackLevelStyle, TrackLevelStyle];
+      for (const style of styles) {
+        for (const surface of [
+          style.clipBackground,
+          style.clipHeader,
+          style.panelBackground,
+        ]) {
+          expect(hueDistance(oklch(surface).h, baseHue)).toBeLessThanOrEqual(
+            10,
+          );
+        }
+      }
+      const [selected, normal, muted] = styles;
+      const clipL = styles.map((style) => oklch(style.clipBackground).L);
+      const panelL = styles.map((style) => oklch(style.panelBackground).L);
+      expect(oklch(selected.clipBackground).L).toBeGreaterThan(
+        oklch(normal.clipBackground).L,
       );
-    };
-    const contrast = (a: string, b: string): number => {
-      const la = luminance(a);
-      const lb = luminance(b);
-      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
-    };
-    expect(
-      luminance(TRACK_LEVEL_STYLES.selected.clipBackground),
-    ).toBeGreaterThan(luminance(TRACK_LEVEL_STYLES.normal.clipBackground));
-    expect(luminance(TRACK_LEVEL_STYLES.normal.clipBackground)).toBeGreaterThan(
-      luminance(TRACK_LEVEL_STYLES.muted.clipBackground),
-    );
-    expect(
-      luminance(TRACK_LEVEL_STYLES.selected.panelBackground),
-    ).toBeGreaterThan(luminance(TRACK_LEVEL_STYLES.normal.panelBackground));
-    expect(
-      luminance(TRACK_LEVEL_STYLES.normal.panelBackground),
-    ).toBeGreaterThan(luminance(TRACK_LEVEL_STYLES.muted.panelBackground));
-    expect(
-      contrast(
-        TRACK_LEVEL_STYLES.selected.clipBackground,
-        TRACK_LEVEL_STYLES.selected.waveform,
-      ),
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-      contrast(
-        TRACK_LEVEL_STYLES.normal.clipBackground,
-        TRACK_LEVEL_STYLES.normal.waveform,
-      ),
-    ).toBeGreaterThanOrEqual(3);
+      expect(oklch(normal.clipBackground).L).toBeGreaterThan(
+        oklch(muted.clipBackground).L,
+      );
+      expect((clipL[0] ?? 0) - (clipL[1] ?? 0)).toBeGreaterThanOrEqual(0.06);
+      expect((clipL[1] ?? 0) - (clipL[2] ?? 0)).toBeGreaterThanOrEqual(0.06);
+      expect(oklch(selected.panelBackground).L).toBeGreaterThan(
+        oklch(normal.panelBackground).L,
+      );
+      expect(oklch(normal.panelBackground).L).toBeGreaterThan(
+        oklch(muted.panelBackground).L,
+      );
+      expect((panelL[0] ?? 0) - (panelL[1] ?? 0)).toBeGreaterThanOrEqual(0.05);
+      expect((panelL[1] ?? 0) - (panelL[2] ?? 0)).toBeGreaterThanOrEqual(0.05);
+    }
+  });
+
+  it("keeps waveform, header label and panel text readable across all 21 combinations", () => {
+    for (const color of TRACK_COLOR_PALETTE) {
+      for (const level of LEVELS) {
+        const style = getTrackLevelStyle(color, level);
+        expect(style.opacity).toBe(1);
+        expect(style.waveform).toBe("#000000");
+        expect(style.laneBackground).toBe(NEUTRAL_LANES[level]);
+        expect(
+          contrast(style.waveform, style.clipBackground),
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(style.headerText, style.clipHeader),
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(style.clipHeader, style.clipBackground),
+        ).toBeGreaterThanOrEqual(1.3);
+        const panel = style.panelBackground;
+        const primary = blendHex(
+          AUDIO_EDITOR_COLORS.textPrimary,
+          panel,
+          style.panelContentOpacity,
+        );
+        const secondary = blendHex(
+          AUDIO_EDITOR_COLORS.textSecondary,
+          panel,
+          style.panelContentOpacity,
+        );
+        expect(contrast(primary, panel)).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(secondary, panel)).toBeGreaterThanOrEqual(3);
+        if (level === "muted") {
+          expect(style.panelContentOpacity).toBeLessThan(1);
+          expect(style.panelContentOpacity).toBeGreaterThanOrEqual(0.7);
+        } else {
+          expect(style.panelContentOpacity).toBe(1);
+        }
+      }
+    }
+  });
+
+  it("keeps TRACK_LEVEL_STYLES in sync with the default palette and falls back on invalid colors", () => {
+    for (const level of LEVELS) {
+      expect(TRACK_LEVEL_STYLES[level]).toEqual(
+        getTrackLevelStyle(TRACK_COLOR_PALETTE[0], level),
+      );
+      expect(getTrackLevelStyle("not-a-color", level)).toEqual(
+        getTrackLevelStyle(TRACK_COLOR_PALETTE[0], level),
+      );
+      expect(getTrackLevelStyle(undefined, level)).toEqual(
+        getTrackLevelStyle(TRACK_COLOR_PALETTE[0], level),
+      );
+    }
   });
 });
 

@@ -234,7 +234,20 @@ describe("AudioEditorScreen workspace", () => {
     }
   });
 
-  it("moves the selected track panel level and color when another track is selected", () => {
+  it("tints each track panel with the track color for every visual level", () => {
+    render(<AudioEditorScreen />);
+    expect(screen.getByTestId("editor-track-271_dub")).toHaveStyle({
+      background: "#642624",
+    });
+    expect(screen.getByTestId("editor-track-272_dub")).toHaveStyle({
+      background: "#382416",
+    });
+    expect(screen.getByTestId("editor-track-273_dub")).toHaveStyle({
+      background: "#1b180e",
+    });
+  });
+
+  it("moves the selected track panel level and per-track tint when another track is selected", () => {
     render(<AudioEditorScreen />);
     const track271 = screen.getByTestId("editor-track-271_dub");
     const track272 = screen.getByTestId("editor-track-272_dub");
@@ -242,15 +255,14 @@ describe("AudioEditorScreen workspace", () => {
     expect(track271).toHaveAttribute("data-level", "selected");
     expect(track272).toHaveAttribute("data-level", "normal");
     expect(track273).toHaveAttribute("data-level", "muted");
-    expect(track271.style.background).not.toBe(track272.style.background);
-    expect(track272.style.background).not.toBe(track273.style.background);
+    expect(track271).toHaveStyle({ background: "#642624" });
+    expect(track272).toHaveStyle({ background: "#382416" });
+    expect(track273).toHaveStyle({ background: "#1b180e" });
     expect(track271.style.boxShadow).toBe("");
     expect(track272.style.boxShadow).toBe("");
     const border = screen.getByTestId("editor-selected-track-border");
     expect(border).toHaveAttribute("data-track-id", "271_dub");
     expect(border.style.top).toBe("28px");
-    const selectedBg = track271.style.background;
-    const normalBg = track272.style.background;
 
     fireEvent.click(within(track272).getByRole("button", { name: "272_dub" }));
     expect(track271).toHaveAttribute("data-level", "normal");
@@ -264,9 +276,9 @@ describe("AudioEditorScreen workspace", () => {
     const movedBorder = screen.getByTestId("editor-selected-track-border");
     expect(movedBorder).toHaveAttribute("data-track-id", "272_dub");
     expect(movedBorder.style.top).toBe("124px");
-    expect(track271.style.background).toBe(normalBg);
-    expect(track272.style.background).toBe(selectedBg);
-    expect(track273.style.background).not.toBe(normalBg);
+    expect(track271).toHaveStyle({ background: "#431a18" });
+    expect(track272).toHaveStyle({ background: "#54351f" });
+    expect(track273).toHaveStyle({ background: "#1b180e" });
   });
 
   it("renders one continuous rounded, non-layout border overlay that survives muted selected", () => {
@@ -306,7 +318,7 @@ describe("AudioEditorScreen workspace", () => {
     expect(mutedBorder.style.borderWidth).toBe("2px");
     expect(mutedBorder.style.borderRadius).toBe("6px");
     const mutedContent = track273.querySelector("div");
-    expect(mutedContent?.style.opacity).toBe("0.42");
+    expect(mutedContent?.style.opacity).toBe("0.8");
   });
 
   it("keeps a single border on the selected track when multiple clips across tracks are selected", () => {

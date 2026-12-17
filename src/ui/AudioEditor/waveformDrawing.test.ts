@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Edl } from "../../audioEditor/edl";
-import { GRIDLINE_STYLE } from "../../audioEditor/theme";
+import {
+  GRIDLINE_STYLE,
+  getTrackLevelStyle,
+  type TrackLevelStyle,
+  type TrackVisualLevel,
+} from "../../audioEditor/theme";
 import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
 import { frameToPixelInView } from "../../audioEditor/timeline";
 import {
@@ -437,12 +442,40 @@ function expectClipColors(
   }
 }
 
-const SELECTED = { background: "#adabfc", waveform: "#201f32", alpha: 1 };
-const NORMAL = { background: "#6c6cb0", waveform: "#24233a", alpha: 1 };
-const MUTED = { background: "#5f5d9e", waveform: "#14131f", alpha: 0.42 };
+const ALL_LEVELS: readonly TrackVisualLevel[] = ["selected", "normal", "muted"];
 
-describe("audio editor track/clip/waveform colors (auda)", () => {
-  it("paints selected track lavender, normal track darker, muted track dim", () => {
+function styleFor(
+  trackIndex: number,
+  level: TrackVisualLevel,
+): TrackLevelStyle {
+  return getTrackLevelStyle(TRACK_COLOR_PALETTE[trackIndex], level);
+}
+
+function clipColors(
+  level: TrackVisualLevel,
+  trackIndex: number,
+): { background: string; waveform: string; alpha: number } {
+  const style = styleFor(trackIndex, level);
+  return {
+    background: style.clipBackground,
+    waveform: style.waveform,
+    alpha: style.opacity,
+  };
+}
+
+const ALL_CLIP_BACKGROUNDS = new Set(
+  TRACK_COLOR_PALETTE.flatMap((color) =>
+    ALL_LEVELS.map((level) => getTrackLevelStyle(color, level).clipBackground),
+  ),
+);
+const ALL_WAVEFORM_INKS = new Set(
+  TRACK_COLOR_PALETTE.flatMap((color) =>
+    ALL_LEVELS.map((level) => getTrackLevelStyle(color, level).waveform),
+  ),
+);
+
+describe("per-track clip/header/waveform colors", () => {
+  it("paints each track clip, header, label and waveform with its own hue instead of shared lavender", () => {
     const ops = drawWave(colorEdl());
     const laneBgs = ops.filter(
       (op) => op.op === "fillRect" && op.w === 900 && op.h === 96,
@@ -452,23 +485,85 @@ describe("audio editor track/clip/waveform colors (auda)", () => {
       "#262b30",
       "#191f24",
     ]);
-    expectClipColors(ops, 0, 0, SELECTED);
-    expectClipColors(ops, 250, 0, SELECTED);
-    expectClipColors(ops, 0, 96, NORMAL);
-    expectClipColors(ops, 0, 192, MUTED);
+    expectClipColors(ops, 0, 0, {
+      background: "#fe9188",
+      waveform: "#000000",
+      alpha: 1,
+    });
+    expectClipColors(ops, 0, 96, {
+      background: "#d27830",
+      waveform: "#000000",
+      alpha: 1,
+    });
+    expectClipColors(ops, 0, 192, {
+      background: "#847d65",
+      waveform: "#000000",
+      alpha: 1,
+    });
+    expect(
+      ops.some((op) => ["#adabfc", "#6c6cb0", "#5f5d9e"].includes(op.style)),
+    ).toBe(false);
+
+    const { ctx, ops: clipOps } = createRecordingContext();
+    drawClipLayer({
+      ctx,
+      width: 900,
+      height: 288,
+      edl: colorEdl(),
+      view: colorsView,
+      trackHeight: 96,
+      lanesTop: 0,
+      selection: null,
+    });
+    const headers = clipOps.filter(
+      (op) => op.op === "fillRect" && Math.abs(op.h - 18) < 0.01,
+    );
+    const headerAt = (left: number, laneTop: number): DrawOp | undefined =>
+      headers.find(
+        (op) =>
+          Math.abs(op.x - left) < 0.01 && Math.abs(op.y - (laneTop + 6)) < 0.01,
+      );
+    expect(headerAt(0, 0)).toMatchObject({ style: "#eb4444", alpha: 1 });
+    expect(headerAt(0, 96)).toMatchObject({ style: "#8d5327", alpha: 1 });
+    expect(headerAt(0, 192)).toMatchObject({ style: "#625b42", alpha: 1 });
+    const labels = clipOps.filter((op) => op.op === "fillText");
+    expect(labels.map((op) => [op.text, op.style, op.alpha])).toEqual([
+      ["a", "#000000", 1],
+      ["b", "#000000", 1],
+      ["c", "#f0f5fa", 1],
+      ["d", "#f0f5fa", 1],
+    ]);
+  });
+});
+
+describe("audio editor track/clip/waveform colors (per-track hue)", () => {
+  it("paints each track with its palette hue across selected, normal and muted levels", () => {
+    const ops = drawWave(colorEdl());
+    const laneBgs = ops.filter(
+      (op) => op.op === "fillRect" && op.w === 900 && op.h === 96,
+    );
+    expect(laneBgs.map((op) => op.style)).toEqual([
+      styleFor(0, "selected").laneBackground,
+      styleFor(1, "normal").laneBackground,
+      styleFor(2, "muted").laneBackground,
+    ]);
+    expectClipColors(ops, 0, 0, clipColors("selected", 0));
+    expectClipColors(ops, 250, 0, clipColors("selected", 0));
+    expectClipColors(ops, 0, 96, clipColors("normal", 1));
+    expectClipColors(ops, 0, 192, clipColors("muted", 2));
   });
 
   it("lights every selected clip and moves the highlight without leftovers", () => {
     const multi = drawWave(colorEdl({ selectedClipIds: ["a", "c"] }));
-    expectClipColors(multi, 0, 0, SELECTED);
-    expectClipColors(multi, 250, 0, NORMAL);
-    expectClipColors(multi, 0, 96, SELECTED);
-    expectClipColors(multi, 0, 192, MUTED);
+    expectClipColors(multi, 0, 0, clipColors("selected", 0));
+    expectClipColors(multi, 250, 0, clipColors("normal", 0));
+    expectClipColors(multi, 0, 96, clipColors("selected", 1));
+    expectClipColors(multi, 0, 192, clipColors("muted", 2));
 
     const moved = drawWave(colorEdl({ selectedClipIds: ["b"] }));
-    expectClipColors(moved, 0, 0, NORMAL);
-    expectClipColors(moved, 250, 0, SELECTED);
-    expectClipColors(moved, 0, 96, NORMAL);
+    expectClipColors(moved, 0, 0, clipColors("normal", 0));
+    expectClipColors(moved, 250, 0, clipColors("selected", 0));
+    expectClipColors(moved, 0, 96, clipColors("normal", 1));
   });
 
   it("dims a selected track that is solo-silenced by another track", () => {
@@ -481,14 +576,14 @@ describe("audio editor track/clip/waveform colors (auda)", () => {
       (op) => op.op === "fillRect" && op.w === 900 && op.h === 96,
     );
     expect(laneBgs.map((op) => op.style)).toEqual([
-      "#191f24",
-      "#262b30",
-      "#191f24",
+      styleFor(0, "muted").laneBackground,
+      styleFor(1, "normal").laneBackground,
+      styleFor(2, "muted").laneBackground,
     ]);
-    expectClipColors(ops, 0, 0, MUTED);
-    expectClipColors(ops, 250, 0, MUTED);
-    expectClipColors(ops, 0, 96, NORMAL);
-    expectClipColors(ops, 0, 192, MUTED);
+    expectClipColors(ops, 0, 0, clipColors("muted", 0));
+    expectClipColors(ops, 250, 0, clipColors("muted", 0));
+    expectClipColors(ops, 0, 96, clipColors("normal", 1));
+    expectClipColors(ops, 0, 192, clipColors("muted", 2));
   });
 
   it("does not paint a separate selected-track frame on the waveform canvas", () => {
@@ -531,20 +626,20 @@ describe("audio editor track/clip/waveform colors (auda)", () => {
           Math.abs(op.x - left) < 0.01 && Math.abs(op.y - (laneTop + 6)) < 0.01,
       );
     expect(headerAt(0, 0)).toMatchObject({
-      style: "#9996fc",
+      style: styleFor(0, "selected").clipHeader,
       alpha: 1,
     });
     expect(headerAt(250, 0)).toMatchObject({
-      style: "#595b90",
+      style: styleFor(0, "normal").clipHeader,
       alpha: 1,
     });
     expect(headerAt(0, 96)).toMatchObject({
-      style: "#9996fc",
+      style: styleFor(1, "selected").clipHeader,
       alpha: 1,
     });
     expect(headerAt(0, 192)).toMatchObject({
-      style: "#47457f",
-      alpha: 0.42,
+      style: styleFor(2, "muted").clipHeader,
+      alpha: 1,
     });
 
     const borders = ops.filter(
@@ -559,10 +654,10 @@ describe("audio editor track/clip/waveform colors (auda)", () => {
 
     const labels = ops.filter((op) => op.op === "fillText");
     expect(labels.map((op) => [op.text, op.style])).toEqual([
-      ["a", "#201f32"],
-      ["b", "#24233a"],
-      ["c", "#201f32"],
-      ["d", "#14131f"],
+      ["a", styleFor(0, "selected").headerText],
+      ["b", styleFor(0, "normal").headerText],
+      ["c", styleFor(1, "selected").headerText],
+      ["d", styleFor(2, "muted").headerText],
     ]);
   });
 });
@@ -786,9 +881,7 @@ describe("adaptive waveform gridlines", () => {
       .map(({ index }) => index);
     const lastClipFill = ops.reduce(
       (last, op, index) =>
-        op.op === "fill" && ["#adabfc", "#6c6cb0", "#5f5d9e"].includes(op.style)
-          ? index
-          : last,
+        op.op === "fill" && ALL_CLIP_BACKGROUNDS.has(op.style) ? index : last,
       -1,
     );
     expect(lastClipFill).toBeGreaterThan(-1);
@@ -796,9 +889,7 @@ describe("adaptive waveform gridlines", () => {
     const waveformBars = ops
       .map((op, index) => ({ op, index }))
       .filter(
-        ({ op }) =>
-          op.op === "fillRect" &&
-          ["#201f32", "#24233a", "#14131f"].includes(op.style),
+        ({ op }) => op.op === "fillRect" && ALL_WAVEFORM_INKS.has(op.style),
       );
     expect(waveformBars.length).toBeGreaterThan(0);
     const lastGridIndex = Math.max(...gridIndices);
@@ -891,9 +982,7 @@ describe("time selection overlay and ruler band (auda)", () => {
     });
     const lastClipFill = ops.reduce(
       (last, op, index) =>
-        op.op === "fill" && ["#adabfc", "#6c6cb0", "#5f5d9e"].includes(op.style)
-          ? index
-          : last,
+        op.op === "fill" && ALL_CLIP_BACKGROUNDS.has(op.style) ? index : last,
       -1,
     );
     expect(lastClipFill).toBeGreaterThan(-1);
@@ -901,9 +990,7 @@ describe("time selection overlay and ruler band (auda)", () => {
     const waveformBars = ops
       .map((op, index) => ({ op, index }))
       .filter(
-        ({ op }) =>
-          op.op === "fillRect" &&
-          ["#201f32", "#24233a", "#14131f"].includes(op.style),
+        ({ op }) => op.op === "fillRect" && ALL_WAVEFORM_INKS.has(op.style),
       );
     expect(waveformBars.length).toBeGreaterThan(0);
     for (const { index } of waveformBars) {
@@ -912,7 +999,9 @@ describe("time selection overlay and ruler band (auda)", () => {
     expect(
       ops.some(
         (op) =>
-          op.op === "fillRect" && op.style === "#201f32" && op.alpha === 1,
+          op.op === "fillRect" &&
+          op.style === styleFor(0, "selected").waveform &&
+          op.alpha === 1,
       ),
     ).toBe(true);
   });
@@ -946,13 +1035,20 @@ describe("time selection overlay and ruler band (auda)", () => {
     });
     const mutedBars = allTracks
       .map((op, index) => ({ op, index }))
-      .filter(({ op }) => op.op === "fillRect" && op.style === "#14131f");
+      .filter(
+        ({ op }) =>
+          op.op === "fillRect" &&
+          op.style === "#000000" &&
+          op.y >= 192 &&
+          op.y < 288 &&
+          op.w < 20,
+      );
     expect(mutedBars.length).toBeGreaterThan(0);
     const overlayIndex = allTracks.findIndex(
       (op) => op.op === "fillRect" && op.style === SELECTION_FILL,
     );
     for (const { op, index } of mutedBars) {
-      expect(op.alpha).toBe(0.42);
+      expect(op.alpha).toBe(1);
       expect(index).toBeGreaterThan(overlayIndex);
     }
 

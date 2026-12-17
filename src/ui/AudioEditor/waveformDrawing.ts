@@ -1,11 +1,11 @@
 import type { Clip, Edl } from "../../audioEditor/edl";
 import {
-  TRACK_LEVEL_STYLES,
   AUDIO_EDITOR_COLORS,
   GRIDLINE_STYLE,
   TIME_SELECTION_STYLE,
+  getTrackLevelStyle,
+  getTrackVisualLevel,
 } from "../../audioEditor/theme";
-import { getTrackVisualLevel } from "../../audioEditor/theme";
 import {
   frameToPixelInView,
   pixelToFrameInView,
@@ -688,12 +688,12 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
   edl.tracks.forEach((track, trackIndex) => {
     const laneTop = lanesTop + trackIndex * trackHeight;
     if (laneTop > height || laneTop + trackHeight < 0) return;
-    const trackStyle =
-      TRACK_LEVEL_STYLES[
-        getTrackVisualLevel(track, anySolo, edl.selectedTrackId === track.id)
-      ];
-    // Lane background tint matches panel/selected state.
-    ctx.fillStyle = trackStyle.panelBackground;
+    const trackStyle = getTrackLevelStyle(
+      track.color,
+      getTrackVisualLevel(track, anySolo, edl.selectedTrackId === track.id),
+    );
+    // Lane backdrop stays neutral per level; only clip body carries track hue.
+    ctx.fillStyle = trackStyle.laneBackground;
     ctx.fillRect(0, laneTop, width, trackHeight);
     // Lane bottom border.
     ctx.fillStyle = AUDIO_EDITOR_COLORS.border;
@@ -705,8 +705,10 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
       const clipSelected = hasClipSelection
         ? edl.selectedClipIds.includes(clip.id)
         : edl.selectedTrackId === track.id;
-      const style =
-        TRACK_LEVEL_STYLES[getTrackVisualLevel(track, anySolo, clipSelected)];
+      const style = getTrackLevelStyle(
+        track.color,
+        getTrackVisualLevel(track, anySolo, clipSelected),
+      );
       ctx.save();
       ctx.globalAlpha = style.opacity;
       roundedRectPath(
@@ -795,8 +797,10 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
       const clipSelected = hasClipSelection
         ? edl.selectedClipIds.includes(clip.id)
         : edl.selectedTrackId === track.id;
-      const style =
-        TRACK_LEVEL_STYLES[getTrackVisualLevel(track, anySolo, clipSelected)];
+      const style = getTrackLevelStyle(
+        track.color,
+        getTrackVisualLevel(track, anySolo, clipSelected),
+      );
       const srcInfo = clip.sourceId ? sources[clip.sourceId] : undefined;
       if (clip.sourceId && srcInfo) {
         ctx.save();
@@ -857,8 +861,10 @@ export function drawClipLayer(input: ClipLayerInput): void {
       const clipSelected = hasClipSelection
         ? selectedClipIds.includes(clip.id)
         : edl.selectedTrackId === track.id;
-      const style =
-        TRACK_LEVEL_STYLES[getTrackVisualLevel(track, anySolo, clipSelected)];
+      const style = getTrackLevelStyle(
+        track.color,
+        getTrackVisualLevel(track, anySolo, clipSelected),
+      );
       const clipWidth = Math.max(1, geom.right - geom.left);
       ctx.save();
       ctx.globalAlpha = style.opacity;
@@ -899,7 +905,7 @@ export function drawClipLayer(input: ClipLayerInput): void {
         CLIP_HEADER_HEIGHT,
       );
       ctx.clip();
-      ctx.fillStyle = style.waveform;
+      ctx.fillStyle = style.headerText;
       ctx.font = "600 11px system-ui, sans-serif";
       ctx.textBaseline = "middle";
       ctx.fillText(
@@ -908,9 +914,9 @@ export function drawClipLayer(input: ClipLayerInput): void {
         geom.clipTop + CLIP_HEADER_HEIGHT / 2 + 0.5,
       );
       ctx.restore();
-      drawStretchBadge(ctx, clip, geom, style.opacity);
+      drawStretchBadge(ctx, clip, geom, style.panelContentOpacity);
       if (selectedClipIds.includes(clip.id)) {
-        drawSelectedClipHandles(ctx, geom, style.opacity);
+        drawSelectedClipHandles(ctx, geom, style.panelContentOpacity);
       }
     }
   });
