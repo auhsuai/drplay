@@ -219,6 +219,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const [edl, setEdl] = useState<Edl>(createSampleEdl);
   const [undoStack] = useState(() => new UndoStack());
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
+  const [currentEpisode, setCurrentEpisode] = useState<number | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [trackLevelsDb, setTrackLevelsDb] =
@@ -794,6 +795,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     setIsPlaying(false);
     setProjectReady(false);
     projectReadyRef.current = false;
+    setCurrentEpisode(null);
     // Switch project: stop old audio stream and release PCM/source pins.
     try {
       await disposeEditor();
@@ -1010,6 +1012,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       activeProjectRef.current = true;
       autosaveReadyRef.current = true;
       setAutosaveReady(true);
+      setCurrentEpisode(entry.episode);
       exportBaselineRef.current = {
         signature: editableContentSignature(nextEdl),
         clean: true,
@@ -1064,6 +1067,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       setIsPlaying(false);
       setProjectReady(false);
       projectReadyRef.current = false;
+      setCurrentEpisode(null);
       try {
         await disposeEditor();
       } catch {
@@ -1178,7 +1182,9 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       activeProjectRef.current = true;
       autosaveReadyRef.current = true;
       setAutosaveReady(true);
+      setCurrentEpisode(doc.episode);
     } catch (err) {
+      setCurrentEpisode(null);
       const message = err instanceof Error ? err.message : String(err);
       void captureError({
         level: "warn",
@@ -1926,6 +1932,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           settings={dashboardSettings}
           onChange={updateDashboardSettings}
           token={token}
+          selectedEpisode={currentEpisode}
           onOpenEpisode={(entry, files) => {
             void handleOpenEpisode(entry, files);
           }}

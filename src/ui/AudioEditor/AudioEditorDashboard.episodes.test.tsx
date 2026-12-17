@@ -403,6 +403,85 @@ describe("AudioEditorDashboard episode columns and durations", () => {
     );
   });
 
+  it("paints only the selected episode row with DrPlay selected tint and keeps status icons readable", () => {
+    dispatchEpisodeStatus(272, "OPEN");
+    dispatchEpisodeStatus(273, "OPEN");
+    dispatchEpisodeStatus(273, "EDIT");
+    const { rerender } = render(
+      <AudioEditorDashboard
+        settings={makeSettings("", "")}
+        onChange={() => {}}
+        token={TOKEN}
+        selectedEpisode={272}
+      />,
+    );
+
+    const row271 = screen.getByTestId("episode-row-271");
+    const row272 = screen.getByTestId("episode-row-272");
+    const row273 = screen.getByTestId("episode-row-273");
+    expect(row272).toHaveAttribute("data-selected", "true");
+    expect(row272).toHaveAttribute("aria-current", "true");
+    expect(row272.className).toContain("bg-brand-primary/10");
+    expect(row272.className).toContain("dark:bg-brand-primary/20");
+    expect(row272).toContainElement(screen.getByTestId("episode-status-272"));
+    expect(screen.getByTestId("episode-status-272")).toHaveAttribute(
+      "data-status",
+      "opened",
+    );
+    expect(row271).toHaveAttribute("data-selected", "false");
+    expect(row271).not.toHaveAttribute("aria-current");
+    expect(row271.className).not.toContain("bg-brand-primary/10");
+    expect(row273.className).not.toContain("bg-brand-primary/10");
+
+    rerender(
+      <AudioEditorDashboard
+        settings={makeSettings("", "")}
+        onChange={() => {}}
+        token={TOKEN}
+        selectedEpisode={273}
+      />,
+    );
+    expect(screen.getByTestId("episode-row-272")).toHaveAttribute(
+      "data-selected",
+      "false",
+    );
+    expect(screen.getByTestId("episode-row-272").className).not.toContain(
+      "bg-brand-primary/10",
+    );
+    expect(screen.getByTestId("episode-row-272")).not.toHaveAttribute(
+      "aria-current",
+    );
+    expect(screen.getByTestId("episode-row-273")).toHaveAttribute(
+      "data-selected",
+      "true",
+    );
+    expect(screen.getByTestId("episode-row-273").className).toContain(
+      "bg-brand-primary/10",
+    );
+    expect(screen.getByTestId("episode-status-272")).toHaveAttribute(
+      "data-status",
+      "opened",
+    );
+    expect(screen.getByTestId("episode-status-273")).toHaveAttribute(
+      "data-status",
+      "editing",
+    );
+
+    rerender(
+      <AudioEditorDashboard
+        settings={makeSettings("", "")}
+        onChange={() => {}}
+        token={TOKEN}
+        selectedEpisode={null}
+      />,
+    );
+    for (const episode of [271, 272, 273, 274]) {
+      const row = screen.getByTestId(`episode-row-${String(episode)}`);
+      expect(row).toHaveAttribute("data-selected", "false");
+      expect(row.className).not.toContain("bg-brand-primary/10");
+    }
+  });
+
   it("keeps the row click opening the episode with source and dub files", async () => {
     mockDriveListing(
       [driveAudio("src-271", "271_source.wav")],

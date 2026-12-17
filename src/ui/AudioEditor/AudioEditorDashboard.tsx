@@ -19,6 +19,10 @@ import {
 } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { OptionDropdown } from "../components/OptionDropdown";
+import {
+  ACCENT_CARD_TINT,
+  ACCENT_CARD_TINT_HOVER,
+} from "../MainContent/hooks/useHighlightFlash";
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
 import {
   folderErrorMessage,
@@ -79,6 +83,8 @@ interface AudioEditorDashboardProps {
     entry: EpisodeEntry,
     files: { source: EpisodeDriveFile; dub: EpisodeDriveFile },
   ) => void;
+  /** Episode currently loaded in the editor workspace; derived, never persisted. */
+  selectedEpisode?: number | null | undefined;
 }
 
 function episodeIssueLabel(issue: EpisodeEntry["issues"][number]): string {
@@ -146,6 +152,7 @@ export function AudioEditorDashboard({
   onChange,
   token,
   onOpenEpisode,
+  selectedEpisode,
 }: AudioEditorDashboardProps) {
   const colors = AUDIO_EDITOR_COLORS;
   const active = useMemo(
@@ -476,6 +483,7 @@ export function AudioEditorDashboard({
                         status={
                           statusSnapshot[String(row.episode)] ?? "unopened"
                         }
+                        isSelected={selectedEpisode === row.episode}
                         token={token}
                         isLast={virtualRow.index === episodeRows.length - 1}
                         onOpenEpisode={onOpenEpisode}
@@ -778,12 +786,14 @@ function EpisodeStatusIcon({
 function EpisodeRow({
   row,
   status,
+  isSelected,
   token,
   isLast,
   onOpenEpisode,
 }: {
   row: DashboardEpisodeRow;
   status: EpisodeStatusState;
+  isSelected: boolean;
   token?: string | null | undefined;
   isLast: boolean;
   onOpenEpisode: AudioEditorDashboardProps["onOpenEpisode"];
@@ -792,10 +802,17 @@ function EpisodeRow({
   const entry = row.entry;
   const selectable =
     entry !== null && isSelectableEpisode(entry) && onOpenEpisode !== undefined;
+  const rowTint = isSelected
+    ? `${ACCENT_CARD_TINT} ${ACCENT_CARD_TINT_HOVER}`
+    : selectable
+      ? "hover:bg-white/5"
+      : "";
   return (
     <button
       type="button"
       data-testid={`episode-row-${String(row.episode)}`}
+      data-selected={isSelected ? "true" : "false"}
+      aria-current={isSelected ? "true" : undefined}
       disabled={!selectable}
       aria-label={entry ? `Open episode ${String(row.episode)}` : undefined}
       onClick={() => {
@@ -803,9 +820,9 @@ function EpisodeRow({
           onOpenEpisode?.(entry, { source: entry.source, dub: entry.dub });
         }
       }}
-      className={`w-full h-full text-left ${EPISODE_GRID_CLASS} items-center px-4 text-sm ${
+      className={`w-full h-full text-left ${EPISODE_GRID_CLASS} items-center px-4 text-sm transition-colors ${
         isLast ? "" : "border-b"
-      } ${selectable ? "cursor-pointer hover:bg-white/5" : "cursor-default"}`}
+      } ${selectable ? "cursor-pointer" : "cursor-default"} ${rowTint}`}
       style={{ borderColor: colors.border }}
     >
       <span className="flex flex-col min-w-0 justify-center">
