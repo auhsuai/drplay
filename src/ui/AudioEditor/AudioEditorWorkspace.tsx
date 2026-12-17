@@ -26,11 +26,21 @@ import {
   type SourceRuntimeInfo,
 } from "./waveformDrawing";
 import { TrackMenu, type TrackFormatBitDepth } from "./TrackMenu";
+import {
+  SCROLLBAR_KEY_STEP_RATIO,
+  SCROLLBAR_PAGE_STEP_RATIO,
+  clampViewStartFrame,
+  computeEditorScrollMetrics,
+  scrollViewToRatio,
+  scrollViewToScrollX,
+} from "./scrollMetrics";
 
 const TRACK_HEIGHT_REMEMBERED = 96;
 const TRACK_HEIGHT_FIT = 64;
 const RULER_HEIGHT = 28;
 const SCROLLBAR_VIEWPORT_FALLBACK = 900;
+const SCROLLBAR_BAR_HEIGHT = 12;
+const SCROLLBAR_ROW_HEIGHT = 24;
 const FALLBACK_RULER_HORIZON_PX = 2400;
 const MIN_DB = -60;
 const MAX_DB = 6;
@@ -121,6 +131,14 @@ export function AudioEditorWorkspace({
     edl.sampleRate,
   );
   const timelineRef = useRef<HTMLDivElement | null>(null);
+  const scrollbarRef = useRef<HTMLDivElement | null>(null);
+  const scrollDragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startScrollX: number;
+    contentWidth: number;
+    trackWidth: number;
+  } | null>(null);
   const [viewportWidth, setViewportWidth] = useState(
     SCROLLBAR_VIEWPORT_FALLBACK,
   );
@@ -373,18 +391,152 @@ export function AudioEditorWorkspace({
     const duration = Number(projectDurationFrames(edl));
     return BigInt(Math.max(duration + edl.sampleRate * 2, edl.sampleRate * 10));
   }, [edl, hasRealClips]);
-  const contentWidth = Number(contentFrames) / view.framesPerPixel;
-  const scrollX = frameToPixelInView(0n, view);
-  const maxScroll = Math.max(0, contentWidth - viewportWidth);
-  const thumbWidthPct = Math.min(
-    100,
-    (viewportWidth / Math.max(1, contentWidth)) * 100,
+  const scrollMetrics = computeEditorScrollMetrics(
+    view,
+    contentFrames,
+    viewportWidth,
   );
-  const thumbLeftPct =
-    maxScroll > 0
-      ? (Math.min(maxScroll, Math.max(0, scrollX)) / maxScroll) *
-        (100 - thumbWidthPct)
-      : 0;
+
+  // One clamping gate for every scroll path (wheel, drag, keys): zoom changes
+  // (framesPerPixel differs) pass through untouched; scroll updates clamp the
+  // start frame so the timeline can never go negative or past its end.
+  const handleViewChange = useCallback(
+    (next: FrameTimelineView) => {
+      if (next.framesPerPixel !== viewRef.current.framesPerPixel) {
+        onViewChange(next);
+        return;
+      }
+      const clampedStart = clampViewStartFrame(
+        next.viewStartFrame,
+        contentFrames,
+        viewportWidth,
+        next.framesPerPixel,
+      );
+      onViewChange(
+        clampedStart === next.viewStartFrame
+          ? next
+          : {
+              framesPerPixel: next.framesPerPixel,
+              viewStartFrame: clampedStart,
+            },
+      );
+    },
+    [contentFrames, onViewChange, viewportWidth],
+  );
+
+  const handleThumbPointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (event.button !== 0 || scrollMetrics.maxScroll <= 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const track = scrollbarRef.current;
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    scrollDragRef.current = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startScrollX: scrollMetrics.scrollX,
+      contentWidth: scrollMetrics.contentWidth,
+      trackWidth: rect.width,
+    };
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture unavailable in synthetic/jsdom events.
+    }
+  };
+
+  const handleThumbPointerMove = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    const drag = scrollDragRef.current;
+    if (drag === null || event.pointerId !== drag.pointerId) return;
+    const deltaScrollPx =
+      ((event.clientX - drag.startClientX) * drag.contentWidth) /
+      Math.max(1, drag.trackWidth);
+    const nextScrollX = Math.min(
+      scrollMetrics.maxScroll,
+      Math.max(0, drag.startScrollX + deltaScrollPx),
+    );
+    handleViewChange(
+      scrollViewToScrollX(view, contentFrames, viewportWidth, nextScrollX),
+    );
+  };
+
+  const finishThumbDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = scrollDragRef.current;
+    if (drag === null || event.pointerId !== drag.pointerId) return;
+    scrollDragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(drag.pointerId);
+    } catch {
+      // Pointer capture release is best-effort.
+    }
+  };
+
+  const handleThumbLostPointerCapture = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (scrollDragRef.current?.pointerId === event.pointerId) {
+      scrollDragRef.current = null;
+    }
+  };
+
+  const handleScrollbarTrackPointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (event.button !== 0 || scrollMetrics.maxScroll <= 0) return;
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const thumbWidthPx = rect.width * (scrollMetrics.thumbWidthPct / 100);
+    const travelPx = Math.max(1, rect.width - thumbWidthPx);
+    const ratio = Math.min(
+      1,
+      Math.max(0, (event.clientX - rect.left - thumbWidthPx / 2) / travelPx),
+    );
+    handleViewChange(
+      scrollViewToRatio(view, contentFrames, viewportWidth, ratio),
+    );
+  };
+
+  const handleScrollbarKeyDown = (
+    event: React.KeyboardEvent<HTMLDivElement>,
+  ) => {
+    if (scrollMetrics.maxScroll <= 0) return;
+    const keyStepPx = Math.max(1, viewportWidth * SCROLLBAR_KEY_STEP_RATIO);
+    const pageStepPx = Math.max(1, viewportWidth * SCROLLBAR_PAGE_STEP_RATIO);
+    let nextScrollX: number;
+    switch (event.key) {
+      case "ArrowLeft":
+        nextScrollX = scrollMetrics.scrollX - keyStepPx;
+        break;
+      case "ArrowRight":
+        nextScrollX = scrollMetrics.scrollX + keyStepPx;
+        break;
+      case "PageUp":
+        nextScrollX = scrollMetrics.scrollX - pageStepPx;
+        break;
+      case "PageDown":
+        nextScrollX = scrollMetrics.scrollX + pageStepPx;
+        break;
+      case "Home":
+        nextScrollX = 0;
+        break;
+      case "End":
+        nextScrollX = scrollMetrics.maxScroll;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    handleViewChange(
+      scrollViewToScrollX(view, contentFrames, viewportWidth, nextScrollX),
+    );
+  };
 
   const rulerStep = rulerStepSeconds(pixelsPerSecond);
   const ticks: number[] = [];
@@ -417,6 +569,7 @@ export function AudioEditorWorkspace({
     >
       <div className="flex flex-col flex-1 min-h-0 px-4 pt-3 pb-3">
         <div
+          data-testid="editor-surface"
           className="relative flex flex-1 min-h-0 rounded-xl border overflow-hidden"
           style={{ borderColor: colors.border }}
         >
@@ -594,13 +747,63 @@ export function AudioEditorWorkspace({
                 waveformVersion={waveformVersion}
                 splitToolActive={splitToolActive}
                 getPlayheadFrame={getDisplayPlayheadFrame}
-                onViewChange={onViewChange}
+                onViewChange={handleViewChange}
                 onSelectionChange={onSelectionChange}
                 onSeek={onSeek}
                 onSelectTrack={onSelectTrack}
                 onSelectClips={onSelectClips}
                 onApplyEdit={onApplyEdit}
               />
+            </div>
+
+            {/* Horizontal scrollbar lives inside the editor surface, docked
+                under the waveform lanes like auda's track-area scrollbar. */}
+            <div
+              data-testid="editor-scrollbar-row"
+              className="shrink-0 border-t px-2 flex items-center"
+              style={{
+                height: SCROLLBAR_ROW_HEIGHT,
+                borderColor: colors.border,
+                background: colors.panelBackground,
+              }}
+            >
+              <div
+                ref={scrollbarRef}
+                role="scrollbar"
+                aria-label="Timeline horizontal scroll"
+                aria-controls="editor-timeline"
+                aria-orientation="horizontal"
+                aria-valuemin={0}
+                aria-valuemax={Math.round(scrollMetrics.maxScroll)}
+                aria-valuenow={Math.min(
+                  Math.round(scrollMetrics.maxScroll),
+                  Math.round(scrollMetrics.scrollX),
+                )}
+                tabIndex={0}
+                className="relative w-full rounded-full select-none touch-none cursor-pointer"
+                style={{
+                  height: SCROLLBAR_BAR_HEIGHT,
+                  background: colors.waveformBackground,
+                }}
+                onPointerDown={handleScrollbarTrackPointerDown}
+                onKeyDown={handleScrollbarKeyDown}
+              >
+                <div
+                  data-testid="editor-scrollbar-thumb"
+                  className="absolute top-0 left-0 rounded-full cursor-grab active:cursor-grabbing touch-none"
+                  style={{
+                    height: SCROLLBAR_BAR_HEIGHT,
+                    left: `${String(scrollMetrics.thumbLeftPct)}%`,
+                    width: `${String(scrollMetrics.thumbWidthPct)}%`,
+                    background: colors.border,
+                  }}
+                  onPointerDown={handleThumbPointerDown}
+                  onPointerMove={handleThumbPointerMove}
+                  onPointerUp={finishThumbDrag}
+                  onPointerCancel={finishThumbDrag}
+                  onLostPointerCapture={handleThumbLostPointerCapture}
+                />
+              </div>
             </div>
           </div>
           {selectedTrackIndex >= 0 ? (
@@ -622,42 +825,6 @@ export function AudioEditorWorkspace({
               }}
             />
           ) : null}
-        </div>
-
-        {/* Horizontal scrollbar */}
-        <div
-          role="scrollbar"
-          aria-label="Timeline horizontal scroll"
-          aria-controls="editor-timeline"
-          aria-orientation="horizontal"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(maxScroll)}
-          aria-valuenow={Math.min(Math.round(maxScroll), Math.round(scrollX))}
-          className="mt-2 h-3 relative rounded-full cursor-pointer shrink-0"
-          style={{ background: colors.panelBackground }}
-          onPointerDown={(event) => {
-            if (maxScroll <= 0) return;
-            const rect = event.currentTarget.getBoundingClientRect();
-            const ratio = Math.min(
-              1,
-              Math.max(0, (event.clientX - rect.left) / rect.width),
-            );
-            onViewChange({
-              framesPerPixel: view.framesPerPixel,
-              viewStartFrame: BigInt(
-                Math.round(ratio * maxScroll * view.framesPerPixel),
-              ),
-            });
-          }}
-        >
-          <div
-            className="absolute top-0 h-3 rounded-full"
-            style={{
-              left: `${String(thumbLeftPct)}%`,
-              width: `${String(thumbWidthPct)}%`,
-              background: colors.border,
-            }}
-          />
         </div>
       </div>
       {/* Playhead frame kept by parent; attribute makes seek position testable. */}

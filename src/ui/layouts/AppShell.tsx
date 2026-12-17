@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { useTranslation } from "react-i18next";
 import { LoaderCircle } from "lucide-react";
 import type { Track, TabKey, UserProfile } from "../../types";
+import { TABS } from "../../utils/driveConstants";
 import { Sidebar } from "../Sidebar/Sidebar";
 import { PlayerBar } from "../PlayerBar/PlayerBar";
 import { QueuePanel } from "../PlayerBar/QueuePanel";
@@ -22,6 +23,16 @@ export function isShellLocked(
 ): boolean {
   return !isLoggedIn || !appRootFolder || showFolderSelection;
 }
+
+// PlayerBar is 98px tall (h-[98px]). The editor slot animates between that
+// height and 0 while the inner bar slides down/up; transition-* stays on the
+// element in BOTH states so toggling mid-animation reverses from the current
+// computed value with no JS timer/lock. motion-reduce snaps instead.
+const PLAYERBAR_HEIGHT_CLASS = "h-[98px]";
+const PLAYERBAR_EDITOR_SLOT_CLASS =
+  "relative overflow-hidden transition-[height] duration-300 ease-in-out motion-reduce:transition-none";
+const PLAYERBAR_EDITOR_SLIDE_CLASS =
+  "absolute bottom-0 left-0 right-0 transition-transform duration-300 ease-in-out motion-reduce:transition-none";
 
 interface AppShellProps {
   isLoggedIn: boolean;
@@ -92,6 +103,11 @@ export function AppShell({
     appRootFolder,
     showFolderSelection,
   );
+  // Editor tabs (workspace + dashboard share activeTab === TABS.audioEditor)
+  // hide the player bar without unmounting it, so playback state/position is
+  // untouched when returning to another screen.
+  const isEditorTab = activeTab === TABS.audioEditor;
+  const isPlayerBarHidden = isNowPlayingOpen || isEditorTab;
 
   return (
     // Shell grid: 2 columns × 2 rows. Row 1 = Sidebar (auto col) +
@@ -152,36 +168,49 @@ export function AppShell({
       </div>
 
       <div
-        aria-hidden={isNowPlayingOpen}
-        inert={isNowPlayingOpen}
+        aria-hidden={isPlayerBarHidden}
+        inert={isPlayerBarHidden}
+        data-testid="playerbar-slot"
         className={`transition-all duration-700 ease-in-out col-span-2 ${isNowPlayingOpen ? "h-0 overflow-hidden pointer-events-none opacity-0" : ""}`}
       >
         {/* Rail labels (the seek tooltip and the skip prompt) are portalled, so
-            they do NOT inherit this wrapper's `h-0`/`inert` collapse while Now
-            Playing is open. The portal target stays the body — the shell clips
-            every rail ancestor, so anything inside it would be cut off again —
-            but paint permission comes from here: with the bar collapsed, the
-            labels must not be rendered at all rather than floating on top of
-            the Now Playing overlay, invisible yet still tabbable. */}
-        <SeekLabelHostContext.Provider
-          value={{ element: null, enabled: !isNowPlayingOpen }}
+            they do NOT inherit this wrapper's collapse/inert while the bar is
+            hidden. The portal target stays the body — the shell clips every
+            rail ancestor, so anything inside it would be cut off again — but
+            paint permission comes from here: with the bar hidden, the labels
+            must not be rendered at all rather than floating over the editor or
+            Now Playing, invisible yet still tabbable. */}
+        <div
+          data-testid="playerbar-editor-slot"
+          data-hidden={String(isEditorTab)}
+          className={`${PLAYERBAR_EDITOR_SLOT_CLASS} ${isEditorTab ? "h-0" : PLAYERBAR_HEIGHT_CLASS}`}
         >
-          <PlayerBar
-            currentTrack={currentTrack}
-            loadNonce={loadNonce}
-            isPlaying={isPlaying}
-            onTogglePlay={onTogglePlay}
-            onNextTrack={onNextTrack}
-            onPrevTrack={onPrevTrack}
-            isDownloading={isDownloading}
-            playMode={playMode}
-            onTogglePlayMode={onTogglePlayMode}
-            onSelectTrack={onSelectTrack}
-            onExpandNowPlaying={onExpandNowPlaying}
-            isQueueOpen={isQueueOpen}
-            onToggleQueue={onToggleQueue}
-          />
-        </SeekLabelHostContext.Provider>
+          <div
+            data-testid="playerbar-editor-slide"
+            data-hidden={String(isEditorTab)}
+            className={`${PLAYERBAR_EDITOR_SLIDE_CLASS} ${isEditorTab ? "translate-y-full" : "translate-y-0"}`}
+          >
+            <SeekLabelHostContext.Provider
+              value={{ element: null, enabled: !isPlayerBarHidden }}
+            >
+              <PlayerBar
+                currentTrack={currentTrack}
+                loadNonce={loadNonce}
+                isPlaying={isPlaying}
+                onTogglePlay={onTogglePlay}
+                onNextTrack={onNextTrack}
+                onPrevTrack={onPrevTrack}
+                isDownloading={isDownloading}
+                playMode={playMode}
+                onTogglePlayMode={onTogglePlayMode}
+                onSelectTrack={onSelectTrack}
+                onExpandNowPlaying={onExpandNowPlaying}
+                isQueueOpen={isQueueOpen}
+                onToggleQueue={onToggleQueue}
+              />
+            </SeekLabelHostContext.Provider>
+          </div>
+        </div>
       </div>
     </div>
   );

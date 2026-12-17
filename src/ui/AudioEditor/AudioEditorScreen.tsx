@@ -1780,7 +1780,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       data-testid="editor-root"
       data-load-audio-ms={loadMetrics.audioReadyMs}
       data-load-waveform-ms={loadMetrics.waveformReadyMs}
-      className="flex-1 min-h-0 flex flex-col"
+      className="flex-1 min-h-0 flex flex-col overflow-hidden"
       style={{ background: colors.appBackground, color: colors.textPrimary }}
     >
       <div
