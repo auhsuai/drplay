@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AUDIO_EDITOR_COLORS,
+  GRIDLINE_STYLE,
   TIME_SELECTION_STYLE,
   TRACK_LEVEL_STYLES,
   TRACK_SELECTED_BORDER,
@@ -117,6 +118,17 @@ describe("audio editor track levels", () => {
         TRACK_LEVEL_STYLES.normal.waveform,
       ),
     ).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("audio editor gridline style", () => {
+  it("uses auda faint white major/minor gridline alphas", () => {
+    expect(GRIDLINE_STYLE).toEqual({
+      color: "#ffffff",
+      majorAlpha: 25 / 255,
+      minorAlpha: 15 / 255,
+      widthPx: 1,
+    });
   });
 });
 

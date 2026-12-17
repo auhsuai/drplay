@@ -1,11 +1,21 @@
 // Pure waveform/ruler helpers shared by the canvas layers.
 
+import {
+  frameToPixelInView,
+  framesPerPixelToPixelsPerSecond,
+  secondsToFrames,
+  type Frame,
+  type FrameTimelineView,
+} from "./timeline";
+
 export const PEAK_LEVELS = [256, 1024, 4096, 16384, 65536] as const;
 export type PeakLevel = (typeof PEAK_LEVELS)[number];
 export const MAX_BUCKETS_PER_PIXEL = 4;
 export const MIN_RULER_STEP_SECONDS = 0.0001;
 export const MIN_DOT_PX_PER_SAMPLE = 6;
 export const FULL_DOT_PX_PER_SAMPLE = 12;
+export const MIN_GRID_SPACING_PX = 12;
+export const GRID_MINOR_SUBDIVISIONS = 10;
 const TARGET_RULER_LABEL_PX = 72;
 
 /** Rawest peak level whose samples-per-bucket <= frames-per-pixel. */
@@ -57,6 +67,111 @@ export function rulerStepDecimals(stepSeconds: number): number {
 export function formatRulerLabel(seconds: number, stepSeconds: number): string {
   const decimals = rulerStepDecimals(stepSeconds);
   return `${seconds.toFixed(decimals)}s`;
+}
+
+export interface RulerTick {
+  seconds: number;
+  frame: Frame;
+  x: number;
+  rawX: number;
+}
+
+export interface GridTick {
+  frame: Frame;
+  x: number;
+  kind: "major" | "minor";
+}
+
+/**
+ * Shared ruler/grid tick source: frames plus one rounded CSS pixel x from the
+ * timeline frame->pixel helper, used by both ruler labels and gridlines.
+ */
+export function rulerTickFrames(
+  view: FrameTimelineView,
+  sampleRate: number,
+  stepSeconds: number,
+  minPx: number,
+  maxPx: number,
+  maxTicks = 400,
+): RulerTick[] {
+  if (sampleRate <= 0 || stepSeconds <= 0 || view.framesPerPixel <= 0) {
+    return [];
+  }
+  const startSeconds = Number(view.viewStartFrame) / sampleRate;
+  const endSeconds =
+    (Number(view.viewStartFrame) + maxPx * view.framesPerPixel) / sampleRate;
+  const firstTick = Math.floor(startSeconds / stepSeconds) * stepSeconds;
+  const count = Math.min(
+    maxTicks,
+    Math.ceil((endSeconds - firstTick) / stepSeconds) + 2,
+  );
+  const ticks: RulerTick[] = [];
+  for (let i = 0; i < count; i++) {
+    const seconds = firstTick + i * stepSeconds;
+    if (seconds < 0) continue;
+    const frame = secondsToFrames(seconds, sampleRate);
+    const rawX = frameToPixelInView(frame, view);
+    if (rawX > minPx && rawX < maxPx) {
+      ticks.push({ seconds, frame, rawX, x: Math.round(rawX) });
+    }
+  }
+  return ticks;
+}
+
+/**
+ * Adaptive gridlines for the visible waveform width. Major lines reuse the
+ * ruler tick frames/pixels; minor lines subdivide majors by 10 and are
+ * dropped when their spacing falls under MIN_GRID_SPACING_PX.
+ */
+export function timelineGridTicks(
+  view: FrameTimelineView,
+  sampleRate: number,
+  width: number,
+): GridTick[] {
+  if (width <= 0 || sampleRate <= 0 || view.framesPerPixel <= 0) return [];
+  const pixelsPerSecond = framesPerPixelToPixelsPerSecond(
+    view.framesPerPixel,
+    sampleRate,
+  );
+  const majorStep = rulerStepSeconds(pixelsPerSecond);
+  const majorTicks = rulerTickFrames(
+    view,
+    sampleRate,
+    majorStep,
+    -1,
+    width + 1,
+  ).filter((tick) => tick.x >= 0 && tick.x < width);
+  const majorFrames = new Set(majorTicks.map((tick) => String(tick.frame)));
+  const ticks: GridTick[] = majorTicks.map((tick) => ({
+    frame: tick.frame,
+    x: tick.x,
+    kind: "major" as const,
+  }));
+  const minorStep = majorStep / GRID_MINOR_SUBDIVISIONS;
+  if (minorStep * pixelsPerSecond >= MIN_GRID_SPACING_PX) {
+    const startSeconds = Number(view.viewStartFrame) / sampleRate;
+    const endSeconds =
+      (Number(view.viewStartFrame) + width * view.framesPerPixel) / sampleRate;
+    const firstIndex = Math.ceil(startSeconds / minorStep - 1e-9);
+    const lastIndex = Math.floor(endSeconds / minorStep + 1e-9);
+    for (let i = firstIndex; i <= lastIndex; i++) {
+      if (i % GRID_MINOR_SUBDIVISIONS === 0) continue;
+      const seconds = i * minorStep;
+      if (seconds < 0) continue;
+      const frame = secondsToFrames(seconds, sampleRate);
+      if (majorFrames.has(String(frame))) continue;
+      const rawX = frameToPixelInView(frame, view);
+      const x = Math.round(rawX);
+      if (x >= 0 && x < width && rawX > -0.5 && rawX < width + 0.5) {
+        ticks.push({ frame, x, kind: "minor" });
+      }
+    }
+  }
+  ticks.sort(
+    (a, b) =>
+      a.x - b.x || (a.kind === b.kind ? 0 : a.kind === "major" ? -1 : 1),
+  );
+  return ticks;
 }
 
 /**

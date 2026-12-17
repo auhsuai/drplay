@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Edl } from "../../audioEditor/edl";
+import { GRIDLINE_STYLE } from "../../audioEditor/theme";
 import { frameToPixelInView } from "../../audioEditor/timeline";
 import {
   PLAYHEAD_HANDLE_HEIGHT,
@@ -697,6 +698,140 @@ function drawWaveformWithSelection(
   });
   return ops;
 }
+
+function gridOps(ops: DrawOp[], alpha: number): DrawOp[] {
+  return ops.filter(
+    (op) =>
+      op.op === "fillRect" &&
+      op.style === GRIDLINE_STYLE.color &&
+      Math.abs(op.alpha - alpha) < 1e-9,
+  );
+}
+
+describe("adaptive waveform gridlines", () => {
+  it("draws faint major and minor gridlines above clip fills and behind waveform ink", () => {
+    const { ctx, ops } = createRecordingContext();
+    const view = { framesPerPixel: 48000 / 125, viewStartFrame: 0n };
+    drawWaveformLayer({
+      ctx,
+      width: 810,
+      height: 288,
+      edl: colorEdl(),
+      view,
+      trackHeight: 96,
+      lanesTop: 0,
+      sources: {},
+      caches: { peaks: new Map(), pcm: new Map() },
+    });
+    const majors = gridOps(ops, GRIDLINE_STYLE.majorAlpha);
+    const minors = gridOps(ops, GRIDLINE_STYLE.minorAlpha);
+    expect(majors.length).toBeGreaterThan(0);
+    expect(minors.length).toBeGreaterThan(0);
+    expect(majors.every((op) => op.w === 1 && op.h === 288 && op.y === 0)).toBe(
+      true,
+    );
+    expect(minors.every((op) => op.w === 1 && op.h === 288 && op.y === 0)).toBe(
+      true,
+    );
+    expect(majors.map((op) => op.x)).toContain(125);
+    expect(minors.some((op) => op.x === 13)).toBe(true);
+    expect(GRIDLINE_STYLE.majorAlpha).toBeLessThan(1);
+    expect(GRIDLINE_STYLE.minorAlpha).toBeLessThan(GRIDLINE_STYLE.majorAlpha);
+
+    const gridIndices = ops
+      .map((op, index) => ({ op, index }))
+      .filter(
+        ({ op }) =>
+          op.op === "fillRect" &&
+          op.style === GRIDLINE_STYLE.color &&
+          (Math.abs(op.alpha - GRIDLINE_STYLE.majorAlpha) < 1e-9 ||
+            Math.abs(op.alpha - GRIDLINE_STYLE.minorAlpha) < 1e-9),
+      )
+      .map(({ index }) => index);
+    const lastClipFill = ops.reduce(
+      (last, op, index) =>
+        op.op === "fill" && ["#adabfc", "#6c6cb0", "#5f5d9e"].includes(op.style)
+          ? index
+          : last,
+      -1,
+    );
+    expect(lastClipFill).toBeGreaterThan(-1);
+    expect(Math.min(...gridIndices)).toBeGreaterThan(lastClipFill);
+    const waveformBars = ops
+      .map((op, index) => ({ op, index }))
+      .filter(
+        ({ op }) =>
+          op.op === "fillRect" &&
+          ["#201f32", "#24233a", "#14131f"].includes(op.style),
+      );
+    expect(waveformBars.length).toBeGreaterThan(0);
+    const lastGridIndex = Math.max(...gridIndices);
+    for (const { index } of waveformBars) {
+      expect(index).toBeGreaterThan(lastGridIndex);
+    }
+  });
+
+  it("omits minor gridlines at default zoom where spacing is under 12px", () => {
+    const { ctx, ops } = createRecordingContext();
+    drawWaveformLayer({
+      ctx,
+      width: 810,
+      height: 288,
+      edl: colorEdl(),
+      view: { framesPerPixel: 600, viewStartFrame: 0n }, // 80 px/s
+      trackHeight: 96,
+      lanesTop: 0,
+      sources: {},
+      caches: { peaks: new Map(), pcm: new Map() },
+      selection: { startFrame: 36000n, endFrame: 108000n, trackIds: ["t1"] },
+    });
+    const majors = gridOps(ops, GRIDLINE_STYLE.majorAlpha);
+    expect(majors.map((op) => op.x)).toEqual([
+      0, 80, 160, 240, 320, 400, 480, 560, 640, 720, 800,
+    ]);
+    expect(gridOps(ops, GRIDLINE_STYLE.minorAlpha)).toHaveLength(0);
+  });
+
+  it("moves gridlines with horizontal scroll and clips to the viewport", () => {
+    const { ctx, ops } = createRecordingContext();
+    drawWaveformLayer({
+      ctx,
+      width: 500,
+      height: 288,
+      edl: colorEdl(),
+      view: { framesPerPixel: 600, viewStartFrame: 120000n }, // 2.5s at 80 px/s
+      trackHeight: 96,
+      lanesTop: 0,
+      sources: {},
+      caches: { peaks: new Map(), pcm: new Map() },
+    });
+    const majors = gridOps(ops, GRIDLINE_STYLE.majorAlpha);
+    expect(majors.map((op) => op.x)).toEqual([40, 120, 200, 280, 360, 440]);
+    expect(majors.every((op) => op.x >= 0 && op.x < 500)).toBe(true);
+  });
+
+  it("does not draw gridlines in the playhead/snap overlay layer", () => {
+    const { ctx, ops } = createRecordingContext();
+    drawPlayheadLayer(
+      ctx,
+      900,
+      300,
+      { framesPerPixel: 600, viewStartFrame: 0n },
+      86400n,
+      120000n,
+    );
+    expect(
+      ops.some(
+        (op) =>
+          Math.abs(op.alpha - GRIDLINE_STYLE.majorAlpha) < 1e-9 ||
+          Math.abs(op.alpha - GRIDLINE_STYLE.minorAlpha) < 1e-9,
+      ),
+    ).toBe(false);
+    expect(
+      ops.filter((op) => op.op === "fillRect").map((op) => op.style),
+    ).toEqual(["#fff200", "#ffffff"]);
+  });
+});
 
 describe("time selection overlay and ruler band (auda)", () => {
   const phView = { framesPerPixel: 600, viewStartFrame: 0n };

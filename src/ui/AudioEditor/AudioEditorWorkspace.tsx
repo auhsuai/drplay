@@ -15,7 +15,11 @@ import {
   TRACK_SELECTED_BORDER,
   getTrackVisualLevel,
 } from "../../audioEditor/theme";
-import { formatRulerLabel, rulerStepSeconds } from "../../audioEditor/waveform";
+import {
+  formatRulerLabel,
+  rulerStepSeconds,
+  rulerTickFrames,
+} from "../../audioEditor/waveform";
 import { projectDurationFrames } from "../../audioEditor/project";
 import type { EditTransform } from "../../audioEditor/editing";
 import { WaveformLanes, type WaveformSelection } from "./WaveformLanes";
@@ -539,26 +543,13 @@ export function AudioEditorWorkspace({
   };
 
   const rulerStep = rulerStepSeconds(pixelsPerSecond);
-  const ticks: number[] = [];
-  const startSeconds = Number(view.viewStartFrame) / edl.sampleRate;
-  const endSeconds =
-    (Number(view.viewStartFrame) +
-      FALLBACK_RULER_HORIZON_PX * view.framesPerPixel) /
-    edl.sampleRate;
-  const firstTick = Math.floor(startSeconds / rulerStep) * rulerStep;
-  const maxTicks = Math.min(
-    400,
-    Math.ceil((endSeconds - firstTick) / rulerStep) + 2,
+  const ticks = rulerTickFrames(
+    view,
+    edl.sampleRate,
+    rulerStep,
+    -120,
+    FALLBACK_RULER_HORIZON_PX,
   );
-  for (let i = 0; i < maxTicks; i++) {
-    const t = firstTick + i * rulerStep;
-    if (t < 0) continue;
-    const frame = secondsToFrames(t, edl.sampleRate);
-    const x = frameToPixelInView(frame, view);
-    if (x > -120 && x < FALLBACK_RULER_HORIZON_PX) {
-      ticks.push(t);
-    }
-  }
 
   return (
     <div
@@ -699,29 +690,25 @@ export function AudioEditorWorkspace({
               }}
             >
               <div className="absolute inset-0 overflow-hidden">
-                {ticks.map((seconds) => {
-                  const frame = secondsToFrames(seconds, edl.sampleRate);
-                  const left = frameToPixelInView(frame, view);
-                  return (
-                    <div
-                      key={seconds}
-                      className="absolute top-0 bottom-0 flex items-end pb-1 text-[10px]"
-                      style={{
-                        left,
-                        color: colors.textSecondary,
-                      }}
-                    >
-                      <span
-                        className="absolute top-0 bottom-0 w-px"
-                        style={{ background: colors.border }}
-                        aria-hidden="true"
-                      />
-                      <span className="pl-1 whitespace-nowrap">
-                        {formatRulerLabel(seconds, rulerStep)}
-                      </span>
-                    </div>
-                  );
-                })}
+                {ticks.map((tick) => (
+                  <div
+                    key={tick.seconds}
+                    className="absolute top-0 bottom-0 flex items-end pb-1 text-[10px]"
+                    style={{
+                      left: tick.x,
+                      color: colors.textSecondary,
+                    }}
+                  >
+                    <span
+                      className="absolute top-0 bottom-0 w-px"
+                      style={{ background: colors.border }}
+                      aria-hidden="true"
+                    />
+                    <span className="pl-1 whitespace-nowrap">
+                      {formatRulerLabel(tick.seconds, rulerStep)}
+                    </span>
+                  </div>
+                ))}
               </div>
               <canvas
                 ref={rulerPlayheadCanvasRef}

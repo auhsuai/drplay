@@ -2,6 +2,7 @@ import type { Clip, Edl } from "../../audioEditor/edl";
 import {
   TRACK_LEVEL_STYLES,
   AUDIO_EDITOR_COLORS,
+  GRIDLINE_STYLE,
   TIME_SELECTION_STYLE,
 } from "../../audioEditor/theme";
 import { getTrackVisualLevel } from "../../audioEditor/theme";
@@ -18,6 +19,7 @@ import {
   PEAKS_TO_NORMALIZED,
   sampleDotStyle,
   sourceFrameForTimelineFrame,
+  timelineGridTicks,
   type PeakBucketView,
 } from "../../audioEditor/waveform";
 import type { PeakBucket } from "../../audioEditor/peaks";
@@ -762,7 +764,27 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
     ctx.restore();
   }
 
-  // Pass 2: waveform ink stays on top of the selection overlay.
+  // Adaptive gridlines: major ticks mirror the ruler; minor lines appear only
+  // when their spacing stays readable. Drawn before waveform ink so waveforms
+  // and selection remain crisp.
+  const gridTicks = timelineGridTicks(view, edl.sampleRate, width);
+  if (gridTicks.length > 0) {
+    ctx.save();
+    ctx.fillStyle = GRIDLINE_STYLE.color;
+    for (const tick of gridTicks) {
+      if (tick.kind !== "minor") continue;
+      ctx.globalAlpha = GRIDLINE_STYLE.minorAlpha;
+      ctx.fillRect(tick.x, lanesTop, GRIDLINE_STYLE.widthPx, height - lanesTop);
+    }
+    ctx.globalAlpha = GRIDLINE_STYLE.majorAlpha;
+    for (const tick of gridTicks) {
+      if (tick.kind !== "major") continue;
+      ctx.fillRect(tick.x, lanesTop, GRIDLINE_STYLE.widthPx, height - lanesTop);
+    }
+    ctx.restore();
+  }
+
+  // Pass 2: waveform ink stays on top of the selection overlay and gridlines.
   edl.tracks.forEach((track, trackIndex) => {
     const laneTop = lanesTop + trackIndex * trackHeight;
     if (laneTop > height || laneTop + trackHeight < 0) return;

@@ -27,6 +27,15 @@ export const AUDIO_EDITOR_COLORS = {
   border: "#33383d",
 } as const;
 
+// Waveform background gridlines, matching Audacity 4 dark.cfg
+// timeline_gridline_major_color (#FFFFFF19) and minor (#FFFFFF0F).
+export const GRIDLINE_STYLE = {
+  color: "#ffffff",
+  majorAlpha: 0x19 / 255,
+  minorAlpha: 0x0f / 255,
+  widthPx: 1,
+} as const;
+
 // Time-range selection overlay and ruler band, matching Audacity 4's
 // selection_highlight_color (#abe7ff) at 0.3 opacity (timelineSelRect and
 // TrackItemsContainer selectionRectangle); edges keep the focus border.
