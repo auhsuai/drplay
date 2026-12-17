@@ -16,6 +16,7 @@ import {
   saveDashboardSettings,
 } from "../../audioEditor/settings";
 import { createProjectDocument } from "../../audioEditor/projectStore";
+import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
 
 const invokeMock = vi.fn();
 const toastMock = vi.hoisted(() => ({
@@ -73,6 +74,7 @@ interface EdlState {
     volumeDb: number;
     muted: boolean;
     solo: boolean;
+    color: string;
     format?: FormatState | null;
   }>;
   clips: ClipState[];
@@ -620,6 +622,7 @@ describe("project autosave and restore", () => {
         volumeDb: -1,
         muted: false,
         solo: false,
+        color: TRACK_COLOR_PALETTE[0],
         format: {
           format: "flac",
           channels: 2,
@@ -636,6 +639,7 @@ describe("project autosave and restore", () => {
         volumeDb: 0,
         muted: true,
         solo: false,
+        color: TRACK_COLOR_PALETTE[1],
         format: {
           format: "mp3",
           channels: 1,
@@ -797,6 +801,10 @@ describe("project autosave and restore", () => {
       "source-src-271",
       "dub-dub-271",
     ]);
+    expect(state.tracks.map((t) => t.color)).toEqual([
+      TRACK_COLOR_PALETTE[0],
+      TRACK_COLOR_PALETTE[1],
+    ]);
     expect(state.clips.find((c) => c.id === "clip-src")).toMatchObject({
       stretch: 1.25,
       pitchSemitones: -2.5,
@@ -854,12 +862,24 @@ describe("project autosave and restore", () => {
     const legacyDoc = JSON.parse(
       (loadProjectResponse as { content: string }).content,
     ) as {
-      edl: { tracks: Array<{ id: string; muted: boolean; solo: boolean }> };
+      edl: {
+        tracks: Array<{
+          id: string;
+          muted: boolean;
+          solo: boolean;
+          color?: string;
+        }>;
+      };
     };
+    const sourceTrack = legacyDoc.edl.tracks.find(
+      (track) => track.id === "source-src-271",
+    );
     const dubTrack = legacyDoc.edl.tracks.find(
       (track) => track.id === "dub-dub-271",
     );
-    if (!dubTrack) throw new Error("missing dub track");
+    if (!sourceTrack || !dubTrack) throw new Error("missing legacy tracks");
+    delete sourceTrack.color;
+    delete dubTrack.color;
     dubTrack.muted = true;
     dubTrack.solo = true;
     loadProjectResponse = {
@@ -881,6 +901,12 @@ describe("project autosave and restore", () => {
     expect(
       readState().tracks.find((track) => track.id === "dub-dub-271"),
     ).toMatchObject({ muted: true, solo: false });
+    expect(
+      readState().tracks.find((track) => track.id === "source-src-271")?.color,
+    ).toBe(TRACK_COLOR_PALETTE[0]);
+    expect(
+      readState().tracks.find((track) => track.id === "dub-dub-271")?.color,
+    ).toBe(TRACK_COLOR_PALETTE[1]);
     expect(
       screen.getByRole("button", { name: "Mute 271_dub" }),
     ).toHaveAttribute("aria-pressed", "true");

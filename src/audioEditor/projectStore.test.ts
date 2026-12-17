@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createEdl } from "./edl";
 import type { AudioFormatInfo, Edl } from "./edl";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -46,6 +48,7 @@ function sampleEdl(): Edl {
         volumeDb: -3,
         muted: false,
         solo: true,
+        color: TRACK_COLOR_PALETTE[0],
         format: fmt(),
       },
       {
@@ -54,6 +57,7 @@ function sampleEdl(): Edl {
         volumeDb: 1.5,
         muted: true,
         solo: false,
+        color: TRACK_COLOR_PALETTE[1],
         format: fmt({ format: "mp3", channels: 1, bitDepth: null }),
       },
     ],
@@ -156,6 +160,95 @@ describe("project document serialization", () => {
     expect(() => parseProjectDocument(JSON.stringify(broken))).toThrow(
       /track|invariant/i,
     );
+  });
+
+  it("round-trips track colors and fills legacy or invalid colors by track index", () => {
+    const doc = createProjectDocument({
+      savedAt: 1,
+      episode: null,
+      edl: sampleEdl(),
+      view: { framesPerPixel: 600, viewStartFrame: 0n },
+      playheadFrame: 0n,
+      selection: null,
+    });
+    expect(PROJECT_SCHEMA_VERSION).toBe(1);
+    expect(doc.schemaVersion).toBe(1);
+    expect(doc.edl.tracks.map((t) => t.color)).toEqual([
+      TRACK_COLOR_PALETTE[0],
+      TRACK_COLOR_PALETTE[1],
+    ]);
+    const parsed = parseProjectDocument(JSON.stringify(doc));
+    expect(parsed.edl.tracks.map((t) => t.color)).toEqual([
+      TRACK_COLOR_PALETTE[0],
+      TRACK_COLOR_PALETTE[1],
+    ]);
+    expect(
+      projectDocumentToState(parsed).edl.tracks.map((t) => t.color),
+    ).toEqual([TRACK_COLOR_PALETTE[0], TRACK_COLOR_PALETTE[1]]);
+
+    const legacy = JSON.parse(JSON.stringify(doc)) as {
+      edl: { tracks: Array<Record<string, unknown>> };
+    };
+    const first = legacy.edl.tracks[0];
+    const second = legacy.edl.tracks[1];
+    if (!first || !second) throw new Error("missing legacy tracks");
+    delete first.color;
+    delete second.color;
+    const legacyParsed = parseProjectDocument(JSON.stringify(legacy));
+    expect(legacyParsed.edl.tracks.map((t) => t.color)).toEqual([
+      TRACK_COLOR_PALETTE[0],
+      TRACK_COLOR_PALETTE[1],
+    ]);
+    expect(
+      projectDocumentToState(legacyParsed).edl.tracks.map((t) => t.color),
+    ).toEqual([TRACK_COLOR_PALETTE[0], TRACK_COLOR_PALETTE[1]]);
+    expect(
+      projectDocumentToState(
+        legacy as unknown as ProjectDocument,
+      ).edl.tracks.map((t) => t.color),
+    ).toEqual([TRACK_COLOR_PALETTE[0], TRACK_COLOR_PALETTE[1]]);
+
+    first.color = "#A1b2C3";
+    second.color = "red";
+    const repaired = parseProjectDocument(JSON.stringify(legacy));
+    expect(repaired.edl.tracks.map((t) => t.color)).toEqual([
+      "#A1b2C3",
+      TRACK_COLOR_PALETTE[1],
+    ]);
+  });
+
+  it("assigns legacy missing colors by track order and wraps after 7 tracks", () => {
+    const edl = createEdl({
+      sampleRate: SR,
+      tracks: Array.from({ length: 9 }, (_, i) => ({
+        id: `t${String(i)}`,
+        name: `t${String(i)}`,
+        volumeDb: 0,
+        muted: false,
+        solo: false,
+      })),
+    });
+    const doc = createProjectDocument({
+      savedAt: 1,
+      episode: null,
+      edl,
+      view: { framesPerPixel: 600, viewStartFrame: 0n },
+      playheadFrame: 0n,
+      selection: null,
+    });
+    const legacy = JSON.parse(JSON.stringify(doc)) as {
+      edl: { tracks: Array<Record<string, unknown>> };
+    };
+    for (const track of legacy.edl.tracks) delete track.color;
+    const parsed = parseProjectDocument(JSON.stringify(legacy));
+    const expected = Array.from(
+      { length: 9 },
+      (_, i) => TRACK_COLOR_PALETTE[i % 7],
+    );
+    expect(parsed.edl.tracks.map((t) => t.color)).toEqual(expected);
+    expect(
+      projectDocumentToState(parsed).edl.tracks.map((t) => t.color),
+    ).toEqual(expected);
   });
 
   it("drops dangling selection ids on restore (selection-safe)", () => {

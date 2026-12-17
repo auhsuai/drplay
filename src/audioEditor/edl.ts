@@ -1,4 +1,5 @@
 import type { Frame } from "./timeline";
+import { resolveTrackColor } from "./trackColors";
 
 // Edit Decision List model: immutable state transformed by reversible
 // commands. Audio engine work (phase 2+) reads this same model.
@@ -19,9 +20,14 @@ export interface Track {
   volumeDb: number;
   muted: boolean;
   solo: boolean;
+  /** Categorical track color (#rrggbb), persisted with the project. */
+  color: string;
   /** Real source format, kept per track in the EDL once a file is loaded. */
   format?: AudioFormatInfo;
 }
+
+/** Track shape accepted by createEdl; color is optional and normalized there. */
+export type TrackInput = Omit<Track, "color"> & { color?: string };
 
 export interface Clip {
   id: string;
@@ -80,12 +86,15 @@ export const UNDO_STACK_CAPACITY = 200;
 
 export function createEdl(input: {
   sampleRate: number;
-  tracks: Track[];
+  tracks: TrackInput[];
   clips?: Clip[];
 }): Edl {
   return {
     sampleRate: input.sampleRate,
-    tracks: input.tracks,
+    tracks: input.tracks.map((track, index) => ({
+      ...track,
+      color: resolveTrackColor(track.color, index),
+    })),
     clips: input.clips ?? [],
     selectedTrackId: null,
     selectedClipIds: [],

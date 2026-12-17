@@ -1,4 +1,5 @@
 import type { AudioFormatInfo, Clip, Edl, EdlCommand, Track } from "./edl";
+import { pickTrackColor } from "./trackColors";
 import type { Frame } from "./timeline";
 import {
   sourceFrameForTimelineFrame,
@@ -626,6 +627,7 @@ export function moveClip(
       volumeDb: NEW_TRACK_VOLUME_DB,
       muted: false,
       solo: false,
+      color: pickTrackColor(edl.tracks, edl.tracks.length),
       ...(format ? { format } : {}),
     };
     tracks = [...tracks, newTrack];
@@ -976,6 +978,7 @@ export function duplicateTrack(edl: Edl, trackId: string): Edl {
     ...track,
     id: newTrackId,
     name: uniqueTrackName(edl, `${track.name} copy`),
+    color: pickTrackColor(edl.tracks, index + 1),
     ...(track.format ? { format: { ...track.format } } : {}),
   };
   const usedClips = new Set(edl.clips.map((c) => c.id));

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Edl } from "../../audioEditor/edl";
 import { GRIDLINE_STYLE } from "../../audioEditor/theme";
+import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
 import { frameToPixelInView } from "../../audioEditor/timeline";
 import {
   PLAYHEAD_HANDLE_HEIGHT,
@@ -20,8 +21,22 @@ const edl: Edl = {
   selectedTrackId: "t1",
   selectedClipIds: ["a"],
   tracks: [
-    { id: "t1", name: "t1", volumeDb: 0, muted: false, solo: false },
-    { id: "t2", name: "t2", volumeDb: 0, muted: false, solo: false },
+    {
+      id: "t1",
+      name: "t1",
+      volumeDb: 0,
+      muted: false,
+      solo: false,
+      color: TRACK_COLOR_PALETTE[0],
+    },
+    {
+      id: "t2",
+      name: "t2",
+      volumeDb: 0,
+      muted: false,
+      solo: false,
+      color: TRACK_COLOR_PALETTE[1],
+    },
   ],
   clips: [
     {
@@ -291,9 +306,30 @@ function colorEdl(overrides: Partial<Edl> = {}): Edl {
   return {
     sampleRate: 48000,
     tracks: [
-      { id: "t1", name: "t1", volumeDb: 0, muted: false, solo: false },
-      { id: "t2", name: "t2", volumeDb: 0, muted: false, solo: false },
-      { id: "t3", name: "t3", volumeDb: 0, muted: true, solo: false },
+      {
+        id: "t1",
+        name: "t1",
+        volumeDb: 0,
+        muted: false,
+        solo: false,
+        color: TRACK_COLOR_PALETTE[0],
+      },
+      {
+        id: "t2",
+        name: "t2",
+        volumeDb: 0,
+        muted: false,
+        solo: false,
+        color: TRACK_COLOR_PALETTE[1],
+      },
+      {
+        id: "t3",
+        name: "t3",
+        volumeDb: 0,
+        muted: true,
+        solo: false,
+        color: TRACK_COLOR_PALETTE[2],
+      },
     ],
     clips: [
       {

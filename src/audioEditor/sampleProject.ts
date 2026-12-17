@@ -1,5 +1,5 @@
 import { createEdl } from "./edl";
-import type { Clip, Edl, Track } from "./edl";
+import type { Clip, Edl, TrackInput } from "./edl";
 import { DEFAULT_PROJECT_SAMPLE_RATE, secondsToFrames } from "./timeline";
 
 export const SAMPLE_TRACK_NAMES = ["271_dub", "272_dub", "273_dub"] as const;
@@ -20,7 +20,7 @@ export const SAMPLE_SNAP_SECONDS = 6.6;
 
 export function createSampleEdl(): Edl {
   const sr = DEFAULT_PROJECT_SAMPLE_RATE;
-  const tracks: Track[] = [
+  const tracks: TrackInput[] = [
     { id: "271_dub", name: "271_dub", volumeDb: 0, muted: false, solo: false },
     {
       id: "272_dub",

@@ -9,6 +9,7 @@ import {
   setTrackVolumeCommand,
 } from "./edl";
 import type { Edl } from "./edl";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
 
 function sampleEdl(): Edl {
   return createEdl({
@@ -86,6 +87,44 @@ describe("EDL commands apply/revert", () => {
     const after = selectTrackCommand("t2").apply(before);
     expect(after.selectedTrackId).toBe("t2");
     expect(before.selectedTrackId).toBeNull();
+  });
+});
+
+describe("EDL track colors", () => {
+  it("assigns palette colors by creation order and wraps every 7 tracks", () => {
+    const tracks = Array.from({ length: 9 }, (_, i) => ({
+      id: `t${String(i)}`,
+      name: `t${String(i)}`,
+      volumeDb: 0,
+      muted: false,
+      solo: false,
+    }));
+    const edl = createEdl({ sampleRate: 48000, tracks });
+    expect(edl.tracks.map((t) => t.color)).toEqual(
+      Array.from({ length: 9 }, (_, i) => TRACK_COLOR_PALETTE[i % 7]),
+    );
+    for (let i = 1; i < edl.tracks.length; i++) {
+      expect(edl.tracks[i]?.color).not.toBe(edl.tracks[i - 1]?.color);
+    }
+  });
+
+  it("keeps valid colors and falls back by track index for missing or invalid ones", () => {
+    const base = { volumeDb: 0, muted: false, solo: false };
+    const edl = createEdl({
+      sampleRate: 48000,
+      tracks: [
+        { ...base, id: "a", name: "a", color: "#123abc" },
+        { ...base, id: "b", name: "b", color: "not-a-color" },
+        { ...base, id: "c", name: "c" },
+        { ...base, id: "d", name: "d", color: TRACK_COLOR_PALETTE[4] },
+      ],
+    });
+    expect(edl.tracks.map((t) => t.color)).toEqual([
+      "#123abc",
+      TRACK_COLOR_PALETTE[1],
+      TRACK_COLOR_PALETTE[2],
+      TRACK_COLOR_PALETTE[4],
+    ]);
   });
 });
 

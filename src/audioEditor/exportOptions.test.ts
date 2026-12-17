@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_DASHBOARD_SETTINGS, type DashboardSettings } from "./settings";
 import type { AudioFormatInfo, Edl } from "./edl";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
 import {
   buildExportRenderRequest,
   normalizeDashboardSettings,
@@ -206,6 +207,7 @@ describe("export render request", () => {
           volumeDb: -12,
           muted: false,
           solo: false,
+          color: TRACK_COLOR_PALETTE[0],
           format: formatInfo({
             format: "flac",
             channels: 2,
@@ -218,6 +220,7 @@ describe("export render request", () => {
           volumeDb: -3,
           muted: false,
           solo: true,
+          color: TRACK_COLOR_PALETTE[1],
           format: formatInfo({
             format: "mp3",
             channels: 1,
@@ -307,6 +310,7 @@ describe("export render request", () => {
           volumeDb: -6,
           muted: true,
           solo: true,
+          color: TRACK_COLOR_PALETTE[0],
         },
       ],
       clips: [],

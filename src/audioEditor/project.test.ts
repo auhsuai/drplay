@@ -5,6 +5,8 @@ import {
   projectDurationFrames,
 } from "./project";
 import { applyTrackSetup } from "./editing";
+import { createSampleEdl } from "./sampleProject";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
 import type { Edl } from "./edl";
 import type { OpenSourceInfo } from "./native";
 import type { EpisodeFile } from "./episodeScan";
@@ -88,6 +90,29 @@ describe("real episode -> EDL", () => {
     expect(topClip?.stretch).toBe(1);
   });
 
+  it("colors the source track red and the dub track orange", () => {
+    const edl = buildEpisodeEdl({
+      episode: 271,
+      sourceFile,
+      dubFile,
+      sourceInfo,
+      dubInfo,
+      projectSampleRate: 48000,
+    });
+    expect(edl.tracks.map((t) => t.color)).toEqual([
+      TRACK_COLOR_PALETTE[0],
+      TRACK_COLOR_PALETTE[1],
+    ]);
+  });
+
+  it("colors the three sample tracks red, orange and yellow", () => {
+    expect(createSampleEdl().tracks.map((t) => t.color)).toEqual([
+      TRACK_COLOR_PALETTE[0],
+      TRACK_COLOR_PALETTE[1],
+      TRACK_COLOR_PALETTE[2],
+    ]);
+  });
+
   it("builds engine config with numeric frames and source sample rates", () => {
     const edl = buildEpisodeEdl({
       episode: 271,
@@ -122,6 +147,7 @@ describe("real episode -> EDL", () => {
           volumeDb: -3,
           muted: true,
           solo: true,
+          color: TRACK_COLOR_PALETTE[0],
         },
         {
           id: "solo",
@@ -129,6 +155,7 @@ describe("real episode -> EDL", () => {
           volumeDb: 0,
           muted: false,
           solo: true,
+          color: TRACK_COLOR_PALETTE[1],
         },
       ],
       clips: [],

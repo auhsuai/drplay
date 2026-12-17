@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Edl } from "./edl";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
 import {
   SNAP_THRESHOLD_PX,
   collectSnapCandidates,
@@ -13,8 +14,22 @@ function edlWithClips(): Edl {
     selectedTrackId: "t1",
     selectedClipIds: [],
     tracks: [
-      { id: "t1", name: "t1", volumeDb: 0, muted: false, solo: false },
-      { id: "t2", name: "t2", volumeDb: 0, muted: false, solo: false },
+      {
+        id: "t1",
+        name: "t1",
+        volumeDb: 0,
+        muted: false,
+        solo: false,
+        color: TRACK_COLOR_PALETTE[0],
+      },
+      {
+        id: "t2",
+        name: "t2",
+        volumeDb: 0,
+        muted: false,
+        solo: false,
+        color: TRACK_COLOR_PALETTE[1],
+      },
     ],
     clips: [
       {

@@ -9,6 +9,7 @@ import type { Frame } from "./timeline";
 import type { OpenSourceInfo } from "./native";
 import type { EpisodeFile } from "./episodeScan";
 import type { MismatchHandling } from "./settings";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
 
 export interface EngineTrackConfig {
   id: string;
@@ -137,6 +138,7 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
       volumeDb: 0,
       muted: false,
       solo: false,
+      color: TRACK_COLOR_PALETTE[0],
       format: sourceTrackFormat,
     },
     {
@@ -145,6 +147,7 @@ export function buildEpisodeEdl(input: BuildEpisodeEdlInput): Edl {
       volumeDb: 0,
       muted: false,
       solo: false,
+      color: TRACK_COLOR_PALETTE[1],
       format: dubTrackFormat,
     },
   ];

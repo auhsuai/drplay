@@ -15,6 +15,7 @@ vi.mock("../../utils/errorLog", () => ({
 }));
 
 import { AudioEditorScreen } from "./AudioEditorScreen";
+import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
 import {
   DASHBOARD_SETTINGS_KEY,
   EDITOR_SETTINGS_KEY,
@@ -213,6 +214,24 @@ describe("AudioEditorScreen workspace", () => {
     expect(track271).toHaveAttribute("data-level", "selected");
     expect(track272).toHaveAttribute("data-level", "normal");
     expect(track273).toHaveAttribute("data-level", "muted");
+  });
+
+  it("shows each track color as an accent bar readable at all three levels", () => {
+    render(<AudioEditorScreen />);
+    const expected = [
+      ["271_dub", "selected", TRACK_COLOR_PALETTE[0]],
+      ["272_dub", "normal", TRACK_COLOR_PALETTE[1]],
+      ["273_dub", "muted", TRACK_COLOR_PALETTE[2]],
+    ] as const;
+    for (const [id, level, color] of expected) {
+      const panel = screen.getByTestId(`editor-track-${id}`);
+      expect(panel).toHaveAttribute("data-level", level);
+      expect(panel).toHaveAttribute("data-color", color);
+      const swatch = screen.getByTestId(`editor-track-color-${id}`);
+      expect(swatch.parentElement).toBe(panel);
+      expect(swatch).toHaveAttribute("aria-hidden", "true");
+      expect(swatch).toHaveStyle({ background: color });
+    }
   });
 
   it("moves the selected track panel level and color when another track is selected", () => {

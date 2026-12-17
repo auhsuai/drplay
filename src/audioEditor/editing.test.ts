@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AudioFormatInfo, Clip, Edl, Track } from "./edl";
 import { UndoStack } from "./edl";
+import { TRACK_COLOR_PALETTE } from "./trackColors";
 import { sourceFrameForTimelineFrame } from "./waveform";
 import {
   applyPitchAndSpeed,
@@ -75,6 +76,7 @@ function track(
     solo: false,
     format: fmt,
     ...extra,
+    color: extra.color ?? TRACK_COLOR_PALETTE[0],
   };
 }
 
@@ -724,6 +726,52 @@ describe("phase 6 pitch/speed and track commands", () => {
     expect(stack.undo(apply((s) => deleteTrack(s, "t1")))).toEqual(base);
     expect(stack.undo(apply((s) => duplicateTrack(s, "t1")))).toEqual(base);
     expect(stack.undo(apply((s) => renameTrack(s, "t1", "X")))).toEqual(base);
+  });
+
+  it("assigns fresh LRU colors to duplicated/new tracks, avoids neighbors, and keeps colors on delete", () => {
+    const colors = TRACK_COLOR_PALETTE;
+    const two = edl(
+      [clip("a", "t1", 0, 1)],
+      [
+        track("t1", format(10), { color: colors[0] }),
+        track("t2", format(10), { color: colors[1] }),
+      ],
+    );
+    const dupTwo = duplicateTrack(two, "t1");
+    expect(dupTwo.tracks.map((t) => t.color)).toEqual([
+      colors[0],
+      colors[2],
+      colors[1],
+    ]);
+
+    const seven = edl(
+      [],
+      colors.map((color, i) => track(`t${String(i)}`, format(10), { color })),
+    );
+    const dupFirst = duplicateTrack(seven, "t0");
+    // Red and orange (neighbors) are blocked; yellow is next in LRU order.
+    expect(dupFirst.tracks[1]?.color).toBe(colors[2]);
+    expect(dupFirst.tracks[1]?.color).not.toBe(seven.tracks[0]?.color);
+    expect(dupFirst.tracks[0]?.color).toBe(colors[0]);
+
+    // Appending after 7 tracks wraps: 8th red, 9th orange.
+    const eight = duplicateTrack(seven, "t6");
+    expect(eight.tracks[7]?.color).toBe(colors[0]);
+    const ninthId = eight.tracks[7]?.id ?? "";
+    const nine = duplicateTrack(eight, ninthId);
+    expect(nine.tracks[8]?.color).toBe(colors[1]);
+
+    const deleted = deleteTrack(seven, "t3");
+    expect(deleted.tracks.map((t) => t.color)).toEqual(
+      seven.tracks.filter((t) => t.id !== "t3").map((t) => t.color),
+    );
+
+    const moved = moveClip(two, "a", 0n, null);
+    expect(moved.tracks.map((t) => t.color)).toEqual([
+      colors[0],
+      colors[1],
+      colors[2],
+    ]);
   });
 
   it("changes track format/rate/apply setup without touching clip source formats or timing", () => {

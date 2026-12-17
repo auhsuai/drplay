@@ -358,6 +358,7 @@ export function AudioEditorWorkspace({
           volumeDb: track.volumeDb,
           muted: track.muted,
           solo: track.solo,
+          color: track.color,
           format: track.format
             ? {
                 ...track.format,
@@ -860,13 +861,20 @@ function TrackPanel({
     <div
       data-testid={`editor-track-${track.id}`}
       data-level={level}
-      className="px-3 border-b flex flex-col justify-center gap-1.5"
+      data-color={track.color}
+      className="relative px-3 border-b flex flex-col justify-center gap-1.5"
       style={{
         height,
         borderColor: colors.border,
         background: style.panelBackground,
       }}
     >
+      <span
+        data-testid={`editor-track-color-${track.id}`}
+        aria-hidden="true"
+        className="absolute inset-y-0 left-0.5 w-1"
+        style={{ background: track.color }}
+      />
       <div
         className="flex items-center justify-between gap-2"
         style={{ opacity: style.opacity }}

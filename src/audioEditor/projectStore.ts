@@ -7,6 +7,7 @@ import {
   type Track,
 } from "./edl";
 import { validateEdl } from "./editing";
+import { resolveTrackColor } from "./trackColors";
 import type { Frame, FrameTimelineView } from "./timeline";
 import { DRIVE_FILES_URL, authHeaders } from "../utils/driveFiles";
 import { driveFetch } from "../utils/driveHttp";
@@ -45,6 +46,7 @@ export interface SerializedTrack {
   volumeDb: number;
   muted: boolean;
   solo: boolean;
+  color?: string;
   format?: SerializedFormatInfo;
 }
 
@@ -143,6 +145,7 @@ function serializeTrack(track: Track): SerializedTrack {
     volumeDb: track.volumeDb,
     muted: track.muted,
     solo: track.solo,
+    color: track.color,
     ...(track.format ? { format: serializeFormat(track.format) } : {}),
   };
 }
@@ -314,6 +317,7 @@ function parseTrack(value: unknown, index: number): SerializedTrack {
     volumeDb: asFiniteNumber(rec.volumeDb, `${what}.volumeDb`),
     muted: muteSolo.muted,
     solo: muteSolo.solo,
+    color: resolveTrackColor(rec.color, index),
     ...(rec.format !== undefined
       ? { format: parseFormat(rec.format, `${what}.format`) }
       : {}),
@@ -467,7 +471,7 @@ function deserializeFormat(info: SerializedFormatInfo): AudioFormatInfo {
 
 /** Convert a validated document back to live EDL/view state (selection-safe). */
 export function projectDocumentToState(doc: ProjectDocument): ProjectState {
-  const tracks: Track[] = doc.edl.tracks.map((track) => {
+  const tracks: Track[] = doc.edl.tracks.map((track, index) => {
     const muteSolo = normalizeTrackMuteSolo(track);
     return {
       id: track.id,
@@ -475,6 +479,7 @@ export function projectDocumentToState(doc: ProjectDocument): ProjectState {
       volumeDb: track.volumeDb,
       muted: muteSolo.muted,
       solo: muteSolo.solo,
+      color: resolveTrackColor(track.color, index),
       ...(track.format ? { format: deserializeFormat(track.format) } : {}),
     };
   });
