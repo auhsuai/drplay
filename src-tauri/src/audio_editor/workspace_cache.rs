@@ -21,11 +21,43 @@ use super::source::AeError;
 pub const DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES: u64 = 700 * 1024 * 1024;
 const TEMP_FILE_PREFIX: &str = "ws-";
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
+pub const DEFAULT_WORKSPACE_ID: &str = "default";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceTier {
     Ram,
     Temp,
+}
+
+/// Safe per-workspace directory name (no path separators or traversal).
+pub fn sanitize_workspace_id(workspace_id: &str) -> String {
+    let cleaned: String = workspace_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('.').to_string();
+    if trimmed.is_empty() {
+        "workspace".to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// Temp directory owner mapping: the legacy/unnamed workspace keeps the 05a
+/// root layout; every named workspace owns `<root>/workspaces/<safe-id>`.
+pub fn workspace_dir_for_root(root: &Path, workspace_id: &str) -> PathBuf {
+    if workspace_id == DEFAULT_WORKSPACE_ID {
+        root.to_path_buf()
+    } else {
+        root.join("workspaces")
+            .join(sanitize_workspace_id(workspace_id))
+    }
 }
 
 enum EntryData {
@@ -36,6 +68,7 @@ enum EntryData {
 struct WorkspaceEntry {
     name: String,
     size: u64,
+    workspace: String,
     data: EntryData,
     last_used: u64,
 }
@@ -53,6 +86,175 @@ enum WorkspaceFileData {
     Temp(PathBuf),
 }
 
+/// Active reader/writer leases keep temp files alive until the final handle
+/// drops (Windows cannot unlink an open file; deletion is deferred instead).
+#[derive(Default)]
+struct LeaseTracker {
+    counts: Mutex<HashMap<String, usize>>,
+    pending_files: Mutex<HashMap<String, Vec<PathBuf>>>,
+    pending_dirs: Mutex<Vec<PathBuf>>,
+}
+
+struct WorkspaceLease {
+    key: String,
+    tracker: Arc<LeaseTracker>,
+}
+
+impl LeaseTracker {
+    fn acquire(self: &Arc<Self>, key: &str) -> Arc<WorkspaceLease> {
+        {
+            let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+            *counts.entry(key.to_string()).or_insert(0) += 1;
+        }
+        Arc::new(WorkspaceLease {
+            key: key.to_string(),
+            tracker: self.clone(),
+        })
+    }
+
+    fn active_count(&self, key: &str) -> usize {
+        self.counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn defer_file(&self, key: &str, path: &Path, dir: Option<&Path>) {
+        {
+            let mut pending = self
+                .pending_files
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let entries = pending.entry(key.to_string()).or_default();
+            if !entries.iter().any(|p| p == path) {
+                entries.push(path.to_path_buf());
+            }
+        }
+        if let Some(dir) = dir {
+            self.defer_dir(dir);
+        }
+    }
+
+    fn defer_dir(&self, dir: &Path) {
+        let mut dirs = self
+            .pending_dirs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !dirs.iter().any(|d| d == dir) {
+            dirs.push(dir.to_path_buf());
+        }
+    }
+
+    fn is_dir_pending(&self, dir: &Path) -> bool {
+        self.pending_dirs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|d| d == dir)
+    }
+
+    fn pending_file_under(&self, dir: &Path) -> bool {
+        self.pending_files
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .flatten()
+            .any(|path| path.parent() == Some(dir))
+    }
+
+    fn retry(&self) {
+        // Delete pending files whose last lease has dropped.
+        let ready: Vec<(String, Vec<PathBuf>)> = {
+            let mut pending = self
+                .pending_files
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let active_keys: Vec<String> = pending
+                .keys()
+                .filter(|key| self.active_count(key) == 0)
+                .cloned()
+                .collect();
+            let mut out = Vec::new();
+            for key in active_keys {
+                if let Some(paths) = pending.remove(&key) {
+                    out.push((key, paths));
+                }
+            }
+            out
+        };
+        for (key, paths) in ready {
+            for path in paths {
+                match fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => {
+                        log::warn!(
+                            "[audio_editor] deferred workspace temp delete failed (key={}, path={}): {err}",
+                            key,
+                            path.display()
+                        );
+                        self.defer_file(&key, &path, None);
+                    }
+                }
+            }
+        }
+        // Remove directories after their last deferred file is gone.
+        let dirs: Vec<PathBuf> = {
+            let mut guard = self
+                .pending_dirs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        };
+        for dir in dirs {
+            if self.pending_file_under(&dir) {
+                self.defer_dir(&dir);
+                continue;
+            }
+            match fs::remove_dir_all(&dir) {
+                Ok(()) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    log::warn!(
+                        "[audio_editor] deferred workspace dir delete failed ({}): {err}",
+                        dir.display()
+                    );
+                    self.defer_dir(&dir);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for WorkspaceLease {
+    fn drop(&mut self) {
+        let released = {
+            let mut counts = self
+                .tracker
+                .counts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match counts.get_mut(&self.key) {
+                Some(count) => {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        counts.remove(&self.key);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                None => false,
+            }
+        };
+        if released {
+            self.tracker.retry();
+        }
+    }
+}
+
 /// A snapshot handle to one cached workspace file. Reading is transparent:
 /// RAM entries read from the in-memory buffer, temp entries from the
 /// contiguous temp file.
@@ -62,12 +264,14 @@ pub struct WorkspaceFile {
     name: String,
     len: u64,
     data: WorkspaceFileData,
+    lease: Option<Arc<WorkspaceLease>>,
 }
 
 pub struct WorkspaceReader {
     inner: WorkspaceReaderInner,
     len: u64,
     key: String,
+    _lease: Option<Arc<WorkspaceLease>>,
 }
 
 enum WorkspaceReaderInner {
@@ -83,8 +287,10 @@ enum WorkspaceReaderInner {
 /// RAM entries to temp (never drops their data).
 pub struct WorkspaceFileCache {
     temp_dir: PathBuf,
+    current_workspace: Mutex<String>,
     ram_budget: u64,
     temp_seq: AtomicU64,
+    leases: Arc<LeaseTracker>,
     inner: Mutex<WorkspaceInner>,
 }
 
@@ -104,27 +310,6 @@ fn next_ram_victim(
 
 fn lock_error() -> AeError {
     AeError::new("lock", "workspace file cache lock poisoned")
-}
-
-fn delete_temp_file(key: &str, path: &Path) -> Result<(), AeError> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => {
-            log::warn!(
-                "[audio_editor] workspace temp cleanup failed (key={}, path={}): {err}",
-                key,
-                path.display()
-            );
-            Err(AeError::new(
-                "workspace_temp_cleanup",
-                format!(
-                    "delete workspace temp file for key={key} ({}): {err}",
-                    path.display()
-                ),
-            ))
-        }
-    }
 }
 
 fn remove_entry_locked(inner: &mut WorkspaceInner, key: &str) -> Option<PathBuf> {
@@ -173,8 +358,10 @@ impl WorkspaceFileCache {
         }
         Self {
             temp_dir,
+            current_workspace: Mutex::new(DEFAULT_WORKSPACE_ID.to_string()),
             ram_budget,
             temp_seq: AtomicU64::new(1),
+            leases: Arc::new(LeaseTracker::default()),
             inner: Mutex::new(WorkspaceInner {
                 entries: HashMap::new(),
                 next_tick: 1,
@@ -182,6 +369,30 @@ impl WorkspaceFileCache {
                 temp_bytes: 0,
             }),
         }
+    }
+
+    /// Select which workspace owns newly created temp files. Existing entries
+    /// keep their original owner so per-workspace expiry only removes its own.
+    pub fn set_workspace(&self, workspace_id: &str) {
+        *self
+            .current_workspace
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = workspace_id.to_string();
+    }
+
+    fn current_workspace_id(&self) -> String {
+        self.current_workspace
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn workspace_dir(&self, workspace_id: &str) -> PathBuf {
+        workspace_dir_for_root(&self.temp_dir, workspace_id)
+    }
+
+    pub fn temp_root(&self) -> &Path {
+        &self.temp_dir
     }
 
     pub fn ram_budget_bytes(&self) -> u64 {
@@ -248,27 +459,33 @@ impl WorkspaceFileCache {
         Ok(())
     }
 
-    fn fresh_temp_path(&self) -> PathBuf {
+    fn fresh_temp_path(&self, workspace_id: &str) -> PathBuf {
         let seq = self.temp_seq.fetch_add(1, Ordering::Relaxed);
-        self.temp_dir
+        self.workspace_dir(workspace_id)
             .join(format!("{TEMP_FILE_PREFIX}{}-{seq}.tmp", std::process::id()))
     }
 
-    fn ensure_temp_dir(&self, key: &str) -> Result<(), AeError> {
-        fs::create_dir_all(&self.temp_dir).map_err(|err| {
+    fn ensure_temp_dir(&self, workspace_id: &str, key: &str) -> Result<(), AeError> {
+        let dir = self.workspace_dir(workspace_id);
+        fs::create_dir_all(&dir).map_err(|err| {
             AeError::new(
                 "workspace_temp_create",
                 format!(
                     "create workspace temp dir for key={key} ({}): {err}",
-                    self.temp_dir.display()
+                    dir.display()
                 ),
             )
         })
     }
 
-    fn write_bytes_temp(&self, key: &str, bytes: &[u8]) -> Result<PathBuf, AeError> {
-        self.ensure_temp_dir(key)?;
-        let path = self.fresh_temp_path();
+    fn write_bytes_temp(
+        &self,
+        workspace_id: &str,
+        key: &str,
+        bytes: &[u8],
+    ) -> Result<PathBuf, AeError> {
+        self.ensure_temp_dir(workspace_id, key)?;
+        let path = self.fresh_temp_path(workspace_id);
         let result = (|| -> std::io::Result<()> {
             let mut file = OpenOptions::new()
                 .write(true)
@@ -293,9 +510,14 @@ impl WorkspaceFileCache {
         }
     }
 
-    fn create_temp_sized(&self, key: &str, size: u64) -> Result<PathBuf, AeError> {
-        self.ensure_temp_dir(key)?;
-        let path = self.fresh_temp_path();
+    fn create_temp_sized(
+        &self,
+        workspace_id: &str,
+        key: &str,
+        size: u64,
+    ) -> Result<PathBuf, AeError> {
+        self.ensure_temp_dir(workspace_id, key)?;
+        let path = self.fresh_temp_path(workspace_id);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -318,11 +540,12 @@ impl WorkspaceFileCache {
 
     fn copy_path_to_temp(
         &self,
+        workspace_id: &str,
         key: &str,
         source_path: &Path,
         size: u64,
     ) -> Result<PathBuf, AeError> {
-        self.ensure_temp_dir(key)?;
+        self.ensure_temp_dir(workspace_id, key)?;
         let mut source = File::open(source_path).map_err(|err| {
             AeError::new(
                 "workspace_source_read",
@@ -332,7 +555,7 @@ impl WorkspaceFileCache {
                 ),
             )
         })?;
-        let path = self.fresh_temp_path();
+        let path = self.fresh_temp_path(workspace_id);
         let mut target = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -384,15 +607,15 @@ impl WorkspaceFileCache {
     }
 
     fn spill_entry_to_temp(&self, inner: &mut WorkspaceInner, key: &str) -> Result<(), AeError> {
-        let (data, size) = match inner.entries.get(key) {
+        let (data, size, workspace_id) = match inner.entries.get(key) {
             Some(entry) => match &entry.data {
-                EntryData::Ram(data) => (data.clone(), entry.size),
+                EntryData::Ram(data) => (data.clone(), entry.size, entry.workspace.clone()),
                 EntryData::Temp(_) => return Ok(()),
             },
             None => return Ok(()),
         };
-        self.ensure_temp_dir(key)?;
-        let path = self.fresh_temp_path();
+        self.ensure_temp_dir(&workspace_id, key)?;
+        let path = self.fresh_temp_path(&workspace_id);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -476,7 +699,51 @@ impl WorkspaceFileCache {
         }
     }
 
+    fn delete_temp_or_defer(
+        &self,
+        key: &str,
+        path: &Path,
+        dir: Option<&Path>,
+    ) -> Result<(), AeError> {
+        if path.as_os_str().is_empty() {
+            return Ok(());
+        }
+        if self.leases.active_count(key) > 0 {
+            self.leases.defer_file(key, path, dir);
+            return Ok(());
+        }
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                log::warn!(
+                    "[audio_editor] workspace temp delete deferred (key={}, path={}): {err}",
+                    key,
+                    path.display()
+                );
+                self.leases.defer_file(key, path, dir);
+                return Ok(());
+            }
+            Err(err) => {
+                log::warn!(
+                    "[audio_editor] workspace temp cleanup failed (key={}, path={}): {err}",
+                    key,
+                    path.display()
+                );
+                return Err(AeError::new(
+                    "workspace_temp_cleanup",
+                    format!(
+                        "delete workspace temp file for key={key} ({}): {err}",
+                        path.display()
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub fn ensure(&self, key: &str, name: &str, size: u64) -> Result<(), AeError> {
+        let workspace_id = self.current_workspace_id();
         let mut inner = self.inner.lock().map_err(|_| lock_error())?;
         if inner
             .entries
@@ -501,7 +768,7 @@ impl WorkspaceFileCache {
             })
             .unwrap_or(0);
         if size > self.ram_budget {
-            let path = self.create_temp_sized(key, size)?;
+            let path = self.create_temp_sized(&workspace_id, key, size)?;
             let old_temp = remove_entry_locked(&mut inner, key);
             inner.next_tick += 1;
             let tick = inner.next_tick;
@@ -511,13 +778,14 @@ impl WorkspaceFileCache {
                 WorkspaceEntry {
                     name: name.to_string(),
                     size,
+                    workspace: workspace_id,
                     data: EntryData::Temp(path.clone()),
                     last_used: tick,
                 },
             );
             if let Some(old) = old_temp {
                 if old != path {
-                    let _ = delete_temp_file(key, &old);
+                    let _ = self.delete_temp_or_defer(key, &old, None);
                 }
             }
             return Ok(());
@@ -533,21 +801,23 @@ impl WorkspaceFileCache {
             WorkspaceEntry {
                 name: name.to_string(),
                 size,
+                workspace: workspace_id,
                 data: EntryData::Ram(data),
                 last_used: tick,
             },
         );
         if let Some(old) = old_temp {
-            let _ = delete_temp_file(key, &old);
+            let _ = self.delete_temp_or_defer(key, &old, None);
         }
         Ok(())
     }
 
     pub fn insert_bytes(&self, key: &str, name: &str, bytes: Vec<u8>) -> Result<(), AeError> {
+        let workspace_id = self.current_workspace_id();
+        let mut inner = self.inner.lock().map_err(|_| lock_error())?;
         let size = bytes.len() as u64;
         if size > self.ram_budget {
-            let path = self.write_bytes_temp(key, &bytes)?;
-            let mut inner = self.inner.lock().map_err(|_| lock_error())?;
+            let path = self.write_bytes_temp(&workspace_id, key, &bytes)?;
             let old_temp = remove_entry_locked(&mut inner, key);
             inner.next_tick += 1;
             let tick = inner.next_tick;
@@ -557,18 +827,18 @@ impl WorkspaceFileCache {
                 WorkspaceEntry {
                     name: name.to_string(),
                     size,
+                    workspace: workspace_id,
                     data: EntryData::Temp(path.clone()),
                     last_used: tick,
                 },
             );
             if let Some(old) = old_temp {
                 if old != path {
-                    let _ = delete_temp_file(key, &old);
+                    let _ = self.delete_temp_or_defer(key, &old, None);
                 }
             }
             return Ok(());
         }
-        let mut inner = self.inner.lock().map_err(|_| lock_error())?;
         let freed_ram = inner
             .entries
             .get(key)
@@ -588,12 +858,13 @@ impl WorkspaceFileCache {
             WorkspaceEntry {
                 name: name.to_string(),
                 size,
+                workspace: workspace_id,
                 data: EntryData::Ram(data),
                 last_used: tick,
             },
         );
         if let Some(old) = old_temp {
-            let _ = delete_temp_file(key, &old);
+            let _ = self.delete_temp_or_defer(key, &old, None);
         }
         Ok(())
     }
@@ -693,9 +964,10 @@ impl WorkspaceFileCache {
         source_path: &Path,
         size: u64,
     ) -> Result<(), AeError> {
+        let workspace_id = self.current_workspace_id();
+        let mut inner = self.inner.lock().map_err(|_| lock_error())?;
         if size > self.ram_budget {
-            let path = self.copy_path_to_temp(key, source_path, size)?;
-            let mut inner = self.inner.lock().map_err(|_| lock_error())?;
+            let path = self.copy_path_to_temp(&workspace_id, key, source_path, size)?;
             let old_temp = remove_entry_locked(&mut inner, key);
             inner.next_tick += 1;
             let tick = inner.next_tick;
@@ -705,18 +977,18 @@ impl WorkspaceFileCache {
                 WorkspaceEntry {
                     name: name.to_string(),
                     size,
+                    workspace: workspace_id,
                     data: EntryData::Temp(path.clone()),
                     last_used: tick,
                 },
             );
             if let Some(old) = old_temp {
                 if old != path {
-                    let _ = delete_temp_file(key, &old);
+                    let _ = self.delete_temp_or_defer(key, &old, None);
                 }
             }
             return Ok(());
         }
-        let mut inner = self.inner.lock().map_err(|_| lock_error())?;
         let freed_ram = inner
             .entries
             .get(key)
@@ -757,12 +1029,13 @@ impl WorkspaceFileCache {
             WorkspaceEntry {
                 name: name.to_string(),
                 size,
+                workspace: workspace_id,
                 data: EntryData::Ram(Arc::new(Mutex::new(buf))),
                 last_used: tick,
             },
         );
         if let Some(old) = old_temp {
-            let _ = delete_temp_file(key, &old);
+            let _ = self.delete_temp_or_defer(key, &old, None);
         }
         Ok(())
     }
@@ -810,11 +1083,13 @@ impl WorkspaceFileCache {
                 ));
             }
         }
+        let lease = self.leases.acquire(key);
         Ok(WorkspaceFile {
             key: key.to_string(),
             name,
             len: size,
             data,
+            lease: Some(lease),
         })
     }
 
@@ -834,7 +1109,7 @@ impl WorkspaceFileCache {
             remove_entry_locked(&mut inner, key)
         };
         if let Some(path) = old_temp {
-            delete_temp_file(key, &path)?;
+            self.delete_temp_or_defer(key, &path, None)?;
         }
         Ok(())
     }
@@ -860,6 +1135,66 @@ impl WorkspaceFileCache {
         first_err.map_or(Ok(()), Err)
     }
 
+    /// Remove every entry owned by `workspace_id`. Returns how many entries
+    /// were detached; temp files with active readers are deleted on lease drop.
+    pub fn remove_workspace(&self, workspace_id: &str) -> Result<usize, AeError> {
+        let (removed, temps): (usize, Vec<(String, PathBuf)>) = {
+            let mut inner = self.inner.lock().map_err(|_| lock_error())?;
+            let keys: Vec<String> = inner
+                .entries
+                .iter()
+                .filter(|(_, entry)| entry.workspace == workspace_id)
+                .map(|(key, _)| key.clone())
+                .collect();
+            let count = keys.len();
+            let mut temps = Vec::new();
+            for key in keys {
+                if let Some(path) = remove_entry_locked(&mut inner, &key) {
+                    temps.push((key, path));
+                }
+            }
+            (count, temps)
+        };
+        let mut first_err = None;
+        for (key, path) in temps {
+            if let Err(err) = self.delete_temp_or_defer(&key, &path, None) {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+        first_err.map_or(Ok(removed), Err)
+    }
+
+    pub fn is_dir_pending(&self, dir: &Path) -> bool {
+        self.leases.is_dir_pending(dir)
+    }
+
+    pub fn retry_pending_deletes(&self) {
+        self.leases.retry();
+    }
+
+    /// Delete a workspace directory now, or defer it while a reader/writer
+    /// lease still references a temp file inside it (Windows sharing lock).
+    pub fn delete_dir_or_defer(&self, dir: &Path) -> bool {
+        if self.leases.pending_file_under(dir) {
+            self.leases.defer_dir(dir);
+            return true;
+        }
+        match fs::remove_dir_all(dir) {
+            Ok(()) => true,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(err) => {
+                log::warn!(
+                    "[audio_editor] workspace dir delete deferred ({}): {err}",
+                    dir.display()
+                );
+                self.leases.defer_dir(dir);
+                true
+            }
+        }
+    }
+
     pub fn clear(&self) {
         let paths: Vec<(String, PathBuf)> = match self.inner.lock() {
             Ok(mut inner) => {
@@ -876,7 +1211,10 @@ impl WorkspaceFileCache {
             Err(_) => Vec::new(),
         };
         for (key, path) in paths {
-            let _ = delete_temp_file(&key, &path);
+            let _ = self.delete_temp_or_defer(&key, &path, None);
+        }
+        if self.leases.pending_file_under(&self.temp_dir) {
+            return;
         }
         if let Ok(read_dir) = fs::read_dir(&self.temp_dir) {
             for entry in read_dir.flatten() {
@@ -922,6 +1260,7 @@ impl WorkspaceFile {
             name,
             len: meta.len(),
             data: WorkspaceFileData::Temp(path.to_path_buf()),
+            lease: None,
         })
     }
 
@@ -932,6 +1271,7 @@ impl WorkspaceFile {
             name: name.to_string(),
             len,
             data: WorkspaceFileData::Ram(Arc::new(Mutex::new(bytes))),
+            lease: None,
         }
     }
 
@@ -972,6 +1312,7 @@ impl WorkspaceFile {
                 },
                 len: self.len,
                 key: self.key.clone(),
+                _lease: self.lease.clone(),
             }),
             WorkspaceFileData::Temp(path) => {
                 let file = File::open(path).map_err(|err| {
@@ -1013,6 +1354,7 @@ impl WorkspaceFile {
                     inner: WorkspaceReaderInner::Temp(file),
                     len: self.len,
                     key: self.key.clone(),
+                    _lease: self.lease.clone(),
                 })
             }
         }
@@ -1419,6 +1761,93 @@ mod tests {
         assert_eq!(temp_files(&temp_dir), 1);
         drop(cache);
         assert_eq!(temp_files(&temp_dir), 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn workspace_scoped_temp_dirs_are_owned_and_removed_per_workspace() {
+        let root = temp_root("ws_scope");
+        let temp_dir = root.join("workspace_files");
+        let cache = WorkspaceFileCache::new(temp_dir.clone(), 10);
+        cache.set_workspace("episode-1");
+        cache.insert_bytes("a", "a.wav", pattern(30, 1)).unwrap();
+        let dir1 = cache.workspace_dir("episode-1");
+        assert_eq!(temp_files(&dir1), 1);
+        assert_eq!(tree_bytes(&dir1), 30);
+        cache.set_workspace("episode-2");
+        cache.insert_bytes("b", "b.wav", pattern(30, 2)).unwrap();
+        let dir2 = cache.workspace_dir("episode-2");
+        assert_ne!(dir1, dir2);
+        assert_eq!(temp_files(&dir2), 1);
+        assert_eq!(temp_files(&dir1), 1, "episode-1 files stay in its own dir");
+
+        // A small RAM entry also belongs to its workspace and is removed with it.
+        let ram_cache = WorkspaceFileCache::new(root.join("ram_ws"), 100);
+        ram_cache.set_workspace("episode-1");
+        ram_cache.insert_bytes("r1", "r1.wav", pattern(20, 3)).unwrap();
+        ram_cache.set_workspace("episode-2");
+        ram_cache.insert_bytes("r2", "r2.wav", pattern(20, 4)).unwrap();
+        assert_eq!(ram_cache.ram_used_bytes(), 40);
+        assert_eq!(ram_cache.remove_workspace("episode-1").unwrap(), 1);
+        assert_eq!(ram_cache.ram_used_bytes(), 20);
+        assert!(ram_cache.contains("r2"));
+
+        assert_eq!(cache.remove_workspace("episode-1").unwrap(), 1);
+        assert!(!cache.contains("a"));
+        assert_eq!(temp_files(&dir1), 0);
+        assert!(cache.contains("b"));
+        assert_eq!(temp_files(&dir2), 1);
+        assert_eq!(cache.remove_workspace("episode-2").unwrap(), 1);
+        assert_eq!(temp_files(&dir2), 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reader_lease_defers_temp_delete_until_last_reader_drops() {
+        let root = temp_root("lease");
+        let temp_dir = root.join("workspace_files");
+        let cache = WorkspaceFileCache::new(temp_dir.clone(), 10);
+        cache.set_workspace("episode-1");
+        cache.insert_bytes("big", "big.wav", pattern(30, 7)).unwrap();
+        let dir = cache.workspace_dir("episode-1");
+        let temp_path = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .next()
+            .map(|e| e.path())
+            .unwrap();
+        let file = cache.source("big").unwrap();
+        let reader = file.open_reader().unwrap();
+        drop(file);
+        // Removing the workspace while a reader still holds the temp file
+        // detaches the entry but defers the unlink until the reader finishes.
+        assert_eq!(cache.remove_workspace("episode-1").unwrap(), 1);
+        assert!(!cache.contains("big"));
+        assert_eq!(cache.temp_used_bytes(), 0);
+        assert!(temp_path.exists(), "temp file must wait for the last reader");
+        drop(reader);
+        assert!(!temp_path.exists(), "last reader drop deletes deferred temp");
+        assert_eq!(temp_files(&dir), 0);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn delete_dir_or_defer_waits_for_active_reader_and_then_removes_dir() {
+        let root = temp_root("dir_defer");
+        let temp_dir = root.join("workspace_files");
+        let cache = WorkspaceFileCache::new(temp_dir.clone(), 10);
+        cache.set_workspace("episode-1");
+        cache.insert_bytes("big", "big.wav", pattern(30, 8)).unwrap();
+        let dir = cache.workspace_dir("episode-1");
+        fs::write(dir.join("manifest.json"), b"{}").unwrap();
+        let file = cache.source("big").unwrap();
+        let reader = file.open_reader().unwrap();
+        drop(file);
+        cache.remove_workspace("episode-1").unwrap();
+        assert!(cache.delete_dir_or_defer(&dir));
+        assert!(dir.exists(), "dir with active reader is deferred, not unlinked");
+        drop(reader);
+        assert!(!dir.exists(), "dir removed once last reader drops");
         let _ = fs::remove_dir_all(root);
     }
 

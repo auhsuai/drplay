@@ -238,8 +238,55 @@ export function engineState(): Promise<EngineStateResponse | null> {
   return invoke<EngineStateResponse | null>("audio_editor_engine_state");
 }
 
-export async function disposeEditor(): Promise<void> {
+export function enterEditorWorkspace(
+  workspaceId: string,
+  retentionSeconds: number | null,
+): Promise<void> {
+  return invoke("audio_editor_enter_workspace", {
+    workspaceId,
+    retentionSeconds,
+  });
+}
+
+export function leaveEditorWorkspace(
+  retentionSeconds: number | null,
+): Promise<void> {
+  return invoke("audio_editor_leave_workspace", { retentionSeconds });
+}
+
+export function setWorkspaceRetention(
+  retentionSeconds: number | null,
+): Promise<void> {
+  return invoke("audio_editor_set_workspace_retention", { retentionSeconds });
+}
+
+export function sweepWorkspaceFiles(): Promise<{ expired: string[] }> {
+  return invoke<{ expired: string[] }>("audio_editor_sweep_workspaces");
+}
+
+export async function disposeEditor(
+  retentionSeconds?: number | null,
+): Promise<void> {
+  let retentionError: unknown = null;
+  if (retentionSeconds !== undefined) {
+    try {
+      await invoke("audio_editor_set_workspace_retention", {
+        retentionSeconds,
+      });
+    } catch (err) {
+      retentionError = err;
+    }
+  }
   await invoke("audio_editor_dispose");
+  if (retentionError) {
+    throw retentionError instanceof Error
+      ? retentionError
+      : new Error(
+          typeof retentionError === "string"
+            ? retentionError
+            : "workspace retention update failed",
+        );
+  }
 }
 
 export function renderExport(

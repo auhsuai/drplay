@@ -10,11 +10,16 @@ import {
   DEFAULT_DASHBOARD_SETTINGS,
   DEFAULT_EDITOR_SETTINGS,
   EDITOR_SETTINGS_KEY,
+  MAX_WORKSPACE_RETENTION_CUSTOM_SECONDS,
+  MIN_WORKSPACE_RETENTION_CUSTOM_SECONDS,
+  customRetentionFromHoursMinutes,
   formatEpisodeFileName,
   loadDashboardSettings,
   loadEditorSettings,
+  resolveWorkspaceRetentionSeconds,
   saveDashboardSettings,
   saveEditorSettings,
+  splitRetentionHoursMinutes,
 } from "./settings";
 
 describe("audio editor settings persistence", () => {
@@ -22,22 +27,40 @@ describe("audio editor settings persistence", () => {
     localStorage.clear();
   });
 
-  it("defaults to fit track height off and remember track height on", () => {
+  it("defaults to fit track height off, remember track height on and 5 minute retention", () => {
     expect(DEFAULT_EDITOR_SETTINGS).toEqual({
       fitTrackHeight: false,
       rememberTrackHeight: true,
+      workspaceRetention: "5m",
+      workspaceRetentionCustomSeconds: 300,
+      workspaceRetentionTouched: false,
     });
     expect(loadEditorSettings()).toEqual(DEFAULT_EDITOR_SETTINGS);
   });
 
   it("round-trips editor settings through localStorage", () => {
-    saveEditorSettings({ fitTrackHeight: true, rememberTrackHeight: false });
+    saveEditorSettings({
+      fitTrackHeight: true,
+      rememberTrackHeight: false,
+      workspaceRetention: "30m",
+      workspaceRetentionCustomSeconds: 5400,
+      workspaceRetentionTouched: true,
+    });
     expect(
       JSON.parse(localStorage.getItem(EDITOR_SETTINGS_KEY) ?? "{}"),
-    ).toEqual({ fitTrackHeight: true, rememberTrackHeight: false });
+    ).toEqual({
+      fitTrackHeight: true,
+      rememberTrackHeight: false,
+      workspaceRetention: "30m",
+      workspaceRetentionCustomSeconds: 5400,
+      workspaceRetentionTouched: true,
+    });
     expect(loadEditorSettings()).toEqual({
       fitTrackHeight: true,
       rememberTrackHeight: false,
+      workspaceRetention: "30m",
+      workspaceRetentionCustomSeconds: 5400,
+      workspaceRetentionTouched: true,
     });
   });
 
@@ -49,6 +72,105 @@ describe("audio editor settings persistence", () => {
       JSON.stringify({ fitTrackHeight: "yes", rememberTrackHeight: 0 }),
     );
     expect(loadEditorSettings()).toEqual(DEFAULT_EDITOR_SETTINGS);
+  });
+
+  it("maps workspace retention options to seconds with a Never option", () => {
+    const base = {
+      ...DEFAULT_EDITOR_SETTINGS,
+      workspaceRetentionCustomSeconds: 5400,
+    };
+    expect(
+      resolveWorkspaceRetentionSeconds({
+        ...base,
+        workspaceRetention: "never",
+      }),
+    ).toBeNull();
+    expect(
+      resolveWorkspaceRetentionSeconds({ ...base, workspaceRetention: "5m" }),
+    ).toBe(300);
+    expect(
+      resolveWorkspaceRetentionSeconds({ ...base, workspaceRetention: "10m" }),
+    ).toBe(600);
+    expect(
+      resolveWorkspaceRetentionSeconds({ ...base, workspaceRetention: "30m" }),
+    ).toBe(1800);
+    expect(
+      resolveWorkspaceRetentionSeconds({ ...base, workspaceRetention: "1h" }),
+    ).toBe(3600);
+    expect(
+      resolveWorkspaceRetentionSeconds({ ...base, workspaceRetention: "2h" }),
+    ).toBe(7200);
+    expect(
+      resolveWorkspaceRetentionSeconds({
+        ...base,
+        workspaceRetention: "custom",
+      }),
+    ).toBe(5400);
+  });
+
+  it("clamps custom hh:mm to 00:01..24:00 and derives hh:mm back", () => {
+    expect(MIN_WORKSPACE_RETENTION_CUSTOM_SECONDS).toBe(60);
+    expect(MAX_WORKSPACE_RETENTION_CUSTOM_SECONDS).toBe(86400);
+    expect(customRetentionFromHoursMinutes(0, 0)).toBe(60);
+    expect(customRetentionFromHoursMinutes(0, 5)).toBe(300);
+    expect(customRetentionFromHoursMinutes(1, 30)).toBe(5400);
+    expect(customRetentionFromHoursMinutes(24, 0)).toBe(86400);
+    expect(customRetentionFromHoursMinutes(24, 59)).toBe(86400);
+    expect(customRetentionFromHoursMinutes(99, 99)).toBe(86400);
+    expect(customRetentionFromHoursMinutes(Number.NaN, 10)).toBe(600);
+    expect(splitRetentionHoursMinutes(5400)).toEqual({ hours: 1, minutes: 30 });
+    expect(splitRetentionHoursMinutes(86400)).toEqual({
+      hours: 24,
+      minutes: 0,
+    });
+    expect(splitRetentionHoursMinutes(0)).toEqual({ hours: 0, minutes: 1 });
+  });
+
+  it("sanitizes legacy and corrupt workspace retention values and persists touched flag", () => {
+    localStorage.setItem(
+      EDITOR_SETTINGS_KEY,
+      JSON.stringify({ fitTrackHeight: true, rememberTrackHeight: true }),
+    );
+    expect(loadEditorSettings()).toEqual({
+      fitTrackHeight: true,
+      rememberTrackHeight: true,
+      workspaceRetention: "5m",
+      workspaceRetentionCustomSeconds: 300,
+      workspaceRetentionTouched: false,
+    });
+    localStorage.setItem(
+      EDITOR_SETTINGS_KEY,
+      JSON.stringify({
+        workspaceRetention: "forever",
+        workspaceRetentionCustomSeconds: "soon",
+        workspaceRetentionTouched: "yes",
+      }),
+    );
+    expect(loadEditorSettings()).toEqual(DEFAULT_EDITOR_SETTINGS);
+    // Finite out-of-range custom values clamp instead of overflowing 24:00.
+    localStorage.setItem(
+      EDITOR_SETTINGS_KEY,
+      JSON.stringify({
+        workspaceRetention: "custom",
+        workspaceRetentionCustomSeconds: 999999,
+        workspaceRetentionTouched: true,
+      }),
+    );
+    expect(loadEditorSettings()).toMatchObject({
+      workspaceRetention: "custom",
+      workspaceRetentionCustomSeconds: 86400,
+      workspaceRetentionTouched: true,
+    });
+    localStorage.setItem(
+      EDITOR_SETTINGS_KEY,
+      JSON.stringify({
+        workspaceRetention: "custom",
+        workspaceRetentionCustomSeconds: -30,
+      }),
+    );
+    expect(loadEditorSettings()).toMatchObject({
+      workspaceRetentionCustomSeconds: 60,
+    });
   });
 
   it("round-trips dashboard settings and merges missing fields with defaults", () => {

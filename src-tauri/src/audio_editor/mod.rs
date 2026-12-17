@@ -9,6 +9,7 @@ pub mod pcm_cache;
 pub mod project_store;
 pub mod source;
 pub mod workspace_cache;
+pub mod workspace_retention;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -38,7 +39,14 @@ use crate::audio_editor::source::{
     DEFAULT_SOURCE_DISK_BUDGET_BYTES,
 };
 use crate::audio_editor::workspace_cache::{
-    WorkspaceFileCache, DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES,
+    workspace_dir_for_root, WorkspaceFileCache, DEFAULT_WORKSPACE_FILE_RAM_BUDGET_BYTES,
+    DEFAULT_WORKSPACE_ID,
+};
+use crate::audio_editor::workspace_retention::{
+    compute_deadline_ms, load_manifest, manifest_is_expired, normalize_retention_seconds,
+    now_unix_ms, save_manifest, WorkspaceManifest, WorkspaceSourceMeta,
+    DEFAULT_WORKSPACE_RETENTION_SECONDS, MAX_WORKSPACE_RETENTION_SECONDS,
+    WORKSPACE_MANIFEST_VERSION,
 };
 
 const DRIVE_BASE_URL: &str = "https://www.googleapis.com";
@@ -137,6 +145,44 @@ pub struct SyncSourceRefsResult {
     pub missing: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceLifecycleResult {
+    pub workspace_id: Option<String>,
+    pub active: bool,
+    pub retention_seconds: Option<u64>,
+    pub left_at_ms: Option<u64>,
+    pub deadline_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceRetentionResult {
+    pub retention_seconds: Option<u64>,
+    pub expired: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSweepResult {
+    pub expired: Vec<String>,
+}
+
+struct ActiveWorkspaceState {
+    id: String,
+    dir: PathBuf,
+    entered_at_ms: u64,
+    sources: HashMap<String, SourceMeta>,
+}
+
+struct WorkspaceRetentionState {
+    active: Option<ActiveWorkspaceState>,
+    /// None = Never; default 5 minutes.
+    retention_seconds: Option<u64>,
+}
+
+static WORKSPACE_INSTANCE_SEQ: AtomicU64 = AtomicU64::new(1);
+
 pub struct AudioEditorCore {
     source_cache: SourceCache,
     registry: Mutex<HashMap<String, Arc<Mutex<SourceRecord>>>>,
@@ -144,13 +190,16 @@ pub struct AudioEditorCore {
     owners: Mutex<HashMap<String, HashSet<String>>>,
     /// Current clip reference count per source id (synced from the EDL).
     source_refs: Mutex<HashMap<String, u32>>,
-    /// Serializes replay of out-of-order EDL ref sync commands.
+    /// Serializes replay of out-of-order EDL sync commands.
     sync_lock: Mutex<()>,
     pcm_mem: Mutex<PcmMemoryCache>,
     disk: DiskCache,
     /// Two-tier RAM/temp cache holding whole workspace files (encoded source
     /// bytes), capped at 700 MiB RAM with LRU spill to contiguous temp files.
     workspace_files: WorkspaceFileCache,
+    workspace_temp_root: PathBuf,
+    workspace_retention: Mutex<WorkspaceRetentionState>,
+    owner_instance: String,
     inflight: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     client: reqwest::Client,
 }
@@ -199,7 +248,13 @@ impl AudioEditorCore {
         seek_disk_budget: u64,
         workspace_ram_budget: u64,
     ) -> Self {
-        let workspace_dir = cache_dir.join("workspace_files");
+        let workspace_temp_root = cache_dir.join("workspace_files");
+        let owner_instance = format!(
+            "pid-{}-{}-{}",
+            std::process::id(),
+            now_unix_ms(),
+            WORKSPACE_INSTANCE_SEQ.fetch_add(1, Ordering::Relaxed)
+        );
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::limited(5))
             .build()
@@ -210,7 +265,7 @@ impl AudioEditorCore {
                 );
                 reqwest::Client::new()
             });
-        Self {
+        let core = Self {
             source_cache: SourceCache::new(root, source_budget),
             registry: Mutex::new(HashMap::new()),
             open: Mutex::new(HashMap::new()),
@@ -224,10 +279,28 @@ impl AudioEditorCore {
                 peaks_disk_budget,
                 seek_disk_budget,
             ),
-            workspace_files: WorkspaceFileCache::new(workspace_dir, workspace_ram_budget),
+            workspace_files: WorkspaceFileCache::new(
+                workspace_temp_root.clone(),
+                workspace_ram_budget,
+            ),
+            workspace_temp_root,
+            workspace_retention: Mutex::new(WorkspaceRetentionState {
+                active: None,
+                retention_seconds: Some(DEFAULT_WORKSPACE_RETENTION_SECONDS),
+            }),
+            owner_instance,
             inflight: Mutex::new(HashMap::new()),
             client,
+        };
+        // Reclaim expired orphan workspaces from killed/slept previous runs.
+        if let Err(err) = core.sweep_expired_workspaces() {
+            log::warn!(
+                "[audio_editor] startup workspace sweep failed (code={}, message={})",
+                err.code,
+                err.message
+            );
         }
+        core
     }
 
     fn workspace_key(meta: &SourceMeta) -> String {
@@ -240,6 +313,547 @@ impl AudioEditorCore {
             log::warn!(
                 "[audio_editor] workspace prefix cleanup failed (source={}, code={}, message={})",
                 source_id,
+                err.code,
+                err.message
+            );
+        }
+    }
+
+    pub fn workspace_dir_for(&self, workspace_id: &str) -> PathBuf {
+        workspace_dir_for_root(&self.workspace_temp_root, workspace_id)
+    }
+
+    pub fn active_workspace_id(&self) -> Option<String> {
+        self.workspace_retention
+            .lock()
+            .ok()
+            .and_then(|state| state.active.as_ref().map(|active| active.id.clone()))
+    }
+
+    fn build_active_manifest(
+        &self,
+        active: &ActiveWorkspaceState,
+        retention_seconds: Option<u64>,
+        now_ms: u64,
+    ) -> WorkspaceManifest {
+        let mut sources: Vec<WorkspaceSourceMeta> = active
+            .sources
+            .values()
+            .map(WorkspaceSourceMeta::from_meta)
+            .collect();
+        sources.sort_by(|a, b| a.file_id.cmp(&b.file_id));
+        WorkspaceManifest {
+            version: WORKSPACE_MANIFEST_VERSION,
+            workspace_id: active.id.clone(),
+            owner_pid: std::process::id(),
+            owner_instance: self.owner_instance.clone(),
+            active: true,
+            retention_seconds,
+            entered_at_ms: active.entered_at_ms,
+            left_at_ms: None,
+            deadline_ms: None,
+            last_active_at_ms: now_ms,
+            sources,
+        }
+    }
+
+    fn leave_active_locked(
+        &self,
+        state: &mut WorkspaceRetentionState,
+        now_ms: u64,
+    ) -> Result<Option<WorkspaceLifecycleResult>, AeError> {
+        let Some(active) = state.active.take() else {
+            return Ok(None);
+        };
+        let retention = state.retention_seconds;
+        let mut sources: Vec<WorkspaceSourceMeta> = active
+            .sources
+            .values()
+            .map(WorkspaceSourceMeta::from_meta)
+            .collect();
+        sources.sort_by(|a, b| a.file_id.cmp(&b.file_id));
+        let manifest = WorkspaceManifest {
+            version: WORKSPACE_MANIFEST_VERSION,
+            workspace_id: active.id.clone(),
+            owner_pid: std::process::id(),
+            owner_instance: self.owner_instance.clone(),
+            active: false,
+            retention_seconds: retention,
+            entered_at_ms: active.entered_at_ms,
+            left_at_ms: Some(now_ms),
+            deadline_ms: compute_deadline_ms(now_ms, retention),
+            last_active_at_ms: now_ms,
+            sources,
+        };
+        if let Err(err) = save_manifest(&active.dir, &manifest) {
+            // Keep the workspace active in memory if its leave metadata failed.
+            state.active = Some(active);
+            return Err(err);
+        }
+        self.workspace_files.set_workspace(DEFAULT_WORKSPACE_ID);
+        Ok(Some(WorkspaceLifecycleResult {
+            workspace_id: Some(active.id),
+            active: false,
+            retention_seconds: retention,
+            left_at_ms: Some(now_ms),
+            deadline_ms: manifest.deadline_ms,
+        }))
+    }
+
+    fn cleanup_expired_source(&self, meta: &SourceMeta) {
+        self.release_owner_pins_for_source(&meta.file_id);
+        if let Ok(mut mem) = self.pcm_mem.lock() {
+            mem.remove_prefix(&format!("{}:", meta.file_id));
+        }
+        self.disk.remove_source_pcm_and_seek(&meta.file_id);
+        self.source_cache.discard(meta);
+        if let Err(err) = self.workspace_files.remove(&Self::workspace_key(meta)) {
+            log::warn!(
+                "[audio_editor] expired workspace entry cleanup failed (source={}, code={}, message={})",
+                meta.file_id,
+                err.code,
+                err.message
+            );
+        }
+        let open = self
+            .open
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(&meta.file_id));
+        if let Some(open) = open {
+            open.peaks_pinned.store(false, Ordering::Release);
+        }
+        if let Ok(mut reg) = self.registry.lock() {
+            reg.remove(&meta.file_id);
+        }
+        if let Ok(mut refs) = self.source_refs.lock() {
+            refs.remove(&meta.file_id);
+        }
+    }
+
+    fn expire_workspace_manifest(
+        &self,
+        manifest: &WorkspaceManifest,
+        dir: &std::path::Path,
+        active: Option<&ActiveWorkspaceState>,
+    ) -> Result<(), AeError> {
+        let protected: HashSet<String> = active
+            .map(|workspace| workspace.sources.keys().cloned().collect())
+            .unwrap_or_default();
+        for source in &manifest.sources {
+            if protected.contains(&source.file_id) {
+                continue;
+            }
+            self.cleanup_expired_source(&source.to_meta());
+        }
+        if let Err(err) = self.workspace_files.remove_workspace(&manifest.workspace_id) {
+            log::warn!(
+                "[audio_editor] expired workspace cache cleanup failed (workspace={}, code={}, message={})",
+                manifest.workspace_id,
+                err.code,
+                err.message
+            );
+        }
+        let _ = self.workspace_files.delete_dir_or_defer(dir);
+        Ok(())
+    }
+
+    fn recompute_inactive_manifests(
+        &self,
+        now_ms: u64,
+        retention_seconds: Option<u64>,
+        active_id: Option<&str>,
+    ) -> Result<(), AeError> {
+        let workspaces_root = self.workspace_temp_root.join("workspaces");
+        let read_dir = match std::fs::read_dir(&workspaces_root) {
+            Ok(read_dir) => read_dir,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) => {
+                return Err(AeError::new(
+                    "workspace_sweep",
+                    format!(
+                        "scan workspace temp dir {}: {err}",
+                        workspaces_root.display()
+                    ),
+                ))
+            }
+        };
+        let mut first_err: Option<AeError> = None;
+        for entry in read_dir.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() || self.workspace_files.is_dir_pending(&dir) {
+                continue;
+            }
+            let mut manifest = match load_manifest(&dir) {
+                Ok(Some(manifest)) => manifest,
+                Ok(None) => continue,
+                Err(err) => {
+                    log::warn!(
+                        "[audio_editor] workspace manifest read failed (dir={}, code={}, message={})",
+                        dir.display(),
+                        err.code,
+                        err.message
+                    );
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                    continue;
+                }
+            };
+            if active_id == Some(manifest.workspace_id.as_str()) {
+                continue;
+            }
+            let left_at = if manifest.active {
+                manifest.last_active_at_ms
+            } else {
+                manifest.left_at_ms.unwrap_or(manifest.last_active_at_ms)
+            };
+            manifest.active = false;
+            manifest.left_at_ms = Some(left_at);
+            manifest.retention_seconds = retention_seconds;
+            manifest.deadline_ms = compute_deadline_ms(left_at, retention_seconds);
+            manifest.last_active_at_ms = manifest.last_active_at_ms.max(now_ms.min(left_at));
+            if let Err(err) = save_manifest(&dir, &manifest) {
+                log::warn!(
+                    "[audio_editor] workspace manifest recompute failed (dir={}, code={}, message={})",
+                    dir.display(),
+                    err.code,
+                    err.message
+                );
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+        first_err.map_or(Ok(()), Err)
+    }
+
+    fn dir_older_than_ms(dir: &std::path::Path, now_ms: u64, age_ms: u64) -> bool {
+        let Ok(metadata) = std::fs::metadata(dir) else {
+            return false;
+        };
+        let Ok(modified) = metadata.modified() else {
+            return false;
+        };
+        let modified_ms = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        now_ms.saturating_sub(modified_ms) > age_ms
+    }
+
+    /// Mark a workspace active and cancel any pending expiry for it. Switching
+    /// from another active workspace leaves the old one with its TTL.
+    pub fn enter_workspace(
+        &self,
+        workspace_id: &str,
+        retention_seconds: Option<u64>,
+    ) -> Result<WorkspaceLifecycleResult, AeError> {
+        let id = workspace_id.trim();
+        if id.is_empty() {
+            return Err(AeError::new(
+                "workspace_invalid_id",
+                "workspace id is empty",
+            ));
+        }
+        let retention = retention_seconds.map(normalize_retention_seconds);
+        let now = now_unix_ms();
+        let mut state = self
+            .workspace_retention
+            .lock()
+            .map_err(|_| AeError::new("lock", "workspace retention lock poisoned"))?;
+        if let Some(active) = state.active.as_ref() {
+            if active.id != id {
+                self.leave_active_locked(&mut state, now)?;
+            }
+        }
+        state.retention_seconds = retention;
+        let dir = self.workspace_dir_for(id);
+        let existing = match load_manifest(&dir) {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                log::warn!(
+                    "[audio_editor] workspace manifest read failed on enter (workspace={}, code={}, message={})",
+                    id,
+                    err.code,
+                    err.message
+                );
+                None
+            }
+        };
+        let mut sources: HashMap<String, SourceMeta> = HashMap::new();
+        let mut entered_at = now;
+        if let Some(manifest) = existing {
+            if !manifest.active && manifest_is_expired(&manifest, now) {
+                let _ = self.expire_workspace_manifest(&manifest, &dir, None);
+            } else {
+                entered_at = manifest.entered_at_ms;
+                for source in &manifest.sources {
+                    sources.insert(source.file_id.clone(), source.to_meta());
+                }
+            }
+        } else if dir.exists() {
+            // Orphan dir from a crash without metadata: start clean.
+            let _ = self.workspace_files.delete_dir_or_defer(&dir);
+        }
+        if let Err(err) = std::fs::create_dir_all(&dir) {
+            return Err(AeError::new(
+                "workspace_dir_create",
+                format!("create workspace temp dir for {id} ({}): {err}", dir.display()),
+            ));
+        }
+        // A previous active state with the same id is refreshed in place.
+        if let Some(active) = state.active.as_mut() {
+            if active.id == id {
+                for (key, value) in &active.sources {
+                    sources.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        let active = ActiveWorkspaceState {
+            id: id.to_string(),
+            dir: dir.clone(),
+            entered_at_ms: entered_at,
+            sources,
+        };
+        let manifest = self.build_active_manifest(&active, retention, now);
+        save_manifest(&dir, &manifest)?;
+        state.active = Some(active);
+        self.workspace_files.set_workspace(id);
+        Ok(WorkspaceLifecycleResult {
+            workspace_id: Some(id.to_string()),
+            active: true,
+            retention_seconds: retention,
+            left_at_ms: None,
+            deadline_ms: None,
+        })
+    }
+
+    /// Leave the active workspace, start its TTL from now, and persist the
+    /// new retention setting for counting workspaces.
+    pub fn leave_workspace(
+        &self,
+        retention_seconds: Option<u64>,
+    ) -> Result<WorkspaceLifecycleResult, AeError> {
+        let retention = retention_seconds.map(normalize_retention_seconds);
+        let now = now_unix_ms();
+        let result = {
+            let mut state = self
+                .workspace_retention
+                .lock()
+                .map_err(|_| AeError::new("lock", "workspace retention lock poisoned"))?;
+            state.retention_seconds = retention;
+            self.leave_active_locked(&mut state, now)?
+        };
+        let active_id = self.active_workspace_id();
+        if let Err(err) = self.recompute_inactive_manifests(now, retention, active_id.as_deref()) {
+            log::warn!(
+                "[audio_editor] workspace retention recompute failed (code={}, message={})",
+                err.code,
+                err.message
+            );
+        }
+        let _ = self.sweep_expired_workspaces_at(now);
+        match result {
+            Some(result) => Ok(result),
+            None => Ok(WorkspaceLifecycleResult {
+                workspace_id: None,
+                active: false,
+                retention_seconds: retention,
+                left_at_ms: None,
+                deadline_ms: None,
+            }),
+        }
+    }
+
+    /// Leave using the currently stored retention setting (editor dispose).
+    pub fn leave_active_workspace_with_setting(&self) -> Result<WorkspaceLifecycleResult, AeError> {
+        let now = now_unix_ms();
+        let mut state = self
+            .workspace_retention
+            .lock()
+            .map_err(|_| AeError::new("lock", "workspace retention lock poisoned"))?;
+        match self.leave_active_locked(&mut state, now)? {
+            Some(result) => Ok(result),
+            None => Ok(WorkspaceLifecycleResult {
+                workspace_id: None,
+                active: false,
+                retention_seconds: state.retention_seconds,
+                left_at_ms: None,
+                deadline_ms: None,
+            }),
+        }
+    }
+
+    /// Recompute deadlines from each workspace's leave timestamp when the
+    /// setting changes; Never clears deadlines, active workspace is untouched.
+    pub fn set_workspace_retention(
+        &self,
+        retention_seconds: Option<u64>,
+    ) -> Result<WorkspaceRetentionResult, AeError> {
+        let retention = retention_seconds.map(normalize_retention_seconds);
+        let now = now_unix_ms();
+        {
+            let mut state = self
+                .workspace_retention
+                .lock()
+                .map_err(|_| AeError::new("lock", "workspace retention lock poisoned"))?;
+            state.retention_seconds = retention;
+            if let Some(active) = state.active.as_ref() {
+                let manifest = self.build_active_manifest(active, retention, now);
+                save_manifest(&active.dir, &manifest)?;
+            }
+        }
+        let active_id = self.active_workspace_id();
+        self.recompute_inactive_manifests(now, retention, active_id.as_deref())?;
+        let sweep = self.sweep_expired_workspaces_at(now)?;
+        Ok(WorkspaceRetentionResult {
+            retention_seconds: retention,
+            expired: sweep.expired,
+        })
+    }
+
+    pub fn sweep_expired_workspaces(&self) -> Result<WorkspaceSweepResult, AeError> {
+        self.sweep_expired_workspaces_at(now_unix_ms())
+    }
+
+    pub fn sweep_expired_workspaces_at(
+        &self,
+        now_ms: u64,
+    ) -> Result<WorkspaceSweepResult, AeError> {
+        self.workspace_files.retry_pending_deletes();
+        let state = self
+            .workspace_retention
+            .lock()
+            .map_err(|_| AeError::new("lock", "workspace retention lock poisoned"))?;
+        let active_id = state.active.as_ref().map(|active| active.id.clone());
+        let mut expired = Vec::new();
+        let workspaces_root = self.workspace_temp_root.join("workspaces");
+        let read_dir = match std::fs::read_dir(&workspaces_root) {
+            Ok(read_dir) => read_dir,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(WorkspaceSweepResult { expired })
+            }
+            Err(err) => {
+                return Err(AeError::new(
+                    "workspace_sweep",
+                    format!(
+                        "scan workspace temp dir {}: {err}",
+                        workspaces_root.display()
+                    ),
+                ))
+            }
+        };
+        for entry in read_dir.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() || self.workspace_files.is_dir_pending(&dir) {
+                continue;
+            }
+            let mut manifest = match load_manifest(&dir) {
+                Ok(Some(manifest)) => manifest,
+                Ok(None) => {
+                    if Self::dir_older_than_ms(
+                        &dir,
+                        now_ms,
+                        MAX_WORKSPACE_RETENTION_SECONDS * 1000,
+                    ) {
+                        let _ = self.workspace_files.delete_dir_or_defer(&dir);
+                        expired.push(
+                            dir.file_name()
+                                .map(|name| name.to_string_lossy().to_string())
+                                .unwrap_or_default(),
+                        );
+                    }
+                    continue;
+                }
+                Err(err) => {
+                    log::warn!(
+                        "[audio_editor] workspace manifest read failed during sweep (dir={}, code={}, message={})",
+                        dir.display(),
+                        err.code,
+                        err.message
+                    );
+                    if Self::dir_older_than_ms(
+                        &dir,
+                        now_ms,
+                        MAX_WORKSPACE_RETENTION_SECONDS * 1000,
+                    ) {
+                        let _ = self.workspace_files.delete_dir_or_defer(&dir);
+                        expired.push(
+                            dir.file_name()
+                                .map(|name| name.to_string_lossy().to_string())
+                                .unwrap_or_default(),
+                        );
+                    }
+                    continue;
+                }
+            };
+            if manifest.active && active_id.as_deref() == Some(manifest.workspace_id.as_str()) {
+                continue;
+            }
+            if manifest.active {
+                // Stale active manifest from a killed process: convert to an
+                // inactive deadline based on its last active timestamp.
+                manifest.active = false;
+                manifest.left_at_ms = Some(manifest.last_active_at_ms);
+                manifest.deadline_ms =
+                    compute_deadline_ms(manifest.last_active_at_ms, manifest.retention_seconds);
+                manifest.owner_pid = std::process::id();
+                manifest.owner_instance = self.owner_instance.clone();
+                if let Err(err) = save_manifest(&dir, &manifest) {
+                    log::warn!(
+                        "[audio_editor] stale workspace manifest reconcile failed (dir={}, code={}, message={})",
+                        dir.display(),
+                        err.code,
+                        err.message
+                    );
+                }
+            }
+            if manifest.active || !manifest_is_expired(&manifest, now_ms) {
+                continue;
+            }
+            if let Err(err) = self.expire_workspace_manifest(&manifest, &dir, state.active.as_ref())
+            {
+                log::warn!(
+                    "[audio_editor] workspace expiry failed (workspace={}, code={}, message={})",
+                    manifest.workspace_id,
+                    err.code,
+                    err.message
+                );
+                continue;
+            }
+            expired.push(manifest.workspace_id);
+        }
+        Ok(WorkspaceSweepResult { expired })
+    }
+
+    fn note_workspace_source(&self, meta: &SourceMeta) {
+        let mut state = match self.workspace_retention.lock() {
+            Ok(state) => state,
+            Err(_) => {
+                log::warn!("[audio_editor] workspace retention lock poisoned on source note");
+                return;
+            }
+        };
+        let retention = state.retention_seconds;
+        let Some(active) = state.active.as_mut() else {
+            return;
+        };
+        let changed = active
+            .sources
+            .get(&meta.file_id)
+            .map(|existing| existing != meta)
+            .unwrap_or(true);
+        if !changed {
+            return;
+        }
+        active.sources.insert(meta.file_id.clone(), meta.clone());
+        let manifest = self.build_active_manifest(active, retention, now_unix_ms());
+        if let Err(err) = save_manifest(&active.dir, &manifest) {
+            log::warn!(
+                "[audio_editor] workspace manifest source update failed (workspace={}, source={}, code={}, message={})",
+                active.id,
+                meta.file_id,
                 err.code,
                 err.message
             );
@@ -279,6 +893,7 @@ impl AudioEditorCore {
         *slot
             .lock()
             .map_err(|_| AeError::new("lock", "record lock poisoned"))? = record;
+        self.note_workspace_source(meta);
         Ok(result)
     }
 
@@ -751,6 +1366,20 @@ impl AudioEditorCore {
         self.source_cache.clear_refs();
         self.disk.clear_pins();
         self.workspace_files.clear();
+        if let Ok(mut state) = self.workspace_retention.lock() {
+            if let Some(active) = state.active.take() {
+                let _ = self.workspace_files.delete_dir_or_defer(&active.dir);
+            }
+        }
+        let workspaces_root = self.workspace_temp_root.join("workspaces");
+        if let Ok(read_dir) = std::fs::read_dir(&workspaces_root) {
+            for entry in read_dir.flatten() {
+                let dir = entry.path();
+                if dir.is_dir() {
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+            }
+        }
     }
 
     pub fn open_source(&self, source_id: &str) -> Result<OpenSourceResult, AeError> {
@@ -767,6 +1396,7 @@ impl AudioEditorCore {
             .lock()
             .map_err(|_| AeError::new("lock", "record lock poisoned"))?
             .clone();
+        self.note_workspace_source(&record.meta);
         // Validate cached source (size + md5 when complete); mismatches are
         // discarded so stale/corrupt bytes are never opened.
         self.source_cache.validate_for_open(&record)?;
@@ -1289,9 +1919,31 @@ impl AudioEditorState {
     pub fn new(root: PathBuf, cache_dir: PathBuf) -> Self {
         let export_dir = cache_dir.join("exports");
         cleanup_export_dir(&export_dir, EXPORT_TEMP_KEEP_FILES);
+        let core = Arc::new(AudioEditorCore::new(root.clone(), cache_dir));
+        // App-managed TTL worker: deletes expired workspace temp files while
+        // the app runs (including after system sleep) without OS help.
+        let weak = Arc::downgrade(&core);
+        let spawn = std::thread::Builder::new()
+            .name("workspace-retention".into())
+            .spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let Some(core) = weak.upgrade() else {
+                    break;
+                };
+                if let Err(err) = core.sweep_expired_workspaces() {
+                    log::warn!(
+                        "[audio_editor] workspace retention sweep failed (code={}, message={})",
+                        err.code,
+                        err.message
+                    );
+                }
+            });
+        if let Err(err) = spawn {
+            log::warn!("[audio_editor] failed to start workspace retention worker: {err}");
+        }
         Self {
-            project_root: root.clone(),
-            core: Arc::new(AudioEditorCore::new(root, cache_dir)),
+            project_root: root,
+            core,
             export_dir,
             engine: Mutex::new(None),
         }
@@ -1332,7 +1984,9 @@ impl AudioEditorState {
         if let Some(handle) = handle {
             handle.shutdown();
         }
-        self.core.clear_memory();
+        // Leaving the editor stops audio but keeps workspace files until the
+        // retention TTL expires; EDL/project store is never touched here.
+        self.core.leave_active_workspace_with_setting()?;
         cleanup_export_dir(&self.export_dir, EXPORT_TEMP_KEEP_FILES);
         Ok(())
     }
@@ -1531,6 +2185,38 @@ pub async fn audio_editor_engine_state(
     state: State<'_, AudioEditorState>,
 ) -> Result<Option<EngineState>, AeError> {
     Ok(state.engine_handle()?.map(|h| h.state()))
+}
+
+#[tauri::command]
+pub async fn audio_editor_enter_workspace(
+    state: State<'_, AudioEditorState>,
+    workspace_id: String,
+    retention_seconds: Option<u64>,
+) -> Result<WorkspaceLifecycleResult, AeError> {
+    state.core.enter_workspace(&workspace_id, retention_seconds)
+}
+
+#[tauri::command]
+pub async fn audio_editor_leave_workspace(
+    state: State<'_, AudioEditorState>,
+    retention_seconds: Option<u64>,
+) -> Result<WorkspaceLifecycleResult, AeError> {
+    state.core.leave_workspace(retention_seconds)
+}
+
+#[tauri::command]
+pub async fn audio_editor_set_workspace_retention(
+    state: State<'_, AudioEditorState>,
+    retention_seconds: Option<u64>,
+) -> Result<WorkspaceRetentionResult, AeError> {
+    state.core.set_workspace_retention(retention_seconds)
+}
+
+#[tauri::command]
+pub async fn audio_editor_sweep_workspaces(
+    state: State<'_, AudioEditorState>,
+) -> Result<WorkspaceSweepResult, AeError> {
+    state.core.sweep_expired_workspaces()
 }
 
 #[tauri::command]
@@ -3003,6 +3689,536 @@ mod tests {
             core.workspace_files.temp_used_bytes(),
             tree_files(core.workspace_files.temp_dir())
         );
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    fn sample_project_json(episode: u64) -> String {
+        serde_json::json!({
+            "schemaVersion": 1,
+            "savedAt": 1_700_000_000_000u64,
+            "episode": episode,
+            "edl": {"sampleRate": 48000, "tracks": [], "clips": []},
+            "sources": [],
+            "view": {"framesPerPixel": 600, "viewStartFrame": 0}
+        })
+        .to_string()
+    }
+
+    fn dir_temp_files(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .map(|rd| {
+                rd.flatten()
+                    .filter(|e| e.path().is_file())
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .filter(|name| name.ends_with(".tmp"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn workspace_leave_return_before_deadline_keeps_ram_temp_without_reload() {
+        use crate::audio_editor::workspace_cache::WorkspaceTier;
+        use crate::audio_editor::workspace_retention::load_manifest;
+        let (root, cache) = temp_dirs("ws_leave_return");
+        let payload_a = wav_bytes(48000, 2, 2.0, 440.0);
+        let payload_b = wav_bytes(48000, 2, 1.0, 660.0);
+        let meta_a = SourceMeta {
+            file_id: "ws-a".into(),
+            name: "a.wav".into(),
+            size_bytes: payload_a.len() as u64,
+            md5: md5_hex(&payload_a),
+        };
+        let meta_b = SourceMeta {
+            file_id: "ws-b".into(),
+            name: "b.wav".into(),
+            size_bytes: payload_b.len() as u64,
+            md5: md5_hex(&payload_b),
+        };
+        let one = payload_a.len() as u64;
+        let core = AudioEditorCore::with_budgets_and_workspace(
+            root.clone(),
+            cache.clone(),
+            DEFAULT_SOURCE_DISK_BUDGET_BYTES,
+            DEFAULT_PCM_MEMORY_BUDGET_BYTES,
+            DEFAULT_PCM_DISK_BUDGET_BYTES,
+            DEFAULT_PEAKS_DISK_BUDGET_BYTES,
+            DEFAULT_SEEK_DISK_BUDGET_BYTES,
+            one + 1024,
+        );
+        let entered = core.enter_workspace("episode-271", Some(300)).unwrap();
+        assert!(entered.active);
+        assert_eq!(entered.retention_seconds, Some(300));
+        let ws_dir = core.workspace_dir_for("episode-271");
+        let source_file_a = install_complete_source(&core, &meta_a, &payload_a);
+        let source_file_b = install_complete_source(&core, &meta_b, &payload_b);
+        let key_a = SourceCache::entry_key(&meta_a);
+        let key_b = SourceCache::entry_key(&meta_b);
+        core.open_source("ws-a").unwrap();
+        core.open_source("ws-b").unwrap();
+        assert_eq!(core.workspace_files.tier_of(&key_a), Some(WorkspaceTier::Temp));
+        assert_eq!(core.workspace_files.tier_of(&key_b), Some(WorkspaceTier::Ram));
+        assert!(core.decode_chunk("ws-a", 0).is_some());
+        assert!(core.decode_chunk("ws-b", 0).is_some());
+        let manifest = load_manifest(&ws_dir).unwrap().unwrap();
+        assert!(manifest.active);
+        assert_eq!(manifest.owner_pid, std::process::id());
+        assert_eq!(manifest.retention_seconds, Some(300));
+        assert_eq!(manifest.deadline_ms, None);
+        assert_eq!(manifest.sources.len(), 2, "sources persisted for orphan sweep");
+        let temp_files_before = dir_temp_files(&ws_dir);
+        assert_eq!(temp_files_before.len(), 1);
+
+        let left = core.leave_workspace(Some(300)).unwrap();
+        assert!(!left.active);
+        assert_eq!(left.workspace_id.as_deref(), Some("episode-271"));
+        let left_at = left.left_at_ms.unwrap();
+        assert_eq!(left.deadline_ms, Some(left_at + 300_000));
+        let manifest = load_manifest(&ws_dir).unwrap().unwrap();
+        assert!(!manifest.active);
+        assert_eq!(manifest.left_at_ms, Some(left_at));
+        assert_eq!(manifest.deadline_ms, Some(left_at + 300_000));
+        assert_eq!(core.workspace_files.tier_of(&key_a), Some(WorkspaceTier::Temp));
+        assert_eq!(core.workspace_files.tier_of(&key_b), Some(WorkspaceTier::Ram));
+        assert_eq!(dir_temp_files(&ws_dir), temp_files_before);
+        assert!(source_file_a.exists() && source_file_b.exists());
+
+        // Return before the deadline: active again, no reload/reprepare, files intact.
+        let resumed = core.enter_workspace("episode-271", Some(300)).unwrap();
+        assert!(resumed.active);
+        assert_eq!(resumed.deadline_ms, None);
+        let manifest = load_manifest(&ws_dir).unwrap().unwrap();
+        assert!(manifest.active);
+        assert_eq!(manifest.deadline_ms, None);
+        assert_eq!(core.workspace_files.tier_of(&key_a), Some(WorkspaceTier::Temp));
+        assert_eq!(core.workspace_files.tier_of(&key_b), Some(WorkspaceTier::Ram));
+        assert_eq!(dir_temp_files(&ws_dir), temp_files_before);
+        let prepared = core.prepare(&meta_a, None).unwrap();
+        assert!(prepared.complete, "source stays downloaded; no re-fetch");
+        core.open_source("ws-a").unwrap();
+        assert_eq!(core.workspace_files.tier_of(&key_a), Some(WorkspaceTier::Temp));
+        assert_eq!(dir_temp_files(&ws_dir), temp_files_before);
+        assert!(core.decode_chunk("ws-a", 0).is_some());
+        assert!(source_file_a.exists() && source_file_b.exists());
+        core.release_all();
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn workspace_expiry_deletes_ram_temp_and_keeps_project_store() {
+        use crate::audio_editor::workspace_retention::{load_manifest, manifest_path};
+        let (root, cache) = temp_dirs("ws_expire_project");
+        let payload_a = wav_bytes(48000, 2, 2.0, 440.0);
+        let payload_b = wav_bytes(48000, 2, 1.0, 660.0);
+        let meta_a = SourceMeta {
+            file_id: "exp-a".into(),
+            name: "a.wav".into(),
+            size_bytes: payload_a.len() as u64,
+            md5: md5_hex(&payload_a),
+        };
+        let meta_b = SourceMeta {
+            file_id: "exp-b".into(),
+            name: "b.wav".into(),
+            size_bytes: payload_b.len() as u64,
+            md5: md5_hex(&payload_b),
+        };
+        let one = payload_a.len() as u64;
+        let core = AudioEditorCore::with_budgets_and_workspace(
+            root.clone(),
+            cache.clone(),
+            DEFAULT_SOURCE_DISK_BUDGET_BYTES,
+            DEFAULT_PCM_MEMORY_BUDGET_BYTES,
+            DEFAULT_PCM_DISK_BUDGET_BYTES,
+            DEFAULT_PEAKS_DISK_BUDGET_BYTES,
+            DEFAULT_SEEK_DISK_BUDGET_BYTES,
+            one + 1024,
+        );
+        core.enter_workspace("episode-exp", Some(1)).unwrap();
+        let ws_dir = core.workspace_dir_for("episode-exp");
+        let source_file_a = install_complete_source(&core, &meta_a, &payload_a);
+        let source_file_b = install_complete_source(&core, &meta_b, &payload_b);
+        core.open_source("exp-a").unwrap();
+        core.open_source("exp-b").unwrap();
+        assert!(core.decode_chunk("exp-a", 0).is_some());
+        let project_json = sample_project_json(271);
+        project_store::save_project(&root, &project_json).unwrap();
+        let project_file = project_store::project_path(&root);
+        let project_before = fs::read(&project_file).unwrap();
+
+        let left = core.leave_workspace(Some(1)).unwrap();
+        let left_at = left.left_at_ms.unwrap();
+        let deadline = left.deadline_ms.unwrap();
+        assert_eq!(deadline, left_at + 1000);
+        assert!(load_manifest(&ws_dir).unwrap().is_some());
+
+        let early = core.sweep_expired_workspaces_at(deadline - 1).unwrap();
+        assert!(early.expired.is_empty());
+        assert_eq!(core.workspace_files.entry_count(), 2);
+        assert!(ws_dir.exists() && source_file_a.exists() && source_file_b.exists());
+
+        let expired = core.sweep_expired_workspaces_at(deadline).unwrap();
+        assert_eq!(expired.expired, vec!["episode-exp".to_string()]);
+        assert_eq!(core.workspace_files.entry_count(), 0);
+        assert_eq!(core.workspace_files.ram_used_bytes(), 0);
+        assert_eq!(core.workspace_files.temp_used_bytes(), 0);
+        assert!(!ws_dir.exists(), "workspace temp dir removed");
+        assert!(!manifest_path(&ws_dir).exists());
+        assert!(!source_file_a.exists() && !source_file_b.exists());
+        assert!(core.open.lock().unwrap().is_empty());
+        assert!(core.registry.lock().unwrap().is_empty());
+        assert!(core.pcm_window("exp-a", 0, 8).is_err());
+
+        assert!(project_file.exists(), "project file preserved");
+        assert_eq!(fs::read(&project_file).unwrap(), project_before);
+        let loaded = project_store::load_project(&root).unwrap();
+        assert_eq!(loaded.content.as_deref(), Some(project_json.as_str()));
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn workspace_never_retention_keeps_files_and_cancels_deadlines() {
+        use crate::audio_editor::workspace_retention::load_manifest;
+        let (root, cache) = temp_dirs("ws_never");
+        let payload = wav_bytes(48000, 2, 1.0, 440.0);
+        let meta = SourceMeta {
+            file_id: "never-1".into(),
+            name: "never.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5: md5_hex(&payload),
+        };
+        let core = AudioEditorCore::new(root.clone(), cache.clone());
+        core.enter_workspace("episode-never", Some(1)).unwrap();
+        let ws_dir = core.workspace_dir_for("episode-never");
+        let source_file = install_complete_source(&core, &meta, &payload);
+        core.open_source("never-1").unwrap();
+        let key = SourceCache::entry_key(&meta);
+        let left = core.leave_workspace(None).unwrap();
+        assert_eq!(left.retention_seconds, None);
+        assert_eq!(left.deadline_ms, None);
+        let manifest = load_manifest(&ws_dir).unwrap().unwrap();
+        assert_eq!(manifest.retention_seconds, None);
+        assert_eq!(manifest.deadline_ms, None);
+        let far = workspace_retention::now_unix_ms() + 365 * 24 * 3600 * 1000;
+        assert!(core.sweep_expired_workspaces_at(far).unwrap().expired.is_empty());
+        assert!(core.workspace_files.contains(&key));
+        assert!(source_file.exists() && ws_dir.exists());
+
+        // Shortening while inactive recomputes from the leave timestamp.
+        let left_at = manifest.left_at_ms.unwrap();
+        core.set_workspace_retention(Some(10)).unwrap();
+        let manifest = load_manifest(&ws_dir).unwrap().unwrap();
+        assert_eq!(manifest.deadline_ms, Some(left_at + 10_000));
+        assert!(core.sweep_expired_workspaces_at(left_at + 9_999).unwrap().expired.is_empty());
+        assert!(core.workspace_files.contains(&key));
+        let expired = core.sweep_expired_workspaces_at(left_at + 10_000).unwrap();
+        assert_eq!(expired.expired, vec!["episode-never".to_string()]);
+        assert!(!core.workspace_files.contains(&key));
+        assert!(!source_file.exists() && !ws_dir.exists());
+
+        // Never cancels an existing deadline.
+        let meta2 = SourceMeta {
+            file_id: "never-2".into(),
+            name: "never2.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5: md5_hex(&payload),
+        };
+        core.enter_workspace("episode-cancel", Some(60)).unwrap();
+        let ws_dir2 = core.workspace_dir_for("episode-cancel");
+        install_complete_source(&core, &meta2, &payload);
+        core.open_source("never-2").unwrap();
+        let left2 = core.leave_workspace(Some(60)).unwrap();
+        assert!(left2.deadline_ms.is_some());
+        core.set_workspace_retention(None).unwrap();
+        let manifest2 = load_manifest(&ws_dir2).unwrap().unwrap();
+        assert_eq!(manifest2.retention_seconds, None);
+        assert_eq!(manifest2.deadline_ms, None);
+        assert!(core.sweep_expired_workspaces_at(far).unwrap().expired.is_empty());
+        assert!(core.workspace_files.contains(&SourceCache::entry_key(&meta2)));
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn workspace_retention_change_recomputes_and_never_expires_active() {
+        use crate::audio_editor::workspace_retention::load_manifest;
+        let (root, cache) = temp_dirs("ws_change");
+        let payload = wav_bytes(48000, 2, 1.0, 440.0);
+        let meta_a = SourceMeta {
+            file_id: "chg-a".into(),
+            name: "a.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5: md5_hex(&payload),
+        };
+        let core = AudioEditorCore::new(root.clone(), cache.clone());
+        core.enter_workspace("episode-active", Some(60)).unwrap();
+        let active_dir = core.workspace_dir_for("episode-active");
+        install_complete_source(&core, &meta_a, &payload);
+        core.open_source("chg-a").unwrap();
+        let key_a = SourceCache::entry_key(&meta_a);
+
+        // TTL changes and huge sweep timestamps never delete the active workspace.
+        core.set_workspace_retention(Some(1)).unwrap();
+        let manifest = load_manifest(&active_dir).unwrap().unwrap();
+        assert!(manifest.active);
+        assert_eq!(manifest.retention_seconds, Some(1));
+        assert_eq!(manifest.deadline_ms, None);
+        let far = workspace_retention::now_unix_ms() + 10_000_000;
+        assert!(core.sweep_expired_workspaces_at(far).unwrap().expired.is_empty());
+        assert!(core.workspace_files.contains(&key_a));
+        assert!(active_dir.exists());
+
+        let left = core.leave_workspace(Some(60)).unwrap();
+        let left_at = left.left_at_ms.unwrap();
+        assert_eq!(left.deadline_ms, Some(left_at + 60_000));
+        // Extend then shorten: deadline always recomputed from leave time.
+        core.set_workspace_retention(Some(120)).unwrap();
+        let manifest = load_manifest(&active_dir).unwrap().unwrap();
+        assert_eq!(manifest.deadline_ms, Some(left_at + 120_000));
+        assert!(core
+            .sweep_expired_workspaces_at(left_at + 70_000)
+            .unwrap()
+            .expired
+            .is_empty());
+        core.set_workspace_retention(Some(30)).unwrap();
+        let manifest = load_manifest(&active_dir).unwrap().unwrap();
+        assert_eq!(manifest.deadline_ms, Some(left_at + 30_000));
+        assert!(core
+            .sweep_expired_workspaces_at(left_at + 29_999)
+            .unwrap()
+            .expired
+            .is_empty());
+        let expired = core
+            .sweep_expired_workspaces_at(left_at + 30_000)
+            .unwrap();
+        assert_eq!(expired.expired, vec!["episode-active".to_string()]);
+        assert!(!core.workspace_files.contains(&key_a));
+        assert!(!active_dir.exists());
+
+        // A second active workspace is protected while an older inactive one expires.
+        let core2 = AudioEditorCore::new(root.clone(), cache.clone());
+        core2.enter_workspace("episode-old", Some(10)).unwrap();
+        let old_dir = core2.workspace_dir_for("episode-old");
+        let meta_old = SourceMeta {
+            file_id: "chg-old".into(),
+            name: "old.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5: md5_hex(&payload),
+        };
+        install_complete_source(&core2, &meta_old, &payload);
+        core2.open_source("chg-old").unwrap();
+        let old_left = core2.leave_workspace(Some(10)).unwrap();
+        core2.enter_workspace("episode-new", Some(60)).unwrap();
+        let new_dir = core2.workspace_dir_for("episode-new");
+        assert_ne!(old_dir, new_dir, "each workspace owns its own temp dir");
+        let meta_new = SourceMeta {
+            file_id: "chg-new".into(),
+            name: "new.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5: md5_hex(&payload),
+        };
+        install_complete_source(&core2, &meta_new, &payload);
+        core2.open_source("chg-new").unwrap();
+        let new_key = SourceCache::entry_key(&meta_new);
+        let prior = load_manifest(&new_dir).unwrap().unwrap();
+        let expired = core2
+            .sweep_expired_workspaces_at(old_left.deadline_ms.unwrap())
+            .unwrap();
+        assert_eq!(expired.expired, vec!["episode-old".to_string()]);
+        assert!(!old_dir.exists());
+        assert!(new_dir.exists());
+        assert_eq!(load_manifest(&new_dir).unwrap().unwrap().active, true);
+        assert!(core2.workspace_files.contains(&new_key));
+        assert!(core2.workspace_files.tier_of(&new_key).is_some());
+        let _ = prior;
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn workspace_ttl_persists_across_restart_and_cleans_stale_orphans() {
+        use crate::audio_editor::workspace_retention::{
+            load_manifest, now_unix_ms, save_manifest,
+        };
+        let (root, cache) = temp_dirs("ws_restart");
+        let payload = wav_bytes(48000, 2, 1.0, 440.0);
+        let make_meta = |id: &str| SourceMeta {
+            file_id: id.into(),
+            name: format!("{id}.wav"),
+            size_bytes: payload.len() as u64,
+            md5: md5_hex(&payload),
+        };
+
+        // A: inactive workspace expires while the app is restarted.
+        let meta_a = make_meta("restart-a");
+        {
+            let core = AudioEditorCore::new(root.clone(), cache.clone());
+            core.enter_workspace("episode-restart-a", Some(1)).unwrap();
+            install_complete_source(&core, &meta_a, &payload);
+            core.open_source("restart-a").unwrap();
+            core.leave_workspace(Some(1)).unwrap();
+            assert!(core.workspace_dir_for("episode-restart-a").exists());
+            assert!(core.source_cache.source_path(&meta_a).exists());
+        }
+        std::thread::sleep(Duration::from_millis(1100));
+        {
+            let core2 = AudioEditorCore::new(root.clone(), cache.clone());
+            assert!(!core2.workspace_dir_for("episode-restart-a").exists());
+            assert!(!core2.source_cache.source_path(&meta_a).exists());
+        }
+
+        // B: unexpired workspace survives restart, then expires at its deadline.
+        let meta_b = make_meta("restart-b");
+        let deadline_b;
+        {
+            let core = AudioEditorCore::new(root.clone(), cache.clone());
+            core.enter_workspace("episode-restart-b", Some(300)).unwrap();
+            install_complete_source(&core, &meta_b, &payload);
+            core.open_source("restart-b").unwrap();
+            deadline_b = core.leave_workspace(Some(300)).unwrap().deadline_ms.unwrap();
+            assert!(core.workspace_dir_for("episode-restart-b").exists());
+        }
+        {
+            let core2 = AudioEditorCore::new(root.clone(), cache.clone());
+            let dir_b = core2.workspace_dir_for("episode-restart-b");
+            assert!(dir_b.exists(), "unexpired workspace survives restart");
+            let manifest = load_manifest(&dir_b).unwrap().unwrap();
+            assert!(!manifest.active);
+            assert_eq!(manifest.deadline_ms, Some(deadline_b));
+            let expired = core2
+                .sweep_expired_workspaces_at(deadline_b)
+                .unwrap();
+            assert_eq!(expired.expired, vec!["episode-restart-b".to_string()]);
+            assert!(!dir_b.exists());
+        }
+
+        // C: killed process left active=true; next startup reconciles and sweeps.
+        let meta_c = make_meta("restart-c");
+        {
+            let core = AudioEditorCore::new(root.clone(), cache.clone());
+            core.enter_workspace("episode-restart-c", Some(1)).unwrap();
+            install_complete_source(&core, &meta_c, &payload);
+            core.open_source("restart-c").unwrap();
+            let dir_c = core.workspace_dir_for("episode-restart-c");
+            let mut manifest = load_manifest(&dir_c).unwrap().unwrap();
+            assert!(manifest.active);
+            manifest.last_active_at_ms = now_unix_ms().saturating_sub(5_000);
+            manifest.retention_seconds = Some(1);
+            manifest.deadline_ms = None;
+            save_manifest(&dir_c, &manifest).unwrap();
+            // Drop without leaving: simulates a killed process.
+        }
+        {
+            let core2 = AudioEditorCore::new(root.clone(), cache.clone());
+            assert!(!core2.workspace_dir_for("episode-restart-c").exists());
+            assert!(!core2.source_cache.source_path(&meta_c).exists());
+        }
+
+        // D: a workspace currently active in this process is never swept.
+        let meta_d = make_meta("restart-d");
+        {
+            let core = AudioEditorCore::new(root.clone(), cache.clone());
+            core.enter_workspace("episode-restart-d", Some(1)).unwrap();
+            install_complete_source(&core, &meta_d, &payload);
+            core.open_source("restart-d").unwrap();
+            let dir_d = core.workspace_dir_for("episode-restart-d");
+            let far = now_unix_ms() + 10_000_000;
+            assert!(core.sweep_expired_workspaces_at(far).unwrap().expired.is_empty());
+            assert!(dir_d.exists());
+            assert!(core.workspace_files.contains(&SourceCache::entry_key(&meta_d)));
+        }
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn workspace_expiry_defers_temp_delete_until_last_reader_drops() {
+        let (root, cache) = temp_dirs("ws_defer");
+        let payload = wav_bytes(48000, 2, 1.0, 440.0);
+        let meta = SourceMeta {
+            file_id: "defer-1".into(),
+            name: "defer.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5: md5_hex(&payload),
+        };
+        let core = AudioEditorCore::with_budgets_and_workspace(
+            root.clone(),
+            cache.clone(),
+            DEFAULT_SOURCE_DISK_BUDGET_BYTES,
+            DEFAULT_PCM_MEMORY_BUDGET_BYTES,
+            DEFAULT_PCM_DISK_BUDGET_BYTES,
+            DEFAULT_PEAKS_DISK_BUDGET_BYTES,
+            DEFAULT_SEEK_DISK_BUDGET_BYTES,
+            1,
+        );
+        core.enter_workspace("episode-defer", Some(1)).unwrap();
+        let ws_dir = core.workspace_dir_for("episode-defer");
+        install_complete_source(&core, &meta, &payload);
+        core.open_source("defer-1").unwrap();
+        let key = SourceCache::entry_key(&meta);
+        let temp_path = fs::read_dir(&ws_dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| p.extension().is_some_and(|e| e == "tmp"))
+            .unwrap();
+        let file = core.workspace_files.source(&key).unwrap();
+        let reader = file.open_reader().unwrap();
+        drop(file);
+        let left = core.leave_workspace(Some(1)).unwrap();
+        let expired = core
+            .sweep_expired_workspaces_at(left.deadline_ms.unwrap())
+            .unwrap();
+        assert_eq!(expired.expired, vec!["episode-defer".to_string()]);
+        assert!(!core.workspace_files.contains(&key));
+        assert!(temp_path.exists(), "reader still holds the temp file");
+        assert!(ws_dir.exists());
+        assert!(core.workspace_files.is_dir_pending(&ws_dir));
+        drop(reader);
+        assert!(!temp_path.exists());
+        assert!(!ws_dir.exists(), "deferred dir removed after last reader");
+        let _ = fs::remove_dir_all(root.parent().unwrap());
+    }
+
+    #[test]
+    fn workspace_auto_worker_expires_files_after_leave() {
+        let (root, cache) = temp_dirs("ws_worker");
+        let state = AudioEditorState::new(root.clone(), cache.clone());
+        let core = state.core.clone();
+        let payload = wav_bytes(48000, 2, 1.0, 440.0);
+        let meta = SourceMeta {
+            file_id: "worker-1".into(),
+            name: "worker.wav".into(),
+            size_bytes: payload.len() as u64,
+            md5: md5_hex(&payload),
+        };
+        core.enter_workspace("episode-worker", Some(1)).unwrap();
+        let source_file = install_complete_source(&core, &meta, &payload);
+        core.open_source("worker-1").unwrap();
+        let key = SourceCache::entry_key(&meta);
+        let ws_dir = core.workspace_dir_for("episode-worker");
+        let project_json = sample_project_json(271);
+        project_store::save_project(&root, &project_json).unwrap();
+        let project_file = project_store::project_path(&root);
+        let project_before = fs::read(&project_file).unwrap();
+
+        // Leaving the editor stops the engine but keeps workspace files for TTL.
+        state.dispose_engine().unwrap();
+        assert!(core.workspace_files.contains(&key));
+        assert!(ws_dir.exists());
+        assert!(source_file.exists());
+
+        let started = std::time::Instant::now();
+        let mut expired = false;
+        while started.elapsed() < Duration::from_secs(5) {
+            if !core.workspace_files.contains(&key) && !ws_dir.exists() {
+                expired = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(expired, "retention worker must delete expired workspace");
+        assert!(!source_file.exists());
+        assert_eq!(fs::read(&project_file).unwrap(), project_before);
+        drop(state);
         let _ = fs::remove_dir_all(root.parent().unwrap());
     }
 }

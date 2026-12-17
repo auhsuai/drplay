@@ -262,6 +262,12 @@ describe("AudioEditorScreen real episode loading", () => {
             });
           case "audio_editor_discard_export":
             return Promise.resolve(undefined);
+          case "audio_editor_set_workspace_retention":
+          case "audio_editor_enter_workspace":
+          case "audio_editor_leave_workspace":
+            return Promise.resolve(undefined);
+          case "audio_editor_sweep_workspaces":
+            return Promise.resolve({ expired: [] });
           case "audio_editor_dispose":
             return Promise.resolve(undefined);
           default:
@@ -872,6 +878,19 @@ describe("AudioEditorScreen real episode loading", () => {
         screen.getByTestId("editor-track-source-src-271"),
       ).toBeInTheDocument();
     });
+    expect(
+      invokeMock.mock.calls.some(([cmd, args]) => {
+        if (cmd !== "audio_editor_enter_workspace") return false;
+        const record = args as {
+          workspaceId?: string;
+          retentionSeconds?: number;
+        };
+        return (
+          record.workspaceId === "episode-271" &&
+          record.retentionSeconds === 300
+        );
+      }),
+    ).toBe(true);
     view.unmount();
     expect(
       invokeMock.mock.calls.some(([cmd]) => cmd === "audio_editor_dispose"),

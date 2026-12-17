@@ -8,15 +8,116 @@ import type { FolderFieldMeta } from "./folderInput";
 export const EDITOR_SETTINGS_KEY = "drplay_audio_editor_settings";
 export const DASHBOARD_SETTINGS_KEY = "drplay_audio_editor_dashboard";
 
+export type WorkspaceRetentionMode =
+  "never" | "5m" | "10m" | "30m" | "1h" | "2h" | "custom";
+
+export const WORKSPACE_RETENTION_MODES: readonly WorkspaceRetentionMode[] = [
+  "never",
+  "5m",
+  "10m",
+  "30m",
+  "1h",
+  "2h",
+  "custom",
+];
+export const DEFAULT_WORKSPACE_RETENTION_MODE: WorkspaceRetentionMode = "5m";
+export const DEFAULT_WORKSPACE_RETENTION_CUSTOM_SECONDS = 300;
+export const MIN_WORKSPACE_RETENTION_CUSTOM_SECONDS = 60;
+export const MAX_WORKSPACE_RETENTION_CUSTOM_SECONDS = 24 * 60 * 60;
+const WORKSPACE_RETENTION_PRESET_SECONDS: Record<
+  Exclude<WorkspaceRetentionMode, "never" | "custom">,
+  number
+> = {
+  "5m": 300,
+  "10m": 600,
+  "30m": 1800,
+  "1h": 3600,
+  "2h": 7200,
+};
+
 export interface EditorSettings {
   fitTrackHeight: boolean;
   rememberTrackHeight: boolean;
+  workspaceRetention: WorkspaceRetentionMode;
+  /** Custom retention duration; edited via hh:mm inputs, min 00:01, max 24:00. */
+  workspaceRetentionCustomSeconds: number;
+  /** True once the user actually changed workspace retention (for 05c import). */
+  workspaceRetentionTouched: boolean;
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   fitTrackHeight: false,
   rememberTrackHeight: true,
+  workspaceRetention: DEFAULT_WORKSPACE_RETENTION_MODE,
+  workspaceRetentionCustomSeconds: DEFAULT_WORKSPACE_RETENTION_CUSTOM_SECONDS,
+  workspaceRetentionTouched: false,
 };
+
+export function clampWorkspaceRetentionCustomSeconds(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_WORKSPACE_RETENTION_CUSTOM_SECONDS;
+  }
+  const minutes = Math.min(
+    MAX_WORKSPACE_RETENTION_CUSTOM_SECONDS / 60,
+    Math.max(
+      MIN_WORKSPACE_RETENTION_CUSTOM_SECONDS / 60,
+      Math.round(value / 60),
+    ),
+  );
+  return minutes * 60;
+}
+
+export function customRetentionFromHoursMinutes(
+  hours: number,
+  minutes: number,
+): number {
+  const safeHours = Number.isFinite(hours)
+    ? Math.min(24, Math.max(0, Math.floor(hours)))
+    : 0;
+  const safeMinutes = Number.isFinite(minutes)
+    ? Math.min(59, Math.max(0, Math.floor(minutes)))
+    : 0;
+  return clampWorkspaceRetentionCustomSeconds(
+    (safeHours * 60 + safeMinutes) * 60,
+  );
+}
+
+export function splitRetentionHoursMinutes(seconds: number): {
+  hours: number;
+  minutes: number;
+} {
+  const totalMinutes = Math.round(
+    clampWorkspaceRetentionCustomSeconds(seconds) / 60,
+  );
+  return {
+    hours: Math.floor(totalMinutes / 60),
+    minutes: totalMinutes % 60,
+  };
+}
+
+export function resolveWorkspaceRetentionSeconds(
+  settings: Pick<
+    EditorSettings,
+    "workspaceRetention" | "workspaceRetentionCustomSeconds"
+  >,
+): number | null {
+  switch (settings.workspaceRetention) {
+    case "never":
+      return null;
+    case "5m":
+    case "10m":
+    case "30m":
+    case "1h":
+    case "2h":
+      return WORKSPACE_RETENTION_PRESET_SECONDS[settings.workspaceRetention];
+    case "custom":
+      return clampWorkspaceRetentionCustomSeconds(
+        settings.workspaceRetentionCustomSeconds,
+      );
+    default:
+      return 300;
+  }
+}
 
 export type ExportFormat = "wav" | "flac" | "mp3" | "m4a";
 export type MismatchHandling = "matchSource" | "matchDub" | "off";
@@ -348,6 +449,34 @@ export function normalizeDashboardSettings(
   };
 }
 
+export function normalizeEditorSettings(
+  settings: Partial<EditorSettings>,
+): EditorSettings {
+  const d = DEFAULT_EDITOR_SETTINGS;
+  const rawCustom = settings.workspaceRetentionCustomSeconds;
+  const customSeconds =
+    typeof rawCustom === "number" && Number.isFinite(rawCustom)
+      ? clampWorkspaceRetentionCustomSeconds(rawCustom)
+      : d.workspaceRetentionCustomSeconds;
+  return {
+    fitTrackHeight: pickBool(settings.fitTrackHeight, d.fitTrackHeight),
+    rememberTrackHeight: pickBool(
+      settings.rememberTrackHeight,
+      d.rememberTrackHeight,
+    ),
+    workspaceRetention: pickEnum(
+      settings.workspaceRetention,
+      WORKSPACE_RETENTION_MODES,
+      d.workspaceRetention,
+    ),
+    workspaceRetentionCustomSeconds: customSeconds,
+    workspaceRetentionTouched: pickBool(
+      settings.workspaceRetentionTouched,
+      d.workspaceRetentionTouched,
+    ),
+  };
+}
+
 export function loadEditorSettings(): EditorSettings {
   const raw = parseJson(
     safeLocalStorageGet(
@@ -357,22 +486,13 @@ export function loadEditorSettings(): EditorSettings {
     ),
   );
   if (!raw) return { ...DEFAULT_EDITOR_SETTINGS };
-  return {
-    fitTrackHeight: pickBool(
-      raw.fitTrackHeight,
-      DEFAULT_EDITOR_SETTINGS.fitTrackHeight,
-    ),
-    rememberTrackHeight: pickBool(
-      raw.rememberTrackHeight,
-      DEFAULT_EDITOR_SETTINGS.rememberTrackHeight,
-    ),
-  };
+  return normalizeEditorSettings(raw);
 }
 
 export function saveEditorSettings(settings: EditorSettings): void {
   safeLocalStorageSet(
     EDITOR_SETTINGS_KEY,
-    JSON.stringify(settings),
+    JSON.stringify(normalizeEditorSettings(settings)),
     "audio-editor-settings-write",
     "audioEditorSettings",
   );

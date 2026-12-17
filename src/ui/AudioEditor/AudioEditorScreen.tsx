@@ -57,6 +57,7 @@ import {
   loadDashboardSettings,
   loadEditorSettings,
   normalizeDashboardSettings,
+  resolveWorkspaceRetentionSeconds,
   saveDashboardSettings,
   saveEditorSettings,
   type DashboardSettings,
@@ -84,8 +85,10 @@ import {
   engineSeek,
   engineState,
   engineUpdateTracks,
+  enterEditorWorkspace,
   openSource,
   renderExport,
+  setWorkspaceRetention,
   syncSourceRefs,
   type OpenSourceInfo,
   type SourceRefCount,
@@ -270,6 +273,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     loadDashboardSettings,
   );
 
+  const editorSettingsRef = useRef(editorSettings);
   const edlRef = useRef(edl);
   const viewRef = useRef(view);
   const selectionRef = useRef(selection);
@@ -349,7 +353,28 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     autosaveReadyRef.current = autosaveReady;
   }, [autosaveReady]);
 
+  useEffect(() => {
+    editorSettingsRef.current = editorSettings;
+  }, [editorSettings]);
+
+  // Keep the backend TTL policy in sync with the persisted editor setting.
+  useEffect(() => {
+    void setWorkspaceRetention(
+      resolveWorkspaceRetentionSeconds(editorSettingsRef.current),
+    ).catch((err: unknown) => {
+      void captureError({
+        level: "warn",
+        source: "audioEditorCache",
+        message: `workspace-retention-sync-failed: ${err instanceof Error ? err.message : "unknown"}`,
+      });
+    });
+  }, [
+    editorSettings.workspaceRetention,
+    editorSettings.workspaceRetentionCustomSeconds,
+  ]);
+
   const updateEditorSettings = (next: EditorSettings) => {
+    editorSettingsRef.current = next;
     setEditorSettings(next);
     saveEditorSettings(next);
   };
@@ -796,11 +821,26 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     setProjectReady(false);
     projectReadyRef.current = false;
     setCurrentEpisode(null);
-    // Switch project: stop old audio stream and release PCM/source pins.
+    // Switch project: leave old workspace (TTL starts) and stop its engine.
     try {
-      await disposeEditor();
+      await disposeEditor(
+        resolveWorkspaceRetentionSeconds(editorSettingsRef.current),
+      );
     } catch {
       // First load has no engine/source state yet.
+    }
+    const workspaceId = `episode-${String(entry.episode)}`;
+    try {
+      await enterEditorWorkspace(
+        workspaceId,
+        resolveWorkspaceRetentionSeconds(editorSettingsRef.current),
+      );
+    } catch (err: unknown) {
+      void captureError({
+        level: "warn",
+        source: "audioEditorCache",
+        message: `workspace-enter-failed (${workspaceId}): ${err instanceof Error ? err.message : "unknown"}`,
+      });
     }
     sourcesRef.current = {};
     setSources({});
@@ -1069,9 +1109,27 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       projectReadyRef.current = false;
       setCurrentEpisode(null);
       try {
-        await disposeEditor();
+        await disposeEditor(
+          resolveWorkspaceRetentionSeconds(editorSettingsRef.current),
+        );
       } catch {
         // No engine/source state exists yet on a fresh app start.
+      }
+      const workspaceId =
+        doc.episode === null
+          ? "restored-project"
+          : `episode-${String(doc.episode)}`;
+      try {
+        await enterEditorWorkspace(
+          workspaceId,
+          resolveWorkspaceRetentionSeconds(editorSettingsRef.current),
+        );
+      } catch (err: unknown) {
+        void captureError({
+          level: "warn",
+          source: "audioEditorCache",
+          message: `workspace-enter-failed (${workspaceId}): ${err instanceof Error ? err.message : "unknown"}`,
+        });
       }
       sourcesRef.current = {};
       setSources({});
@@ -1534,7 +1592,9 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       }
       loadAbortRef.current?.abort();
       for (const session of sessionsRef.current) session.cancel();
-      void disposeEditor().catch(() => undefined);
+      void disposeEditor(
+        resolveWorkspaceRetentionSeconds(editorSettingsRef.current),
+      ).catch(() => undefined);
     };
   }, [persistProject]);
 

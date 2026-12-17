@@ -629,6 +629,34 @@ describe("AudioEditorScreen workspace", () => {
     expect(loadDashboardSettings().fileExtension).toBe("flac");
   });
 
+  it("persists workspace retention selection and custom time from the settings dialog", async () => {
+    const user = userEvent.setup();
+    render(<AudioEditorScreen />);
+    await user.click(screen.getByRole("button", { name: "Editor settings" }));
+    const select = screen.getByLabelText("Keep workspace files");
+    expect(select).toHaveValue("5m");
+    await user.selectOptions(select, "custom");
+    const hours = screen.getByLabelText("Custom retention hours");
+    const minutes = screen.getByLabelText("Custom retention minutes");
+    await user.clear(hours);
+    await user.type(hours, "1");
+    expect(loadEditorSettings()).toMatchObject({
+      workspaceRetention: "custom",
+      workspaceRetentionCustomSeconds: 3900,
+      workspaceRetentionTouched: true,
+    });
+    await user.selectOptions(select, "never");
+    expect(loadEditorSettings()).toMatchObject({
+      workspaceRetention: "never",
+      workspaceRetentionCustomSeconds: 3900,
+      workspaceRetentionTouched: true,
+      fitTrackHeight: false,
+      rememberTrackHeight: true,
+    });
+    expect(screen.queryByLabelText("Custom retention hours")).toBeNull();
+    expect(minutes).not.toBeInTheDocument();
+  });
+
   it("persists editor settings from the settings dialog with two toggles", async () => {
     const user = userEvent.setup();
     render(<AudioEditorScreen />);
@@ -646,6 +674,9 @@ describe("AudioEditorScreen workspace", () => {
     expect(loadEditorSettings()).toEqual({
       fitTrackHeight: true,
       rememberTrackHeight: false,
+      workspaceRetention: "5m",
+      workspaceRetentionCustomSeconds: 300,
+      workspaceRetentionTouched: false,
     });
     expect(localStorage.getItem(EDITOR_SETTINGS_KEY)).toContain("true");
 
