@@ -145,7 +145,11 @@ describe("AudioEditorScreen workspace", () => {
     expect(track273).toHaveAttribute("data-level", "muted");
     expect(track271.style.background).not.toBe(track272.style.background);
     expect(track272.style.background).not.toBe(track273.style.background);
-    expect(track271.style.boxShadow).not.toBe("");
+    expect(track271.style.boxShadow).toBe("");
+    expect(track272.style.boxShadow).toBe("");
+    const border = screen.getByTestId("editor-selected-track-border");
+    expect(border).toHaveAttribute("data-track-id", "271_dub");
+    expect(border.style.top).toBe("28px");
     const selectedBg = track271.style.background;
     const normalBg = track272.style.background;
 
@@ -154,10 +158,80 @@ describe("AudioEditorScreen workspace", () => {
     expect(track272).toHaveAttribute("data-level", "selected");
     expect(track273).toHaveAttribute("data-level", "muted");
     expect(track271.style.boxShadow).toBe("");
-    expect(track272.style.boxShadow).not.toBe("");
+    expect(track272.style.boxShadow).toBe("");
+    expect(screen.getAllByTestId("editor-selected-track-border")).toHaveLength(
+      1,
+    );
+    const movedBorder = screen.getByTestId("editor-selected-track-border");
+    expect(movedBorder).toHaveAttribute("data-track-id", "272_dub");
+    expect(movedBorder.style.top).toBe("124px");
     expect(track271.style.background).toBe(normalBg);
     expect(track272.style.background).toBe(selectedBg);
     expect(track273.style.background).not.toBe(normalBg);
+  });
+
+  it("renders one continuous rounded, non-layout border overlay that survives muted selected", () => {
+    render(<AudioEditorScreen />);
+    const track271 = screen.getByTestId("editor-track-271_dub");
+    const track273 = screen.getByTestId("editor-track-273_dub");
+    expect(screen.getAllByTestId("editor-selected-track-border")).toHaveLength(
+      1,
+    );
+    const border = screen.getByTestId("editor-selected-track-border");
+    expect(border).toHaveAttribute("data-track-id", "271_dub");
+    expect(border.style.position).toBe("absolute");
+    expect(border.style.pointerEvents).toBe("none");
+    expect(border.style.top).toBe("28px");
+    expect(border.style.height).toBe("96px");
+    expect(border.style.borderWidth).toBe("2px");
+    expect(border.style.borderStyle).toBe("solid");
+    expect(border.style.borderRadius).toBe("6px");
+    expect(border.style.border).toMatch(
+      /2px solid (#7eb1ff|rgb\(126,\s*177,\s*255\))/i,
+    );
+    expect(Number(border.style.zIndex)).toBeGreaterThan(0);
+    expect(track271.contains(border)).toBe(false);
+    expect(track271.style.boxShadow).toBe("");
+    expect(track273.style.boxShadow).toBe("");
+
+    // Select a muted track: content stays dim, the border stays crisp on top.
+    fireEvent.click(within(track273).getByRole("button", { name: "273_dub" }));
+    expect(track273).toHaveAttribute("data-level", "muted");
+    expect(screen.getAllByTestId("editor-selected-track-border")).toHaveLength(
+      1,
+    );
+    const mutedBorder = screen.getByTestId("editor-selected-track-border");
+    expect(mutedBorder).toHaveAttribute("data-track-id", "273_dub");
+    expect(mutedBorder.style.top).toBe("220px");
+    expect(mutedBorder.style.opacity).toBe("");
+    expect(mutedBorder.style.borderWidth).toBe("2px");
+    expect(mutedBorder.style.borderRadius).toBe("6px");
+    const mutedContent = track273.querySelector("div");
+    expect(mutedContent?.style.opacity).toBe("0.42");
+  });
+
+  it("keeps a single border on the selected track when multiple clips across tracks are selected", () => {
+    render(<AudioEditorScreen />);
+    dispatchKey("a", { ctrlKey: true });
+    expect(readEditorState().selectedClipIds).toHaveLength(4);
+    expect(screen.getAllByTestId("editor-selected-track-border")).toHaveLength(
+      1,
+    );
+    expect(screen.getByTestId("editor-selected-track-border")).toHaveAttribute(
+      "data-track-id",
+      "271_dub",
+    );
+    fireEvent.click(
+      within(screen.getByTestId("editor-track-272_dub")).getByRole("button", {
+        name: "272_dub",
+      }),
+    );
+    expect(screen.getAllByTestId("editor-selected-track-border")).toHaveLength(
+      1,
+    );
+    const border = screen.getByTestId("editor-selected-track-border");
+    expect(border).toHaveAttribute("data-track-id", "272_dub");
+    expect(border.style.top).toBe("124px");
   });
 
   it("applies mute beats solo and solo silences other tracks", async () => {

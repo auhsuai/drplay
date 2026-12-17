@@ -26,6 +26,14 @@ export const AUDIO_EDITOR_COLORS = {
   border: "#33383d",
 } as const;
 
+// Single selected-track outline (panel + waveform row): matches auda's 2px
+// focus-state stroke with 6px rounded outer corners.
+export const TRACK_SELECTED_BORDER = {
+  widthPx: 2,
+  radiusPx: 6,
+  color: AUDIO_EDITOR_COLORS.focusBorder,
+} as const;
+
 export type TrackVisualLevel = "selected" | "normal" | "muted";
 
 export interface TrackLevelStyle {

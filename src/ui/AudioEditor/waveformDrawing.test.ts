@@ -453,6 +453,24 @@ describe("audio editor track/clip/waveform colors (auda)", () => {
     expectClipColors(ops, 0, 192, MUTED);
   });
 
+  it("does not paint a separate selected-track frame on the waveform canvas", () => {
+    const { ctx, ops } = createRecordingContext();
+    drawClipLayer({
+      ctx,
+      width: 900,
+      height: 288,
+      edl: colorEdl({ selectedTrackId: "t1", selectedClipIds: [] }),
+      view: colorsView,
+      trackHeight: 96,
+      lanesTop: 0,
+      selection: null,
+    });
+    const laneFocusFrames = ops.filter(
+      (op) => op.op === "stroke" && op.style === "#7eb1ff" && op.w > 800,
+    );
+    expect(laneFocusFrames).toHaveLength(0);
+  });
+
   it("draws clip headers, borders and labels per clip selection level", () => {
     const { ctx, ops } = createRecordingContext();
     const state = colorEdl({ selectedClipIds: ["a", "c"] });

@@ -12,6 +12,7 @@ import {
 import {
   AUDIO_EDITOR_COLORS,
   TRACK_LEVEL_STYLES,
+  TRACK_SELECTED_BORDER,
   getTrackVisualLevel,
 } from "../../audioEditor/theme";
 import { formatRulerLabel, rulerStepSeconds } from "../../audioEditor/waveform";
@@ -111,6 +112,9 @@ export function AudioEditorWorkspace({
     ? TRACK_HEIGHT_FIT
     : TRACK_HEIGHT_REMEMBERED;
   const anySolo = edl.tracks.some((track) => track.solo);
+  const selectedTrackIndex = edl.tracks.findIndex(
+    (track) => track.id === edl.selectedTrackId,
+  );
   const pixelsPerSecond = framesPerPixelToPixelsPerSecond(
     view.framesPerPixel,
     edl.sampleRate,
@@ -442,7 +446,7 @@ export function AudioEditorWorkspace({
 
       <div className="flex flex-col flex-1 min-h-0 px-4 pb-3">
         <div
-          className="flex flex-1 min-h-0 rounded-xl border overflow-hidden"
+          className="relative flex flex-1 min-h-0 rounded-xl border overflow-hidden"
           style={{ borderColor: colors.border }}
         >
           {/* Left track panels */}
@@ -587,6 +591,25 @@ export function AudioEditorWorkspace({
               />
             </div>
           </div>
+          {selectedTrackIndex >= 0 ? (
+            <div
+              data-testid="editor-selected-track-border"
+              data-track-id={edl.selectedTrackId ?? undefined}
+              aria-hidden="true"
+              style={{
+                position: "absolute",
+                left: 0,
+                right: 0,
+                top: RULER_HEIGHT + selectedTrackIndex * trackHeight,
+                height: trackHeight,
+                border: `${String(TRACK_SELECTED_BORDER.widthPx)}px solid ${TRACK_SELECTED_BORDER.color}`,
+                borderRadius: TRACK_SELECTED_BORDER.radiusPx,
+                pointerEvents: "none",
+                zIndex: 20,
+                boxSizing: "border-box",
+              }}
+            />
+          ) : null}
         </div>
 
         {/* Horizontal scrollbar */}
@@ -676,10 +699,6 @@ function TrackPanel({
         height,
         borderColor: colors.border,
         background: style.panelBackground,
-        boxShadow:
-          level === "selected"
-            ? `inset 2px 0 0 ${colors.focusBorder}`
-            : undefined,
       }}
     >
       <div

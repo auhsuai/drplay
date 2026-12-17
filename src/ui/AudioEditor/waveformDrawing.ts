@@ -726,18 +726,9 @@ export function drawClipLayer(input: ClipLayerInput): void {
     input;
   ctx.clearRect(0, 0, width, height);
   const anySolo = edl.tracks.some((t) => t.solo);
-  const selectedTrackIndex = edl.tracks.findIndex(
-    (t) => t.id === edl.selectedTrackId,
-  );
   const selectedClipIds = edl.selectedClipIds;
   const hasClipSelection = selectedClipIds.length > 0;
   edl.tracks.forEach((track, trackIndex) => {
-    const laneTop = lanesTop + trackIndex * trackHeight;
-    if (trackIndex === selectedTrackIndex) {
-      ctx.strokeStyle = AUDIO_EDITOR_COLORS.focusBorder;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(0.5, laneTop + 0.5, width - 1, trackHeight - 1);
-    }
     const clips = edl.clips.filter((c) => c.trackId === track.id);
     for (const clip of clips) {
       const geom = clipGeometry(clip, view, trackIndex, trackHeight, lanesTop);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AUDIO_EDITOR_COLORS,
   TRACK_LEVEL_STYLES,
+  TRACK_SELECTED_BORDER,
   getTrackVisualLevel,
   isTrackAudible,
 } from "./theme";
@@ -115,6 +116,17 @@ describe("audio editor track levels", () => {
         TRACK_LEVEL_STYLES.normal.waveform,
       ),
     ).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("audio editor selected track border", () => {
+  it("matches the auda 2px rounded focus border color", () => {
+    expect(TRACK_SELECTED_BORDER).toEqual({
+      widthPx: 2,
+      radiusPx: 6,
+      color: "#7eb1ff",
+    });
+    expect(TRACK_SELECTED_BORDER.color).toBe(AUDIO_EDITOR_COLORS.focusBorder);
   });
 });
 
