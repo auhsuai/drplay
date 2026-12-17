@@ -840,6 +840,107 @@ export function drawClipLayer(input: ClipLayerInput): void {
   }
 }
 
+export const PLAYHEAD_HANDLE_WIDTH = 14;
+export const PLAYHEAD_HANDLE_HEIGHT = 16;
+const PLAYHEAD_HANDLE_CORNER_RADIUS = 3;
+const PLAYHEAD_HANDLE_TAPER_HEIGHT = 6;
+const PLAYHEAD_HANDLE_HIT_PADDING = 4;
+
+export interface PlayheadHandleGeometry {
+  /** Left edge of the 1px playhead line (integer CSS px). */
+  lineX: number;
+  /** Center of the 1px line; the shield tip points here. */
+  centerX: number;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function playheadLinePixelX(frame: Frame, view: FrameTimelineView): number {
+  return Math.round(frameToPixelInView(frame, view));
+}
+
+export function playheadHandleGeometry(
+  playheadFrame: Frame,
+  view: FrameTimelineView,
+  rulerHeight: number,
+): PlayheadHandleGeometry {
+  const lineX = playheadLinePixelX(playheadFrame, view);
+  const centerX = lineX + 0.5;
+  const bottom = rulerHeight - 0.5;
+  return {
+    lineX,
+    centerX,
+    left: centerX - PLAYHEAD_HANDLE_WIDTH / 2,
+    right: centerX + PLAYHEAD_HANDLE_WIDTH / 2,
+    top: Math.max(0, bottom - PLAYHEAD_HANDLE_HEIGHT),
+    bottom,
+  };
+}
+
+export function hitTestPlayheadHandle(
+  x: number,
+  y: number,
+  playheadFrame: Frame,
+  view: FrameTimelineView,
+  rulerHeight: number,
+): boolean {
+  const geometry = playheadHandleGeometry(playheadFrame, view, rulerHeight);
+  return (
+    x >= geometry.left - PLAYHEAD_HANDLE_HIT_PADDING &&
+    x <= geometry.right + PLAYHEAD_HANDLE_HIT_PADDING &&
+    y >= geometry.top - PLAYHEAD_HANDLE_HIT_PADDING &&
+    y <= rulerHeight
+  );
+}
+
+/** Auda-style white shield handle on the ruler: rounded top, tapered tip. */
+export function drawPlayheadHandleLayer(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  view: FrameTimelineView,
+  playheadFrame: Frame,
+): void {
+  ctx.clearRect(0, 0, width, height);
+  const geometry = playheadHandleGeometry(playheadFrame, view, height);
+  if (geometry.right < 0 || geometry.left > width) return;
+  const radius = Math.min(
+    PLAYHEAD_HANDLE_CORNER_RADIUS,
+    (geometry.right - geometry.left) / 2,
+    (geometry.bottom - geometry.top) / 2,
+  );
+  const shoulderY = Math.max(
+    geometry.top + radius,
+    geometry.bottom - PLAYHEAD_HANDLE_TAPER_HEIGHT,
+  );
+  ctx.save();
+  ctx.fillStyle = AUDIO_EDITOR_COLORS.playhead;
+  ctx.beginPath();
+  ctx.moveTo(geometry.left + radius, geometry.top);
+  ctx.lineTo(geometry.right - radius, geometry.top);
+  ctx.quadraticCurveTo(
+    geometry.right,
+    geometry.top,
+    geometry.right,
+    geometry.top + radius,
+  );
+  ctx.lineTo(geometry.right, shoulderY);
+  ctx.lineTo(geometry.centerX, geometry.bottom);
+  ctx.lineTo(geometry.left, shoulderY);
+  ctx.lineTo(geometry.left, geometry.top + radius);
+  ctx.quadraticCurveTo(
+    geometry.left,
+    geometry.top,
+    geometry.left + radius,
+    geometry.top,
+  );
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
 export function drawPlayheadLayer(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -856,8 +957,8 @@ export function drawPlayheadLayer(
       ctx.fillRect(Math.round(snapX), 0, 1, height);
     }
   }
-  const x = frameToPixelInView(playheadFrame, view);
+  const x = playheadLinePixelX(playheadFrame, view);
   if (x < -2 || x > width + 2) return;
   ctx.fillStyle = AUDIO_EDITOR_COLORS.playhead;
-  ctx.fillRect(Math.round(x), 0, 2, height);
+  ctx.fillRect(x, 0, 1, height);
 }

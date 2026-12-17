@@ -115,6 +115,41 @@ function engineState(positionFrame: number, playing: boolean) {
   };
 }
 
+function installRuler(width = 990): HTMLElement {
+  const ruler = screen.getByTestId("editor-ruler");
+  ruler.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width,
+    height: 28,
+    right: width,
+    bottom: 28,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  HTMLElement.prototype.setPointerCapture = vi.fn();
+  HTMLElement.prototype.releasePointerCapture = vi.fn();
+  return ruler;
+}
+
+async function openCachedEpisode(): Promise<void> {
+  render(<AudioEditorScreen token="test-token" />);
+  fireEvent.click(screen.getByRole("button", { name: /Dashboard/ }));
+  const openButton = await screen.findByRole("button", {
+    name: "Open episode 271",
+  });
+  fireEvent.click(openButton);
+  await waitFor(() => {
+    expect(
+      screen.getByTestId("editor-track-source-src-271"),
+    ).toBeInTheDocument();
+  });
+  await waitFor(() => {
+    expect(screen.queryByTestId("editor-loading-status")).toBeNull();
+  });
+}
+
 describe("AudioEditorScreen real episode loading", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -557,5 +592,143 @@ describe("AudioEditorScreen real episode loading", () => {
     expect(
       invokeMock.mock.calls.some(([cmd]) => cmd === "audio_editor_dispose"),
     ).toBe(true);
+  });
+
+  it("drags the playhead while paused, clamps to project end, and plays from the dropped frame", async () => {
+    await openCachedEpisode();
+    const ruler = installRuler();
+    const committed = screen.getByTestId("editor-playhead-frame");
+    expect(committed).toHaveTextContent("0");
+
+    // Drag far right: preview clamps to project duration (192000), cancel restores 0.
+    fireEvent.pointerDown(ruler, {
+      button: 0,
+      pointerId: 1,
+      clientX: 0,
+      clientY: 20,
+    });
+    fireEvent.pointerMove(ruler, {
+      pointerId: 1,
+      clientX: 5000,
+      clientY: 20,
+    });
+    expect(ruler).toHaveAttribute("data-playhead-frame", "192000");
+    fireEvent.pointerCancel(ruler, { pointerId: 1 });
+    expect(committed).toHaveTextContent("0");
+
+    // Drag A=0 -> B=72000 frames (120px at 600 frames/px).
+    fireEvent.pointerDown(ruler, {
+      button: 0,
+      pointerId: 2,
+      clientX: 0,
+      clientY: 20,
+    });
+    fireEvent.pointerMove(ruler, {
+      pointerId: 2,
+      clientX: 120,
+      clientY: 20,
+    });
+    expect(ruler).toHaveAttribute("data-playhead-frame", "72000");
+    expect(committed).toHaveTextContent("0");
+    fireEvent.pointerUp(ruler, {
+      pointerId: 2,
+      clientX: 120,
+      clientY: 20,
+    });
+    expect(committed).toHaveTextContent("72000");
+    const seekCalls = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "audio_editor_engine_seek",
+    );
+    expect(seekCalls[seekCalls.length - 1]?.[1]).toEqual({ frame: 72000 });
+
+    // Space plays from the dropped frame, not from 0 or the selection.
+    fireEvent.keyDown(window, { key: " " });
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(
+          ([cmd]) => cmd === "audio_editor_engine_play",
+        ),
+      ).toBe(true);
+    });
+    const playCalls = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "audio_editor_engine_play",
+    );
+    expect(playCalls[playCalls.length - 1]?.[1]).toEqual({
+      startFrame: 72000,
+      endFrame: 192000,
+    });
+  });
+
+  it("drags the playhead while playing, previews under the pointer, and seeks the engine on release", async () => {
+    await openCachedEpisode();
+    const originalImpl = invokeMock.getMockImplementation() as (
+      cmd: string,
+      args?: Record<string, unknown>,
+    ) => unknown;
+    invokeMock.mockImplementation(
+      (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === "audio_editor_engine_state") {
+          return Promise.resolve(engineState(0, true));
+        }
+        return originalImpl(cmd, args);
+      },
+    );
+    const ruler = installRuler();
+    const committed = screen.getByTestId("editor-playhead-frame");
+    const workspace = screen.getByTestId("editor-workspace");
+
+    fireEvent.keyDown(window, { key: " " });
+    await waitFor(() => {
+      expect(workspace).toHaveAttribute("data-playing", "true");
+    });
+    expect(
+      invokeMock.mock.calls.some(([cmd]) => cmd === "audio_editor_engine_play"),
+    ).toBe(true);
+
+    // Playing handle oscillates within x=0..16px between 200ms polls, so
+    // x=6 stays inside the handle hit area at any phase.
+    fireEvent.pointerMove(ruler, { pointerId: 1, clientX: 6, clientY: 20 });
+    expect(ruler.style.cursor).toBe("grab");
+    fireEvent.pointerDown(ruler, {
+      button: 0,
+      pointerId: 1,
+      clientX: 6,
+      clientY: 20,
+    });
+    expect(ruler.style.cursor).toBe("grabbing");
+    const seeksBeforeDrag = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "audio_editor_engine_seek",
+    ).length;
+
+    fireEvent.pointerMove(ruler, {
+      pointerId: 1,
+      clientX: 126,
+      clientY: 20,
+    });
+    expect(ruler).toHaveAttribute("data-playhead-frame", "75600");
+    expect(ruler.style.cursor).toBe("grabbing");
+    expect(
+      invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === "audio_editor_engine_seek",
+      ).length,
+    ).toBe(seeksBeforeDrag);
+    expect(workspace).toHaveAttribute("data-playing", "true");
+
+    fireEvent.pointerUp(ruler, {
+      pointerId: 1,
+      clientX: 126,
+      clientY: 20,
+    });
+    expect(committed).toHaveTextContent("75600");
+    expect(ruler).toHaveAttribute("data-playhead-dragging", "false");
+    expect(ruler).toHaveAttribute("data-playhead-frame", "75600");
+    expect(ruler.style.cursor).toBe("grab");
+    expect(document.body.style.cursor).toBe("");
+    const seekCalls = invokeMock.mock.calls.filter(
+      ([cmd]) => cmd === "audio_editor_engine_seek",
+    );
+    expect(seekCalls.length).toBe(seeksBeforeDrag + 1);
+    expect(seekCalls[seekCalls.length - 1]?.[1]).toEqual({ frame: 75600 });
+    expect(workspace).toHaveAttribute("data-playing", "true");
   });
 });

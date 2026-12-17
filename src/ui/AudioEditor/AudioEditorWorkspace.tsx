@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import type { Edl, Track } from "../../audioEditor/edl";
 import {
   framesPerPixelToPixelsPerSecond,
   frameToPixelInView,
+  pixelToFrameInView,
   secondsToFrames,
   type Frame,
   type FrameTimelineView,
@@ -17,7 +18,11 @@ import { formatRulerLabel, rulerStepSeconds } from "../../audioEditor/waveform";
 import { projectDurationFrames } from "../../audioEditor/project";
 import type { EditTransform } from "../../audioEditor/editing";
 import { WaveformLanes, type WaveformSelection } from "./WaveformLanes";
-import type { SourceRuntimeInfo } from "./waveformDrawing";
+import {
+  drawPlayheadHandleLayer,
+  hitTestPlayheadHandle,
+  type SourceRuntimeInfo,
+} from "./waveformDrawing";
 import { TrackMenu, type TrackFormatBitDepth } from "./TrackMenu";
 
 const TRACK_HEIGHT_REMEMBERED = 96;
@@ -136,7 +141,175 @@ export function AudioEditorWorkspace({
   }, [onViewportWidthChange, viewportWidth]);
 
   const hasRealClips = edl.clips.some((clip) => clip.sourceId);
-  const playheadX = frameToPixelInView(playheadFrame, view);
+  const rulerPlayheadCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playheadDragRef = useRef<{
+    pointerId: number;
+    frame: Frame;
+  } | null>(null);
+  const draggingPlayheadRef = useRef<Frame | null>(null);
+  const viewRef = useRef(view);
+  const [draggingPlayheadFrame, setDraggingPlayheadFrame] =
+    useState<Frame | null>(null);
+  const [rulerCursor, setRulerCursor] = useState<
+    "default" | "grab" | "grabbing"
+  >("default");
+  useEffect(() => {
+    viewRef.current = view;
+  }, [view]);
+
+  const displayPlayheadFrame = draggingPlayheadFrame ?? playheadFrame;
+  const getDisplayPlayheadFrame = useCallback((): Frame => {
+    const dragging = draggingPlayheadRef.current;
+    return dragging !== null ? dragging : getPlayheadFrame();
+  }, [getPlayheadFrame]);
+  const maxPlayheadFrame = useMemo(() => {
+    if (!hasRealClips) return secondsToFrames(20, edl.sampleRate);
+    return projectDurationFrames(edl);
+  }, [edl, hasRealClips]);
+  const clampPlayheadFrame = (frame: Frame): Frame =>
+    frame < 0n ? 0n : frame > maxPlayheadFrame ? maxPlayheadFrame : frame;
+
+  const isDraggingPlayhead = draggingPlayheadFrame !== null;
+  useEffect(() => {
+    if (!isDraggingPlayhead) return;
+    const previousCursor = document.body.style.cursor;
+    document.body.style.cursor = "grabbing";
+    return () => {
+      document.body.style.cursor = previousCursor;
+    };
+  }, [isDraggingPlayhead]);
+
+  // Ruler handle overlay: ~60 fps RAF redraw reading the live playhead frame
+  // (interpolated while playing, preview while dragging) without touching IPC.
+  useEffect(() => {
+    const canvas = rulerPlayheadCanvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    let raf = 0;
+    let lastX = Number.NaN;
+    let lastWidth = -1;
+    const tick = () => {
+      const frame = getDisplayPlayheadFrame();
+      const currentView = viewRef.current;
+      const cssWidth = Math.max(1, viewportWidth);
+      const pixelWidth = Math.max(1, Math.round(cssWidth * dpr));
+      const pixelHeight = Math.max(1, Math.round(RULER_HEIGHT * dpr));
+      if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+      if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
+      const x = Math.round(frameToPixelInView(frame, currentView));
+      if (x !== lastX || cssWidth !== lastWidth) {
+        lastX = x;
+        lastWidth = cssWidth;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawPlayheadHandleLayer(
+            ctx,
+            cssWidth,
+            RULER_HEIGHT,
+            currentView,
+            frame,
+          );
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+    };
+  }, [getDisplayPlayheadFrame, viewportWidth]);
+
+  const handleRulerPointerDown = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (event.button !== 0) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const livePlayheadFrame = getDisplayPlayheadFrame();
+    if (!hitTestPlayheadHandle(x, y, livePlayheadFrame, view, RULER_HEIGHT)) {
+      onSeek(clampPlayheadFrame(pixelToFrameInView(x, view)));
+      return;
+    }
+    event.preventDefault();
+    playheadDragRef.current = {
+      pointerId: event.pointerId,
+      frame: livePlayheadFrame,
+    };
+    draggingPlayheadRef.current = livePlayheadFrame;
+    setDraggingPlayheadFrame(livePlayheadFrame);
+    setRulerCursor("grabbing");
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Pointer capture unavailable in synthetic/jsdom events.
+    }
+  };
+
+  const handleRulerPointerMove = (
+    event: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const drag = playheadDragRef.current;
+    if (drag === null) {
+      const y = event.clientY - rect.top;
+      const overHandle = hitTestPlayheadHandle(
+        x,
+        y,
+        getDisplayPlayheadFrame(),
+        view,
+        RULER_HEIGHT,
+      );
+      const nextCursor = overHandle ? "grab" : "default";
+      setRulerCursor((prev) => (prev === nextCursor ? prev : nextCursor));
+      return;
+    }
+    if (event.pointerId !== drag.pointerId) return;
+    const frame = clampPlayheadFrame(pixelToFrameInView(x, view));
+    drag.frame = frame;
+    draggingPlayheadRef.current = frame;
+    setDraggingPlayheadFrame(frame);
+  };
+
+  const finishRulerPointerDrag = (
+    event: React.PointerEvent<HTMLDivElement>,
+    commit: boolean,
+  ) => {
+    const drag = playheadDragRef.current;
+    if (drag === null || event.pointerId !== drag.pointerId) return;
+    playheadDragRef.current = null;
+    try {
+      event.currentTarget.releasePointerCapture(drag.pointerId);
+    } catch {
+      // Pointer capture release is best-effort.
+    }
+    draggingPlayheadRef.current = null;
+    setDraggingPlayheadFrame(null);
+    if (commit) {
+      onSeek(drag.frame);
+      const rect = event.currentTarget.getBoundingClientRect();
+      const x = event.clientX - rect.left;
+      const y = event.clientY - rect.top;
+      setRulerCursor(
+        hitTestPlayheadHandle(x, y, drag.frame, view, RULER_HEIGHT)
+          ? "grab"
+          : "default",
+      );
+    } else {
+      setRulerCursor("default");
+    }
+  };
+
+  const handleRulerLostPointerCapture = () => {
+    if (playheadDragRef.current === null) return;
+    playheadDragRef.current = null;
+    draggingPlayheadRef.current = null;
+    setDraggingPlayheadFrame(null);
+    setRulerCursor("default");
+  };
+
   const edlState = useMemo(
     () =>
       JSON.stringify({
@@ -334,58 +507,60 @@ export function AudioEditorWorkspace({
             {/* Ruler */}
             <div
               data-testid="editor-ruler"
-              className="shrink-0 relative border-b overflow-hidden"
+              data-playhead-frame={String(displayPlayheadFrame)}
+              data-playhead-dragging={String(isDraggingPlayhead)}
+              className="shrink-0 relative border-b"
               style={{
                 height: RULER_HEIGHT,
                 borderColor: colors.border,
                 background: colors.panelBackground,
+                cursor: rulerCursor,
               }}
+              onPointerDown={handleRulerPointerDown}
+              onPointerMove={handleRulerPointerMove}
+              onPointerUp={(event) => {
+                finishRulerPointerDrag(event, true);
+              }}
+              onPointerCancel={(event) => {
+                finishRulerPointerDrag(event, false);
+              }}
+              onPointerLeave={() => {
+                if (playheadDragRef.current === null) setRulerCursor("default");
+              }}
+              onLostPointerCapture={handleRulerLostPointerCapture}
             >
-              {ticks.map((seconds) => {
-                const frame = secondsToFrames(seconds, edl.sampleRate);
-                const left = frameToPixelInView(frame, view);
-                return (
-                  <div
-                    key={seconds}
-                    className="absolute top-0 bottom-0 flex items-end pb-1 text-[10px]"
-                    style={{
-                      left,
-                      color: colors.textSecondary,
-                    }}
-                  >
-                    <span
-                      className="absolute top-0 bottom-0 w-px"
-                      style={{ background: colors.border }}
-                      aria-hidden="true"
-                    />
-                    <span className="pl-1 whitespace-nowrap">
-                      {formatRulerLabel(seconds, rulerStep)}
-                    </span>
-                  </div>
-                );
-              })}
-              <div
-                data-testid="editor-ruler-playhead"
-                className="absolute top-0 bottom-0 pointer-events-none"
-                style={{ left: playheadX, color: colors.playhead }}
-                aria-hidden="true"
-              >
-                <div
-                  className="absolute top-0 bottom-0 w-px"
-                  style={{ background: colors.playhead }}
-                />
-                <div
-                  className="absolute bottom-0"
-                  style={{
-                    left: -4,
-                    width: 0,
-                    height: 0,
-                    borderLeft: "4px solid transparent",
-                    borderRight: "4px solid transparent",
-                    borderBottom: `6px solid ${colors.playhead}`,
-                  }}
-                />
+              <div className="absolute inset-0 overflow-hidden">
+                {ticks.map((seconds) => {
+                  const frame = secondsToFrames(seconds, edl.sampleRate);
+                  const left = frameToPixelInView(frame, view);
+                  return (
+                    <div
+                      key={seconds}
+                      className="absolute top-0 bottom-0 flex items-end pb-1 text-[10px]"
+                      style={{
+                        left,
+                        color: colors.textSecondary,
+                      }}
+                    >
+                      <span
+                        className="absolute top-0 bottom-0 w-px"
+                        style={{ background: colors.border }}
+                        aria-hidden="true"
+                      />
+                      <span className="pl-1 whitespace-nowrap">
+                        {formatRulerLabel(seconds, rulerStep)}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
+              <canvas
+                ref={rulerPlayheadCanvasRef}
+                data-testid="editor-ruler-playhead"
+                className="absolute left-0 top-0 pointer-events-none"
+                style={{ width: "100%", height: RULER_HEIGHT }}
+                aria-hidden="true"
+              />
             </div>
 
             {/* Canvas layers */}
@@ -402,7 +577,7 @@ export function AudioEditorWorkspace({
                 sources={sources}
                 waveformVersion={waveformVersion}
                 splitToolActive={splitToolActive}
-                getPlayheadFrame={getPlayheadFrame}
+                getPlayheadFrame={getDisplayPlayheadFrame}
                 onViewChange={onViewChange}
                 onSelectionChange={onSelectionChange}
                 onSeek={onSeek}
