@@ -4,6 +4,7 @@ import {
   FolderResolveError,
   folderErrorMessage,
   formatFolderDisplay,
+  formatFolderPathLine,
   parseFolderInput,
   truncateWithEllipsis,
 } from "./folderInput";
@@ -107,6 +108,30 @@ describe("formatFolderDisplay", () => {
     expect(shown.length).toBeLessThanOrEqual(48);
     expect(truncateWithEllipsis("short", 10)).toBe("short");
     expect(truncateWithEllipsis("0123456789", 5)).toBe("0123…");
+  });
+});
+
+describe("formatFolderPathLine", () => {
+  it("uses a leading slash for paths up to four levels", () => {
+    expect(formatFolderPathLine([])).toBe("");
+    expect(formatFolderPathLine(["ok"])).toBe("/ok");
+    expect(formatFolderPathLine(["Series", "dub", "ok"])).toBe(
+      "/Series/dub/ok",
+    );
+    expect(formatFolderPathLine(["A", "B", "C", "ok"])).toBe("/A/B/C/ok");
+  });
+
+  it("uses a slash plus three ASCII dots prefix when deeper than four levels", () => {
+    expect(
+      formatFolderPathLine(["Drive", "2D", "Anime", "One Piece", "Series"]),
+    ).toBe("/.../2D/Anime/One Piece/Series");
+  });
+
+  it("truncates long path lines with a trailing ellipsis", () => {
+    const shown = formatFolderPathLine(["Series", "a".repeat(80)]);
+    expect(shown.startsWith("/Series/")).toBe(true);
+    expect(shown.endsWith("…")).toBe(true);
+    expect(shown.length).toBeLessThanOrEqual(48);
   });
 });
 

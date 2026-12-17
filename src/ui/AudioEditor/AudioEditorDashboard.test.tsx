@@ -131,7 +131,7 @@ describe("AudioEditorDashboard folder fields", () => {
     vi.useRealTimers();
   });
 
-  it("resolves a path, commits the resolved id and metadata, and shows the compact path when blurred", async () => {
+  it("resolves a path, commits the resolved id and metadata, and keeps compact-in-input behavior with no path line", async () => {
     const names = ["Alpha", "Beta", "Series", "dub", "ok"];
     const ids = ["a-id", "b-id", "series-id", "dub-id", "ok-id"];
     let call = 0;
@@ -145,6 +145,7 @@ describe("AudioEditorDashboard folder fields", () => {
     const onPatch = vi.fn();
     render(<Harness initial={emptyInitial()} onPatch={onPatch} />);
     const input = screen.getByLabelText("Source folder");
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     fireEvent.change(input, {
       target: { value: "Alpha/Beta/Series/dub/ok" },
     });
@@ -154,6 +155,7 @@ describe("AudioEditorDashboard folder fields", () => {
     expect(valid).toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-source-folder-error")).toBeNull();
     expect(input).toHaveValue("…/Beta/Series/dub/ok");
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(5);
 
     const saved = loadDashboardSettings();
@@ -166,8 +168,10 @@ describe("AudioEditorDashboard folder fields", () => {
 
     fireEvent.focus(input);
     expect(input).toHaveValue("Alpha/Beta/Series/dub/ok");
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     fireEvent.blur(input);
     expect(input).toHaveValue("…/Beta/Series/dub/ok");
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(5);
     expect(screen.queryByRole("button", { name: /browse/i })).toBeNull();
   });
@@ -190,8 +194,17 @@ describe("AudioEditorDashboard folder fields", () => {
     await screen.findByTestId("dashboard-source-folder-valid");
 
     const input = screen.getByLabelText("Source folder");
+    expect(
+      screen.getByTestId("dashboard-source-folder-path"),
+    ).toHaveTextContent("/Old");
+    expect(screen.getByText("Source folder").parentElement?.textContent).toBe(
+      "Source folder: /Old",
+    );
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: "Missing/path" } });
+    // Old path line is cleared as soon as the input changes.
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
+    expect(input).toHaveValue("Missing/path");
     fireEvent.blur(input);
 
     expect(await screen.findByText("Đường dẫn không tồn tại")).toBeVisible();
@@ -199,7 +212,9 @@ describe("AudioEditorDashboard folder fields", () => {
       screen.getByTestId("dashboard-source-folder-error-icon"),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("dashboard-source-folder-valid")).toBeNull();
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(input).toHaveValue("Missing/path");
     expect(loadDashboardSettings().sourceFolderId).toBe(OLD_ID);
     expect(loadDashboardSettings().sourceFolderMeta).toEqual({
       kind: "id",
@@ -214,9 +229,10 @@ describe("AudioEditorDashboard folder fields", () => {
     expect(
       screen.queryByTestId("dashboard-source-folder-error-icon"),
     ).toBeNull();
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
   });
 
-  it("resolves a Drive folder link, saves its id, and truncates a long folder name with an ellipsis", async () => {
+  it("keeps the raw Drive link in the input and shows the truncated resolved path above it", async () => {
     const longName = "Very long folder name for episode dubs 2026 batch final";
     const link = `https://drive.google.com/drive/folders/${ID1}?usp=sharing`;
     fetchWithAuthMock.mockImplementation((url: string) => {
@@ -241,10 +257,16 @@ describe("AudioEditorDashboard folder fields", () => {
     fireEvent.blur(input);
 
     await screen.findByTestId("dashboard-dub-folder-valid");
-    const value = (input as HTMLInputElement).value;
-    expect(value.startsWith("Series/")).toBe(true);
-    expect(value.endsWith("…")).toBe(true);
-    expect(value).not.toContain(longName);
+    expect(input).toHaveValue(link);
+    const pathLine = screen.getByTestId("dashboard-dub-folder-path");
+    expect(pathLine.textContent?.startsWith("/Series/")).toBe(true);
+    expect(pathLine.textContent?.endsWith("…")).toBe(true);
+    expect(pathLine.textContent).not.toContain(longName);
+    expect(
+      screen
+        .getByText("Dub folder")
+        .parentElement?.textContent?.startsWith("Dub folder: /Series/"),
+    ).toBe(true);
 
     const saved = loadDashboardSettings();
     expect(saved.dubFolderId).toBe(ID1);
@@ -255,6 +277,50 @@ describe("AudioEditorDashboard folder fields", () => {
     });
     fireEvent.focus(input);
     expect(input).toHaveValue(link);
+    fireEvent.blur(input);
+    expect(input).toHaveValue(link);
+  });
+
+  it("shows the slash + ASCII ellipsis prefix on the path line for a deep link folder", async () => {
+    const link = `https://drive.google.com/drive/folders/${ID1}`;
+    fetchWithAuthMock.mockImplementation((url: string) => {
+      const parsed = new URL(url);
+      const name = parsed.pathname;
+      if (name.endsWith(`/files/${ID1}`)) {
+        return Promise.resolve(getResponse(ID1, "Series", { parents: ["p1"] }));
+      }
+      if (name.endsWith("/files/p1")) {
+        return Promise.resolve(
+          getResponse("p1", "One Piece", { parents: ["p2"] }),
+        );
+      }
+      if (name.endsWith("/files/p2")) {
+        return Promise.resolve(getResponse("p2", "Anime", { parents: ["p3"] }));
+      }
+      if (name.endsWith("/files/p3")) {
+        return Promise.resolve(getResponse("p3", "2D", { parents: ["p4"] }));
+      }
+      if (name.endsWith("/files/p4")) {
+        return Promise.resolve(
+          getResponse("p4", "Drive", { parents: ["root"] }),
+        );
+      }
+      return Promise.resolve(jsonResponse({ error: {} }, 404));
+    });
+
+    render(<Harness initial={emptyInitial()} />);
+    const input = screen.getByLabelText("Export folder");
+    fireEvent.change(input, { target: { value: link } });
+    fireEvent.blur(input);
+
+    await screen.findByTestId("dashboard-export-folder-valid");
+    expect(input).toHaveValue(link);
+    expect(
+      screen.getByTestId("dashboard-export-folder-path"),
+    ).toHaveTextContent("/.../2D/Anime/One Piece/Series");
+    expect(screen.getByText("Export folder").parentElement?.textContent).toBe(
+      "Export folder: /.../2D/Anime/One Piece/Series",
+    );
   });
 
   it("shows a red X and error for a missing folder id", async () => {
@@ -271,6 +337,8 @@ describe("AudioEditorDashboard folder fields", () => {
     expect(
       screen.getByTestId("dashboard-export-folder-error-icon"),
     ).toBeInTheDocument();
+    expect(screen.queryByTestId("dashboard-export-folder-path")).toBeNull();
+    expect(input).toHaveValue(ID2);
     expect(loadDashboardSettings().exportFolderId).toBe("");
   });
 
@@ -289,12 +357,14 @@ describe("AudioEditorDashboard folder fields", () => {
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: ID1 } });
     fireEvent.blur(input);
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     await waitFor(() => {
       expect(fetchWithAuthMock).toHaveBeenCalledTimes(1);
     });
 
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: ID2 } });
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     fireEvent.blur(input);
     await waitFor(() => {
       expect(fetchWithAuthMock).toHaveBeenCalledTimes(2);
@@ -305,13 +375,19 @@ describe("AudioEditorDashboard folder fields", () => {
       await Promise.resolve();
     });
     await screen.findByTestId("dashboard-source-folder-valid");
-    expect(input).toHaveValue("Second");
+    expect(
+      screen.getByTestId("dashboard-source-folder-path"),
+    ).toHaveTextContent("/Second");
+    expect(input).toHaveValue(ID2);
 
     await act(async () => {
       first.resolve(getResponse(ID1, "First"));
       await Promise.resolve();
     });
-    expect(input).toHaveValue("Second");
+    expect(
+      screen.getByTestId("dashboard-source-folder-path"),
+    ).toHaveTextContent("/Second");
+    expect(input).toHaveValue(ID2);
     expect(screen.queryByTestId("dashboard-source-folder-error")).toBeNull();
     expect(loadDashboardSettings().sourceFolderId).toBe(ID2);
   });
@@ -337,15 +413,22 @@ describe("AudioEditorDashboard folder fields", () => {
       { timeout: 2000 },
     );
     await screen.findByTestId("dashboard-source-folder-valid");
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
+    expect(input).toHaveValue("Series");
 
     fireEvent.change(input, { target: { value: "Other" } });
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(input, { key: "Enter" });
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(2);
     await waitFor(() => {
       expect(fetchWithAuthMock).toHaveBeenCalledTimes(2);
     });
-    expect(loadDashboardSettings().sourceFolderId).toBe("Other-id");
+    await waitFor(() => {
+      expect(loadDashboardSettings().sourceFolderId).toBe("Other-id");
+    });
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
+    expect(input).toHaveValue("Other");
   });
 
   it("revalidates a legacy folder id on open and reports a missing one without overwriting config", async () => {
@@ -365,7 +448,7 @@ describe("AudioEditorDashboard folder fields", () => {
     expect(loadDashboardSettings().sourceFolderMeta).toBeNull();
   });
 
-  it("shows saved display metadata immediately while revalidating in the background", async () => {
+  it("restores saved raw input on open and only shows the path line after revalidation succeeds", async () => {
     const pending = deferred<Response>();
     const link = `https://drive.google.com/drive/folders/${ID1}`;
     const initial = readSettings({
@@ -381,7 +464,8 @@ describe("AudioEditorDashboard folder fields", () => {
 
     render(<Harness initial={initial} />);
     const input = screen.getByLabelText("Source folder");
-    expect(input).toHaveValue("…/B/C/D/E");
+    expect(input).toHaveValue(link);
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     expect(screen.queryByTestId("dashboard-source-folder-valid")).toBeNull();
     expect(
       screen.queryByTestId("dashboard-source-folder-error-icon"),
@@ -392,7 +476,13 @@ describe("AudioEditorDashboard folder fields", () => {
       await Promise.resolve();
     });
     await screen.findByTestId("dashboard-source-folder-valid");
-    expect(input).toHaveValue("E");
+    expect(input).toHaveValue(link);
+    expect(
+      screen.getByTestId("dashboard-source-folder-path"),
+    ).toHaveTextContent("/E");
+    expect(screen.getByText("Source folder").parentElement?.textContent).toBe(
+      "Source folder: /E",
+    );
     expect(loadDashboardSettings().sourceFolderMeta?.path).toEqual(["E"]);
   });
 
@@ -407,6 +497,8 @@ describe("AudioEditorDashboard folder fields", () => {
       await screen.findByText("Chưa đăng nhập Google Drive"),
     ).toBeVisible();
     expect(fetchWithAuthMock).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Source folder")).toHaveValue(OLD_ID);
+    expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     expect(loadDashboardSettings().sourceFolderId).toBe(OLD_ID);
   });
 });

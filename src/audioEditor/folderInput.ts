@@ -77,6 +77,17 @@ export function formatFolderDisplay(path: readonly string[]): string {
   return truncateWithEllipsis(compact);
 }
 
+/** Resolved path line shown next to the label for link/ID inputs. */
+export function formatFolderPathLine(path: readonly string[]): string {
+  const names = path.filter((name) => name.length > 0);
+  if (names.length === 0) return "";
+  const compact =
+    names.length <= MAX_FOLDER_DISPLAY_SEGMENTS
+      ? `/${names.join("/")}`
+      : `/.../${names.slice(-MAX_FOLDER_DISPLAY_SEGMENTS).join("/")}`;
+  return truncateWithEllipsis(compact);
+}
+
 export const FOLDER_ERROR_MESSAGES = {
   pathNotFound: "Đường dẫn không tồn tại",
   ambiguous: "Có nhiều folder trùng tên",

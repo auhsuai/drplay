@@ -13,6 +13,8 @@ import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
 import {
   folderErrorMessage,
   formatFolderDisplay,
+  formatFolderPathLine,
+  parseFolderInput,
   truncateWithEllipsis,
   type FolderFieldMeta,
 } from "../../audioEditor/folderInput";
@@ -845,23 +847,52 @@ function FolderField({
     if (current.trim()) void validate(current);
   };
 
+  const parsedInput = parseFolderInput(rawInput);
+  const isPathInput = parsedInput.ok && parsedInput.kind === "path";
   const matchesMeta =
     safeMeta !== null && rawInput.trim() === safeMeta.raw.trim();
-  const displayValue =
-    matchesMeta && status !== "error"
-      ? formatFolderDisplay(safeMeta.path)
-      : truncateWithEllipsis(rawInput);
-  const inputValue = focused ? rawInput : displayValue;
+  const resolvedPath =
+    !isPathInput && status === "valid" && matchesMeta
+      ? formatFolderPathLine(safeMeta.path)
+      : "";
+  const inputValue = isPathInput
+    ? focused
+      ? rawInput
+      : matchesMeta && status !== "error"
+        ? formatFolderDisplay(safeMeta.path)
+        : truncateWithEllipsis(rawInput)
+    : rawInput;
 
   return (
     <div>
-      <label
-        htmlFor={id}
-        className={FIELD_LABEL_CLASS}
-        style={{ color: colors.textSecondary }}
-      >
-        {label}
-      </label>
+      <div className="mb-1.5 min-w-0 whitespace-nowrap overflow-hidden text-ellipsis">
+        <label
+          htmlFor={id}
+          className="text-sm font-medium"
+          style={{ color: colors.textSecondary }}
+        >
+          {label}
+        </label>
+        {resolvedPath ? (
+          <>
+            <span
+              className="text-sm"
+              style={{ color: colors.textSecondary, fontWeight: 500 }}
+            >
+              {": "}
+            </span>
+            <span
+              id={`${id}-path`}
+              data-testid={`${id}-path`}
+              title={resolvedPath}
+              className="text-sm font-semibold"
+              style={{ color: colors.textPrimary }}
+            >
+              {resolvedPath}
+            </span>
+          </>
+        ) : null}
+      </div>
       <div className="flex items-center gap-2">
         <div className="relative flex-1 min-w-0">
           <FolderOpen
