@@ -677,6 +677,7 @@ describe("AudioEditorScreen workspace", () => {
       workspaceRetention: "5m",
       workspaceRetentionCustomSeconds: 300,
       workspaceRetentionTouched: false,
+      workspaceRetentionNoticeDismissed: false,
     });
     expect(localStorage.getItem(EDITOR_SETTINGS_KEY)).toContain("true");
 

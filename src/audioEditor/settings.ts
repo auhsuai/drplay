@@ -43,6 +43,8 @@ export interface EditorSettings {
   workspaceRetentionCustomSeconds: number;
   /** True once the user actually changed workspace retention (for 05c import). */
   workspaceRetentionTouched: boolean;
+  /** True once the user ticked "Don't show again" on the cleanup notice. */
+  workspaceRetentionNoticeDismissed: boolean;
 }
 
 export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
@@ -51,6 +53,7 @@ export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
   workspaceRetention: DEFAULT_WORKSPACE_RETENTION_MODE,
   workspaceRetentionCustomSeconds: DEFAULT_WORKSPACE_RETENTION_CUSTOM_SECONDS,
   workspaceRetentionTouched: false,
+  workspaceRetentionNoticeDismissed: false,
 };
 
 export function clampWorkspaceRetentionCustomSeconds(value: number): number {
@@ -473,6 +476,10 @@ export function normalizeEditorSettings(
     workspaceRetentionTouched: pickBool(
       settings.workspaceRetentionTouched,
       d.workspaceRetentionTouched,
+    ),
+    workspaceRetentionNoticeDismissed: pickBool(
+      settings.workspaceRetentionNoticeDismissed,
+      d.workspaceRetentionNoticeDismissed,
     ),
   };
 }

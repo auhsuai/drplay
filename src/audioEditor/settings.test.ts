@@ -34,6 +34,7 @@ describe("audio editor settings persistence", () => {
       workspaceRetention: "5m",
       workspaceRetentionCustomSeconds: 300,
       workspaceRetentionTouched: false,
+      workspaceRetentionNoticeDismissed: false,
     });
     expect(loadEditorSettings()).toEqual(DEFAULT_EDITOR_SETTINGS);
   });
@@ -45,6 +46,7 @@ describe("audio editor settings persistence", () => {
       workspaceRetention: "30m",
       workspaceRetentionCustomSeconds: 5400,
       workspaceRetentionTouched: true,
+      workspaceRetentionNoticeDismissed: true,
     });
     expect(
       JSON.parse(localStorage.getItem(EDITOR_SETTINGS_KEY) ?? "{}"),
@@ -54,6 +56,7 @@ describe("audio editor settings persistence", () => {
       workspaceRetention: "30m",
       workspaceRetentionCustomSeconds: 5400,
       workspaceRetentionTouched: true,
+      workspaceRetentionNoticeDismissed: true,
     });
     expect(loadEditorSettings()).toEqual({
       fitTrackHeight: true,
@@ -61,6 +64,7 @@ describe("audio editor settings persistence", () => {
       workspaceRetention: "30m",
       workspaceRetentionCustomSeconds: 5400,
       workspaceRetentionTouched: true,
+      workspaceRetentionNoticeDismissed: true,
     });
   });
 
@@ -72,6 +76,38 @@ describe("audio editor settings persistence", () => {
       JSON.stringify({ fitTrackHeight: "yes", rememberTrackHeight: 0 }),
     );
     expect(loadEditorSettings()).toEqual(DEFAULT_EDITOR_SETTINGS);
+  });
+
+  it("persists the retention notice dismissal separately from the touched flag", () => {
+    saveEditorSettings({
+      ...DEFAULT_EDITOR_SETTINGS,
+      workspaceRetentionTouched: false,
+      workspaceRetentionNoticeDismissed: true,
+    });
+    expect(loadEditorSettings()).toMatchObject({
+      workspaceRetentionTouched: false,
+      workspaceRetentionNoticeDismissed: true,
+    });
+    saveEditorSettings({
+      ...DEFAULT_EDITOR_SETTINGS,
+      workspaceRetentionTouched: true,
+      workspaceRetentionNoticeDismissed: false,
+    });
+    expect(loadEditorSettings()).toMatchObject({
+      workspaceRetentionTouched: true,
+      workspaceRetentionNoticeDismissed: false,
+    });
+    localStorage.setItem(
+      EDITOR_SETTINGS_KEY,
+      JSON.stringify({
+        workspaceRetentionTouched: "yes",
+        workspaceRetentionNoticeDismissed: "yes",
+      }),
+    );
+    expect(loadEditorSettings()).toMatchObject({
+      workspaceRetentionTouched: false,
+      workspaceRetentionNoticeDismissed: false,
+    });
   });
 
   it("maps workspace retention options to seconds with a Never option", () => {
@@ -137,6 +173,7 @@ describe("audio editor settings persistence", () => {
       workspaceRetention: "5m",
       workspaceRetentionCustomSeconds: 300,
       workspaceRetentionTouched: false,
+      workspaceRetentionNoticeDismissed: false,
     });
     localStorage.setItem(
       EDITOR_SETTINGS_KEY,

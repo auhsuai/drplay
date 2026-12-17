@@ -131,6 +131,7 @@ describe("EditorSettingsDialog workspace retention", () => {
       workspaceRetention: "custom",
       workspaceRetentionCustomSeconds: 86400,
       workspaceRetentionTouched: true,
+      workspaceRetentionNoticeDismissed: false,
     });
     const clamped = onChange.mock.calls[
       onChange.mock.calls.length - 1

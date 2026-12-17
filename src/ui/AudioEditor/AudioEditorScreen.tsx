@@ -87,6 +87,7 @@ import {
   engineUpdateTracks,
   enterEditorWorkspace,
   openSource,
+  prepareSource,
   renderExport,
   setWorkspaceRetention,
   syncSourceRefs,
@@ -128,6 +129,8 @@ import {
 import { AudioEditorWorkspace } from "./AudioEditorWorkspace";
 import { AudioEditorDashboard } from "./AudioEditorDashboard";
 import { EditorSettingsDialog } from "./EditorSettingsDialog";
+import { RetentionNoticeDialog } from "./RetentionNoticeDialog";
+import { WorkspaceReimportDialog } from "./WorkspaceReimportDialog";
 import type { SourceRuntimeInfo } from "./waveformDrawing";
 import type { WaveformSelection } from "./WaveformLanes";
 
@@ -217,6 +220,12 @@ interface RestoreSourceOutcome {
   error?: string;
 }
 
+interface ReimportState {
+  status: "loading" | "error";
+  percent: number;
+  error: string | null;
+}
+
 export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const colors = AUDIO_EDITOR_COLORS;
   const [edl, setEdl] = useState<Edl>(createSampleEdl);
@@ -255,6 +264,10 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     currentRate: number;
   } | null>(null);
   const [projectError, setProjectError] = useState<string | null>(null);
+  const [reimportState, setReimportState] = useState<ReimportState | null>(
+    null,
+  );
+  const [retentionNoticeOpen, setRetentionNoticeOpen] = useState(false);
   const [autosaveReady, setAutosaveReady] = useState(false);
   const [playheadFrame, setPlayheadFrame] = useState<Frame>(() =>
     secondsToFrames(SAMPLE_PLAYHEAD_SECONDS, DEFAULT_PROJECT_SAMPLE_RATE),
@@ -332,6 +345,8 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const autosaveReadyRef = useRef(false);
   const autosaveChainRef = useRef<Promise<void>>(Promise.resolve());
   const exportBaselineRef = useRef<ExportBaseline | null>(null);
+  const reimportBlockingRef = useRef(false);
+  const reimportRunRef = useRef<(() => Promise<void>) | null>(null);
 
   const sourceRuntime = useMemo(() => toSourceRuntime(sources), [sources]);
 
@@ -374,6 +389,28 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   ]);
 
   const updateEditorSettings = (next: EditorSettings) => {
+    editorSettingsRef.current = next;
+    setEditorSettings(next);
+    saveEditorSettings(next);
+  };
+
+  const maybeShowRetentionNotice = useCallback(() => {
+    const current = editorSettingsRef.current;
+    if (
+      !current.workspaceRetentionTouched &&
+      !current.workspaceRetentionNoticeDismissed
+    ) {
+      setRetentionNoticeOpen(true);
+    }
+  }, []);
+
+  const closeRetentionNotice = (dontShowAgain: boolean) => {
+    setRetentionNoticeOpen(false);
+    const current = editorSettingsRef.current;
+    const next = {
+      ...current,
+      workspaceRetentionNoticeDismissed: dontShowAgain,
+    };
     editorSettingsRef.current = next;
     setEditorSettings(next);
     saveEditorSettings(next);
@@ -479,6 +516,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   }, [prioritizeDownloadsAt]);
 
   const togglePlayback = useCallback(() => {
+    if (reimportBlockingRef.current) return;
     if (!projectReadyRef.current) {
       setIsPlaying((playing) => !playing);
       return;
@@ -492,6 +530,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   const handleSeek = useCallback(
     (frame: Frame) => {
+      if (reimportBlockingRef.current) return;
       const currentEdl = edlRef.current;
       const maxFrame = projectReadyRef.current
         ? projectDurationFrames(currentEdl)
@@ -542,6 +581,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   const runCommand = useCallback(
     (command: EdlCommand, countsAsEdit: boolean = true) => {
+      if (reimportBlockingRef.current) return;
       try {
         const next = undoStack.execute(edlRef.current, command);
         edlRef.current = next;
@@ -561,6 +601,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   const applyEdit = useCallback(
     (label: string, transform: EditTransform) => {
+      if (reimportBlockingRef.current) return;
       if (isPlayingRef.current) {
         void pauseRealPlayback();
       }
@@ -594,6 +635,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   const handleSelectClips = useCallback(
     (clipIds: string[], trackId?: string) => {
+      if (reimportBlockingRef.current) return;
       if (clipIds.length > 0 && selectionRef.current !== null) {
         selectionRef.current = null;
         setSelection(null);
@@ -607,6 +649,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   const handleSelectionChange = useCallback(
     (next: WaveformSelection | null) => {
+      if (reimportBlockingRef.current) return;
       selectionRef.current = next;
       setSelection(next);
     },
@@ -809,6 +852,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     entry: EpisodeEntry,
     files: { source: EpisodeDriveFile; dub: EpisodeDriveFile },
   ): Promise<void> => {
+    if (reimportBlockingRef.current) return;
     loadAbortRef.current?.abort();
     for (const session of sessionsRef.current) session.cancel();
     sessionsRef.current = [];
@@ -1182,14 +1226,227 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           md5: clip.sourceFormat?.md5 ?? "",
         };
       }
+      const metas = Object.values(metaMap);
+      const missingSources: SourceMeta[] = [];
+      if (metas.length > 0) {
+        const checks = await Promise.all(
+          metas.map(async (meta) => {
+            try {
+              const prepared = await prepareSource(meta);
+              const complete =
+                prepared.complete ||
+                (prepared.chunkCount > 0 &&
+                  prepared.doneChunks.length >= prepared.chunkCount);
+              return { meta, complete };
+            } catch {
+              return { meta, complete: false };
+            }
+          }),
+        );
+        for (const check of checks) {
+          if (!check.complete) missingSources.push(check.meta);
+        }
+      }
+      if (isSignalAborted(controller.signal)) return;
       sourceMetasRef.current = metaMap;
       const refs = sourceRefsForEdl(state.edl);
       const refsKey = JSON.stringify(refs);
       lastSourceRefsKeyRef.current = refsKey;
       setLoadingStatus("Restoring project...");
       if (refs.length > 0) await queueSourceRefsSync(refs, false);
+      if (isSignalAborted(controller.signal)) return;
 
-      const metas = Object.values(metaMap);
+      if (missingSources.length > 0) {
+        const expectedById = new Map<
+          string,
+          { md5: string; sizeBytes: number }
+        >();
+        for (const meta of metas) {
+          const saved = doc.sources.find((item) => item.id === meta.fileId);
+          expectedById.set(meta.fileId, {
+            md5: saved?.md5 ?? meta.md5,
+            sizeBytes: saved?.sizeBytes ?? meta.sizeBytes,
+          });
+        }
+        const runReimport = async (): Promise<void> => {
+          reimportBlockingRef.current = true;
+          reimportRunRef.current = runReimport;
+          for (const old of sessionsRef.current) old.cancel();
+          sessionsRef.current = [];
+          buildQueueRef.current.clear();
+          buildBusyRef.current.clear();
+          waveformDoneRef.current.clear();
+          restoringSourcesRef.current.clear();
+          const totals = new Map<string, number>();
+          const dones = new Map<string, number>();
+          const computePercent = (): number => {
+            let total = 0;
+            let done = 0;
+            for (const value of totals.values()) total += value;
+            for (const value of dones.values()) done += value;
+            return total > 0
+              ? Math.min(100, Math.round((done / total) * 100))
+              : 0;
+          };
+          setReimportState({ status: "loading", percent: 0, error: null });
+          setLoadingStatus(null);
+          const sessions: SourceDownloadSession[] = [];
+          try {
+            for (const meta of metas) {
+              if (
+                !meta.fileId.trim() ||
+                !meta.name.trim() ||
+                !(meta.sizeBytes > 0)
+              ) {
+                throw new Error(
+                  `Missing source metadata for ${meta.name.trim() || meta.fileId || "unknown source"}`,
+                );
+              }
+            }
+            const accessToken = await resolveAccessToken(false);
+            if (!accessToken) {
+              throw new Error(
+                "Sign in to Google Drive to reimport workspace files",
+              );
+            }
+            if (isSignalAborted(controller.signal)) return;
+            for (const meta of metas) {
+              const session = new SourceDownloadSession(
+                meta,
+                {
+                  getToken: resolveAccessToken,
+                  onProgress: (done, total) => {
+                    dones.set(meta.fileId, done);
+                    totals.set(meta.fileId, total);
+                    const percent = computePercent();
+                    setReimportState((prev) =>
+                      prev && prev.status === "loading"
+                        ? { ...prev, percent }
+                        : prev,
+                    );
+                  },
+                },
+                AUDIO_DOWNLOAD_CHUNK_SIZE,
+              );
+              sessions.push(session);
+            }
+            sessionsRef.current = sessions;
+            const prepared = await Promise.all(
+              sessions.map((session) => session.ensurePrepared()),
+            );
+            prepared.forEach((entry, index) => {
+              const meta = metas[index];
+              if (!meta) return;
+              totals.set(meta.fileId, entry.chunkCount);
+              dones.set(meta.fileId, entry.doneChunks.length);
+            });
+            const initialPercent = computePercent();
+            setReimportState((prev) =>
+              prev && prev.status === "loading"
+                ? { ...prev, percent: initialPercent }
+                : prev,
+            );
+            const runs = sessions.map((session) => session.start());
+            await Promise.all(runs);
+            if (isSignalAborted(controller.signal)) {
+              for (const session of sessions) session.cancel();
+              return;
+            }
+            for (const session of sessions) {
+              if (session.isCancelled()) {
+                throw new Error(`${session.meta.name}: reimport cancelled`);
+              }
+              const failure = session.getFailure();
+              if (failure) {
+                throw new Error(`${session.meta.name}: ${failure.message}`);
+              }
+            }
+            const nextSources: Record<string, OpenSourceInfo> = {};
+            for (const meta of metas) {
+              const expected = expectedById.get(meta.fileId) ?? {
+                md5: meta.md5,
+                sizeBytes: meta.sizeBytes,
+              };
+              const info = await openSource(meta.fileId);
+              if (
+                info.md5.toLowerCase() !== expected.md5.toLowerCase() ||
+                info.sizeBytes !== expected.sizeBytes
+              ) {
+                throw new Error(`${meta.name} changed on Drive`);
+              }
+              nextSources[info.sourceId] = info;
+            }
+            sourcesRef.current = nextSources;
+            setSources(nextSources);
+            if (refs.length > 0) {
+              lastSourceRefsKeyRef.current = "";
+              await queueSourceRefsSync(refs, false);
+            }
+            lastSourceRefsKeyRef.current = refsKey;
+            for (const session of sessions) {
+              const chunks = session.getDoneChunks();
+              const queue =
+                buildQueueRef.current.get(session.meta.fileId) ?? [];
+              for (const index of chunks) {
+                if (!queue.includes(index)) queue.push(index);
+              }
+              buildQueueRef.current.set(session.meta.fileId, queue);
+            }
+            for (const sourceId of Object.keys(nextSources)) {
+              schedulePeakBuild(sourceId);
+            }
+            // EDL/view edits loaded from the project document are kept as-is.
+            try {
+              await engineConfigure(buildEngineConfig(state.edl));
+              if (!isSignalAborted(controller.signal)) {
+                setProjectReady(true);
+                projectReadyRef.current = true;
+              }
+            } catch (err) {
+              void captureError({
+                level: "warn",
+                source: "audioEditorPlayback",
+                message: `reimport-engine-configure-failed: ${err instanceof Error ? err.message : "unknown"}`,
+              });
+              showErrorToast("Audio output device unavailable");
+            }
+            if (isSignalAborted(controller.signal)) return;
+            setLoadingStatus(null);
+            setProjectError(null);
+            activeProjectRef.current = true;
+            autosaveReadyRef.current = true;
+            setAutosaveReady(true);
+            setCurrentEpisode(doc.episode);
+            reimportBlockingRef.current = false;
+            reimportRunRef.current = null;
+            setReimportState(null);
+            maybeShowRetentionNotice();
+          } catch (err: unknown) {
+            for (const session of sessions) session.cancel();
+            sessionsRef.current = sessionsRef.current.filter(
+              (existing) => !sessions.includes(existing),
+            );
+            const message = err instanceof Error ? err.message : String(err);
+            void captureError({
+              level: "warn",
+              source: "audioEditorReimport",
+              message: `reimport-failed: ${message}`,
+            });
+            reimportBlockingRef.current = true;
+            reimportRunRef.current = runReimport;
+            setLoadingStatus(null);
+            setReimportState({
+              status: "error",
+              percent: computePercent(),
+              error: message,
+            });
+          }
+        };
+        reimportRunRef.current = runReimport;
+        await runReimport();
+        return;
+      }
+
       const results = await Promise.all(
         metas.map((meta) => {
           const saved = doc.sources.find((item) => item.id === meta.fileId);
@@ -1255,7 +1512,14 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     } finally {
       restoringProjectRef.current = false;
     }
-  }, [queueSourceRefsSync, restoreSource, undoStack]);
+  }, [
+    queueSourceRefsSync,
+    restoreSource,
+    undoStack,
+    resolveAccessToken,
+    maybeShowRetentionNotice,
+    schedulePeakBuild,
+  ]);
 
   useEffect(() => {
     if (restoreStartedRef.current) return;
@@ -1264,7 +1528,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   }, [restoreSavedProject]);
 
   const persistProject = useCallback(async (): Promise<void> => {
-    if (!activeProjectRef.current) return;
+    if (reimportBlockingRef.current || !activeProjectRef.current) return;
     const doc = createProjectDocument({
       episode: episodeNumberRef.current,
       edl: edlRef.current,
@@ -1383,6 +1647,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   };
 
   const runExport = useCallback(async (): Promise<void> => {
+    if (reimportBlockingRef.current) return;
     if (onExport) {
       onExport();
       return;
@@ -1600,6 +1865,13 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (reimportBlockingRef.current) {
+        if (event.key === "Escape" || matchEditorShortcut(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+        return;
+      }
       const modalOpen =
         renameTarget !== null ||
         pitchSpeedTarget !== null ||
@@ -1945,6 +2217,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             aria-pressed={isDashboardOpen}
             title="Ctrl+Shift+F"
             onClick={() => {
+              if (reimportBlockingRef.current) return;
               setIsDashboardOpen((open) => !open);
             }}
             className={toolbarButtonClass}
@@ -1974,6 +2247,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         <button
           type="button"
           onClick={() => {
+            if (reimportBlockingRef.current) return;
             setIsSettingsOpen(true);
           }}
           className={toolbarButtonClass}
@@ -2016,6 +2290,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           onSelectionChange={handleSelectionChange}
           onSeek={handleSeek}
           onSelectTrack={(trackId) => {
+            if (reimportBlockingRef.current) return;
             const current = edlRef.current;
             if (current.selectedTrackId === trackId) return;
             const next = { ...current, selectedTrackId: trackId };
@@ -2052,6 +2327,21 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             setIsSettingsOpen(false);
           }}
         />
+      ) : null}
+
+      {reimportState ? (
+        <WorkspaceReimportDialog
+          status={reimportState.status}
+          percent={reimportState.percent}
+          error={reimportState.error}
+          onRetry={() => {
+            void reimportRunRef.current?.();
+          }}
+        />
+      ) : null}
+
+      {retentionNoticeOpen ? (
+        <RetentionNoticeDialog onClose={closeRetentionNotice} />
       ) : null}
 
       {pitchSpeedTarget ? (
