@@ -1784,39 +1784,42 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       style={{ background: colors.appBackground, color: colors.textPrimary }}
     >
       <div
-        className="shrink-0 h-12 px-4 flex items-center justify-end gap-2 border-b"
+        data-testid="editor-toolbar"
+        className="shrink-0 h-12 px-4 flex items-center justify-between gap-2 border-b"
         style={{ borderColor: colors.border }}
       >
-        <button
-          type="button"
-          aria-pressed={isDashboardOpen}
-          title="Ctrl+Shift+F"
-          onClick={() => {
-            setIsDashboardOpen((open) => !open);
-          }}
-          className={toolbarButtonClass}
-          style={{
-            background: isDashboardOpen
-              ? "rgba(66, 133, 244, 0.16)"
-              : "transparent",
-            color: isDashboardOpen ? colors.focusBorder : colors.textPrimary,
-            border: `1px solid ${colors.border}`,
-          }}
-        >
-          <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
-          Dashboard
-        </button>
-        <button
-          type="button"
-          title="Ctrl+Shift+E"
-          onClick={() => {
-            void runExport();
-          }}
-          className={`${toolbarButtonClass} bg-brand-primary hover:bg-brand-hover text-white`}
-        >
-          <Download className="w-4 h-4" aria-hidden="true" />
-          Export
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={isDashboardOpen}
+            title="Ctrl+Shift+F"
+            onClick={() => {
+              setIsDashboardOpen((open) => !open);
+            }}
+            className={toolbarButtonClass}
+            style={{
+              background: isDashboardOpen
+                ? "rgba(66, 133, 244, 0.16)"
+                : "transparent",
+              color: isDashboardOpen ? colors.focusBorder : colors.textPrimary,
+              border: `1px solid ${colors.border}`,
+            }}
+          >
+            <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
+            Dashboard
+          </button>
+          <button
+            type="button"
+            title="Ctrl+Shift+E"
+            onClick={() => {
+              void runExport();
+            }}
+            className={`${toolbarButtonClass} bg-brand-primary hover:bg-brand-hover text-white`}
+          >
+            <Download className="w-4 h-4" aria-hidden="true" />
+            Export
+          </button>
+        </div>
         <button
           type="button"
           onClick={() => {

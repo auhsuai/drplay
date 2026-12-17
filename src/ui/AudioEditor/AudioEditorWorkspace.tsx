@@ -415,46 +415,7 @@ export function AudioEditorWorkspace({
       data-pixels-per-second={String(pixelsPerSecond)}
       className="flex-1 min-h-0 flex flex-col"
     >
-      <div className="flex items-center justify-between px-4 py-3">
-        <div className="flex items-baseline gap-3 min-w-0">
-          <h1
-            className="text-lg font-semibold"
-            style={{ color: colors.textPrimary }}
-          >
-            Tracks
-          </h1>
-          {loadingStatus ? (
-            <span
-              data-testid="editor-loading-status"
-              className="text-xs truncate"
-              style={{ color: colors.textSecondary }}
-            >
-              {loadingStatus}
-            </span>
-          ) : null}
-          {projectError ? (
-            <span
-              data-testid="editor-project-error"
-              role="alert"
-              className="text-xs truncate"
-              style={{ color: colors.snapGuide }}
-            >
-              {projectError}
-            </span>
-          ) : null}
-        </div>
-        <button
-          type="button"
-          // shortcut: add-track workflow lands with file import in a later phase.
-          onClick={() => undefined}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-primary hover:bg-brand-hover text-white text-sm font-medium transition-colors"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-          Add track
-        </button>
-      </div>
-
-      <div className="flex flex-col flex-1 min-h-0 px-4 pb-3">
+      <div className="flex flex-col flex-1 min-h-0 px-4 pt-3 pb-3">
         <div
           className="relative flex flex-1 min-h-0 rounded-xl border overflow-hidden"
           style={{ borderColor: colors.border }}
@@ -468,13 +429,51 @@ export function AudioEditorWorkspace({
             }}
           >
             <div
-              className="shrink-0 border-b"
+              data-testid="editor-tracks-header"
+              className="shrink-0 flex items-center justify-between gap-2 border-b px-3"
               style={{
                 height: RULER_HEIGHT,
                 borderColor: colors.border,
                 background: colors.panelBackground,
               }}
-            />
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <h1
+                  className="text-sm font-semibold whitespace-nowrap shrink-0"
+                  style={{ color: colors.textPrimary }}
+                >
+                  Tracks
+                </h1>
+                {loadingStatus ? (
+                  <span
+                    data-testid="editor-loading-status"
+                    className="text-[10px] truncate"
+                    style={{ color: colors.textSecondary }}
+                  >
+                    {loadingStatus}
+                  </span>
+                ) : null}
+                {projectError ? (
+                  <span
+                    data-testid="editor-project-error"
+                    role="alert"
+                    className="text-[10px] truncate"
+                    style={{ color: colors.snapGuide }}
+                  >
+                    {projectError}
+                  </span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                // shortcut: add-track workflow lands with file import in a later phase.
+                onClick={() => undefined}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand-primary hover:bg-brand-hover text-white text-xs font-medium transition-colors shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                Add track
+              </button>
+            </div>
             <div className="flex-1 min-h-0 overflow-y-auto">
               {edl.tracks.map((track) => (
                 <TrackPanel
