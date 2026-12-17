@@ -119,6 +119,61 @@ describe("audio editor settings persistence", () => {
     ).toBe("a_b_7_.wa_v");
   });
 
+  it("persists folder display metadata and stays compatible with legacy configs", () => {
+    const next = {
+      ...DEFAULT_DASHBOARD_SETTINGS,
+      sourceFolderId: "src-id",
+      sourceFolderMeta: {
+        kind: "path" as const,
+        raw: "Series/dub/ok",
+        path: ["Series", "dub", "ok"],
+      },
+      dubFolderId: "",
+      dubFolderMeta: null,
+      exportFolderId: "out-id",
+      exportFolderMeta: {
+        kind: "id" as const,
+        raw: `https://drive.google.com/drive/folders/out-id`,
+        path: ["A", "B", "C", "Out"],
+      },
+    };
+    saveDashboardSettings(next);
+    expect(loadDashboardSettings()).toEqual(next);
+
+    // Legacy configs (no meta fields) keep their raw folder values untouched.
+    localStorage.setItem(
+      DASHBOARD_SETTINGS_KEY,
+      JSON.stringify({
+        sourceFolderId: "legacy-src",
+        dubFolderId: "legacy-dub",
+        exportFolderId: "",
+        namePrefix: "old_",
+      }),
+    );
+    expect(loadDashboardSettings()).toMatchObject({
+      sourceFolderId: "legacy-src",
+      dubFolderId: "legacy-dub",
+      exportFolderId: "",
+      sourceFolderMeta: null,
+      dubFolderMeta: null,
+      exportFolderMeta: null,
+      namePrefix: "old_",
+    });
+
+    // Malformed metadata is discarded without losing the folder id.
+    localStorage.setItem(
+      DASHBOARD_SETTINGS_KEY,
+      JSON.stringify({
+        sourceFolderId: "src-id",
+        sourceFolderMeta: { kind: "weird", raw: 1, path: "nope" },
+      }),
+    );
+    expect(loadDashboardSettings()).toMatchObject({
+      sourceFolderId: "src-id",
+      sourceFolderMeta: null,
+    });
+  });
+
   it("round-trips format-specific export options and rejects invalid matrices", () => {
     const next = {
       ...DEFAULT_DASHBOARD_SETTINGS,

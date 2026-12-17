@@ -1,4 +1,5 @@
 import { safeLocalStorageGet, safeLocalStorageSet } from "../utils/storageKeys";
+import type { FolderFieldMeta } from "./folderInput";
 
 // Persistence follows DrPlay's device-local preference convention
 // (localStorage + safe wrappers, like sidebarState/appUiState). Keys are
@@ -26,6 +27,9 @@ export interface DashboardSettings {
   sourceFolderId: string;
   dubFolderId: string;
   exportFolderId: string;
+  sourceFolderMeta: FolderFieldMeta | null;
+  dubFolderMeta: FolderFieldMeta | null;
+  exportFolderMeta: FolderFieldMeta | null;
   namePrefix: string;
   nameSuffix: string;
   fileExtension: string;
@@ -92,6 +96,9 @@ export const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
   sourceFolderId: "",
   dubFolderId: "",
   exportFolderId: "",
+  sourceFolderMeta: null,
+  dubFolderMeta: null,
+  exportFolderMeta: null,
   namePrefix: "",
   nameSuffix: "",
   fileExtension: "wav",
@@ -149,6 +156,24 @@ function parseJson(raw: string | null): Record<string, unknown> | null {
 
 function pickBool(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
+}
+
+function pickFolderMeta(value: unknown): FolderFieldMeta | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (record.kind !== "path" && record.kind !== "id") return null;
+  if (typeof record.raw !== "string") return null;
+  if (!Array.isArray(record.path) || record.path.length === 0) return null;
+  const names: string[] = [];
+  for (const name of record.path) {
+    if (typeof name !== "string") return null;
+    names.push(name);
+  }
+  return {
+    kind: record.kind,
+    raw: record.raw,
+    path: names,
+  };
 }
 
 function pickString(value: unknown, fallback: string): string {
@@ -372,6 +397,9 @@ export function loadDashboardSettings(): DashboardSettings {
     sourceFolderId: pickString(raw.sourceFolderId, d.sourceFolderId),
     dubFolderId: pickString(raw.dubFolderId, d.dubFolderId),
     exportFolderId: pickString(raw.exportFolderId, d.exportFolderId),
+    sourceFolderMeta: pickFolderMeta(raw.sourceFolderMeta),
+    dubFolderMeta: pickFolderMeta(raw.dubFolderMeta),
+    exportFolderMeta: pickFolderMeta(raw.exportFolderMeta),
     namePrefix: pickString(raw.namePrefix, d.namePrefix),
     nameSuffix: pickString(raw.nameSuffix, d.nameSuffix),
     fileExtension: pickString(raw.fileExtension, d.fileExtension),

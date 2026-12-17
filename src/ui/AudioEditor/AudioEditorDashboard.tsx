@@ -1,7 +1,22 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { FolderOpen } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Check, FolderOpen, X } from "lucide-react";
 import { OptionDropdown } from "../components/OptionDropdown";
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
+import {
+  folderErrorMessage,
+  formatFolderDisplay,
+  truncateWithEllipsis,
+  type FolderFieldMeta,
+} from "../../audioEditor/folderInput";
+import { resolveFolderInput } from "../../audioEditor/folderResolver";
 import {
   allowedChannelCounts,
   formatEpisodeFileName,
@@ -250,25 +265,31 @@ export function AudioEditorDashboard({
             <FolderField
               id="dashboard-source-folder"
               label="Source folder"
-              value={settings.sourceFolderId}
-              onChange={(value) => {
-                onChange({ sourceFolderId: value });
+              folderId={settings.sourceFolderId}
+              meta={settings.sourceFolderMeta ?? null}
+              token={token}
+              onCommit={(folderId, meta) => {
+                onChange({ sourceFolderId: folderId, sourceFolderMeta: meta });
               }}
             />
             <FolderField
               id="dashboard-dub-folder"
               label="Dub folder"
-              value={settings.dubFolderId}
-              onChange={(value) => {
-                onChange({ dubFolderId: value });
+              folderId={settings.dubFolderId}
+              meta={settings.dubFolderMeta ?? null}
+              token={token}
+              onCommit={(folderId, meta) => {
+                onChange({ dubFolderId: folderId, dubFolderMeta: meta });
               }}
             />
             <FolderField
               id="dashboard-export-folder"
               label="Export folder"
-              value={settings.exportFolderId}
-              onChange={(value) => {
-                onChange({ exportFolderId: value });
+              folderId={settings.exportFolderId}
+              meta={settings.exportFolderMeta ?? null}
+              token={token}
+              onCommit={(folderId, meta) => {
+                onChange({ exportFolderId: folderId, exportFolderMeta: meta });
               }}
             />
           </div>
@@ -693,18 +714,145 @@ function OptionField({
   );
 }
 
+const FOLDER_VALIDATION_DEBOUNCE_MS = 500;
+const INPUT_ERROR_BORDER = "#f87171";
+
+type FolderFieldStatus = "idle" | "checking" | "valid" | "error";
+
 function FolderField({
   id,
   label,
-  value,
-  onChange,
+  folderId,
+  meta,
+  token,
+  onCommit,
 }: {
   id: string;
   label: string;
-  value: string;
-  onChange: (value: string) => void;
+  folderId: string;
+  meta: FolderFieldMeta | null;
+  token?: string | null | undefined;
+  onCommit: (folderId: string, meta: FolderFieldMeta | null) => void;
 }) {
   const colors = AUDIO_EDITOR_COLORS;
+  const safeMeta = meta ?? null;
+  const initialRaw = safeMeta?.raw ?? folderId;
+  const [rawInput, setRawInput] = useState(initialRaw);
+  const [focused, setFocused] = useState(false);
+  const [status, setStatus] = useState<FolderFieldStatus>(
+    initialRaw.trim() ? "checking" : "idle",
+  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const rawInputRef = useRef(initialRaw);
+  const commitRef = useRef(onCommit);
+  const validateSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const timerRef = useRef<number | null>(null);
+  const lastValidatedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    commitRef.current = onCommit;
+  }, [onCommit]);
+
+  const clearPendingTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const validate = useCallback(
+    async (raw: string) => {
+      if (!raw.trim()) return;
+      lastValidatedRef.current = raw.trim();
+      const seq = ++validateSeqRef.current;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      setStatus("checking");
+      setErrorMessage(null);
+      try {
+        const result = await resolveFolderInput(raw, token, controller.signal);
+        if (seq !== validateSeqRef.current || controller.signal.aborted) return;
+        setStatus("valid");
+        setErrorMessage(null);
+        commitRef.current(result.id, {
+          kind: result.kind,
+          raw,
+          path: result.path,
+        });
+      } catch (err: unknown) {
+        if (seq !== validateSeqRef.current || controller.signal.aborted) return;
+        setStatus("error");
+        setErrorMessage(folderErrorMessage(err));
+      }
+    },
+    [token],
+  );
+
+  useEffect(() => {
+    const initial = rawInputRef.current;
+    if (initial.trim()) {
+      void validate(initial);
+    }
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      abortRef.current?.abort();
+      validateSeqRef.current += 1;
+    };
+  }, [validate]);
+
+  const handleChange = (next: string) => {
+    rawInputRef.current = next;
+    setRawInput(next);
+    clearPendingTimer();
+    abortRef.current?.abort();
+    abortRef.current = null;
+    validateSeqRef.current += 1;
+    lastValidatedRef.current = null;
+    if (!next.trim()) {
+      setStatus("idle");
+      setErrorMessage(null);
+      commitRef.current("", null);
+      return;
+    }
+    setStatus("checking");
+    setErrorMessage(null);
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      void validate(next);
+    }, FOLDER_VALIDATION_DEBOUNCE_MS);
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    clearPendingTimer();
+    const current = rawInputRef.current;
+    if (!current.trim()) return;
+    if (lastValidatedRef.current !== current.trim() || status === "error") {
+      void validate(current);
+    }
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    clearPendingTimer();
+    const current = rawInputRef.current;
+    if (current.trim()) void validate(current);
+  };
+
+  const matchesMeta =
+    safeMeta !== null && rawInput.trim() === safeMeta.raw.trim();
+  const displayValue =
+    matchesMeta && status !== "error"
+      ? formatFolderDisplay(safeMeta.path)
+      : truncateWithEllipsis(rawInput);
+  const inputValue = focused ? rawInput : displayValue;
+
   return (
     <div>
       <label
@@ -714,22 +862,59 @@ function FolderField({
       >
         {label}
       </label>
-      <div className="relative">
-        <FolderOpen
-          className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
-          style={{ color: colors.textSecondary }}
-          aria-hidden="true"
-        />
-        <input
-          id={id}
-          type="text"
-          value={value}
-          onChange={(event) => {
-            onChange(event.target.value);
-          }}
-          className={`${INPUT_CLASS} pl-10`}
-          style={{ color: colors.textPrimary, borderColor: colors.border }}
-        />
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1 min-w-0">
+          <FolderOpen
+            className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            style={{ color: colors.textSecondary }}
+            aria-hidden="true"
+          />
+          <input
+            id={id}
+            type="text"
+            value={inputValue}
+            onChange={(event) => {
+              handleChange(event.target.value);
+            }}
+            onFocus={() => {
+              setFocused(true);
+            }}
+            onBlur={handleBlur}
+            onKeyDown={handleKeyDown}
+            aria-invalid={status === "error"}
+            aria-describedby={status === "error" ? `${id}-error` : undefined}
+            className={`${INPUT_CLASS} pl-10`}
+            style={{
+              color: colors.textPrimary,
+              borderColor:
+                status === "error" ? INPUT_ERROR_BORDER : colors.border,
+            }}
+          />
+        </div>
+        {status === "valid" ? (
+          <Check
+            data-testid={`${id}-valid`}
+            className="w-4 h-4 shrink-0 text-emerald-400"
+            aria-hidden="true"
+          />
+        ) : null}
+        {status === "error" ? (
+          <X
+            data-testid={`${id}-error-icon`}
+            className="w-4 h-4 shrink-0 text-red-400"
+            aria-hidden="true"
+          />
+        ) : null}
+        {status === "error" && errorMessage ? (
+          <span
+            id={`${id}-error`}
+            data-testid={`${id}-error`}
+            role="alert"
+            className="text-xs font-medium text-red-400 shrink-0"
+          >
+            {errorMessage}
+          </span>
+        ) : null}
       </div>
     </div>
   );

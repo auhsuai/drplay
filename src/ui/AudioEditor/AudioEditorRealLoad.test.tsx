@@ -27,6 +27,18 @@ vi.mock("../../audioEditor/exportFlow", () => ({
 vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
+// The dashboard now validates stored folder ids through Drive on open.
+vi.mock("../../utils/apiClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../utils/apiClient")>();
+  return {
+    ...actual,
+    fetchWithAuth: vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ error: {} }), { status: 404 }),
+      ),
+  };
+});
 vi.mock("../../utils/simpleToast", () => ({
   showErrorToast: vi.fn(),
   showSuccessToast: vi.fn(),
