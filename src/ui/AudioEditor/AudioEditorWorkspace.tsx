@@ -233,6 +233,7 @@ export function AudioEditorWorkspace({
     const y = event.clientY - rect.top;
     const livePlayheadFrame = getDisplayPlayheadFrame();
     if (!hitTestPlayheadHandle(x, y, livePlayheadFrame, view, RULER_HEIGHT)) {
+      if (selection !== null) onSelectionChange(null);
       onSeek(clampPlayheadFrame(pixelToFrameInView(x, view)));
       return;
     }
@@ -532,6 +533,9 @@ export function AudioEditorWorkspace({
                 if (playheadDragRef.current === null) setRulerCursor("default");
               }}
               onLostPointerCapture={handleRulerLostPointerCapture}
+              onContextMenu={() => {
+                if (selection !== null) onSelectionChange(null);
+              }}
             >
               <div className="absolute inset-0 overflow-hidden">
                 {ticks.map((seconds) => {

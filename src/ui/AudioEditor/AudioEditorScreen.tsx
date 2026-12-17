@@ -541,6 +541,12 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     [],
   );
 
+  const clearTimeSelection = useCallback(() => {
+    if (selectionRef.current === null) return;
+    selectionRef.current = null;
+    setSelection(null);
+  }, []);
+
   const schedulePeakBuild = useCallback((sourceId: string): void => {
     const schedule = (id: string): void => {
       if (buildBusyRef.current.has(id)) return;
@@ -1446,17 +1452,33 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      const modalOpen =
+        renameTarget !== null ||
+        pitchSpeedTarget !== null ||
+        trackRenameTarget !== null ||
+        resampleTrackTarget !== null;
+      if (event.key === "Escape") {
+        if (
+          isEditableTarget(event.target) ||
+          isDashboardOpen ||
+          isSettingsOpen ||
+          modalOpen ||
+          document.querySelector('[role="menu"], [role="dialog"]') !== null
+        ) {
+          return;
+        }
+        if (selectionRef.current === null) return;
+        event.preventDefault();
+        event.stopPropagation();
+        clearTimeSelection();
+        return;
+      }
       const shortcut = matchEditorShortcut(event);
       if (!shortcut) return;
       const isGlobalEditorShortcut =
         shortcut === "toggle-dashboard" || shortcut === "export";
       if (isEditableTarget(event.target) && !isGlobalEditorShortcut) return;
       if (isDashboardOpen && !isGlobalEditorShortcut) return;
-      const modalOpen =
-        renameTarget !== null ||
-        pitchSpeedTarget !== null ||
-        trackRenameTarget !== null ||
-        resampleTrackTarget !== null;
       if (modalOpen && !isGlobalEditorShortcut) return;
 
       event.preventDefault();
@@ -1590,6 +1612,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           clipboardRef.current = result.clipboard;
           const nextEdl = result.edl;
           applyEdit("Cut", () => nextEdl);
+          clearTimeSelection();
           break;
         }
         case "paste": {
@@ -1610,6 +1633,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             break;
           }
           applyEdit("Delete", (state) => deleteSelection(state, sel, ids));
+          clearTimeSelection();
           break;
         }
         case "ripple-delete": {
@@ -1622,6 +1646,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           applyEdit("Ripple delete", (state) =>
             rippleDeleteSelection(state, sel, ids),
           );
+          clearTimeSelection();
           break;
         }
         case "duplicate": {
@@ -1646,6 +1671,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           applyEdit("Silence selection", (state) =>
             silenceSelection(state, sel, ids),
           );
+          clearTimeSelection();
           break;
         }
         case "trim": {
@@ -1687,6 +1713,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     };
   }, [
     isDashboardOpen,
+    isSettingsOpen,
     renameTarget,
     pitchSpeedTarget,
     trackRenameTarget,
@@ -1698,6 +1725,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     startRealPlayback,
     applyEdit,
     getPlayheadFrame,
+    clearTimeSelection,
   ]);
 
   const handleViewportWidthChange = useCallback((width: number) => {

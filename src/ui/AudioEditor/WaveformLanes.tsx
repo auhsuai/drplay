@@ -53,6 +53,22 @@ export interface WaveformSelection {
   trackIds: string[];
 }
 
+function isFrameInsideSelection(
+  selection: WaveformSelection | null,
+  frame: Frame,
+  trackId: string | undefined,
+): boolean {
+  if (!selection || selection.endFrame <= selection.startFrame) return false;
+  if (frame < selection.startFrame || frame > selection.endFrame) return false;
+  if (
+    selection.trackIds.length > 0 &&
+    (!trackId || !selection.trackIds.includes(trackId))
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export interface WaveformLanesProps {
   edl: Edl;
   view: FrameTimelineView;
@@ -777,6 +793,13 @@ export function WaveformLanes({
       }
       // Body: drag creates a time-range selection.
     }
+    if (
+      selectionRef.current !== null &&
+      !isFrameInsideSelection(selectionRef.current, frame, track?.id)
+    ) {
+      selectionRef.current = null;
+      onSelectionChange(null);
+    }
     if (edl.selectedClipIds.length > 0) onSelectClips([]);
     if (edl.tracks.length === 0) return;
     const selectTrackIndex = Math.min(
@@ -1049,6 +1072,24 @@ export function WaveformLanes({
     }
   };
 
+  const handleContextMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (selectionRef.current === null) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    const rawTrackIndex = Math.floor(y / trackHeight);
+    const track =
+      rawTrackIndex >= 0 && rawTrackIndex < edl.tracks.length
+        ? edl.tracks[rawTrackIndex]
+        : undefined;
+    const frame = pixelToFrameInView(x, view);
+    if (!isFrameInsideSelection(selectionRef.current, frame, track?.id)) {
+      selectionRef.current = null;
+      onSelectionChange(null);
+    }
+    // Do not preventDefault: the native context menu must still open.
+  };
+
   return (
     <div
       ref={wrapperRef}
@@ -1066,6 +1107,7 @@ export function WaveformLanes({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
+      onContextMenu={handleContextMenu}
       onPointerLeave={() => {
         if (!dragRef.current) {
           setSnapGuide(null);

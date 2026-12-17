@@ -102,6 +102,33 @@ function selectClipByHeader(lanes: HTMLElement, x: number, y = 12): void {
   click(lanes, x, y);
 }
 
+function installRuler(width = 990): HTMLElement {
+  const ruler = screen.getByTestId("editor-ruler");
+  ruler.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    width,
+    height: 28,
+    right: width,
+    bottom: 28,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  return ruler;
+}
+
+function dragTimeRange(
+  lanes: HTMLElement,
+  fromX: number,
+  toX: number,
+  y: number,
+): void {
+  pointerDown(lanes, fromX, y);
+  fireEvent.pointerMove(lanes, { pointerId: 1, clientX: toX, clientY: y });
+  pointerUp(lanes, toX, y);
+}
+
 describe("AudioEditorScreen clip editing (phase 3)", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -369,6 +396,7 @@ describe("AudioEditorScreen clip editing (phase 3)", () => {
     });
     dispatchKey("x", { ctrlKey: true });
     let state = readState();
+    expect(state.selection).toBeNull();
     expect(state.clips).toHaveLength(5);
     const leftPiece = state.clips.find(
       (c) => c.id === "271_dub-1" && c.startFrame === "0",
@@ -411,6 +439,7 @@ describe("AudioEditorScreen clip editing (phase 3)", () => {
     };
     dragRange();
     dispatchKey("Delete");
+    expect(readState().selection).toBeNull();
     expect(
       readState().clips.find(
         (c) => c.trackId === "271_dub" && c.startFrame === "108000",
@@ -421,6 +450,7 @@ describe("AudioEditorScreen clip editing (phase 3)", () => {
     dragRange();
     dispatchKey("Delete", { shiftKey: true });
     const ripple = readState();
+    expect(ripple.selection).toBeNull();
     const right = ripple.clips.find(
       (c) => c.trackId === "271_dub" && c.startFrame === "36000",
     );
@@ -435,6 +465,7 @@ describe("AudioEditorScreen clip editing (phase 3)", () => {
     dragRange();
     dispatchKey("l", { ctrlKey: true });
     const silenced = readState();
+    expect(silenced.selection).toBeNull();
     expect(
       silenced.clips.some(
         (c) => c.trackId === "271_dub" && c.startFrame === "108000",
@@ -510,5 +541,217 @@ describe("AudioEditorScreen clip editing (phase 3)", () => {
     expect(readState().clips.find((c) => c.id === "271_dub-1")?.name).toBe(
       "271_dub",
     );
+  });
+
+  it("clears time selection on left-click outside it and moves the playhead to the clicked frame", () => {
+    render(<AudioEditorScreen />);
+    const lanes = installLanes();
+    dragTimeRange(lanes, 60, 180, 60);
+    expect(readState().selection).toEqual({
+      startFrame: "36000",
+      endFrame: "108000",
+      trackIds: ["271_dub"],
+    });
+    const playhead = screen.getByTestId("editor-playhead-frame");
+    expect(playhead).toHaveTextContent("86400");
+
+    // Click empty lane beyond the clip: selection clears and playhead seeks.
+    click(lanes, 500, 60);
+    expect(readState().selection).toBeNull();
+    expect(playhead).toHaveTextContent("300000");
+
+    // Same time range on another track is outside the selected tracks.
+    dragTimeRange(lanes, 60, 180, 60);
+    click(lanes, 120, 150);
+    expect(readState().selection).toBeNull();
+    expect(playhead).toHaveTextContent("72000");
+  });
+
+  it("clears time selection on ruler click and seeks to the clicked frame", () => {
+    render(<AudioEditorScreen />);
+    const lanes = installLanes();
+    const ruler = installRuler();
+    dragTimeRange(lanes, 60, 180, 60);
+    expect(readState().selection).not.toBeNull();
+    const playhead = screen.getByTestId("editor-playhead-frame");
+    expect(playhead).toHaveTextContent("86400");
+
+    fireEvent.pointerDown(ruler, {
+      button: 0,
+      pointerId: 2,
+      clientX: 240,
+      clientY: 8,
+    });
+    expect(readState().selection).toBeNull();
+    expect(playhead).toHaveTextContent("144000");
+  });
+
+  it("keeps selection when clicking inside it and replaces it when dragging a new range", () => {
+    render(<AudioEditorScreen />);
+    const lanes = installLanes();
+    dragTimeRange(lanes, 60, 180, 60);
+    expect(readState().selection).toEqual({
+      startFrame: "36000",
+      endFrame: "108000",
+      trackIds: ["271_dub"],
+    });
+
+    click(lanes, 120, 60);
+    expect(readState().selection).toEqual({
+      startFrame: "36000",
+      endFrame: "108000",
+      trackIds: ["271_dub"],
+    });
+    expect(screen.getByTestId("editor-playhead-frame")).toHaveTextContent(
+      "72000",
+    );
+
+    dragTimeRange(lanes, 120, 300, 60);
+    expect(readState().selection).toEqual({
+      startFrame: "72000",
+      endFrame: "180000",
+      trackIds: ["271_dub"],
+    });
+  });
+
+  it("clears selection on right-click outside without suppressing the context menu and keeps it inside", () => {
+    render(<AudioEditorScreen />);
+    const lanes = installLanes();
+    const ruler = installRuler();
+    dragTimeRange(lanes, 60, 180, 60);
+    const playhead = screen.getByTestId("editor-playhead-frame");
+    expect(playhead).toHaveTextContent("86400");
+
+    const insideNotCanceled = fireEvent.contextMenu(lanes, {
+      clientX: 120,
+      clientY: 60,
+      button: 2,
+    });
+    expect(insideNotCanceled).toBe(true);
+    expect(readState().selection).toEqual({
+      startFrame: "36000",
+      endFrame: "108000",
+      trackIds: ["271_dub"],
+    });
+    expect(playhead).toHaveTextContent("86400");
+
+    const outsideNotCanceled = fireEvent.contextMenu(lanes, {
+      clientX: 300,
+      clientY: 60,
+      button: 2,
+    });
+    expect(outsideNotCanceled).toBe(true);
+    expect(readState().selection).toBeNull();
+    expect(playhead).toHaveTextContent("86400");
+
+    dragTimeRange(lanes, 60, 180, 60);
+    const rulerNotCanceled = fireEvent.contextMenu(ruler, {
+      clientX: 240,
+      clientY: 8,
+      button: 2,
+    });
+    expect(rulerNotCanceled).toBe(true);
+    expect(readState().selection).toBeNull();
+    expect(playhead).toHaveTextContent("86400");
+  });
+
+  it("clears time selection on Escape without moving playhead and ignores focused inputs", () => {
+    render(<AudioEditorScreen />);
+    const lanes = installLanes();
+    dragTimeRange(lanes, 60, 180, 60);
+    const selection = {
+      startFrame: "36000",
+      endFrame: "108000",
+      trackIds: ["271_dub"],
+    };
+    const playhead = screen.getByTestId("editor-playhead-frame");
+    expect(playhead).toHaveTextContent("86400");
+
+    const slider = screen.getByRole("slider", { name: "Volume 271_dub" });
+    slider.focus();
+    fireEvent.keyDown(slider, { key: "Escape", bubbles: true });
+    expect(readState().selection).toEqual(selection);
+
+    slider.blur();
+    dispatchKey("Escape");
+    expect(readState().selection).toBeNull();
+    expect(playhead).toHaveTextContent("86400");
+  });
+
+  it("copies the selected range, deletes it without ghost selection, and pastes exact slices", () => {
+    render(<AudioEditorScreen />);
+    const lanes = installLanes();
+    dragTimeRange(lanes, 60, 180, 60);
+    dispatchKey("c", { ctrlKey: true });
+    dispatchKey("Delete");
+    let state = readState();
+    expect(state.selection).toBeNull();
+    expect(
+      state.clips.find((c) => c.id === "271_dub-1" && c.startFrame === "0")
+        ?.durationFrames,
+    ).toBe("36000");
+    expect(
+      state.clips.find(
+        (c) => c.trackId === "271_dub" && c.startFrame === "108000",
+      )?.durationFrames,
+    ).toBe("180000");
+
+    dispatchKey("v", { ctrlKey: true });
+    state = readState();
+    const pasted = state.clips.find(
+      (c) => c.trackId === "271_dub" && c.startFrame === "86400",
+    );
+    expect(pasted).toMatchObject({
+      durationFrames: "72000",
+      offsetFrames: "36000",
+    });
+  });
+
+  it("splits at both selection edges with Ctrl+I and keeps trim-to-selection working", () => {
+    render(<AudioEditorScreen />);
+    const lanes = installLanes();
+    dragTimeRange(lanes, 60, 180, 60);
+    dispatchKey("i", { ctrlKey: true });
+    let state = readState();
+    const track271 = state.clips
+      .filter((c) => c.trackId === "271_dub")
+      .sort((a, b) =>
+        BigInt(a.startFrame) < BigInt(b.startFrame)
+          ? -1
+          : BigInt(a.startFrame) > BigInt(b.startFrame)
+            ? 1
+            : 0,
+      );
+    expect(track271.map((c) => [c.startFrame, c.durationFrames])).toEqual([
+      ["0", "36000"],
+      ["36000", "72000"],
+      ["108000", "180000"],
+      ["316800", "163200"],
+    ]);
+
+    dispatchKey("z", { ctrlKey: true });
+    dragTimeRange(lanes, 60, 180, 60);
+    dispatchKey("t", { ctrlKey: true });
+    state = readState();
+    expect(state.clips).toHaveLength(3);
+    expect(state.clips.find((c) => c.trackId === "271_dub")).toMatchObject({
+      startFrame: "36000",
+      durationFrames: "72000",
+      offsetFrames: "36000",
+    });
+  });
+
+  it("clears time selection when selecting a clip by header click or double-clicking its body", () => {
+    render(<AudioEditorScreen />);
+    const lanes = installLanes();
+    dragTimeRange(lanes, 60, 180, 60);
+    selectClipByHeader(lanes, 100, 108);
+    expect(readState().selection).toBeNull();
+    expect(readState().selectedClipIds).toEqual(["272_dub-1"]);
+
+    dragTimeRange(lanes, 60, 180, 60);
+    fireEvent.doubleClick(lanes, { clientX: 200, clientY: 150 });
+    expect(readState().selection).toBeNull();
+    expect(readState().selectedClipIds).toEqual(["272_dub-1"]);
   });
 });
