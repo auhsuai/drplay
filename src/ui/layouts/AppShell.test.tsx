@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TabKey, Track } from "../../types";
 import { TABS } from "../../utils/driveConstants";
@@ -83,14 +83,58 @@ function baseProps() {
   };
 }
 
+function createFakeRaf() {
+  let nextId = 1;
+  const queue = new Map<number, FrameRequestCallback>();
+  const raf = vi.fn((cb: FrameRequestCallback) => {
+    const id = nextId++;
+    queue.set(id, cb);
+    return id;
+  });
+  const caf = vi.fn((id: number) => {
+    queue.delete(id);
+  });
+  vi.stubGlobal("requestAnimationFrame", raf);
+  vi.stubGlobal("cancelAnimationFrame", caf);
+  return {
+    pending: () => queue.size,
+    step(timestamp: number) {
+      const batch = [...queue.entries()];
+      queue.clear();
+      for (const [, cb] of batch) cb(timestamp);
+    },
+  };
+}
+
+function stubMatchMedia(reduced: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: reduced && query.includes("prefers-reduced-motion"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+}
+
+let raf: ReturnType<typeof createFakeRaf>;
+
 beforeEach(() => {
   mocks.playerProps.value = null;
   mocks.queueProps.value = null;
   mocks.playerMounts.value = 0;
+  raf = createFakeRaf();
+  stubMatchMedia(false);
 });
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe("AppShell queue drawer", () => {
@@ -240,7 +284,7 @@ describe("AppShell PlayerBar full-width layout", () => {
   });
 });
 
-describe("AppShell ẩn PlayerBar ở Audio Editor + animation trượt", () => {
+describe("AppShell ẩn PlayerBar ở Audio Editor + animation đồng bộ rAF", () => {
   function editorSlot(): HTMLElement {
     return screen.getByTestId("playerbar-editor-slot");
   }
@@ -264,22 +308,29 @@ describe("AppShell ẩn PlayerBar ở Audio Editor + animation trượt", () => 
     expect(slot.hasAttribute("inert")).toBe(true);
     expect(screen.getByTestId("player-bar-stub")).toBeTruthy();
     expect(mocks.playerMounts.value).toBe(1);
-    // Editor-hidden state: height collapses and bar slides down via CSS classes.
     expect(editorSlot()).toHaveAttribute("data-hidden", "true");
-    expect(editorSlot().className).toContain("h-0");
-    expect(editorSlot().className).not.toContain("h-[98px]");
+    expect(editorSlot().style.height).toBe("0px");
     expect(editorSlide()).toHaveAttribute("data-hidden", "true");
-    expect(editorSlide().className).toContain("translate-y-full");
-    expect(editorSlide().className).not.toContain("translate-y-0");
-    // Seek tooltip/label portal is disabled while the bar is hidden.
+    expect(editorSlide().style.transform).toBe("translateY(100%)");
     expect(screen.getByTestId("player-bar-stub")).toHaveAttribute(
       "data-seek-labels-enabled",
       "false",
     );
 
     rerender(<AppShell {...props} activeTab={TABS.home} />);
-
-    // Same mounted node and props: no remount, no pause/stop/reset.
+    expect(raf.pending()).toBe(1);
+    act(() => {
+      raf.step(0);
+      raf.step(150);
+    });
+    const midHeight = parseFloat(editorSlot().style.height);
+    expect(midHeight).toBeGreaterThan(0);
+    expect(midHeight).toBeLessThan(98);
+    expect(editorSlide().style.transform).not.toBe("translateY(0%)");
+    act(() => {
+      raf.step(300);
+    });
+    expect(raf.pending()).toBe(0);
     const stub = screen.getByTestId("player-bar-stub");
     expect(mocks.playerMounts.value).toBe(1);
     expect(stub).toHaveAttribute("data-seek-labels-enabled", "true");
@@ -288,62 +339,45 @@ describe("AppShell ẩn PlayerBar ở Audio Editor + animation trượt", () => 
     expect(slot.getAttribute("aria-hidden")).toBe("false");
     expect(slot.hasAttribute("inert")).toBe(false);
     expect(editorSlot()).toHaveAttribute("data-hidden", "false");
-    expect(editorSlot().className).toContain("h-[98px]");
+    expect(editorSlot().style.height).toBe("98px");
     expect(editorSlide()).toHaveAttribute("data-hidden", "false");
-    expect(editorSlide().className).toContain("translate-y-0");
+    expect(editorSlide().style.transform).toBe("translateY(0%)");
   });
 
-  it("dùng transition CSS reversible (height + transform) ở cả hai trạng thái, không inline style lock", () => {
+  it("dùng chung một tiến độ p cho height và transform bằng inline style, bỏ transition CSS", () => {
     const props = baseProps();
     const { rerender } = render(<AppShell {...props} />);
-    const visibleSlotClass = editorSlot().className;
-    const visibleSlideClass = editorSlide().className;
-
-    for (const cls of [
-      "transition-[height]",
-      "duration-300",
-      "ease-in-out",
-      "motion-reduce:transition-none",
-    ]) {
-      expect(visibleSlotClass).toContain(cls);
-    }
-    for (const cls of [
-      "transition-transform",
-      "duration-300",
-      "ease-in-out",
-      "motion-reduce:transition-none",
-    ]) {
-      expect(visibleSlideClass).toContain(cls);
-    }
-    expect(editorSlot().getAttribute("style")).toBeNull();
-    expect(editorSlide().getAttribute("style")).toBeNull();
+    expect(editorSlot().className).not.toContain("transition-[height]");
+    expect(editorSlide().className).not.toContain("transition-transform");
+    expect(editorSlot().style.height).toBe("98px");
+    expect(editorSlide().style.transform).toBe("translateY(0%)");
 
     rerender(<AppShell {...props} activeTab={TABS.audioEditor} />);
-    const hiddenSlotClass = editorSlot().className;
-    const hiddenSlideClass = editorSlide().className;
-    // Transition property is present in BOTH states so toggling reverses
-    // smoothly from the current computed position without JS timers.
-    for (const cls of [
-      "transition-[height]",
-      "duration-300",
-      "ease-in-out",
-      "motion-reduce:transition-none",
-    ]) {
-      expect(hiddenSlotClass).toContain(cls);
-    }
-    for (const cls of [
-      "transition-transform",
-      "duration-300",
-      "ease-in-out",
-      "motion-reduce:transition-none",
-    ]) {
-      expect(hiddenSlideClass).toContain(cls);
-    }
-    expect(editorSlot().getAttribute("style")).toBeNull();
-    expect(editorSlide().getAttribute("style")).toBeNull();
+    act(() => {
+      raf.step(0);
+      raf.step(150);
+    });
+    const height = parseFloat(editorSlot().style.height);
+    const slideMatch = /translateY\((.+)%\)/.exec(
+      editorSlide().style.transform,
+    );
+    const slideY = Number(slideMatch?.[1]);
+    const progress = 1 - height / 98;
+    expect(progress).toBeGreaterThan(0);
+    expect(progress).toBeLessThan(1);
+    expect(slideY).toBeCloseTo(100 * progress, 1);
+    expect(editorSlot().className).not.toContain("transition-[height]");
+    expect(editorSlide().className).not.toContain("transition-transform");
+
+    act(() => {
+      raf.step(300);
+    });
+    expect(raf.pending()).toBe(0);
+    expect(editorSlot().style.height).toBe("0px");
+    expect(editorSlide().style.transform).toBe("translateY(100%)");
   });
 
-  it("rapid toggle editor/home nhiều lần không kẹt class/state và không remount PlayerBar", () => {
+  it("rapid toggle editor/home nhiều lần không kẹt state và không remount PlayerBar", () => {
     const props = baseProps();
     const { rerender } = render(<AppShell {...props} />);
 
@@ -359,16 +393,20 @@ describe("AppShell ẩn PlayerBar ở Audio Editor + animation trượt", () => 
         screen.getByTestId("playerbar-slot").getAttribute("aria-hidden"),
       ).toBe(String(hidden));
       expect(editorSlot()).toHaveAttribute("data-hidden", String(hidden));
-      expect(editorSliceExpectedHidden(editorSlot().className)).toBe(hidden);
-      expect(editorSliceExpectedHidden(editorSlide().className)).toBe(hidden);
     }
 
     rerender(<AppShell {...props} activeTab={TABS.home} />);
+    act(() => {
+      for (let i = 1; i <= 10; i++) {
+        if (raf.pending() > 0) raf.step(i * 50);
+      }
+    });
+    expect(raf.pending()).toBe(0);
     expect(
       screen.getByTestId("playerbar-slot").getAttribute("aria-hidden"),
     ).toBe("false");
-    expect(editorSlot().className).toContain("h-[98px]");
-    expect(editorSlide().className).toContain("translate-y-0");
+    expect(editorSlot().style.height).toBe("98px");
+    expect(editorSlide().style.transform).toBe("translateY(0%)");
     expect(mocks.playerMounts.value).toBe(1);
   });
 
@@ -380,17 +418,7 @@ describe("AppShell ẩn PlayerBar ở Audio Editor + animation trượt", () => 
     expect(slot.className).toContain("h-0");
     expect(slot.className).toContain("opacity-0");
     expect(slot.className).toContain("pointer-events-none");
-    // Editor slide stays in its expanded/visible state; Now Playing owns the
-    // collapse, so closing it returns the bar to normal without stale classes.
-    expect(editorSlot().className).toContain("h-[98px]");
-    expect(editorSlide().className).toContain("translate-y-0");
+    expect(editorSlot().style.height).toBe("98px");
+    expect(editorSlide().style.transform).toBe("translateY(0%)");
   });
 });
-
-function editorSliceExpectedHidden(className: string): boolean {
-  const collapsed = className.includes("h-0");
-  const slidDown = className.includes("translate-y-full");
-  if (className.includes("transition-[height]"))
-    return collapsed && !className.includes("h-[98px]");
-  return slidDown && !className.includes("translate-y-0");
-}

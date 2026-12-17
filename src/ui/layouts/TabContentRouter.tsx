@@ -1,10 +1,15 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
+import { LoaderCircle } from "lucide-react";
 import type { Track, TabKey, UserProfile } from "../../types";
 import type { ThemeType } from "../../hooks/useTheme";
 import { TABS } from "../../utils/driveConstants";
 import { captureError } from "../../utils/errorLog";
 import { LS_SORT_OPTION } from "../../appUiState";
+import {
+  EDITOR_HIDDEN_TRANSLATE_Y_PX,
+  useEditorTabTransitionContext,
+} from "./editorTabTransition";
 
 const MainContent = React.lazy(() =>
   import("../MainContent/MainContent").then((module) => ({
@@ -104,9 +109,46 @@ export function TabContentRouter({
   isNowPlayingOpen,
 }: TabContentRouterProps) {
   const { t } = useTranslation();
+  const editorTransition = useEditorTabTransitionContext();
+  const isEditorTab = activeTab === TABS.audioEditor;
+  const [editorMounted, setEditorMounted] = React.useState(isEditorTab);
+  if (isEditorTab && !editorMounted) {
+    setEditorMounted(true);
+  }
+  const showEditor = editorMounted || isEditorTab;
+  const editorProgress = editorTransition
+    ? editorTransition.getProgress()
+    : isEditorTab
+      ? 1
+      : 0;
+  const editorY =
+    Math.round((editorProgress - 1) * EDITOR_HIDDEN_TRANSLATE_Y_PX * 1000) /
+    1000;
+  const editorStyle: React.CSSProperties = {
+    height: "100vh",
+    opacity: editorProgress,
+    transform: `translate3d(0, ${String(editorY)}px, 0)`,
+    visibility: editorProgress <= 0 && !isEditorTab ? "hidden" : "visible",
+    pointerEvents: isEditorTab && editorProgress > 0 ? "auto" : "none",
+  };
+  const attachEditorLayer = React.useCallback(
+    (element: HTMLDivElement | null) => {
+      editorTransition?.setEditorElement(element);
+    },
+    [editorTransition],
+  );
+  const tabLoadingFallback = (
+    <div
+      role="status"
+      aria-label={t("loading")}
+      className="flex-1 flex items-center justify-center"
+    >
+      <LoaderCircle className="animate-spin h-10 w-10 text-brand-text stroke-[1.5]" />
+    </div>
+  );
 
   return (
-    <>
+    <div className="relative flex-1 min-w-0 min-h-0 flex flex-col">
       {/* HomeTab stays mounted across tab switches (keep-alive): hiding
           it with display:none instead of unmounting prevents the
           refetch-on-remount churn of every home data load
@@ -121,99 +163,116 @@ export function TabContentRouter({
           activeTab === TABS.home ? "flex-1 min-h-0 flex flex-col" : "hidden"
         }
       >
-        <HomeTab
-          key={isLoggedIn ? "session-in" : "session-out"}
-          isActive={activeTab === TABS.home}
-          onPlay={(t: Track, c?: Track[]) => {
-            onPlayTrack(t, c);
-          }}
-          onOpenFolder={(id, name) => {
-            onOpenFolder(id, name);
-            onSwitchTab(TABS.myDrive);
-          }}
-          token={token}
-          userProfile={userProfile}
-          currentTrack={currentTrack}
-          isPlaying={isPlaying}
-          isNowPlayingOpen={isNowPlayingOpen}
-        />
-      </div>
-      {activeTab !== TABS.home &&
-        (activeTab === TABS.myDrive ? (
-          <MainContent
-            activeTab={activeTab}
-            onPlay={onPlayTrack}
-            isLoading={isLoading}
-            onOpenFolder={onOpenFolder}
-            onBack={onBack}
-            hasHistory={hasHistory}
-            folderHistory={folderHistory}
-            currentFolderName={currentFolderName}
-            currentFolderId={currentFolderId}
-            onBreadcrumbClick={onBreadcrumbClick}
-            token={token}
-            currentTrack={currentTrack}
-            isPlaying={isPlaying}
-            highlightedFileId={highlightedFileId}
-            onRefresh={() => {
-              /* No-op, sync runs in background */
-            }}
-            onRemoveItem={() => {
-              /* useLiveQuery handles UI updates automatically now */
-            }}
-            sortOption={sortOption}
-            isNowPlayingOpen={isNowPlayingOpen}
-            onSortChange={(val) => {
-              setSortOption(val);
-              try {
-                localStorage.setItem(LS_SORT_OPTION, val);
-              } catch (err) {
-                void captureError({
-                  level: "warn",
-                  source: "App",
-                  message: `sort-write-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
-                });
-              }
-            }}
-          />
-        ) : activeTab === TABS.likedSongs ? (
-          <LikedSongs
-            onPlay={(t: Track, c: Track[]) => {
-              onPlayTrack(t, c);
-            }}
-            currentTrack={currentTrack}
-          />
-        ) : activeTab.startsWith("playlist_") ? (
-          <PlaylistView
-            // Remount per playlist: playlist A → B must not keep A's header/
-            // tracks on screen (or let A's late load overwrite B's state).
-            key={activeTab}
-            playlistId={activeTab.replace("playlist_", "")}
+        <React.Suspense fallback={tabLoadingFallback}>
+          <HomeTab
+            key={isLoggedIn ? "session-in" : "session-out"}
+            isActive={activeTab === TABS.home}
             onPlay={(t: Track, c?: Track[]) => {
               onPlayTrack(t, c);
             }}
+            onOpenFolder={(id, name) => {
+              onOpenFolder(id, name);
+              onSwitchTab(TABS.myDrive);
+            }}
+            token={token}
+            userProfile={userProfile}
             currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            isNowPlayingOpen={isNowPlayingOpen}
           />
-        ) : activeTab === TABS.audioEditor ? (
-          <AudioEditorScreen token={token} />
-        ) : activeTab === TABS.settings ? (
-          <SettingsTab
-            theme={theme}
-            setTheme={setTheme}
-            minimizeToTray={minimizeToTray}
-            setMinimizeToTray={setMinimizeToTray}
-            setShowFolderSelection={setShowFolderSelection}
-            setShowTrashScreen={setShowTrashScreen}
-            configSync={configSync}
-            onRetryConfigSync={onRetryConfigSync}
-          />
-        ) : (
-          <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto flex items-center justify-center transition-colors duration-300">
-            <h1 className="text-2xl text-gray-500">
-              {t("common.coming_soon")}: {activeTab}
-            </h1>
-          </main>
-        ))}
-    </>
+        </React.Suspense>
+      </div>
+      {activeTab !== TABS.home && activeTab !== TABS.audioEditor ? (
+        <React.Suspense fallback={tabLoadingFallback}>
+          {activeTab === TABS.myDrive ? (
+            <MainContent
+              activeTab={activeTab}
+              onPlay={onPlayTrack}
+              isLoading={isLoading}
+              onOpenFolder={onOpenFolder}
+              onBack={onBack}
+              hasHistory={hasHistory}
+              folderHistory={folderHistory}
+              currentFolderName={currentFolderName}
+              currentFolderId={currentFolderId}
+              onBreadcrumbClick={onBreadcrumbClick}
+              token={token}
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
+              highlightedFileId={highlightedFileId}
+              onRefresh={() => {
+                /* No-op, sync runs in background */
+              }}
+              onRemoveItem={() => {
+                /* useLiveQuery handles UI updates automatically now */
+              }}
+              sortOption={sortOption}
+              isNowPlayingOpen={isNowPlayingOpen}
+              onSortChange={(val) => {
+                setSortOption(val);
+                try {
+                  localStorage.setItem(LS_SORT_OPTION, val);
+                } catch (err) {
+                  void captureError({
+                    level: "warn",
+                    source: "App",
+                    message: `sort-write-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
+                  });
+                }
+              }}
+            />
+          ) : activeTab === TABS.likedSongs ? (
+            <LikedSongs
+              onPlay={(t: Track, c: Track[]) => {
+                onPlayTrack(t, c);
+              }}
+              currentTrack={currentTrack}
+            />
+          ) : activeTab.startsWith("playlist_") ? (
+            <PlaylistView
+              // Remount per playlist: playlist A → B must not keep A's header/
+              // tracks on screen (or let A's late load overwrite B's state).
+              key={activeTab}
+              playlistId={activeTab.replace("playlist_", "")}
+              onPlay={(t: Track, c?: Track[]) => {
+                onPlayTrack(t, c);
+              }}
+              currentTrack={currentTrack}
+            />
+          ) : activeTab === TABS.settings ? (
+            <SettingsTab
+              theme={theme}
+              setTheme={setTheme}
+              minimizeToTray={minimizeToTray}
+              setMinimizeToTray={setMinimizeToTray}
+              setShowFolderSelection={setShowFolderSelection}
+              setShowTrashScreen={setShowTrashScreen}
+              configSync={configSync}
+              onRetryConfigSync={onRetryConfigSync}
+            />
+          ) : (
+            <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto flex items-center justify-center transition-colors duration-300">
+              <h1 className="text-2xl text-gray-500">
+                {t("common.coming_soon")}: {activeTab}
+              </h1>
+            </main>
+          )}
+        </React.Suspense>
+      ) : null}
+      {showEditor ? (
+        <div
+          ref={attachEditorLayer}
+          data-testid="editor-tab-layer"
+          aria-hidden={!isEditorTab}
+          inert={!isEditorTab}
+          className="absolute left-0 right-0 top-0 z-10 flex flex-col"
+          style={editorStyle}
+        >
+          <React.Suspense fallback={tabLoadingFallback}>
+            <AudioEditorScreen token={token} />
+          </React.Suspense>
+        </div>
+      ) : null}
+    </div>
   );
 }
