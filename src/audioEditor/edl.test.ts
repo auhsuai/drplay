@@ -51,6 +51,36 @@ describe("EDL commands apply/revert", () => {
     expect(soloed.tracks[0]?.muted).toBe(true);
   });
 
+  it("keeps mute and solo mutually exclusive on the same track", () => {
+    const base = sampleEdl();
+    const soloed = setTrackSoloCommand("t1", true).apply(base);
+    expect(soloed.tracks[0]).toMatchObject({ muted: false, solo: true });
+    const muted = setTrackMutedCommand("t1", true).apply(soloed);
+    expect(muted.tracks[0]).toMatchObject({ muted: true, solo: false });
+    const soloAgain = setTrackSoloCommand("t1", true).apply(muted);
+    expect(soloAgain.tracks[0]).toMatchObject({ muted: false, solo: true });
+    const unsolo = setTrackSoloCommand("t1", false).apply(soloAgain);
+    expect(unsolo.tracks[0]).toMatchObject({ muted: false, solo: false });
+    const unmuted = setTrackMutedCommand("t1", false).apply(muted);
+    expect(unmuted.tracks[0]).toMatchObject({ muted: false, solo: false });
+  });
+
+  it("keeps other tracks' solo and mute intact when toggling a track", () => {
+    let edl = sampleEdl();
+    edl = setTrackSoloCommand("t1", true).apply(edl);
+    edl = setTrackSoloCommand("t2", true).apply(edl);
+    expect(edl.tracks.map((t) => t.solo)).toEqual([true, true]);
+    const muted1 = setTrackMutedCommand("t1", true).apply(edl);
+    expect(muted1.tracks[0]).toMatchObject({ muted: true, solo: false });
+    expect(muted1.tracks[1]).toMatchObject({ muted: false, solo: true });
+    const solo1Again = setTrackSoloCommand("t1", true).apply(muted1);
+    expect(solo1Again.tracks[0]).toMatchObject({ muted: false, solo: true });
+    expect(solo1Again.tracks[1]).toMatchObject({ muted: false, solo: true });
+    const muted2 = setTrackMutedCommand("t2", true).apply(solo1Again);
+    expect(muted2.tracks[0]).toMatchObject({ muted: false, solo: true });
+    expect(muted2.tracks[1]).toMatchObject({ muted: true, solo: false });
+  });
+
   it("selects a track", () => {
     const before = sampleEdl();
     const after = selectTrackCommand("t2").apply(before);
@@ -71,6 +101,43 @@ describe("UndoStack", () => {
     expect(stack.canUndo).toBe(false);
     const redone = stack.redo(s0);
     expect(redone).toEqual(s1);
+  });
+
+  it("undoes and redoes mute/solo exclusivity as one command", () => {
+    const stack = new UndoStack();
+    const s0 = sampleEdl();
+    const soloed = stack.execute(s0, setTrackSoloCommand("t1", true));
+    const muted = stack.execute(soloed, setTrackMutedCommand("t1", true));
+    expect(muted.tracks[0]).toMatchObject({ muted: true, solo: false });
+
+    const undoneMute = stack.undo(muted);
+    expect(undoneMute).toEqual(soloed);
+    expect(undoneMute.tracks[0]).toMatchObject({ muted: false, solo: true });
+
+    const redoneMute = stack.redo(undoneMute);
+    expect(redoneMute.tracks[0]).toMatchObject({ muted: true, solo: false });
+
+    const unmuted = stack.execute(
+      redoneMute,
+      setTrackMutedCommand("t1", false),
+    );
+    expect(unmuted.tracks[0]).toMatchObject({ muted: false, solo: false });
+    expect(stack.undo(unmuted).tracks[0]).toMatchObject({
+      muted: true,
+      solo: false,
+    });
+
+    const reset = sampleEdl();
+    const mutedFirst = stack.execute(reset, setTrackMutedCommand("t1", true));
+    const soloedNext = stack.execute(
+      mutedFirst,
+      setTrackSoloCommand("t1", true),
+    );
+    expect(soloedNext.tracks[0]).toMatchObject({ muted: false, solo: true });
+    expect(stack.undo(soloedNext).tracks[0]).toMatchObject({
+      muted: true,
+      solo: false,
+    });
   });
 
   it("clears redo history on a new command", () => {

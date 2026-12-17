@@ -127,6 +127,55 @@ describe("AudioEditorScreen workspace", () => {
     );
   });
 
+  it("keeps mute and solo exclusive per track with undo and redo", async () => {
+    const user = userEvent.setup();
+    render(<AudioEditorScreen />);
+    const mute271 = screen.getByRole("button", { name: "Mute 271_dub" });
+    const solo271 = screen.getByRole("button", { name: "Solo 271_dub" });
+
+    await user.click(solo271);
+    expect(solo271).toHaveAttribute("aria-pressed", "true");
+    expect(mute271).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(mute271);
+    expect(mute271).toHaveAttribute("aria-pressed", "true");
+    expect(solo271).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(mute271);
+    expect(mute271).toHaveAttribute("aria-pressed", "false");
+    expect(solo271).toHaveAttribute("aria-pressed", "false");
+
+    dispatchKey("z", { ctrlKey: true });
+    expect(mute271).toHaveAttribute("aria-pressed", "true");
+    expect(solo271).toHaveAttribute("aria-pressed", "false");
+
+    dispatchKey("z", { ctrlKey: true });
+    expect(mute271).toHaveAttribute("aria-pressed", "false");
+    expect(solo271).toHaveAttribute("aria-pressed", "true");
+
+    dispatchKey("Z", { ctrlKey: true, shiftKey: true });
+    expect(mute271).toHaveAttribute("aria-pressed", "true");
+    expect(solo271).toHaveAttribute("aria-pressed", "false");
+
+    const solo272 = screen.getByRole("button", { name: "Solo 272_dub" });
+    const solo273 = screen.getByRole("button", { name: "Solo 273_dub" });
+    const mute273 = screen.getByRole("button", { name: "Mute 273_dub" });
+    await user.click(solo271);
+    expect(mute271).toHaveAttribute("aria-pressed", "false");
+    expect(solo271).toHaveAttribute("aria-pressed", "true");
+    await user.click(solo272);
+    await user.click(solo273);
+    expect(solo272).toHaveAttribute("aria-pressed", "true");
+    expect(solo273).toHaveAttribute("aria-pressed", "true");
+    expect(mute273).toHaveAttribute("aria-pressed", "false");
+
+    await user.click(mute271);
+    expect(mute271).toHaveAttribute("aria-pressed", "true");
+    expect(solo271).toHaveAttribute("aria-pressed", "false");
+    expect(solo272).toHaveAttribute("aria-pressed", "true");
+    expect(solo273).toHaveAttribute("aria-pressed", "true");
+  });
+
   it("updates the volume dB readout from the purple slider", () => {
     render(<AudioEditorScreen />);
     const slider = screen.getByRole("slider", { name: "Volume 271_dub" });

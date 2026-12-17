@@ -55,6 +55,20 @@ export interface Edl {
   selectedClipIds: string[];
 }
 
+export interface TrackMuteSolo {
+  muted: boolean;
+  solo: boolean;
+}
+
+/**
+ * A track is muted or soloed, never both. Legacy data with both set keeps
+ * mute (mute silently wins at playback/export).
+ */
+export function normalizeTrackMuteSolo<T extends TrackMuteSolo>(track: T): T {
+  if (!track.muted || !track.solo) return track;
+  return { ...track, solo: false };
+}
+
 export interface EdlCommand {
   id: string;
   label: string;
@@ -118,18 +132,28 @@ export function setTrackMutedCommand(
   trackId: string,
   muted: boolean,
 ): EdlCommand {
-  let previous = false;
+  let previous: TrackMuteSolo | null = null;
   return {
     id: `track-muted:${trackId}`,
     label: `${muted ? "Mute" : "Unmute"} ${trackId}`,
     apply(edl) {
-      previous = edl.tracks.find((t) => t.id === trackId)?.muted ?? false;
-      return updateTrack(edl, trackId, (track) => ({ ...track, muted }));
+      const track = edl.tracks.find((t) => t.id === trackId);
+      previous = track ? { muted: track.muted, solo: track.solo } : null;
+      return updateTrack(edl, trackId, (track) =>
+        normalizeTrackMuteSolo({
+          ...track,
+          muted,
+          solo: muted ? false : track.solo,
+        }),
+      );
     },
     revert(edl) {
+      if (previous === null) return edl;
+      const restore = previous;
       return updateTrack(edl, trackId, (track) => ({
         ...track,
-        muted: previous,
+        muted: restore.muted,
+        solo: restore.solo,
       }));
     },
   };
@@ -139,18 +163,28 @@ export function setTrackSoloCommand(
   trackId: string,
   solo: boolean,
 ): EdlCommand {
-  let previous = false;
+  let previous: TrackMuteSolo | null = null;
   return {
     id: `track-solo:${trackId}`,
     label: `${solo ? "Solo" : "Unsolo"} ${trackId}`,
     apply(edl) {
-      previous = edl.tracks.find((t) => t.id === trackId)?.solo ?? false;
-      return updateTrack(edl, trackId, (track) => ({ ...track, solo }));
+      const track = edl.tracks.find((t) => t.id === trackId);
+      previous = track ? { muted: track.muted, solo: track.solo } : null;
+      return updateTrack(edl, trackId, (track) =>
+        normalizeTrackMuteSolo({
+          ...track,
+          solo,
+          muted: solo ? false : track.muted,
+        }),
+      );
     },
     revert(edl) {
+      if (previous === null) return edl;
+      const restore = previous;
       return updateTrack(edl, trackId, (track) => ({
         ...track,
-        solo: previous,
+        muted: restore.muted,
+        solo: restore.solo,
       }));
     },
   };

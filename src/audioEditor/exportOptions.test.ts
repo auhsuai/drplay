@@ -294,4 +294,29 @@ describe("export render request", () => {
     });
     expect(stereo.options).not.toHaveProperty("channelMatrix");
   });
+
+  it("normalizes legacy mute+solo tracks in the export render request (mute wins)", () => {
+    const edl: Edl = {
+      sampleRate: 48000,
+      selectedTrackId: null,
+      selectedClipIds: [],
+      tracks: [
+        {
+          id: "legacy",
+          name: "legacy",
+          volumeDb: -6,
+          muted: true,
+          solo: true,
+        },
+      ],
+      clips: [],
+    };
+    const request = buildExportRenderRequest(edl, baseSettings({}));
+    expect(request.config.tracks[0]).toMatchObject({
+      id: "legacy",
+      volumeDb: -6,
+      muted: true,
+      solo: false,
+    });
+  });
 });

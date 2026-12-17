@@ -5,6 +5,7 @@ import {
   projectDurationFrames,
 } from "./project";
 import { applyTrackSetup } from "./editing";
+import type { Edl } from "./edl";
 import type { OpenSourceInfo } from "./native";
 import type { EpisodeFile } from "./episodeScan";
 
@@ -107,6 +108,46 @@ describe("real episode -> EDL", () => {
     const bottom = cfg.clips.find((c) => c.sourceId === "dub-id");
     expect(bottom?.sourceSampleRate).toBe(48000);
     expect(projectDurationFrames(edl)).toBe(192000n);
+  });
+
+  it("normalizes legacy mute+solo tracks in engine config (mute wins)", () => {
+    const edl: Edl = {
+      sampleRate: 48000,
+      selectedTrackId: "legacy",
+      selectedClipIds: [],
+      tracks: [
+        {
+          id: "legacy",
+          name: "legacy",
+          volumeDb: -3,
+          muted: true,
+          solo: true,
+        },
+        {
+          id: "solo",
+          name: "solo",
+          volumeDb: 0,
+          muted: false,
+          solo: true,
+        },
+      ],
+      clips: [],
+    };
+    const cfg = buildEngineConfig(edl);
+    expect(cfg.tracks[0]).toEqual({
+      id: "legacy",
+      volumeDb: -3,
+      muted: true,
+      solo: false,
+      channels: 0,
+    });
+    expect(cfg.tracks[1]).toEqual({
+      id: "solo",
+      volumeDb: 0,
+      muted: false,
+      solo: true,
+      channels: 0,
+    });
   });
 
   it("converts the source track format to the dub format on load (matchSource)", () => {

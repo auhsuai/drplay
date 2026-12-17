@@ -849,6 +849,66 @@ describe("project autosave and restore", () => {
     });
   });
 
+  it("normalizes a legacy restored project with mute+solo to mute-only in UI and engine config", async () => {
+    installRestoreFixtures();
+    const legacyDoc = JSON.parse(
+      (loadProjectResponse as { content: string }).content,
+    ) as {
+      edl: { tracks: Array<{ id: string; muted: boolean; solo: boolean }> };
+    };
+    const dubTrack = legacyDoc.edl.tracks.find(
+      (track) => track.id === "dub-dub-271",
+    );
+    if (!dubTrack) throw new Error("missing dub track");
+    dubTrack.muted = true;
+    dubTrack.solo = true;
+    loadProjectResponse = {
+      ...(loadProjectResponse as Record<string, unknown>),
+      content: JSON.stringify(legacyDoc),
+      source: "backup",
+      recovered: true,
+      mainCorrupted: true,
+      error: "primary project file was corrupt; loaded backup",
+    };
+    stubDriveMetadata(okMetadata);
+
+    render(<AudioEditorScreen token="test-token" />);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("editor-track-dub-dub-271"),
+      ).toBeInTheDocument();
+    });
+    expect(
+      readState().tracks.find((track) => track.id === "dub-dub-271"),
+    ).toMatchObject({ muted: true, solo: false });
+    expect(
+      screen.getByRole("button", { name: "Mute 271_dub" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      screen.getByRole("button", { name: "Solo 271_dub" }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("editor-track-dub-dub-271")).toHaveAttribute(
+      "data-level",
+      "muted",
+    );
+    await waitFor(() => {
+      const configureCalls = invokeMock.mock.calls.filter(
+        ([cmd]) => cmd === "audio_editor_engine_configure",
+      );
+      expect(configureCalls.length).toBeGreaterThan(0);
+      const config = (
+        configureCalls[configureCalls.length - 1]?.[1] as {
+          config: {
+            tracks: Array<{ id: string; muted: boolean; solo: boolean }>;
+          };
+        }
+      ).config;
+      expect(
+        config.tracks.find((track) => track.id === "dub-dub-271"),
+      ).toMatchObject({ muted: true, solo: false });
+    });
+  });
+
   it("reports changed/deleted Drive sources clearly without using cached copies", async () => {
     installRestoreFixtures();
     stubDriveMetadata((id) => {

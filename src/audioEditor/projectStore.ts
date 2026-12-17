@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AudioFormatInfo, Clip, Edl, Track } from "./edl";
+import {
+  normalizeTrackMuteSolo,
+  type AudioFormatInfo,
+  type Clip,
+  type Edl,
+  type Track,
+} from "./edl";
 import { validateEdl } from "./editing";
 import type { Frame, FrameTimelineView } from "./timeline";
 import { DRIVE_FILES_URL, authHeaders } from "../utils/driveFiles";
@@ -298,12 +304,16 @@ function parseFormat(value: unknown, what: string): SerializedFormatInfo {
 function parseTrack(value: unknown, index: number): SerializedTrack {
   const what = `edl.tracks[${String(index)}]`;
   const rec = asRecord(value, what);
+  const muteSolo = normalizeTrackMuteSolo({
+    muted: asBoolean(rec.muted, `${what}.muted`),
+    solo: asBoolean(rec.solo, `${what}.solo`),
+  });
   return {
     id: asString(rec.id, `${what}.id`),
     name: asString(rec.name, `${what}.name`),
     volumeDb: asFiniteNumber(rec.volumeDb, `${what}.volumeDb`),
-    muted: asBoolean(rec.muted, `${what}.muted`),
-    solo: asBoolean(rec.solo, `${what}.solo`),
+    muted: muteSolo.muted,
+    solo: muteSolo.solo,
     ...(rec.format !== undefined
       ? { format: parseFormat(rec.format, `${what}.format`) }
       : {}),
@@ -457,14 +467,17 @@ function deserializeFormat(info: SerializedFormatInfo): AudioFormatInfo {
 
 /** Convert a validated document back to live EDL/view state (selection-safe). */
 export function projectDocumentToState(doc: ProjectDocument): ProjectState {
-  const tracks: Track[] = doc.edl.tracks.map((track) => ({
-    id: track.id,
-    name: track.name,
-    volumeDb: track.volumeDb,
-    muted: track.muted,
-    solo: track.solo,
-    ...(track.format ? { format: deserializeFormat(track.format) } : {}),
-  }));
+  const tracks: Track[] = doc.edl.tracks.map((track) => {
+    const muteSolo = normalizeTrackMuteSolo(track);
+    return {
+      id: track.id,
+      name: track.name,
+      volumeDb: track.volumeDb,
+      muted: muteSolo.muted,
+      solo: muteSolo.solo,
+      ...(track.format ? { format: deserializeFormat(track.format) } : {}),
+    };
+  });
   const clips: Clip[] = doc.edl.clips.map((clip) => ({
     id: clip.id,
     name: clip.name,

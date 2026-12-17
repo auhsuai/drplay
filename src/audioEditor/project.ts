@@ -1,4 +1,10 @@
-import type { Clip, Edl, Track, AudioFormatInfo } from "./edl";
+import {
+  normalizeTrackMuteSolo,
+  type Clip,
+  type Edl,
+  type Track,
+  type AudioFormatInfo,
+} from "./edl";
 import type { Frame } from "./timeline";
 import type { OpenSourceInfo } from "./native";
 import type { EpisodeFile } from "./episodeScan";
@@ -228,16 +234,19 @@ export function buildEngineConfig(edl: Edl): EngineConfig {
   }
   return {
     sampleRate: edl.sampleRate,
-    tracks: edl.tracks.map((track) => ({
-      id: track.id,
-      volumeDb: track.volumeDb,
-      muted: track.muted,
-      solo: track.solo,
-      channels:
-        track.format?.channels && track.format.channels > 0
-          ? track.format.channels
-          : 0,
-    })),
+    tracks: edl.tracks.map((track) => {
+      const muteSolo = normalizeTrackMuteSolo(track);
+      return {
+        id: track.id,
+        volumeDb: track.volumeDb,
+        muted: muteSolo.muted,
+        solo: muteSolo.solo,
+        channels:
+          track.format?.channels && track.format.channels > 0
+            ? track.format.channels
+            : 0,
+      };
+    }),
     clips,
     formantCompensation: DEFAULT_FORMANT_COMPENSATION,
     stretchPreset: DEFAULT_STRETCH_PRESET,

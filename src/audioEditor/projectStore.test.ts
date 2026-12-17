@@ -186,6 +186,85 @@ describe("project document serialization", () => {
     });
   });
 
+  it("normalizes legacy mute+solo tracks to mute-only on parse and restore", async () => {
+    const doc = createProjectDocument({
+      savedAt: 1,
+      episode: null,
+      edl: sampleEdl(),
+      view: { framesPerPixel: 600, viewStartFrame: 0n },
+      playheadFrame: 0n,
+      selection: null,
+    });
+    const legacy = JSON.parse(JSON.stringify(doc)) as ProjectDocument;
+    const legacyTrack = legacy.edl.tracks[0];
+    if (!legacyTrack) throw new Error("missing track");
+    legacyTrack.muted = true;
+    legacyTrack.solo = true;
+    legacyTrack.volumeDb = -7;
+    const raw = JSON.stringify(legacy);
+
+    const parsed = parseProjectDocument(raw);
+    expect(parsed.edl.tracks[0]).toMatchObject({
+      muted: true,
+      solo: false,
+      volumeDb: -7,
+    });
+    expect(parsed.edl.tracks[1]).toMatchObject({ muted: true, solo: false });
+    expect(parsed.edl.tracks[0]?.format).toMatchObject({ md5: "ABC123" });
+
+    const state = projectDocumentToState(parsed);
+    expect(state.edl.tracks[0]).toMatchObject({
+      muted: true,
+      solo: false,
+      volumeDb: -7,
+    });
+    expect(state.edl.clips).toHaveLength(2);
+    expect(state.edl.clips[0]?.stretch).toBe(1.25);
+
+    // Direct conversion of an unnormalized legacy document also normalizes.
+    const direct = projectDocumentToState(legacy);
+    expect(direct.edl.tracks[0]).toMatchObject({ muted: true, solo: false });
+    expect(direct.edl.tracks[0]?.volumeDb).toBe(-7);
+
+    invokeMock.mockResolvedValueOnce({
+      content: raw,
+      source: "main",
+      recovered: false,
+      mainCorrupted: false,
+      error: null,
+    });
+    const mainLoaded = await loadProjectDocument();
+    expect(mainLoaded.status).toBe("loaded");
+    if (mainLoaded.status === "loaded") {
+      expect(mainLoaded.doc.edl.tracks[0]).toMatchObject({
+        muted: true,
+        solo: false,
+      });
+      expect(
+        projectDocumentToState(mainLoaded.doc).edl.tracks[0],
+      ).toMatchObject({ muted: true, solo: false });
+    }
+
+    invokeMock.mockResolvedValueOnce({
+      content: raw,
+      source: "backup",
+      recovered: true,
+      mainCorrupted: true,
+      error: "primary project file was corrupt; loaded backup",
+    });
+    const backupLoaded = await loadProjectDocument();
+    expect(backupLoaded.status).toBe("loaded");
+    if (backupLoaded.status === "loaded") {
+      expect(backupLoaded.doc.edl.tracks[0]).toMatchObject({
+        muted: true,
+        solo: false,
+      });
+      expect(
+        projectDocumentToState(backupLoaded.doc).edl.tracks[0],
+      ).toMatchObject({ muted: true, solo: false });
+    }
+  });
+
   it("saves and loads through backend commands and reports backup recovery", async () => {
     const doc = createProjectDocument({
       savedAt: 5,
