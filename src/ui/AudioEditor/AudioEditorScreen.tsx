@@ -106,6 +106,10 @@ import {
   proposeDashboardSettingsFromFormat,
 } from "../../audioEditor/exportOptions";
 import { exportArtifactToDrive } from "../../audioEditor/exportFlow";
+import {
+  dispatchEpisodeStatus,
+  getEpisodeStatus,
+} from "../../audioEditor/episodeStatus";
 import { UploadConflictDialog } from "../MainContent/components/upload/UploadConflictDialog";
 import type {
   EpisodeDriveFile,
@@ -131,6 +135,25 @@ const ENGINE_POLL_INTERVAL_MS = 200;
 const ENGINE_FIRST_POLL_DELAY_MS = 120;
 const PEAK_BUILD_BATCH = 4;
 const AUTOSAVE_DEBOUNCE_MS = 400;
+
+// Editable content fingerprint: volumeDb is monitoring-only, and selection /
+// playhead / view live outside this projection.
+function editableContentSignature(edl: Edl): string {
+  return JSON.stringify(
+    {
+      sampleRate: edl.sampleRate,
+      tracks: edl.tracks.map((track) => ({ ...track, volumeDb: 0 })),
+      clips: edl.clips,
+    },
+    (_key, value: unknown) =>
+      typeof value === "bigint" ? value.toString() : value,
+  );
+}
+
+interface ExportBaseline {
+  signature: string;
+  clean: boolean;
+}
 const EMPTY_TRACK_LEVELS: Record<string, number> = {};
 
 interface AudioEditorScreenProps {
@@ -303,6 +326,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const activeProjectRef = useRef(false);
   const autosaveReadyRef = useRef(false);
   const autosaveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const exportBaselineRef = useRef<ExportBaseline | null>(null);
 
   const sourceRuntime = useMemo(() => toSourceRuntime(sources), [sources]);
 
@@ -476,12 +500,27 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     [prioritizeDownloadsAt],
   );
 
+  const syncEpisodeStatusForEdl = useCallback((next: Edl) => {
+    const episode = episodeNumberRef.current;
+    if (episode === null) return;
+    const baseline = exportBaselineRef.current;
+    if (
+      baseline !== null &&
+      editableContentSignature(next) === baseline.signature
+    ) {
+      if (baseline.clean) dispatchEpisodeStatus(episode, "REVERT");
+      return;
+    }
+    dispatchEpisodeStatus(episode, "EDIT");
+  }, []);
+
   const runCommand = useCallback(
-    (command: EdlCommand) => {
+    (command: EdlCommand, countsAsEdit: boolean = true) => {
       try {
         const next = undoStack.execute(edlRef.current, command);
         edlRef.current = next;
         setEdl(next);
+        if (countsAsEdit) syncEpisodeStatusForEdl(next);
       } catch (err) {
         void captureError({
           level: "warn",
@@ -491,7 +530,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         showErrorToast("Edit failed: invalid edit state");
       }
     },
-    [undoStack],
+    [syncEpisodeStatusForEdl, undoStack],
   );
 
   const applyEdit = useCallback(
@@ -504,6 +543,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         const next = undoStack.execute(edlRef.current, command);
         edlRef.current = next;
         setEdl(next);
+        syncEpisodeStatusForEdl(next);
         if (
           (label === "Stretch clip" || label === "Pitch and speed") &&
           next.clips.some(
@@ -523,7 +563,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         showErrorToast("Edit failed: invalid edit state");
       }
     },
-    [pauseRealPlayback, undoStack],
+    [pauseRealPlayback, syncEpisodeStatusForEdl, undoStack],
   );
 
   const handleSelectClips = useCallback(
@@ -970,6 +1010,15 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       activeProjectRef.current = true;
       autosaveReadyRef.current = true;
       setAutosaveReady(true);
+      exportBaselineRef.current = {
+        signature: editableContentSignature(nextEdl),
+        clean: true,
+      };
+      // Defer past the dashboard unmount triggered when the episode opens.
+      const openedEpisode = entry.episode;
+      setTimeout(() => {
+        dispatchEpisodeStatus(openedEpisode, "OPEN");
+      }, 0);
     } catch (err) {
       if (isSignalAborted(controller.signal)) return;
       const message = err instanceof Error ? err.message : String(err);
@@ -1039,6 +1088,12 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       selectionRef.current = state.selection;
       setSelection(state.selection);
       episodeNumberRef.current = doc.episode;
+      const restoredStatus =
+        doc.episode === null ? "unopened" : getEpisodeStatus(doc.episode);
+      exportBaselineRef.current = {
+        signature: editableContentSignature(state.edl),
+        clean: restoredStatus === "opened" || restoredStatus === "exported",
+      };
       undoStack.clear();
       clipboardRef.current = { items: [] };
       setSplitToolActive(false);
@@ -1306,6 +1361,17 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         parentId: exportFolderId,
       });
       if (outcome.status === "uploaded") {
+        dispatchEpisodeStatus(episode, "EXPORT_CONFIRMED");
+        if (episodeNumberRef.current === episode) {
+          const exportedSignature = editableContentSignature(currentEdl);
+          exportBaselineRef.current = {
+            signature: exportedSignature,
+            clean: true,
+          };
+          if (editableContentSignature(edlRef.current) !== exportedSignature) {
+            dispatchEpisodeStatus(episode, "EDIT");
+          }
+        }
         const clipped =
           artifact.clippedSamples > 0
             ? ` (${String(artifact.clippedSamples)} samples clipped)`
@@ -1534,6 +1600,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           const next = undoStack.undo(edlRef.current);
           edlRef.current = next;
           setEdl(next);
+          syncEpisodeStatusForEdl(next);
           break;
         }
         case "redo": {
@@ -1541,6 +1608,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           const next = undoStack.redo(edlRef.current);
           edlRef.current = next;
           setEdl(next);
+          syncEpisodeStatusForEdl(next);
           break;
         }
         case "split-clip": {
@@ -1736,6 +1804,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     resampleTrackTarget,
     runExport,
     undoStack,
+    syncEpisodeStatusForEdl,
     togglePlayback,
     pauseRealPlayback,
     startRealPlayback,
@@ -1889,7 +1958,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           onSelectClips={handleSelectClips}
           onApplyEdit={applyEdit}
           onVolumeChange={(trackId, volumeDb) => {
-            runCommand(setTrackVolumeCommand(trackId, volumeDb));
+            runCommand(setTrackVolumeCommand(trackId, volumeDb), false);
           }}
           onToggleMute={(trackId, muted) => {
             runCommand(setTrackMutedCommand(trackId, muted));

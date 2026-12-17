@@ -66,6 +66,10 @@ vi.mock("../../audioEditor/episodeScan", async (importOriginal) => {
 });
 
 import { AudioEditorScreen } from "./AudioEditorScreen";
+import {
+  getEpisodeStatus,
+  resetEpisodeStatusStoreForTests,
+} from "../../audioEditor/episodeStatus";
 
 function base64(buf: ArrayBuffer): string {
   const bytes = new Uint8Array(buf);
@@ -153,6 +157,7 @@ async function openCachedEpisode(): Promise<void> {
 describe("AudioEditorScreen real episode loading", () => {
   beforeEach(() => {
     localStorage.clear();
+    resetEpisodeStatusStoreForTests();
     invokeMock.mockReset();
     exportArtifactToDriveMock.mockReset();
     exportArtifactToDriveMock.mockResolvedValue({
@@ -300,6 +305,7 @@ describe("AudioEditorScreen real episode loading", () => {
 
   afterEach(() => {
     cleanup();
+    resetEpisodeStatusStoreForTests();
     vi.clearAllMocks();
   });
 
@@ -527,6 +533,83 @@ describe("AudioEditorScreen real episode loading", () => {
     await waitFor(() => {
       expect(exportArtifactToDriveMock).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("tracks episode status from real open, edit, undo/redo and Drive-confirmed export events", async () => {
+    saveDashboardSettings({
+      ...loadDashboardSettings(),
+      sourceFolderId: "src-folder",
+      dubFolderId: "dub-folder",
+      exportFolderId: "out-folder",
+    });
+    await openCachedEpisode();
+    await waitFor(() => {
+      expect(getEpisodeStatus(271)).toBe("opened");
+    });
+
+    // Monitoring volume slider is not an edit.
+    const slider = screen.getAllByRole("slider")[0];
+    if (!slider) throw new Error("volume slider missing");
+    fireEvent.change(slider, { target: { value: "-6" } });
+    expect(getEpisodeStatus(271)).toBe("opened");
+
+    // Selection alone is not an edit; duplicate is.
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    expect(getEpisodeStatus(271)).toBe("opened");
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    expect(getEpisodeStatus(271)).toBe("edited");
+
+    // Undo back to baseline reverts to opened; redo edits again.
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(getEpisodeStatus(271)).toBe("opened");
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true, shiftKey: true });
+    expect(getEpisodeStatus(271)).toBe("edited");
+
+    // Drive-confirmed export promotes to exported.
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await waitFor(() => {
+      expect(getEpisodeStatus(271)).toBe("exported");
+    });
+
+    // Editing after export goes to edited_after_export; undo returns to exported.
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    expect(getEpisodeStatus(271)).toBe("edited_after_export");
+    fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    expect(getEpisodeStatus(271)).toBe("exported");
+  });
+
+  it("keeps the previous status when export fails or is skipped", async () => {
+    saveDashboardSettings({
+      ...loadDashboardSettings(),
+      sourceFolderId: "src-folder",
+      dubFolderId: "dub-folder",
+      exportFolderId: "out-folder",
+    });
+    await openCachedEpisode();
+    await waitFor(() => {
+      expect(getEpisodeStatus(271)).toBe("opened");
+    });
+    fireEvent.keyDown(window, { key: "a", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "d", ctrlKey: true });
+    expect(getEpisodeStatus(271)).toBe("edited");
+
+    exportArtifactToDriveMock.mockRejectedValueOnce(new Error("drive down"));
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await waitFor(() => {
+      expect(exportArtifactToDriveMock).toHaveBeenCalledTimes(1);
+    });
+    expect(getEpisodeStatus(271)).toBe("edited");
+
+    exportArtifactToDriveMock.mockResolvedValueOnce({
+      status: "skipped",
+      reason: "duplicate-name",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    await waitFor(() => {
+      expect(exportArtifactToDriveMock).toHaveBeenCalledTimes(2);
+    });
+    expect(getEpisodeStatus(271)).toBe("edited");
   });
 
   it("syncs source clip refcounts on load, delete and undo", async () => {

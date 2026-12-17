@@ -40,6 +40,10 @@ import {
   type DashboardSettings,
 } from "../../audioEditor/settings";
 import type { EpisodeDriveFile } from "../../audioEditor/episodeScan";
+import {
+  dispatchEpisodeStatus,
+  resetEpisodeStatusStoreForTests,
+} from "../../audioEditor/episodeStatus";
 import { AudioEditorDashboard } from "./AudioEditorDashboard";
 import { clearEpisodeDurationCache } from "./useEpisodeDuration";
 
@@ -175,6 +179,7 @@ function mockDurations(durations: Record<string, CachedMetadata | Error>) {
 describe("AudioEditorDashboard episode columns and durations", () => {
   beforeEach(() => {
     localStorage.clear();
+    resetEpisodeStatusStoreForTests();
     fetchWithAuthMock.mockReset();
     getTrackMetadataMock.mockReset();
     clearEpisodeDurationCache();
@@ -182,6 +187,7 @@ describe("AudioEditorDashboard episode columns and durations", () => {
 
   afterEach(() => {
     cleanup();
+    resetEpisodeStatusStoreForTests();
   });
 
   it("renders one row per episode with source and dub names and exact durations", async () => {
@@ -355,6 +361,46 @@ describe("AudioEditorDashboard episode columns and durations", () => {
       ),
     ).toBeInTheDocument();
     expect(getTrackMetadataMock).not.toHaveBeenCalled();
+  });
+
+  it("shows the four episode status icons and updates when the store changes", () => {
+    dispatchEpisodeStatus(271, "OPEN");
+    dispatchEpisodeStatus(272, "OPEN");
+    dispatchEpisodeStatus(272, "EDIT");
+    dispatchEpisodeStatus(273, "OPEN");
+    dispatchEpisodeStatus(273, "EXPORT_CONFIRMED");
+    render(
+      <AudioEditorDashboard
+        settings={makeSettings("", "")}
+        onChange={() => {}}
+        token={TOKEN}
+      />,
+    );
+
+    const status271 = screen.getByTestId("episode-status-271");
+    const status272 = screen.getByTestId("episode-status-272");
+    const status273 = screen.getByTestId("episode-status-273");
+    const status274 = screen.getByTestId("episode-status-274");
+    expect(status271).toHaveAttribute("data-status", "opened");
+    expect(status271).toHaveAttribute("aria-label", "Opened");
+    expect(status272).toHaveAttribute("data-status", "editing");
+    expect(status272).toHaveAttribute("aria-label", "Edited");
+    expect(status273).toHaveAttribute("data-status", "exported");
+    expect(status273).toHaveAttribute("aria-label", "Exported");
+    expect(status274).toHaveAttribute("data-status", "unopened");
+    expect(status274).toHaveAttribute("aria-label", "Unopened");
+    expect(status271.querySelector("svg")).not.toBeNull();
+    expect(status272.querySelector("svg")).not.toBeNull();
+    expect(status273.querySelector("svg")).not.toBeNull();
+    expect(status274.querySelector("svg")).not.toBeNull();
+
+    act(() => {
+      dispatchEpisodeStatus(274, "OPEN");
+    });
+    expect(screen.getByTestId("episode-status-274")).toHaveAttribute(
+      "data-status",
+      "opened",
+    );
   });
 
   it("keeps the row click opening the episode with source and dub files", async () => {

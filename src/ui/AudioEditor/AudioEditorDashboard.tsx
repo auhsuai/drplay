@@ -4,10 +4,19 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { Check, FolderOpen, X } from "lucide-react";
+import {
+  Check,
+  Circle,
+  CircleCheck,
+  CircleX,
+  Droplets,
+  FolderOpen,
+  X,
+} from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { OptionDropdown } from "../components/OptionDropdown";
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
@@ -40,6 +49,13 @@ import {
   sampleRateOptionsForFormat,
 } from "../../audioEditor/exportOptions";
 import { SAMPLE_EPISODES } from "../../audioEditor/sampleProject";
+import {
+  episodeVisualStatus,
+  getEpisodeStatusSnapshot,
+  subscribeEpisodeStatus,
+  type EpisodeStatusState,
+  type EpisodeVisualStatus,
+} from "../../audioEditor/episodeStatus";
 import {
   groupEpisodes,
   isSelectableEpisode,
@@ -160,6 +176,10 @@ export function AudioEditorDashboard({
       : active.channels === "stereo"
         ? 2
         : active.customChannelCount;
+  const statusSnapshot = useSyncExternalStore(
+    subscribeEpisodeStatus,
+    getEpisodeStatusSnapshot,
+  );
   const [realEpisodes, setRealEpisodes] = useState<EpisodeEntry[] | null>(null);
   const [scannedAt, setScannedAt] = useState<number | null>(null);
   const [isScanning, setIsScanning] = useState(false);
@@ -453,6 +473,9 @@ export function AudioEditorDashboard({
                     >
                       <EpisodeRow
                         row={row}
+                        status={
+                          statusSnapshot[String(row.episode)] ?? "unopened"
+                        }
                         token={token}
                         isLast={virtualRow.index === episodeRows.length - 1}
                         onOpenEpisode={onOpenEpisode}
@@ -715,13 +738,52 @@ function sideIssueLabel(entry: EpisodeEntry | null, side: EpisodeSide): string {
   return episodeIssueLabel(missing);
 }
 
+const EPISODE_STATUS_PRESENTATION: Record<
+  EpisodeVisualStatus,
+  { label: string; className: string; Icon: typeof Circle }
+> = {
+  unopened: { label: "Unopened", className: "text-red-400", Icon: CircleX },
+  opened: { label: "Opened", className: "text-amber-400", Icon: Circle },
+  editing: { label: "Edited", className: "text-sky-400", Icon: Droplets },
+  exported: {
+    label: "Exported",
+    className: "text-emerald-400",
+    Icon: CircleCheck,
+  },
+};
+
+function EpisodeStatusIcon({
+  episode,
+  status,
+}: {
+  episode: number;
+  status: EpisodeStatusState;
+}) {
+  const visual = episodeVisualStatus(status);
+  const { label, className, Icon } = EPISODE_STATUS_PRESENTATION[visual];
+  return (
+    <span
+      role="img"
+      aria-label={label}
+      title={label}
+      data-testid={`episode-status-${String(episode)}`}
+      data-status={visual}
+      className={`inline-flex items-center shrink-0 ${className}`}
+    >
+      <Icon className="w-4 h-4" aria-hidden="true" />
+    </span>
+  );
+}
+
 function EpisodeRow({
   row,
+  status,
   token,
   isLast,
   onOpenEpisode,
 }: {
   row: DashboardEpisodeRow;
+  status: EpisodeStatusState;
   token?: string | null | undefined;
   isLast: boolean;
   onOpenEpisode: AudioEditorDashboardProps["onOpenEpisode"];
@@ -747,11 +809,14 @@ function EpisodeRow({
       style={{ borderColor: colors.border }}
     >
       <span className="flex flex-col min-w-0 justify-center">
-        <span
-          className="text-sm font-medium leading-tight"
-          style={{ color: colors.textPrimary }}
-        >
-          {row.episode}
+        <span className="flex items-center gap-1.5 min-w-0">
+          <EpisodeStatusIcon episode={row.episode} status={status} />
+          <span
+            className="text-sm font-medium leading-tight truncate"
+            style={{ color: colors.textPrimary }}
+          >
+            {row.episode}
+          </span>
         </span>
         <span
           className="text-xs truncate leading-tight"
