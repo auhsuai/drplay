@@ -153,6 +153,17 @@ describe("AudioEditorDashboard folder fields", () => {
 
     const valid = await screen.findByTestId("dashboard-source-folder-valid");
     expect(valid).toBeInTheDocument();
+    expect(valid.parentElement).toBe(input.parentElement);
+    expect(valid.getAttribute("class")).toContain("absolute");
+    expect(valid.getAttribute("class")).toContain("right-3");
+    expect(valid.getAttribute("class")).toContain("top-1/2");
+    expect(valid.getAttribute("class")).toContain("-translate-y-1/2");
+    expect(valid.getAttribute("class")).toContain("pointer-events-none");
+    expect(input.className).toContain("pr-10");
+    expect(input.className).toContain("text-ellipsis");
+    expect(input.parentElement?.className).toContain("relative");
+    expect(input.parentElement?.className).toContain("flex-1");
+    expect(input.parentElement?.className).toContain("min-w-0");
     expect(screen.queryByTestId("dashboard-source-folder-error")).toBeNull();
     expect(input).toHaveValue("…/Beta/Series/dub/ok");
     expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
@@ -168,9 +179,11 @@ describe("AudioEditorDashboard folder fields", () => {
 
     fireEvent.focus(input);
     expect(input).toHaveValue("Alpha/Beta/Series/dub/ok");
+    expect(input.className).not.toContain("text-ellipsis");
     expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     fireEvent.blur(input);
     expect(input).toHaveValue("…/Beta/Series/dub/ok");
+    expect(input.className).toContain("text-ellipsis");
     expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(5);
     expect(screen.queryByRole("button", { name: /browse/i })).toBeNull();
@@ -208,9 +221,18 @@ describe("AudioEditorDashboard folder fields", () => {
     fireEvent.blur(input);
 
     expect(await screen.findByText("Đường dẫn không tồn tại")).toBeVisible();
-    expect(
-      screen.getByTestId("dashboard-source-folder-error-icon"),
-    ).toBeInTheDocument();
+    const errorIcon = screen.getByTestId("dashboard-source-folder-error-icon");
+    expect(errorIcon).toBeInTheDocument();
+    expect(errorIcon.parentElement).toBe(input.parentElement);
+    expect(errorIcon.getAttribute("class")).toContain("absolute");
+    expect(errorIcon.getAttribute("class")).toContain("right-3");
+    expect(errorIcon.getAttribute("class")).toContain("top-1/2");
+    expect(errorIcon.getAttribute("class")).toContain("-translate-y-1/2");
+    expect(errorIcon.getAttribute("class")).toContain("pointer-events-none");
+    const errorText = screen.getByTestId("dashboard-source-folder-error");
+    expect(input.parentElement?.contains(errorText)).toBe(false);
+    expect(input.parentElement?.parentElement?.contains(errorText)).toBe(true);
+    expect(input.className).toContain("pr-10");
     expect(screen.queryByTestId("dashboard-source-folder-valid")).toBeNull();
     expect(screen.queryByTestId("dashboard-source-folder-path")).toBeNull();
     expect(input).toHaveAttribute("aria-invalid", "true");
@@ -256,7 +278,14 @@ describe("AudioEditorDashboard folder fields", () => {
     fireEvent.change(input, { target: { value: link } });
     fireEvent.blur(input);
 
-    await screen.findByTestId("dashboard-dub-folder-valid");
+    const dubValid = await screen.findByTestId("dashboard-dub-folder-valid");
+    expect(dubValid.parentElement).toBe(input.parentElement);
+    expect(dubValid.getAttribute("class")).toContain("right-3");
+    expect(dubValid.getAttribute("class")).toContain("top-1/2");
+    expect(dubValid.getAttribute("class")).toContain("-translate-y-1/2");
+    expect(dubValid.getAttribute("class")).toContain("pointer-events-none");
+    expect(input.className).toContain("pr-10");
+    expect(input.className).toContain("text-ellipsis");
     expect(input).toHaveValue(link);
     const pathLine = screen.getByTestId("dashboard-dub-folder-path");
     expect(pathLine.textContent?.startsWith("/Series/")).toBe(true);
@@ -313,7 +342,14 @@ describe("AudioEditorDashboard folder fields", () => {
     fireEvent.change(input, { target: { value: link } });
     fireEvent.blur(input);
 
-    await screen.findByTestId("dashboard-export-folder-valid");
+    const exportValid = await screen.findByTestId(
+      "dashboard-export-folder-valid",
+    );
+    expect(exportValid.parentElement).toBe(input.parentElement);
+    expect(exportValid.getAttribute("class")).toContain("right-3");
+    expect(exportValid.getAttribute("class")).toContain("top-1/2");
+    expect(exportValid.getAttribute("class")).toContain("-translate-y-1/2");
+    expect(input.className).toContain("pr-10");
     expect(input).toHaveValue(link);
     expect(
       screen.getByTestId("dashboard-export-folder-path"),
@@ -334,12 +370,70 @@ describe("AudioEditorDashboard folder fields", () => {
     expect(
       await screen.findByText("Folder ID không tồn tại/không có quyền"),
     ).toBeVisible();
-    expect(
-      screen.getByTestId("dashboard-export-folder-error-icon"),
-    ).toBeInTheDocument();
+    const errorIcon = screen.getByTestId("dashboard-export-folder-error-icon");
+    expect(errorIcon).toBeInTheDocument();
+    expect(errorIcon.parentElement).toBe(input.parentElement);
+    expect(errorIcon.getAttribute("class")).toContain("right-3");
+    expect(errorIcon.getAttribute("class")).toContain("top-1/2");
+    expect(errorIcon.getAttribute("class")).toContain("-translate-y-1/2");
+    expect(errorIcon.getAttribute("class")).toContain("pointer-events-none");
+    const errorText = screen.getByTestId("dashboard-export-folder-error");
+    expect(input.parentElement?.contains(errorText)).toBe(false);
+    expect(input.parentElement?.parentElement?.contains(errorText)).toBe(true);
+    expect(input.className).toContain("pr-10");
     expect(screen.queryByTestId("dashboard-export-folder-path")).toBeNull();
     expect(input).toHaveValue(ID2);
     expect(loadDashboardSettings().exportFolderId).toBe("");
+  });
+
+  it("places status icons inside all three folder inputs consistently", async () => {
+    const link = `https://drive.google.com/drive/folders/${ID1}`;
+    fetchWithAuthMock.mockImplementation((url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.endsWith(`/files/${ID1}`)) {
+        return Promise.resolve(getResponse(ID1, "DubFolder"));
+      }
+      if (parsed.pathname.endsWith(`/files/${ID2}`)) {
+        return Promise.resolve(getResponse(ID2, "ExportFolder"));
+      }
+      const q = parsed.searchParams.get("q") ?? "";
+      const name = q.match(/name = '([^']+)'/)?.[1] ?? "Folder";
+      return Promise.resolve(listResponse(`${name}-id`, name));
+    });
+
+    render(<Harness initial={emptyInitial()} />);
+    const source = screen.getByLabelText("Source folder");
+    const dub = screen.getByLabelText("Dub folder");
+    const exp = screen.getByLabelText("Export folder");
+    fireEvent.change(source, { target: { value: "Series/dub/ok" } });
+    fireEvent.blur(source);
+    fireEvent.change(dub, { target: { value: link } });
+    fireEvent.blur(dub);
+    fireEvent.change(exp, { target: { value: ID2 } });
+    fireEvent.blur(exp);
+
+    await screen.findByTestId("dashboard-source-folder-valid");
+    await screen.findByTestId("dashboard-dub-folder-valid");
+    await screen.findByTestId("dashboard-export-folder-valid");
+
+    for (const [id, input] of [
+      ["dashboard-source-folder", source],
+      ["dashboard-dub-folder", dub],
+      ["dashboard-export-folder", exp],
+    ] as const) {
+      const icon = screen.getByTestId(`${id}-valid`);
+      expect(icon.parentElement).toBe(input.parentElement);
+      expect(icon.getAttribute("class")).toContain("absolute");
+      expect(icon.getAttribute("class")).toContain("right-3");
+      expect(icon.getAttribute("class")).toContain("top-1/2");
+      expect(icon.getAttribute("class")).toContain("-translate-y-1/2");
+      expect(icon.getAttribute("class")).toContain("pointer-events-none");
+      expect(input.className).toContain("pr-10");
+      expect(input.className).toContain("text-ellipsis");
+      expect(input.parentElement?.className).toContain("relative");
+      expect(input.parentElement?.className).toContain("flex-1");
+      expect(input.parentElement?.className).toContain("min-w-0");
+    }
   });
 
   it("ignores stale validation responses when a newer input resolves first", async () => {

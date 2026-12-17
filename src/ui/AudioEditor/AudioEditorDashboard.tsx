@@ -914,28 +914,28 @@ function FolderField({
             onKeyDown={handleKeyDown}
             aria-invalid={status === "error"}
             aria-describedby={status === "error" ? `${id}-error` : undefined}
-            className={`${INPUT_CLASS} pl-10`}
+            className={`${INPUT_CLASS} pl-10 pr-10 ${focused ? "" : "text-ellipsis"}`}
             style={{
               color: colors.textPrimary,
               borderColor:
                 status === "error" ? INPUT_ERROR_BORDER : colors.border,
             }}
           />
+          {status === "valid" ? (
+            <Check
+              data-testid={`${id}-valid`}
+              className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-emerald-400"
+              aria-hidden="true"
+            />
+          ) : null}
+          {status === "error" ? (
+            <X
+              data-testid={`${id}-error-icon`}
+              className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-red-400"
+              aria-hidden="true"
+            />
+          ) : null}
         </div>
-        {status === "valid" ? (
-          <Check
-            data-testid={`${id}-valid`}
-            className="w-4 h-4 shrink-0 text-emerald-400"
-            aria-hidden="true"
-          />
-        ) : null}
-        {status === "error" ? (
-          <X
-            data-testid={`${id}-error-icon`}
-            className="w-4 h-4 shrink-0 text-red-400"
-            aria-hidden="true"
-          />
-        ) : null}
         {status === "error" && errorMessage ? (
           <span
             id={`${id}-error`}
