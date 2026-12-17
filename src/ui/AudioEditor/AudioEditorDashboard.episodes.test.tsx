@@ -34,6 +34,7 @@ vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
+import i18n from "../../i18n";
 import { FOLDER_MIME } from "../../utils/driveApi";
 import {
   DEFAULT_DASHBOARD_SETTINGS,
@@ -177,17 +178,19 @@ function mockDurations(durations: Record<string, CachedMetadata | Error>) {
 }
 
 describe("AudioEditorDashboard episode columns and durations", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     localStorage.clear();
     resetEpisodeStatusStoreForTests();
     fetchWithAuthMock.mockReset();
     getTrackMetadataMock.mockReset();
     clearEpisodeDurationCache();
+    await i18n.changeLanguage("en");
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanup();
     resetEpisodeStatusStoreForTests();
+    await i18n.changeLanguage("en");
   });
 
   it("renders one row per episode with source and dub names and exact durations", async () => {

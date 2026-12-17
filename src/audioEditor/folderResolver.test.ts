@@ -127,7 +127,6 @@ describe("resolveFolderInput", () => {
     );
     await expect(resolveFolderInput("Series", TOKEN)).rejects.toMatchObject({
       code: "ambiguous",
-      message: "Có nhiều folder trùng tên",
     });
   });
 
@@ -137,7 +136,6 @@ describe("resolveFolderInput", () => {
       resolveFolderInput("Missing/folder", TOKEN),
     ).rejects.toMatchObject({
       code: "pathNotFound",
-      message: "Đường dẫn không tồn tại",
     });
   });
 
@@ -211,7 +209,6 @@ describe("resolveFolderInput", () => {
     );
     await expect(resolveFolderInput(ID, TOKEN)).rejects.toMatchObject({
       code: "idNotFound",
-      message: "Folder ID không tồn tại/không có quyền",
     });
 
     fetchWithAuthMock.mockReset();
@@ -220,7 +217,6 @@ describe("resolveFolderInput", () => {
     );
     await expect(resolveFolderInput(ID, TOKEN)).rejects.toMatchObject({
       code: "notFolder",
-      message: "Không phải folder",
     });
 
     fetchWithAuthMock.mockReset();
@@ -229,7 +225,6 @@ describe("resolveFolderInput", () => {
     );
     await expect(resolveFolderInput(ID, TOKEN)).rejects.toMatchObject({
       code: "trashed",
-      message: "Folder đã bị xoá",
     });
   });
 
@@ -259,7 +254,6 @@ describe("resolveFolderInput", () => {
     await expect(resolveFolderInput("Series/dub", TOKEN)).rejects.toMatchObject(
       {
         code: "network",
-        message: "Không kiểm tra được, thử lại",
       },
     );
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(1);
@@ -309,7 +303,6 @@ describe("resolveFolderInput", () => {
     fetchWithAuthMock.mockResolvedValueOnce(jsonResponse({ error: {} }, 401));
     await expect(resolveFolderInput(ID, TOKEN)).rejects.toMatchObject({
       code: "unauthenticated",
-      message: "Chưa đăng nhập Google Drive",
     });
   });
 

@@ -926,6 +926,31 @@
       "unknown": "The upload failed. Please try again."
     }
   },
+  "audio_editor_dashboard": {
+    "folder_error": {
+      "path_not_found": "Path not found",
+      "ambiguous": "Multiple folders share this name",
+      "id_not_found": "Folder ID not found or you don't have access",
+      "not_folder": "Not a folder",
+      "trashed": "Folder has been deleted",
+      "network": "Couldn't check the folder. Try again.",
+      "unauthenticated": "Not signed in to Google Drive"
+    },
+    "scan_sign_in_required": "Sign in to Google Drive to scan episode folders",
+    "scan_failed": "Couldn't scan episode folders",
+    "issue": {
+      "missing_source": "Missing source",
+      "missing_dub": "Missing dub",
+      "duplicate_source": "Duplicate source",
+      "duplicate_dub": "Duplicate dub"
+    },
+    "duration_loading": "Loading duration",
+    "duration_loading_title": "Loading duration…",
+    "duration_unavailable": "No duration",
+    "duration_unavailable_title": "No trustworthy duration metadata",
+    "duration_error": "Error",
+    "duration_error_title": "Could not load duration metadata"
+  },
   "sync_restore": {
     "title": "Sync data found",
     "body": "Signed in as {{email}}. Last sync: {{time}}. Sync covers settings, watch history & positions, favorites & playlists. Sync: turns sync on and merges the cloud data into this device; the cloud copy is kept. Later: starts fresh on this device; the cloud copy stays and you can turn sync on in Settings anytime.",

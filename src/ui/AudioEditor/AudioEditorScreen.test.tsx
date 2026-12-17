@@ -14,6 +14,7 @@ vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
+import i18n from "../../i18n";
 import { AudioEditorScreen } from "./AudioEditorScreen";
 import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
 import {
@@ -75,8 +76,9 @@ function readEditorState(): {
 }
 
 describe("AudioEditorScreen workspace", () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     localStorage.clear();
+    await i18n.changeLanguage("en");
   });
   afterEach(() => {
     cleanup();

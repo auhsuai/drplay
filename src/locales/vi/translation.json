@@ -926,6 +926,31 @@
       "unknown": "Tải lên thất bại. Hãy thử lại."
     }
   },
+  "audio_editor_dashboard": {
+    "folder_error": {
+      "path_not_found": "Đường dẫn không tồn tại",
+      "ambiguous": "Có nhiều folder trùng tên",
+      "id_not_found": "Folder ID không tồn tại/không có quyền",
+      "not_folder": "Không phải folder",
+      "trashed": "Folder đã bị xoá",
+      "network": "Không kiểm tra được, thử lại",
+      "unauthenticated": "Chưa đăng nhập Google Drive"
+    },
+    "scan_sign_in_required": "Đăng nhập Google Drive để quét thư mục tập",
+    "scan_failed": "Không quét được thư mục tập",
+    "issue": {
+      "missing_source": "Thiếu bản gốc",
+      "missing_dub": "Thiếu bản dub",
+      "duplicate_source": "Trùng bản gốc",
+      "duplicate_dub": "Trùng bản dub"
+    },
+    "duration_loading": "Đang tải thời lượng",
+    "duration_loading_title": "Đang tải thời lượng…",
+    "duration_unavailable": "Không có thời lượng",
+    "duration_unavailable_title": "Không có thời lượng đáng tin cậy",
+    "duration_error": "Lỗi",
+    "duration_error_title": "Không tải được thời lượng"
+  },
   "sync_restore": {
     "title": "Tìm thấy dữ liệu đồng bộ",
     "body": "Đang đăng nhập: {{email}}. Lần đồng bộ gần nhất: {{time}}. Dữ liệu gồm: cài đặt, lịch sử xem & vị trí, yêu thích & playlist. Đồng bộ: bật đồng bộ và gộp dữ liệu cloud vào máy này; dữ liệu trên cloud không bị xóa. Để sau: bắt đầu mới trên máy này; dữ liệu cloud vẫn còn nguyên và bạn có thể bật đồng bộ trong Cài đặt bất cứ lúc nào.",

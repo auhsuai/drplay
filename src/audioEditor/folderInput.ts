@@ -88,29 +88,39 @@ export function formatFolderPathLine(path: readonly string[]): string {
   return truncateWithEllipsis(compact);
 }
 
-export const FOLDER_ERROR_MESSAGES = {
-  pathNotFound: "Đường dẫn không tồn tại",
-  ambiguous: "Có nhiều folder trùng tên",
-  idNotFound: "Folder ID không tồn tại/không có quyền",
-  notFolder: "Không phải folder",
-  trashed: "Folder đã bị xoá",
-  network: "Không kiểm tra được, thử lại",
-  unauthenticated: "Chưa đăng nhập Google Drive",
-} as const;
+export const FOLDER_ERROR_CODES = [
+  "pathNotFound",
+  "ambiguous",
+  "idNotFound",
+  "notFolder",
+  "trashed",
+  "network",
+  "unauthenticated",
+] as const;
 
-export type FolderErrorCode = keyof typeof FOLDER_ERROR_MESSAGES;
+export type FolderErrorCode = (typeof FOLDER_ERROR_CODES)[number];
+
+export const FOLDER_ERROR_I18N_KEYS = {
+  pathNotFound: "audio_editor_dashboard.folder_error.path_not_found",
+  ambiguous: "audio_editor_dashboard.folder_error.ambiguous",
+  idNotFound: "audio_editor_dashboard.folder_error.id_not_found",
+  notFolder: "audio_editor_dashboard.folder_error.not_folder",
+  trashed: "audio_editor_dashboard.folder_error.trashed",
+  network: "audio_editor_dashboard.folder_error.network",
+  unauthenticated: "audio_editor_dashboard.folder_error.unauthenticated",
+} as const satisfies Record<FolderErrorCode, string>;
 
 export class FolderResolveError extends Error {
   readonly code: FolderErrorCode;
 
   constructor(code: FolderErrorCode) {
-    super(FOLDER_ERROR_MESSAGES[code]);
+    super(code);
     this.name = "FolderResolveError";
     this.code = code;
   }
 }
 
-export function folderErrorMessage(err: unknown): string {
-  if (err instanceof FolderResolveError) return err.message;
-  return FOLDER_ERROR_MESSAGES.network;
+export function folderErrorCode(err: unknown): FolderErrorCode {
+  if (err instanceof FolderResolveError) return err.code;
+  return "network";
 }

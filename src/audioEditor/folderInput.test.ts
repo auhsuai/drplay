@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
+import enTranslation from "../locales/en/translation.json";
+import viTranslation from "../locales/vi/translation.json";
 import {
-  FOLDER_ERROR_MESSAGES,
+  FOLDER_ERROR_I18N_KEYS,
   FolderResolveError,
-  folderErrorMessage,
+  folderErrorCode,
   formatFolderDisplay,
   formatFolderPathLine,
   parseFolderInput,
   truncateWithEllipsis,
+  type FolderErrorCode,
 } from "./folderInput";
 
 const LONG_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";
@@ -135,21 +138,54 @@ describe("formatFolderPathLine", () => {
   });
 });
 
+function lookupTranslation(source: unknown, key: string): unknown {
+  return key.split(".").reduce<unknown>((node, segment) => {
+    if (typeof node !== "object" || node === null) return undefined;
+    return (node as Record<string, unknown>)[segment];
+  }, source);
+}
+
+const FOLDER_ERROR_CODES: FolderErrorCode[] = [
+  "pathNotFound",
+  "ambiguous",
+  "idNotFound",
+  "notFolder",
+  "trashed",
+  "network",
+  "unauthenticated",
+];
+
 describe("folder errors", () => {
-  it("maps error codes to the short Vietnamese messages", () => {
-    expect(FOLDER_ERROR_MESSAGES.pathNotFound).toBe("Đường dẫn không tồn tại");
-    expect(FOLDER_ERROR_MESSAGES.ambiguous).toBe("Có nhiều folder trùng tên");
-    expect(FOLDER_ERROR_MESSAGES.idNotFound).toBe(
-      "Folder ID không tồn tại/không có quyền",
+  it("extracts the error code and treats unknown errors as network", () => {
+    expect(new FolderResolveError("ambiguous").code).toBe("ambiguous");
+    expect(folderErrorCode(new FolderResolveError("pathNotFound"))).toBe(
+      "pathNotFound",
     );
-    expect(FOLDER_ERROR_MESSAGES.notFolder).toBe("Không phải folder");
-    expect(FOLDER_ERROR_MESSAGES.trashed).toBe("Folder đã bị xoá");
-    expect(FOLDER_ERROR_MESSAGES.network).toBe("Không kiểm tra được, thử lại");
-    expect(folderErrorMessage(new FolderResolveError("ambiguous"))).toBe(
-      "Có nhiều folder trùng tên",
+    expect(folderErrorCode(new Error("boom"))).toBe("network");
+  });
+
+  it("maps every error code to an i18n key present in both en and vi", () => {
+    expect(Object.keys(FOLDER_ERROR_I18N_KEYS).sort()).toEqual(
+      [...FOLDER_ERROR_CODES].sort(),
     );
-    expect(folderErrorMessage(new Error("boom"))).toBe(
-      "Không kiểm tra được, thử lại",
-    );
+    for (const code of FOLDER_ERROR_CODES) {
+      const key = FOLDER_ERROR_I18N_KEYS[code];
+      expect(key.startsWith("audio_editor_dashboard.folder_error."), key).toBe(
+        true,
+      );
+      const en = lookupTranslation(enTranslation, key);
+      const vi = lookupTranslation(viTranslation, key);
+      expect(typeof en, key).toBe("string");
+      expect(typeof vi, key).toBe("string");
+      expect(String(en).length, key).toBeGreaterThan(0);
+      expect(String(vi).length, key).toBeGreaterThan(0);
+      expect(vi, key).not.toBe(en);
+    }
+    expect(
+      lookupTranslation(enTranslation, FOLDER_ERROR_I18N_KEYS.pathNotFound),
+    ).toBe("Path not found");
+    expect(
+      lookupTranslation(viTranslation, FOLDER_ERROR_I18N_KEYS.pathNotFound),
+    ).toBe("Đường dẫn không tồn tại");
   });
 });

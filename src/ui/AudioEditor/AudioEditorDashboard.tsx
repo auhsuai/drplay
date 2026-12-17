@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import { OptionDropdown } from "../components/OptionDropdown";
 import {
   ACCENT_CARD_TINT,
@@ -25,11 +27,13 @@ import {
 } from "../MainContent/hooks/useHighlightFlash";
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
 import {
-  folderErrorMessage,
+  FOLDER_ERROR_I18N_KEYS,
+  folderErrorCode,
   formatFolderDisplay,
   formatFolderPathLine,
   parseFolderInput,
   truncateWithEllipsis,
+  type FolderErrorCode,
   type FolderFieldMeta,
 } from "../../audioEditor/folderInput";
 import { resolveFolderInput } from "../../audioEditor/folderResolver";
@@ -87,17 +91,28 @@ interface AudioEditorDashboardProps {
   selectedEpisode?: number | null | undefined;
 }
 
-function episodeIssueLabel(issue: EpisodeEntry["issues"][number]): string {
+function episodeIssueLabel(
+  issue: EpisodeEntry["issues"][number],
+  t: TFunction,
+): string {
   switch (issue) {
     case "missingSource":
-      return "Missing source";
+      return t("audio_editor_dashboard.issue.missing_source");
     case "missingDub":
-      return "Missing dub";
+      return t("audio_editor_dashboard.issue.missing_dub");
     case "duplicateSource":
-      return "Duplicate source";
+      return t("audio_editor_dashboard.issue.duplicate_source");
     case "duplicateDub":
-      return "Duplicate dub";
+      return t("audio_editor_dashboard.issue.duplicate_dub");
   }
+}
+
+type DashboardScanError = "sign_in" | "failed";
+
+function scanErrorLabel(t: TFunction, code: DashboardScanError): string {
+  return code === "sign_in"
+    ? t("audio_editor_dashboard.scan_sign_in_required")
+    : t("audio_editor_dashboard.scan_failed");
 }
 
 const EPISODE_ROW_HEIGHT_PX = 56;
@@ -155,6 +170,7 @@ export function AudioEditorDashboard({
   selectedEpisode,
 }: AudioEditorDashboardProps) {
   const colors = AUDIO_EDITOR_COLORS;
+  const { t } = useTranslation();
   const active = useMemo(
     () => normalizeDashboardSettings(settings),
     [settings],
@@ -190,7 +206,7 @@ export function AudioEditorDashboard({
   const [realEpisodes, setRealEpisodes] = useState<EpisodeEntry[] | null>(null);
   const [scannedAt, setScannedAt] = useState<number | null>(null);
   const [isScanning, setIsScanning] = useState(false);
-  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<DashboardScanError | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -218,7 +234,7 @@ export function AudioEditorDashboard({
         setIsScanning(false);
         if (!cached) {
           setRealEpisodes(null);
-          setScanError("Sign in to Google Drive to scan episode folders");
+          setScanError("sign_in");
         }
         return;
       }
@@ -249,10 +265,10 @@ export function AudioEditorDashboard({
         setRealEpisodes(result.episodes);
         setScannedAt(result.scannedAt);
         setIsScanning(false);
-      } catch (err: unknown) {
+      } catch {
         if (aborted()) return;
         setIsScanning(false);
-        setScanError(err instanceof Error ? err.message : "Folder scan failed");
+        setScanError("failed");
       }
     };
     void run();
@@ -431,7 +447,9 @@ export function AudioEditorDashboard({
                 </span>
               ) : null}
               {scanError ? (
-                <span className="text-amber-400">{scanError}</span>
+                <span className="text-amber-400">
+                  {scanErrorLabel(t, scanError)}
+                </span>
               ) : null}
             </div>
           ) : null}
@@ -737,13 +755,19 @@ export function AudioEditorDashboard({
 
 type EpisodeSide = "source" | "dub";
 
-function sideIssueLabel(entry: EpisodeEntry | null, side: EpisodeSide): string {
+function sideIssueLabel(
+  entry: EpisodeEntry | null,
+  side: EpisodeSide,
+  t: TFunction,
+): string {
   const duplicate: EpisodeIssue =
     side === "source" ? "duplicateSource" : "duplicateDub";
   const missing: EpisodeIssue =
     side === "source" ? "missingSource" : "missingDub";
-  if (entry?.issues.includes(duplicate)) return episodeIssueLabel(duplicate);
-  return episodeIssueLabel(missing);
+  if (entry?.issues.includes(duplicate)) {
+    return episodeIssueLabel(duplicate, t);
+  }
+  return episodeIssueLabel(missing, t);
 }
 
 const EPISODE_STATUS_PRESENTATION: Record<
@@ -799,6 +823,7 @@ function EpisodeRow({
   onOpenEpisode: AudioEditorDashboardProps["onOpenEpisode"];
 }) {
   const colors = AUDIO_EDITOR_COLORS;
+  const { t } = useTranslation();
   const entry = row.entry;
   const selectable =
     entry !== null && isSelectableEpisode(entry) && onOpenEpisode !== undefined;
@@ -869,7 +894,7 @@ function EpisodeRow({
             <MissingCell
               episode={row.episode}
               side="source"
-              label={sideIssueLabel(entry, "source")}
+              label={sideIssueLabel(entry, "source", t)}
             />
           )}
           {entry?.dub ? (
@@ -883,7 +908,7 @@ function EpisodeRow({
             <MissingCell
               episode={row.episode}
               side="dub"
-              label={sideIssueLabel(entry, "dub")}
+              label={sideIssueLabel(entry, "dub", t)}
             />
           )}
         </>
@@ -933,6 +958,7 @@ function EpisodeDurationCell({
   state: EpisodeDurationState;
 }) {
   const colors = AUDIO_EDITOR_COLORS;
+  const { t } = useTranslation();
   const testId = `episode-duration-${side}-${String(episode)}`;
   const cellClass = "w-[84px] shrink-0 text-right text-xs whitespace-nowrap";
   if (state.status === "loading") {
@@ -940,8 +966,8 @@ function EpisodeDurationCell({
       <span
         data-testid={testId}
         data-state="loading"
-        aria-label="Loading duration"
-        title="Loading duration…"
+        aria-label={t("audio_editor_dashboard.duration_loading")}
+        title={t("audio_editor_dashboard.duration_loading_title")}
         className={`${cellClass} animate-pulse`}
         style={{ color: colors.textSecondary }}
       >
@@ -951,10 +977,12 @@ function EpisodeDurationCell({
   }
   if (state.status === "error") {
     const noDuration = state.reason === "no_duration";
-    const label = noDuration ? "No duration" : "Error";
+    const label = noDuration
+      ? t("audio_editor_dashboard.duration_unavailable")
+      : t("audio_editor_dashboard.duration_error");
     const title = noDuration
-      ? "No trustworthy duration metadata"
-      : "Could not load duration metadata";
+      ? t("audio_editor_dashboard.duration_unavailable_title")
+      : t("audio_editor_dashboard.duration_error_title");
     return (
       <span
         data-testid={testId}
@@ -971,15 +999,16 @@ function EpisodeDurationCell({
   }
   const formatted = formatEpisodeDuration(state.duration);
   if (formatted === null) {
+    const title = t("audio_editor_dashboard.duration_unavailable_title");
     return (
       <span
         data-testid={testId}
         data-state="error"
-        title="No trustworthy duration metadata"
-        aria-label="No trustworthy duration metadata"
+        title={title}
+        aria-label={title}
         className={`${cellClass} font-medium text-amber-400`}
       >
-        No duration
+        {t("audio_editor_dashboard.duration_unavailable")}
       </span>
     );
   }
@@ -1027,12 +1056,17 @@ function SampleCell({
   available: boolean;
 }) {
   const colors = AUDIO_EDITOR_COLORS;
+  const { t } = useTranslation();
   if (!available) {
     return (
       <MissingCell
         episode={episode}
         side={side}
-        label={side === "source" ? "Missing source" : "Missing dub"}
+        label={
+          side === "source"
+            ? t("audio_editor_dashboard.issue.missing_source")
+            : t("audio_editor_dashboard.issue.missing_dub")
+        }
       />
     );
   }
@@ -1114,6 +1148,7 @@ function FolderField({
   onCommit: (folderId: string, meta: FolderFieldMeta | null) => void;
 }) {
   const colors = AUDIO_EDITOR_COLORS;
+  const { t } = useTranslation();
   const safeMeta = meta ?? null;
   const initialRaw = safeMeta?.raw ?? folderId;
   const [rawInput, setRawInput] = useState(initialRaw);
@@ -1121,7 +1156,7 @@ function FolderField({
   const [status, setStatus] = useState<FolderFieldStatus>(
     initialRaw.trim() ? "checking" : "idle",
   );
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<FolderErrorCode | null>(null);
   const rawInputRef = useRef(initialRaw);
   const commitRef = useRef(onCommit);
   const validateSeqRef = useRef(0);
@@ -1149,12 +1184,12 @@ function FolderField({
       const controller = new AbortController();
       abortRef.current = controller;
       setStatus("checking");
-      setErrorMessage(null);
+      setErrorCode(null);
       try {
         const result = await resolveFolderInput(raw, token, controller.signal);
         if (seq !== validateSeqRef.current || controller.signal.aborted) return;
         setStatus("valid");
-        setErrorMessage(null);
+        setErrorCode(null);
         commitRef.current(result.id, {
           kind: result.kind,
           raw,
@@ -1163,7 +1198,7 @@ function FolderField({
       } catch (err: unknown) {
         if (seq !== validateSeqRef.current || controller.signal.aborted) return;
         setStatus("error");
-        setErrorMessage(folderErrorMessage(err));
+        setErrorCode(folderErrorCode(err));
       }
     },
     [token],
@@ -1194,12 +1229,12 @@ function FolderField({
     lastValidatedRef.current = null;
     if (!next.trim()) {
       setStatus("idle");
-      setErrorMessage(null);
+      setErrorCode(null);
       commitRef.current("", null);
       return;
     }
     setStatus("checking");
-    setErrorMessage(null);
+    setErrorCode(null);
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       void validate(next);
@@ -1239,19 +1274,36 @@ function FolderField({
         ? formatFolderDisplay(safeMeta.path)
         : truncateWithEllipsis(rawInput)
     : rawInput;
+  const errorText =
+    status === "error" && errorCode !== null
+      ? t(FOLDER_ERROR_I18N_KEYS[errorCode])
+      : null;
 
   return (
     <div>
-      <div className="mb-1.5 min-w-0 whitespace-nowrap overflow-hidden text-ellipsis">
+      <div
+        data-testid={`${id}-label-row`}
+        className="mb-1.5 flex items-center h-5 min-w-0"
+      >
         <label
           htmlFor={id}
-          className="text-sm font-medium"
+          className="text-sm font-medium shrink-0 whitespace-nowrap"
           style={{ color: colors.textSecondary }}
         >
           {label}
         </label>
-        {resolvedPath ? (
-          <>
+        {errorText ? (
+          <span
+            id={`${id}-error`}
+            data-testid={`${id}-error`}
+            role="alert"
+            title={errorText}
+            className="ml-2 min-w-0 flex-1 truncate text-xs font-medium text-red-400"
+          >
+            {errorText}
+          </span>
+        ) : resolvedPath ? (
+          <span className="min-w-0 flex-1 truncate">
             <span
               className="text-sm"
               style={{ color: colors.textSecondary, fontWeight: 500 }}
@@ -1267,7 +1319,7 @@ function FolderField({
             >
               {resolvedPath}
             </span>
-          </>
+          </span>
         ) : null}
       </div>
       <div className="flex items-center gap-2">
@@ -1313,16 +1365,6 @@ function FolderField({
             />
           ) : null}
         </div>
-        {status === "error" && errorMessage ? (
-          <span
-            id={`${id}-error`}
-            data-testid={`${id}-error`}
-            role="alert"
-            className="text-xs font-medium text-red-400 shrink-0"
-          >
-            {errorMessage}
-          </span>
-        ) : null}
       </div>
     </div>
   );
