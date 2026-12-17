@@ -17,6 +17,10 @@ vi.mock("../../utils/errorLog", () => ({
 import { AudioEditorScreen } from "./AudioEditorScreen";
 import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
 import {
+  getTrackLevelStyle,
+  type TrackVisualLevel,
+} from "../../audioEditor/theme";
+import {
   DASHBOARD_SETTINGS_KEY,
   EDITOR_SETTINGS_KEY,
   loadDashboardSettings,
@@ -237,13 +241,13 @@ describe("AudioEditorScreen workspace", () => {
   it("tints each track panel with the track color for every visual level", () => {
     render(<AudioEditorScreen />);
     expect(screen.getByTestId("editor-track-271_dub")).toHaveStyle({
-      background: "#642624",
+      background: "#702c29",
     });
     expect(screen.getByTestId("editor-track-272_dub")).toHaveStyle({
-      background: "#382416",
+      background: "#372416",
     });
     expect(screen.getByTestId("editor-track-273_dub")).toHaveStyle({
-      background: "#1b180e",
+      background: "#17150e",
     });
   });
 
@@ -255,9 +259,9 @@ describe("AudioEditorScreen workspace", () => {
     expect(track271).toHaveAttribute("data-level", "selected");
     expect(track272).toHaveAttribute("data-level", "normal");
     expect(track273).toHaveAttribute("data-level", "muted");
-    expect(track271).toHaveStyle({ background: "#642624" });
-    expect(track272).toHaveStyle({ background: "#382416" });
-    expect(track273).toHaveStyle({ background: "#1b180e" });
+    expect(track271).toHaveStyle({ background: "#702c29" });
+    expect(track272).toHaveStyle({ background: "#372416" });
+    expect(track273).toHaveStyle({ background: "#17150e" });
     expect(track271.style.boxShadow).toBe("");
     expect(track272.style.boxShadow).toBe("");
     const border = screen.getByTestId("editor-selected-track-border");
@@ -276,9 +280,9 @@ describe("AudioEditorScreen workspace", () => {
     const movedBorder = screen.getByTestId("editor-selected-track-border");
     expect(movedBorder).toHaveAttribute("data-track-id", "272_dub");
     expect(movedBorder.style.top).toBe("124px");
-    expect(track271).toHaveStyle({ background: "#431a18" });
-    expect(track272).toHaveStyle({ background: "#54351f" });
-    expect(track273).toHaveStyle({ background: "#1b180e" });
+    expect(track271).toHaveStyle({ background: "#421b19" });
+    expect(track272).toHaveStyle({ background: "#5e3c24" });
+    expect(track273).toHaveStyle({ background: "#17150e" });
   });
 
   it("renders one continuous rounded, non-layout border overlay that survives muted selected", () => {
@@ -343,6 +347,67 @@ describe("AudioEditorScreen workspace", () => {
     const border = screen.getByTestId("editor-selected-track-border");
     expect(border).toHaveAttribute("data-track-id", "272_dub");
     expect(border.style.top).toBe("124px");
+  });
+
+  it("updates panel tint immediately across mute, solo, unmute and multi-clip selection", async () => {
+    const user = userEvent.setup();
+    render(<AudioEditorScreen />);
+    const panel = (id: string) => screen.getByTestId(`editor-track-${id}`);
+    const expectLevel = (
+      id: string,
+      color: string,
+      level: TrackVisualLevel,
+    ) => {
+      expect(panel(id)).toHaveAttribute("data-level", level);
+      expect(panel(id)).toHaveStyle({
+        background: getTrackLevelStyle(color, level).panelBackground,
+      });
+    };
+    const [red, orange, yellow] = TRACK_COLOR_PALETTE;
+    expectLevel("271_dub", red, "selected");
+    expectLevel("272_dub", orange, "normal");
+    expectLevel("273_dub", yellow, "muted");
+
+    fireEvent.click(
+      within(panel("272_dub")).getByRole("button", { name: "272_dub" }),
+    );
+    expectLevel("271_dub", red, "normal");
+    expectLevel("272_dub", orange, "selected");
+    expectLevel("273_dub", yellow, "muted");
+
+    await user.click(screen.getByRole("button", { name: "Mute 272_dub" }));
+    expectLevel("271_dub", red, "normal");
+    expectLevel("272_dub", orange, "muted");
+    expectLevel("273_dub", yellow, "muted");
+
+    await user.click(screen.getByRole("button", { name: "Solo 271_dub" }));
+    expectLevel("271_dub", red, "normal");
+    expectLevel("272_dub", orange, "muted");
+    expectLevel("273_dub", yellow, "muted");
+
+    fireEvent.click(
+      within(panel("271_dub")).getByRole("button", { name: "271_dub" }),
+    );
+    expectLevel("271_dub", red, "selected");
+    expectLevel("272_dub", orange, "muted");
+    expectLevel("273_dub", yellow, "muted");
+
+    await user.click(screen.getByRole("button", { name: "Mute 272_dub" }));
+    expectLevel("272_dub", orange, "muted");
+    await user.click(screen.getByRole("button", { name: "Solo 271_dub" }));
+    expectLevel("271_dub", red, "selected");
+    expectLevel("272_dub", orange, "normal");
+    expectLevel("273_dub", yellow, "muted");
+
+    dispatchKey("a", { ctrlKey: true });
+    expect(readEditorState().selectedClipIds).toHaveLength(4);
+    expect(screen.getByTestId("editor-lanes")).toHaveAttribute(
+      "data-selected-clips",
+      "271_dub-1,al_271,272_dub-1,273_dub-1",
+    );
+    expectLevel("271_dub", red, "selected");
+    expectLevel("272_dub", orange, "normal");
+    expectLevel("273_dub", yellow, "muted");
   });
 
   it("applies mute beats solo and solo silences other tracks", async () => {

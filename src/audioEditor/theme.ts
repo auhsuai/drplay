@@ -99,25 +99,27 @@ interface TrackLevelRecipe {
 }
 
 // OKLCH lightness/chroma recipe per visual level. Hue comes from Track.color,
-// so every track keeps its palette hue across all three levels.
+// so every track keeps its palette hue across all three levels. Lightness gaps
+// stay >= ~0.08 on every surface; muted sits lower in both lightness and
+// chroma so the three levels read apart side by side, while muted clip bodies
+// still keep >= 4.5:1 contrast with the fixed #000000 waveform ink.
 const TRACK_LEVEL_RECIPES: Record<TrackVisualLevel, TrackLevelRecipe> = {
   selected: {
-    clipBackground: { lightness: 0.77, chroma: 0.98 },
-    clipHeader: { lightness: 0.63, chroma: 0.8 },
-    panelBackground: { lightness: 0.36, chroma: 0.62 },
+    clipBackground: { lightness: 0.8, chroma: 0.98 },
+    clipHeader: { lightness: 0.67, chroma: 0.85 },
+    panelBackground: { lightness: 0.39, chroma: 0.62 },
     panelContentOpacity: 1,
   },
   normal: {
-    clipBackground: { lightness: 0.66, chroma: 0.86 },
-    clipHeader: { lightness: 0.5, chroma: 0.78 },
-    panelBackground: { lightness: 0.28, chroma: 0.56 },
+    clipBackground: { lightness: 0.67, chroma: 0.82 },
+    clipHeader: { lightness: 0.52, chroma: 0.74 },
+    panelBackground: { lightness: 0.28, chroma: 0.54 },
     panelContentOpacity: 1,
   },
   muted: {
-    // Muted stays light/desaturated enough for the fixed dark waveform ink.
-    clipBackground: { lightness: 0.59, chroma: 0.3 },
-    clipHeader: { lightness: 0.47, chroma: 0.4 },
-    panelBackground: { lightness: 0.21, chroma: 0.44 },
+    clipBackground: { lightness: 0.585, chroma: 0.22 },
+    clipHeader: { lightness: 0.43, chroma: 0.3 },
+    panelBackground: { lightness: 0.195, chroma: 0.34 },
     panelContentOpacity: 0.8,
   },
 };

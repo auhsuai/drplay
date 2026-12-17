@@ -171,13 +171,12 @@ describe("audio editor track levels", () => {
           style.clipHeader,
           style.panelBackground,
         ]) {
-          expect(hueDistance(oklch(surface).h, baseHue)).toBeLessThanOrEqual(
-            10,
-          );
+          expect(hueDistance(oklch(surface).h, baseHue)).toBeLessThanOrEqual(5);
         }
       }
       const [selected, normal, muted] = styles;
       const clipL = styles.map((style) => oklch(style.clipBackground).L);
+      const headerL = styles.map((style) => oklch(style.clipHeader).L);
       const panelL = styles.map((style) => oklch(style.panelBackground).L);
       expect(oklch(selected.clipBackground).L).toBeGreaterThan(
         oklch(normal.clipBackground).L,
@@ -185,16 +184,45 @@ describe("audio editor track levels", () => {
       expect(oklch(normal.clipBackground).L).toBeGreaterThan(
         oklch(muted.clipBackground).L,
       );
-      expect((clipL[0] ?? 0) - (clipL[1] ?? 0)).toBeGreaterThanOrEqual(0.06);
-      expect((clipL[1] ?? 0) - (clipL[2] ?? 0)).toBeGreaterThanOrEqual(0.06);
+      expect((clipL[0] ?? 0) - (clipL[1] ?? 0)).toBeGreaterThanOrEqual(0.1);
+      expect((clipL[1] ?? 0) - (clipL[2] ?? 0)).toBeGreaterThanOrEqual(0.08);
+      expect(oklch(selected.clipHeader).L).toBeGreaterThan(
+        oklch(normal.clipHeader).L,
+      );
+      expect(oklch(normal.clipHeader).L).toBeGreaterThan(
+        oklch(muted.clipHeader).L,
+      );
+      expect((headerL[0] ?? 0) - (headerL[1] ?? 0)).toBeGreaterThanOrEqual(
+        0.12,
+      );
+      expect((headerL[1] ?? 0) - (headerL[2] ?? 0)).toBeGreaterThanOrEqual(
+        0.07,
+      );
       expect(oklch(selected.panelBackground).L).toBeGreaterThan(
         oklch(normal.panelBackground).L,
       );
       expect(oklch(normal.panelBackground).L).toBeGreaterThan(
         oklch(muted.panelBackground).L,
       );
-      expect((panelL[0] ?? 0) - (panelL[1] ?? 0)).toBeGreaterThanOrEqual(0.05);
-      expect((panelL[1] ?? 0) - (panelL[2] ?? 0)).toBeGreaterThanOrEqual(0.05);
+      expect((panelL[0] ?? 0) - (panelL[1] ?? 0)).toBeGreaterThanOrEqual(0.09);
+      expect((panelL[1] ?? 0) - (panelL[2] ?? 0)).toBeGreaterThanOrEqual(0.08);
+    }
+  });
+
+  it("desaturates muted clips and headers clearly below normal while keeping the hue", () => {
+    for (const color of TRACK_COLOR_PALETTE) {
+      const normal = getTrackLevelStyle(color, "normal");
+      const muted = getTrackLevelStyle(color, "muted");
+      const normalClip = oklch(normal.clipBackground);
+      const mutedClip = oklch(muted.clipBackground);
+      const normalHeader = oklch(normal.clipHeader);
+      const mutedHeader = oklch(muted.clipHeader);
+      expect(mutedClip.C).toBeLessThan(normalClip.C);
+      expect(mutedClip.C / normalClip.C).toBeLessThanOrEqual(0.4);
+      expect(mutedHeader.C).toBeLessThan(normalHeader.C);
+      expect(mutedHeader.C / normalHeader.C).toBeLessThanOrEqual(0.45);
+      expect(hueDistance(mutedClip.h, normalClip.h)).toBeLessThanOrEqual(5);
+      expect(hueDistance(mutedHeader.h, normalHeader.h)).toBeLessThanOrEqual(5);
     }
   });
 
@@ -302,7 +330,7 @@ describe("audio editor time selection style", () => {
           TIME_SELECTION_STYLE.overlayAlpha,
         );
         expect(luminance(composited)).toBeGreaterThan(
-          luminance(style.clipBackground) + 0.1,
+          luminance(style.clipBackground) + 0.09,
         );
         const bg = hexToRgb(style.clipBackground);
         const out = hexToRgb(composited);

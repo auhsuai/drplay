@@ -492,17 +492,17 @@ describe("per-track clip/header/waveform colors", () => {
       "#191f24",
     ]);
     expectClipColors(ops, 0, 0, {
-      background: "#fe9188",
+      background: "#fea199",
       waveform: "#000000",
       alpha: 1,
     });
     expectClipColors(ops, 0, 96, {
-      background: "#d27830",
+      background: "#d47c38",
       waveform: "#000000",
       alpha: 1,
     });
     expectClipColors(ops, 0, 192, {
-      background: "#847d65",
+      background: "#817c6a",
       waveform: "#000000",
       alpha: 1,
     });
@@ -529,9 +529,9 @@ describe("per-track clip/header/waveform colors", () => {
         (op) =>
           Math.abs(op.x - left) < 0.01 && Math.abs(op.y - (laneTop + 6)) < 0.01,
       );
-    expect(headerAt(0, 0)).toMatchObject({ style: "#eb4444", alpha: 1 });
-    expect(headerAt(0, 96)).toMatchObject({ style: "#8d5327", alpha: 1 });
-    expect(headerAt(0, 192)).toMatchObject({ style: "#625b42", alpha: 1 });
+    expect(headerAt(0, 0)).toMatchObject({ style: "#f25c58", alpha: 1 });
+    expect(headerAt(0, 96)).toMatchObject({ style: "#93592e", alpha: 1 });
+    expect(headerAt(0, 192)).toMatchObject({ style: "#54503f", alpha: 1 });
     const labels = clipOps.filter((op) => op.op === "fillText");
     expect(labels.map((op) => [op.text, op.style, op.alpha])).toEqual([
       ["a", "#000000", 1],
@@ -707,6 +707,101 @@ describe("audio editor track/clip/waveform colors (per-track hue)", () => {
       (op) => op.op === "stroke" && op.style === "#7eb1ff" && op.w > 800,
     );
     expect(laneFocusFrames).toHaveLength(0);
+  });
+
+  it("renders the same red hue distinctly at selected, normal and muted levels", () => {
+    const red = TRACK_COLOR_PALETTE[0];
+    const sameHueEdl: Edl = {
+      sampleRate: 48000,
+      selectedTrackId: "t1",
+      selectedClipIds: [],
+      tracks: [
+        {
+          id: "t1",
+          name: "t1",
+          volumeDb: 0,
+          muted: false,
+          solo: false,
+          color: red,
+        },
+        {
+          id: "t2",
+          name: "t2",
+          volumeDb: 0,
+          muted: false,
+          solo: false,
+          color: red,
+        },
+        {
+          id: "t3",
+          name: "t3",
+          volumeDb: 0,
+          muted: true,
+          solo: false,
+          color: red,
+        },
+      ],
+      clips: [
+        {
+          id: "a",
+          name: "a",
+          sourceName: "a.wav",
+          trackId: "t1",
+          color: red,
+          startFrame: 0n,
+          durationFrames: 200000n,
+          offsetFrames: 0n,
+        },
+        {
+          id: "b",
+          name: "b",
+          sourceName: "b.wav",
+          trackId: "t2",
+          color: red,
+          startFrame: 0n,
+          durationFrames: 200000n,
+          offsetFrames: 0n,
+        },
+        {
+          id: "c",
+          name: "c",
+          sourceName: "c.wav",
+          trackId: "t3",
+          color: red,
+          startFrame: 0n,
+          durationFrames: 200000n,
+          offsetFrames: 0n,
+        },
+      ],
+    };
+    const ops = drawWave(sameHueEdl);
+    const redStyles = {
+      selected: getTrackLevelStyle(red, "selected"),
+      normal: getTrackLevelStyle(red, "normal"),
+      muted: getTrackLevelStyle(red, "muted"),
+    };
+    expectClipColors(ops, 0, 0, {
+      background: redStyles.selected.clipBackground,
+      waveform: "#000000",
+      alpha: 1,
+    });
+    expectClipColors(ops, 0, 96, {
+      background: redStyles.normal.clipBackground,
+      waveform: "#000000",
+      alpha: 1,
+    });
+    expectClipColors(ops, 0, 192, {
+      background: redStyles.muted.clipBackground,
+      waveform: "#000000",
+      alpha: 1,
+    });
+    expect(
+      new Set([
+        redStyles.selected.clipBackground,
+        redStyles.normal.clipBackground,
+        redStyles.muted.clipBackground,
+      ]).size,
+    ).toBe(3);
   });
 
   it("draws clip headers, borders and labels per clip selection level", () => {
