@@ -30,6 +30,8 @@ import {
   type SourceRuntimeInfo,
 } from "./waveformDrawing";
 import { TrackMenu, type TrackFormatBitDepth } from "./TrackMenu";
+import { TrackMeter } from "./TrackMeter";
+import { METER_SILENCE_DB } from "../../audioEditor/meterScale";
 import {
   SCROLLBAR_KEY_STEP_RATIO,
   SCROLLBAR_PAGE_STEP_RATIO,
@@ -48,10 +50,12 @@ const SCROLLBAR_ROW_HEIGHT = 24;
 const FALLBACK_RULER_HORIZON_PX = 2400;
 const MIN_DB = -60;
 const MAX_DB = 6;
+const EMPTY_TRACK_LEVELS: Record<string, number> = {};
 
 interface AudioEditorWorkspaceProps {
   edl: Edl;
   isPlaying: boolean;
+  trackLevelsDb?: Record<string, number>;
   fitTrackHeight: boolean;
   view: FrameTimelineView;
   playheadFrame: Frame;
@@ -94,6 +98,7 @@ interface TrackMenuCallbacks {
 export function AudioEditorWorkspace({
   edl,
   isPlaying,
+  trackLevelsDb = EMPTY_TRACK_LEVELS,
   fitTrackHeight,
   view,
   playheadFrame,
@@ -629,6 +634,11 @@ export function AudioEditorWorkspace({
                     anySolo,
                     edl.selectedTrackId === track.id,
                   )}
+                  levelDb={
+                    isPlaying
+                      ? (trackLevelsDb[track.id] ?? METER_SILENCE_DB)
+                      : METER_SILENCE_DB
+                  }
                   height={trackHeight}
                   onSelect={() => {
                     onSelectTrack(track.id);
@@ -837,6 +847,7 @@ export function AudioEditorWorkspace({
 function TrackPanel({
   track,
   level,
+  levelDb,
   height,
   fallbackSampleRate,
   menuCallbacks,
@@ -847,6 +858,7 @@ function TrackPanel({
 }: {
   track: Track;
   level: "selected" | "normal" | "muted";
+  levelDb: number;
   height: number;
   fallbackSampleRate: number;
   menuCallbacks: TrackMenuCallbacks;
@@ -862,7 +874,7 @@ function TrackPanel({
       data-testid={`editor-track-${track.id}`}
       data-level={level}
       data-color={track.color}
-      className="relative px-3 border-b flex flex-col justify-center gap-1.5"
+      className="relative border-b flex items-stretch"
       style={{
         height,
         borderColor: colors.border,
@@ -876,83 +888,88 @@ function TrackPanel({
         style={{ background: track.color }}
       />
       <div
-        className="flex items-center justify-between gap-2"
+        className="flex-1 min-w-0 px-3 flex flex-col justify-center gap-1.5"
         style={{ opacity: style.panelContentOpacity }}
       >
-        <button
-          type="button"
-          onClick={onSelect}
-          className="text-sm font-medium truncate text-left min-w-0"
-          style={{ color: colors.textPrimary }}
-        >
-          <span>{track.name}</span>
-        </button>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            aria-label={`Mute ${track.name}`}
-            aria-pressed={track.muted}
-            onClick={onToggleMute}
-            className="w-6 h-6 rounded-md text-xs font-semibold transition-colors"
-            style={{
-              background: track.muted ? colors.volumePurple : "transparent",
-              color: track.muted ? "#ffffff" : colors.textSecondary,
-              border: `1px solid ${colors.border}`,
-            }}
+            onClick={onSelect}
+            className="text-sm font-medium truncate text-left min-w-0"
+            style={{ color: colors.textPrimary }}
           >
-            M
+            <span>{track.name}</span>
           </button>
-          <button
-            type="button"
-            aria-label={`Solo ${track.name}`}
-            aria-pressed={track.solo}
-            onClick={onToggleSolo}
-            className="w-6 h-6 rounded-md text-xs font-semibold transition-colors"
-            style={{
-              background: track.solo ? colors.volumePurple : "transparent",
-              color: track.solo ? "#ffffff" : colors.textSecondary,
-              border: `1px solid ${colors.border}`,
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              aria-label={`Mute ${track.name}`}
+              aria-pressed={track.muted}
+              onClick={onToggleMute}
+              className="w-6 h-6 rounded-md text-xs font-semibold transition-colors"
+              style={{
+                background: track.muted ? colors.volumePurple : "transparent",
+                color: track.muted ? "#ffffff" : colors.textSecondary,
+                border: `1px solid ${colors.border}`,
+              }}
+            >
+              M
+            </button>
+            <button
+              type="button"
+              aria-label={`Solo ${track.name}`}
+              aria-pressed={track.solo}
+              onClick={onToggleSolo}
+              className="w-6 h-6 rounded-md text-xs font-semibold transition-colors"
+              style={{
+                background: track.solo ? colors.volumePurple : "transparent",
+                color: track.solo ? "#ffffff" : colors.textSecondary,
+                border: `1px solid ${colors.border}`,
+              }}
+            >
+              S
+            </button>
+            <TrackMenu
+              track={track}
+              fallbackSampleRate={fallbackSampleRate}
+              onRename={menuCallbacks.onRename}
+              onDuplicate={menuCallbacks.onDuplicate}
+              onDelete={menuCallbacks.onDelete}
+              onFormat={menuCallbacks.onFormat}
+              onRate={menuCallbacks.onRate}
+              onResample={menuCallbacks.onResample}
+              onApplySetup={menuCallbacks.onApplySetup}
+            />
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="range"
+            aria-label={`Volume ${track.name}`}
+            min={MIN_DB}
+            max={MAX_DB}
+            step={0.1}
+            value={track.volumeDb}
+            onChange={(event) => {
+              onVolumeChange(Number(event.target.value));
             }}
-          >
-            S
-          </button>
-          <TrackMenu
-            track={track}
-            fallbackSampleRate={fallbackSampleRate}
-            onRename={menuCallbacks.onRename}
-            onDuplicate={menuCallbacks.onDuplicate}
-            onDelete={menuCallbacks.onDelete}
-            onFormat={menuCallbacks.onFormat}
-            onRate={menuCallbacks.onRate}
-            onResample={menuCallbacks.onResample}
-            onApplySetup={menuCallbacks.onApplySetup}
+            className="flex-1 min-w-0 h-1.5 cursor-pointer"
+            style={{ accentColor: colors.volumePurple }}
           />
+          <span
+            data-testid={`editor-volume-${track.id}`}
+            className="text-xs tabular-nums w-14 text-right shrink-0"
+            style={{ color: colors.textSecondary }}
+          >
+            {track.volumeDb.toFixed(1)} dB
+          </span>
         </div>
       </div>
       <div
-        className="flex items-center gap-2"
-        style={{ opacity: style.panelContentOpacity }}
+        className="shrink-0 flex items-stretch border-l pr-2"
+        style={{ borderColor: colors.border }}
       >
-        <input
-          type="range"
-          aria-label={`Volume ${track.name}`}
-          min={MIN_DB}
-          max={MAX_DB}
-          step={0.1}
-          value={track.volumeDb}
-          onChange={(event) => {
-            onVolumeChange(Number(event.target.value));
-          }}
-          className="flex-1 min-w-0 h-1.5 cursor-pointer"
-          style={{ accentColor: colors.volumePurple }}
-        />
-        <span
-          data-testid={`editor-volume-${track.id}`}
-          className="text-xs tabular-nums w-14 text-right shrink-0"
-          style={{ color: colors.textSecondary }}
-        >
-          {track.volumeDb.toFixed(1)} dB
-        </span>
+        <TrackMeter trackId={track.id} levelDb={levelDb} />
       </div>
     </div>
   );

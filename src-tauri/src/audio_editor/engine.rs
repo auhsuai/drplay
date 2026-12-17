@@ -103,6 +103,14 @@ pub struct EngineConfig {
     pub stretch_preset: StretchPreset,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackPeak {
+    pub id: String,
+    /// Linear peak amplitude (post volume/mute/solo gain) of the last block.
+    pub peak: f32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineState {
@@ -115,6 +123,8 @@ pub struct EngineState {
     pub configured: bool,
     pub latency_frames: u64,
     pub latency_from_device: bool,
+    #[serde(default)]
+    pub track_peaks: Vec<TrackPeak>,
 }
 
 #[derive(Debug)]
@@ -183,13 +193,23 @@ struct TrackGain {
 pub struct Mixer {
     pub config: EngineConfig,
     gains: HashMap<String, TrackGain>,
+    peaks: Vec<TrackPeak>,
 }
 
 impl Mixer {
     pub fn new(config: EngineConfig) -> Self {
+        let peaks = config
+            .tracks
+            .iter()
+            .map(|track| TrackPeak {
+                id: track.id.clone(),
+                peak: 0.0,
+            })
+            .collect();
         Self {
             config,
             gains: HashMap::new(),
+            peaks,
         }
     }
 
@@ -199,10 +219,28 @@ impl Mixer {
         self.gains
             .retain(|id, _| config.tracks.iter().any(|t| &t.id == id));
         self.config = config;
+        self.sync_peak_slots();
     }
 
     pub fn update_tracks(&mut self, tracks: Vec<EngineTrack>) {
         self.config.tracks = tracks;
+        self.sync_peak_slots();
+    }
+
+    pub fn track_peaks(&self) -> &[TrackPeak] {
+        &self.peaks
+    }
+
+    fn sync_peak_slots(&mut self) {
+        self.peaks = self
+            .config
+            .tracks
+            .iter()
+            .map(|track| TrackPeak {
+                id: track.id.clone(),
+                peak: 0.0,
+            })
+            .collect();
     }
 
     pub fn mix_block(
@@ -254,10 +292,14 @@ impl Mixer {
         let any_solo = self.config.tracks.iter().any(|t| t.solo);
         let ramp_frames = ((TRACK_RAMP_SECONDS * f64::from(project_sr)).round() as usize).max(1);
         let block_end = start_frame.saturating_add(frames as u64);
+        if monitor_volume && self.peaks.len() != self.config.tracks.len() {
+            self.sync_peak_slots();
+        }
 
         for track_idx in 0..self.config.tracks.len() {
             let track = self.config.tracks[track_idx].clone();
             let audible = is_audible(&track, any_solo);
+            let mut track_peak = 0f32;
             let target_gain = if audible {
                 if monitor_volume {
                     db_to_linear(track.volume_db)
@@ -366,8 +408,11 @@ impl Mixer {
                     l = mono;
                     r = mono;
                 }
-                out[i * 2] = flush_denormal(out[i * 2] + l * gain);
-                out[i * 2 + 1] = flush_denormal(out[i * 2 + 1] + r * gain);
+                let gained_l = l * gain;
+                let gained_r = r * gain;
+                track_peak = track_peak.max(gained_l.abs()).max(gained_r.abs());
+                out[i * 2] = flush_denormal(out[i * 2] + gained_l);
+                out[i * 2 + 1] = flush_denormal(out[i * 2 + 1] + gained_r);
                 if has_step {
                     if gain < target_gain {
                         gain = (gain + step).min(target_gain);
@@ -379,6 +424,11 @@ impl Mixer {
             if monitor_volume {
                 if let Some(gain_state) = self.gains.get_mut(&track.id) {
                     gain_state.current = if has_step { gain } else { target_gain };
+                }
+                if let Some(slot) = self.peaks.get_mut(track_idx) {
+                    if slot.id == track.id {
+                        slot.peak = track_peak;
+                    }
                 }
             }
         }
@@ -798,6 +848,9 @@ pub struct EngineShared {
     pub configured: AtomicBool,
     pub initialized: AtomicBool,
     pub init_failed: AtomicBool,
+    /// Last rendered playback block peak per track; render thread publishes,
+    /// state() snapshots. Never touched by the audio callback.
+    pub track_peaks: Mutex<Vec<TrackPeak>>,
 }
 
 impl EngineShared {
@@ -820,8 +873,39 @@ impl EngineShared {
             configured: AtomicBool::new(false),
             initialized: AtomicBool::new(false),
             init_failed: AtomicBool::new(false),
+            track_peaks: Mutex::new(Vec::new()),
         }
     }
+}
+
+fn lock_track_peaks(shared: &EngineShared) -> std::sync::MutexGuard<'_, Vec<TrackPeak>> {
+    match shared.track_peaks.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Update shared meter peaks. Reuses the existing allocation when the track
+/// layout is unchanged so the render thread does not allocate every block.
+fn publish_track_peaks(shared: &EngineShared, peaks: &[TrackPeak]) {
+    let mut guard = lock_track_peaks(shared);
+    let same_layout = guard.len() == peaks.len()
+        && guard
+            .iter()
+            .zip(peaks.iter())
+            .all(|(existing, next)| existing.id == next.id);
+    if same_layout {
+        for (existing, next) in guard.iter_mut().zip(peaks.iter()) {
+            existing.peak = next.peak;
+        }
+    } else {
+        guard.clear();
+        guard.extend(peaks.iter().cloned());
+    }
+}
+
+fn clear_track_peaks(shared: &EngineShared) {
+    lock_track_peaks(shared).clear();
 }
 
 /// Derive output latency from CPAL callback timestamps: the predicted
@@ -966,6 +1050,7 @@ impl EngineHandle {
             configured: shared.configured.load(Ordering::Acquire),
             latency_frames: shared.latency_frames.load(Ordering::Acquire),
             latency_from_device: shared.latency_from_device.load(Ordering::Acquire),
+            track_peaks: lock_track_peaks(shared).clone(),
         }
     }
 
@@ -1235,12 +1320,14 @@ fn run_render_thread(
             match cmd {
                 EngineCommand::Shutdown => {
                     shared.playing.store(false, Ordering::Release);
+                    clear_track_peaks(shared);
                     release_render_pins(provider.as_ref(), &mut active_pin_owners);
                     let _ = stream.pause();
                     return Ok(());
                 }
                 EngineCommand::Configure(cfg) => {
                     shared.configured.store(true, Ordering::Release);
+                    clear_track_peaks(shared);
                     release_render_pins(provider.as_ref(), &mut active_pin_owners);
                     end_frame = None;
                     let m = Mixer::new(EngineConfig {
@@ -1256,6 +1343,7 @@ fn run_render_thread(
                     if let Some(m) = mixer.as_mut() {
                         m.update_tracks(tracks);
                     }
+                    clear_track_peaks(shared);
                 }
                 EngineCommand::Play {
                     start_frame,
@@ -1267,6 +1355,7 @@ fn run_render_thread(
                     shared.gen_start_frame.store(start_frame, Ordering::Release);
                     shared.position_frame.store(start_frame, Ordering::Release);
                     shared.paused.store(false, Ordering::Release);
+                    clear_track_peaks(shared);
                     playing = true;
                     shared.playing.store(true, Ordering::Release);
                 }
@@ -1278,6 +1367,7 @@ fn run_render_thread(
                     shared.position_frame.store(pos, Ordering::Release);
                     shared.playing.store(false, Ordering::Release);
                     shared.paused.store(true, Ordering::Release);
+                    clear_track_peaks(shared);
                     release_render_pins(provider.as_ref(), &mut active_pin_owners);
                     playing = false;
                 }
@@ -1310,6 +1400,7 @@ fn run_render_thread(
                                 shared.position_frame.store(stop, Ordering::Release);
                                 shared.playing.store(false, Ordering::Release);
                                 shared.paused.store(true, Ordering::Release);
+                                clear_track_peaks(shared);
                                 release_render_pins(prov, &mut active_pin_owners);
                                 playing = false;
                             }
@@ -1325,6 +1416,7 @@ fn run_render_thread(
                         &mut active_pin_owners,
                     );
                     let block = m.mix_block(prov, next_frame, RENDER_BLOCK_FRAMES);
+                    publish_track_peaks(shared, m.track_peaks());
                     for sample in &block {
                         if ring_producer.push(*sample).is_err() {
                             break;
@@ -2087,5 +2179,160 @@ mod tests {
             ..clip
         };
         assert!(clip_formant_compensation(&override_on, &base_config));
+    }
+
+    #[test]
+    fn mixer_reports_per_track_post_gain_peak_without_changing_mix_or_export() {
+        let sr = 48000;
+        let provider = provider_with(vec![
+            ("source", 0, constant_chunk(sr, 2, 1, 0.5, 0.25)),
+            ("dub", 0, constant_chunk(sr, 1, 1, 0.2, 0.2)),
+        ]);
+        let clip_for = |id: &str, track_id: &str, source_id: &str| EngineClip {
+            id: id.into(),
+            track_id: track_id.into(),
+            source_id: source_id.into(),
+            start_frame: 0,
+            duration_frames: sr as u64,
+            offset_frames: 0,
+            stretch: 1.0,
+            pitch_semitones: 0.0,
+            source_sample_rate: 0,
+            formant_compensation: None,
+        };
+        let mut cfg = EngineConfig {
+            sample_rate: sr,
+            tracks: vec![
+                EngineTrack {
+                    id: "source".into(),
+                    volume_db: 0.0,
+                    muted: false,
+                    solo: false,
+                    channels: 0,
+                },
+                EngineTrack {
+                    id: "dub".into(),
+                    volume_db: -6.0,
+                    muted: false,
+                    solo: false,
+                    channels: 0,
+                },
+            ],
+            clips: vec![
+                clip_for("c1", "source", "source"),
+                clip_for("c2", "dub", "dub"),
+            ],
+            formant_compensation: false,
+            stretch_preset: StretchPreset::Default,
+        };
+        let mut mixer = Mixer::new(cfg.clone());
+        let block = mixer.mix_block(&provider, 0, 64);
+        let gain = db_to_linear(-6.0);
+        assert!((block[0] - (0.5 + 0.2 * gain)).abs() < 1e-3);
+        assert!((block[1] - (0.25 + 0.2 * gain)).abs() < 1e-3);
+        let peaks = mixer.track_peaks();
+        assert_eq!(peaks.len(), 2);
+        assert_eq!(peaks[0].id, "source");
+        assert!((peaks[0].peak - 0.5).abs() < 1e-3);
+        assert_eq!(peaks[1].id, "dub");
+        assert!((peaks[1].peak - 0.2 * gain).abs() < 1e-3);
+
+        // Export ignores monitoring volume and does not change meter peaks.
+        let export = mixer.mix_block_export(&provider, 0, 64);
+        assert!((export[0] - (0.5 + 0.2)).abs() < 1e-3);
+        assert!((export[1] - (0.25 + 0.2)).abs() < 1e-3);
+        assert!((mixer.track_peaks()[1].peak - 0.2 * gain).abs() < 1e-3);
+
+        // Solo dub silences the non-solo track in the meter too.
+        cfg.tracks[1].solo = true;
+        mixer.configure(cfg.clone());
+        let _ = mixer.mix_block(&provider, 0, 1024);
+        let _ = mixer.mix_block(&provider, 1024, 1024);
+        assert!(mixer.track_peaks()[0].peak.abs() < 1e-6);
+        assert!(
+            (mixer.track_peaks()[1].peak - 0.2 * gain).abs() < 1e-3,
+            "solo dub peak={} expected={}",
+            mixer.track_peaks()[1].peak,
+            0.2 * gain
+        );
+
+        // Mute silences the track peak once the ramp settles.
+        cfg.tracks[1].solo = false;
+        cfg.tracks[1].muted = true;
+        mixer.configure(cfg);
+        let _ = mixer.mix_block(&provider, 2048, 1024);
+        let _ = mixer.mix_block(&provider, 3072, 1024);
+        assert!(mixer.track_peaks()[1].peak.abs() < 1e-6);
+    }
+
+    #[test]
+    fn engine_shared_publishes_track_peaks_and_preserves_serde_default() {
+        let handle = EngineHandle {
+            shared: Arc::new(EngineShared::new()),
+            commands: Mutex::new(None),
+            render_thread: Mutex::new(None),
+        };
+        publish_track_peaks(
+            &handle.shared,
+            &[
+                TrackPeak {
+                    id: "t1".into(),
+                    peak: 0.5,
+                },
+                TrackPeak {
+                    id: "t2".into(),
+                    peak: 0.0,
+                },
+            ],
+        );
+        let state = handle.state();
+        assert_eq!(state.track_peaks.len(), 2);
+        assert_eq!(state.track_peaks[0].id, "t1");
+        assert!((state.track_peaks[0].peak - 0.5).abs() < 1e-6);
+
+        // Same ids update values in place; a new layout replaces the list.
+        publish_track_peaks(
+            &handle.shared,
+            &[
+                TrackPeak {
+                    id: "t1".into(),
+                    peak: 0.25,
+                },
+                TrackPeak {
+                    id: "t2".into(),
+                    peak: 0.125,
+                },
+            ],
+        );
+        let state = handle.state();
+        assert!((state.track_peaks[0].peak - 0.25).abs() < 1e-6);
+        assert!((state.track_peaks[1].peak - 0.125).abs() < 1e-6);
+        publish_track_peaks(
+            &handle.shared,
+            &[TrackPeak {
+                id: "t3".into(),
+                peak: 1.0,
+            }],
+        );
+        let state = handle.state();
+        assert_eq!(state.track_peaks.len(), 1);
+        assert_eq!(state.track_peaks[0].id, "t3");
+        let json = serde_json::to_value(&state).unwrap();
+        assert_eq!(json["trackPeaks"][0]["id"], "t3");
+        assert_eq!(json["trackPeaks"][0]["peak"], 1.0);
+
+        let legacy: EngineState = serde_json::from_value(serde_json::json!({
+            "playing": false,
+            "positionFrame": 0,
+            "underrunCount": 0,
+            "deviceSampleRate": 48000,
+            "deviceChannels": 2,
+            "errorCount": 0,
+            "configured": true,
+            "latencyFrames": 0,
+            "latencyFromDevice": false
+        }))
+        .unwrap();
+        assert!(legacy.track_peaks.is_empty());
     }
 }

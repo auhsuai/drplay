@@ -104,6 +104,11 @@ export interface ExportRenderRequest {
   };
 }
 
+export interface TrackPeakResponse {
+  id: string;
+  peak: number;
+}
+
 export interface EngineStateResponse {
   playing: boolean;
   positionFrame: number;
@@ -114,6 +119,7 @@ export interface EngineStateResponse {
   configured: boolean;
   latencyFrames?: number;
   latencyFromDevice?: boolean;
+  trackPeaks?: TrackPeakResponse[];
 }
 
 export function prepareSource(

@@ -50,6 +50,7 @@ import {
   type FrameTimelineView,
 } from "../../audioEditor/timeline";
 import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
+import { linearPeakToDb } from "../../audioEditor/meterScale";
 import { matchEditorShortcut } from "../../audioEditor/shortcuts";
 import {
   formatEpisodeFileName,
@@ -130,6 +131,7 @@ const ENGINE_POLL_INTERVAL_MS = 200;
 const ENGINE_FIRST_POLL_DELAY_MS = 120;
 const PEAK_BUILD_BATCH = 4;
 const AUTOSAVE_DEBOUNCE_MS = 400;
+const EMPTY_TRACK_LEVELS: Record<string, number> = {};
 
 interface AudioEditorScreenProps {
   /** Export hook; the real Drive/export pipeline is wired in a later phase. */
@@ -196,6 +198,8 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   const [isDashboardOpen, setIsDashboardOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [trackLevelsDb, setTrackLevelsDb] =
+    useState<Record<string, number>>(EMPTY_TRACK_LEVELS);
   const [view, setView] = useState<FrameTimelineView>(() => ({
     framesPerPixel: pixelsPerSecondToFramesPerPixel(
       INITIAL_PIXELS_PER_SECOND,
@@ -378,6 +382,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     playheadRef.current = current;
     setPlayheadFrame(current);
     enginePollRef.current = null;
+    setTrackLevelsDb(EMPTY_TRACK_LEVELS);
     setIsPlaying(false);
     try {
       await enginePause();
@@ -408,6 +413,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         endFrame: end,
         sampleRate: currentEdl.sampleRate,
       };
+      setTrackLevelsDb(EMPTY_TRACK_LEVELS);
       setIsPlaying(true);
       prioritizeDownloadsAt(start);
     } catch (err) {
@@ -1352,10 +1358,20 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         };
         playheadRef.current = BigInt(state.positionFrame);
         setPlayheadFrame(BigInt(state.positionFrame));
+        if (state.playing && state.trackPeaks) {
+          const nextLevels: Record<string, number> = {};
+          for (const peak of state.trackPeaks) {
+            nextLevels[peak.id] = linearPeakToDb(peak.peak);
+          }
+          setTrackLevelsDb(nextLevels);
+        } else {
+          setTrackLevelsDb(EMPTY_TRACK_LEVELS);
+        }
         if (!state.playing && current?.playing) {
           setIsPlaying(false);
         }
       } catch (err) {
+        setTrackLevelsDb(EMPTY_TRACK_LEVELS);
         void captureError({
           level: "warn",
           source: "audioEditorPlayback",
@@ -1849,6 +1865,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         <AudioEditorWorkspace
           edl={edl}
           isPlaying={isPlaying}
+          trackLevelsDb={trackLevelsDb}
           fitTrackHeight={editorSettings.fitTrackHeight}
           view={view}
           playheadFrame={playheadFrame}
