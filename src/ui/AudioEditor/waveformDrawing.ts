@@ -640,17 +640,16 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
   ctx.fillStyle = AUDIO_EDITOR_COLORS.waveformBackground;
   ctx.fillRect(0, 0, width, height);
   const anySolo = edl.tracks.some((t) => t.solo);
+  const hasClipSelection = edl.selectedClipIds.length > 0;
   edl.tracks.forEach((track, trackIndex) => {
     const laneTop = lanesTop + trackIndex * trackHeight;
     if (laneTop > height || laneTop + trackHeight < 0) return;
-    const level = getTrackVisualLevel(
-      track,
-      anySolo,
-      edl.selectedTrackId === track.id,
-    );
-    const style = TRACK_LEVEL_STYLES[level];
+    const trackStyle =
+      TRACK_LEVEL_STYLES[
+        getTrackVisualLevel(track, anySolo, edl.selectedTrackId === track.id)
+      ];
     // Lane background tint matches panel/selected state.
-    ctx.fillStyle = style.panelBackground;
+    ctx.fillStyle = trackStyle.panelBackground;
     ctx.fillRect(0, laneTop, width, trackHeight);
     // Lane bottom border.
     ctx.fillStyle = AUDIO_EDITOR_COLORS.border;
@@ -659,6 +658,11 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
     for (const clip of clips) {
       const geom = clipGeometry(clip, view, trackIndex, trackHeight, lanesTop);
       if (geom.right < 0 || geom.left > width) continue;
+      const clipSelected = hasClipSelection
+        ? edl.selectedClipIds.includes(clip.id)
+        : edl.selectedTrackId === track.id;
+      const style =
+        TRACK_LEVEL_STYLES[getTrackVisualLevel(track, anySolo, clipSelected)];
       ctx.save();
       ctx.globalAlpha = style.opacity;
       roundedRectPath(
@@ -674,7 +678,10 @@ export function drawWaveformLayer(input: WaveformDrawInput): void {
       ctx.restore();
       const srcInfo = clip.sourceId ? sources[clip.sourceId] : undefined;
       if (clip.sourceId && srcInfo) {
+        ctx.save();
+        ctx.globalAlpha = style.opacity;
         drawRealClipWaveform(input, clip, geom, srcInfo, style.waveform);
+        ctx.restore();
       } else {
         // Phase-1 sample placeholder bars.
         const bars = sampleWaveformHeights(clip.name);
@@ -731,12 +738,6 @@ export function drawClipLayer(input: ClipLayerInput): void {
       ctx.lineWidth = 1;
       ctx.strokeRect(0.5, laneTop + 0.5, width - 1, trackHeight - 1);
     }
-    const level = getTrackVisualLevel(
-      track,
-      anySolo,
-      edl.selectedTrackId === track.id,
-    );
-    const style = TRACK_LEVEL_STYLES[level];
     const clips = edl.clips.filter((c) => c.trackId === track.id);
     for (const clip of clips) {
       const geom = clipGeometry(clip, view, trackIndex, trackHeight, lanesTop);
@@ -744,6 +745,8 @@ export function drawClipLayer(input: ClipLayerInput): void {
       const clipSelected = hasClipSelection
         ? selectedClipIds.includes(clip.id)
         : edl.selectedTrackId === track.id;
+      const style =
+        TRACK_LEVEL_STYLES[getTrackVisualLevel(track, anySolo, clipSelected)];
       const clipWidth = Math.max(1, geom.right - geom.left);
       ctx.save();
       ctx.globalAlpha = style.opacity;
@@ -784,7 +787,7 @@ export function drawClipLayer(input: ClipLayerInput): void {
         CLIP_HEADER_HEIGHT,
       );
       ctx.clip();
-      ctx.fillStyle = AUDIO_EDITOR_COLORS.waveformSelected;
+      ctx.fillStyle = style.waveform;
       ctx.font = "600 11px system-ui, sans-serif";
       ctx.textBaseline = "middle";
       ctx.fillText(

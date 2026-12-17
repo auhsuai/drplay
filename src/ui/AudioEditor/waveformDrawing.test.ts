@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Edl } from "../../audioEditor/edl";
-import { hitTestClipAt } from "./waveformDrawing";
+import {
+  drawClipLayer,
+  drawWaveformLayer,
+  hitTestClipAt,
+} from "./waveformDrawing";
 
 const edl: Edl = {
   sampleRate: 48000,
@@ -67,5 +71,416 @@ describe("clip hit testing for header, body and handles", () => {
     expect(hit?.region).toBe("body");
     expect(hitTestClipAt(edl, view, 96, 0, 150, 50, ["a"])).toBeNull();
     expect(hitTestClipAt(edl, view, 96, 0, 50, 500, ["a"])).toBeNull();
+  });
+});
+
+interface DrawOp {
+  op: "fill" | "stroke" | "fillRect" | "fillText";
+  style: string;
+  alpha: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  text?: string;
+}
+
+function createRecordingContext(): {
+  ctx: CanvasRenderingContext2D;
+  ops: DrawOp[];
+} {
+  interface State {
+    fillStyle: string;
+    strokeStyle: string;
+    globalAlpha: number;
+    lineWidth: number;
+    font: string;
+    textBaseline: string;
+  }
+  let state: State = {
+    fillStyle: "#000000",
+    strokeStyle: "#000000",
+    globalAlpha: 1,
+    lineWidth: 1,
+    font: "",
+    textBaseline: "alphabetic",
+  };
+  const stack: State[] = [];
+  const ops: DrawOp[] = [];
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  const addPoint = (x: number, y: number): void => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  };
+  const resetPath = (): void => {
+    minX = Infinity;
+    minY = Infinity;
+    maxX = -Infinity;
+    maxY = -Infinity;
+  };
+  const bounds = (): Pick<DrawOp, "x" | "y" | "w" | "h"> => ({
+    x: Number.isFinite(minX) ? minX : 0,
+    y: Number.isFinite(minY) ? minY : 0,
+    w: Number.isFinite(minX) && Number.isFinite(maxX) ? maxX - minX : 0,
+    h: Number.isFinite(minY) && Number.isFinite(maxY) ? maxY - minY : 0,
+  });
+  const ctx = {
+    get fillStyle(): string {
+      return state.fillStyle;
+    },
+    set fillStyle(value: string) {
+      state.fillStyle = value;
+    },
+    get strokeStyle(): string {
+      return state.strokeStyle;
+    },
+    set strokeStyle(value: string) {
+      state.strokeStyle = value;
+    },
+    get globalAlpha(): number {
+      return state.globalAlpha;
+    },
+    set globalAlpha(value: number) {
+      state.globalAlpha = value;
+    },
+    get lineWidth(): number {
+      return state.lineWidth;
+    },
+    set lineWidth(value: number) {
+      state.lineWidth = value;
+    },
+    get font(): string {
+      return state.font;
+    },
+    set font(value: string) {
+      state.font = value;
+    },
+    get textBaseline(): string {
+      return state.textBaseline;
+    },
+    set textBaseline(value: string) {
+      state.textBaseline = value;
+    },
+    save() {
+      stack.push({ ...state });
+    },
+    restore() {
+      const previous = stack.pop();
+      if (previous) state = previous;
+    },
+    clearRect() {},
+    fillRect(x: number, y: number, w: number, h: number) {
+      ops.push({
+        op: "fillRect",
+        style: state.fillStyle,
+        alpha: state.globalAlpha,
+        x,
+        y,
+        w,
+        h,
+      });
+    },
+    beginPath() {
+      resetPath();
+    },
+    moveTo(x: number, y: number) {
+      addPoint(x, y);
+    },
+    lineTo(x: number, y: number) {
+      addPoint(x, y);
+    },
+    quadraticCurveTo(cx: number, cy: number, x: number, y: number) {
+      addPoint(cx, cy);
+      addPoint(x, y);
+    },
+    rect(x: number, y: number, w: number, h: number) {
+      addPoint(x, y);
+      addPoint(x + w, y + h);
+    },
+    strokeRect(x: number, y: number, w: number, h: number) {
+      ops.push({
+        op: "stroke",
+        style: state.strokeStyle,
+        alpha: state.globalAlpha,
+        x,
+        y,
+        w,
+        h,
+      });
+    },
+    closePath() {},
+    clip() {},
+    arc(x: number, y: number, r: number) {
+      addPoint(x - r, y - r);
+      addPoint(x + r, y + r);
+    },
+    fill() {
+      ops.push({
+        op: "fill",
+        style: state.fillStyle,
+        alpha: state.globalAlpha,
+        ...bounds(),
+      });
+      resetPath();
+    },
+    stroke() {
+      ops.push({
+        op: "stroke",
+        style: state.strokeStyle,
+        alpha: state.globalAlpha,
+        ...bounds(),
+      });
+      resetPath();
+    },
+    fillText(text: string, x: number, y: number) {
+      ops.push({
+        op: "fillText",
+        style: state.fillStyle,
+        alpha: state.globalAlpha,
+        x,
+        y,
+        w: 0,
+        h: 0,
+        text,
+      });
+    },
+    measureText(text: string) {
+      return { width: text.length * 6 };
+    },
+  };
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, ops };
+}
+
+const colorsView = { framesPerPixel: 1000, viewStartFrame: 0n };
+
+function colorEdl(overrides: Partial<Edl> = {}): Edl {
+  return {
+    sampleRate: 48000,
+    tracks: [
+      { id: "t1", name: "t1", volumeDb: 0, muted: false, solo: false },
+      { id: "t2", name: "t2", volumeDb: 0, muted: false, solo: false },
+      { id: "t3", name: "t3", volumeDb: 0, muted: true, solo: false },
+    ],
+    clips: [
+      {
+        id: "a",
+        name: "a",
+        sourceName: "a.wav",
+        trackId: "t1",
+        startFrame: 0n,
+        durationFrames: 200000n,
+        offsetFrames: 0n,
+      },
+      {
+        id: "b",
+        name: "b",
+        sourceName: "b.wav",
+        trackId: "t1",
+        startFrame: 250000n,
+        durationFrames: 200000n,
+        offsetFrames: 0n,
+      },
+      {
+        id: "c",
+        name: "c",
+        sourceName: "c.wav",
+        trackId: "t2",
+        startFrame: 0n,
+        durationFrames: 200000n,
+        offsetFrames: 0n,
+      },
+      {
+        id: "d",
+        name: "d",
+        sourceName: "d.wav",
+        trackId: "t3",
+        startFrame: 0n,
+        durationFrames: 200000n,
+        offsetFrames: 0n,
+      },
+    ],
+    selectedTrackId: "t1",
+    selectedClipIds: [],
+    ...overrides,
+  };
+}
+
+function drawWave(edlState: Edl): DrawOp[] {
+  const { ctx, ops } = createRecordingContext();
+  drawWaveformLayer({
+    ctx,
+    width: 900,
+    height: 288,
+    edl: edlState,
+    view: colorsView,
+    trackHeight: 96,
+    lanesTop: 0,
+    sources: {},
+    caches: { peaks: new Map(), pcm: new Map() },
+  });
+  return ops;
+}
+
+function clipBackgroundOp(
+  ops: DrawOp[],
+  left: number,
+  laneTop: number,
+): DrawOp | undefined {
+  return ops.find(
+    (op) =>
+      op.op === "fill" &&
+      Math.abs(op.x - left) < 0.01 &&
+      Math.abs(op.y - (laneTop + 6)) < 0.01 &&
+      Math.abs(op.h - 84) < 0.01,
+  );
+}
+
+function waveformBars(ops: DrawOp[], left: number, laneTop: number): DrawOp[] {
+  const top = laneTop + 24;
+  const bottom = laneTop + 90;
+  return ops.filter(
+    (op) =>
+      op.op === "fillRect" &&
+      op.x >= left &&
+      op.x < left + 200 &&
+      op.y >= top &&
+      op.y < bottom &&
+      op.w < 20,
+  );
+}
+
+function expectClipColors(
+  ops: DrawOp[],
+  left: number,
+  laneTop: number,
+  expected: { background: string; waveform: string; alpha: number },
+): void {
+  const background = clipBackgroundOp(ops, left, laneTop);
+  expect(background).toBeDefined();
+  expect(background?.style).toBe(expected.background);
+  expect(background?.alpha).toBe(expected.alpha);
+  const bars = waveformBars(ops, left, laneTop);
+  expect(bars.length).toBeGreaterThan(0);
+  for (const bar of bars) {
+    expect(bar.style).toBe(expected.waveform);
+    expect(bar.alpha).toBe(expected.alpha);
+  }
+}
+
+const SELECTED = { background: "#adabfc", waveform: "#201f32", alpha: 1 };
+const NORMAL = { background: "#6c6cb0", waveform: "#24233a", alpha: 1 };
+const MUTED = { background: "#5f5d9e", waveform: "#14131f", alpha: 0.42 };
+
+describe("audio editor track/clip/waveform colors (auda)", () => {
+  it("paints selected track lavender, normal track darker, muted track dim", () => {
+    const ops = drawWave(colorEdl());
+    const laneBgs = ops.filter(
+      (op) => op.op === "fillRect" && op.w === 900 && op.h === 96,
+    );
+    expect(laneBgs.map((op) => op.style)).toEqual([
+      "#33383d",
+      "#262b30",
+      "#191f24",
+    ]);
+    expectClipColors(ops, 0, 0, SELECTED);
+    expectClipColors(ops, 250, 0, SELECTED);
+    expectClipColors(ops, 0, 96, NORMAL);
+    expectClipColors(ops, 0, 192, MUTED);
+  });
+
+  it("lights every selected clip and moves the highlight without leftovers", () => {
+    const multi = drawWave(colorEdl({ selectedClipIds: ["a", "c"] }));
+    expectClipColors(multi, 0, 0, SELECTED);
+    expectClipColors(multi, 250, 0, NORMAL);
+    expectClipColors(multi, 0, 96, SELECTED);
+    expectClipColors(multi, 0, 192, MUTED);
+
+    const moved = drawWave(colorEdl({ selectedClipIds: ["b"] }));
+    expectClipColors(moved, 0, 0, NORMAL);
+    expectClipColors(moved, 250, 0, SELECTED);
+    expectClipColors(moved, 0, 96, NORMAL);
+  });
+
+  it("dims a selected track that is solo-silenced by another track", () => {
+    const soloEdl = colorEdl();
+    soloEdl.tracks = soloEdl.tracks.map((track) =>
+      track.id === "t2" ? { ...track, solo: true } : track,
+    );
+    const ops = drawWave(soloEdl);
+    const laneBgs = ops.filter(
+      (op) => op.op === "fillRect" && op.w === 900 && op.h === 96,
+    );
+    expect(laneBgs.map((op) => op.style)).toEqual([
+      "#191f24",
+      "#262b30",
+      "#191f24",
+    ]);
+    expectClipColors(ops, 0, 0, MUTED);
+    expectClipColors(ops, 250, 0, MUTED);
+    expectClipColors(ops, 0, 96, NORMAL);
+    expectClipColors(ops, 0, 192, MUTED);
+  });
+
+  it("draws clip headers, borders and labels per clip selection level", () => {
+    const { ctx, ops } = createRecordingContext();
+    const state = colorEdl({ selectedClipIds: ["a", "c"] });
+    drawClipLayer({
+      ctx,
+      width: 900,
+      height: 288,
+      edl: state,
+      view: colorsView,
+      trackHeight: 96,
+      lanesTop: 0,
+      selection: null,
+    });
+    const headers = ops.filter(
+      (op) => op.op === "fillRect" && Math.abs(op.h - 18) < 0.01,
+    );
+    const headerAt = (left: number, laneTop: number): DrawOp | undefined =>
+      headers.find(
+        (op) =>
+          Math.abs(op.x - left) < 0.01 && Math.abs(op.y - (laneTop + 6)) < 0.01,
+      );
+    expect(headerAt(0, 0)).toMatchObject({
+      style: "#9996fc",
+      alpha: 1,
+    });
+    expect(headerAt(250, 0)).toMatchObject({
+      style: "#595b90",
+      alpha: 1,
+    });
+    expect(headerAt(0, 96)).toMatchObject({
+      style: "#9996fc",
+      alpha: 1,
+    });
+    expect(headerAt(0, 192)).toMatchObject({
+      style: "#47457f",
+      alpha: 0.42,
+    });
+
+    const borders = ops.filter(
+      (op) => op.op === "stroke" && Math.abs(op.h - 84) < 0.01 && op.w > 100,
+    );
+    const borderStyles = borders.map((op) => op.style);
+    expect(borderStyles).toContain("#7eb1ff");
+    expect(borderStyles).toContain("#33383d");
+    const selectedBorder = borders.filter((op) => op.style === "#7eb1ff");
+    expect(selectedBorder).toHaveLength(2);
+    expect(selectedBorder.every((op) => op.alpha === 1)).toBe(true);
+
+    const labels = ops.filter((op) => op.op === "fillText");
+    expect(labels.map((op) => [op.text, op.style])).toEqual([
+      ["a", "#201f32"],
+      ["b", "#24233a"],
+      ["c", "#201f32"],
+      ["d", "#14131f"],
+    ]);
   });
 });

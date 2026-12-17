@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -93,6 +94,31 @@ describe("AudioEditorScreen workspace", () => {
     expect(track271).toHaveAttribute("data-level", "selected");
     expect(track272).toHaveAttribute("data-level", "normal");
     expect(track273).toHaveAttribute("data-level", "muted");
+  });
+
+  it("moves the selected track panel level and color when another track is selected", () => {
+    render(<AudioEditorScreen />);
+    const track271 = screen.getByTestId("editor-track-271_dub");
+    const track272 = screen.getByTestId("editor-track-272_dub");
+    const track273 = screen.getByTestId("editor-track-273_dub");
+    expect(track271).toHaveAttribute("data-level", "selected");
+    expect(track272).toHaveAttribute("data-level", "normal");
+    expect(track273).toHaveAttribute("data-level", "muted");
+    expect(track271.style.background).not.toBe(track272.style.background);
+    expect(track272.style.background).not.toBe(track273.style.background);
+    expect(track271.style.boxShadow).not.toBe("");
+    const selectedBg = track271.style.background;
+    const normalBg = track272.style.background;
+
+    fireEvent.click(within(track272).getByRole("button", { name: "272_dub" }));
+    expect(track271).toHaveAttribute("data-level", "normal");
+    expect(track272).toHaveAttribute("data-level", "selected");
+    expect(track273).toHaveAttribute("data-level", "muted");
+    expect(track271.style.boxShadow).toBe("");
+    expect(track272.style.boxShadow).not.toBe("");
+    expect(track271.style.background).toBe(normalBg);
+    expect(track272.style.background).toBe(selectedBg);
+    expect(track273.style.background).not.toBe(normalBg);
   });
 
   it("applies mute beats solo and solo silences other tracks", async () => {

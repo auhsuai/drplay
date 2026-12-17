@@ -1,17 +1,22 @@
-// Color tokens for the audio editor, tuned from the auda/Audacity 4 dark
-// theme (dark.cfg clip/focus/snap colors) plus the measured dark surface
-// values (#121212 app, #1e1e1e panel, ~#0f0f0f waveform, cream selected clip).
+// Color tokens for the audio editor, tuned from the auda/Audacity 4.0 dark
+// theme. Anchor colors were sampled from the live Audacity 4.0 window
+// (selected clip body #adabfc, clip header #9996fc, waveform #201f32,
+// selected track panel #33383d, focus border #7eb1ff) and cross-checked
+// against src/app/configs/dark.cfg (clip_color_2 #9996fc, background_primary
+// #2f353b, background_secondary #262b30, background_quaternary #191f24,
+// track_header_color #33383d, focus_state_color #7eb1ff). Normal and muted
+// shades are darker derivatives of the same lavender palette (3 levels).
 
 export const AUDIO_EDITOR_COLORS = {
   appBackground: "#121212",
   panelBackground: "#1e1e1e",
-  waveformBackground: "#0f0f0f",
-  clipNormalBackground: "#c9a44f",
-  clipSelectedBackground: "#f2d27f",
-  waveformNormal: "#241d10",
-  waveformSelected: "#0a0a0a",
-  clipHeaderNormal: "#a8873f",
-  clipHeaderSelected: "#e3b94f",
+  waveformBackground: "#191f24",
+  clipNormalBackground: "#6c6cb0",
+  clipSelectedBackground: "#adabfc",
+  waveformNormal: "#24233a",
+  waveformSelected: "#201f32",
+  clipHeaderNormal: "#595b90",
+  clipHeaderSelected: "#9996fc",
   focusBorder: "#7eb1ff",
   playhead: "#ffffff",
   snapGuide: "#fff200",
@@ -36,21 +41,21 @@ export const TRACK_LEVEL_STYLES: Record<TrackVisualLevel, TrackLevelStyle> = {
     clipBackground: AUDIO_EDITOR_COLORS.clipSelectedBackground,
     clipHeader: AUDIO_EDITOR_COLORS.clipHeaderSelected,
     waveform: AUDIO_EDITOR_COLORS.waveformSelected,
-    panelBackground: "#28261f",
+    panelBackground: "#33383d",
     opacity: 1,
   },
   normal: {
     clipBackground: AUDIO_EDITOR_COLORS.clipNormalBackground,
     clipHeader: AUDIO_EDITOR_COLORS.clipHeaderNormal,
     waveform: AUDIO_EDITOR_COLORS.waveformNormal,
-    panelBackground: AUDIO_EDITOR_COLORS.panelBackground,
+    panelBackground: "#262b30",
     opacity: 1,
   },
   muted: {
-    clipBackground: "#5f5333",
-    clipHeader: "#4d442b",
-    waveform: "#6b6452",
-    panelBackground: "#181818",
+    clipBackground: "#5f5d9e",
+    clipHeader: "#47457f",
+    waveform: "#14131f",
+    panelBackground: "#191f24",
     opacity: 0.42,
   },
 };
