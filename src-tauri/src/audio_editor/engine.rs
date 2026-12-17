@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample};
@@ -30,6 +30,9 @@ const TRACK_RAMP_SECONDS: f64 = 0.008; // 8 ms linear monitoring ramp
 const SINC_RADIUS: i64 = 8; // 16-tap windowed sinc (playback)
 const EXPORT_SINC_RADIUS: i64 = 32; // 64-tap Blackman-Harris sinc (export)
 const RENDER_SLEEP_MS: u64 = 2;
+/// Meter peak decay shared with the UI (20 dB per 1.7 s, same as IEC peak).
+const PEAK_RELEASE_DB_PER_SEC: f32 = 20.0 / 1.7;
+const PEAK_FLOOR_DB: f32 = -60.0;
 
 /// Playback uses the realtime 16-tap kernel; export uses a 64-tap
 /// Blackman-Harris windowed sinc with downsampling cutoff scaling.
@@ -851,6 +854,9 @@ pub struct EngineShared {
     /// Last rendered playback block peak per track; render thread publishes,
     /// state() snapshots. Never touched by the audio callback.
     pub track_peaks: Mutex<Vec<TrackPeak>>,
+    /// Timestamp of the last peak publish, used by the render thread to decay
+    /// held peaks in real time so short transients survive UI polling.
+    track_peak_clock: Mutex<Option<Instant>>,
 }
 
 impl EngineShared {
@@ -874,6 +880,7 @@ impl EngineShared {
             initialized: AtomicBool::new(false),
             init_failed: AtomicBool::new(false),
             track_peaks: Mutex::new(Vec::new()),
+            track_peak_clock: Mutex::new(None),
         }
     }
 }
@@ -885,9 +892,35 @@ fn lock_track_peaks(shared: &EngineShared) -> std::sync::MutexGuard<'_, Vec<Trac
     }
 }
 
+fn lock_track_peak_clock(
+    shared: &EngineShared,
+) -> std::sync::MutexGuard<'_, Option<Instant>> {
+    match shared.track_peak_clock.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn decay_peak_linear(peak: f32, elapsed_secs: f32) -> f32 {
+    if !peak.is_finite() || peak <= 0.0 {
+        return 0.0;
+    }
+    if !elapsed_secs.is_finite() || elapsed_secs <= 0.0 {
+        return peak;
+    }
+    let decayed_db = 20.0 * peak.log10() - PEAK_RELEASE_DB_PER_SEC * elapsed_secs;
+    if decayed_db <= PEAK_FLOOR_DB {
+        0.0
+    } else {
+        10f32.powf(decayed_db / 20.0)
+    }
+}
+
 /// Update shared meter peaks. Reuses the existing allocation when the track
 /// layout is unchanged so the render thread does not allocate every block.
-fn publish_track_peaks(shared: &EngineShared, peaks: &[TrackPeak]) {
+/// Held peaks decay in real time and take the max with the newest block, so
+/// a short transient between 5 Hz UI polls is never lost.
+fn publish_track_peaks_with_dt(shared: &EngineShared, peaks: &[TrackPeak], elapsed_secs: f32) {
     let mut guard = lock_track_peaks(shared);
     let same_layout = guard.len() == peaks.len()
         && guard
@@ -896,7 +929,12 @@ fn publish_track_peaks(shared: &EngineShared, peaks: &[TrackPeak]) {
             .all(|(existing, next)| existing.id == next.id);
     if same_layout {
         for (existing, next) in guard.iter_mut().zip(peaks.iter()) {
-            existing.peak = next.peak;
+            let incoming = if next.peak.is_finite() {
+                next.peak.max(0.0)
+            } else {
+                0.0
+            };
+            existing.peak = decay_peak_linear(existing.peak, elapsed_secs).max(incoming);
         }
     } else {
         guard.clear();
@@ -904,8 +942,22 @@ fn publish_track_peaks(shared: &EngineShared, peaks: &[TrackPeak]) {
     }
 }
 
+fn publish_track_peaks(shared: &EngineShared, peaks: &[TrackPeak]) {
+    let now = Instant::now();
+    let elapsed_secs = {
+        let mut last = lock_track_peak_clock(shared);
+        let elapsed = last
+            .map(|previous| now.saturating_duration_since(previous).as_secs_f32())
+            .unwrap_or(0.0);
+        *last = Some(now);
+        elapsed
+    };
+    publish_track_peaks_with_dt(shared, peaks, elapsed_secs);
+}
+
 fn clear_track_peaks(shared: &EngineShared) {
     lock_track_peaks(shared).clear();
+    *lock_track_peak_clock(shared) = None;
 }
 
 /// Derive output latency from CPAL callback timestamps: the predicted
@@ -2272,7 +2324,7 @@ mod tests {
             commands: Mutex::new(None),
             render_thread: Mutex::new(None),
         };
-        publish_track_peaks(
+        publish_track_peaks_with_dt(
             &handle.shared,
             &[
                 TrackPeak {
@@ -2284,14 +2336,15 @@ mod tests {
                     peak: 0.0,
                 },
             ],
+            0.0,
         );
         let state = handle.state();
         assert_eq!(state.track_peaks.len(), 2);
         assert_eq!(state.track_peaks[0].id, "t1");
         assert!((state.track_peaks[0].peak - 0.5).abs() < 1e-6);
 
-        // Same ids update values in place; a new layout replaces the list.
-        publish_track_peaks(
+        // Same ids update values in place, keeping the larger held peak.
+        publish_track_peaks_with_dt(
             &handle.shared,
             &[
                 TrackPeak {
@@ -2303,16 +2356,18 @@ mod tests {
                     peak: 0.125,
                 },
             ],
+            0.0,
         );
         let state = handle.state();
-        assert!((state.track_peaks[0].peak - 0.25).abs() < 1e-6);
+        assert!((state.track_peaks[0].peak - 0.5).abs() < 1e-6);
         assert!((state.track_peaks[1].peak - 0.125).abs() < 1e-6);
-        publish_track_peaks(
+        publish_track_peaks_with_dt(
             &handle.shared,
             &[TrackPeak {
                 id: "t3".into(),
                 peak: 1.0,
             }],
+            0.0,
         );
         let state = handle.state();
         assert_eq!(state.track_peaks.len(), 1);
@@ -2334,5 +2389,65 @@ mod tests {
         }))
         .unwrap();
         assert!(legacy.track_peaks.is_empty());
+    }
+
+    #[test]
+    fn engine_shared_keeps_short_transients_and_decays_them_over_real_time() {
+        let handle = EngineHandle {
+            shared: Arc::new(EngineShared::new()),
+            commands: Mutex::new(None),
+            render_thread: Mutex::new(None),
+        };
+        let silent = [TrackPeak {
+            id: "t1".into(),
+            peak: 0.0,
+        }];
+
+        // A one-block transient is followed by a silent block 10 ms later; the
+        // UI polls at 5 Hz, so the published peak must not vanish in between.
+        publish_track_peaks_with_dt(
+            &handle.shared,
+            &[TrackPeak {
+                id: "t1".into(),
+                peak: 1.0,
+            }],
+            0.0,
+        );
+        publish_track_peaks_with_dt(&handle.shared, &silent, 0.01);
+        let after_silent = handle.state().track_peaks[0].peak;
+        assert!(
+            after_silent > 0.98,
+            "short transient must survive the next silent block: {after_silent}"
+        );
+
+        // 1.7 s of silence releases 20 dB (ratio 0.1 in linear amplitude).
+        for _ in 0..17 {
+            publish_track_peaks_with_dt(&handle.shared, &silent, 0.1);
+        }
+        let after_1700ms = handle.state().track_peaks[0].peak;
+        assert!(
+            (after_1700ms - after_silent * 0.1).abs() < 2e-3,
+            "expected 20 dB decay to {}, got {}",
+            after_silent * 0.1,
+            after_1700ms
+        );
+
+        // Further silence floors the published peak at zero (below -60 dBFS).
+        for _ in 0..60 {
+            publish_track_peaks_with_dt(&handle.shared, &silent, 0.1);
+        }
+        assert_eq!(handle.state().track_peaks[0].peak, 0.0);
+
+        // clear resets both peaks and the decay clock.
+        clear_track_peaks(&handle.shared);
+        assert!(handle.state().track_peaks.is_empty());
+        publish_track_peaks(
+            &handle.shared,
+            &[TrackPeak {
+                id: "t1".into(),
+                peak: 0.5,
+            }],
+        );
+        assert!((handle.state().track_peaks[0].peak - 0.5).abs() < 1e-6);
     }
 }

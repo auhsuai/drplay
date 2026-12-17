@@ -58,6 +58,8 @@ export const METER_COLORS = {
   railBorder: "#33383d",
   fill: "#4ade80",
   fillRed: "#ef4444",
+  peak: "#f8fafc",
+  peakRed: "#ef4444",
   redZoneBackground: "rgba(239, 68, 68, 0.24)",
   redZoneBorder: "#ef4444",
   tick: "rgba(240, 245, 250, 0.35)",
