@@ -104,6 +104,44 @@ describe("parseRootFolders — valid input", () => {
     parseRootFolders(input);
     expect(input).toEqual([{ id: " a ", name: " A " }]);
   });
+
+  it("preserves a trimmed telegramPeerId through a parse roundtrip", () => {
+    const telegram = {
+      id: "tg-1",
+      name: "My alias",
+      source: "telegram",
+      telegramPeerId: " -1001234567890 ",
+    };
+    const parsed = parseRootFolders([telegram]);
+    expect(parsed).toEqual([
+      {
+        id: "tg-1",
+        name: "My alias",
+        source: "telegram",
+        telegramPeerId: "-1001234567890",
+      },
+    ]);
+    // Serialization roundtrip (localStorage / remote JSON) stays stable.
+    expect(parseRootFolders(JSON.parse(JSON.stringify(parsed)))).toEqual(
+      parsed,
+    );
+  });
+
+  it("drops invalid telegramPeerId values without rejecting the root", () => {
+    expect(
+      parseRootFolders([
+        { id: "a", name: "A", source: "telegram", telegramPeerId: "   " },
+        { id: "b", name: "B", source: "telegram", telegramPeerId: 123 },
+        { id: "c", name: "C", source: "telegram", telegramPeerId: null },
+        { id: "d", name: "D", source: "telegram", telegramPeerId: ["x"] },
+      ]),
+    ).toEqual([
+      { id: "a", name: "A", source: "telegram" },
+      { id: "b", name: "B", source: "telegram" },
+      { id: "c", name: "C", source: "telegram" },
+      { id: "d", name: "D", source: "telegram" },
+    ]);
+  });
 });
 
 describe("rootSource", () => {
@@ -225,5 +263,23 @@ describe("rootsSignature", () => {
       rootsSignature([{ ...sharedKey, capabilities: { canEdit: true } }]),
     );
     expect(rootsSignature([shared])).not.toBe(rootsSignature([telegram]));
+  });
+
+  it("includes telegramPeerId in identity but not the alias name", () => {
+    const base: RootFolder = {
+      id: "tg-1",
+      name: "Music",
+      source: "telegram",
+      telegramPeerId: "-1001",
+    };
+    expect(rootsSignature([{ ...base, name: "Renamed" }])).toBe(
+      rootsSignature([base]),
+    );
+    expect(rootsSignature([{ ...base, telegramPeerId: "-1002" }])).not.toBe(
+      rootsSignature([base]),
+    );
+    expect(
+      rootsSignature([{ id: base.id, name: base.name, source: "telegram" }]),
+    ).not.toBe(rootsSignature([base]));
   });
 });

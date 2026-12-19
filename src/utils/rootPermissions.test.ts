@@ -33,6 +33,20 @@ const googleRoot: RootFolder = {
   },
 };
 
+const telegramRoot: RootFolder = {
+  id: "telegram-root",
+  name: "Telegram Music",
+  source: "telegram",
+  telegramPeerId: "-1001",
+  // Even misleading true flags from storage must not unlock writes.
+  capabilities: {
+    canDownload: true,
+    canEdit: true,
+    canAddChildren: true,
+    canDelete: true,
+  },
+};
+
 describe("resolveSharedCapabilities", () => {
   it("treats missing/undefined/false flags as denied (read-only)", () => {
     expect(resolveSharedCapabilities(undefined)).toEqual({
@@ -108,6 +122,10 @@ describe("findSharedRoot", () => {
         [googleRoot, sharedRoot],
       ),
     ).toBeNull();
+  });
+
+  it("returns null for a telegram root (not a shared root)", () => {
+    expect(findSharedRoot("telegram-root", [], [telegramRoot])).toBeNull();
   });
 });
 
@@ -191,6 +209,66 @@ describe("resolveFolderPermissions", () => {
       }),
     ).toEqual({
       isSharedContext: true,
+      canDownload: false,
+      canEdit: false,
+      canAddChildren: false,
+      canDelete: false,
+    });
+  });
+
+  it("telegram root is read-only regardless of stored capabilities", () => {
+    expect(
+      resolveFolderPermissions({
+        currentFolderId: "telegram-root",
+        folderHistory: [],
+        rootFolders: [telegramRoot, sharedRoot],
+      }),
+    ).toEqual({
+      isSharedContext: false,
+      isTelegramContext: true,
+      canDownload: false,
+      canEdit: false,
+      canAddChildren: false,
+      canDelete: false,
+    });
+  });
+
+  it("telegram root without capabilities is also read-only", () => {
+    expect(
+      resolveFolderPermissions({
+        currentFolderId: "telegram-root",
+        folderHistory: [],
+        rootFolders: [{ id: "telegram-root", name: "TG", source: "telegram" }],
+      }),
+    ).toEqual({
+      isSharedContext: false,
+      isTelegramContext: true,
+      canDownload: false,
+      canEdit: false,
+      canAddChildren: false,
+      canDelete: false,
+    });
+  });
+
+  it("nested rows under a telegram root inherit read-only even with true row capabilities", () => {
+    expect(
+      resolveFolderPermissions({
+        currentFolderId: "nested",
+        folderHistory: [
+          { id: VIRTUAL_ROOT_ID, name: "Root Folders" },
+          { id: "telegram-root", name: "Telegram Music" },
+        ],
+        rootFolders: [telegramRoot, sharedRoot],
+        currentFolderCapabilities: {
+          canDownload: true,
+          canEdit: true,
+          canAddChildren: true,
+          canDelete: true,
+        },
+      }),
+    ).toEqual({
+      isSharedContext: false,
+      isTelegramContext: true,
       canDownload: false,
       canEdit: false,
       canAddChildren: false,
@@ -284,6 +362,32 @@ describe("canApplySelectionAction", () => {
         makeItem("b", { canEdit: false }),
       ]),
     ).toBe(false);
+  });
+
+  it("denies every selection action for a telegram root", () => {
+    const telegramPermissions = resolveFolderPermissions({
+      currentFolderId: "telegram-root",
+      folderHistory: [],
+      rootFolders: [telegramRoot],
+    });
+    for (const capability of [
+      "canDownload",
+      "canEdit",
+      "canAddChildren",
+      "canDelete",
+    ] as const) {
+      expect(
+        canApplySelectionAction(
+          telegramPermissions,
+          capability,
+          new Set(["a"]),
+          [makeItem("a", { [capability]: true })],
+        ),
+      ).toBe(false);
+      expect(
+        canApplySelectionAction(telegramPermissions, capability, new Set(), []),
+      ).toBe(false);
+    }
   });
 });
 

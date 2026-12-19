@@ -83,6 +83,29 @@ export interface PinTableRow {
   deleted?: boolean | undefined;
 }
 
+/** Cached metadata for one Telegram audio message (schema v17). */
+export interface TelegramTrackRow {
+  accountId: string;
+  peerId: string;
+  messageId: number;
+  title: string;
+  performer: string;
+  durationSecs: number;
+  fileName: string;
+  fileSize: number;
+  indexedAt: number;
+}
+
+/** Account-scoped Telegram channel scan cursor/checkpoint (schema v17). */
+export interface TelegramScanRow {
+  accountId: string;
+  peerId: string;
+  initialComplete: boolean;
+  highestMessageId: number;
+  nextOffsetId: number | null;
+  updatedAt: number;
+}
+
 export interface PlaylistRow {
   id: string;
   name: string;
@@ -334,6 +357,8 @@ export class DriveDatabase extends Dexie {
   // a new schema version; same precedent as UploadSessionRow.fileId).
   favorites!: Table<FavoriteTableRow, [string, string]>; // Compound PK [userEmail+id] (schema v7)
   pins!: Table<PinTableRow, [string, string]>; // Compound PK [userEmail+id] (schema v16)
+  telegramTracks!: Table<TelegramTrackRow, [string, string, number]>; // (schema v17)
+  telegramScans!: Table<TelegramScanRow, [string, string]>; // (schema v17)
   errorLogs!: Table<ErrorLogEntry, string>; // Primary key is 'id', index on 'ts'
   kv!: Table<KvRow, string>;
   playlists!: Table<PlaylistRow, string>;
@@ -622,6 +647,15 @@ export class DriveDatabase extends Dexie {
     // and there is nothing to copy, so no `.upgrade()` (same as v13/v14/v15).
     this.version(16).stores({
       pins: "[userEmail+id], updatedAt",
+    });
+
+    // Version 17 adds the account-scoped Telegram channel index cache and scan
+    // state (multi-source slice 2). Both use explicit accountId (Google email
+    // or `telegram:<id>`) so switching accounts isolates cached channel data.
+    // Plain add: no existing table touched, nothing to copy.
+    this.version(17).stores({
+      telegramTracks: "[accountId+peerId+messageId], [accountId+peerId]",
+      telegramScans: "[accountId+peerId]",
     });
 
     // Bind the public table names to the new compound-key tables so app code

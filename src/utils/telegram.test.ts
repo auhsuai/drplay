@@ -4,7 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   buildTelegramPhone,
   cancelTelegramLogin,
+  fetchTelegramAudioPage,
   getTelegramStatus,
+  listTelegramChats,
   normalizeTelegramError,
   requestTelegramCode,
   signInTelegram,
@@ -162,5 +164,157 @@ describe("telegram service", () => {
     expect(buildTelegramPhone("+1", "4155550100")).toBe("+14155550100");
     expect(buildTelegramPhone("+84", "+84 912 345 678")).toBe("+84912345678");
     expect(buildTelegramPhone(" +84 ", " 912345678 ")).toBe("+84912345678");
+  });
+
+  it("listTelegramChats invokes telegram_list_joined_chats and normalizes chats", async () => {
+    invokeMock.mockResolvedValueOnce([
+      { peerId: " -1001 ", title: " Music ", kind: "channel" },
+      { peerId: "-2002", title: "", kind: "group" },
+      { peerId: "-3003", title: "Future", kind: "supergroup" },
+      { peerId: "   ", title: "Drop me", kind: "channel" },
+      { title: "Missing peer", kind: "channel" },
+    ]);
+
+    const chats = await listTelegramChats();
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      "telegram_list_joined_chats",
+      undefined,
+    );
+    expect(chats).toEqual([
+      { peerId: "-1001", title: "Music", kind: "channel" },
+      { peerId: "-2002", title: "Untitled", kind: "group" },
+      { peerId: "-3003", title: "Future", kind: "unknown" },
+    ]);
+  });
+
+  it("listTelegramChats throws normalized TelegramCommandError", async () => {
+    invokeMock.mockRejectedValueOnce({ code: "restart_required" });
+
+    await expect(listTelegramChats()).rejects.toMatchObject({
+      name: "TelegramCommandError",
+      code: "restart_required",
+    });
+  });
+
+  it("listTelegramChats throws server_error on a malformed payload", async () => {
+    invokeMock.mockResolvedValueOnce({ not: "an array" });
+
+    await expect(listTelegramChats()).rejects.toMatchObject({
+      code: "server_error",
+    });
+  });
+
+  it("fetchTelegramAudioPage sends null optional cursors by default", async () => {
+    invokeMock.mockResolvedValueOnce({ tracks: [], nextOffsetId: null });
+
+    const page = await fetchTelegramAudioPage("-1001");
+
+    expect(invokeMock).toHaveBeenCalledWith("telegram_fetch_audio_page", {
+      peerId: "-1001",
+      offsetId: null,
+      minId: null,
+    });
+    expect(page).toEqual({ tracks: [], nextOffsetId: null });
+  });
+
+  it("fetchTelegramAudioPage forwards offsetId/minId and normalizes tracks", async () => {
+    invokeMock.mockResolvedValueOnce({
+      tracks: [
+        {
+          peerId: "-1001",
+          messageId: 42,
+          title: "Song",
+          performer: "Artist",
+          durationSecs: 180,
+          fileName: "song.mp3",
+          fileSize: 2048,
+        },
+        {
+          peerId: "",
+          messageId: 43,
+          title: "Missing peer",
+          performer: "",
+          durationSecs: 0,
+          fileName: "",
+          fileSize: 0,
+        },
+        {
+          peerId: "-1001",
+          messageId: "bad",
+          title: "Bad id",
+          performer: "",
+          durationSecs: 0,
+          fileName: "",
+          fileSize: 0,
+        },
+        {
+          peerId: "-1001",
+          messageId: 44,
+          title: 7,
+          performer: null,
+          durationSecs: "x",
+          fileName: null,
+          fileSize: null,
+        },
+      ],
+      nextOffsetId: 42,
+    });
+
+    const page = await fetchTelegramAudioPage("-1001", {
+      offsetId: 100,
+      minId: 7,
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith("telegram_fetch_audio_page", {
+      peerId: "-1001",
+      offsetId: 100,
+      minId: 7,
+    });
+    expect(page).toEqual({
+      tracks: [
+        {
+          peerId: "-1001",
+          messageId: 42,
+          title: "Song",
+          performer: "Artist",
+          durationSecs: 180,
+          fileName: "song.mp3",
+          fileSize: 2048,
+        },
+        {
+          peerId: "-1001",
+          messageId: 44,
+          title: "",
+          performer: "",
+          durationSecs: 0,
+          fileName: "",
+          fileSize: 0,
+        },
+      ],
+      nextOffsetId: 42,
+    });
+  });
+
+  it("fetchTelegramAudioPage normalizes malformed payloads defensively", async () => {
+    invokeMock.mockResolvedValueOnce({ tracks: "nope", nextOffsetId: "bad" });
+
+    await expect(fetchTelegramAudioPage("-1001")).resolves.toEqual({
+      tracks: [],
+      nextOffsetId: null,
+    });
+  });
+
+  it("fetchTelegramAudioPage preserves flood_wait retryAfterSecs", async () => {
+    invokeMock.mockRejectedValueOnce({
+      code: "flood_wait",
+      retryAfterSecs: 17,
+    });
+
+    await expect(fetchTelegramAudioPage("-1001")).rejects.toMatchObject({
+      name: "TelegramCommandError",
+      code: "flood_wait",
+      retryAfterSecs: 17,
+    });
   });
 });

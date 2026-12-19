@@ -18,6 +18,8 @@ export type RootFolder = {
   // Absent in legacy data and means "google" (see rootSource).
   source?: RootSource;
   resourceKey?: string;
+  // Telegram channel/group peer id, kept as a string (64-bit precision).
+  telegramPeerId?: string;
   capabilities?: RootCapabilities;
 };
 
@@ -76,13 +78,15 @@ export function rootSource(root: RootFolder): RootSource {
 // an empty array).
 function parseRootFolder(value: unknown): RootFolder | null {
   if (typeof value !== "object" || value === null) return null;
-  const { id, name, source, resourceKey, capabilities } = value as {
-    id?: unknown;
-    name?: unknown;
-    source?: unknown;
-    resourceKey?: unknown;
-    capabilities?: unknown;
-  };
+  const { id, name, source, resourceKey, telegramPeerId, capabilities } =
+    value as {
+      id?: unknown;
+      name?: unknown;
+      source?: unknown;
+      resourceKey?: unknown;
+      telegramPeerId?: unknown;
+      capabilities?: unknown;
+    };
   if (typeof id !== "string" || typeof name !== "string") return null;
   const trimmedId = id.trim();
   const trimmedName = name.trim();
@@ -92,6 +96,10 @@ function parseRootFolder(value: unknown): RootFolder | null {
   if (typeof resourceKey === "string") {
     const trimmedKey = resourceKey.trim();
     if (trimmedKey !== "") root.resourceKey = trimmedKey;
+  }
+  if (typeof telegramPeerId === "string") {
+    const trimmedPeerId = telegramPeerId.trim();
+    if (trimmedPeerId !== "") root.telegramPeerId = trimmedPeerId;
   }
   const parsedCapabilities = parseRootCapabilities(capabilities);
   if (parsedCapabilities !== undefined) root.capabilities = parsedCapabilities;
@@ -113,11 +121,17 @@ export function parseRootFolders(value: unknown): RootFolder[] | null {
 }
 
 // Stable identity for the whole ordered root list, used by the race guard.
-// Derived from id + source + resourceKey only (names can change when the verify
-// API refreshes them, and capabilities can be refreshed without changing which
-// root the list points at), so renames do not invalidate in-flight work.
+// Derived from id + source + resourceKey + telegramPeerId only (names can
+// change when the verify API refreshes them or the user renames a Telegram
+// alias, and capabilities can be refreshed without changing which root the
+// list points at), so renames do not invalidate in-flight work.
 export function rootsSignature(roots: RootFolder[]): string {
   return JSON.stringify(
-    roots.map((root) => [root.id, rootSource(root), root.resourceKey ?? ""]),
+    roots.map((root) => [
+      root.id,
+      rootSource(root),
+      root.resourceKey ?? "",
+      root.telegramPeerId ?? "",
+    ]),
   );
 }

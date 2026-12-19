@@ -14,6 +14,8 @@ export type ResolvedCapabilities = {
 
 export type FolderPermissions = ResolvedCapabilities & {
   isSharedContext: boolean;
+  /** Telegram roots are always read-only (no stream/write path in this slice). */
+  isTelegramContext?: boolean;
 };
 
 // Non-shared roots keep the exact pre-existing behavior: every action is
@@ -24,6 +26,15 @@ const UNRESTRICTED: FolderPermissions = {
   canEdit: true,
   canAddChildren: true,
   canDelete: true,
+};
+
+const TELEGRAM_READ_ONLY: FolderPermissions = {
+  isSharedContext: false,
+  isTelegramContext: true,
+  canDownload: false,
+  canEdit: false,
+  canAddChildren: false,
+  canDelete: false,
 };
 
 // Shared context is deny-by-default: a flag is allowed ONLY when Drive
@@ -52,7 +63,7 @@ function rootForId(
 // Single-shared-root installs have no other branch a folder could belong to,
 // so an unmatched nested folder still resolves to that shared root (read-only
 // unless its own row capabilities say otherwise).
-export function findSharedRoot(
+function findBranchRoot(
   currentFolderId: string,
   folderHistory: readonly { id: string; name?: string }[],
   rootFolders: readonly RootFolder[],
@@ -65,17 +76,22 @@ export function findSharedRoot(
   }
   for (const id of trailIds) {
     const root = rootForId(id, rootFolders);
-    if (root !== undefined) {
-      return rootSource(root) === "shared" ? root : null;
-    }
+    if (root !== undefined) return root;
   }
   if (rootFolders.length === 1) {
     const onlyRoot = rootFolders[0];
-    if (onlyRoot !== undefined && rootSource(onlyRoot) === "shared") {
-      return onlyRoot;
-    }
+    if (onlyRoot !== undefined) return onlyRoot;
   }
   return null;
+}
+
+export function findSharedRoot(
+  currentFolderId: string,
+  folderHistory: readonly { id: string; name?: string }[],
+  rootFolders: readonly RootFolder[],
+): RootFolder | null {
+  const root = findBranchRoot(currentFolderId, folderHistory, rootFolders);
+  return root !== null && rootSource(root) === "shared" ? root : null;
 }
 
 export function resolveFolderPermissions(input: {
@@ -85,15 +101,18 @@ export function resolveFolderPermissions(input: {
   /** Nested current folder's Drive capabilities, when its row is available. */
   currentFolderCapabilities?: RootCapabilities | null | undefined;
 }): FolderPermissions {
-  const sharedRoot = findSharedRoot(
+  const branchRoot = findBranchRoot(
     input.currentFolderId,
     input.folderHistory,
     input.rootFolders,
   );
-  if (sharedRoot === null) return UNRESTRICTED;
+  if (branchRoot === null) return UNRESTRICTED;
+  const source = rootSource(branchRoot);
+  if (source === "telegram") return TELEGRAM_READ_ONLY;
+  if (source !== "shared") return UNRESTRICTED;
   const capabilities =
-    input.currentFolderId === sharedRoot.id
-      ? sharedRoot.capabilities
+    input.currentFolderId === branchRoot.id
+      ? branchRoot.capabilities
       : input.currentFolderCapabilities;
   return {
     isSharedContext: true,
@@ -111,6 +130,7 @@ export function canApplySelectionAction(
   selectedIds: ReadonlySet<string>,
   items: readonly DriveItem[],
 ): boolean {
+  if (permissions.isTelegramContext === true) return false;
   if (!permissions.isSharedContext) return true;
   if (!permissions[capability]) return false;
   if (selectedIds.size === 0) return true;

@@ -9,6 +9,8 @@ export const TELEGRAM_COMMANDS = {
   cancelLogin: "telegram_cancel_login",
   refreshProfile: "telegram_refresh_profile",
   logout: "telegram_logout",
+  listChats: "telegram_list_joined_chats",
+  fetchAudioPage: "telegram_fetch_audio_page",
 } as const;
 
 export type TelegramCodeType = "app" | "sms" | "call" | "email" | "unknown";
@@ -75,6 +77,34 @@ export interface TelegramCodeRequestResult {
 export type TelegramSignInResult =
   | { status: "connected"; profile: TelegramProfile }
   | { status: "password_required"; hint: string | null };
+
+export type TelegramChatKind = "channel" | "group" | "unknown";
+
+export interface TelegramChat {
+  peerId: string;
+  title: string;
+  kind: TelegramChatKind;
+}
+
+export interface TelegramAudioTrack {
+  peerId: string;
+  messageId: number;
+  title: string;
+  performer: string;
+  durationSecs: number;
+  fileName: string;
+  fileSize: number;
+}
+
+export interface TelegramAudioPage {
+  tracks: TelegramAudioTrack[];
+  nextOffsetId: number | null;
+}
+
+export interface TelegramAudioPageOptions {
+  offsetId?: number | null;
+  minId?: number | null;
+}
 
 export class TelegramCommandError extends Error {
   readonly code: TelegramErrorCode;
@@ -202,6 +232,66 @@ function normalizeSignInResult(value: unknown): TelegramSignInResult {
   throw new TelegramCommandError("server_error");
 }
 
+function readNonNegativeNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : 0;
+}
+
+function normalizeChatKind(value: unknown): TelegramChatKind {
+  return value === "channel" || value === "group" ? value : "unknown";
+}
+
+function normalizeChat(value: unknown): TelegramChat | null {
+  if (!isRecord(value)) return null;
+  const peerId = readString(value.peerId)?.trim() ?? "";
+  if (peerId === "") return null;
+  const title = readString(value.title)?.trim() ?? "";
+  return {
+    peerId,
+    title: title === "" ? "Untitled" : title,
+    kind: normalizeChatKind(value.kind),
+  };
+}
+
+function normalizeChatList(value: unknown): TelegramChat[] {
+  if (!Array.isArray(value)) throw new TelegramCommandError("server_error");
+  const chats: TelegramChat[] = [];
+  for (const entry of value) {
+    const chat = normalizeChat(entry);
+    if (chat !== null) chats.push(chat);
+  }
+  return chats;
+}
+
+function normalizeAudioTrack(value: unknown): TelegramAudioTrack | null {
+  if (!isRecord(value)) return null;
+  const peerId = readString(value.peerId)?.trim() ?? "";
+  if (peerId === "") return null;
+  const messageId = readNumber(value.messageId);
+  if (messageId === null) return null;
+  return {
+    peerId,
+    messageId,
+    title: readString(value.title) ?? "",
+    performer: readString(value.performer) ?? "",
+    durationSecs: readNonNegativeNumber(value.durationSecs),
+    fileName: readString(value.fileName) ?? "",
+    fileSize: readNonNegativeNumber(value.fileSize),
+  };
+}
+
+function normalizeAudioPage(value: unknown): TelegramAudioPage {
+  if (!isRecord(value)) return { tracks: [], nextOffsetId: null };
+  const rawTracks = Array.isArray(value.tracks) ? value.tracks : [];
+  const tracks: TelegramAudioTrack[] = [];
+  for (const entry of rawTracks) {
+    const track = normalizeAudioTrack(entry);
+    if (track !== null) tracks.push(track);
+  }
+  return { tracks, nextOffsetId: readNumber(value.nextOffsetId) };
+}
+
 async function invokeCommand<T>(
   command: string,
   args: Record<string, unknown> | undefined,
@@ -288,6 +378,31 @@ export async function refreshTelegramProfile(): Promise<TelegramStatus> {
 
 export async function logoutTelegram(): Promise<TelegramStatus> {
   return invokeCommand(TELEGRAM_COMMANDS.logout, undefined, normalizeStatus);
+}
+
+/** Explicit user action: errors surface as normalized TelegramCommandError. */
+export async function listTelegramChats(): Promise<TelegramChat[]> {
+  return invokeCommand(
+    TELEGRAM_COMMANDS.listChats,
+    undefined,
+    normalizeChatList,
+  );
+}
+
+/** Explicit user action: errors surface as normalized TelegramCommandError. */
+export async function fetchTelegramAudioPage(
+  peerId: string,
+  options: TelegramAudioPageOptions = {},
+): Promise<TelegramAudioPage> {
+  return invokeCommand(
+    TELEGRAM_COMMANDS.fetchAudioPage,
+    {
+      peerId,
+      offsetId: options.offsetId ?? null,
+      minId: options.minId ?? null,
+    },
+    normalizeAudioPage,
+  );
 }
 
 /**
