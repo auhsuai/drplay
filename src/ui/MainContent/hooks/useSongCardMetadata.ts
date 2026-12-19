@@ -106,7 +106,8 @@ export function useSongCardMetadata({
     token,
     size: item.trackInfo?.size,
     originalName: item.trackInfo?.originalName,
-    enabled: !item.isFolder && !!token,
+    // Telegram tracks have no Drive stream/metadata path yet (slice 3).
+    enabled: !item.isFolder && !!token && item.sourceKind !== "telegram",
     debounceMs: TRACK_METADATA_DEBOUNCE_MS,
     imgRef,
     onMetadata,

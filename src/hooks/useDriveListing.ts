@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { DriveItem } from "../types";
-import type { DriveFile } from "../db/db";
+import type { DriveFile, TelegramTrackRow } from "../db/db";
 import { db } from "../db/db";
 import { useLiveQuery } from "dexie-react-hooks";
 import { metadataCache } from "../utils/metadata";
@@ -8,6 +8,7 @@ import { stripAudioExtension } from "../utils/pathUtils";
 import { useActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import { rootSource } from "../utils/rootFolders";
+import { listTelegramTracks } from "../utils/telegramIndex";
 import { SORT_COLLATOR } from "../utils/naturalSortCollator";
 import { EMPTY_PINNED_IDS, pinGroupRank } from "../utils/pinSort";
 import { usePinnedIds } from "./usePinnedIds";
@@ -17,6 +18,51 @@ import { useDriveStore } from "../store/driveStore";
 // optional chain below is checked by the compiler instead of by comment.
 const cachedTitle = (id: string): string | undefined =>
   metadataCache.get(id)?.title;
+
+const EMPTY_DRIVE_FILES: DriveFile[] = [];
+
+// Telegram rows carry no stream path yet (slice 3); metadata/file fields map
+// onto the same DriveItem + Track shape the list already renders.
+function telegramTrackToDriveItem(
+  row: TelegramTrackRow,
+  peerId: string,
+  parentId: string,
+  parentName: string,
+): DriveItem {
+  const id = `${peerId}:${String(row.messageId)}`;
+  const fileName = row.fileName.trim();
+  const metadataTitle = row.title.trim();
+  const title =
+    metadataTitle ||
+    (fileName !== "" ? stripAudioExtension(fileName) : "") ||
+    `#${String(row.messageId)}`;
+  const originalName = fileName || metadataTitle || title;
+  const size = row.fileSize > 0 ? row.fileSize : undefined;
+  return {
+    id,
+    title,
+    isFolder: false,
+    size,
+    parentId,
+    sourceKind: "telegram",
+    capabilities: {
+      canDownload: false,
+      canEdit: false,
+      canAddChildren: false,
+      canDelete: false,
+    },
+    trackInfo: {
+      id,
+      title,
+      artist: row.performer.trim(),
+      streamUrl: "",
+      size,
+      originalName,
+      parentId,
+      parentName,
+    },
+  };
+}
 
 // Pure sort extracted from the listing memo so it is unit-testable and the
 // sort memo only re-runs on [items, sortOption]. Comparator logic is frozen
@@ -104,6 +150,16 @@ export function useDriveListing({
   // file id). The store's live root list is the single source of that data.
   const rootFolders = useDriveStore((state) => state.rootFolders);
   const isVirtualRoot = currentFolderId === VIRTUAL_ROOT_ID;
+  const currentRoot = rootFolders.find((root) => root.id === currentFolderId);
+  const isTelegramRoot =
+    currentRoot !== undefined && rootSource(currentRoot) === "telegram";
+  const telegramPeerId =
+    isTelegramRoot &&
+    typeof currentRoot.telegramPeerId === "string" &&
+    currentRoot.telegramPeerId.length > 0
+      ? currentRoot.telegramPeerId
+      : undefined;
+  const telegramParentName = currentRoot?.name ?? currentFolderName;
   // One live pins read per listing (never per row); the memoized empty set
   // keeps `pinnedIds` identity stable when nothing is pinned, so adding it to
   // the items memo cannot loop.
@@ -118,29 +174,81 @@ export function useDriveListing({
   // The query carries the owner it answered for: dexie-react-hooks keeps the
   // previous result in a ref across the dep change, so without this guard the
   // render right after a switch would paint the OLD account's rows for a frame.
-  const result = useLiveQuery(async () => {
+  type ListingResult =
+    | {
+        email: string;
+        folderId: string;
+        telegram: false;
+        rows: DriveFile[];
+      }
+    | {
+        email: string;
+        folderId: string;
+        telegram: true;
+        rows: TelegramTrackRow[];
+      };
+  const result = useLiveQuery<ListingResult | undefined>(async () => {
     if (!currentFolderId || currentFolderId === VIRTUAL_ROOT_ID) {
-      return { email: accountEmail, rows: [] as DriveFile[] };
+      return {
+        email: accountEmail,
+        folderId: currentFolderId,
+        telegram: false,
+        rows: [] as DriveFile[],
+      };
+    }
+    if (isTelegramRoot) {
+      if (telegramPeerId === undefined) {
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          telegram: true,
+          rows: [] as TelegramTrackRow[],
+        };
+      }
+      const rows = await listTelegramTracks(accountEmail, telegramPeerId);
+      return {
+        email: accountEmail,
+        folderId: currentFolderId,
+        telegram: true,
+        rows,
+      };
     }
     // Per-user scoping (schema v10): only the signed-in account's rows.
     const rows = await db.files
       .where("[userEmail+parentId]")
       .equals([accountEmail, currentFolderId])
       .toArray();
-    return { email: accountEmail, rows };
-  }, [currentFolderId, accountEmail]);
+    return {
+      email: accountEmail,
+      folderId: currentFolderId,
+      telegram: false,
+      rows,
+    };
+  }, [currentFolderId, accountEmail, isTelegramRoot, telegramPeerId]);
 
-  // A result answered for another account is exposed as `undefined`, which the
-  // items memo already maps to [] (the same empty/skeleton contract as before).
-  const dbFiles =
-    result !== undefined && result.email === accountEmail
-      ? result.rows
+  // A result answered for another account/folder/source is exposed as
+  // `undefined`, which the items memo already maps to [] (the same
+  // empty/skeleton contract as before).
+  const settled =
+    result !== undefined &&
+    result.email === accountEmail &&
+    result.folderId === currentFolderId &&
+    result.telegram === isTelegramRoot
+      ? result
       : undefined;
+  const dbFiles =
+    settled === undefined
+      ? undefined
+      : settled.telegram
+        ? EMPTY_DRIVE_FILES
+        : settled.rows;
+  const telegramRows =
+    settled !== undefined && settled.telegram ? settled.rows : undefined;
 
   // "The mirror still owes us an answer" — distinct from "the answer is zero
   // rows". `undefined` alone cannot carry that on the virtual root (which never
   // reaches Dexie and is complete on the first frame), hence the explicit flag.
-  const isListingPending = !isVirtualRoot && dbFiles === undefined;
+  const isListingPending = !isVirtualRoot && settled === undefined;
 
   // Items memo: maps rows to DriveItems; the O(n log n) sort runs below on
   // the same memo so a dbFiles change re-maps + re-sorts once.
@@ -165,6 +273,24 @@ export function useDriveListing({
       }));
       return sortDriveItems(
         rootItems,
+        sortOption,
+        SORT_COLLATOR,
+        cachedTitle,
+        pinnedIds,
+      );
+    }
+    if (isTelegramRoot) {
+      if (telegramPeerId === undefined || !telegramRows) return [];
+      const telegramItems = telegramRows.map((row) =>
+        telegramTrackToDriveItem(
+          row,
+          telegramPeerId,
+          currentFolderId,
+          telegramParentName,
+        ),
+      );
+      return sortDriveItems(
+        telegramItems,
         sortOption,
         SORT_COLLATOR,
         cachedTitle,
@@ -219,8 +345,13 @@ export function useDriveListing({
   }, [
     dbFiles,
     currentFolderName,
+    currentFolderId,
     sortOption,
     isVirtualRoot,
+    isTelegramRoot,
+    telegramPeerId,
+    telegramParentName,
+    telegramRows,
     rootFolders,
     pinnedIds,
   ]);

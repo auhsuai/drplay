@@ -7,8 +7,11 @@ import { db } from "../../db/db";
 import { useDriveStore } from "../../store/driveStore";
 import { getActiveAccountId } from "../../utils/activeAccount";
 import { captureError } from "../../utils/errorLog";
-import { findSharedRoot } from "../../utils/rootPermissions";
-import type { RootFolder } from "../../utils/rootFolders";
+import {
+  findSharedRoot,
+  resolveFolderPermissions,
+} from "../../utils/rootPermissions";
+import { rootSource, type RootFolder } from "../../utils/rootFolders";
 import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
 import { probeUploadPath, toUploadFileInputs } from "../../utils/uploadPicker";
 import { enqueueUploads } from "../../utils/uploadQueue";
@@ -88,6 +91,18 @@ async function canUploadIntoTarget(targetFolderId: string): Promise<boolean> {
   if (rootFolders.length === 0) return true;
   const folderHistory =
     (state.folderHistory as { id: string; name: string }[] | undefined) ?? [];
+  // Telegram roots are read-only: deny drops into the open root and onto a
+  // Telegram root card from any view.
+  const permissions = resolveFolderPermissions({
+    currentFolderId: state.currentFolderId,
+    folderHistory,
+    rootFolders,
+  });
+  if (permissions.isTelegramContext === true) return false;
+  const targetRoot = rootFolders.find((root) => root.id === targetFolderId);
+  if (targetRoot !== undefined && rootSource(targetRoot) === "telegram") {
+    return false;
+  }
   const sharedRoot = findSharedRoot(
     state.currentFolderId,
     folderHistory,

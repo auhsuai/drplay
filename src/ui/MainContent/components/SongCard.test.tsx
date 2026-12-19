@@ -1997,3 +1997,68 @@ describe("SongCard root source icon and shared-context play gating", () => {
     expect(onPlay).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("SongCard Telegram read-only tracks", () => {
+  beforeEach(() => {
+    mockedFetch.mockReset();
+    mockedFetch.mockResolvedValue({
+      title: "Fetched Title",
+      artist: "Fetched Artist",
+      pictureData: null,
+      pictureFormat: undefined,
+    } as never);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("never plays on click/Enter/Space, skips Drive metadata, shows no row menu", async () => {
+    const onPlay = vi.fn();
+    const item = makeItem({
+      id: "-1001:5",
+      title: "TG Song",
+      sourceKind: "telegram",
+      capabilities: {
+        canDownload: false,
+        canEdit: false,
+        canAddChildren: false,
+        canDelete: false,
+      },
+      trackInfo: {
+        id: "-1001:5",
+        title: "TG Song",
+        artist: "TG Artist",
+        streamUrl: "",
+        size: 1234,
+        originalName: "tg.mp3",
+        parentId: "telegram--1001",
+        parentName: "Channel",
+      },
+    });
+    const { container } = render(
+      <SongCard {...baseProps} token="tok" item={item} onPlay={onPlay} />,
+    );
+
+    const card = container.querySelector(".cursor-pointer") as Element;
+    fireEvent.click(card);
+    fireEvent.keyDown(card, { key: "Enter" });
+    fireEvent.keyDown(card, { key: " " });
+    expect(onPlay).not.toHaveBeenCalled();
+
+    expect(screen.getByText("TG Artist")).not.toBeNull();
+    expect(container.querySelector('[aria-haspopup="menu"]')).toBeNull();
+    fireEvent.contextMenu(card);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 200);
+      });
+    });
+    const telegramCalls = mockedFetch.mock.calls.filter(
+      (call) => call[0] === "-1001:5",
+    );
+    expect(telegramCalls).toHaveLength(0);
+  });
+});

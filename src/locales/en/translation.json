@@ -140,6 +140,14 @@
     "kind_group": "Group",
     "kind_unknown": "Chat"
   },
+  "telegram_root": {
+    "scanning": "Indexing… {{indexed}} tracks",
+    "waiting": "Telegram rate limit — waiting {{seconds}}s",
+    "paused": "Scan paused while playing",
+    "up_to_date": "Up to date",
+    "error": "Couldn't scan this channel.",
+    "empty": "No audio in this channel yet."
+  },
   "home": {
     "good_morning": "Good morning",
     "good_afternoon": "Good afternoon",

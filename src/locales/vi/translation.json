@@ -140,6 +140,14 @@
     "kind_group": "Nhóm",
     "kind_unknown": "Trò chuyện"
   },
+  "telegram_root": {
+    "scanning": "Đang quét… {{indexed}} bài hát",
+    "waiting": "Telegram giới hạn tốc độ — chờ {{seconds}} giây",
+    "paused": "Tạm dừng quét khi đang phát",
+    "up_to_date": "Đã cập nhật",
+    "error": "Không quét được kênh này.",
+    "empty": "Kênh này chưa có bài hát nào."
+  },
   "home": {
     "good_morning": "Chào buổi sáng",
     "good_afternoon": "Chào buổi chiều",

@@ -245,6 +245,8 @@ export const SongCard = React.memo(
         }
         return;
       }
+      // Telegram roots have no stream path yet (slice 3): never play.
+      if (item.sourceKind === "telegram") return;
       const track = item.trackInfo;
       if (!track) return;
       // Shared context: play/download requires an explicit canDownload grant.
@@ -306,9 +308,12 @@ export const SongCard = React.memo(
     // absent. A 0/estimated duration is UNKNOWN and is simply omitted instead
     // of rendering a fake "–". Both halves unknown → no subtitle line at all
     // (no gap, no placeholder).
-    const artistText = meta.loaded
-      ? meta.artist?.trim() || item.trackInfo?.artist.trim() || ""
-      : "";
+    const artistText =
+      item.sourceKind === "telegram"
+        ? (item.trackInfo?.artist.trim() ?? "")
+        : meta.loaded
+          ? meta.artist?.trim() || item.trackInfo?.artist.trim() || ""
+          : "";
     const durationText =
       meta.loaded && meta.duration > 0 && !meta.durationEstimated
         ? formatDuration(meta.duration)

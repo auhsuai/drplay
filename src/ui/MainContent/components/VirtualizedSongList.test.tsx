@@ -443,3 +443,23 @@ describe("VirtualizedSongList pin badges", () => {
     expect(within(rowAt(0)).getByTestId("pin-badge")).toBeTruthy();
   });
 });
+
+describe("VirtualizedSongList Telegram read-only rows", () => {
+  it("keyboard Enter/Space on a Telegram track never calls onPlay", () => {
+    const telegramItem = makeItem(0, {
+      sourceKind: "telegram",
+      capabilities: {
+        canDownload: false,
+        canEdit: false,
+        canAddChildren: false,
+        canDelete: false,
+      },
+    });
+    const { props } = renderList({ items: [telegramItem] });
+    const grid = screen.getByRole("grid");
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    fireEvent.keyDown(grid, { key: " " });
+    expect(props.onPlay).not.toHaveBeenCalled();
+  });
+});

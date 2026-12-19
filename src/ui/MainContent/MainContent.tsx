@@ -32,10 +32,12 @@ import { useMainContentKeyboard } from "./hooks/useMainContentKeyboard";
 import { useLibraryCommandBridge } from "./hooks/useLibraryCommandBridge";
 import { useWatchBarProgress } from "./hooks/watchBarProgress";
 import { useCurrentFolderPermissions } from "../../hooks/useCurrentFolderPermissions";
+import { useTelegramRootScan } from "../../hooks/useTelegramRootScan";
 import { canApplySelectionAction } from "../../utils/rootPermissions";
 import type { RootSource } from "../../utils/rootFolders";
 
 import { MainHeaderChrome } from "./components/MainHeaderChrome";
+import { TelegramScanStatus } from "./components/TelegramScanStatus";
 import { RootSourceFilterBar } from "./components/RootSourceFilterBar";
 import { PaginationControls } from "./components/PaginationControls";
 import { SkeletonRowList } from "../components/Skeleton";
@@ -130,6 +132,8 @@ export const MainContent = React.memo(function MainContent({
     currentFolderId,
     folderHistory,
   );
+  const isTelegramContext = permissions.isTelegramContext === true;
+  const telegramScan = useTelegramRootScan(currentFolderId);
   const canBulkMoveSelection = canApplySelectionAction(
     permissions,
     "canEdit",
@@ -359,12 +363,24 @@ export const MainContent = React.memo(function MainContent({
   const playContextRef = useRef({
     filteredItems: explorer.filteredItems,
     onPlay,
+    isTelegramContext,
   });
   useEffect(() => {
-    playContextRef.current = { filteredItems: explorer.filteredItems, onPlay };
+    playContextRef.current = {
+      filteredItems: explorer.filteredItems,
+      onPlay,
+      isTelegramContext,
+    };
   });
   const handlePlay = useCallback((t: Track) => {
-    const { filteredItems, onPlay: play } = playContextRef.current;
+    const {
+      filteredItems,
+      onPlay: play,
+      isTelegramContext: telegram,
+    } = playContextRef.current;
+    // Telegram has no stream path yet (slice 3): never hand a Telegram track
+    // to the player, whatever path invoked onPlay.
+    if (telegram) return;
     play(
       t,
       filteredItems
@@ -638,6 +654,7 @@ export const MainContent = React.memo(function MainContent({
             minHeight: `calc(100% - ${String(HEADER_CHROME_HEIGHT_PX)}px)`,
           }}
         >
+          <TelegramScanStatus scan={telegramScan} />
           {activeTab === TABS.settings ? (
             <div className="text-gray-500">{t("settings.coming_soon")}</div>
           ) : isLoading ? (
@@ -688,6 +705,11 @@ export const MainContent = React.memo(function MainContent({
                       {t("common.retry")}
                     </button>
                   </div>
+                ) : telegramScan.isTelegramRoot ? (
+                  telegramScan.peerId === null ||
+                  telegramScan.phase === "done" ? (
+                    t("telegram_root.empty")
+                  ) : null
                 ) : (
                   t("drive.no_audio")
                 )}
@@ -742,7 +764,7 @@ export const MainContent = React.memo(function MainContent({
                 onBulkMoveClick={handleBulkMoveClick}
                 onBulkDeleteClick={handleBulkDeleteClick}
                 onBulkDownloadClick={handleBulkDownloadClick}
-                hideRowMenus={isVirtualRoot}
+                hideRowMenus={isVirtualRoot || isTelegramContext}
                 hideRowColumns={isVirtualRoot}
                 sharedContext={permissions.isSharedContext}
               />

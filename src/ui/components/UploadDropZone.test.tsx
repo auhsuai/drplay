@@ -510,6 +510,60 @@ describe("UploadDropZone", () => {
     expect(startFolderUpload).not.toHaveBeenCalled();
   });
 
+  it("ignores a dropped file when the open folder is a Telegram root", async () => {
+    storeState.currentFolderId = "TELEGRAM-ROOT";
+    storeState.rootFolders = [
+      {
+        id: "TELEGRAM-ROOT",
+        name: "Channel Music",
+        source: "telegram",
+        telegramPeerId: "-1001",
+      },
+    ];
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", ["C:\\music\\a.mp3"]));
+    });
+    await flush();
+
+    expect(enqueueUploads).not.toHaveBeenCalled();
+    expect(startFolderUpload).not.toHaveBeenCalled();
+  });
+
+  it("ignores a drop onto a Telegram root card from another view", async () => {
+    if (!dropHost) throw new Error("drop host was not mounted");
+    storeState.currentFolderId = "FOLDER-1";
+    storeState.rootFolders = [
+      { id: "GOOGLE-ROOT", name: "Drive", source: "google" },
+      {
+        id: "TELEGRAM-ROOT",
+        name: "Channel Music",
+        source: "telegram",
+        telegramPeerId: "-1001",
+      },
+    ];
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+    const { child } = mountFolderCard(dropHost, "TELEGRAM-ROOT", CARD_RECT);
+    hitTestReturns(child);
+
+    act(() => {
+      tauri.handler?.(
+        dragEvent("drop", ["C:\\music\\a.mp3"], { x: 200, y: 160 }),
+      );
+    });
+    await flush();
+
+    expect(enqueueUploads).not.toHaveBeenCalled();
+    expect(startFolderUpload).not.toHaveBeenCalled();
+  });
+
   it("ignores a dropped file when a shared root has no capabilities at all", async () => {
     storeState.currentFolderId = "SHARED-ROOT";
     storeState.rootFolders = [
