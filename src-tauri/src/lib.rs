@@ -31,6 +31,7 @@ mod pip_window_aspect;
 mod stream_proxy;
 mod path_scope;
 mod file_download;
+mod telegram;
 // Resumable upload engine (P1) + its Tauri commands (P2). The module stays
 // `pub` (like `protocol`): the commands are reached through it by path, and the
 // engine's `pub` API (chunk-size range, error slugs) is its own contract.
@@ -289,6 +290,19 @@ pub fn run() {
                 );
             }
 
+            // Telegram MTProto login state (session/profile/avatar under app data).
+            match app.path().app_data_dir() {
+                Ok(data_dir) => {
+                    app.manage(telegram::TelegramState::init(data_dir.join("telegram")));
+                }
+                Err(err) => {
+                    log::warn!(
+                        "[telegram] app data dir unavailable; Telegram login disabled: {err}"
+                    );
+                    app.manage(telegram::TelegramState::unavailable());
+                }
+            }
+
             setup_tray(app)?;
 
             // Windows media flyout (SMTC): the app-owned session must be
@@ -429,6 +443,14 @@ pub fn run() {
             #[cfg(windows)] playback_runtime::commands::get_mpv_fallback_status,
             #[cfg(windows)] playback_runtime::commands::install_mpv_fallback,
             #[cfg(windows)] playback_runtime::commands::remove_mpv_fallback,
+            telegram::telegram_status,
+            telegram::telegram_request_code,
+            telegram::telegram_resend_code,
+            telegram::telegram_sign_in,
+            telegram::telegram_check_password,
+            telegram::telegram_cancel_login,
+            telegram::telegram_refresh_profile,
+            telegram::telegram_logout,
         ])
         .build(tauri::generate_context!());
 

@@ -62,6 +62,9 @@ src-tauri/update_rust.py
 src-tauri/scratch/
 src/test_invoke.ts
 wa_credential.json
+# Telegram MTProto build-time credentials (api_id/api_hash), never commit
+src-tauri/telegram_credentials.json
+telegram_credentials.json
 test.mp3
 *.bak
 diff.*

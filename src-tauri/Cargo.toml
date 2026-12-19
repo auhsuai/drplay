@@ -17,6 +17,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
@@ -140,9 +141,14 @@ windows = { version = "0.62", features = ["Foundation", "Media", "Win32_Foundati
 # the WebView2 child when the player surface opens (the video never takes focus:
 # its WndProc answers WM_MOUSEACTIVATE with MA_NOACTIVATE). Same crate, same
 # version — a feature flag, not a new graph node.
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl"] }
 
 uuid = { version = "1.8.0", features = ["v4"] }
+# Telegram MTProto client (user login). Pinned exact: raw TL layer changes
+# across minor versions. Default-features=false + serde on session avoids
+# pulling sqlite/libsql; the app persists SessionData as JSON itself.
+grammers-client = "=0.12.0"
+grammers-session = { version = "=0.12.0", default-features = false, features = ["serde"] }
 moka = { git = "https://github.com/moka-rs/moka", branch = "main", features = ["future"] }
 walkdir = "2.5.0"
 log = "0.4.33"

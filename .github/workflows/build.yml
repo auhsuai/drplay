@@ -55,6 +55,18 @@ jobs:
           if (Test-Path wa_credential.json) { exit 0 }
           Set-Content -Path wa_credential.json -Value $env:GOOGLE_OAUTH_CREDENTIALS
 
+      - name: Create Telegram credentials file
+        shell: pwsh
+        env:
+          TELEGRAM_CREDENTIALS: ${{ secrets.TELEGRAM_CREDENTIALS }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_CREDENTIALS)) {
+            Write-Host "TELEGRAM_CREDENTIALS secret not set; Telegram login disabled in this build"
+            exit 0
+          }
+          if (Test-Path src-tauri/telegram_credentials.json) { exit 0 }
+          Set-Content -Path src-tauri/telegram_credentials.json -Value $env:TELEGRAM_CREDENTIALS -Encoding utf8
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
