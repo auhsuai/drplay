@@ -28,9 +28,13 @@ export interface AuthBackgroundSyncDeps {
  */
 export function useAuthBackgroundSync(deps: AuthBackgroundSyncDeps): void {
   const { isLoggedIn, accessToken } = deps;
+  // Boolean dependency: starts when Google becomes connected (including a
+  // Google account added on top of an existing Telegram session) and stops
+  // when Google disconnects, without restarting on token rotation.
+  const googleActive = isLoggedIn && accessToken !== null;
 
   useEffect(() => {
-    if (isLoggedIn && accessToken) {
+    if (googleActive && accessToken) {
       setTokenRefreshHandler(async () => {
         try {
           return await getValidToken(true);
@@ -54,11 +58,11 @@ export function useAuthBackgroundSync(deps: AuthBackgroundSyncDeps): void {
         setTokenRefreshHandler(null);
       };
     }
-    // accessToken is deliberately captured at login time (see comment above):
-    // the worker must keep running across token refreshes, and new tokens
-    // reach it via updateWorkerToken / the worker's 401-refresh path.
+    // accessToken is deliberately captured when Google first becomes active
+    // (see comment above): the worker must keep running across token refreshes,
+    // and new tokens reach it via updateWorkerToken / its 401-refresh path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoggedIn]);
+  }, [googleActive]);
 
   // Periodic delta-sync poller: while logged in (token valid) it triggers a
   // sync immediately on mount, every PRO_SYNC_POLL_MS, and on window

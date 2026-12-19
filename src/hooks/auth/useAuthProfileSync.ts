@@ -38,7 +38,7 @@ export interface AuthProfileSyncDeps {
  */
 export function useAuthProfileSync(deps: AuthProfileSyncDeps): void {
   const { isLoggedIn, accessToken } = deps;
-  const setUserProfile = useAuthStore((state) => state.setUserProfile);
+  const setGoogleProfile = useAuthStore((state) => state.setGoogleProfile);
 
   useEffect(() => {
     if (isLoggedIn && accessToken) {
@@ -65,7 +65,9 @@ export function useAuthProfileSync(deps: AuthProfileSyncDeps): void {
               // Logout started while the request was in flight -> drop the
               // continuation (abort cannot cancel an already-settled fetch).
               if (mySessionId !== getCurrentSessionId()) return;
-              setUserProfile({
+              // Store the Google profile always; the store only mirrors it into
+              // the primary display profile while Google is the primary source.
+              setGoogleProfile({
                 name: typeof data.name === "string" ? data.name : "",
                 email: data.email,
                 picture: typeof data.picture === "string" ? data.picture : "",
@@ -120,5 +122,5 @@ export function useAuthProfileSync(deps: AuthProfileSyncDeps): void {
         controller.abort();
       };
     }
-  }, [isLoggedIn, accessToken, setUserProfile]);
+  }, [isLoggedIn, accessToken, setGoogleProfile]);
 }

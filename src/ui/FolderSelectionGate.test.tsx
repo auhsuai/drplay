@@ -49,6 +49,7 @@ afterEach(() => {
 // config (0.5s-15s of network), the gate must not paint the setup flow.
 const baseProps: ComponentProps<typeof FolderSelectionGate> = {
   isLoggedIn: true,
+  driveEnabled: true,
   isHydrated: true,
   appRootFolder: null,
   showFolderSelection: false,
@@ -194,5 +195,35 @@ describe("FolderSelectionGate remote config unavailable", () => {
 
     expect(screen.queryByTestId("config-unavailable-gate")).toBeNull();
     expect(screen.queryByTestId("setup-flow-stub")).toBeNull();
+  });
+});
+
+describe("FolderSelectionGate google-drive guard (Slice 3A)", () => {
+  it("never opens the Drive picker when driveEnabled=false (Telegram-only / active Telegram)", () => {
+    render(
+      <FolderSelectionGate
+        {...baseProps}
+        driveEnabled={false}
+        appRootFolder={null}
+        token={null}
+      />,
+    );
+
+    expect(screen.queryByTestId("setup-flow-stub")).toBeNull();
+  });
+
+  it("stays hidden for active Telegram even with no root, config error or explicit request", () => {
+    render(
+      <FolderSelectionGate
+        {...baseProps}
+        driveEnabled={false}
+        appRootFolder={null}
+        showFolderSelection={true}
+        configError="unavailable"
+      />,
+    );
+
+    expect(screen.queryByTestId("setup-flow-stub")).toBeNull();
+    expect(screen.queryByTestId("config-unavailable-gate")).toBeNull();
   });
 });

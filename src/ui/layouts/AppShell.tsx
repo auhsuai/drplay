@@ -24,8 +24,12 @@ export function isShellLocked(
   isLoggedIn: boolean,
   appRootFolder: string | null,
   showFolderSelection: boolean,
+  driveEnabled: boolean = true,
 ): boolean {
-  return !isLoggedIn || !appRootFolder || showFolderSelection;
+  if (!isLoggedIn) return true;
+  // Telegram-only (or active Telegram account): no Drive root gate applies.
+  if (!driveEnabled) return false;
+  return !appRootFolder || showFolderSelection;
 }
 
 // PlayerBar is 98px tall. Height and slide transform are driven imperatively
@@ -37,6 +41,7 @@ const PLAYERBAR_EDITOR_SLIDE_CLASS = "absolute bottom-0 left-0 right-0";
 
 interface AppShellProps {
   isLoggedIn: boolean;
+  driveEnabled?: boolean;
   appRootFolder: string | null;
   showFolderSelection: boolean;
   activeTab: TabKey;
@@ -66,6 +71,7 @@ interface AppShellProps {
 
 export function AppShell({
   isLoggedIn,
+  driveEnabled = true,
   appRootFolder,
   showFolderSelection,
   activeTab,
@@ -103,6 +109,7 @@ export function AppShell({
     isLoggedIn,
     appRootFolder,
     showFolderSelection,
+    driveEnabled,
   );
   // Editor tabs (workspace + dashboard share activeTab === TABS.audioEditor)
   // hide the player bar without unmounting it, so playback state/position is
@@ -134,7 +141,7 @@ export function AppShell({
       <div
         aria-hidden={shellLocked}
         inert={shellLocked}
-        className={`grid grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] flex-1 overflow-hidden transition-all duration-700 ease-in-out ${!isLoggedIn || (!appRootFolder && !showFolderSelection) ? "blur-xl scale-[0.97] opacity-40 pointer-events-none" : "blur-0 scale-100 opacity-100"}`}
+        className={`grid grid-cols-[auto_minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] flex-1 overflow-hidden transition-all duration-700 ease-in-out ${!isLoggedIn || (driveEnabled && !appRootFolder && !showFolderSelection) ? "blur-xl scale-[0.97] opacity-40 pointer-events-none" : "blur-0 scale-100 opacity-100"}`}
       >
         <Sidebar
           activeTab={activeTab}

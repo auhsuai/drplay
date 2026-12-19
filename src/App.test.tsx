@@ -22,8 +22,26 @@ import {
 // Shared state for App-level mocks: hoisted so vi.mock factories (which are
 // hoisted above imports) can reach it. authState is MUTABLE so tests can flip
 // login state mid-test (logout -> login session-key contract).
+const defaultUserProfile = {
+  name: "Test User",
+  email: "test@example.com",
+  picture: "",
+};
+
 const mocks = vi.hoisted(() => {
-  const authState = { isLoggedIn: true, isAuthHydrated: true };
+  const authState = {
+    isLoggedIn: true,
+    isAuthHydrated: true,
+    accessTokenOverride: undefined as string | null | undefined,
+    primaryProvider: null as "google" | "telegram" | null,
+    activeAccountId: null as string | null,
+    telegramConnected: false,
+    userProfile: {
+      name: "Test User",
+      email: "test@example.com",
+      picture: "",
+    } as { name: string; email: string; picture: string } | null,
+  };
   // Mutable drive values so the gate-hydration tests can flip them between
   // renders (defaults keep every pre-existing test on the old happy path).
   const driveState = {
@@ -61,24 +79,45 @@ const mocks = vi.hoisted(() => {
     // and is deliberately NOT counted — see the keep-alive describe below.
     homeMounts: { value: 0 },
     sidebarProps: {
-      value: null as null | { onTabChange: (tab: unknown) => void },
+      value: null as null | {
+        onTabChange: (tab: unknown) => void;
+        userProfile?: {
+          name: string;
+          email: string;
+          picture: string;
+        } | null;
+      },
     },
     setRootFolders,
     invoke: vi.fn(() => Promise.resolve(undefined)),
     useAuth: vi.fn((onLogoutExt?: () => void) => {
       lastLogoutExt.value = onLogoutExt ?? null;
+      const accessToken =
+        authState.accessTokenOverride !== undefined
+          ? authState.accessTokenOverride
+          : authState.isLoggedIn
+            ? "tok"
+            : null;
       return {
         isLoggedIn: authState.isLoggedIn,
         isAuthHydrated: authState.isAuthHydrated,
         // Mirrors real useAuth: logout clears the access token, login restores it.
-        accessToken: authState.isLoggedIn ? "tok" : null,
-        userProfile: {
-          name: "Test User",
-          email: "test@example.com",
-          picture: "",
-        },
+        accessToken,
+        userProfile: authState.userProfile,
+        googleConnected: accessToken !== null,
+        googleProfile: null,
+        telegramAvailable: false,
+        telegramConnected: authState.telegramConnected,
+        telegramProfile: null,
+        primaryProvider: authState.primaryProvider,
+        activeAccountId: authState.activeAccountId,
         handleLoginSuccess: vi.fn(),
         handleLogout: vi.fn(),
+        connectTelegramSuccess: vi.fn(),
+        disconnectGoogle: vi.fn(() => Promise.resolve()),
+        disconnectTelegram: vi.fn(() => Promise.resolve()),
+        switchActiveAccount: vi.fn(() => true),
+        connectGoogleAccount: vi.fn(() => Promise.resolve(null)),
       };
     }),
     useDrive: vi.fn(() => ({
@@ -170,7 +209,10 @@ vi.mock("./store/driveStore", () => ({ useDriveStore: mocks.useDriveStore }));
 // Sidebar stub captures the live onTabChange prop so tests can switch tabs
 // exactly like a real click.
 vi.mock("./ui/Sidebar/Sidebar", () => ({
-  Sidebar: (props: { onTabChange: (tab: unknown) => void }) => {
+  Sidebar: (props: {
+    onTabChange: (tab: unknown) => void;
+    userProfile?: { name: string; email: string; picture: string } | null;
+  }) => {
     mocks.sidebarProps.value = props;
     return <div data-testid="sidebar-stub" />;
   },
@@ -522,6 +564,60 @@ describe("Gate hydration wiring (P2-04-8/P2-04-9)", () => {
     });
 
     expect(screen.getByTestId("login-screen-stub")).toBeTruthy();
+  });
+});
+
+describe("Telegram-only session shell (Slice 3A)", () => {
+  afterEach(() => {
+    cleanup();
+    mocks.driveState.value.appRootFolder = "root";
+    mocks.driveState.value.isHydrated = true;
+    mocks.authState.isLoggedIn = true;
+    mocks.authState.isAuthHydrated = true;
+    mocks.authState.accessTokenOverride = undefined;
+    mocks.authState.primaryProvider = null;
+    mocks.authState.activeAccountId = null;
+    mocks.authState.telegramConnected = false;
+    mocks.authState.userProfile = {
+      name: defaultUserProfile.name,
+      email: defaultUserProfile.email,
+      picture: defaultUserProfile.picture,
+    };
+  });
+
+  it("keeps the app shell interactive, hides the Drive picker, and passes the telegram profile to Sidebar", async () => {
+    mocks.authState.isLoggedIn = true;
+    mocks.authState.isAuthHydrated = true;
+    mocks.authState.accessTokenOverride = null;
+    mocks.authState.primaryProvider = "telegram";
+    mocks.authState.activeAccountId = "telegram:42";
+    mocks.authState.telegramConnected = true;
+    mocks.authState.userProfile = {
+      name: "An Nguyen",
+      email: "@an",
+      picture: "",
+    };
+    mocks.driveState.value.appRootFolder = null;
+    mocks.driveState.value.isHydrated = true;
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId("login-screen-stub")).toBeNull();
+    expect(screen.queryByTestId("root-setup-flow-stub")).toBeNull();
+    expect(screen.queryByTestId("config-unavailable-gate")).toBeNull();
+
+    const shell = screen.getByTestId("sidebar-stub")
+      .parentElement as HTMLElement;
+    expect(shell.getAttribute("aria-hidden")).toBe("false");
+    expect(shell.hasAttribute("inert")).toBe(false);
+    expect(mocks.sidebarProps.value?.userProfile).toEqual({
+      name: "An Nguyen",
+      email: "@an",
+      picture: "",
+    });
   });
 });
 

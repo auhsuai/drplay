@@ -21,6 +21,7 @@ import "./App.css";
 
 import { db } from "./db/db";
 import { clearSessionState } from "./utils/sessionCleanup";
+import { isTelegramAccountId } from "./utils/accountIds";
 import {
   loadSidebarOpenState,
   saveSidebarOpenState,
@@ -103,6 +104,8 @@ function App() {
     isAuthHydrated,
     accessToken,
     userProfile,
+    activeAccountId,
+    connectTelegramSuccess,
     handleLoginSuccess,
     handleLogout,
   } = useAuth(() => {
@@ -127,6 +130,12 @@ function App() {
     setAppRootFolderRef.current(null);
     useDriveStore.getState().setRootFolders([]);
   });
+
+  // Google Drive gates only apply when a Google token exists and the active
+  // account is not Telegram (Telegram-only/active Telegram must stay usable
+  // without opening the Drive folder picker).
+  const googleDriveEnabled =
+    accessToken !== null && !isTelegramAccountId(activeAccountId);
 
   // Initialize service worker; pass the access token so the SW learns it on
   // login/refresh/logout (it keeps its own in-memory copy, see useServiceWorker).
@@ -550,11 +559,13 @@ function App() {
             expires_in: tokens.expires_in,
           });
         }}
+        onTelegramLogin={connectTelegramSuccess}
       />
 
       {/* Folder Selection Overlay */}
       <FolderSelectionGate
         isLoggedIn={isLoggedIn}
+        driveEnabled={googleDriveEnabled}
         isHydrated={isHydrated}
         appRootFolder={appRootFolder}
         showFolderSelection={showFolderSelection}
@@ -587,6 +598,7 @@ function App() {
 
       <AppShell
         isLoggedIn={isLoggedIn}
+        driveEnabled={googleDriveEnabled}
         appRootFolder={appRootFolder}
         showFolderSelection={showFolderSelection}
         activeTab={activeTab}
@@ -670,6 +682,7 @@ function App() {
           isLoggedIn,
           appRootFolder,
           showFolderSelection,
+          googleDriveEnabled,
         )}
         isFullscreen={isPlayerFullscreen}
         onToggleFullscreen={stableHandleToggleFullscreen}

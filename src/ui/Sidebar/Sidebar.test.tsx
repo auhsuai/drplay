@@ -689,6 +689,48 @@ describe("Sidebar avatar fallback", () => {
     expect(screen.getByText("?")).toBeTruthy();
     expect(screen.queryByAltText("Profile")).toBeNull();
   });
+
+  it("renders the initial-letter fallback without an img when picture is empty (Telegram no avatar)", () => {
+    render(
+      <Sidebar
+        {...baseProps({
+          userProfile: { name: "An Nguyen", email: "@an", picture: "" },
+        })}
+      />,
+    );
+    expect(screen.queryByAltText("Profile")).toBeNull();
+    expect(screen.getByText("A")).toBeTruthy();
+  });
+
+  it("resets the avatar failure fallback when the picture URL changes after refresh", () => {
+    const { rerender } = render(
+      <Sidebar
+        {...baseProps({
+          userProfile: {
+            name: "An",
+            email: "@an",
+            picture: "https://example.com/broken.jpg",
+          },
+        })}
+      />,
+    );
+    fireEvent.error(screen.getByAltText("Profile"));
+    expect(screen.queryByAltText("Profile")).toBeNull();
+    expect(screen.getByText("A")).toBeTruthy();
+
+    rerender(
+      <Sidebar
+        {...baseProps({
+          userProfile: {
+            name: "An",
+            email: "@an",
+            picture: "data:image/jpeg;base64,BBB",
+          },
+        })}
+      />,
+    );
+    expect(screen.getByAltText("Profile")).toBeTruthy();
+  });
 });
 
 describe("Sidebar playlist row + button alignment", () => {

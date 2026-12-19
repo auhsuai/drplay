@@ -21,7 +21,15 @@ export function UserProfileSection({
   onTabChange,
 }: UserProfileSectionProps) {
   const { t } = useTranslation();
+  const picture = userProfile?.picture ?? "";
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [trackedPicture, setTrackedPicture] = useState(picture);
+  // Reset a previous image error when the profile picture changes (e.g. a
+  // Telegram avatar refresh lands) so the new URL gets a fresh chance to load.
+  if (trackedPicture !== picture) {
+    setTrackedPicture(picture);
+    setAvatarFailed(false);
+  }
 
   return (
     <div className="p-4">
@@ -38,7 +46,7 @@ export function UserProfileSection({
       <div className="mt-4 pt-4 flex items-center transition-all duration-300">
         <div className="ml-1 shrink-0 flex items-center justify-center">
           {userProfile ? (
-            avatarFailed ? (
+            avatarFailed || picture.length === 0 ? (
               <div className="w-10 h-10 rounded-full bg-brand-primary/20 flex items-center justify-center">
                 <span className="text-brand-text font-bold">
                   {userProfile.name.charAt(0).toUpperCase()}
@@ -46,7 +54,7 @@ export function UserProfileSection({
               </div>
             ) : (
               <img
-                src={userProfile.picture}
+                src={picture}
                 alt={t("common.profile_alt")}
                 referrerPolicy="no-referrer"
                 onError={() => {

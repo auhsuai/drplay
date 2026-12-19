@@ -13,7 +13,7 @@ import {
   META_MODULE,
   V_PLACEHOLDER,
 } from "./constants";
-import { metadataRowKey } from "./cacheKeys";
+import { metadataRowKey, metadataRowPrefix } from "./cacheKeys";
 import { clearNetworkCooldown } from "./cooldown";
 import type { CacheEntry, CachedMetadata } from "./types";
 
@@ -390,6 +390,53 @@ export async function wipePersistedMetadataCache(): Promise<void> {
   } catch (e: unknown) {
     // Logged, not rethrown: fire-and-forget callers treat resolution as "wipe
     // finished", and a failed clear is recoverable (rows are cache).
+    logMeta(
+      "error",
+      `metadata-idb-wipe-failed: ${classifyMetaError(e).message}`,
+    );
+  }
+}
+
+/**
+ * Per-account metadata wipe used when disconnecting one source while another
+ * stays connected: only rows keyed `metadata_<userEmail>_*` are removed so the
+ * remaining account's cache is untouched.
+ */
+export async function wipePersistedMetadataCacheForUser(
+  userEmail: string,
+): Promise<void> {
+  const prefix = metadataRowPrefix(userEmail);
+  let remainingKeys: string[] = [];
+  try {
+    if (typeof localStorage !== "undefined") {
+      const stored = localStorage.getItem(METADATA_LRU_KEY);
+      const parsed: unknown = stored ? JSON.parse(stored) : null;
+      const keys = Array.isArray(parsed)
+        ? parsed.filter((k: unknown): k is string => typeof k === "string")
+        : [...lruKeys];
+      remainingKeys = keys.filter((key) => !key.startsWith(prefix));
+    }
+  } catch (e: unknown) {
+    logMeta("warn", `lru-read-failed: ${classifyMetaError(e).message}`);
+  }
+  clearMemMetadataCaches();
+  lruKeys = remainingKeys;
+
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (remainingKeys.length === 0) {
+        localStorage.removeItem(METADATA_LRU_KEY);
+      } else {
+        localStorage.setItem(METADATA_LRU_KEY, JSON.stringify(remainingKeys));
+      }
+    }
+  } catch (e: unknown) {
+    logMeta("warn", `lru-wipe-failed: ${classifyMetaError(e).message}`);
+  }
+
+  try {
+    await db.metadataCache.where("key").startsWith(prefix).delete();
+  } catch (e: unknown) {
     logMeta(
       "error",
       `metadata-idb-wipe-failed: ${classifyMetaError(e).message}`,

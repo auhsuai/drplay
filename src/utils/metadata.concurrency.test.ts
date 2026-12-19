@@ -8,7 +8,9 @@ import {
   getFullPictureData,
   getTrackMetadata,
   metadataRowKey,
+  metadataRowKeyFor,
   wipePersistedMetadataCache,
+  wipePersistedMetadataCacheForUser,
   METADATA_LRU_KEY,
   V_PLACEHOLDER,
 } from "./metadata";
@@ -42,6 +44,21 @@ vi.mock("../db/db", () => ({
       clear: () => {
         memoryStore.clear();
         return Promise.resolve();
+      },
+      // Mirrors Dexie Table.where("key").startsWith(prefix).delete() for the
+      // per-account disconnect wipe.
+      where: (field: string) => {
+        void field;
+        return {
+          startsWith: (prefix: string) => ({
+            delete: () => {
+              for (const key of [...memoryStore.keys()]) {
+                if (key.startsWith(prefix)) memoryStore.delete(key);
+              }
+              return Promise.resolve();
+            },
+          }),
+        };
       },
     },
   },
@@ -506,6 +523,31 @@ describe("account-boundary persisted wipe (wipePersistedMetadataCache)", () => {
     expect(localStorage.getItem(METADATA_LRU_KEY)).toBeNull();
     expect(metadataCache.size).toBe(0);
     expect(getFullPictureData("mem-user-a")).toBeNull();
+  });
+
+  it("wipePersistedMetadataCacheForUser removes only the disconnected account's prefix rows and LRU keys", async () => {
+    localStorage.removeItem(METADATA_LRU_KEY);
+    clearAllMetadataCache();
+    memoryStore.clear();
+
+    const aKey = metadataRowKeyFor("a@example.com", "song-1");
+    const bKey = metadataRowKeyFor("b@example.com", "song-1");
+    memoryStore.set(aKey, {
+      key: aKey,
+      entry: { version: 2, data: makeEntry(), ts: Date.now() },
+    });
+    memoryStore.set(bKey, {
+      key: bKey,
+      entry: { version: 2, data: makeEntry(), ts: Date.now() },
+    });
+    localStorage.setItem(METADATA_LRU_KEY, JSON.stringify([aKey, bKey]));
+
+    await wipePersistedMetadataCacheForUser("a@example.com");
+    await flushPromises();
+
+    expect(memoryStore.has(aKey)).toBe(false);
+    expect(memoryStore.has(bKey)).toBe(true);
+    expect(localStorage.getItem(METADATA_LRU_KEY)).toBe(JSON.stringify([bKey]));
   });
 
   it("clearAllMetadataCache still leaves IDB rows untouched (old semantics)", async () => {

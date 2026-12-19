@@ -19,6 +19,10 @@ export const DB_NAV_STATE_KEY = "drplay_nav_state";
 export const ACCESS_TOKEN_KEY = "drplay_access_token";
 export const REFRESH_TOKEN_KEY = "drplay_refresh_token";
 export const TOKEN_TIME_KEY = "drplay_token_time";
+// First-connected provider ("google" | "telegram") that owns display name/avatar.
+export const PRIMARY_PROVIDER_KEY = "drplay_primary_provider";
+// Account id whose library/root data is currently active.
+export const ACTIVE_ACCOUNT_KEY = "drplay_active_account_id";
 // Marker: "1" while the localStorage refresh-token copy is NEWER than the
 // keyring copy (set when a keyring write fails after a rotation). A restart
 // must serve the fallback before consulting the stale vault value — see

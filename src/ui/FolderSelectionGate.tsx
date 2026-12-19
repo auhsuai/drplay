@@ -6,6 +6,8 @@ import type { RootFolder } from "../utils/rootFolders";
 
 interface FolderSelectionGateProps {
   isLoggedIn: boolean;
+  /** True only when Google Drive is available for the active account. */
+  driveEnabled?: boolean | undefined;
   isHydrated: boolean;
   appRootFolder: string | null;
   showFolderSelection: boolean;
@@ -22,6 +24,7 @@ interface FolderSelectionGateProps {
 
 export function FolderSelectionGate({
   isLoggedIn,
+  driveEnabled = true,
   isHydrated,
   appRootFolder,
   showFolderSelection,
@@ -34,6 +37,9 @@ export function FolderSelectionGate({
   onRetryConfig,
 }: FolderSelectionGateProps) {
   const { t } = useTranslation();
+  // Telegram-only / active Telegram account has no Google Drive source: never
+  // open the Drive folder picker with an empty token or inactive account.
+  if (!driveEnabled) return null;
   // P2-04-8: appRootFolder=null doubles as the store's initial placeholder
   // while useDriveInit still verifies the remote config — do not read it as
   // "no root configured" until that run settles (otherwise a re-login flashes

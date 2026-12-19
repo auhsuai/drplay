@@ -4,8 +4,15 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LoginGate } from "./LoginGate";
 
+let lastLoginScreenProps: {
+  onTelegramLogin?: (profile: unknown) => void;
+} | null = null;
+
 vi.mock("./Login/LoginScreen", () => ({
-  LoginScreen: () => <div data-testid="login-screen-stub" />,
+  LoginScreen: (props: { onTelegramLogin?: (profile: unknown) => void }) => {
+    lastLoginScreenProps = props;
+    return <div data-testid="login-screen-stub" />;
+  },
 }));
 
 afterEach(() => {
@@ -52,5 +59,19 @@ describe("LoginGate auth-hydration guard (P2-04-9)", () => {
     );
 
     expect(screen.queryByTestId("login-screen-stub")).toBeNull();
+  });
+
+  it("forwards onTelegramLogin to LoginScreen when the login overlay is shown", () => {
+    const onTelegramLogin = vi.fn();
+    render(
+      <LoginGate
+        {...baseProps}
+        isLoggedIn={false}
+        isAuthHydrated={true}
+        onTelegramLogin={onTelegramLogin}
+      />,
+    );
+
+    expect(lastLoginScreenProps?.onTelegramLogin).toBe(onTelegramLogin);
   });
 });

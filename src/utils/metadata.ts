@@ -15,6 +15,7 @@ export {
   getFullPictureData,
   metadataCache,
   wipePersistedMetadataCache,
+  wipePersistedMetadataCacheForUser,
 } from "./metadata/cache";
 export { getTrackMetadata } from "./metadata/api";
 export {

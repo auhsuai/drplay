@@ -11,6 +11,7 @@ import {
 import {
   clearAllMetadataCache,
   wipePersistedMetadataCache,
+  wipePersistedMetadataCacheForUser,
 } from "../../utils/metadata";
 import { invalidateCurrentSession } from "../../utils/sessionGuard";
 import { stopProSyncWorker } from "../../utils/proSyncManager";
@@ -270,4 +271,142 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
   void deleteRefreshToken();
 
   deps.getOnLogoutExt()?.();
+}
+
+export interface GooglePartialCleanupDeps {
+  /** Email of the Google account being disconnected (captured before LS clear). */
+  googleEmail: string;
+  /**
+   * Clears the Google source from the store and recomputes primary/active from
+   * the remaining Telegram source. Called once, right after the LS clear.
+   */
+  clearGoogleState: () => void;
+}
+
+/**
+ * Partial disconnect of ONLY the Google source while a Telegram session stays
+ * connected. Mirrors the Google-owned steps of runLogoutCleanup but never
+ * touches Telegram files/state and never runs the caller's onLogoutExt (global
+ * root keys are cleared only by a full logout; account scoping lands in Slice 4).
+ * Never throws: every step is guarded/logged.
+ */
+export async function runGooglePartialCleanup(
+  deps: GooglePartialCleanupDeps,
+): Promise<void> {
+  invalidateCurrentSession();
+  try {
+    await stopProSyncWorker();
+  } catch (e: unknown) {
+    void logAuth(
+      "warn",
+      `Failed to stop the sync worker — continuing Google disconnect: ${classifyError(e)}`,
+    );
+  }
+
+  const googleEmail = deps.googleEmail.trim();
+  const hasWipeEmail = isValidLogoutWipeEmail(googleEmail);
+
+  let refreshTokenToRevoke: string | null = null;
+  try {
+    refreshTokenToRevoke = await readRefreshToken();
+  } catch (e: unknown) {
+    void logAuth(
+      "warn",
+      `Failed to read refresh token for revoke — continuing Google disconnect: ${classifyError(e)}`,
+    );
+  }
+
+  const clearedCredentials = clearStoredCredentials();
+  const tokenToRevoke = clearedCredentials.token;
+  if (clearedCredentials.readFailed) {
+    void logAuth("warn", "auth-storage-clear-failed");
+  }
+  deps.clearGoogleState();
+  stopProactiveRefresh();
+  window.dispatchEvent(new CustomEvent(PLAYER_STOP_EVENT));
+
+  try {
+    await invoke(CLEAR_LOCAL_CACHE_CMD);
+    clearAllMetadataCache();
+  } catch (e: unknown) {
+    void logAuth(
+      "warn",
+      `Failed to clear backend cache (clear_local_cache) — continuing Google disconnect: ${classifyError(e)}`,
+    );
+  }
+
+  try {
+    await invoke("stream_proxy_clear_token");
+  } catch (e: unknown) {
+    void logAuth(
+      "warn",
+      `Failed to clear the stream-proxy token — continuing Google disconnect: ${classifyError(e)}`,
+    );
+  }
+
+  try {
+    purgeServiceWorkerByteCache();
+  } catch (e: unknown) {
+    void logAuth(
+      "warn",
+      `auth-storage-clear-failed: byte-cache purge threw — continuing Google disconnect: ${classifyError(e)}`,
+    );
+  }
+
+  if (hasWipeEmail) {
+    void wipePersistedMetadataCacheForUser(googleEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Metadata scoped-cache wipe failed — continuing Google disconnect: ${classifyError(e)}`,
+      );
+    });
+    void wipeFileRowsForUser(googleEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Files persisted-wipe failed — continuing Google disconnect: ${classifyError(e)}`,
+      );
+    });
+    void wipeUploadSessionsForUser(googleEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Upload sessions wipe failed — continuing Google disconnect: ${classifyError(e)}`,
+      );
+    });
+  }
+
+  discardAllUploads();
+
+  if (hasWipeEmail) {
+    void wipeUploadFolderMapsForUser(googleEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Upload folder maps wipe failed — continuing Google disconnect: ${classifyError(e)}`,
+      );
+    });
+  }
+
+  void db.syncState.delete(SYNC_START_PAGE_TOKEN_KEY).catch((e: unknown) => {
+    void logAuth(
+      "warn",
+      `Failed to delete sync startPageToken — continuing Google disconnect: ${classifyError(e)}`,
+    );
+  });
+  void clearFullSyncCheckpoint();
+
+  if (tokenToRevoke) {
+    try {
+      await revokeGoogleToken(tokenToRevoke);
+    } catch (e: unknown) {
+      void logAuth(
+        "warn",
+        `Google token revoke failed — token may remain valid server-side: ${classifyError(e)}`,
+      );
+    }
+  }
+
+  if (refreshTokenToRevoke) {
+    await revokeGoogleToken(refreshTokenToRevoke);
+  }
+
+  void deleteRefreshToken();
 }
