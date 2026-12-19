@@ -187,7 +187,7 @@ export function LoginScreen({ onLogin, onTelegramLogin }: LoginScreenProps) {
               onClick={() => {
                 setTelegramOpen(true);
               }}
-              className="text-white underline underline-offset-2 hover:text-brand-primary transition-colors"
+              className="text-white underline underline-offset-2 hover:text-brand-primary transition-colors [text-shadow:0_1px_2px_rgba(0,0,0,0.65)]"
             >
               {t("login.or_telegram")}
             </button>
