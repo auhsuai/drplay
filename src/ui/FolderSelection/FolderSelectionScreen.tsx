@@ -5,7 +5,8 @@ import { useTranslation } from "react-i18next";
 import { FolderDialogHeader } from "../components/FolderDialogHeader";
 import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { ROOT_FOLDER_KEY } from "../../utils/storageKeys";
-import { captureError } from "../../utils/errorLog";
+import { getActiveAccountId } from "../../utils/activeAccount";
+import { readScopedValue } from "../../utils/accountScopedStorage";
 import { useFolderPicker } from "./useFolderPicker";
 import { useMoveFolderPicker } from "./useMoveFolderPicker";
 import { FolderGrid } from "./FolderGrid";
@@ -81,15 +82,12 @@ function resolveAppRootFolder(
 ): string | null {
   let storedAppRoot: string | null = null;
   if (!startAtDriveRoot) {
-    try {
-      storedAppRoot = localStorage.getItem(ROOT_FOLDER_KEY);
-    } catch (err) {
-      void captureError({
-        level: "warn",
-        source: "FolderSelectionScreen",
-        message: `root-folder-read-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
-      });
-    }
+    storedAppRoot = readScopedValue(
+      ROOT_FOLDER_KEY,
+      getActiveAccountId(),
+      "root-folder-read",
+      "FolderSelectionScreen",
+    );
   }
   return startAtDriveRoot ? null : appRootFolder || storedAppRoot;
 }

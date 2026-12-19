@@ -2,17 +2,23 @@ import { useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { db } from "../db/db";
-import { MY_DRIVE_TAB } from "../utils/driveConstants";
+import { MY_DRIVE_TAB, ROOT_FOLDER_ID } from "../utils/driveConstants";
 import { type RootFolder } from "../utils/rootFolders";
 import { useDriveStore } from "../store/driveStore";
 import { captureError } from "../utils/errorLog";
+import { getActiveAccountId, useActiveAccountId } from "../utils/activeAccount";
+import { isTelegramAccountId } from "../utils/accountIds";
+import {
+  isLegacyGoogleAccount,
+  readScopedValue,
+} from "../utils/accountScopedStorage";
 import {
   CURRENT_FOLDER_ID_KEY,
   CURRENT_FOLDER_NAME_KEY,
   FOLDER_HISTORY_KEY,
   SORT_OPTION_KEY,
   DB_NAV_STATE_KEY,
-  safeLocalStorageGet,
+  accountDbNavStateKey,
 } from "../utils/storageKeys";
 import { classifyError } from "./useDriveShared";
 import {
@@ -39,6 +45,21 @@ interface UseDriveInitParams {
   reloadNonce?: number;
 }
 
+// Restore the persisted nav snapshot for this account. A real Google account
+// migrates the legacy unscoped syncState row once and deletes it, so another
+// account can never inherit it; Telegram only reads its own scoped key.
+async function readNavStateValue(accountId: string): Promise<unknown> {
+  const key = accountDbNavStateKey(accountId);
+  const scoped = await db.syncState.get(key);
+  if (scoped !== undefined) return scoped.value;
+  if (!isLegacyGoogleAccount(accountId)) return undefined;
+  const legacy = await db.syncState.get(DB_NAV_STATE_KEY);
+  if (legacy === undefined) return undefined;
+  await db.syncState.put({ key, value: legacy.value });
+  await db.syncState.delete(DB_NAV_STATE_KEY);
+  return legacy.value;
+}
+
 export const useDriveInit = ({
   accessToken,
   isLoggedIn,
@@ -54,6 +75,7 @@ export const useDriveInit = ({
     setSortOption,
     setIsHydrated,
     setConfigError,
+    setConfigSync,
   } = useDriveStore(
     useShallow((state) => ({
       setAppRootFolder: state.setAppRootFolder,
@@ -64,25 +86,41 @@ export const useDriveInit = ({
       setSortOption: state.setSortOption,
       setIsHydrated: state.setIsHydrated,
       setConfigError: state.setConfigError,
+      setConfigSync: state.setConfigSync,
     })),
   );
+
+  const activeAccountId = useActiveAccountId();
 
   // P2-04-8: tracks whether the PREVIOUS effect run was for an active login
   // session, so a logged-out -> logged-in transition can be told apart from a
   // mid-session re-init (token rotation).
   const sessionActiveRef = useRef(false);
+  // Tracks which account the previous effect run initialized. A change means
+  // a fresh init for the new account (reset store, restore its own nav/sort).
+  const accountIdRef = useRef(activeAccountId);
 
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    const isCancelled = () => cancelled;
+    const accountId = activeAccountId;
+    const isTelegramActive = isTelegramAccountId(accountId);
+    // Stale guard: if the active account changed while an await was in flight
+    // (even before React's cleanup runs), this run must write nothing.
+    const isCancelled = () => cancelled || getActiveAccountId() !== accountId;
+    const accountChanged = accountIdRef.current !== accountId;
+    if (accountChanged) {
+      accountIdRef.current = accountId;
+      hydratedRef.current = false;
+    }
 
     // B12-1: a re-init is a re-run on an already-hydrated mount (typically the
     // ~45' proactive token rotation). It must not re-gate nav persistence nor
     // re-apply the persisted nav snapshot: the user may have navigated while
     // the re-verify is in flight, and overwriting that would revert their
     // position (the gated window would also silently drop their saves).
-    const isReInit = hydratedRef.current;
+    // An account switch is NOT a re-init.
+    const isReInit = !accountChanged && hydratedRef.current;
     if (!isReInit) {
       hydratedRef.current = false;
     }
@@ -92,11 +130,24 @@ export const useDriveInit = ({
     // initial placeholder) as "no root configured". A mid-session re-init
     // (token rotation, B12-1) must NOT reset it: the previous root is kept, so
     // blanking the flag would only risk a gate blink on a no-root screen.
-    const sessionActive = isLoggedIn && accessToken !== null;
-    if (sessionActive && !sessionActiveRef.current) {
+    const sessionActive =
+      isLoggedIn && (isTelegramActive || accessToken !== null);
+    if ((sessionActive && !sessionActiveRef.current) || accountChanged) {
       setIsHydrated(false);
     }
     sessionActiveRef.current = sessionActive;
+
+    if (accountChanged) {
+      // Never let the previous account's root/nav/sort bleed into the new one
+      // while its own init is in flight.
+      setAppRootFolder(null);
+      setRootFolders([]);
+      setCurrentFolderId(ROOT_FOLDER_ID);
+      setCurrentFolderName(MY_DRIVE_TAB);
+      setFolderHistory([]);
+      setConfigError(null);
+      setConfigSync(null);
+    }
 
     // One snapshot read of the ordered list + legacy primary (module
     // `driveInit/rootConfig`): re-reads localStorage on every call so the race
@@ -109,12 +160,15 @@ export const useDriveInit = ({
       // hydratedRef.current=false forever and the app would silently stop
       // persisting navigation state.
       try {
-        const savedSort = safeLocalStorageGet(
+        const savedSort = readScopedValue(
           SORT_OPTION_KEY,
+          accountId,
           "sort-option-read",
         );
         if (savedSort) {
           setSortOption(savedSort);
+        } else if (accountChanged) {
+          setSortOption("modifiedTime desc");
         }
 
         // B12-3 (extended to the whole ordered list): snapshot the stored
@@ -122,17 +176,43 @@ export const useDriveInit = ({
         // new root list while this init is in flight; any later signature
         // mismatch means THIS run's remote config is stale and the user's
         // choice wins (no adopt, no LS write, no wipe, no nav restore).
-        const localStateAtStart = readLocalRootState(true);
+        const localStateAtStart = readLocalRootState(true, accountId);
         const localRoots = localStateAtStart.roots;
         // Local commit marker (epoch ms): when it is NEWER than the remote
         // updatedAt, the local list is a commit whose cloud save has not landed
         // yet (or failed) and must win over the stale remote config.
-        const localUpdatedAt = readLocalVersionMarker();
+        const localUpdatedAt = readLocalVersionMarker(accountId);
         // Rebased after this run writes its own LS snapshot, so the guard only
         // reports changes made by the USER, not by our persist step.
         let expectedSignature = localStateAtStart.signature;
         const rootChangedByUser = () =>
-          readLocalRootState(false).signature !== expectedSignature;
+          readLocalRootState(false, accountId).signature !== expectedSignature;
+
+        // Legacy nav row belongs to the first real Google account that boots;
+        // move it out of the unscoped slot up front so a root-change or
+        // unavailable branch cannot leave it behind for another account.
+        if (isLegacyGoogleAccount(accountId)) {
+          try {
+            const scopedNavKey = accountDbNavStateKey(accountId);
+            const legacyNav = await db.syncState.get(DB_NAV_STATE_KEY);
+            if (legacyNav !== undefined) {
+              const scopedNav = await db.syncState.get(scopedNavKey);
+              if (scopedNav === undefined) {
+                await db.syncState.put({
+                  key: scopedNavKey,
+                  value: legacyNav.value,
+                });
+              }
+              await db.syncState.delete(DB_NAV_STATE_KEY);
+            }
+          } catch (e: unknown) {
+            void captureError({
+              level: "warn",
+              source: "useDrive",
+              message: `nav-state-migrate-failed: ${classifyError(e)}`,
+            });
+          }
+        }
 
         // B12-5: set when this run's remote roots differ from the stored ones
         // — the cached listing is invalidated below and the persisted nav
@@ -144,7 +224,7 @@ export const useDriveInit = ({
         // untouched, flag the store and let the gate paint a retry surface.
         let configUnavailable = false;
 
-        if (isLoggedIn && accessToken) {
+        if (isLoggedIn && accessToken && !isTelegramActive) {
           // Reconcile local vs remote roots (driveInit/rootReconciliation):
           // select authoritative list -> verify every root -> decide fallback.
           // The helper never throws for cancellation; every path is an outcome
@@ -156,8 +236,14 @@ export const useDriveInit = ({
             isReInit,
             isCancelled,
             rootChangedByUser,
+            accountId,
           });
-          if (outcome.kind === "cancelled") return;
+          if (
+            outcome.kind === "cancelled" ||
+            outcome.kind === "account-changed"
+          ) {
+            return;
+          }
           if (outcome.kind === "user-changed") {
             setConfigError(null);
             return;
@@ -177,7 +263,8 @@ export const useDriveInit = ({
             rootChanged = outcome.rootChanged;
           }
         } else {
-          // Logged out: a stale config error must never survive the session.
+          // Logged out or Telegram active: local scoped roots only, no Drive
+          // reconcile. A stale config error must never survive the session.
           setConfigError(null);
         }
 
@@ -226,11 +313,12 @@ export const useDriveInit = ({
             // The last in-loop check ran before the remote roots were applied;
             // a user commit landing since then must win over these writes.
             if (rootChangedByUser()) return;
-            persistRootListLocally(primaryId, roots);
-            expectedSignature = readLocalRootState(false).signature;
+            if (isCancelled()) return;
+            persistRootListLocally(primaryId, roots, accountId);
+            expectedSignature = readLocalRootState(false, accountId).signature;
             // Invalidate the local listing only when the configured roots
             // actually changed (account-scoped — see driveInit/rootCache).
-            await invalidateListingCacheForCurrentAccount();
+            await invalidateListingCacheForCurrentAccount(accountId);
             if (isCancelled()) return;
             if (rootChangedByUser()) return;
             fallbackToRoot();
@@ -245,11 +333,11 @@ export const useDriveInit = ({
           }
 
           try {
-            const state = await db.syncState.get(DB_NAV_STATE_KEY);
+            const navValue = await readNavStateValue(accountId);
             if (isCancelled()) return;
             if (rootChangedByUser()) return;
-            if (state && state.value) {
-              const raw = state.value;
+            if (navValue) {
+              const raw = navValue;
               if (typeof raw === "object" && "id" in raw) {
                 const obj = raw as Record<string, unknown>;
                 if (typeof obj.id === "string") {
@@ -271,16 +359,19 @@ export const useDriveInit = ({
                 fallbackToRoot();
               }
             } else {
-              const savedCurrentId = safeLocalStorageGet(
+              const savedCurrentId = readScopedValue(
                 CURRENT_FOLDER_ID_KEY,
+                accountId,
                 "current-folder-id-read",
               );
-              const savedCurrentName = safeLocalStorageGet(
+              const savedCurrentName = readScopedValue(
                 CURRENT_FOLDER_NAME_KEY,
+                accountId,
                 "current-folder-name-read",
               );
-              const savedHistoryStr = safeLocalStorageGet(
+              const savedHistoryStr = readScopedValue(
                 FOLDER_HISTORY_KEY,
+                accountId,
                 "folder-history-read",
               );
 
@@ -339,7 +430,7 @@ export const useDriveInit = ({
         // re-init with hydratedRef reset to false, so we must NOT hydrate here.
         // isHydrated rides the same guard: the cancelled run must not claim
         // the new session is settled before its own verify lands.
-        if (!cancelled) {
+        if (!cancelled && getActiveAccountId() === accountId) {
           hydratedRef.current = true;
           setIsHydrated(true);
         }
@@ -367,6 +458,7 @@ export const useDriveInit = ({
     hydratedRef,
     isLoggedIn,
     accessToken,
+    activeAccountId,
     // Retry nonce: App bumps it from the gate's "couldn't load" surface so the
     // retry re-runs THIS exact init path (no bespoke reload).
     reloadNonce,
@@ -378,5 +470,6 @@ export const useDriveInit = ({
     setFolderHistory,
     setIsHydrated,
     setConfigError,
+    setConfigSync,
   ]);
 };

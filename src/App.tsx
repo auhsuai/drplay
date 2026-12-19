@@ -116,12 +116,17 @@ function App() {
     // Each key goes through the SSOT helper independently: a blocked storage
     // (SecurityError) on one key must not skip the cleanup of the other three
     // (partial cleanup would leak the previous account's folder state).
+    // Only LEGACY unscoped keys are removed here: account-scoped root/nav/sort
+    // keys (root::<accountId> etc.) are preserved so switching back to a
+    // previously used account still finds its own library config.
     safeLocalStorageRemove(LS_ROOT_FOLDER, "logout-cleanup", "App");
     safeLocalStorageRemove(ROOT_FOLDERS_KEY, "logout-cleanup", "App");
     safeLocalStorageRemove(ROOT_FOLDERS_UPDATED_KEY, "logout-cleanup", "App");
     safeLocalStorageRemove(LS_CURRENT_FOLDER_ID, "logout-cleanup", "App");
     safeLocalStorageRemove(LS_CURRENT_FOLDER_NAME, "logout-cleanup", "App");
     safeLocalStorageRemove(LS_FOLDER_HISTORY, "logout-cleanup", "App");
+    // Legacy unscoped nav row only; scoped drplay_nav_state::<accountId> rows
+    // belong to their accounts and are preserved.
     db.syncState.delete(DB_NAV_STATE_KEY).catch(
       (e: unknown) =>
         void captureError({

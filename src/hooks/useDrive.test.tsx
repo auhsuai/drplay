@@ -13,6 +13,9 @@ import {
   ROOT_FOLDERS_UPDATED_KEY,
   USER_EMAIL_KEY,
   DB_NAV_STATE_KEY,
+  accountRootFolderKey,
+  accountRootFoldersKey,
+  accountRootFoldersUpdatedKey,
 } from "../utils/storageKeys";
 import {
   MY_DRIVE_TAB,
@@ -143,8 +146,12 @@ const seedLocalRoots = (
   localStorage.setItem(ROOT_FOLDER_KEY, primary);
 };
 
-const readStoredRoots = (): unknown => {
-  const raw = localStorage.getItem(ROOT_FOLDERS_KEY);
+const readStoredRoots = (accountId?: string): unknown => {
+  const raw = localStorage.getItem(
+    accountId === undefined
+      ? ROOT_FOLDERS_KEY
+      : accountRootFoldersKey(accountId),
+  );
   return raw === null ? null : JSON.parse(raw);
 };
 
@@ -877,11 +884,11 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
     ]);
     expect(useDriveStore.getState().currentFolderName).toBe(VIRTUAL_ROOT_NAME);
     expect(useDriveStore.getState().folderHistory).toEqual([]);
-    expect(readStoredRoots()).toEqual([
+    expect(readStoredRoots("a@x")).toEqual([
       { id: "root-A", name: "A real" },
       { id: "root-B", name: "B real" },
     ]);
-    expect(localStorage.getItem(ROOT_FOLDER_KEY)).toBe("root-A");
+    expect(localStorage.getItem(accountRootFolderKey("a@x"))).toBe("root-A");
   });
 
   it("restores a saved virtual-root position for a multi-root config", async () => {
@@ -1353,7 +1360,8 @@ describe("useDrive initApp transient verify failures keep stored roots (B v2)", 
     expect(useDriveStore.getState().currentFolderId).toBe("root-A");
     expect(useDriveStore.getState().currentFolderName).toBe(MY_DRIVE_TAB);
     expect(localStorage.getItem(ROOT_FOLDERS_KEY)).toBeNull();
-    expect(localStorage.getItem(ROOT_FOLDER_KEY)).toBe("root-A");
+    expect(localStorage.getItem(accountRootFoldersKey("a@x"))).toBeNull();
+    expect(localStorage.getItem(accountRootFolderKey("a@x"))).toBe("root-A");
     expect(clearSpy).not.toHaveBeenCalled();
     expectNoWipe();
     expect(mockedCaptureError).toHaveBeenCalledWith(
@@ -1411,12 +1419,12 @@ describe("useDrive initApp local version marker (GAP-3/GAP-2)", () => {
       { id: "root-A", name: "A" },
       { id: "root-B", name: "B" },
     ]);
-    expect(readStoredRoots()).toEqual([
+    expect(readStoredRoots("a@x")).toEqual([
       { id: "root-A", name: "A" },
       { id: "root-B", name: "B" },
     ]);
-    expect(localStorage.getItem(ROOT_FOLDER_KEY)).toBe("root-A");
-    expect(localStorage.getItem(ROOT_FOLDERS_UPDATED_KEY)).toBe(
+    expect(localStorage.getItem(accountRootFolderKey("a@x"))).toBe("root-A");
+    expect(localStorage.getItem(accountRootFoldersUpdatedKey("a@x"))).toBe(
       String(committedAt),
     );
     expect(mockedFetchWithAuth).toHaveBeenCalledTimes(2);
@@ -1453,14 +1461,14 @@ describe("useDrive initApp local version marker (GAP-3/GAP-2)", () => {
       { id: "root-A", name: "A real" },
       { id: "root-B", name: "B real" },
     ]);
-    expect(readStoredRoots()).toEqual([
+    expect(readStoredRoots("a@x")).toEqual([
       { id: "root-A", name: "A real" },
       { id: "root-B", name: "B real" },
     ]);
     expect(mockedWipeFileRowsForUser).toHaveBeenCalledTimes(1);
     expect(mockedInvoke).toHaveBeenCalledWith(CLEAR_LOCAL_CACHE_CMD);
     expect(
-      Number(localStorage.getItem(ROOT_FOLDERS_UPDATED_KEY)),
+      Number(localStorage.getItem(accountRootFoldersUpdatedKey("a@x"))),
     ).toBeGreaterThan(localMarker);
   });
 
@@ -1531,10 +1539,12 @@ describe("useDrive initApp local version marker (GAP-3/GAP-2)", () => {
     expect(useDriveStore.getState().rootFolders).toEqual([
       { id: "root-A", name: "Verified A" },
     ]);
-    expect(readStoredRoots()).toEqual([{ id: "root-A", name: "Verified A" }]);
-    expect(localStorage.getItem(ROOT_FOLDER_KEY)).toBe("root-A");
+    expect(readStoredRoots("a@x")).toEqual([
+      { id: "root-A", name: "Verified A" },
+    ]);
+    expect(localStorage.getItem(accountRootFolderKey("a@x"))).toBe("root-A");
     expect(
-      Number(localStorage.getItem(ROOT_FOLDERS_UPDATED_KEY)),
+      Number(localStorage.getItem(accountRootFoldersUpdatedKey("a@x"))),
     ).toBeGreaterThan(staleRemote.updatedAt);
     expect(mockedWipeFileRowsForUser).not.toHaveBeenCalled();
     expect(mockedInvoke).not.toHaveBeenCalledWith(CLEAR_LOCAL_CACHE_CMD);
@@ -1604,10 +1614,12 @@ describe("useDrive initApp local version marker (GAP-3/GAP-2)", () => {
     ]);
     expect(useDriveStore.getState().currentFolderId).toBe("root-A");
     expect(useDriveStore.getState().folderHistory).toEqual([]);
-    expect(readStoredRoots()).toEqual([{ id: "root-A", name: "Verified A" }]);
-    expect(localStorage.getItem(ROOT_FOLDER_KEY)).toBe("root-A");
+    expect(readStoredRoots("a@x")).toEqual([
+      { id: "root-A", name: "Verified A" },
+    ]);
+    expect(localStorage.getItem(accountRootFolderKey("a@x"))).toBe("root-A");
     expect(
-      Number(localStorage.getItem(ROOT_FOLDERS_UPDATED_KEY)),
+      Number(localStorage.getItem(accountRootFoldersUpdatedKey("a@x"))),
     ).toBeGreaterThan(committedAt + 1_000);
     expect(mockedWipeFileRowsForUser).toHaveBeenCalledTimes(1);
     expect(mockedWipeFileRowsForUser).toHaveBeenCalledWith("a@x");
@@ -1643,12 +1655,12 @@ describe("useDrive initApp local version marker (GAP-3/GAP-2)", () => {
       if (injected || state.rootFolders.length !== 2) return;
       if (state.rootFolders === prev.rootFolders) return;
       injected = true;
-      localStorage.setItem(ROOT_FOLDER_KEY, "root-X");
+      localStorage.setItem(accountRootFolderKey("a@x"), "root-X");
       localStorage.setItem(
-        ROOT_FOLDERS_KEY,
+        accountRootFoldersKey("a@x"),
         JSON.stringify([{ id: "root-X", name: "X" }]),
       );
-      localStorage.setItem(ROOT_FOLDERS_UPDATED_KEY, userMarker);
+      localStorage.setItem(accountRootFoldersUpdatedKey("a@x"), userMarker);
     });
 
     await waitFor(() => {
@@ -1658,9 +1670,11 @@ describe("useDrive initApp local version marker (GAP-3/GAP-2)", () => {
     unsubscribe();
 
     expect(injected).toBe(true);
-    expect(localStorage.getItem(ROOT_FOLDER_KEY)).toBe("root-X");
-    expect(readStoredRoots()).toEqual([{ id: "root-X", name: "X" }]);
-    expect(localStorage.getItem(ROOT_FOLDERS_UPDATED_KEY)).toBe(userMarker);
+    expect(localStorage.getItem(accountRootFolderKey("a@x"))).toBe("root-X");
+    expect(readStoredRoots("a@x")).toEqual([{ id: "root-X", name: "X" }]);
+    expect(localStorage.getItem(accountRootFoldersUpdatedKey("a@x"))).toBe(
+      userMarker,
+    );
     expect(mockedWipeFileRowsForUser).not.toHaveBeenCalled();
     expect(mockedInvoke).not.toHaveBeenCalledWith(CLEAR_LOCAL_CACHE_CMD);
   });

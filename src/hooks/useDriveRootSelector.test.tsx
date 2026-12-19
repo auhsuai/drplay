@@ -11,6 +11,7 @@ import { getValidToken } from "../utils/apiClient";
 import { CLEAR_LOCAL_CACHE_CMD } from "../utils/cache";
 import { captureError } from "../utils/errorLog";
 import { useDriveStore } from "../store/driveStore";
+import { useAuthStore } from "../store/authStore";
 import {
   CURRENT_FOLDER_ID_KEY,
   CURRENT_FOLDER_NAME_KEY,
@@ -20,6 +21,13 @@ import {
   ROOT_FOLDERS_KEY,
   ROOT_FOLDERS_UPDATED_KEY,
   USER_EMAIL_KEY,
+  accountCurrentFolderIdKey,
+  accountCurrentFolderNameKey,
+  accountDbNavStateKey,
+  accountFolderHistoryKey,
+  accountRootFolderKey,
+  accountRootFoldersKey,
+  accountRootFoldersUpdatedKey,
 } from "../utils/storageKeys";
 import {
   MY_DRIVE_TAB,
@@ -645,6 +653,116 @@ describe("commitRootFolders preserves other features' config keys (P3 merge-writ
     expect(mockedShowErrorToast).toHaveBeenCalledWith(
       "folder_selection.roots_commit_failed",
     );
+  });
+});
+
+describe("commitRootFolders - active account scoping (slice 4A)", () => {
+  const GOOGLE_A = "a@example.com";
+  const TELEGRAM = "telegram:42";
+
+  afterEach(() => {
+    useAuthStore.setState({ activeAccountId: null });
+  });
+
+  it("writes scoped keys for the active Google account, wipes its rows, and uploads config", async () => {
+    useAuthStore.setState({ activeAccountId: GOOGLE_A });
+    await db.syncState.put({
+      key: accountDbNavStateKey(GOOGLE_A),
+      value: { id: "old-folder", name: "Old", history: [] },
+    });
+    localStorage.setItem(accountCurrentFolderIdKey(GOOGLE_A), "old-folder");
+    localStorage.setItem(accountCurrentFolderNameKey(GOOGLE_A), "Old");
+    localStorage.setItem(
+      accountFolderHistoryKey(GOOGLE_A),
+      JSON.stringify([{ id: "old-folder", name: "Old" }]),
+    );
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    await act(async () => {
+      await result.current.commitRootFolders([{ id: "root-A", name: "Music" }]);
+    });
+
+    expect(localStorage.getItem(accountRootFolderKey(GOOGLE_A))).toBe("root-A");
+    expect(
+      JSON.parse(
+        localStorage.getItem(accountRootFoldersKey(GOOGLE_A)) ?? "null",
+      ),
+    ).toEqual([{ id: "root-A", name: "Music" }]);
+    expect(
+      localStorage.getItem(accountRootFoldersUpdatedKey(GOOGLE_A)),
+    ).not.toBeNull();
+    expect(localStorage.getItem(ROOT_FOLDER_KEY)).toBeNull();
+    expect(
+      await db.syncState.get(accountDbNavStateKey(GOOGLE_A)),
+    ).toBeUndefined();
+    expect(
+      localStorage.getItem(accountCurrentFolderIdKey(GOOGLE_A)),
+    ).toBeNull();
+    expect(
+      localStorage.getItem(accountCurrentFolderNameKey(GOOGLE_A)),
+    ).toBeNull();
+    expect(localStorage.getItem(accountFolderHistoryKey(GOOGLE_A))).toBeNull();
+    expect(mockedWipeFileRowsForUser).toHaveBeenCalledWith(GOOGLE_A);
+    expect(mockedSaveAppConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("Telegram active commits scoped keys locally and never writes Drive config", async () => {
+    useAuthStore.setState({ activeAccountId: TELEGRAM });
+    useDriveStore.setState({
+      appRootFolder: null,
+      rootFolders: [],
+      currentFolderId: ROOT_FOLDER_ID,
+      currentFolderName: MY_DRIVE_TAB,
+      folderHistory: [],
+    });
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    await act(async () => {
+      await result.current.commitRootFolders([{ id: "root-T", name: "Music" }]);
+    });
+
+    expect(localStorage.getItem(accountRootFolderKey(TELEGRAM))).toBe("root-T");
+    expect(
+      JSON.parse(
+        localStorage.getItem(accountRootFoldersKey(TELEGRAM)) ?? "null",
+      ),
+    ).toEqual([{ id: "root-T", name: "Music" }]);
+    expect(mockedWipeFileRowsForUser).toHaveBeenCalledWith(TELEGRAM);
+    expect(mockedSaveAppConfig).not.toHaveBeenCalled();
+    expect(mockedGetAppConfig).not.toHaveBeenCalled();
+    expect(mockedShowErrorToast).not.toHaveBeenCalled();
+  });
+
+  it("does not upload the cloud config when the active account changes mid-commit", async () => {
+    useAuthStore.setState({ activeAccountId: GOOGLE_A });
+    let resolveToken: (v: string | null) => void = () => {};
+    mockedGetValidToken.mockImplementationOnce(
+      () =>
+        new Promise<string | null>((resolve) => {
+          resolveToken = resolve;
+        }),
+    );
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    let commitPromise: Promise<boolean> = Promise.resolve(false);
+    act(() => {
+      commitPromise = result.current.commitRootFolders([
+        { id: "root-A", name: "Music" },
+      ]);
+    });
+    await vi.waitFor(() => {
+      expect(mockedGetValidToken).toHaveBeenCalledTimes(1);
+    });
+    act(() => {
+      useAuthStore.setState({ activeAccountId: TELEGRAM });
+    });
+    await act(async () => {
+      resolveToken("tok");
+      await commitPromise;
+    });
+
+    expect(localStorage.getItem(accountRootFolderKey(GOOGLE_A))).toBe("root-A");
+    expect(mockedSaveAppConfig).not.toHaveBeenCalled();
   });
 });
 

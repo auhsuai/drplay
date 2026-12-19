@@ -8,6 +8,7 @@ import {
 } from "../../utils/rootFolders";
 import { captureError } from "../../utils/errorLog";
 import { classifyError } from "../useDriveShared";
+import { getActiveAccountId } from "../../utils/activeAccount";
 import { readLegacyRootId, readLegacyRootName } from "./rootConfig";
 import { persistRootListLocally } from "./rootCache";
 
@@ -333,10 +334,13 @@ export interface ReconcileRemoteRootsInput {
   isReInit: boolean;
   isCancelled: () => boolean;
   rootChangedByUser: () => boolean;
+  /** Account captured at init start; result is dropped if active changes. */
+  accountId?: string | undefined;
 }
 
 export type ReconcileRemoteRootsOutcome =
   | { kind: "cancelled" }
+  | { kind: "account-changed" }
   | { kind: "user-changed" }
   | { kind: "keep-previous" }
   // `config-failed` → the caller must null the roots (sync-config-failed).
@@ -361,12 +365,15 @@ export async function reconcileRemoteRoots(
     isCancelled,
     rootChangedByUser,
   } = input;
+  const accountId = input.accountId ?? getActiveAccountId();
+  const isAccountStale = () => getActiveAccountId() !== accountId;
   // Tracks whether this run already adopted a different root list; the outer
   // catch must not convert a post-adopt failure into "keep previous roots".
   let rootChanged = false;
   try {
     const freshToken = await getValidToken();
     if (isCancelled()) return { kind: "cancelled" };
+    if (isAccountStale()) return { kind: "account-changed" };
     if (rootChangedByUser()) return { kind: "user-changed" };
     if (!freshToken) {
       if (isReInit) {
@@ -385,6 +392,7 @@ export async function reconcileRemoteRoots(
     }
     const read = await getAppConfig(freshToken, signal);
     if (isCancelled()) return { kind: "cancelled" };
+    if (isAccountStale()) return { kind: "account-changed" };
     if (rootChangedByUser()) return { kind: "user-changed" };
 
     if (read.status === "failed") {
@@ -429,12 +437,17 @@ export async function reconcileRemoteRoots(
       proposed,
       token: freshToken,
       signal,
-      isCancelled,
+      isCancelled: () => isCancelled() || isAccountStale(),
       rootChangedByUser,
       isReInit,
       rootChangedBeforeVerify: rootChanged,
     });
-    if (outcome.kind === "cancelled") return { kind: "cancelled" };
+    if (outcome.kind === "cancelled") {
+      return isAccountStale()
+        ? { kind: "account-changed" }
+        : { kind: "cancelled" };
+    }
+    if (isAccountStale()) return { kind: "account-changed" };
     if (outcome.kind === "user-changed") return { kind: "user-changed" };
     if (outcome.kind === "keep-previous") return { kind: "keep-previous" };
 
@@ -468,8 +481,9 @@ export async function reconcileRemoteRoots(
         // GAP-2: persist the reduced verified list locally so the next boot
         // prefers it instead of re-verifying and dropping the same root
         // forever. NO cloud write: a possibly transient 403 must not destroy a
-        // valid remote config.
-        persistRootListLocally(verifiedPrimaryRoot.id, final.roots);
+        // valid remote config. Scoped to the account captured at start.
+        if (isAccountStale()) return { kind: "account-changed" };
+        persistRootListLocally(verifiedPrimaryRoot.id, final.roots, accountId);
         void captureError({
           level: "warn",
           source: "useDrive",
@@ -484,6 +498,7 @@ export async function reconcileRemoteRoots(
     };
   } catch (e: unknown) {
     if (isCancelled()) return { kind: "cancelled" };
+    if (isAccountStale()) return { kind: "account-changed" };
     if (isReInit && !rootChanged) {
       // B12-1: a transient failure (network/timeout) during a re-init with
       // unchanged roots must keep the previous roots instead of opening the

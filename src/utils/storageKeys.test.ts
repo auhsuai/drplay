@@ -2,10 +2,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ACCESS_TOKEN_KEY,
+  DEFAULT_USER_EMAIL,
   REFRESH_TOKEN_KEY,
   TOKEN_TIME_KEY,
   SORT_OPTION_KEY,
   ROOT_FOLDER_KEY,
+  ROOT_FOLDERS_KEY,
+  DB_NAV_STATE_KEY,
+  accountRootFolderKey,
+  accountRootFoldersKey,
+  accountSortOptionKey,
+  accountDbNavStateKey,
+  scopedAccountKey,
   safeLocalStorageGet,
   safeLocalStorageSet,
 } from "./storageKeys";
@@ -30,6 +38,28 @@ describe("storageKeys token keys", () => {
     expect(ACCESS_TOKEN_KEY).toBe("drplay_access_token");
     expect(REFRESH_TOKEN_KEY).toBe("drplay_refresh_token");
     expect(TOKEN_TIME_KEY).toBe("drplay_token_time");
+  });
+});
+
+describe("account-scoped key helpers", () => {
+  it("scopes keys with ::<accountId> and keeps the legacy key for the default sentinel", () => {
+    expect(scopedAccountKey(ROOT_FOLDER_KEY, "a@example.com")).toBe(
+      "drplay_root_folder::a@example.com",
+    );
+    expect(accountRootFolderKey("telegram:42")).toBe(
+      "drplay_root_folder::telegram:42",
+    );
+    expect(accountRootFoldersKey("a@example.com")).toBe(
+      `${ROOT_FOLDERS_KEY}::a@example.com`,
+    );
+    expect(accountSortOptionKey("a@example.com")).toBe(
+      `${SORT_OPTION_KEY}::a@example.com`,
+    );
+    expect(accountDbNavStateKey("a@example.com")).toBe(
+      `${DB_NAV_STATE_KEY}::a@example.com`,
+    );
+    expect(accountRootFolderKey(DEFAULT_USER_EMAIL)).toBe(ROOT_FOLDER_KEY);
+    expect(accountSortOptionKey(DEFAULT_USER_EMAIL)).toBe(SORT_OPTION_KEY);
   });
 });
 

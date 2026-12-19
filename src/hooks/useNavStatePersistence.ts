@@ -4,7 +4,8 @@ import { useShallow } from "zustand/react/shallow";
 import { db } from "../db/db";
 import { useDriveStore } from "../store/driveStore";
 import { captureError } from "../utils/errorLog";
-import { DB_NAV_STATE_KEY } from "../utils/storageKeys";
+import { getActiveAccountId, useActiveAccountId } from "../utils/activeAccount";
+import { accountDbNavStateKey } from "../utils/storageKeys";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import { classifyError } from "./useDriveShared";
 
@@ -41,9 +42,13 @@ export const useNavStatePersistence = ({
     })),
   );
 
-  // Save folder navigation state whenever it changes
+  const activeAccountId = useActiveAccountId();
+
+  // Save folder navigation state whenever it changes, under the active
+  // account's scoped key so a switch never overwrites another account's nav.
   useEffect(() => {
     if (!hydratedRef.current) return;
+    if (getActiveAccountId() !== activeAccountId) return;
     if (isLoggedIn && appRootFolder) {
       // Which configured branch this position belongs to. A configured root
       // wins over the synthetic virtual node: the virtual node only proves
@@ -64,7 +69,7 @@ export const useNavStatePersistence = ({
       const rootId = resolveRootId();
       db.syncState
         .put({
-          key: DB_NAV_STATE_KEY,
+          key: accountDbNavStateKey(activeAccountId),
           value: {
             id: currentFolderId,
             name: currentFolderName,
@@ -91,6 +96,7 @@ export const useNavStatePersistence = ({
     rootFolders,
     isLoggedIn,
     appRootFolder,
+    activeAccountId,
     setAppRootFolder,
     setCurrentFolderId,
     setCurrentFolderName,

@@ -8,6 +8,7 @@ import type { RootFolder } from "../../utils/rootFolders";
 import { getAppConfig } from "../../utils/driveApi";
 import { getValidToken, fetchWithAuth } from "../../utils/apiClient";
 import { captureError } from "../../utils/errorLog";
+import { useAuthStore } from "../../store/authStore";
 
 vi.mock("../../utils/driveApi", () => ({
   getAppConfig: vi.fn(),
@@ -238,5 +239,33 @@ describe("reconcileRemoteRoots outcome mapping", () => {
     );
 
     expect(outcome).toEqual({ kind: "user-changed" });
+  });
+
+  it("returns account-changed when the active account switches mid-flight", async () => {
+    useAuthStore.setState({ activeAccountId: "a@example.com" });
+    let resolveRead: (v: AppConfigReadResult) => void = () => {};
+    mockedGetAppConfig.mockImplementation(
+      () =>
+        new Promise<AppConfigReadResult>((resolve) => {
+          resolveRead = resolve;
+        }),
+    );
+    const pending = reconcileRemoteRoots({
+      ...makeInput({ localRoots: local }),
+      accountId: "a@example.com",
+    });
+    await vi.waitFor(() => {
+      expect(mockedGetAppConfig).toHaveBeenCalledTimes(1);
+    });
+    useAuthStore.setState({ activeAccountId: "telegram:42" });
+    resolveRead(
+      foundConfig({
+        rootFolderId: "root-A",
+        rootFolders: [{ id: "root-A", name: "A" }],
+      }),
+    );
+    const outcome = await pending;
+    expect(outcome).toEqual({ kind: "account-changed" });
+    useAuthStore.setState({ activeAccountId: null });
   });
 });

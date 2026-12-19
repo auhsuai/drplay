@@ -17,6 +17,12 @@ import {
 import {
   ROOT_FOLDERS_KEY,
   ROOT_FOLDERS_UPDATED_KEY,
+  ROOT_FOLDER_KEY,
+  accountRootFolderKey,
+  accountRootFoldersKey,
+  accountSortOptionKey,
+  accountDbNavStateKey,
+  SORT_OPTION_KEY,
 } from "./utils/storageKeys";
 
 // Shared state for App-level mocks: hoisted so vi.mock factories (which are
@@ -333,6 +339,38 @@ describe("onLogoutExt folder-state cleanup (B20-2)", () => {
     expect(removeSpy).toHaveBeenCalledWith(LS_CURRENT_FOLDER_ID);
     expect(removeSpy).toHaveBeenCalledWith(LS_CURRENT_FOLDER_NAME);
     expect(removeSpy).toHaveBeenCalledWith(LS_FOLDER_HISTORY);
+  });
+
+  it("preserves account-scoped root/nav/sort keys while removing legacy unscoped keys", () => {
+    const account = "a@example.com";
+    localStorage.setItem(accountRootFolderKey(account), "root-A");
+    localStorage.setItem(
+      accountRootFoldersKey(account),
+      JSON.stringify([{ id: "root-A", name: "Root A" }]),
+    );
+    localStorage.setItem(accountSortOptionKey(account), "name");
+    localStorage.setItem(accountDbNavStateKey(account), "scoped-nav");
+    localStorage.setItem(ROOT_FOLDER_KEY, "legacy-root");
+    localStorage.setItem(ROOT_FOLDERS_KEY, "[]");
+    localStorage.setItem(SORT_OPTION_KEY, "legacy-sort");
+
+    render(<App />);
+    const onLogoutExt = mocks.lastLogoutExt.value;
+    if (onLogoutExt === null)
+      throw new Error("expected App to register an onLogoutExt callback");
+    act(() => {
+      onLogoutExt();
+    });
+
+    expect(localStorage.getItem(accountRootFolderKey(account))).toBe("root-A");
+    expect(localStorage.getItem(accountRootFoldersKey(account))).not.toBeNull();
+    expect(localStorage.getItem(accountSortOptionKey(account))).toBe("name");
+    expect(localStorage.getItem(accountDbNavStateKey(account))).toBe(
+      "scoped-nav",
+    );
+    expect(localStorage.getItem(ROOT_FOLDER_KEY)).toBeNull();
+    expect(localStorage.getItem(SORT_OPTION_KEY)).toBeNull();
+    localStorage.clear();
   });
 });
 

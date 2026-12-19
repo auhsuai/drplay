@@ -435,6 +435,20 @@ describe("applySyncedSettings (live vs deferred)", () => {
     ).toBe('{"v":1,"overrides":{}}');
   });
 
+  it("writes and collects the deferred sort option under the active account's scoped key", () => {
+    localStorage.setItem("drplay_current_user_email", "a@example.com");
+
+    const result = applySyncedSettings({
+      drplay_sort_option: { value: "name" },
+    });
+
+    expect(result.deferred).toEqual(["drplay_sort_option"]);
+    expect(localStorage.getItem("drplay_sort_option::a@example.com")).toBe(
+      "name",
+    );
+    expect(collectSyncableSettings().drplay_sort_option).toBe("name");
+  });
+
   it("drops non-string values, counting them, and never throws", () => {
     const result = applySyncedSettings({
       drplay_theme: { value: 42 },

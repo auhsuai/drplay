@@ -38,6 +38,44 @@ export const UPLOAD_CHUNK_MIB_KEY = "drplay_upload_chunk_mib";
 // Device-local like the queue knobs above — never synced.
 export const UPLOAD_CONFLICT_MODE_KEY = "drplay_upload_conflict_mode";
 
+// Account-scoped localStorage keys: `<base>::<accountId>` (Google email or
+// `telegram:<id>`). The "default" sentinel (no real account yet) keeps the
+// legacy bare key so pre-login/tests keep their single-account behavior.
+export function scopedAccountKey(base: string, accountId: string): string {
+  return `${base}::${accountId}`;
+}
+
+function accountScopedKey(base: string, accountId: string): string {
+  return accountId === DEFAULT_USER_EMAIL
+    ? base
+    : scopedAccountKey(base, accountId);
+}
+
+export function accountRootFolderKey(accountId: string): string {
+  return accountScopedKey(ROOT_FOLDER_KEY, accountId);
+}
+export function accountRootFoldersKey(accountId: string): string {
+  return accountScopedKey(ROOT_FOLDERS_KEY, accountId);
+}
+export function accountRootFoldersUpdatedKey(accountId: string): string {
+  return accountScopedKey(ROOT_FOLDERS_UPDATED_KEY, accountId);
+}
+export function accountCurrentFolderIdKey(accountId: string): string {
+  return accountScopedKey(CURRENT_FOLDER_ID_KEY, accountId);
+}
+export function accountCurrentFolderNameKey(accountId: string): string {
+  return accountScopedKey(CURRENT_FOLDER_NAME_KEY, accountId);
+}
+export function accountFolderHistoryKey(accountId: string): string {
+  return accountScopedKey(FOLDER_HISTORY_KEY, accountId);
+}
+export function accountSortOptionKey(accountId: string): string {
+  return accountScopedKey(SORT_OPTION_KEY, accountId);
+}
+export function accountDbNavStateKey(accountId: string): string {
+  return accountScopedKey(DB_NAV_STATE_KEY, accountId);
+}
+
 export function getCurrentUserEmail(): string {
   try {
     return localStorage.getItem(USER_EMAIL_KEY) || DEFAULT_USER_EMAIL;

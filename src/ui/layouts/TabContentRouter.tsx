@@ -4,8 +4,9 @@ import { LoaderCircle } from "lucide-react";
 import type { Track, TabKey, UserProfile } from "../../types";
 import type { ThemeType } from "../../hooks/useTheme";
 import { TABS } from "../../utils/driveConstants";
-import { captureError } from "../../utils/errorLog";
-import { LS_SORT_OPTION } from "../../appUiState";
+import { getActiveAccountId } from "../../utils/activeAccount";
+import { writeScopedValue } from "../../utils/accountScopedStorage";
+import { SORT_OPTION_KEY } from "../../utils/storageKeys";
 import {
   EDITOR_HIDDEN_TRANSLATE_Y_PX,
   useEditorTabTransitionContext,
@@ -226,15 +227,13 @@ export function TabContentRouter({
               isNowPlayingOpen={isNowPlayingOpen}
               onSortChange={(val) => {
                 setSortOption(val);
-                try {
-                  localStorage.setItem(LS_SORT_OPTION, val);
-                } catch (err) {
-                  void captureError({
-                    level: "warn",
-                    source: "App",
-                    message: `sort-write-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
-                  });
-                }
+                writeScopedValue(
+                  SORT_OPTION_KEY,
+                  val,
+                  getActiveAccountId(),
+                  "sort-write",
+                  "App",
+                );
               }}
             />
           ) : activeTab === TABS.likedSongs ? (

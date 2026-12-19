@@ -25,6 +25,8 @@ import { DOWNLOAD_FAB_STORAGE_KEY } from "../downloadFabPosition";
 import { METADATA_LRU_KEY } from "../metadata/constants";
 import { LS_SIDEBAR_OPEN } from "../sidebarState";
 import { captureError } from "../errorLog";
+import { getActiveAccountId } from "../activeAccount";
+import { readScopedValue } from "../accountScopedStorage";
 import {
   DEFAULT_USER_EMAIL,
   ROOT_FOLDER_KEY,
@@ -44,6 +46,7 @@ import {
   UPLOAD_CONFLICT_MODE_KEY,
   UPLOAD_STREAMS_KEY,
   USER_EMAIL_KEY,
+  accountSortOptionKey,
   getCurrentUserEmail,
   safeLocalStorageGet,
   safeLocalStorageSet,
@@ -441,6 +444,9 @@ const THEME_VALUES: readonly string[] = ["light", "dark", "system"];
  * the owning module uses one (see `ACCOUNT_SCOPED_KEYS`), else the key itself.
  */
 function storageKeyFor(key: string): string {
+  if (key === SORT_OPTION_KEY) {
+    return accountSortOptionKey(getActiveAccountId());
+  }
   if (!ACCOUNT_SCOPED_KEYS.has(key)) return key;
   const email = getCurrentUserEmail();
   if (!email || email === DEFAULT_USER_EMAIL) return key;
@@ -458,6 +464,16 @@ function storageKeyFor(key: string): string {
  * would let this device erase a setting it simply never had.
  */
 function readRawSetting(key: string): string | null {
+  if (key === SORT_OPTION_KEY) {
+    // Library sort is scoped to the active account (legacy migration for a
+    // real Google account; never leaks Google's legacy value to Telegram).
+    return readScopedValue(
+      SORT_OPTION_KEY,
+      getActiveAccountId(),
+      READ_LABEL,
+      LOG_SOURCE,
+    );
+  }
   if (!ACCOUNT_SCOPED_KEYS.has(key)) {
     return safeLocalStorageGet(key, READ_LABEL, LOG_SOURCE);
   }

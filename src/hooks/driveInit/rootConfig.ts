@@ -5,11 +5,12 @@ import {
   rootsSignature,
   type RootFolder,
 } from "../../utils/rootFolders";
+import { getActiveAccountId } from "../../utils/activeAccount";
+import { readScopedValue } from "../../utils/accountScopedStorage";
 import {
   ROOT_FOLDER_KEY,
   ROOT_FOLDERS_KEY,
   ROOT_FOLDERS_UPDATED_KEY,
-  safeLocalStorageGet,
 } from "../../utils/storageKeys";
 import { classifyError } from "../useDriveShared";
 
@@ -56,8 +57,15 @@ export interface LocalRootSnapshot {
 //
 // Contract: this MUST re-read localStorage on every call (race guard) — never
 // cache the snapshot inside this module.
-export function readLocalRootState(logMalformed: boolean): LocalRootSnapshot {
-  const rawList = safeLocalStorageGet(ROOT_FOLDERS_KEY, "root-folders-read");
+export function readLocalRootState(
+  logMalformed: boolean,
+  accountId: string = getActiveAccountId(),
+): LocalRootSnapshot {
+  const rawList = readScopedValue(
+    ROOT_FOLDERS_KEY,
+    accountId,
+    "root-folders-read",
+  );
   let list: RootFolder[] | null = null;
   if (rawList !== null) {
     try {
@@ -80,7 +88,11 @@ export function readLocalRootState(logMalformed: boolean): LocalRootSnapshot {
       }
     }
   }
-  const primary = safeLocalStorageGet(ROOT_FOLDER_KEY, "root-folder-read");
+  const primary = readScopedValue(
+    ROOT_FOLDER_KEY,
+    accountId,
+    "root-folder-read",
+  );
   const roots = list ?? (primary ? [{ id: primary, name: MY_DRIVE_TAB }] : []);
   return {
     roots,
@@ -92,9 +104,12 @@ export function readLocalRootState(logMalformed: boolean): LocalRootSnapshot {
 // Local commit marker (epoch ms): when it is NEWER than the remote updatedAt,
 // the local list is a commit whose cloud save has not landed yet (or failed)
 // and must win over the stale remote config. 0 when absent/corrupt.
-export function readLocalVersionMarker(): number {
-  const localUpdatedAtRaw = safeLocalStorageGet(
+export function readLocalVersionMarker(
+  accountId: string = getActiveAccountId(),
+): number {
+  const localUpdatedAtRaw = readScopedValue(
     ROOT_FOLDERS_UPDATED_KEY,
+    accountId,
     "root-folders-updated-read",
   );
   const parsedLocalUpdatedAt =

@@ -10,11 +10,9 @@ import {
 import { useDriveStore } from "../store/driveStore";
 import { db } from "../db/db";
 import { captureError } from "../utils/errorLog";
-import {
-  ROOT_FOLDER_KEY,
-  getCurrentUserEmail,
-  safeLocalStorageGet,
-} from "../utils/storageKeys";
+import { ROOT_FOLDER_KEY, getCurrentUserEmail } from "../utils/storageKeys";
+import { getActiveAccountId } from "../utils/activeAccount";
+import { readScopedValue } from "../utils/accountScopedStorage";
 import type { BreadcrumbItem } from "../types";
 
 const NAVIGATION_MODULE = "useDriveNavigation";
@@ -44,8 +42,9 @@ async function buildTrueHistory(
   }
 
   const rootId =
-    safeLocalStorageGet(
+    readScopedValue(
       ROOT_FOLDER_KEY,
+      getActiveAccountId(),
       "locate-root-read",
       NAVIGATION_MODULE,
     ) || ROOT_FOLDER_ID;

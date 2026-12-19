@@ -12,27 +12,24 @@ import {
 import { captureError } from "../utils/errorLog";
 import { getFileName, getFileParents } from "../utils/driveFiles";
 import { getCurrentUserEmail, ROOT_FOLDER_KEY } from "../utils/storageKeys";
+import { getActiveAccountId } from "../utils/activeAccount";
+import { readScopedValue } from "../utils/accountScopedStorage";
 import { useDriveStore } from "../store/driveStore";
 
 const HISTORY_LIMIT = 20;
 const HIGHLIGHT_DURATION_MS = 5000;
 const DRIVE_ID_PREFIX = "drive_";
 const EVENT_LOCATE_FILE = "locate-file";
-const STORAGE_KEY_ROOT = ROOT_FOLDER_KEY;
 
-// localStorage can throw (privacy mode / disabled storage) — a failed root
-// read must never crash the locate flow; fall back to the Drive root.
+// A failed root read never crashes the locate flow; readScopedValue logs the
+// failure via captureError and falls back to the Drive root.
 function readStoredRootFolder(): string | null {
-  try {
-    return localStorage.getItem(STORAGE_KEY_ROOT);
-  } catch {
-    void captureError({
-      level: "warn",
-      source: "useLocateFile",
-      message: "locate-root-read-failed",
-    });
-    return null;
-  }
+  return readScopedValue(
+    ROOT_FOLDER_KEY,
+    getActiveAccountId(),
+    "locate-root-read",
+    "useLocateFile",
+  );
 }
 
 export function useLocateFile(
