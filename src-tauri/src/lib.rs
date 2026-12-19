@@ -451,6 +451,8 @@ pub fn run() {
             telegram::telegram_cancel_login,
             telegram::telegram_refresh_profile,
             telegram::telegram_logout,
+            telegram::telegram_list_joined_chats,
+            telegram::telegram_fetch_audio_page,
         ])
         .build(tauri::generate_context!());
 

@@ -9,8 +9,9 @@ use super::error::{TelegramError, TelegramErrorPayload};
 use super::service::TelegramService;
 use super::storage::FileSession;
 use super::types::{
-    BasicProfile, FetchedProfile, SentCodeInfo, TelegramCodeRequestResult, TelegramProfile,
-    TelegramSignInResult, TelegramStatus,
+    BasicProfile, DialogEntry, DialogPeerKind, FetchedProfile, SentCodeInfo, TelegramAudioPage,
+    TelegramAudioTrack, TelegramCodeRequestResult, TelegramProfile, TelegramSignInResult,
+    TelegramStatus,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,13 @@ struct FakeServerState {
     is_authorized_error: bool,
     last_phone: Option<String>,
     last_sign_in_hash: Option<String>,
+    dialogs: Vec<DialogEntry>,
+    dialogs_error: Option<TelegramError>,
+    dialogs_calls: u32,
+    audio_page: TelegramAudioPage,
+    audio_error: Option<TelegramError>,
+    audio_calls: u32,
+    last_audio_call: Option<(String, Option<i32>, Option<i32>)>,
 }
 
 #[derive(Clone)]
@@ -80,6 +88,16 @@ impl FakeServer {
                 is_authorized_error: false,
                 last_phone: None,
                 last_sign_in_hash: None,
+                dialogs: Vec::new(),
+                dialogs_error: None,
+                dialogs_calls: 0,
+                audio_page: TelegramAudioPage {
+                    tracks: Vec::new(),
+                    next_offset_id: None,
+                },
+                audio_error: None,
+                audio_calls: 0,
+                last_audio_call: None,
             })),
         }
     }
@@ -302,6 +320,37 @@ impl LoginClient for FakeClient {
             }
             state.authorized = false;
             Ok(())
+        })
+    }
+
+    fn list_dialogs(&self) -> BoxFut<'_, Result<Vec<DialogEntry>, TelegramError>> {
+        let server = self.server.clone();
+        Box::pin(async move {
+            let mut state = server.lock();
+            state.dialogs_calls += 1;
+            if let Some(err) = state.dialogs_error.take() {
+                return Err(err);
+            }
+            Ok(state.dialogs.clone())
+        })
+    }
+
+    fn fetch_audio_page<'a>(
+        &'a self,
+        peer_id: &'a str,
+        offset_id: Option<i32>,
+        min_id: Option<i32>,
+    ) -> BoxFut<'a, Result<TelegramAudioPage, TelegramError>> {
+        let server = self.server.clone();
+        let peer_id = peer_id.to_string();
+        Box::pin(async move {
+            let mut state = server.lock();
+            state.audio_calls += 1;
+            state.last_audio_call = Some((peer_id, offset_id, min_id));
+            if let Some(err) = state.audio_error.take() {
+                return Err(err);
+            }
+            Ok(state.audio_page.clone())
         })
     }
 }
@@ -869,6 +918,232 @@ async fn corrupt_session_file_does_not_crash_startup() {
         .unwrap();
     assert!(service.status().connected);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+async fn login_service(service: &TelegramService<FakeFactory>) {
+    let requested = service.request_code("+12345678901").await.unwrap();
+    let _ = service.sign_in(&requested.flow_id, "12345").await.unwrap();
+}
+
+#[tokio::test]
+async fn list_joined_chats_filters_users_and_maps_channels_and_groups() {
+    let server = FakeServer::new();
+    let (service, root) = make_service("list_chats", enabled_config(), &server);
+    login_service(&service).await;
+    server.lock().dialogs = vec![
+        DialogEntry {
+            peer_id: "777".to_string(),
+            title: "Some Bot".to_string(),
+            kind: DialogPeerKind::User,
+        },
+        DialogEntry {
+            peer_id: "-1001234567890".to_string(),
+            title: "Music Channel".to_string(),
+            kind: DialogPeerKind::Channel,
+        },
+        DialogEntry {
+            peer_id: "-1009876543210".to_string(),
+            title: "Megagroup Chat".to_string(),
+            kind: DialogPeerKind::Group,
+        },
+        DialogEntry {
+            peer_id: "-42".to_string(),
+            title: "   ".to_string(),
+            kind: DialogPeerKind::Group,
+        },
+    ];
+
+    let chats = service.list_joined_chats().await.unwrap();
+    assert_eq!(chats.len(), 3);
+    assert_eq!(chats[0].peer_id, "-1001234567890");
+    assert_eq!(chats[0].title, "Music Channel");
+    assert_eq!(chats[0].kind, "channel");
+    assert_eq!(chats[1].peer_id, "-1009876543210");
+    assert_eq!(chats[1].title, "Megagroup Chat");
+    assert_eq!(chats[1].kind, "group");
+    assert_eq!(chats[2].peer_id, "-42");
+    assert_eq!(chats[2].kind, "group");
+    assert!(!chats[2].title.trim().is_empty());
+    assert!(chats.iter().all(|chat| chat.peer_id != "777"));
+    assert_eq!(server.lock().dialogs_calls, 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn fetch_audio_page_forwards_cursor_and_returns_page() {
+    let server = FakeServer::new();
+    let (service, root) = make_service("audio_page", enabled_config(), &server);
+    login_service(&service).await;
+    let track = TelegramAudioTrack {
+        peer_id: "-1001234567890".to_string(),
+        message_id: 501,
+        title: "Song".to_string(),
+        performer: "Artist".to_string(),
+        duration_secs: 215,
+        file_name: "song.mp3".to_string(),
+        file_size: 4_200_000,
+    };
+    server.lock().audio_page = TelegramAudioPage {
+        tracks: vec![track.clone()],
+        next_offset_id: Some(555),
+    };
+
+    let page = service
+        .fetch_audio_page("-1001234567890", Some(900), None)
+        .await
+        .unwrap();
+    assert_eq!(page.tracks, vec![track]);
+    assert_eq!(page.next_offset_id, Some(555));
+    assert_eq!(
+        server.lock().last_audio_call,
+        Some(("-1001234567890".to_string(), Some(900), None))
+    );
+
+    let _ = service
+        .fetch_audio_page("-1001234567890", None, Some(500))
+        .await
+        .unwrap();
+    assert_eq!(
+        server.lock().last_audio_call,
+        Some(("-1001234567890".to_string(), None, Some(500)))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn channel_commands_return_flood_wait_without_retry() {
+    let server = FakeServer::new();
+    let (service, root) = make_service("channel_flood", enabled_config(), &server);
+    login_service(&service).await;
+
+    server.lock().dialogs_error = Some(TelegramError::FloodWait {
+        retry_after_secs: 17,
+    });
+    let err = service.list_joined_chats().await.unwrap_err();
+    assert_eq!(
+        err,
+        TelegramError::FloodWait {
+            retry_after_secs: 17
+        }
+    );
+    let payload = TelegramErrorPayload::from(err);
+    assert_eq!(payload.code, "flood_wait");
+    assert_eq!(payload.retry_after_secs, Some(17));
+    assert_eq!(
+        serde_json::to_string(&payload).unwrap(),
+        r#"{"code":"flood_wait","retryAfterSecs":17}"#
+    );
+    assert_eq!(server.lock().dialogs_calls, 1);
+
+    server.lock().audio_error = Some(TelegramError::FloodWait {
+        retry_after_secs: 9,
+    });
+    let err = service
+        .fetch_audio_page("-1001234567890", Some(900), None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        err,
+        TelegramError::FloodWait {
+            retry_after_secs: 9
+        }
+    );
+    let payload = TelegramErrorPayload::from(err);
+    assert_eq!(payload.code, "flood_wait");
+    assert_eq!(payload.retry_after_secs, Some(9));
+    assert_eq!(server.lock().audio_calls, 1);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn channel_commands_require_connected_session() {
+    let server = FakeServer::new();
+    let (service, root) = make_service("channel_signed_out", enabled_config(), &server);
+    let err = service.list_joined_chats().await.unwrap_err();
+    assert_eq!(err, TelegramError::RestartRequired);
+    assert_eq!(
+        serde_json::to_string(&TelegramErrorPayload::from(err)).unwrap(),
+        r#"{"code":"restart_required"}"#
+    );
+    let err = service
+        .fetch_audio_page("-1001234567890", None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err, TelegramError::RestartRequired);
+    assert_eq!(server.lock().dialogs_calls, 0);
+    assert_eq!(server.lock().audio_calls, 0);
+
+    login_service(&service).await;
+    let _ = service.logout().await;
+    assert_eq!(
+        service.list_joined_chats().await.unwrap_err(),
+        TelegramError::RestartRequired
+    );
+    assert_eq!(
+        service
+            .fetch_audio_page("-1001234567890", None, None)
+            .await
+            .unwrap_err(),
+        TelegramError::RestartRequired
+    );
+
+    let (disabled, disabled_root) = make_service(
+        "channel_not_configured",
+        TelegramConfig::disabled(),
+        &server,
+    );
+    assert_eq!(
+        disabled.list_joined_chats().await.unwrap_err(),
+        TelegramError::NotConfigured
+    );
+    assert_eq!(
+        disabled
+            .fetch_audio_page("-1001234567890", None, None)
+            .await
+            .unwrap_err(),
+        TelegramError::NotConfigured
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&disabled_root);
+}
+
+#[test]
+fn channel_wire_types_serialize_camel_case_with_string_peer_id() {
+    let page = TelegramAudioPage {
+        tracks: vec![TelegramAudioTrack {
+            peer_id: "-1001234567890123".to_string(),
+            message_id: 501,
+            title: "Song".to_string(),
+            performer: "Artist".to_string(),
+            duration_secs: 215,
+            file_name: "song.mp3".to_string(),
+            file_size: 4_200_000,
+        }],
+        next_offset_id: Some(555),
+    };
+    let json = serde_json::to_value(&page).unwrap();
+    assert_eq!(json["nextOffsetId"], 555);
+    let track = &json["tracks"][0];
+    assert_eq!(track["peerId"], "-1001234567890123");
+    assert!(track["peerId"].is_string());
+    assert_eq!(track["messageId"], 501);
+    assert_eq!(track["title"], "Song");
+    assert_eq!(track["performer"], "Artist");
+    assert_eq!(track["durationSecs"], 215);
+    assert_eq!(track["fileName"], "song.mp3");
+    assert_eq!(track["fileSize"], 4_200_000);
+    assert!(track.get("peer_id").is_none());
+    assert!(track.get("message_id").is_none());
+    assert!(track.get("duration_secs").is_none());
+    assert!(track.get("file_name").is_none());
+    assert!(track.get("file_size").is_none());
+
+    let empty = serde_json::to_string(&TelegramAudioPage {
+        tracks: Vec::new(),
+        next_offset_id: None,
+    })
+    .unwrap();
+    assert_eq!(empty, r#"{"tracks":[],"nextOffsetId":null}"#);
 }
 
 #[test]

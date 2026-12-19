@@ -3,6 +3,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use grammers_client::client::PasswordToken;
+use grammers_client::peer::Peer;
+use grammers_client::sender::{ConnectionParams, NoRetries};
 use grammers_client::session::types::PeerId;
 use grammers_client::session::Session as _;
 use grammers_client::tl;
@@ -12,10 +14,12 @@ use super::config::TelegramConfig;
 use super::error::TelegramError;
 use super::storage::FileSession;
 use super::types::{
-    build_full_name, BasicProfile, FetchedProfile, SentCodeInfo,
+    build_full_name, BasicProfile, DialogEntry, DialogPeerKind, FetchedProfile, SentCodeInfo,
+    TelegramAudioPage, TelegramAudioTrack,
 };
 
 const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
+const AUDIO_PAGE_LIMIT: i32 = 100;
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -63,6 +67,15 @@ pub trait LoginClient: Send + Sync + 'static {
     fn is_authorized(&self) -> BoxFut<'_, Result<bool, TelegramError>>;
 
     fn server_logout(&self) -> BoxFut<'_, Result<(), TelegramError>>;
+
+    fn list_dialogs(&self) -> BoxFut<'_, Result<Vec<DialogEntry>, TelegramError>>;
+
+    fn fetch_audio_page<'a>(
+        &'a self,
+        peer_id: &'a str,
+        offset_id: Option<i32>,
+        min_id: Option<i32>,
+    ) -> BoxFut<'a, Result<TelegramAudioPage, TelegramError>>;
 }
 
 pub trait ClientFactory: Send + Sync + 'static {
@@ -331,6 +344,67 @@ impl LoginClient for GrammersClient {
                 .map_err(map_invocation_error)
         })
     }
+
+    fn list_dialogs(&self) -> BoxFut<'_, Result<Vec<DialogEntry>, TelegramError>> {
+        Box::pin(async move {
+            let mut dialogs = self.client.iter_dialogs();
+            let mut entries = Vec::new();
+            while let Some(dialog) = dialogs.next().await.map_err(map_invocation_error)? {
+                let Some(peer_id) = dialog.peer_id().bot_api_dialog_id() else {
+                    continue;
+                };
+                let kind = match dialog.peer() {
+                    Peer::User(_) => DialogPeerKind::User,
+                    Peer::Channel(_) => DialogPeerKind::Channel,
+                    Peer::Group(_) | Peer::Community(_) => DialogPeerKind::Group,
+                };
+                entries.push(DialogEntry {
+                    peer_id: peer_id.to_string(),
+                    title: dialog.peer().name().unwrap_or_default().to_string(),
+                    kind,
+                });
+            }
+            Ok(entries)
+        })
+    }
+
+    fn fetch_audio_page<'a>(
+        &'a self,
+        peer_id: &'a str,
+        offset_id: Option<i32>,
+        min_id: Option<i32>,
+    ) -> BoxFut<'a, Result<TelegramAudioPage, TelegramError>> {
+        let peer_id = peer_id.to_string();
+        Box::pin(async move {
+            let peer = parse_peer_id(&peer_id).ok_or_else(|| {
+                log::warn!("[telegram] audio page requested with invalid peer id");
+                TelegramError::ServerError
+            })?;
+            let peer_ref = match self.session.peer_ref(peer).await {
+                Ok(Some(peer_ref)) => peer_ref,
+                Ok(None) => {
+                    // Access hashes are cached in session.json when dialogs are listed.
+                    log::warn!("[telegram] audio page requested for uncached peer");
+                    return Err(TelegramError::ServerError);
+                }
+                Err(err) => {
+                    log::warn!("[telegram] session peer lookup failed: {err}");
+                    return Err(TelegramError::IoError);
+                }
+            };
+            let request = build_audio_search_request(
+                tl::enums::InputPeer::from(&peer_ref),
+                offset_id,
+                min_id,
+            );
+            let response = self
+                .client
+                .invoke(&request)
+                .await
+                .map_err(map_invocation_error)?;
+            Ok(audio_page_from_response(response, &peer_id, min_id))
+        })
+    }
 }
 
 pub struct GrammersFactory;
@@ -346,11 +420,17 @@ impl ClientFactory for GrammersFactory {
         if !config.is_configured() {
             return Err(TelegramError::NotConfigured);
         }
+        // Flood waits must surface to the app as `flood_wait` so it can show a
+        // countdown and retry deliberately instead of sleeping inside the client.
+        let params = ConnectionParams {
+            retry_policy: Box::new(NoRetries),
+            ..Default::default()
+        };
         let SenderPool {
             runner,
             handle,
             updates: _updates,
-        } = SenderPool::new(Arc::clone(&session), config.api_id());
+        } = SenderPool::with_configuration(Arc::clone(&session), config.api_id(), params);
         let client = Client::new(handle);
         let runner = tokio::spawn(runner.run());
         Ok(GrammersClient {
@@ -386,6 +466,122 @@ fn parse_sent_code(sent_code: tl::types::auth::SentCode) -> SentCodeInfo {
         next_code_type: sent_code.next_type.map(map_code_type),
         email_pattern,
     }
+}
+
+pub(crate) fn parse_peer_id(raw: &str) -> Option<PeerId> {
+    raw.parse::<i64>()
+        .ok()
+        .and_then(PeerId::from_bot_api_dialog_id)
+}
+
+pub(crate) fn build_audio_search_request(
+    peer: tl::enums::InputPeer,
+    offset_id: Option<i32>,
+    min_id: Option<i32>,
+) -> tl::functions::messages::Search {
+    tl::functions::messages::Search {
+        peer,
+        q: String::new(),
+        from_id: None,
+        saved_peer_id: None,
+        saved_reaction: None,
+        top_msg_id: None,
+        filter: tl::enums::MessagesFilter::InputMessagesFilterMusic,
+        min_date: 0,
+        max_date: 0,
+        offset_id: offset_id.unwrap_or(0),
+        add_offset: 0,
+        limit: AUDIO_PAGE_LIMIT,
+        max_id: 0,
+        min_id: min_id.unwrap_or(0),
+        hash: 0,
+    }
+}
+
+pub(crate) fn audio_page_from_response(
+    response: tl::enums::messages::Messages,
+    peer_id: &str,
+    min_id: Option<i32>,
+) -> TelegramAudioPage {
+    let raw = match response {
+        tl::enums::messages::Messages::Messages(m) => m.messages,
+        tl::enums::messages::Messages::Slice(m) => m.messages,
+        tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
+        tl::enums::messages::Messages::NotModified(_) => Vec::new(),
+    };
+    audio_page_from_messages(&raw, peer_id, min_id)
+}
+
+pub(crate) fn audio_page_from_messages(
+    raw: &[tl::enums::Message],
+    peer_id: &str,
+    min_id: Option<i32>,
+) -> TelegramAudioPage {
+    let tracks = raw
+        .iter()
+        .filter_map(|message| extract_audio_track(message, peer_id, min_id))
+        .collect();
+    // Next cursor is based on every raw message returned, not just audio ones.
+    let next_offset_id = if raw.len() == AUDIO_PAGE_LIMIT as usize {
+        let last_id = raw[raw.len() - 1].id();
+        if last_id > min_id.unwrap_or(0) {
+            Some(last_id)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    TelegramAudioPage {
+        tracks,
+        next_offset_id,
+    }
+}
+
+fn extract_audio_track(
+    message: &tl::enums::Message,
+    peer_id: &str,
+    min_id: Option<i32>,
+) -> Option<TelegramAudioTrack> {
+    let tl::enums::Message::Message(message) = message else {
+        return None;
+    };
+    if min_id.is_some_and(|min_id| message.id <= min_id) {
+        return None;
+    }
+    let Some(tl::enums::MessageMedia::Document(media)) = message.media.as_ref() else {
+        return None;
+    };
+    let Some(tl::enums::Document::Document(document)) = media.document.as_ref() else {
+        return None;
+    };
+    let mut audio = None;
+    let mut file_name = String::new();
+    for attribute in &document.attributes {
+        match attribute {
+            tl::enums::DocumentAttribute::Audio(value) => audio = Some(value),
+            tl::enums::DocumentAttribute::Filename(value) if file_name.is_empty() => {
+                file_name = value.file_name.clone();
+            }
+            _ => {}
+        }
+    }
+    let audio = audio?;
+    let audio_title = audio.title.as_deref().unwrap_or_default().trim();
+    let title = if audio_title.is_empty() {
+        file_name.trim().to_string()
+    } else {
+        audio_title.to_string()
+    };
+    Some(TelegramAudioTrack {
+        peer_id: peer_id.to_string(),
+        message_id: message.id,
+        title,
+        performer: audio.performer.clone().unwrap_or_default(),
+        duration_secs: u32::try_from(audio.duration).unwrap_or(0),
+        file_name,
+        file_size: u64::try_from(document.size).unwrap_or(0),
+    })
 }
 
 fn map_code_type(code_type: tl::enums::auth::CodeType) -> String {
@@ -583,5 +779,329 @@ mod tests {
             map_invocation_error(InvocationError::Dropped("x")),
             TelegramError::Network
         );
+    }
+
+    fn document_media(
+        attributes: Vec<tl::enums::DocumentAttribute>,
+        size: i64,
+    ) -> tl::enums::MessageMedia {
+        tl::enums::MessageMedia::Document(tl::types::MessageMediaDocument {
+            nopremium: false,
+            spoiler: false,
+            video: false,
+            round: false,
+            voice: false,
+            document: Some(tl::enums::Document::Document(tl::types::Document {
+                id: 1,
+                access_hash: 2,
+                file_reference: Vec::new(),
+                date: 0,
+                mime_type: "audio/mpeg".to_string(),
+                size,
+                thumbs: None,
+                video_thumbs: None,
+                dc_id: 2,
+                attributes,
+            })),
+            alt_documents: None,
+            video_cover: None,
+            video_timestamp: None,
+            ttl_seconds: None,
+        })
+    }
+
+    fn audio_media(
+        title: Option<&str>,
+        performer: Option<&str>,
+        duration: i32,
+        file_name: Option<&str>,
+        size: i64,
+    ) -> tl::enums::MessageMedia {
+        let mut attributes = vec![tl::enums::DocumentAttribute::Audio(
+            tl::types::DocumentAttributeAudio {
+                voice: false,
+                duration,
+                title: title.map(str::to_string),
+                performer: performer.map(str::to_string),
+                waveform: None,
+            },
+        )];
+        if let Some(file_name) = file_name {
+            attributes.push(tl::enums::DocumentAttribute::Filename(
+                tl::types::DocumentAttributeFilename {
+                    file_name: file_name.to_string(),
+                },
+            ));
+        }
+        document_media(attributes, size)
+    }
+
+    fn raw_message(id: i32, media: Option<tl::enums::MessageMedia>) -> tl::enums::Message {
+        tl::enums::Message::Message(tl::types::Message {
+            out: false,
+            mentioned: false,
+            media_unread: false,
+            silent: false,
+            post: false,
+            from_scheduled: false,
+            legacy: false,
+            edit_hide: false,
+            pinned: false,
+            noforwards: false,
+            invert_media: false,
+            offline: false,
+            video_processing_pending: false,
+            paid_suggested_post_stars: false,
+            paid_suggested_post_ton: false,
+            id,
+            from_id: None,
+            from_boosts_applied: None,
+            from_rank: None,
+            peer_id: tl::enums::Peer::Channel(tl::types::PeerChannel {
+                channel_id: 1234567890,
+            }),
+            saved_peer_id: None,
+            fwd_from: None,
+            via_bot_id: None,
+            via_business_bot_id: None,
+            guestchat_via_from: None,
+            reply_to: None,
+            date: 0,
+            message: String::new(),
+            media,
+            reply_markup: None,
+            entities: None,
+            views: None,
+            forwards: None,
+            replies: None,
+            edit_date: None,
+            post_author: None,
+            grouped_id: None,
+            reactions: None,
+            restriction_reason: None,
+            ttl_period: None,
+            quick_reply_shortcut_id: None,
+            effect: None,
+            factcheck: None,
+            report_delivery_until_date: None,
+            paid_message_stars: None,
+            suggested_post: None,
+            schedule_repeat_period: None,
+            summary_from_language: None,
+            rich_message: None,
+        })
+    }
+
+    fn messages_response(messages: Vec<tl::enums::Message>) -> tl::enums::messages::Messages {
+        tl::enums::messages::Messages::Messages(tl::types::messages::Messages {
+            messages,
+            topics: Vec::new(),
+            chats: Vec::new(),
+            users: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn audio_search_request_uses_music_filter_and_forwarded_cursors() {
+        let peer = tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 42 });
+        let request = build_audio_search_request(peer.clone(), Some(900), Some(500));
+        assert_eq!(request.peer, peer);
+        assert!(request.q.is_empty());
+        assert_eq!(
+            request.filter,
+            tl::enums::MessagesFilter::InputMessagesFilterMusic
+        );
+        assert_eq!(request.limit, 100);
+        assert_eq!(request.offset_id, 900);
+        assert_eq!(request.min_id, 500);
+        assert_eq!(request.max_id, 0);
+        assert_eq!(request.add_offset, 0);
+        assert_eq!(request.hash, 0);
+        assert!(request.from_id.is_none());
+
+        let defaults = build_audio_search_request(peer, None, None);
+        assert_eq!(defaults.offset_id, 0);
+        assert_eq!(defaults.min_id, 0);
+    }
+
+    #[test]
+    fn audio_metadata_extracted_and_title_falls_back_to_file_name() {
+        let peer = "-1001234567890";
+        let full = raw_message(
+            501,
+            Some(audio_media(
+                Some("Song"),
+                Some("Artist"),
+                215,
+                Some("song.mp3"),
+                4_200_000,
+            )),
+        );
+        let fallback = raw_message(
+            500,
+            Some(audio_media(None, None, 42, Some("track.flac"), 1234)),
+        );
+        let empty_title = raw_message(
+            499,
+            Some(audio_media(Some(""), None, 1, Some("empty.mp3"), 10)),
+        );
+        let no_audio = raw_message(
+            498,
+            Some(document_media(
+                vec![tl::enums::DocumentAttribute::Filename(
+                    tl::types::DocumentAttributeFilename {
+                        file_name: "notes.pdf".to_string(),
+                    },
+                )],
+                999,
+            )),
+        );
+        let no_media = raw_message(497, None);
+        let empty_media = raw_message(496, Some(tl::enums::MessageMedia::Empty));
+
+        let page = audio_page_from_response(
+            messages_response(vec![
+                full,
+                fallback,
+                empty_title,
+                no_audio,
+                no_media,
+                empty_media,
+            ]),
+            peer,
+            None,
+        );
+        assert_eq!(page.tracks.len(), 3);
+        assert_eq!(
+            page.tracks[0],
+            TelegramAudioTrack {
+                peer_id: peer.to_string(),
+                message_id: 501,
+                title: "Song".to_string(),
+                performer: "Artist".to_string(),
+                duration_secs: 215,
+                file_name: "song.mp3".to_string(),
+                file_size: 4_200_000,
+            }
+        );
+        assert_eq!(page.tracks[1].title, "track.flac");
+        assert_eq!(page.tracks[1].performer, "");
+        assert_eq!(page.tracks[1].duration_secs, 42);
+        assert_eq!(page.tracks[1].file_name, "track.flac");
+        assert_eq!(page.tracks[1].file_size, 1234);
+        assert_eq!(page.tracks[2].title, "empty.mp3");
+        assert_eq!(page.next_offset_id, None);
+    }
+
+    #[test]
+    fn audio_page_next_offset_uses_raw_messages_not_filtered_tracks() {
+        let peer = "-1001234567890";
+        let mut raw: Vec<_> = (0..99).map(|i| raw_message(1000 - i, None)).collect();
+        // Last raw message is non-audio but still drives the cursor.
+        raw.push(raw_message(901, None));
+        assert_eq!(raw.len(), 100);
+        let page = audio_page_from_messages(&raw, peer, None);
+        assert!(page.tracks.is_empty());
+        assert_eq!(page.next_offset_id, Some(901));
+
+        let short: Vec<_> = (0..99).map(|i| raw_message(1000 - i, None)).collect();
+        assert_eq!(
+            audio_page_from_messages(&short, peer, None).next_offset_id,
+            None
+        );
+
+        // Never return a cursor that could fetch messages older than min_id.
+        assert_eq!(
+            audio_page_from_messages(&raw, peer, Some(1500)).next_offset_id,
+            None
+        );
+
+        let mut with_last_audio = (1..100)
+            .map(|i| raw_message(1000 - i, None))
+            .collect::<Vec<_>>();
+        with_last_audio.push(raw_message(
+            100,
+            Some(audio_media(Some("Last"), Some("A"), 5, Some("last.mp3"), 1)),
+        ));
+        assert_eq!(with_last_audio.len(), 100);
+        let page = audio_page_from_messages(&with_last_audio, peer, None);
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.tracks[0].message_id, 100);
+        assert_eq!(page.next_offset_id, Some(100));
+    }
+
+    #[test]
+    fn incremental_min_id_excludes_older_messages_defensively() {
+        let peer = "-1001234567890";
+        let raw = vec![
+            raw_message(
+                600,
+                Some(audio_media(Some("New"), None, 10, Some("new.mp3"), 10)),
+            ),
+            raw_message(
+                500,
+                Some(audio_media(Some("Old"), None, 10, Some("old.mp3"), 10)),
+            ),
+        ];
+        let page = audio_page_from_messages(&raw, peer, Some(550));
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.tracks[0].message_id, 600);
+    }
+
+    #[test]
+    fn audio_page_handles_all_message_response_variants() {
+        let peer = "-1001234567890";
+        let track = raw_message(
+            10,
+            Some(audio_media(Some("Song"), Some("A"), 5, Some("s.mp3"), 99)),
+        );
+        let slice = tl::enums::messages::Messages::Slice(tl::types::messages::MessagesSlice {
+            inexact: false,
+            count: 1,
+            next_rate: None,
+            offset_id_offset: None,
+            search_flood: None,
+            messages: vec![track.clone()],
+            topics: Vec::new(),
+            chats: Vec::new(),
+            users: Vec::new(),
+        });
+        let channel_messages =
+            tl::enums::messages::Messages::ChannelMessages(tl::types::messages::ChannelMessages {
+                inexact: false,
+                pts: 1,
+                count: 1,
+                offset_id_offset: None,
+                messages: vec![track.clone()],
+                topics: Vec::new(),
+                chats: Vec::new(),
+                users: Vec::new(),
+            });
+        let not_modified =
+            tl::enums::messages::Messages::NotModified(tl::types::messages::MessagesNotModified {
+                count: 1,
+            });
+        for response in [slice, channel_messages] {
+            let page = audio_page_from_response(response, peer, None);
+            assert_eq!(page.tracks.len(), 1);
+            assert_eq!(page.tracks[0].message_id, 10);
+        }
+        let page = audio_page_from_response(not_modified, peer, None);
+        assert!(page.tracks.is_empty());
+        assert_eq!(page.next_offset_id, None);
+    }
+
+    #[test]
+    fn peer_id_roundtrips_as_decimal_string() {
+        for peer in [
+            PeerId::channel(1234567890).unwrap(),
+            PeerId::chat(42).unwrap(),
+        ] {
+            let raw = peer.bot_api_dialog_id().unwrap().to_string();
+            assert_eq!(parse_peer_id(&raw), Some(peer));
+        }
+        assert_eq!(parse_peer_id("not-a-number"), None);
+        assert_eq!(parse_peer_id("0"), None);
+        assert_eq!(parse_peer_id("99999999999999999999999"), None);
     }
 }

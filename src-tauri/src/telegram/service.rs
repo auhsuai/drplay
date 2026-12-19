@@ -9,8 +9,9 @@ use super::config::TelegramConfig;
 use super::error::TelegramError;
 use super::storage::{FileSession, TelegramPaths};
 use super::types::{
-    build_profile, BasicProfile, FetchedProfile, SentCodeInfo, TelegramCodeRequestResult,
-    TelegramProfile, TelegramSignInResult, TelegramStatus,
+    build_profile, joined_chats_from_dialogs, BasicProfile, FetchedProfile, SentCodeInfo,
+    TelegramAudioPage, TelegramChat, TelegramCodeRequestResult, TelegramProfile,
+    TelegramSignInResult, TelegramStatus,
 };
 
 const MIN_PHONE_DIGITS: usize = 7;
@@ -310,6 +311,40 @@ impl<F: ClientFactory> TelegramService<F> {
         self.clear_local_session(&mut op);
         self.set_snapshot(false, None);
         self.status()
+    }
+
+    pub async fn list_joined_chats(&self) -> Result<Vec<TelegramChat>, TelegramError> {
+        let op = self.ops.lock().await;
+        self.ensure_connected(&op)?;
+        let client = self.factory.create(&self.config, Arc::clone(&op.session))?;
+        let dialogs = client.list_dialogs().await?;
+        drop(client);
+        if let Err(err) = op.session.save_now() {
+            log::warn!("[telegram] session save after listing chats failed: {err}");
+        }
+        Ok(joined_chats_from_dialogs(dialogs))
+    }
+
+    pub async fn fetch_audio_page(
+        &self,
+        peer_id: &str,
+        offset_id: Option<i32>,
+        min_id: Option<i32>,
+    ) -> Result<TelegramAudioPage, TelegramError> {
+        let op = self.ops.lock().await;
+        self.ensure_connected(&op)?;
+        let client = self.factory.create(&self.config, Arc::clone(&op.session))?;
+        client.fetch_audio_page(peer_id, offset_id, min_id).await
+    }
+
+    fn ensure_connected(&self, op: &OpState<F::Client>) -> Result<(), TelegramError> {
+        if !self.config.is_configured() {
+            return Err(TelegramError::NotConfigured);
+        }
+        if op.pending.is_some() || !self.snapshot_connected() {
+            return Err(TelegramError::RestartRequired);
+        }
+        Ok(())
     }
 
     async fn complete_login(

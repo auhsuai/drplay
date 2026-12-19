@@ -64,6 +64,71 @@ pub enum TelegramSignInResult {
     PasswordRequired { hint: Option<String> },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramChat {
+    pub peer_id: String,
+    pub title: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramAudioTrack {
+    pub peer_id: String,
+    pub message_id: i32,
+    pub title: String,
+    pub performer: String,
+    pub duration_secs: u32,
+    pub file_name: String,
+    pub file_size: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramAudioPage {
+    pub tracks: Vec<TelegramAudioTrack>,
+    pub next_offset_id: Option<i32>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DialogPeerKind {
+    User,
+    Channel,
+    Group,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DialogEntry {
+    pub peer_id: String,
+    pub title: String,
+    pub kind: DialogPeerKind,
+}
+
+pub(crate) fn joined_chats_from_dialogs(entries: Vec<DialogEntry>) -> Vec<TelegramChat> {
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let kind = match entry.kind {
+                DialogPeerKind::User => return None,
+                DialogPeerKind::Channel => "channel",
+                DialogPeerKind::Group => "group",
+            };
+            let title = entry.title.trim();
+            let title = if title.is_empty() {
+                "Untitled".to_string()
+            } else {
+                title.to_string()
+            };
+            Some(TelegramChat {
+                peer_id: entry.peer_id,
+                title,
+                kind: kind.to_string(),
+            })
+        })
+        .collect()
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StoredProfile {

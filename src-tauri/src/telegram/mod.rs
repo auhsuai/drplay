@@ -8,7 +8,8 @@ use crate::telegram::config::TelegramConfig;
 use crate::telegram::error::TelegramErrorPayload;
 use crate::telegram::service::TelegramService;
 use crate::telegram::types::{
-    TelegramCodeRequestResult, TelegramSignInResult, TelegramStatus,
+    TelegramAudioPage, TelegramChat, TelegramCodeRequestResult, TelegramSignInResult,
+    TelegramStatus,
 };
 
 mod client;
@@ -134,6 +135,31 @@ pub async fn telegram_refresh_profile(app: tauri::AppHandle) -> TelegramStatus {
         Some(service) => service.refresh_profile().await,
         None => app.state::<TelegramState>().status(),
     }
+}
+
+#[tauri::command]
+pub async fn telegram_list_joined_chats(
+    state: tauri::State<'_, TelegramState>,
+) -> Result<Vec<TelegramChat>, TelegramErrorPayload> {
+    let service = state.require_service()?;
+    service
+        .list_joined_chats()
+        .await
+        .map_err(TelegramErrorPayload::from)
+}
+
+#[tauri::command]
+pub async fn telegram_fetch_audio_page(
+    state: tauri::State<'_, TelegramState>,
+    peer_id: String,
+    offset_id: Option<i32>,
+    min_id: Option<i32>,
+) -> Result<TelegramAudioPage, TelegramErrorPayload> {
+    let service = state.require_service()?;
+    service
+        .fetch_audio_page(&peer_id, offset_id, min_id)
+        .await
+        .map_err(TelegramErrorPayload::from)
 }
 
 #[tauri::command]
