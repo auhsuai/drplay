@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  buildTelegramPhone,
+  cancelTelegramLogin,
+  getTelegramStatus,
+  normalizeTelegramError,
+  requestTelegramCode,
+  signInTelegram,
+  TelegramCommandError,
+} from "./telegram";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+}));
+
+const invokeMock = vi.mocked(invoke);
+
+function setTauriRuntime(enabled: boolean) {
+  if (enabled) {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  } else {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  }
+}
+
+describe("telegram service", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    setTauriRuntime(false);
+  });
+
+  afterEach(() => {
+    setTauriRuntime(false);
+  });
+
+  it("getTelegramStatus returns unavailable without invoke outside Tauri", async () => {
+    const status = await getTelegramStatus();
+
+    expect(status).toEqual({
+      available: false,
+      connected: false,
+      profile: null,
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("getTelegramStatus normalizes the camelCase profile from telegram_status", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockResolvedValueOnce({
+      available: true,
+      connected: true,
+      profile: {
+        id: 42,
+        firstName: "An",
+        lastName: null,
+        fullName: "An",
+        username: "an",
+        avatarDataUrl: "data:image/jpeg;base64,AA==",
+      },
+    });
+
+    const status = await getTelegramStatus();
+
+    expect(invokeMock).toHaveBeenCalledWith("telegram_status");
+    expect(status.available).toBe(true);
+    expect(status.connected).toBe(true);
+    expect(status.profile?.id).toBe(42);
+    expect(status.profile?.avatarDataUrl).toBe("data:image/jpeg;base64,AA==");
+  });
+
+  it("getTelegramStatus swallows errors into unavailable", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockRejectedValueOnce({ code: "not_configured" });
+    await expect(getTelegramStatus()).resolves.toEqual({
+      available: false,
+      connected: false,
+      profile: null,
+    });
+  });
+
+  it("requestTelegramCode sends the phone arg", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockResolvedValueOnce({
+      flowId: "flow-1",
+      codeType: "sms",
+      codeLength: 5,
+      timeoutSecs: 60,
+      nextCodeType: null,
+      emailPattern: null,
+    });
+
+    const result = await requestTelegramCode("+84912345678");
+
+    expect(invokeMock).toHaveBeenCalledWith("telegram_request_code", {
+      phone: "+84912345678",
+    });
+    expect(result.flowId).toBe("flow-1");
+  });
+
+  it("signInTelegram sends camelCase flowId and code", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockResolvedValueOnce({
+      status: "connected",
+      profile: {
+        id: 1,
+        firstName: "A",
+        lastName: null,
+        fullName: "A",
+        username: null,
+        avatarDataUrl: null,
+      },
+    });
+
+    await signInTelegram("flow-1", "12345");
+
+    expect(invokeMock).toHaveBeenCalledWith("telegram_sign_in", {
+      flowId: "flow-1",
+      code: "12345",
+    });
+  });
+
+  it("throws TelegramCommandError with retryAfterSecs from backend payload", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockRejectedValueOnce({
+      code: "flood_wait",
+      retryAfterSecs: 12,
+    });
+
+    await expect(requestTelegramCode("+84912345678")).rejects.toMatchObject({
+      name: "TelegramCommandError",
+      code: "flood_wait",
+      retryAfterSecs: 12,
+      hint: null,
+    });
+  });
+
+  it("normalizes unknown errors to server_error and network-looking ones to network", () => {
+    expect(normalizeTelegramError({ code: "mystery" }).code).toBe(
+      "server_error",
+    );
+    expect(normalizeTelegramError(new Error("boom")).code).toBe("server_error");
+    expect(normalizeTelegramError("network unreachable").code).toBe("network");
+    const known = new TelegramCommandError("invalid_code", {});
+    expect(normalizeTelegramError(known)).toBe(known);
+  });
+
+  it("cancelTelegramLogin swallows failures (best-effort)", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockRejectedValueOnce({ code: "restart_required" });
+
+    await expect(cancelTelegramLogin("flow-1")).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith("telegram_cancel_login", {
+      flowId: "flow-1",
+    });
+  });
+
+  it("buildTelegramPhone combines country code and local number", () => {
+    expect(buildTelegramPhone("+84", "912 345 678")).toBe("+84912345678");
+    expect(buildTelegramPhone("+84", "0912-345-678")).toBe("+84912345678");
+    expect(buildTelegramPhone("+1", "4155550100")).toBe("+14155550100");
+    expect(buildTelegramPhone("+84", "+84 912 345 678")).toBe("+84912345678");
+    expect(buildTelegramPhone(" +84 ", " 912345678 ")).toBe("+84912345678");
+  });
+});

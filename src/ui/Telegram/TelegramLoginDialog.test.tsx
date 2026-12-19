@@ -1,0 +1,473 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+  act,
+} from "@testing-library/react";
+import { TelegramLoginDialog } from "./TelegramLoginDialog";
+import {
+  cancelTelegramLogin,
+  checkTelegramPassword,
+  requestTelegramCode,
+  resendTelegramCode,
+  signInTelegram,
+  TelegramCommandError,
+  type TelegramCodeRequestResult,
+  type TelegramProfile,
+} from "../../utils/telegram";
+import en from "../../locales/en/translation.json";
+
+vi.mock("../../utils/telegram", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../utils/telegram")>();
+  return {
+    ...actual,
+    requestTelegramCode: vi.fn(),
+    resendTelegramCode: vi.fn(),
+    signInTelegram: vi.fn(),
+    checkTelegramPassword: vi.fn(),
+    cancelTelegramLogin: vi.fn(),
+  };
+});
+
+vi.mock("react-i18next", () => {
+  const resolveKey = (key: string): string | undefined => {
+    let acc: unknown = en;
+    for (const part of key.split(".")) {
+      if (typeof acc === "object" && acc !== null) {
+        acc = (acc as Record<string, unknown>)[part];
+      } else {
+        return undefined;
+      }
+    }
+    return typeof acc === "string" ? acc : undefined;
+  };
+  return {
+    useTranslation: () => ({
+      t: (key: string, options?: unknown) => {
+        const raw = resolveKey(key) ?? key;
+        if (options && typeof options === "object") {
+          return raw.replace(/\{\{(\w+)\}\}/g, (_, name: string) => {
+            const value = (options as Record<string, unknown>)[name];
+            return typeof value === "string" || typeof value === "number"
+              ? String(value)
+              : "";
+          });
+        }
+        return raw;
+      },
+    }),
+  };
+});
+
+const requestCodeMock = vi.mocked(requestTelegramCode);
+const resendCodeMock = vi.mocked(resendTelegramCode);
+const signInMock = vi.mocked(signInTelegram);
+const checkPasswordMock = vi.mocked(checkTelegramPassword);
+const cancelMock = vi.mocked(cancelTelegramLogin);
+
+const profile: TelegramProfile = {
+  id: 42,
+  firstName: "An",
+  lastName: null,
+  fullName: "An",
+  username: "an",
+  avatarDataUrl: null,
+};
+
+function meta(
+  overrides: Partial<TelegramCodeRequestResult> = {},
+): TelegramCodeRequestResult {
+  return {
+    flowId: "flow-1",
+    codeType: "sms",
+    codeLength: 5,
+    timeoutSecs: 0,
+    nextCodeType: null,
+    emailPattern: null,
+    ...overrides,
+  };
+}
+
+function renderDialog() {
+  const onClose = vi.fn();
+  const onConnected = vi.fn();
+  render(
+    <TelegramLoginDialog open onClose={onClose} onConnected={onConnected} />,
+  );
+  return { onClose, onConnected };
+}
+
+async function submitPhone(phone = "912345678") {
+  fireEvent.change(screen.getByLabelText("Phone number"), {
+    target: { value: phone },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+  await waitFor(() => {
+    expect(screen.getByLabelText("Login code")).toBeInTheDocument();
+  });
+}
+
+describe("TelegramLoginDialog", () => {
+  beforeEach(() => {
+    requestCodeMock.mockReset();
+    resendCodeMock.mockReset();
+    signInMock.mockReset();
+    checkPasswordMock.mockReset();
+    cancelMock.mockReset();
+    cancelMock.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("defaults country code to +84 and disables send until a phone is entered", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    renderDialog();
+
+    const country = screen.getByLabelText("Country code");
+    const send = screen.getByRole("button", { name: "Send code" });
+    expect(country).toHaveValue("+84");
+    expect(send).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    expect(send).toBeEnabled();
+
+    fireEvent.click(send);
+
+    await waitFor(() => {
+      expect(requestCodeMock).toHaveBeenCalledWith("+84912345678");
+    });
+    expect(
+      screen.getByText("We sent a login code by SMS."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Enter the 5-digit code.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["app", null, "We sent a login code to your Telegram app."],
+    ["sms", null, "We sent a login code by SMS."],
+    ["call", null, "Telegram will call you with the login code."],
+    ["email", "a***@gmail.com", "We sent a login code to a***@gmail.com."],
+    ["email", null, "We sent a login code to your email."],
+    ["unknown", null, "Open your Telegram app to find the login code."],
+  ] as const)(
+    "shows the channel message for codeType=%s (pattern=%s)",
+    async (codeType, emailPattern, expected) => {
+      requestCodeMock.mockResolvedValueOnce(meta({ codeType, emailPattern }));
+      renderDialog();
+      await submitPhone();
+      expect(screen.getByText(expected)).toBeInTheDocument();
+    },
+  );
+
+  it("shows invalid_phone under the phone field", async () => {
+    requestCodeMock.mockRejectedValueOnce(
+      new TelegramCommandError("invalid_phone", {}),
+    );
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "123" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Enter a valid phone number with country code.",
+    );
+    expect(screen.getByLabelText("Phone number")).toBeInTheDocument();
+  });
+
+  it("verifies the code, closes, and reports the connected profile without cancelling", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    signInMock.mockResolvedValueOnce({ status: "connected", profile });
+    const { onClose, onConnected } = renderDialog();
+    await submitPhone();
+
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    await waitFor(() => {
+      expect(onConnected).toHaveBeenCalledWith(profile);
+    });
+    expect(signInMock).toHaveBeenCalledWith("flow-1", "12345");
+    expect(onClose).toHaveBeenCalled();
+    expect(cancelMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the code and shows invalid_code error", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    signInMock.mockRejectedValueOnce(
+      new TelegramCommandError("invalid_code", {}),
+    );
+    renderDialog();
+    await submitPhone();
+
+    const codeInput = screen.getByLabelText("Login code");
+    fireEvent.change(codeInput, { target: { value: "11111" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "That code is incorrect. Check it and try again.",
+    );
+    expect(codeInput).toHaveValue("11111");
+  });
+
+  it("shows the 2FA hint and completes the password step", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    signInMock.mockResolvedValueOnce({
+      status: "password_required",
+      hint: "pet name",
+    });
+    checkPasswordMock.mockResolvedValueOnce({ status: "connected", profile });
+    const { onConnected } = renderDialog();
+    await submitPhone();
+
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Two-factor authentication")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Hint")).toBeInTheDocument();
+    expect(screen.getByText("pet name")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    await waitFor(() => {
+      expect(onConnected).toHaveBeenCalledWith(profile);
+    });
+    expect(checkPasswordMock).toHaveBeenCalledWith("flow-1", "secret");
+  });
+
+  it("clears the password and updates the hint on password_invalid", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    signInMock.mockResolvedValueOnce({
+      status: "password_required",
+      hint: "pet",
+    });
+    checkPasswordMock.mockRejectedValueOnce(
+      new TelegramCommandError("password_invalid", { hint: "first pet" }),
+    );
+    renderDialog();
+    await submitPhone();
+
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    const passwordInput = await screen.findByLabelText("Password");
+
+    fireEvent.change(passwordInput, { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("That password is incorrect. Try again.");
+    expect(passwordInput).toHaveValue("");
+    expect(screen.getByText("first pet")).toBeInTheDocument();
+  });
+
+  it("enables resend immediately on code_expired and counts down resend from timeoutSecs", async () => {
+    vi.useFakeTimers();
+    requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 30 }));
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Resend code in 30s" }),
+    ).toBeDisabled();
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      screen.getByRole("button", { name: "Resend code in 29s" }),
+    ).toBeDisabled();
+
+    for (let i = 0; i < 29; i += 1) {
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+    }
+    const resend = screen.getByRole("button", { name: "Resend code" });
+    expect(resend).toBeEnabled();
+
+    resendCodeMock.mockResolvedValueOnce(
+      meta({ codeType: "call", timeoutSecs: 15 }),
+    );
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "99999" },
+    });
+    await act(async () => {
+      fireEvent.click(resend);
+      await Promise.resolve();
+    });
+
+    expect(resendCodeMock).toHaveBeenCalledWith("flow-1");
+    expect(requestCodeMock).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByText("Telegram will call you with the login code."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Login code")).toHaveValue("");
+    expect(
+      screen.getByRole("button", { name: "Resend code in 15s" }),
+    ).toBeDisabled();
+  });
+
+  it("code_expired clears the resend countdown", async () => {
+    vi.useFakeTimers();
+    requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 60 }));
+    signInMock.mockRejectedValueOnce(
+      new TelegramCommandError("code_expired", {}),
+    );
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+      await Promise.resolve();
+    });
+    expect(
+      screen.getByRole("button", { name: "Resend code in 60s" }),
+    ).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByText("This code has expired. Request a new one."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resend code" })).toBeEnabled();
+  });
+
+  it("flood_wait shows a live countdown and disables actions until it ends", async () => {
+    vi.useFakeTimers();
+    requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 0 }));
+    signInMock.mockRejectedValueOnce(
+      new TelegramCommandError("flood_wait", { retryAfterSecs: 3 }),
+    );
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+      await Promise.resolve();
+    });
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByText("Too many attempts. Try again in 3s."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(
+      screen.getByText("Too many attempts. Try again in 2s."),
+    ).toBeInTheDocument();
+
+    for (let i = 0; i < 2; i += 1) {
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+    }
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
+  });
+
+  it("restart_required on resend returns to the phone step with an error", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 0 }));
+    resendCodeMock.mockRejectedValueOnce(
+      new TelegramCommandError("restart_required", {}),
+    );
+    renderDialog();
+    await submitPhone();
+
+    fireEvent.click(screen.getByRole("button", { name: "Resend code" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "The sign-in session expired. Enter your phone number again.",
+    );
+    expect(screen.getByLabelText("Phone number")).toBeInTheDocument();
+  });
+
+  it("closing with an active flow cancels the backend login best-effort", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 0 }));
+    cancelMock.mockRejectedValueOnce(new Error("cancel failed"));
+    const { onClose } = renderDialog();
+    await submitPhone();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(cancelMock).toHaveBeenCalledWith("flow-1");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("Escape closes and cancels the active flow", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 0 }));
+    const { onClose } = renderDialog();
+    await submitPhone();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(cancelMock).toHaveBeenCalledWith("flow-1");
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("shows a clear message on network errors", async () => {
+    requestCodeMock.mockRejectedValueOnce(
+      new TelegramCommandError("network", {}),
+    );
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Couldn't reach Telegram. Check your connection and try again.",
+    );
+  });
+});

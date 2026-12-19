@@ -292,3 +292,150 @@ describe("LoginScreen cancel invalidates the in-flight attempt (P2-13a-5)", () =
     }
   });
 });
+
+const telegramProfile = {
+  id: 42,
+  firstName: "An",
+  lastName: null,
+  fullName: "An",
+  username: "an",
+  avatarDataUrl: null,
+};
+
+function setTauriRuntime(enabled: boolean) {
+  if (enabled) {
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  } else {
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+  }
+}
+
+describe("LoginScreen Telegram link", () => {
+  beforeEach(() => {
+    document.body.innerHTML = '<div id="content-area"></div>';
+    invokeMock.mockReset();
+    captureErrorMock.mockClear();
+  });
+
+  afterEach(() => {
+    setTauriRuntime(false);
+    cleanup();
+  });
+
+  it("does not probe Telegram outside the Tauri runtime and keeps the single Google button", async () => {
+    renderLogin();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "or sign in with Telegram" }),
+    ).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("hides the Telegram link when Telegram is unavailable", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockResolvedValue({
+      available: false,
+      connected: false,
+      profile: null,
+    });
+    renderLogin();
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("telegram_status");
+    });
+    expect(
+      screen.queryByRole("button", { name: "or sign in with Telegram" }),
+    ).toBeNull();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+  });
+
+  it("hides the Telegram link when the status invoke rejects", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockRejectedValue({ code: "not_configured" });
+    renderLogin();
+
+    await waitFor(() => {
+      expect(invokeMock).toHaveBeenCalledWith("telegram_status");
+    });
+    expect(
+      screen.queryByRole("button", { name: "or sign in with Telegram" }),
+    ).toBeNull();
+  });
+
+  it("shows a white underlined link with brand-primary hover and opens the dialog", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockResolvedValue({
+      available: true,
+      connected: false,
+      profile: null,
+    });
+    renderLogin();
+
+    const link = await screen.findByRole("button", {
+      name: "or sign in with Telegram",
+    });
+    expect(link.className).toContain("text-white");
+    expect(link.className).toContain("underline");
+    expect(link.className).toContain("hover:text-brand-primary");
+
+    fireEvent.click(link);
+
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByText("Sign in with Telegram")).toBeInTheDocument();
+  });
+
+  it("completes Telegram login and forwards the profile to onTelegramLogin", async () => {
+    setTauriRuntime(true);
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "telegram_status") {
+        return Promise.resolve({
+          available: true,
+          connected: false,
+          profile: null,
+        });
+      }
+      if (command === "telegram_request_code") {
+        return Promise.resolve({
+          flowId: "flow-1",
+          codeType: "sms",
+          codeLength: 5,
+          timeoutSecs: 0,
+          nextCodeType: null,
+          emailPattern: null,
+        });
+      }
+      if (command === "telegram_sign_in") {
+        return Promise.resolve({
+          status: "connected",
+          profile: telegramProfile,
+        });
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`));
+    });
+    const onLogin = vi.fn();
+    const onTelegramLogin = vi.fn();
+    render(<LoginScreen onLogin={onLogin} onTelegramLogin={onTelegramLogin} />);
+
+    const link = await screen.findByRole("button", {
+      name: "or sign in with Telegram",
+    });
+    fireEvent.click(link);
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const codeInput = await screen.findByLabelText("Login code");
+    fireEvent.change(codeInput, { target: { value: "12345" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    await waitFor(() => {
+      expect(onTelegramLogin).toHaveBeenCalledWith(telegramProfile);
+    });
+    expect(onLogin).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

@@ -8,7 +8,49 @@
     "cancelled_by_user": "Connection cancelled.",
     "cancelled": "Sign-in cancelled.",
     "timeout_error": "Sign-in timed out. Please try again.",
-    "failed": "Couldn't sign in. Please try again."
+    "failed": "Couldn't sign in. Please try again.",
+    "or_telegram": "or sign in with Telegram"
+  },
+  "telegram": {
+    "title": "Sign in with Telegram",
+    "subtitle": "Enter your phone number to receive a login code in Telegram.",
+    "country_code_label": "Country code",
+    "phone_label": "Phone number",
+    "phone_placeholder": "912 345 678",
+    "send_code": "Send code",
+    "code_label": "Login code",
+    "code_placeholder": "Enter code",
+    "verify": "Verify",
+    "resend": "Resend code",
+    "resend_in": "Resend code in {{seconds}}s",
+    "code_length_hint": "Enter the {{length}}-digit code.",
+    "code_sent": {
+      "app": "We sent a login code to your Telegram app.",
+      "sms": "We sent a login code by SMS.",
+      "call": "Telegram will call you with the login code.",
+      "email": "We sent a login code to your email.",
+      "email_pattern": "We sent a login code to {{pattern}}.",
+      "unknown": "Open your Telegram app to find the login code."
+    },
+    "two_factor_title": "Two-factor authentication",
+    "two_factor_subtitle": "Your account is protected with a password. Enter it to finish signing in.",
+    "password_label": "Password",
+    "hint_label": "Hint",
+    "cancel": "Cancel",
+    "errors": {
+      "invalid_phone": "Enter a valid phone number with country code.",
+      "invalid_code": "That code is incorrect. Check it and try again.",
+      "code_expired": "This code has expired. Request a new one.",
+      "password_invalid": "That password is incorrect. Try again.",
+      "flood_wait": "Too many attempts. Try again in {{seconds}}s.",
+      "network": "Couldn't reach Telegram. Check your connection and try again.",
+      "sign_up_required": "This number needs to be signed up in the official Telegram app first.",
+      "restart_required": "The sign-in session expired. Enter your phone number again.",
+      "server_error": "Telegram returned an unexpected error. Please try again.",
+      "not_configured": "Telegram sign-in isn't available in this build.",
+      "io_error": "Couldn't save Telegram data on this device. Please try again.",
+      "generic": "Something went wrong. Please try again."
+    }
   },
   "common": {
     "cancel": "Cancel",

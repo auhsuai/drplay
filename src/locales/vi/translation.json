@@ -8,7 +8,49 @@
     "cancelled_by_user": "Bạn đã hủy kết nối.",
     "cancelled": "Đã hủy đăng nhập.",
     "timeout_error": "Đăng nhập quá thời gian chờ. Vui lòng thử lại.",
-    "failed": "Không thể đăng nhập. Vui lòng thử lại."
+    "failed": "Không thể đăng nhập. Vui lòng thử lại.",
+    "or_telegram": "hoặc đăng nhập bằng Telegram"
+  },
+  "telegram": {
+    "title": "Đăng nhập bằng Telegram",
+    "subtitle": "Nhập số điện thoại để nhận mã đăng nhập trong Telegram.",
+    "country_code_label": "Mã quốc gia",
+    "phone_label": "Số điện thoại",
+    "phone_placeholder": "912 345 678",
+    "send_code": "Gửi mã",
+    "code_label": "Mã đăng nhập",
+    "code_placeholder": "Nhập mã",
+    "verify": "Xác nhận",
+    "resend": "Gửi lại mã",
+    "resend_in": "Gửi lại mã sau {{seconds}} giây",
+    "code_length_hint": "Nhập mã gồm {{length}} chữ số.",
+    "code_sent": {
+      "app": "Chúng tôi đã gửi mã đăng nhập đến ứng dụng Telegram của bạn.",
+      "sms": "Chúng tôi đã gửi mã đăng nhập qua SMS.",
+      "call": "Telegram sẽ gọi điện cho bạn để đọc mã đăng nhập.",
+      "email": "Chúng tôi đã gửi mã đăng nhập đến email của bạn.",
+      "email_pattern": "Chúng tôi đã gửi mã đăng nhập đến {{pattern}}.",
+      "unknown": "Mở ứng dụng Telegram để xem mã đăng nhập."
+    },
+    "two_factor_title": "Xác thực hai lớp",
+    "two_factor_subtitle": "Tài khoản của bạn được bảo vệ bằng mật khẩu. Nhập mật khẩu để hoàn tất đăng nhập.",
+    "password_label": "Mật khẩu",
+    "hint_label": "Gợi ý",
+    "cancel": "Hủy",
+    "errors": {
+      "invalid_phone": "Nhập số điện thoại hợp lệ kèm mã quốc gia.",
+      "invalid_code": "Mã không đúng. Kiểm tra lại và thử lại.",
+      "code_expired": "Mã đã hết hạn. Hãy yêu cầu mã mới.",
+      "password_invalid": "Mật khẩu không đúng. Thử lại.",
+      "flood_wait": "Thử quá nhiều lần. Hãy thử lại sau {{seconds}} giây.",
+      "network": "Không thể kết nối Telegram. Kiểm tra mạng và thử lại.",
+      "sign_up_required": "Số này cần được đăng ký trong ứng dụng Telegram chính thức trước.",
+      "restart_required": "Phiên đăng nhập đã hết hạn. Nhập lại số điện thoại.",
+      "server_error": "Telegram trả về lỗi không mong muốn. Vui lòng thử lại.",
+      "not_configured": "Bản dựng này không hỗ trợ đăng nhập bằng Telegram.",
+      "io_error": "Không thể lưu dữ liệu Telegram trên thiết bị. Vui lòng thử lại.",
+      "generic": "Đã xảy ra lỗi. Vui lòng thử lại."
+    }
   },
   "common": {
     "cancel": "Hủy",

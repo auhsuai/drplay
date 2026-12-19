@@ -4,6 +4,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
+import { getTelegramStatus, type TelegramProfile } from "../../utils/telegram";
+import { TelegramLoginDialog } from "../Telegram/TelegramLoginDialog";
 
 const LOGIN_MODULE = "LoginScreen";
 const CANCEL_PROMPT_MS = 5000;
@@ -24,12 +26,15 @@ interface LoginResult {
 
 interface LoginScreenProps {
   onLogin: (tokens: LoginResult) => void;
+  onTelegramLogin?: (profile: TelegramProfile) => void;
 }
 
-export function LoginScreen({ onLogin }: LoginScreenProps) {
+export function LoginScreen({ onLogin, onTelegramLogin }: LoginScreenProps) {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(false);
   const [showCancel, setShowCancel] = useState(false);
+  const [telegramAvailable, setTelegramAvailable] = useState(false);
+  const [telegramOpen, setTelegramOpen] = useState(false);
   // The Rust side has no cancel command (cancel is cosmetic), so "Cancel"
   // works by invalidating the current attempt: its late resolve/reject must
   // not pivot into a ghost login or a stale error toast. New attempts bump
@@ -50,6 +55,16 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
       clearTimeout(timer);
     };
   }, [isLoading]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getTelegramStatus().then((status) => {
+      if (!cancelled) setTelegramAvailable(status.available);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const handleCancel = () => {
     attemptRef.current += 1;
@@ -165,6 +180,20 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
           )}
         </button>
 
+        {telegramAvailable && (
+          <p className="mt-4 text-sm">
+            <button
+              type="button"
+              onClick={() => {
+                setTelegramOpen(true);
+              }}
+              className="text-white underline underline-offset-2 hover:text-brand-primary transition-colors"
+            >
+              {t("login.or_telegram")}
+            </button>
+          </p>
+        )}
+
         {showCancel && (
           <p className="mt-4 text-sm text-gray-500 dark:text-gray-400 animate-in fade-in duration-300">
             {t("login.error_question")}{" "}
@@ -178,6 +207,17 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
           </p>
         )}
       </div>
+
+      <TelegramLoginDialog
+        open={telegramOpen}
+        onClose={() => {
+          setTelegramOpen(false);
+        }}
+        onConnected={(profile) => {
+          setTelegramOpen(false);
+          onTelegramLogin?.(profile);
+        }}
+      />
     </div>
   );
 }
