@@ -37,9 +37,6 @@ export function FolderSelectionGate({
   onRetryConfig,
 }: FolderSelectionGateProps) {
   const { t } = useTranslation();
-  // Telegram-only / active Telegram account has no Google Drive source: never
-  // open the Drive folder picker with an empty token or inactive account.
-  if (!driveEnabled) return null;
   // P2-04-8: appRootFolder=null doubles as the store's initial placeholder
   // while useDriveInit still verifies the remote config — do not read it as
   // "no root configured" until that run settles (otherwise a re-login flashes
@@ -48,8 +45,10 @@ export function FolderSelectionGate({
   if (isLoggedIn && !isHydrated && !showFolderSelection) return null;
   // The remote config exists but could not be read and there is no local copy:
   // "couldn't load" is NOT "you are new", so the first-run picker must stay
-  // out of the DOM and a retry surface takes its place.
+  // out of the DOM and a retry surface takes its place. Drive-only: a
+  // Telegram-only/active-Telegram session has no Drive remote config.
   if (
+    driveEnabled &&
     isLoggedIn &&
     configError === "unavailable" &&
     !appRootFolder &&

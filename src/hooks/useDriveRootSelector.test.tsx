@@ -126,6 +126,27 @@ afterEach(async () => {
 });
 
 describe("commitRootFolders - single root", () => {
+  it("lands a single Telegram root on its app-local alias instead of My Drive", async () => {
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    let committed: boolean | undefined;
+    await act(async () => {
+      committed = await result.current.commitRootFolders([
+        {
+          id: "telegram--1001",
+          name: "Saved Channel",
+          source: "telegram",
+          telegramPeerId: "-1001",
+        },
+      ]);
+    });
+
+    expect(committed).toBe(true);
+    const state = useDriveStore.getState();
+    expect(state.currentFolderId).toBe("telegram--1001");
+    expect(state.currentFolderName).toBe("Saved Channel");
+  });
+
   it("writes both localStorage keys, lands on the root, and saves one config", async () => {
     const { result } = renderHook(() => useDriveRootSelector());
 

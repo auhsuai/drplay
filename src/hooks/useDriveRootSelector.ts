@@ -14,7 +14,11 @@ import {
   VIRTUAL_ROOT_ID,
   VIRTUAL_ROOT_NAME,
 } from "../utils/driveConstants";
-import { parseRootFolders, type RootFolder } from "../utils/rootFolders";
+import {
+  parseRootFolders,
+  rootSource,
+  type RootFolder,
+} from "../utils/rootFolders";
 import { useDriveStore } from "../store/driveStore";
 import { captureError } from "../utils/errorLog";
 import { showErrorToast } from "../utils/simpleToast";
@@ -166,7 +170,13 @@ export const useDriveRootSelector = () => {
       setRootFolders(committedRoots);
       setAppRootFolder(primary.id);
       setCurrentFolderId(isMulti ? VIRTUAL_ROOT_ID : primary.id);
-      setCurrentFolderName(isMulti ? VIRTUAL_ROOT_NAME : MY_DRIVE_TAB);
+      setCurrentFolderName(
+        isMulti
+          ? VIRTUAL_ROOT_NAME
+          : rootSource(primary) === "telegram"
+            ? primary.name
+            : MY_DRIVE_TAB,
+      );
       setFolderHistory([]);
 
       // The persisted nav snapshot points into the OLD root set. Drop it before

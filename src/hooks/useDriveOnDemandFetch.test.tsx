@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { db } from "../db/db";
 import { useDriveStore } from "../store/driveStore";
+import { useAuthStore } from "../store/authStore";
 import { ROOT_FOLDER_ID, VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import { FOLDER_MIME } from "../utils/driveApi";
 import { DEFAULT_USER_EMAIL } from "../utils/storageKeys";
@@ -165,6 +166,55 @@ describe("useDriveOnDemandFetch", () => {
       expect(mockedFetch).not.toHaveBeenCalled();
     } finally {
       useDriveStore.setState({ rootFolders: [] });
+    }
+  });
+
+  it("telegram-source root with token=null clears the skeleton and performs no Drive/Dexie work", async () => {
+    const whereSpy = vi.spyOn(db.files, "where");
+    useAuthStore.setState({ activeAccountId: null });
+    useDriveStore.setState({
+      rootFolders: [{ id: "telegram-root", name: "Saved", source: "telegram" }],
+      isLoadingTracks: true,
+    });
+    try {
+      renderHook(() => {
+        useDriveOnDemandFetch({
+          currentFolderId: "telegram-root",
+          token: null,
+        });
+      });
+
+      await waitFor(() => {
+        expect(useDriveStore.getState().isLoadingTracks).toBe(false);
+      });
+      expect(mockedFetch).not.toHaveBeenCalled();
+      expect(whereSpy).not.toHaveBeenCalled();
+    } finally {
+      whereSpy.mockRestore();
+      useDriveStore.setState({ rootFolders: [] });
+    }
+  });
+
+  it("active Telegram account with token=null clears the skeleton and performs no Drive work", async () => {
+    const whereSpy = vi.spyOn(db.files, "where");
+    useAuthStore.setState({ activeAccountId: "telegram:42" });
+    useDriveStore.setState({ isLoadingTracks: true });
+    try {
+      renderHook(() => {
+        useDriveOnDemandFetch({
+          currentFolderId: "telegram--1001",
+          token: null,
+        });
+      });
+
+      await waitFor(() => {
+        expect(useDriveStore.getState().isLoadingTracks).toBe(false);
+      });
+      expect(mockedFetch).not.toHaveBeenCalled();
+      expect(whereSpy).not.toHaveBeenCalled();
+    } finally {
+      whereSpy.mockRestore();
+      useAuthStore.setState({ activeAccountId: null });
     }
   });
 

@@ -64,9 +64,9 @@ export function useDriveOnDemandFetch({
       setIsLoadingTracks(false);
       return;
     }
-    if (!token || !currentFolderId || currentFolderId === "") return;
     // Telegram library has no Google Drive mirror: never fetch Drive rows under
-    // the Telegram account id.
+    // the Telegram account id. These source checks must run before the token
+    // guard so a Telegram-only session (token=null) still clears the skeleton.
     if (isTelegramAccountId(activeAccountId)) {
       setIsLoadingTracks(false);
       return;
@@ -80,6 +80,7 @@ export function useDriveOnDemandFetch({
       setIsLoadingTracks(false);
       return;
     }
+    if (!token || !currentFolderId || currentFolderId === "") return;
     const resourceRefs: DriveResourceKeyRef[] =
       currentRoot?.resourceKey !== undefined
         ? [{ id: currentRoot.id, resourceKey: currentRoot.resourceKey }]

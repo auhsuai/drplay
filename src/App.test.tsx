@@ -605,7 +605,7 @@ describe("Gate hydration wiring (P2-04-8/P2-04-9)", () => {
   });
 });
 
-describe("Telegram-only session shell (Slice 3A)", () => {
+describe("Telegram-only session shell (Slice 3A, slice 2 QA B1)", () => {
   afterEach(() => {
     cleanup();
     mocks.driveState.value.appRootFolder = "root";
@@ -623,7 +623,7 @@ describe("Telegram-only session shell (Slice 3A)", () => {
     };
   });
 
-  it("keeps the app shell interactive, hides the Drive picker, and passes the telegram profile to Sidebar", async () => {
+  function setTelegramOnlySession(): void {
     mocks.authState.isLoggedIn = true;
     mocks.authState.isAuthHydrated = true;
     mocks.authState.accessTokenOverride = null;
@@ -635,8 +635,31 @@ describe("Telegram-only session shell (Slice 3A)", () => {
       email: "@an",
       picture: "",
     };
-    mocks.driveState.value.appRootFolder = null;
     mocks.driveState.value.isHydrated = true;
+  }
+
+  it("opens the root setup flow with no root and locks the app shell behind it", async () => {
+    setTelegramOnlySession();
+    mocks.driveState.value.appRootFolder = null;
+
+    render(<App />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByTestId("login-screen-stub")).toBeNull();
+    expect(screen.getByTestId("root-setup-flow-stub")).toBeTruthy();
+    expect(screen.queryByTestId("config-unavailable-gate")).toBeNull();
+
+    const shell = screen.getByTestId("sidebar-stub")
+      .parentElement as HTMLElement;
+    expect(shell.getAttribute("aria-hidden")).toBe("true");
+    expect(shell.hasAttribute("inert")).toBe(true);
+  });
+
+  it("with a configured root keeps the app shell interactive and passes the telegram profile to Sidebar", async () => {
+    setTelegramOnlySession();
+    mocks.driveState.value.appRootFolder = "root";
 
     render(<App />);
     await act(async () => {

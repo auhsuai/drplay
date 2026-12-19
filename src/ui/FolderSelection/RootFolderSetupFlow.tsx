@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { useAuthStore } from "../../store/authStore";
 import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { captureError } from "../../utils/errorLog";
+import { isTelegramAccountId } from "../../utils/accountIds";
 import { MAX_ROOT_FOLDERS } from "../../utils/rootFolders";
 import type { RootFolder, RootSource } from "../../utils/rootFolders";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -54,6 +55,11 @@ export function RootFolderSetupFlow({
   const committingRef = useRef(false);
   const googleConnected = useAuthStore((state) => state.googleConnected);
   const telegramConnected = useAuthStore((state) => state.telegramConnected);
+  const activeAccountId = useAuthStore((state) => state.activeAccountId);
+  // Drive roots can't be browsed under an active Telegram account, and the
+  // Drive pickers need a real Google token.
+  const googleAvailable =
+    googleConnected && !isTelegramAccountId(activeAccountId) && token !== "";
 
   const hasDuplicate =
     new Set(draftRoots.map((root) => root.id)).size !== draftRoots.length;
@@ -202,9 +208,9 @@ export function RootFolderSetupFlow({
         >
           <RootSourceTypePicker
             availability={{
-              google: googleConnected,
+              google: googleAvailable,
               telegram: telegramConnected,
-              shared: googleConnected,
+              shared: googleAvailable,
             }}
             onSelect={handleSourceSelected}
           />

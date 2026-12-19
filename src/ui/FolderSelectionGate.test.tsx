@@ -198,8 +198,8 @@ describe("FolderSelectionGate remote config unavailable", () => {
   });
 });
 
-describe("FolderSelectionGate google-drive guard (Slice 3A)", () => {
-  it("never opens the Drive picker when driveEnabled=false (Telegram-only / active Telegram)", () => {
+describe("FolderSelectionGate multi-source root setup (slice 2 QA B1)", () => {
+  it("opens the setup flow for a Telegram-only session (no Google token or Drive)", () => {
     render(
       <FolderSelectionGate
         {...baseProps}
@@ -209,21 +209,50 @@ describe("FolderSelectionGate google-drive guard (Slice 3A)", () => {
       />,
     );
 
-    expect(screen.queryByTestId("setup-flow-stub")).toBeNull();
+    expect(screen.getByTestId("setup-flow-stub")).toBeTruthy();
   });
 
-  it("stays hidden for active Telegram even with no root, config error or explicit request", () => {
+  it("keeps the gate hidden when no source is connected (LoginGate owns the screen)", () => {
     render(
       <FolderSelectionGate
         {...baseProps}
+        isLoggedIn={false}
         driveEnabled={false}
         appRootFolder={null}
-        showFolderSelection={true}
-        configError="unavailable"
+        token={null}
       />,
     );
 
     expect(screen.queryByTestId("setup-flow-stub")).toBeNull();
     expect(screen.queryByTestId("config-unavailable-gate")).toBeNull();
+  });
+
+  it("active Telegram ignores the Drive-only config-unavailable surface and opens setup", () => {
+    render(
+      <FolderSelectionGate
+        {...baseProps}
+        driveEnabled={false}
+        appRootFolder={null}
+        configError="unavailable"
+        token={null}
+      />,
+    );
+
+    expect(screen.queryByTestId("config-unavailable-gate")).toBeNull();
+    expect(screen.getByTestId("setup-flow-stub")).toBeTruthy();
+  });
+
+  it("active Telegram with a configured root opens setup on explicit Change folder", () => {
+    render(
+      <FolderSelectionGate
+        {...baseProps}
+        driveEnabled={false}
+        appRootFolder="telegram-root"
+        showFolderSelection={true}
+        token={null}
+      />,
+    );
+
+    expect(screen.getByTestId("setup-flow-stub")).toBeTruthy();
   });
 });

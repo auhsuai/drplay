@@ -20,6 +20,7 @@ vi.mock("../utils/telegram", async (importOriginal) => {
 });
 
 import { useTelegramRootScan } from "./useTelegramRootScan";
+import { useDriveOnDemandFetch } from "./useDriveOnDemandFetch";
 
 const DB_NAME = "DrPlayDriveDB";
 const ROOT_ID = "telegram--1001";
@@ -147,6 +148,32 @@ describe("useTelegramRootScan with the real scanner", () => {
     const scan = await db.telegramScans.get([ACCOUNT, PEER_ID]);
     expect(scan?.initialComplete).toBe(true);
     view.unmount();
+  });
+
+  it("real on-demand fetch clears the skeleton for a Telegram-only root so the scan is not stuck paused", async () => {
+    act(() => {
+      useDriveStore.setState({ isLoadingTracks: true });
+    });
+    fetched.fetchAudioPage.mockResolvedValue({
+      tracks: [],
+      nextOffsetId: null,
+    });
+
+    const view = renderHook(() => {
+      useDriveOnDemandFetch({ currentFolderId: ROOT_ID, token: null });
+      return useTelegramRootScan(ROOT_ID);
+    });
+    try {
+      await waitFor(() => {
+        expect(useDriveStore.getState().isLoadingTracks).toBe(false);
+      });
+      await waitFor(() => {
+        expect(view.result.current.phase).toBe("done");
+      });
+      expect(fetched.fetchAudioPage).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+    }
   });
 
   it("aborts an in-flight scan on unmount and keeps the cursor resumable", async () => {

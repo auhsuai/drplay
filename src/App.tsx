@@ -615,7 +615,6 @@ function App() {
 
       <AppShell
         isLoggedIn={isLoggedIn}
-        driveEnabled={googleDriveEnabled}
         appRootFolder={appRootFolder}
         showFolderSelection={showFolderSelection}
         activeTab={activeTab}
@@ -704,7 +703,6 @@ function App() {
           isLoggedIn,
           appRootFolder,
           showFolderSelection,
-          googleDriveEnabled,
         )}
         isFullscreen={isPlayerFullscreen}
         onToggleFullscreen={stableHandleToggleFullscreen}

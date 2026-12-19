@@ -153,7 +153,11 @@ beforeEach(() => {
   onCommit.mockResolvedValue(true);
   onDone.mockReset();
   onCancel.mockReset();
-  useAuthStore.setState({ googleConnected: true, telegramConnected: false });
+  useAuthStore.setState({
+    googleConnected: true,
+    telegramConnected: false,
+    activeAccountId: null,
+  });
 });
 
 afterEach(() => {
@@ -1156,6 +1160,85 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "telegram-confirm" }));
     expect(screen.getByRole("alert").textContent).toBe(enText.roots_duplicate);
     expect(flowConfirmButton()).toBeDisabled();
+  });
+
+  it("(32) Telegram-only (no Google token) enables only Telegram; Google and Shared stay disabled", () => {
+    useAuthStore.setState({
+      googleConnected: false,
+      telegramConnected: true,
+      activeAccountId: "telegram:42",
+    });
+    renderFlow({
+      token: "",
+      currentRoots: [{ id: "root-a", name: "Root A" }],
+      onCancel,
+    });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+
+    expect(sourceCard("telegram").getAttribute("aria-disabled")).toBeNull();
+    for (const disabled of ["google", "shared"] as const) {
+      const card = sourceCard(disabled);
+      expect(card.getAttribute("aria-disabled")).toBe("true");
+      expect(card.textContent).toContain(enSource.service_unavailable);
+    }
+
+    fireEvent.click(sourceCard("google"));
+    expect(sourceTypePicker()).toBeTruthy();
+    expect(screen.queryByTestId("picker-stub")).toBeNull();
+    fireEvent.click(sourceCard("telegram"));
+    expect(screen.getByTestId("telegram-dialog-stub")).toBeTruthy();
+  });
+
+  it("(33) active Telegram with Google connected keeps Telegram available but disables Google and Shared", () => {
+    useAuthStore.setState({
+      googleConnected: true,
+      telegramConnected: true,
+      activeAccountId: "telegram:42",
+    });
+    renderFlow({
+      token: "tok",
+      currentRoots: [{ id: "root-a", name: "Root A" }],
+      onCancel,
+    });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+
+    expect(sourceCard("telegram").getAttribute("aria-disabled")).toBeNull();
+    for (const disabled of ["google", "shared"] as const) {
+      const card = sourceCard(disabled);
+      expect(card.getAttribute("aria-disabled")).toBe("true");
+      expect(card.textContent).toContain(enSource.service_unavailable);
+    }
+
+    fireEvent.click(sourceCard("shared"));
+    expect(screen.queryByTestId("shared-dialog-stub")).toBeNull();
+    expect(sourceTypePicker()).toBeTruthy();
+  });
+
+  it("(34) Telegram card stays disabled when Telegram is not connected", () => {
+    useAuthStore.setState({
+      googleConnected: true,
+      telegramConnected: false,
+      activeAccountId: null,
+    });
+    renderFlow({
+      currentRoots: [{ id: "root-a", name: "Root A" }],
+      onCancel,
+    });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+
+    expect(sourceCard("telegram").getAttribute("aria-disabled")).toBe("true");
+    expect(sourceCard("telegram").textContent).toContain(
+      enSource.service_unavailable,
+    );
+    expect(sourceCard("google").getAttribute("aria-disabled")).toBeNull();
+    expect(sourceCard("shared").getAttribute("aria-disabled")).toBeNull();
+
+    fireEvent.click(sourceCard("telegram"));
+    expect(screen.queryByTestId("telegram-dialog-stub")).toBeNull();
+    expect(sourceTypePicker()).toBeTruthy();
   });
 });
 
