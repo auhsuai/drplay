@@ -1,4 +1,13 @@
-import { safeLocalStorageGet, safeLocalStorageSet } from "../utils/storageKeys";
+import { getActiveAccountId } from "../utils/activeAccount";
+import {
+  readScopedValue,
+  writeScopedValue,
+} from "../utils/accountScopedStorage";
+import {
+  DEFAULT_USER_EMAIL,
+  safeLocalStorageGet,
+  safeLocalStorageSet,
+} from "../utils/storageKeys";
 import type { FolderFieldMeta } from "./folderInput";
 
 // Persistence follows DrPlay's device-local preference convention
@@ -505,10 +514,18 @@ export function saveEditorSettings(settings: EditorSettings): void {
   );
 }
 
+export function audioEditorWorkspaceId(base: string): string {
+  const accountId = getActiveAccountId();
+  if (accountId === DEFAULT_USER_EMAIL) return base;
+  const safe = accountId.replace(/[^a-zA-Z0-9._-]/g, "_");
+  return `${safe}-${base}`;
+}
+
 export function loadDashboardSettings(): DashboardSettings {
   const raw = parseJson(
-    safeLocalStorageGet(
+    readScopedValue(
       DASHBOARD_SETTINGS_KEY,
+      getActiveAccountId(),
       "audio-editor-dashboard-read",
       "audioEditorSettings",
     ),
@@ -574,9 +591,10 @@ export function loadDashboardSettings(): DashboardSettings {
 }
 
 export function saveDashboardSettings(settings: DashboardSettings): void {
-  safeLocalStorageSet(
+  writeScopedValue(
     DASHBOARD_SETTINGS_KEY,
     JSON.stringify(settings),
+    getActiveAccountId(),
     "audio-editor-dashboard-write",
     "audioEditorSettings",
   );

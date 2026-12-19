@@ -51,6 +51,8 @@
 
 import { useEffect, useState } from "react";
 import { usePlayerStore } from "../store/playerStore";
+import { useActiveAccountId } from "../utils/activeAccount";
+import { isTelegramAccountId } from "../utils/accountIds";
 import { runCycle } from "../utils/sync/syncRunner";
 import type { SyncDirection } from "../utils/sync/engine";
 import {
@@ -150,6 +152,8 @@ export function useAccountSync(accessToken: string | null): void {
    * dependency that tears down and re-binds the schedule, so enabling sync now
    * runs the same first cycle a relaunch would have run.
    */
+  const activeAccountId = useActiveAccountId();
+  const telegramActive = isTelegramAccountId(activeAccountId);
   const [enabled, setEnabled] = useState(isSyncEnabled);
 
   /**
@@ -182,8 +186,10 @@ export function useAccountSync(accessToken: string | null): void {
   }, []);
 
   useEffect(() => {
-    // Rule 2: no token or switched off ⇒ nothing is bound at all.
-    if (accessToken === null) return;
+    // Rule 2: no token or switched off ⇒ nothing is bound at all. R2 account
+    // sync belongs to the Google account; an active Telegram library is gated
+    // off so settings/rows of different accounts never share a cloud document.
+    if (accessToken === null || telegramActive) return;
     if (!enabled) return;
     // Rule 3: manual mode binds NOTHING — no poll, no history listener, no
     // unload push. Only the three exposed buttons (which go through the runner).
@@ -385,5 +391,5 @@ export function useAccountSync(accessToken: string | null): void {
       window.removeEventListener("beforeunload", onLeaving);
       disposePlayer();
     };
-  }, [accessToken, enabled, mode]);
+  }, [accessToken, enabled, mode, telegramActive]);
 }

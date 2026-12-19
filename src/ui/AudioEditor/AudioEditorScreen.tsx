@@ -53,6 +53,7 @@ import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
 import { linearPeakToDb } from "../../audioEditor/meterScale";
 import { matchEditorShortcut } from "../../audioEditor/shortcuts";
 import {
+  audioEditorWorkspaceId,
   formatEpisodeFileName,
   loadDashboardSettings,
   loadEditorSettings,
@@ -873,7 +874,9 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     } catch {
       // First load has no engine/source state yet.
     }
-    const workspaceId = `episode-${String(entry.episode)}`;
+    const workspaceId = audioEditorWorkspaceId(
+      `episode-${String(entry.episode)}`,
+    );
     try {
       await enterEditorWorkspace(
         workspaceId,
@@ -1159,10 +1162,11 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       } catch {
         // No engine/source state exists yet on a fresh app start.
       }
-      const workspaceId =
+      const workspaceId = audioEditorWorkspaceId(
         doc.episode === null
           ? "restored-project"
-          : `episode-${String(doc.episode)}`;
+          : `episode-${String(doc.episode)}`,
+      );
       try {
         await enterEditorWorkspace(
           workspaceId,

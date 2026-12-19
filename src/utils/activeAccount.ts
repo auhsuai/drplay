@@ -21,6 +21,14 @@ export function getActiveAccountId(): string {
   return DEFAULT_USER_EMAIL;
 }
 
+/** Active account id only when a real account owns the library, else null. */
+export function getRealActiveAccountId(): string | null {
+  const accountId = getActiveAccountId();
+  return accountId.length > 0 && accountId !== DEFAULT_USER_EMAIL
+    ? accountId
+    : null;
+}
+
 /** Reactive variant for hooks: re-renders when activeAccountId changes. */
 export function useActiveAccountId(): string {
   const active = useAuthStore((state) => state.activeAccountId);

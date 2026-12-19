@@ -33,7 +33,7 @@ import { sleep } from "../retryDelay";
 import { createSemaphore } from "../asyncLimit";
 import { hasVideoExtension, isVideoNameNoise } from "../audioQuery";
 import { listFolderVideoFiles } from "../drivePagination";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "../storageKeys";
+import { getRealActiveAccountId } from "../activeAccount";
 import type { DriveFileItem } from "../driveTypes";
 import { deleteCachedChaptersForTrack, readCachedChapters } from "./cache";
 import { containerHintFromName, loadChaptersForTrack } from "./reader";
@@ -167,9 +167,7 @@ function toSizeBytes(raw: string | undefined): number | undefined {
  * nothing, because the user pressed a button and deserves an answer.
  */
 function resolveRealUserEmail(): string | null {
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return null;
-  return email;
+  return getRealActiveAccountId();
 }
 
 /**

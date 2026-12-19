@@ -4,6 +4,7 @@ import { authHeaders, DRIVE_FILES_URL } from "../utils/driveFiles";
 import { classifyDriveError, driveFetch } from "../utils/driveHttp";
 import { captureError } from "../utils/errorLog";
 import { DEFAULT_USER_EMAIL } from "../utils/storageKeys";
+import { isTelegramAccountId } from "../utils/accountIds";
 import {
   buildDriveSearchUrl,
   driveRowToSearchHit,
@@ -156,6 +157,8 @@ function isRemoteSearchEnabled(
     // identity below — so the hook re-dispatches by itself once it is known.
     account !== "" &&
     account !== DEFAULT_USER_EMAIL &&
+    // Telegram-active library has no Google Drive mirror to search/populate.
+    !isTelegramAccountId(account) &&
     trimmedQuery.length >= MIN_REMOTE_QUERY_LENGTH
   );
 }

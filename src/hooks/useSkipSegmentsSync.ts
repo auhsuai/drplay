@@ -15,6 +15,8 @@
 import { useEffect } from "react";
 import { SKIP_SEGMENTS_CHANGED_EVENT } from "../utils/skipSegments/repository";
 import { pullSegments, pushSegments } from "../utils/skipSegments/sync";
+import { useActiveAccountId } from "../utils/activeAccount";
+import { isTelegramAccountId } from "../utils/accountIds";
 
 /**
  * Collapse a burst of edits into one upload. A user dragging a segment's end
@@ -37,8 +39,11 @@ export const SEGMENT_PUSH_DEBOUNCE_MS = 2_000;
  * simply stops all syncing: no listener, no request.
  */
 export function useSkipSegmentsSync(accessToken: string | null): void {
+  const activeAccountId = useActiveAccountId();
+  // Telegram-active library owns no Google Drive document; do not sync.
+  const syncToken = isTelegramAccountId(activeAccountId) ? null : accessToken;
   useEffect(() => {
-    if (!accessToken) return;
+    if (!syncToken) return;
 
     // A cancelled effect must not keep writing after unmount (a late push would
     // race the next session's pull). Read through a closure, like
@@ -52,9 +57,9 @@ export function useSkipSegmentsSync(accessToken: string | null): void {
       if (isCancelled()) return;
       // Sequential on purpose: the pull must finish before the push reads the
       // local store, otherwise we would publish a state we are about to correct.
-      await pullSegments(accessToken);
+      await pullSegments(syncToken);
       if (isCancelled()) return;
-      await pushSegments(accessToken);
+      await pushSegments(syncToken);
     };
 
     void runPullThenPush();
@@ -64,14 +69,14 @@ export function useSkipSegmentsSync(accessToken: string | null): void {
       if (debounceTimer !== null) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
-        void pushSegments(accessToken);
+        void pushSegments(syncToken);
       }, SEGMENT_PUSH_DEBOUNCE_MS);
     };
 
     // Coming back online is the one moment a failed push is worth retrying
     // without waiting for another edit.
     const onOnline = () => {
-      void pushSegments(accessToken);
+      void pushSegments(syncToken);
     };
 
     window.addEventListener(SKIP_SEGMENTS_CHANGED_EVENT, onChanged);
@@ -83,5 +88,5 @@ export function useSkipSegmentsSync(accessToken: string | null): void {
       window.removeEventListener("online", onOnline);
       if (debounceTimer !== null) clearTimeout(debounceTimer);
     };
-  }, [accessToken]);
+  }, [syncToken]);
 }

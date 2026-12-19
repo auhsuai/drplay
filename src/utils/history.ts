@@ -5,7 +5,7 @@ import { ROOT_FOLDER_ID } from "./driveConstants";
 import { captureError } from "./errorLog";
 import { metadataRowPrefix } from "./metadata/cacheKeys";
 import { isRealCacheEntry } from "./metadata/pipelineHelpers";
-import { getCurrentUserEmail } from "./storageKeys";
+import { getActiveAccountId } from "./activeAccount";
 
 const RECENT_CAP = 1000;
 const PLAY_COUNT_CAP = 1000;
@@ -72,7 +72,7 @@ export interface RecentPlayedEntry {
  * @param track The track that just started playing.
  */
 export async function recordPlay(track: Track) {
-  const email = getCurrentUserEmail();
+  const email = getActiveAccountId();
   try {
     await db.transaction(
       "rw",
@@ -174,7 +174,7 @@ export async function recordWatchPosition(
   if (!Number.isFinite(positionSec) || positionSec < 0) return;
   if (!Number.isFinite(durationSec) || durationSec <= 0) return;
   try {
-    await db.recentTracks.update([getCurrentUserEmail(), trackId], {
+    await db.recentTracks.update([getActiveAccountId(), trackId], {
       watchPosition: positionSec,
       watchDuration: durationSec,
       // LWW clock for the watch-history sync merge: this is the moment the
@@ -224,7 +224,7 @@ export async function getWatchPositions(
   if (ids.length === 0) return new Map();
   // A window-less/test runtime has no IndexedDB at all: nothing to read.
   if (typeof indexedDB === "undefined") return new Map();
-  const email = getCurrentUserEmail();
+  const email = getActiveAccountId();
   try {
     // ONE bulkGet for the whole list (compound PK [userEmail+id]) — the
     // requirement this function exists for: N visible rows must never mean N
@@ -319,7 +319,7 @@ async function pruneRecentTracks(email: string): Promise<void> {
  * the read fails rather than throwing.
  */
 export async function getRecentlyPlayed(): Promise<Track[]> {
-  const email = getCurrentUserEmail();
+  const email = getActiveAccountId();
   try {
     const rows = await db.recentTracks
       .where("userEmail")
@@ -349,7 +349,7 @@ export async function getRecentlyPlayed(): Promise<Track[]> {
 export async function getRecentlyPlayedWithDates(): Promise<
   RecentPlayedEntry[]
 > {
-  const email = getCurrentUserEmail();
+  const email = getActiveAccountId();
   try {
     const rows = await db.recentTracks
       .where("userEmail")
@@ -385,7 +385,7 @@ export async function getRecentlyPlayedWithDates(): Promise<
  * "on repeat" / heavy rotation section. Returns [] (logged) on failure.
  */
 export async function getHeavyRotation(): Promise<Track[]> {
-  const email = getCurrentUserEmail();
+  const email = getActiveAccountId();
   try {
     // Top 10 by count straight from the [userEmail+count] index (schema v6):
     // a reversed compound range capped at 10 — never materializes the whole
@@ -415,7 +415,7 @@ export async function getRandomDiscoveries(): Promise<Track[]> {
     // Account-scoped prefix (C11): the row key is
     // `metadata_<email>_<fileId>`, so a prefix scan returns ONLY the current
     // account's rows — another account's cached titles can never surface here.
-    const prefix = metadataRowPrefix(getCurrentUserEmail());
+    const prefix = metadataRowPrefix(getActiveAccountId());
     // Key-only scan: the metadata-key prefix is applied to the primary key
     // inside IndexedDB (':id'), so building the candidate list deserializes
     // no entry payloads. The v predicate lives inside each entry value, so
@@ -475,7 +475,7 @@ export async function getRandomDiscoveries(): Promise<Track[]> {
  */
 export async function recordFolderVisit(folderId: string, folderName: string) {
   if (folderId === ROOT_FOLDER_ID) return;
-  const email = getCurrentUserEmail();
+  const email = getActiveAccountId();
   try {
     await db.transaction("rw", [db.folderVisits, db.errorLogs], async () => {
       // Compound PK [userEmail+id] (schema v7): the row is addressable by its
@@ -528,7 +528,7 @@ async function pruneFolderVisits(email: string): Promise<void> {
  * the quick-navigation row. Returns [] (logged) on failure.
  */
 export async function getMostVisitedFolders(): Promise<FolderVisitEntry[]> {
-  const email = getCurrentUserEmail();
+  const email = getActiveAccountId();
   try {
     const rows = await db.folderVisits
       .where("userEmail")

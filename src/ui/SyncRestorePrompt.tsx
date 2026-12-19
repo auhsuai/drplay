@@ -29,6 +29,8 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { captureError } from "../utils/errorLog";
+import { useActiveAccountId } from "../utils/activeAccount";
+import { isTelegramAccountId } from "../utils/accountIds";
 import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "../utils/storageKeys";
 import { probeCloudForRestore } from "../utils/sync/syncRestore";
 import { isSyncEnabled, setSyncEnabled } from "../utils/sync/syncSettings";
@@ -60,9 +62,13 @@ export interface SyncRestorePromptProps {
 export function SyncRestorePrompt({ token, visible }: SyncRestorePromptProps) {
   const { t } = useTranslation();
   const email = getCurrentUserEmail();
+  const activeAccountId = useActiveAccountId();
   // "default" is the signed-out sentinel, not an account: asking it about cloud
-  // data would be a question nobody can answer.
-  const isRealAccount = email !== "" && email !== DEFAULT_USER_EMAIL;
+  // data would be a question nobody can answer. R2 restore is Google-only.
+  const isRealAccount =
+    email !== "" &&
+    email !== DEFAULT_USER_EMAIL &&
+    !isTelegramAccountId(activeAccountId);
 
   const [candidate, setCandidate] = useState<RestoreCandidate | null>(null);
   const [isWorking, setIsWorking] = useState(false);

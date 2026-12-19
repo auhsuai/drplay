@@ -23,7 +23,7 @@ import {
 import { useAccountSyncState } from "../../../hooks/useAccountSyncState";
 import type enTranslation from "../../../locales/en/translation.json";
 import { captureError } from "../../../utils/errorLog";
-import { getCurrentUserEmail } from "../../../utils/storageKeys";
+import { getActiveAccountId } from "../../../utils/activeAccount";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import {
   getSyncMode,
@@ -312,7 +312,7 @@ export function SyncSection() {
       setIsExporting(true);
       try {
         const nowIso = new Date().toISOString();
-        const doc = await buildSyncExport(nowIso, getCurrentUserEmail());
+        const doc = await buildSyncExport(nowIso, getActiveAccountId());
         const outcome = await saveTextFile({
           suggestedName: `drplay-sync-${nowIso.slice(0, 10)}.json`,
           text: JSON.stringify(doc, null, 2),
@@ -387,7 +387,7 @@ export function SyncSection() {
       try {
         const plan = await planSyncImport(
           parsed.file,
-          getCurrentUserEmail(),
+          getActiveAccountId(),
           nowIso,
         );
         if (!isMounted()) return;
@@ -412,7 +412,7 @@ export function SyncSection() {
     setIsImporting(true);
     void (async () => {
       try {
-        const result = await applySyncImport(importPlan, getCurrentUserEmail());
+        const result = await applySyncImport(importPlan, getActiveAccountId());
         if (!isMounted()) return;
         showSuccessToast(
           t("settings.sync_import_done", {

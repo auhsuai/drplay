@@ -10,7 +10,7 @@ import {
 import { useDriveStore } from "../store/driveStore";
 import { db } from "../db/db";
 import { captureError } from "../utils/errorLog";
-import { ROOT_FOLDER_KEY, getCurrentUserEmail } from "../utils/storageKeys";
+import { ROOT_FOLDER_KEY } from "../utils/storageKeys";
 import { getActiveAccountId } from "../utils/activeAccount";
 import { readScopedValue } from "../utils/accountScopedStorage";
 import type { BreadcrumbItem } from "../types";
@@ -53,7 +53,7 @@ async function buildTrueHistory(
   let remaining = HISTORY_WALK_LIMIT;
   while (current !== rootId && current !== ROOT_FOLDER_ID && remaining > 0) {
     remaining -= 1;
-    const row = await db.files.get([getCurrentUserEmail(), current]);
+    const row = await db.files.get([getActiveAccountId(), current]);
     const realParentId = row?.parentId;
     if (!realParentId) {
       throw new Error(`history-walk-missing-parent (folderId=${current})`);
@@ -73,7 +73,7 @@ async function buildTrueHistory(
       newHistory.unshift({ id: realParentId, name: MY_DRIVE_TAB });
       break;
     }
-    const parent = await db.files.get([getCurrentUserEmail(), realParentId]);
+    const parent = await db.files.get([getActiveAccountId(), realParentId]);
     if (!parent) {
       throw new Error(`history-walk-missing-folder (folderId=${realParentId})`);
     }

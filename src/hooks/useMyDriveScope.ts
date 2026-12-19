@@ -1,6 +1,5 @@
-import { useAuthStore } from "../store/authStore";
 import { myDriveScopeKey } from "../store/driveStore";
-import { getCurrentUserEmail } from "../utils/storageKeys";
+import { useActiveAccountId } from "../utils/activeAccount";
 
 /**
  * Identity of the My Drive listing currently on screen, used as the scope of
@@ -17,7 +16,6 @@ import { getCurrentUserEmail } from "../utils/storageKeys";
  * @returns A stable string identifying this view (account + folder).
  */
 export function useMyDriveScope(folderId: string): string {
-  const storeEmail = useAuthStore((state) => state.userProfile?.email ?? "");
-  const accountEmail = storeEmail !== "" ? storeEmail : getCurrentUserEmail();
-  return myDriveScopeKey(accountEmail, folderId);
+  const accountId = useActiveAccountId();
+  return myDriveScopeKey(accountId, folderId);
 }

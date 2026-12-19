@@ -1,5 +1,9 @@
 import { captureError } from "../utils/errorLog";
-import { safeLocalStorageGet, safeLocalStorageSet } from "../utils/storageKeys";
+import { getActiveAccountId } from "../utils/activeAccount";
+import {
+  readScopedValue,
+  writeScopedValue,
+} from "../utils/accountScopedStorage";
 
 // Episode progress on the dashboard is a finite state machine with one state
 // per episode number. Side effects (localStorage + subscribers) stay outside
@@ -119,13 +123,17 @@ function parseStatusMap(raw: string | null): EpisodeStatusMap {
 }
 
 let cachedStatuses: EpisodeStatusMap | null = null;
+let cachedAccountId: string | null = null;
 const listeners = new Set<() => void>();
 
 export function getEpisodeStatusSnapshot(): EpisodeStatusMap {
-  if (cachedStatuses === null) {
+  const accountId = getActiveAccountId();
+  if (cachedStatuses === null || cachedAccountId !== accountId) {
+    cachedAccountId = accountId;
     cachedStatuses = parseStatusMap(
-      safeLocalStorageGet(
+      readScopedValue(
         EPISODE_STATUS_KEY,
+        accountId,
         "audio-editor-episode-status-read",
         LOG_SOURCE,
       ),
@@ -156,9 +164,10 @@ export function dispatchEpisodeStatus(
   if (next === current) return;
   const updated = { ...getEpisodeStatusSnapshot(), [key]: next };
   cachedStatuses = updated;
-  safeLocalStorageSet(
+  writeScopedValue(
     EPISODE_STATUS_KEY,
     JSON.stringify(updated),
+    getActiveAccountId(),
     "audio-editor-episode-status-write",
     LOG_SOURCE,
   );
@@ -170,5 +179,6 @@ export function dispatchEpisodeStatus(
 /** Test hook: forgets the cached snapshot so storage is read again. */
 export function resetEpisodeStatusStoreForTests(): void {
   cachedStatuses = null;
+  cachedAccountId = null;
   listeners.clear();
 }

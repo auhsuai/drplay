@@ -1,6 +1,8 @@
 import { del as kvDel, get as kvGet, set as kvSet } from "../db/kv";
 import { captureError } from "./errorLog";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "./storageKeys";
+import { getActiveAccountId } from "./activeAccount";
+import { isTelegramAccountId } from "./accountIds";
+import { DEFAULT_USER_EMAIL } from "./storageKeys";
 import type { PlayMode, Track } from "../types";
 
 // RC-7 persistence boundary: the three playback lanes (session localStorage /
@@ -46,27 +48,31 @@ export interface StoredPlayerSession {
 type Decoded<T> = { ok: true; value: T } | { ok: false; reason: string };
 
 // The last real account that resolved a scoped key this session. Logout
-// removes USER_EMAIL_KEY *before* clearSessionState runs, so without this the
+// removes the auth keys *before* clearSessionState runs, so without this the
 // account's scoped keys would resolve unscoped at clear time and survive.
 let lastScopedEmail: string | null = null;
 
 function resolveAccountEmail(): string | null {
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return null;
-  return email;
+  const accountId = getActiveAccountId();
+  if (!accountId || accountId === DEFAULT_USER_EMAIL) return null;
+  return accountId;
 }
 
 function scopedKey(base: string): string {
-  const email = resolveAccountEmail();
-  if (!email) return base;
-  lastScopedEmail = email;
-  return `${base}::${email}`;
+  const accountId = resolveAccountEmail();
+  if (!accountId) return base;
+  lastScopedEmail = accountId;
+  return `${base}::${accountId}`;
 }
 
 function scopedThenLegacy(base: string): string[] {
   const scoped = scopedKey(base);
   // Pre-login the scoped key IS the legacy key — never read one slot twice.
-  return scoped === base ? [base] : [scoped, base];
+  if (scoped === base) return [base];
+  // Legacy unscoped data belongs to the Google/default upgrade path; a Telegram
+  // account must never inherit it.
+  const accountId = resolveAccountEmail();
+  return isTelegramAccountId(accountId) ? [scoped] : [scoped, base];
 }
 
 function logCorrupt(message: string): void {
@@ -183,7 +189,7 @@ export async function readSession(): Promise<StoredPlayerSession | undefined> {
     { storage: "localStorage", key: scoped },
     { storage: "kv", key: scoped },
   ];
-  if (scoped !== legacy) {
+  if (scoped !== legacy && !isTelegramAccountId(resolveAccountEmail())) {
     steps.push(
       { storage: "localStorage", key: legacy },
       { storage: "kv", key: legacy },

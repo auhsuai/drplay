@@ -9,7 +9,7 @@ import { usePlayerStore } from "../../store/playerStore";
 import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
 import { captureError } from "../../utils/errorLog";
 import { showErrorToast, showSuccessToast } from "../../utils/simpleToast";
-import { getCurrentUserEmail } from "../../utils/storageKeys";
+import { getActiveAccountId } from "../../utils/activeAccount";
 import {
   sortSegments,
   validateSegmentCandidate,
@@ -254,7 +254,7 @@ export function SkipSegmentsDialog(): React.JSX.Element | null {
       } else {
         const id = target.kind === "file" ? target.trackId : target.folderId;
         try {
-          const row = await db.files.get([getCurrentUserEmail(), id]);
+          const row = await db.files.get([getActiveAccountId(), id]);
           if (requestRef.current === requestId) {
             setScopeName(row?.name ?? id);
           }

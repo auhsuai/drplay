@@ -27,6 +27,7 @@ vi.mock("../../../utils/errorLog", () => ({
 }));
 
 import { USER_EMAIL_KEY } from "../../../utils/storageKeys";
+import { useAuthStore } from "../../../store/authStore";
 import { PLAYER_COMMAND_IDS } from "../ids";
 import type { KeyBinding } from "./binding";
 import { MAX_BINDING_SLOTS } from "./override";
@@ -82,6 +83,7 @@ function setUser(email: string | null): void {
 beforeEach(() => {
   captureErrorMock.mockClear();
   localStorage.clear();
+  useAuthStore.setState({ activeAccountId: null });
   setUser(ALICE);
 });
 
@@ -134,6 +136,21 @@ describe("account scoping (decision #1)", () => {
     setUser(null);
     writeShortcutOverrides({ [MUTE]: [F9] });
     expect(localStorage.getItem(SHORTCUT_OVERRIDES_KEY)).not.toBeNull();
+    expect(readShortcutOverrides()).toEqual({ [MUTE]: [F9] });
+  });
+
+  it("scopes by activeAccountId for Telegram and never reads legacy base", () => {
+    writeRaw(SHORTCUT_OVERRIDES_KEY, currentPayload({ [MUTE]: [F9] }));
+    useAuthStore.setState({ activeAccountId: "telegram:42" });
+
+    expect(readShortcutOverrides()).toEqual({});
+    writeShortcutOverrides({ [MUTE]: [{ key: "F10" }] });
+    expect(
+      localStorage.getItem(`${SHORTCUT_OVERRIDES_KEY}::telegram:42`),
+    ).not.toBeNull();
+    expect(readShortcutOverrides()).toEqual({ [MUTE]: [{ key: "F10" }] });
+
+    useAuthStore.setState({ activeAccountId: null });
     expect(readShortcutOverrides()).toEqual({ [MUTE]: [F9] });
   });
 

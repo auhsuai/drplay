@@ -9,7 +9,7 @@ import {
 } from "../../utils/history";
 import type { RecentItem } from "./recentView";
 import { db } from "../../db/db";
-import { getCurrentUserEmail } from "../../utils/storageKeys";
+import { useActiveAccountId } from "../../utils/activeAccount";
 import { isPlayableMediaFile } from "../../utils/mediaKind";
 import { SYNC_EVENT_NAMES } from "../../utils/proSyncManager";
 import { DRIVE_FILES_CHANGED_EVENT } from "../../utils/driveConstants";
@@ -86,6 +86,7 @@ const RECENTLY_ADDED_LIMIT = 100;
 // view-layer state.
 export function useHomeData(token: string | null) {
   const { t, i18n } = useTranslation();
+  const activeAccountId = useActiveAccountId();
   // null = first load still in flight (skeleton); [] = genuinely empty.
   // Recent Items carry an optional viewDate (epoch ms): last-played for the
   // Recent Files source, modifiedTime for the Recently Added source — it
@@ -98,6 +99,17 @@ export function useHomeData(token: string | null) {
     FolderVisitEntry[] | null
   >(null);
   const [recentlyAdded, setRecentlyAdded] = useState<RecentItem[] | null>(null);
+  const [loadedAccountId, setLoadedAccountId] = useState(activeAccountId);
+  // Account switch: drop the previous account's home rows during render so the
+  // other account's data is never painted while the new reads settle.
+  if (loadedAccountId !== activeAccountId) {
+    setLoadedAccountId(activeAccountId);
+    setRecent(null);
+    setHeavy(null);
+    setDiscover(null);
+    setMostVisitedFolders(null);
+    setRecentlyAdded(null);
+  }
   // Guards the Recently Added refetch against overlapping responses:
   // a poll burst triggers overlapping fetches. Every call bumps the
   // generation and only the NEWEST call may write state — a slow stale
@@ -181,7 +193,7 @@ export function useHomeData(token: string | null) {
       const generation = ++loadGenRef.current;
       db.files
         .where("userEmail")
-        .equals(getCurrentUserEmail())
+        .equals(activeAccountId)
         .toArray()
         .then((rows) => {
           if (generation !== loadGenRef.current) return;
@@ -356,7 +368,7 @@ export function useHomeData(token: string | null) {
     // fresh closure. The ref-mutation in the cleanup is intentionally not a
     // dependency (refs are stable).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [activeAccountId]);
 
   useEffect(() => {
     // Spread without `?? []` would throw "null is not iterable" while any of

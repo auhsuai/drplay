@@ -31,6 +31,7 @@ import {
   writeSession,
 } from "./playerPersistence";
 import { USER_EMAIL_KEY } from "./storageKeys";
+import { useAuthStore } from "../store/authStore";
 import type { Track } from "../types";
 
 const SESSION_KEY = PLAYER_PERSISTENCE_KEYS.session;
@@ -56,6 +57,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   kvStore.clear();
+  useAuthStore.setState({ activeAccountId: null });
 });
 
 afterEach(() => {
@@ -111,6 +113,39 @@ describe("playerPersistence scoped round-trip (a)", () => {
     });
     expect(kvStore.get(PLAY_MODE_KEY)).toEqual({ v: 2, mode: "normal" });
     expect(localStorage.getItem(`${SESSION_KEY}::default`)).toBeNull();
+  });
+});
+
+describe("playerPersistence active account id scope (Telegram)", () => {
+  it("writes/reads ::telegram:<id> and never inherits a legacy unscoped payload", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    localStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        v: 2,
+        track: makeTrack("legacy"),
+        time: 1,
+        duration: 2,
+      }),
+    );
+    kvStore.set(QUEUE_KEY, { v: 2, tracks: [makeTrack("legacy")] });
+    useAuthStore.setState({ activeAccountId: "telegram:42" });
+
+    expect(await readSession()).toBeUndefined();
+    expect(await readQueue()).toBeUndefined();
+
+    const session = { track: makeTrack("tg1"), time: 4, duration: 30 };
+    writeSession(session);
+    await writeQueue([makeTrack("tg1")]);
+
+    expect(
+      JSON.parse(localStorage.getItem(`${SESSION_KEY}::telegram:42`) ?? "null"),
+    ).toEqual({ v: 2, ...session });
+    expect(kvStore.get(`${QUEUE_KEY}::telegram:42`)).toEqual({
+      v: 2,
+      tracks: [makeTrack("tg1")],
+    });
+    expect(localStorage.getItem(`${SESSION_KEY}::${ALICE}`)).toBeNull();
   });
 });
 

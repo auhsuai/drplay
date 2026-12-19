@@ -26,10 +26,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import i18next from "i18next";
 import { captureError } from "../../utils/errorLog";
-import {
-  DEFAULT_USER_EMAIL,
-  getCurrentUserEmail,
-} from "../../utils/storageKeys";
+import { getActiveAccountId } from "../../utils/activeAccount";
+import { isTelegramAccountId } from "../../utils/accountIds";
+import { DEFAULT_USER_EMAIL } from "../../utils/storageKeys";
 import { getValidToken } from "../../utils/tokenRefresh";
 import { scanFolderChapters } from "../../utils/chapters/folderScan";
 import type {
@@ -119,7 +118,11 @@ export function useChapterFolderScan(): ChapterFolderScan {
           setState({ status: "failed", reason: "no-token" });
           return;
         }
-        if (getCurrentUserEmail() === DEFAULT_USER_EMAIL) {
+        const accountId = getActiveAccountId();
+        if (
+          accountId === DEFAULT_USER_EMAIL ||
+          isTelegramAccountId(accountId)
+        ) {
           // The scan refuses this account itself (see `resolveRealUserEmail`),
           // so reporting it here names the real cause instead of a generic
           // "nothing scanned".

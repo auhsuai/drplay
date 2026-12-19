@@ -29,6 +29,8 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useAuthStore } from "../store/authStore";
+import { useActiveAccountId } from "../utils/activeAccount";
+import { isTelegramAccountId } from "../utils/accountIds";
 import { isSyncWorkerConfigured } from "../utils/sync/syncClient";
 import {
   isSyncCategoryEnabled,
@@ -100,6 +102,9 @@ function subscribeSyncingStore(onStoreChange: () => void): () => void {
  */
 export function useAccountSyncState(): AccountSyncState {
   const accessToken = useAuthStore((state) => state.accessToken);
+  const activeAccountId = useActiveAccountId();
+  // Manual R2 actions follow the same Telegram-active gate as the scheduler.
+  const syncToken = isTelegramAccountId(activeAccountId) ? null : accessToken;
 
   const [status, setStatus] = useState<SyncStatus>(readSyncStatus);
   /**
@@ -130,20 +135,20 @@ export function useAccountSyncState(): AccountSyncState {
   }, []);
 
   const runNow = useCallback(async (): Promise<void> => {
-    await runCycle("both", accessToken);
-  }, [accessToken]);
+    await runCycle("both", syncToken);
+  }, [syncToken]);
 
   const uploadNow = useCallback(async (): Promise<void> => {
-    await runCycle("push", accessToken);
-  }, [accessToken]);
+    await runCycle("push", syncToken);
+  }, [syncToken]);
 
   const downloadNow = useCallback(async (): Promise<void> => {
-    await runCycle("pull", accessToken);
-  }, [accessToken]);
+    await runCycle("pull", syncToken);
+  }, [syncToken]);
 
   const deleteCloud = useCallback(
-    async (): Promise<boolean> => deleteCloudDocuments(accessToken),
-    [accessToken],
+    async (): Promise<boolean> => deleteCloudDocuments(syncToken),
+    [syncToken],
   );
 
   return {

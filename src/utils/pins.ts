@@ -1,7 +1,7 @@
 import { db } from "../db/db";
 import { showErrorToast } from "./simpleToast";
 import { captureError } from "./errorLog";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "./storageKeys";
+import { getRealActiveAccountId } from "./activeAccount";
 import { isSyncEnabled } from "./sync/syncSettings";
 import i18n from "../i18n";
 
@@ -17,9 +17,7 @@ export const PINS_UPDATED_EVENT = "pins-updated";
 // during that window would hit the shared "default" bucket. Refuse the
 // sentinel: reads return empty, writes are dropped (warn + toast).
 function resolveRealUserEmail(): string | null {
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return null;
-  return email;
+  return getRealActiveAccountId();
 }
 
 // An empty/blank id is never a valid Drive item id: guard before touching the

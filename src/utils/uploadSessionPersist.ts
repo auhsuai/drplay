@@ -10,7 +10,7 @@ import {
   patchUploadSession,
   putUploadSession,
 } from "./uploadSessionStore";
-import { getCurrentUserEmail } from "./storageKeys";
+import { getActiveAccountId } from "./activeAccount";
 
 // "Persist this upload so a restart can resume it" (P5b) — the write side.
 //
@@ -81,7 +81,7 @@ export function noteUploadSession(
   lastWriteAt.set(job.id, now);
   void putUploadSession({
     uploadId: job.id,
-    userEmail: getCurrentUserEmail(),
+    userEmail: getActiveAccountId(),
     filePath: job.filePath,
     parentId: job.parentId,
     fileName: job.fileName,

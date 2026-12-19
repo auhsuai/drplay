@@ -73,7 +73,7 @@ describe("useDriveExplorer selection/pagination reset scope (Phase A)", () => {
       useDriveStore.setState({
         rootFolders: [{ id: ROOT_ID, name: "My Drive" }],
       });
-      useAuthStore.setState({ userProfile: null });
+      useAuthStore.setState({ userProfile: null, activeAccountId: null });
     });
   });
 
@@ -82,7 +82,7 @@ describe("useDriveExplorer selection/pagination reset scope (Phase A)", () => {
     await db.metadataCache.clear();
     act(() => {
       useDriveStore.setState({ rootFolders: [] });
-      useAuthStore.setState({ userProfile: null });
+      useAuthStore.setState({ userProfile: null, activeAccountId: null });
     });
   });
 
@@ -128,6 +128,7 @@ describe("useDriveExplorer selection/pagination reset scope (Phase A)", () => {
           email: "other@example.com",
           picture: "",
         },
+        activeAccountId: "other@example.com",
       });
     });
 

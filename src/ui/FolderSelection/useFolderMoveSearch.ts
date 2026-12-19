@@ -6,8 +6,7 @@ import type { SearchQueryContext } from "../../hooks/useSearchWorker";
 import { useDriveRemoteSearch } from "../../hooks/useDriveRemoteSearch";
 import { mergeSearchHits } from "../../search/mergeSearchHits";
 import { useDriveStore } from "../../store/driveStore";
-import { useAuthStore } from "../../store/authStore";
-import { getCurrentUserEmail } from "../../utils/storageKeys";
+import { useActiveAccountId } from "../../utils/activeAccount";
 import { getValidToken } from "../../utils/apiClient";
 import { showErrorToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
@@ -60,8 +59,7 @@ export function useFolderMoveSearch({
     () => rootFolders.map((root) => root.id),
     [rootFolders],
   );
-  const storeEmail = useAuthStore((s) => s.userProfile?.email ?? "");
-  const accountEmail = storeEmail !== "" ? storeEmail : getCurrentUserEmail();
+  const accountEmail = useActiveAccountId();
 
   // React "adjusting state during render" pattern (same as useFolderSearch):
   // a folder change resets the query synchronously; the mode survives.

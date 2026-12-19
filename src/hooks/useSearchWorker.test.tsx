@@ -162,7 +162,7 @@ describe("useSearchWorker", () => {
     vi.useFakeTimers({ toFake: [...FAKE_TIMERS_TOFAKE] });
     setSearchExecutorFactoryForTests(createSearchExecutor);
     resetSearchWorkerState();
-    useAuthStore.setState({ userProfile: null });
+    useAuthStore.setState({ userProfile: null, activeAccountId: null });
     vi.mocked(captureError).mockClear();
   });
 
@@ -710,6 +710,7 @@ describe("useSearchWorker", () => {
     act(() => {
       useAuthStore.setState({
         userProfile: { name: "Me", email: "me@x", picture: "" },
+        activeAccountId: "me@x",
       });
     });
     const view = renderHook(({ q }) => useSearchWorker(q, 10, DEFAULT_CTX), {
@@ -729,6 +730,7 @@ describe("useSearchWorker", () => {
     act(() => {
       useAuthStore.setState({
         userProfile: { name: "Other", email: "other@x", picture: "" },
+        activeAccountId: "other@x",
       });
     });
     // Different account = different identity: the previous owner's hits are

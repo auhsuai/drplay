@@ -1,5 +1,5 @@
 import { METADATA_KEY_PREFIX } from "./constants";
-import { getCurrentUserEmail } from "../storageKeys";
+import { getActiveAccountId } from "../activeAccount";
 
 // Account-scoped primary key for a metadataCache row (schema: `key` is the
 // table's primary key). Before this module every row was keyed `metadata_<id>`
@@ -23,15 +23,15 @@ export function metadataRowKeyFor(userEmail: string, fileId: string): string {
 }
 
 /**
- * Row key for the CURRENT account (`drplay_current_user_email`, falling back
- * to the "default" account when storage is empty/unavailable).
+ * Row key for the CURRENT active library account (Google email or
+ * `telegram:<id>`, falling back to the stored Google email, then "default").
  *
- * Worker realms have no localStorage: getCurrentUserEmail() resolves to
+ * Worker realms have no localStorage: getActiveAccountId() resolves to
  * DEFAULT_USER_EMAIL there, which is why the worker paths take the owner
  * explicitly (metadataRowKeyFor / metadataRowPrefix) instead of calling this.
  */
 export function metadataRowKey(fileId: string): string {
-  return metadataRowKeyFor(getCurrentUserEmail(), fileId);
+  return metadataRowKeyFor(getActiveAccountId(), fileId);
 }
 
 /**

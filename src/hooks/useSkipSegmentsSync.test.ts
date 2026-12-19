@@ -3,6 +3,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SKIP_SEGMENTS_CHANGED_EVENT } from "../utils/skipSegments/repository";
 import { pullSegments, pushSegments } from "../utils/skipSegments/sync";
+import { useAuthStore } from "../store/authStore";
 import {
   SEGMENT_PUSH_DEBOUNCE_MS,
   useSkipSegmentsSync,
@@ -30,6 +31,7 @@ let unmountHook: (() => void) | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: [...FAKE_TIMERS_TO_FAKE] });
+  useAuthStore.setState({ activeAccountId: null });
   mockedPullSegments.mockReset();
   mockedPullSegments.mockResolvedValue(true);
   mockedPushSegments.mockReset();
@@ -59,6 +61,21 @@ async function flushMount(): Promise<void> {
 }
 
 describe("useSkipSegmentsSync", () => {
+  it("does nothing while the active library account is Telegram", async () => {
+    useAuthStore.setState({ activeAccountId: "telegram:42" });
+    mountSync("tok");
+    await flushMount();
+
+    act(() => {
+      window.dispatchEvent(new Event(SKIP_SEGMENTS_CHANGED_EVENT));
+      window.dispatchEvent(new Event("online"));
+      vi.advanceTimersByTime(SEGMENT_PUSH_DEBOUNCE_MS * 2);
+    });
+
+    expect(mockedPullSegments).not.toHaveBeenCalled();
+    expect(mockedPushSegments).not.toHaveBeenCalled();
+  });
+
   it("does nothing at all without a token", async () => {
     mountSync(null);
     await flushMount();

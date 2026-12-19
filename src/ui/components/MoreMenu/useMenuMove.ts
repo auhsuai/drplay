@@ -5,7 +5,7 @@ import { moveFile } from "../../../utils/driveApi";
 import { db } from "../../../db/db";
 import { captureError } from "../../../utils/errorLog";
 import { showErrorToast } from "../../../utils/simpleToast";
-import { getCurrentUserEmail } from "../../../utils/storageKeys";
+import { getActiveAccountId } from "../../../utils/activeAccount";
 import { MORE_MENU_MODULE } from "./constants";
 
 interface UseMenuMoveParams {
@@ -71,7 +71,7 @@ export function useMenuMove({
       // (bulk-move). Missing keys are skipped without throwing.
       try {
         // Compound PK (schema v10): [userEmail, id].
-        await db.files.update([getCurrentUserEmail(), itemId], {
+        await db.files.update([getActiveAccountId(), itemId], {
           parentId: newParentId,
         });
       } catch (e) {

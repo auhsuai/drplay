@@ -15,13 +15,14 @@ function setAccount(email: string | null): void {
   if (email === null) {
     localStorage.removeItem(USER_EMAIL_KEY);
     act(() => {
-      useAuthStore.setState({ userProfile: null });
+      useAuthStore.setState({ userProfile: null, activeAccountId: null });
     });
     return;
   }
   act(() => {
     useAuthStore.setState({
       userProfile: { name: email, email, picture: "" },
+      activeAccountId: email,
     });
   });
   localStorage.setItem(USER_EMAIL_KEY, email);
@@ -34,7 +35,7 @@ describe("usePinnedIds (account-scoped live pins)", () => {
     localStorage.clear();
     await db.pins.clear();
     act(() => {
-      useAuthStore.setState({ userProfile: null });
+      useAuthStore.setState({ userProfile: null, activeAccountId: null });
     });
   });
 
@@ -42,7 +43,7 @@ describe("usePinnedIds (account-scoped live pins)", () => {
     await db.pins.clear();
     localStorage.clear();
     act(() => {
-      useAuthStore.setState({ userProfile: null });
+      useAuthStore.setState({ userProfile: null, activeAccountId: null });
     });
   });
 

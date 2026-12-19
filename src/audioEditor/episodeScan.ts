@@ -3,7 +3,11 @@ import { driveFetch, FOLDER_MIME } from "../utils/driveApi";
 import type { DriveFileItem } from "../utils/driveApi";
 import { PAGINATION_PAGE_SIZE } from "../utils/driveConstants";
 import { captureError } from "../utils/errorLog";
-import { safeLocalStorageGet, safeLocalStorageSet } from "../utils/storageKeys";
+import { getActiveAccountId } from "../utils/activeAccount";
+import {
+  readScopedValue,
+  writeScopedValue,
+} from "../utils/accountScopedStorage";
 
 export const DEFAULT_EPISODE_PATTERN = "(\\d+)(?!.*\\d)";
 export const EPISODE_CACHE_KEY = "drplay_audio_editor_episode_cache";
@@ -143,8 +147,9 @@ export function loadEpisodeCache(
   dubFolderId: string,
 ): EpisodeScanResult | null {
   if (!sourceFolderId || !dubFolderId) return null;
-  const raw = safeLocalStorageGet(
+  const raw = readScopedValue(
     EPISODE_CACHE_KEY,
+    getActiveAccountId(),
     "audio-editor-episode-cache-read",
     "audioEditorEpisodeScan",
   );
@@ -170,8 +175,10 @@ export function loadEpisodeCache(
 
 export function saveEpisodeCache(result: EpisodeScanResult): void {
   let existing: Record<string, EpisodeScanResult> = {};
-  const raw = safeLocalStorageGet(
+  const accountId = getActiveAccountId();
+  const raw = readScopedValue(
     EPISODE_CACHE_KEY,
+    accountId,
     "audio-editor-episode-cache-read",
     "audioEditorEpisodeScan",
   );
@@ -190,9 +197,10 @@ export function saveEpisodeCache(result: EpisodeScanResult): void {
     }
   }
   existing[folderKey(result.sourceFolderId, result.dubFolderId)] = result;
-  safeLocalStorageSet(
+  writeScopedValue(
     EPISODE_CACHE_KEY,
     JSON.stringify(existing),
+    accountId,
     "audio-editor-episode-cache-write",
     "audioEditorEpisodeScan",
   );

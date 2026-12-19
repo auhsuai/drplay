@@ -19,9 +19,10 @@
  * reported once, with counts and reasons but never with the stored text (a
  * payload can carry a user's own chord choices and must not reach the log).
  */
+import { getActiveAccountId } from "../../../utils/activeAccount";
+import { isTelegramAccountId } from "../../../utils/accountIds";
 import {
   DEFAULT_USER_EMAIL,
-  getCurrentUserEmail,
   safeLocalStorageGet,
   safeLocalStorageSet,
 } from "../../../utils/storageKeys";
@@ -55,15 +56,15 @@ const KNOWN_COMMAND_IDS: ReadonlySet<string> = new Set(
  * refusal `playerPersistence` and `skipSegments/repository` make.
  */
 function resolveAccountEmail(): string | null {
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return null;
-  return email;
+  const accountId = getActiveAccountId();
+  if (!accountId || accountId === DEFAULT_USER_EMAIL) return null;
+  return accountId;
 }
 
 function scopedKey(base: string): string {
-  const email = resolveAccountEmail();
-  if (!email) return base;
-  return `${base}::${email}`;
+  const accountId = resolveAccountEmail();
+  if (!accountId) return base;
+  return `${base}::${accountId}`;
 }
 
 /**
@@ -73,7 +74,9 @@ function scopedKey(base: string): string {
  */
 function scopedThenLegacy(base: string): readonly string[] {
   const scoped = scopedKey(base);
-  return scoped === base ? [base] : [scoped, base];
+  if (scoped === base) return [base];
+  // Legacy unscoped overrides belong to the Google/default upgrade path only.
+  return isTelegramAccountId(resolveAccountEmail()) ? [scoped] : [scoped, base];
 }
 
 /** Counts and reasons only: never the payload, never a command id list. */

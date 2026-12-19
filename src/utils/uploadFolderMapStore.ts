@@ -1,6 +1,8 @@
 import { db } from "../db/db";
 import { captureError } from "./errorLog";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "./storageKeys";
+import { getActiveAccountId } from "./activeAccount";
+import { isTelegramAccountId } from "./accountIds";
+import { DEFAULT_USER_EMAIL } from "./storageKeys";
 import { UPLOAD_SESSION_TTL_MS } from "./uploadSessionStore";
 
 // Where a folder upload's Drive-state CACHE lives (P12d).
@@ -108,6 +110,16 @@ export async function readFolderMap(
     const row = await db.kv.get(keyOf(batchId));
     const stored = parseStoredFolderMap(row?.value);
     if (stored === null) return null;
+    const currentOwner = ownerOf(getActiveAccountId());
+    // Another account's map must never be resumed by this account. Ownerless
+    // legacy rows stay usable for a real account (upgrade path) but not for
+    // the pre-login sentinel.
+    if (stored.userEmail !== OWNERLESS) {
+      if (stored.userEmail !== currentOwner) return null;
+    } else if (isTelegramAccountId(currentOwner)) {
+      // Legacy ownerless rows belong to Google/default history, never Telegram.
+      return null;
+    }
     if (Date.now() - stored.createdAt > UPLOAD_FOLDER_MAP_TTL_MS) return null;
     return stored;
   } catch (err: unknown) {
@@ -134,7 +146,7 @@ export async function persistFolderMap(
   try {
     await db.kv.put({
       key: keyOf(batchId),
-      value: { ...stored, userEmail: ownerOf(getCurrentUserEmail()) },
+      value: { ...stored, userEmail: ownerOf(getActiveAccountId()) },
     });
   } catch (err: unknown) {
     // Losing the cache must not lose the upload: the in-memory map still lets

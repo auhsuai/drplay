@@ -14,7 +14,7 @@ import { showErrorToast } from "../utils/simpleToast";
 import { createSemaphore } from "../utils/asyncLimit";
 import { t } from "i18next";
 import { captureError } from "../utils/errorLog";
-import { getCurrentUserEmail } from "../utils/storageKeys";
+import { getActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 
 // Bulk Drive ops are I/O-bound (~200-400ms per item) and driveFetch already
@@ -147,10 +147,10 @@ export function useDriveBulkOps({
                   : [currentFolderId],
               // Provisional userEmail (type-required) — the helper stamps its
               // own ownerEmail argument authoritatively.
-              userEmail: getCurrentUserEmail(),
+              userEmail: getActiveAccountId(),
             },
           ],
-          getCurrentUserEmail(),
+          getActiveAccountId(),
         );
       }
       onRefresh();
@@ -228,7 +228,7 @@ export function useDriveBulkOps({
         // succeeded for every id in deletedIds.
         try {
           // Compound PK (schema v10): delete by [userEmail, id] pairs.
-          const ownerEmail = getCurrentUserEmail();
+          const ownerEmail = getActiveAccountId();
           await db.files.bulkDelete(
             deletedIds.map((id) => [ownerEmail, id] as [string, string]),
           );
@@ -318,7 +318,7 @@ export function useDriveBulkOps({
       // update() per item); missing keys are skipped without throwing, same
       // as update(). Keys are compound [userEmail, id] pairs (schema v10).
       try {
-        const ownerEmail = getCurrentUserEmail();
+        const ownerEmail = getActiveAccountId();
         await db.files.bulkUpdate(
           movedIds.map((id) => ({
             key: [ownerEmail, id] as [string, string],

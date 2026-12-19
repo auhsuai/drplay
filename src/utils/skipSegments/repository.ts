@@ -19,7 +19,7 @@
 import { db } from "../../db/db";
 import type { SkipSegmentRow } from "../../db/db";
 import { captureError } from "../errorLog";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "../storageKeys";
+import { getRealActiveAccountId } from "../activeAccount";
 import { resolveFolderChain } from "./folderChain";
 import {
   applyChapterPrecedence,
@@ -86,9 +86,7 @@ export interface TrackSkipResolution {
  * to prevent. Refuse the sentinel: reads return empty, writes are dropped.
  */
 function resolveRealUserEmail(): string | null {
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return null;
-  return email;
+  return getRealActiveAccountId();
 }
 
 /** Name + message only: no stack, no row payload, no ids, no email. */

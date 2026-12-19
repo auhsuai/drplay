@@ -26,6 +26,7 @@ import { METADATA_LRU_KEY } from "../metadata/constants";
 import { LS_SIDEBAR_OPEN } from "../sidebarState";
 import { captureError } from "../errorLog";
 import { getActiveAccountId } from "../activeAccount";
+import { isTelegramAccountId } from "../accountIds";
 import { readScopedValue } from "../accountScopedStorage";
 import {
   DEFAULT_USER_EMAIL,
@@ -47,7 +48,6 @@ import {
   UPLOAD_STREAMS_KEY,
   USER_EMAIL_KEY,
   accountSortOptionKey,
-  getCurrentUserEmail,
   safeLocalStorageGet,
   safeLocalStorageSet,
 } from "../storageKeys";
@@ -448,9 +448,9 @@ function storageKeyFor(key: string): string {
     return accountSortOptionKey(getActiveAccountId());
   }
   if (!ACCOUNT_SCOPED_KEYS.has(key)) return key;
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return key;
-  return `${key}::${email}`;
+  const accountId = getActiveAccountId();
+  if (!accountId || accountId === DEFAULT_USER_EMAIL) return key;
+  return `${key}::${accountId}`;
 }
 
 /**
@@ -480,10 +480,10 @@ function readRawSetting(key: string): string | null {
   const scoped = storageKeyFor(key);
   const value = safeLocalStorageGet(scoped, READ_LABEL, LOG_SOURCE);
   if (value !== null) return value;
-  // Legacy/unscoped slot, exactly like `scopedThenLegacy` in the owner module.
-  return scoped === key
-    ? null
-    : safeLocalStorageGet(key, READ_LABEL, LOG_SOURCE);
+  // Legacy/unscoped slot, exactly like `scopedThenLegacy` in the owner module
+  // (never for a Telegram account).
+  if (scoped === key || isTelegramAccountId(getActiveAccountId())) return null;
+  return safeLocalStorageGet(key, READ_LABEL, LOG_SOURCE);
 }
 
 /**

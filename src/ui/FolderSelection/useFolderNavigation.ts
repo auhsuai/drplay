@@ -7,7 +7,7 @@ import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { listFolderChildren } from "../../utils/drivePagination";
 import { showErrorToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
-import { getCurrentUserEmail } from "../../utils/storageKeys";
+import { getActiveAccountId } from "../../utils/activeAccount";
 import { pruneStaleRootRows } from "../../db/pruneRootRows";
 import { isAbortError } from "../../hooks/player/utils";
 import {
@@ -68,7 +68,7 @@ export function useFolderNavigation({
     setFolders([]);
     try {
       // Per-user scoping (schema v10): only the signed-in account's folders.
-      const ownerEmail = getCurrentUserEmail();
+      const ownerEmail = getActiveAccountId();
       const dbFolders = await db.files
         .where("[userEmail+parentId]")
         .equals([ownerEmail, folderId])

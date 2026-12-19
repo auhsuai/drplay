@@ -1,8 +1,8 @@
 import { useMemo } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type PinTableRow } from "../db/db";
-import { useAuthStore } from "../store/authStore";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "../utils/storageKeys";
+import { useActiveAccountId } from "../utils/activeAccount";
+import { DEFAULT_USER_EMAIL } from "../utils/storageKeys";
 
 const EMPTY_PINNED_IDS: ReadonlySet<string> = new Set<string>();
 
@@ -14,10 +14,9 @@ const EMPTY_PINNED_IDS: ReadonlySet<string> = new Set<string>();
  * re-render automatically; no extra event listeners or mirrored state.
  */
 export function usePinnedIds(): ReadonlySet<string> {
-  // Reactive owner, same source as useDriveListing/useDriveExplorer: the auth
-  // store is live, localStorage is only the pre-hydration fallback.
-  const storeEmail = useAuthStore((s) => s.userProfile?.email ?? "");
-  const candidate = storeEmail !== "" ? storeEmail : getCurrentUserEmail();
+  // Reactive owner, same source as useDriveListing/useDriveExplorer: active
+  // library account id (Google email or telegram:<id>).
+  const candidate = useActiveAccountId();
   const accountEmail =
     candidate !== "" && candidate !== DEFAULT_USER_EMAIL ? candidate : null;
 

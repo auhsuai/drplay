@@ -5,6 +5,7 @@ import { FolderSelectionGate } from "./ui/FolderSelectionGate";
 import { TrashGate } from "./ui/TrashGate";
 import { NowPlayingOverlay } from "./ui/NowPlayingOverlay";
 import { captureError } from "./utils/errorLog";
+import { clearAllMetadataCache } from "./utils/metadata";
 import {
   ROOT_FOLDER_ID,
   MY_DRIVE_TAB,
@@ -145,6 +146,13 @@ function App() {
   // without opening the Drive folder picker).
   const googleDriveEnabled =
     accessToken !== null && !isTelegramAccountId(activeAccountId);
+
+  // In-memory metadata caches are keyed by bare fileId; drop them on active
+  // account switch so another account cannot read the previous account's mem
+  // entries before the persisted (account-scoped) rows answer.
+  useEffect(() => {
+    clearAllMetadataCache();
+  }, [activeAccountId]);
 
   // Initialize service worker; pass the access token so the SW learns it on
   // login/refresh/logout (it keeps its own in-memory copy, see useServiceWorker).

@@ -13,9 +13,8 @@ import { useDriveOnDemandFetch } from "./useDriveOnDemandFetch";
 import { useDriveSearch } from "./useDriveSearch";
 import { useDriveBulkOps } from "./useDriveBulkOps";
 import { useDriveStore } from "../store/driveStore";
-import { useAuthStore } from "../store/authStore";
 import { useMyDriveScope } from "./useMyDriveScope";
-import { getCurrentUserEmail } from "../utils/storageKeys";
+import { useActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 
 export const ITEMS_PER_PAGE = 50;
@@ -101,11 +100,10 @@ export function useDriveExplorer(
     setSelectionAnchorId(null);
   }
 
-  // Reactive owner (same source as useSearchWorker): the auth store is live,
-  // localStorage is only the pre-hydration fallback. Read BEFORE useDriveSearch
-  // because the remote half needs the account for its mirror/cache keys.
-  const storeEmail = useAuthStore((s) => s.userProfile?.email ?? "");
-  const accountEmail = storeEmail !== "" ? storeEmail : getCurrentUserEmail();
+  // Reactive owner (same source as useSearchWorker): active library account id
+  // (Google email or telegram:<id>). Read BEFORE useDriveSearch because the
+  // remote half needs the account for its mirror/cache keys.
+  const accountEmail = useActiveAccountId();
 
   const {
     searchQuery,

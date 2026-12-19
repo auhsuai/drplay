@@ -5,13 +5,12 @@ import { db } from "../db/db";
 import { useLiveQuery } from "dexie-react-hooks";
 import { metadataCache } from "../utils/metadata";
 import { stripAudioExtension } from "../utils/pathUtils";
-import { getCurrentUserEmail } from "../utils/storageKeys";
+import { useActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import { SORT_COLLATOR } from "../utils/naturalSortCollator";
 import { EMPTY_PINNED_IDS, pinGroupRank } from "../utils/pinSort";
 import { usePinnedIds } from "./usePinnedIds";
 import { useDriveStore } from "../store/driveStore";
-import { useAuthStore } from "../store/authStore";
 
 // Map.get carries the true nullability (CachedMetadata | undefined) so the
 // optional chain below is checked by the compiler instead of by comment.
@@ -109,12 +108,11 @@ export function useDriveListing({
   // the items memo cannot loop.
   const pinnedIds = usePinnedIds();
 
-  // Reactive owner (same source as useSearchWorker/useDriveExplorer): the auth
-  // store is live, localStorage is only the pre-hydration fallback. An account
-  // switch keeps `currentFolderId` unchanged, so the folder id alone can never
-  // re-scope the query — the email must be a dependency too.
-  const storeEmail = useAuthStore((s) => s.userProfile?.email ?? "");
-  const accountEmail = storeEmail !== "" ? storeEmail : getCurrentUserEmail();
+  // Reactive owner (same source as useSearchWorker/useDriveExplorer): active
+  // library account id (Google email or telegram:<id>). An account switch keeps
+  // `currentFolderId` unchanged, so the folder id alone can never re-scope the
+  // query — the account must be a dependency too.
+  const accountEmail = useActiveAccountId();
 
   // The query carries the owner it answered for: dexie-react-hooks keeps the
   // previous result in a ref across the dep change, so without this guard the

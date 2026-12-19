@@ -40,7 +40,9 @@ import { captureError } from "../errorLog";
 import { getAppConfig } from "../driveApi";
 import { updateAppConfig } from "../appConfigDoc";
 import type { AppConfigDoc } from "../appConfigDoc";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "../storageKeys";
+import { getActiveAccountId } from "../activeAccount";
+import { isTelegramAccountId } from "../accountIds";
+import { DEFAULT_USER_EMAIL } from "../storageKeys";
 import {
   SKIP_SEGMENTS_CHANGED_EVENT,
   listAllSegmentsForSync,
@@ -86,9 +88,17 @@ function classifyError(err: unknown): string {
  * exist to prevent.
  */
 function resolveSyncOwnerEmail(): string | null {
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return null;
-  return email;
+  const accountId = getActiveAccountId();
+  if (
+    !accountId ||
+    accountId === DEFAULT_USER_EMAIL ||
+    // Segments sync lives in the Google Drive config doc; Telegram-active
+    // libraries stay local and never push/pull under Google's document.
+    isTelegramAccountId(accountId)
+  ) {
+    return null;
+  }
+  return accountId;
 }
 
 /** Pure: build the document body from local rows. */

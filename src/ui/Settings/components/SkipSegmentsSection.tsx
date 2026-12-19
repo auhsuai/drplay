@@ -17,7 +17,7 @@ import {
 } from "../../components/folderDialogButtonStyles";
 import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
 import { useDriveStore } from "../../../store/driveStore";
-import { getCurrentUserEmail } from "../../../utils/storageKeys";
+import { useActiveAccountId } from "../../../utils/activeAccount";
 import { ROOT_FOLDER_ID } from "../../../utils/driveConstants";
 import type { FolderScanSummary } from "../../../utils/chapters/folderScan";
 import {
@@ -428,9 +428,15 @@ export function SkipSegmentsSection(): React.JSX.Element {
    * first render after boot and disappears only when the folder genuinely is not
    * offered any more.
    */
+  const activeAccountId = useActiveAccountId();
+  const [scopeAccountId, setScopeAccountId] = useState(activeAccountId);
   const [storedScopeId, setStoredScopeId] = useState<string | null>(() =>
-    readStoredChapterFolderId(getCurrentUserEmail()),
+    readStoredChapterFolderId(activeAccountId),
   );
+  if (scopeAccountId !== activeAccountId) {
+    setScopeAccountId(activeAccountId);
+    setStoredScopeId(readStoredChapterFolderId(activeAccountId));
+  }
   const selectedFolderId =
     storedScopeId !== null &&
     scopeFolders.some((folder) => folder.id === storedScopeId)
@@ -441,7 +447,7 @@ export function SkipSegmentsSection(): React.JSX.Element {
 
   const chooseFolder = (folderId: string): void => {
     setStoredScopeId(folderId);
-    writeChapterScopeFolder(getCurrentUserEmail(), folderId);
+    writeChapterScopeFolder(activeAccountId, folderId);
     // A new scope invalidates the previous folder's summary: it described a
     // DIFFERENT folder, and leaving it up would attribute its counts to the new
     // selection.

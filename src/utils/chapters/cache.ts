@@ -35,7 +35,7 @@
 import { db } from "../../db/db";
 import type { ChapterCacheRow } from "../../db/db";
 import { captureError } from "../errorLog";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "../storageKeys";
+import { getRealActiveAccountId } from "../activeAccount";
 import { filterChapterDtos } from "./dto";
 import type { ChapterDto } from "./types";
 
@@ -49,9 +49,7 @@ const SOURCE = "chapters/cache";
  * read/write, and the caller falls through to a live read.
  */
 function resolveRealUserEmail(): string | null {
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return null;
-  return email;
+  return getRealActiveAccountId();
 }
 
 /** Name + message only: no stack, no payload, no ids, no email. */

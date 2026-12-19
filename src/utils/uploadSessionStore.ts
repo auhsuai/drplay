@@ -1,6 +1,6 @@
 import { db, type UploadSessionRow } from "../db/db";
 import { captureError } from "./errorLog";
-import { getCurrentUserEmail } from "./storageKeys";
+import { getActiveAccountId } from "./activeAccount";
 
 // Persistence for in-flight resumable uploads (P5b).
 //
@@ -11,7 +11,7 @@ import { getCurrentUserEmail } from "./storageKeys";
 // three rules:
 //
 // 1. Account-scoped on every path. Rows are keyed by [userEmail+uploadId] and
-//    every read/write pins the CURRENT account (`getCurrentUserEmail`) instead
+//    every read/write pins the CURRENT active account (`getActiveAccountId`) instead
 //    of trusting a caller-supplied one, so a stale job object can never leak a
 //    session into the wrong account.
 // 2. Nothing throws. Callers are the scheduler's hot paths (a progress event,
@@ -42,7 +42,7 @@ function describe(err: unknown): string {
 
 /** The row's own key. Dexie compound keys are tuples, not the row object. */
 function keyOf(uploadId: string): [string, string] {
-  return [getCurrentUserEmail(), uploadId];
+  return [getActiveAccountId(), uploadId];
 }
 
 /**
@@ -54,7 +54,7 @@ export async function putUploadSession(row: UploadSessionRow): Promise<void> {
   try {
     await db.uploadSessions.put({
       ...row,
-      userEmail: getCurrentUserEmail(),
+      userEmail: getActiveAccountId(),
       updatedAt: row.updatedAt > 0 ? row.updatedAt : Date.now(),
     });
   } catch (err: unknown) {
@@ -123,7 +123,7 @@ export async function listResumableUploadSessions(): Promise<
     return rows
       .filter(
         (row) =>
-          row.userEmail === getCurrentUserEmail() && row.updatedAt > cutoff,
+          row.userEmail === getActiveAccountId() && row.updatedAt > cutoff,
       )
       .sort((a, b) => b.updatedAt - a.updatedAt);
   } catch (err: unknown) {
@@ -179,7 +179,7 @@ export async function pruneExpiredUploadSessions(): Promise<number> {
     const cutoff = Date.now() - UPLOAD_SESSION_TTL_MS;
     const expired = await db.uploadSessions
       .where("userEmail")
-      .equals(getCurrentUserEmail())
+      .equals(getActiveAccountId())
       .filter((row) => row.updatedAt <= cutoff)
       .toArray();
     if (expired.length === 0) return 0;

@@ -2,7 +2,7 @@ import type { Track } from "../types";
 import { db } from "../db/db";
 import { showErrorToast } from "./simpleToast";
 import { captureError } from "./errorLog";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "./storageKeys";
+import { getRealActiveAccountId } from "./activeAccount";
 import { isSyncEnabled } from "./sync/syncSettings";
 import i18n from "../i18n";
 
@@ -15,9 +15,7 @@ const FAV_MODULE = "favorites";
 // [userEmail+id] key exists to prevent. Refuse the sentinel: reads return
 // empty, writes are dropped (warn + user-visible toast).
 function resolveRealUserEmail(): string | null {
-  const email = getCurrentUserEmail();
-  if (!email || email === DEFAULT_USER_EMAIL) return null;
-  return email;
+  return getRealActiveAccountId();
 }
 
 // Broadcast on add/remove favorite so listeners (player bar heart, liked

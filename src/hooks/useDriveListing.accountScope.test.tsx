@@ -47,14 +47,15 @@ function setAccount(email: string | null): void {
     // reads the "default" fallback (the audit's documented logout path).
     localStorage.removeItem(USER_EMAIL_KEY);
     act(() => {
-      useAuthStore.setState({ userProfile: null });
+      useAuthStore.setState({ userProfile: null, activeAccountId: null });
     });
     return;
   }
-  // Login order mirrors useAuthProfileSync: store first, then localStorage.
+  // Login/switch order mirrors authStore: active account id + profile, then LS.
   act(() => {
     useAuthStore.setState({
       userProfile: { name: email, email, picture: "" },
+      activeAccountId: email,
     });
   });
   localStorage.setItem(USER_EMAIL_KEY, email);
@@ -81,7 +82,7 @@ describe("useDriveListing account scope (S-01)", () => {
       useDriveStore.setState({
         rootFolders: [{ id: "root", name: "My Drive" }],
       });
-      useAuthStore.setState({ userProfile: null });
+      useAuthStore.setState({ userProfile: null, activeAccountId: null });
     });
   });
 
@@ -91,7 +92,7 @@ describe("useDriveListing account scope (S-01)", () => {
     localStorage.clear();
     act(() => {
       useDriveStore.setState({ rootFolders: [] });
-      useAuthStore.setState({ userProfile: null });
+      useAuthStore.setState({ userProfile: null, activeAccountId: null });
     });
   });
 

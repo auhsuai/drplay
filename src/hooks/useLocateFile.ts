@@ -11,7 +11,7 @@ import {
 } from "../utils/driveConstants";
 import { captureError } from "../utils/errorLog";
 import { getFileName, getFileParents } from "../utils/driveFiles";
-import { getCurrentUserEmail, ROOT_FOLDER_KEY } from "../utils/storageKeys";
+import { ROOT_FOLDER_KEY } from "../utils/storageKeys";
 import { getActiveAccountId } from "../utils/activeAccount";
 import { readScopedValue } from "../utils/accountScopedStorage";
 import { useDriveStore } from "../store/driveStore";
@@ -103,7 +103,7 @@ export function useLocateFile(
           let pId: string | undefined;
           // Compound PK (schema v10): [userEmail, id].
           const folderInfo = await db.files.get([
-            getCurrentUserEmail(),
+            getActiveAccountId(),
             current,
           ]);
 
@@ -148,7 +148,7 @@ export function useLocateFile(
             break;
           }
 
-          const parentInfo = await db.files.get([getCurrentUserEmail(), pId]);
+          const parentInfo = await db.files.get([getActiveAccountId(), pId]);
           if (!parentInfo) {
             try {
               const parentName = await getFileName(accessToken, pId, signal);
@@ -214,7 +214,7 @@ export function useLocateFile(
         }
 
         if (!parentId) {
-          const fileInfo = await db.files.get([getCurrentUserEmail(), fileId]);
+          const fileInfo = await db.files.get([getActiveAccountId(), fileId]);
           if (!mounted) return;
           if (fileInfo && fileInfo.parentId) {
             parentId = fileInfo.parentId;
@@ -240,7 +240,7 @@ export function useLocateFile(
           folderName = MY_DRIVE_TAB;
         } else {
           const parentInfo = await db.files.get([
-            getCurrentUserEmail(),
+            getActiveAccountId(),
             parentId,
           ]);
           if (!mounted) return;

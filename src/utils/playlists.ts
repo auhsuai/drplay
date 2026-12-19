@@ -2,7 +2,7 @@ import { db } from "../db/db";
 import type { Track } from "../types";
 import { showErrorToast } from "./simpleToast";
 import { captureError } from "./errorLog";
-import { getCurrentUserEmail } from "./storageKeys";
+import { getActiveAccountId } from "./activeAccount";
 import { isSyncEnabled } from "./sync/syncSettings";
 import i18n from "../i18n";
 
@@ -67,7 +67,7 @@ function nextUpdatedAt(previous: number | undefined): number {
 }
 
 async function loadPlaylists(): Promise<Playlist[]> {
-  const email = getCurrentUserEmail();
+  const email = getActiveAccountId();
   const rows = await db.playlists.where("userEmail").equals(email).toArray();
   return (
     rows
@@ -103,7 +103,7 @@ export async function getPlaylists(): Promise<Playlist[]> {
 
 export async function createPlaylist(name: string): Promise<Playlist | null> {
   try {
-    const email = getCurrentUserEmail();
+    const email = getActiveAccountId();
     const now = Date.now();
     const newPlaylist: Playlist = {
       id: crypto.randomUUID(),
@@ -131,12 +131,15 @@ export async function createPlaylist(name: string): Promise<Playlist | null> {
 
 export async function deletePlaylist(id: string): Promise<void> {
   try {
+    const existing = await db.playlists.get(id);
+    // Only the active account's playlist may be deleted/tombstoned.
+    if (existing === undefined || existing.userEmail !== getActiveAccountId()) {
+      return;
+    }
     // With sync ON the row becomes a TOMBSTONE (kept, hidden from every read) so
     // the deletion can be advertised and merged; with sync OFF (the default) it
     // is really deleted, exactly as before.
     if (isSyncEnabled()) {
-      const existing = await db.playlists.get(id);
-      if (existing === undefined) return;
       await db.playlists.put({
         ...existing,
         deleted: true,
@@ -165,7 +168,7 @@ export async function updatePlaylist(
   try {
     return await db.transaction("rw", db.playlists, async () => {
       const existing = await db.playlists.get(id);
-      if (!existing) return null;
+      if (!existing || existing.userEmail !== getActiveAccountId()) return null;
       // A tombstone is a DELETED playlist: an update (e.g. a stale UI writing
       // back) must never resurrect it. The remote delete would otherwise be
       // undone by this machine on the next merge.
@@ -208,7 +211,11 @@ export async function addTrackToPlaylist(
   try {
     await db.transaction("rw", db.playlists, async () => {
       const playlist = await db.playlists.get(playlistId);
-      if (playlist && playlist.deleted !== true) {
+      if (
+        playlist &&
+        playlist.userEmail === getActiveAccountId() &&
+        playlist.deleted !== true
+      ) {
         const tracks = getPlaylistTracks(playlist) ?? [];
         if (!tracks.some((t) => t.id === track.id)) {
           tracks.push(track);
@@ -243,7 +250,11 @@ export async function removeTrackFromPlaylist(
   try {
     await db.transaction("rw", db.playlists, async () => {
       const playlist = await db.playlists.get(playlistId);
-      if (playlist && playlist.deleted !== true) {
+      if (
+        playlist &&
+        playlist.userEmail === getActiveAccountId() &&
+        playlist.deleted !== true
+      ) {
         const tracks = (getPlaylistTracks(playlist) ?? []).filter(
           (t) => t.id !== trackId,
         );
@@ -277,7 +288,11 @@ export async function removeTracksFromPlaylist(
   try {
     await db.transaction("rw", db.playlists, async () => {
       const playlist = await db.playlists.get(playlistId);
-      if (playlist && playlist.deleted !== true) {
+      if (
+        playlist &&
+        playlist.userEmail === getActiveAccountId() &&
+        playlist.deleted !== true
+      ) {
         const drop = new Set(trackIds);
         const tracks = (getPlaylistTracks(playlist) ?? []).filter(
           (t) => !drop.has(t.id),
@@ -311,8 +326,15 @@ export async function removeTracksFromPlaylist(
 export async function getPlaylistById(id: string): Promise<Playlist | null> {
   try {
     const row = await db.playlists.get(id);
-    // A tombstone is a deleted playlist: read it as absent.
-    if (!row || row.deleted === true) return null;
+    // A tombstone is a deleted playlist: read it as absent. Another account's
+    // playlist is unreachable from the active account.
+    if (
+      !row ||
+      row.deleted === true ||
+      row.userEmail !== getActiveAccountId()
+    ) {
+      return null;
+    }
     return {
       id: row.id,
       userEmail: row.userEmail,

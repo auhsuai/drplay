@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "../db/db";
 import { captureError } from "../utils/errorLog";
 import { SYNC_EVENT_NAMES } from "../utils/proSyncManager";
-import { getCurrentUserEmail } from "../utils/storageKeys";
-import { useAuthStore } from "../store/authStore";
+import { useActiveAccountId } from "../utils/activeAccount";
 import { buildSearchIndex, queryIndexWithStats } from "../search/searchEngine";
 import type { SearchHit } from "../search/searchEngine";
 import {
@@ -323,12 +322,9 @@ export function useSearchWorker(
   // the index once per page. Only the completion event refreshes.
   const syncActiveRef = useRef(false);
 
-  // Reactive owner: the auth store is the live source (written by
-  // useAuthProfileSync at the same instant as localStorage). The localStorage
-  // read is only the pre-hydration fallback; the store subscription re-renders
-  // on login/logout, which changes the identity below.
-  const storeEmail = useAuthStore((s) => s.userProfile?.email ?? "");
-  const accountEmail = storeEmail !== "" ? storeEmail : getCurrentUserEmail();
+  // Reactive owner: active library account id (Google email or telegram:<id>),
+  // falling back to the stored Google email pre-hydration.
+  const accountEmail = useActiveAccountId();
 
   const rootsKey = useMemo(
     () => [...context.rootIds].sort().join(IDENTITY_SEPARATOR),

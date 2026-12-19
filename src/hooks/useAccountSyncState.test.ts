@@ -121,7 +121,7 @@ function idleTimerCount(): number {
 beforeEach(() => {
   localStorage.clear();
   __resetSyncRunnerForTests();
-  useAuthStore.setState({ accessToken: null });
+  useAuthStore.setState({ accessToken: null, activeAccountId: null });
   vi.useFakeTimers({ toFake: [...FAKE_TIMERS_TO_FAKE] });
   vi.setSystemTime(new Date("2026-12-13T09:00:00.000Z"));
   runSyncCycleMock.mockReset();
@@ -134,11 +134,32 @@ beforeEach(() => {
 afterEach(() => {
   unmountHook?.();
   unmountHook = undefined;
+  useAuthStore.setState({ activeAccountId: null });
   __resetSyncRunnerForTests();
   vi.useRealTimers();
 });
 
 describe("useAccountSyncState — the panel does not schedule", () => {
+  it("gates the scheduler and manual buttons while Telegram is the active library", async () => {
+    enableSync("manual");
+    useAuthStore.setState({ activeAccountId: "telegram:42" });
+
+    const view = mountAppAndSettings();
+    await flush();
+    expect(cycleCount()).toBe(0);
+
+    await act(async () => {
+      await view.result.current.runNow();
+      await view.result.current.uploadNow();
+      await view.result.current.downloadNow();
+      await view.result.current.deleteCloud();
+    });
+    await flush();
+
+    expect(cycleCount()).toBe(0);
+    expect(deleteAllDocsMock).not.toHaveBeenCalled();
+  });
+
   it("1. app shell + Settings: ONE mount cycle and ONE poll, not two of each", async () => {
     enableSync();
     // `setInterval` is the settings poll: counting the CALLS is the exact "how

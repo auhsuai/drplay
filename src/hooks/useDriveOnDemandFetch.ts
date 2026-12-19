@@ -14,7 +14,8 @@ import {
   ROOT_FOLDER_ID,
   VIRTUAL_ROOT_ID,
 } from "../utils/driveConstants";
-import { getCurrentUserEmail } from "../utils/storageKeys";
+import { useActiveAccountId } from "../utils/activeAccount";
+import { isTelegramAccountId } from "../utils/accountIds";
 import { rememberTotalSizesInServiceWorker } from "../utils/swPrefetch";
 
 const DRIVE_PAGE_SIZE = 1000;
@@ -44,6 +45,7 @@ export function useDriveOnDemandFetch({
 }): void {
   const setIsLoadingTracks = useDriveStore((state) => state.setIsLoadingTracks);
   const setListingError = useDriveStore((state) => state.setListingError);
+  const activeAccountId = useActiveAccountId();
 
   // On-Demand Fetching: Kéo nóng 1 trang từ Drive nếu thư mục chưa có trong Dexie
   useEffect(() => {
@@ -54,6 +56,12 @@ export function useDriveOnDemandFetch({
       return;
     }
     if (!token || !currentFolderId || currentFolderId === "") return;
+    // Telegram library has no Google Drive mirror: never fetch Drive rows under
+    // the Telegram account id.
+    if (isTelegramAccountId(activeAccountId)) {
+      setIsLoadingTracks(false);
+      return;
+    }
 
     // Nếu có dữ liệu rồi thì fetch ngầm (không hiện spinner)
     // Nếu chưa có (dbFiles undefined hoặc = 0), hiện spinner.
@@ -72,7 +80,7 @@ export function useDriveOnDemandFetch({
         // index [userEmail+parentId], parity with useDriveListing).
         const count = await db.files
           .where("[userEmail+parentId]")
-          .equals([getCurrentUserEmail(), currentFolderId])
+          .equals([activeAccountId, currentFolderId])
           .count();
         // B12-4: set both ways. A stale TRUE from a previous (empty) folder
         // survives that run's skipped finally, so a cached folder must be able
@@ -89,7 +97,7 @@ export function useDriveOnDemandFetch({
         // Root reconciliation state: every id returned by a COMPLETE listing
         // is valid; any failed page makes the snapshot partial, so it must
         // never drive deletions.
-        const ownerEmail = getCurrentUserEmail();
+        const ownerEmail = activeAccountId;
         const seenIds = new Set<string>();
 
         while (hasMore && isMounted && !abortController.signal.aborted) {
@@ -263,5 +271,11 @@ export function useDriveOnDemandFetch({
       isMounted = false;
       abortController.abort();
     };
-  }, [currentFolderId, token, setIsLoadingTracks, setListingError]);
+  }, [
+    currentFolderId,
+    token,
+    activeAccountId,
+    setIsLoadingTracks,
+    setListingError,
+  ]);
 }

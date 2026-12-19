@@ -5,7 +5,7 @@ import { stopPlaybackIfTrack } from "../utils/stopPlayback";
 import { removeTracksByDriveIds } from "../store/queueOps";
 import { showErrorToast } from "../utils/simpleToast";
 import { captureError } from "../utils/errorLog";
-import { getCurrentUserEmail } from "../utils/storageKeys";
+import { getActiveAccountId } from "../utils/activeAccount";
 import type { DriveItem } from "../types";
 import type { TFunction } from "i18next";
 
@@ -45,7 +45,7 @@ export function useMenuDelete(t: TFunction) {
       // is already cleared from the store, so its entry goes too.
       removeTracksByDriveIds([deleteDriveItem.id]);
       // Compound PK (schema v10): [userEmail, id].
-      await db.files.delete([getCurrentUserEmail(), deleteDriveItem.id]);
+      await db.files.delete([getActiveAccountId(), deleteDriveItem.id]);
       setShowDeleteConfirm(false);
       setIsOpen(false);
       onClose?.();
