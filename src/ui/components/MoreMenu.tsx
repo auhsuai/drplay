@@ -46,6 +46,8 @@ export interface MoreMenuProps {
   onSelectMultiple?: () => void;
   isPlayerBarMode?: boolean;
   variant?: MoreMenuVariant | undefined;
+  /** True while browsing a shared root: gates Move/Delete/Download per item. */
+  sharedContext?: boolean | undefined;
   isBulkSelected?: boolean | undefined;
   onBulkMoveClick?: (() => void) | undefined;
   onBulkDeleteClick?: (() => void) | undefined;
@@ -87,6 +89,7 @@ export function MoreMenu({
   onSelectMultiple,
   isPlayerBarMode,
   variant,
+  sharedContext,
   isBulkSelected,
   onBulkMoveClick,
   onBulkDeleteClick,
@@ -251,6 +254,7 @@ export function MoreMenu({
         disableRemoveFromQueue,
         isBulkSelected,
         isQueueOpen,
+        sharedContext,
       }}
       playlists={menuPlaylists}
       close={{ setIsOpen, onClose }}

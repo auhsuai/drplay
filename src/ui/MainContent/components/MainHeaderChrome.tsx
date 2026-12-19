@@ -34,6 +34,10 @@ interface MainHeaderChromeProps {
   onBulkMoveClick: () => void;
   onBulkDeleteClick: () => void;
   onBulkDownloadClick: () => void;
+  canAddChildren: boolean;
+  canBulkMove: boolean;
+  canBulkDelete: boolean;
+  canBulkDownload: boolean;
   headerSortOption: string;
   headerOnSortChange: ((option: string) => void) | undefined;
   isSearchActive: boolean;
@@ -57,6 +61,10 @@ export function MainHeaderChrome({
   onBulkMoveClick,
   onBulkDeleteClick,
   onBulkDownloadClick,
+  canAddChildren,
+  canBulkMove,
+  canBulkDelete,
+  canBulkDownload,
   headerSortOption,
   headerOnSortChange,
   isSearchActive,
@@ -84,7 +92,7 @@ export function MainHeaderChrome({
         onSortChange={onSortChange}
         token={token}
         onNewFolderClick={onNewFolderClick}
-        showNewFolderButton={!explorer.isVirtualRoot}
+        showNewFolderButton={!explorer.isVirtualRoot && canAddChildren}
         isInitialMount={isInitialMount}
         searchInputRef={searchInputRef}
       />
@@ -102,6 +110,9 @@ export function MainHeaderChrome({
           void bulkDownload.cancelBulkDownload();
         }}
         isBulkDownloading={bulkDownload.isBulkDownloading}
+        showMove={canBulkMove}
+        showDelete={canBulkDelete}
+        showDownload={canBulkDownload}
       />
 
       {/* Trash-style sortable column header, living INSIDE the sticky

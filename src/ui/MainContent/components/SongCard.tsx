@@ -16,6 +16,8 @@ import { isVideoFile } from "../../../utils/audioQuery";
 import { MoreMenu } from "../../components/MoreMenu";
 import type { MoreMenuVariant } from "../../components/MoreMenu";
 import { PinBadge } from "../../components/PinBadge";
+import { SourceIcon } from "../../components/SourceIcon";
+import { canActOnSharedItem } from "../../../utils/rootPermissions";
 import { formatDuration } from "../utils/formatDuration";
 import {
   LIST_ACTIONS_TRACK,
@@ -65,6 +67,8 @@ interface SongCardProps {
   onSelectionClick?:
     ((id: string, modifiers: SelectionClickModifiers) => boolean) | undefined;
   hideMenu?: boolean;
+  /** True while browsing a shared root: gates play/download/menu actions. */
+  sharedContext?: boolean | undefined;
   /** True when this Drive item is pinned for the current account. */
   isPinned?: boolean | undefined;
   // Virtual root ("Root Folders") rows are navigation targets with no real
@@ -187,6 +191,7 @@ export const SongCard = React.memo(
     onEnableSelectionMode,
     onSelectionClick,
     hideMenu,
+    sharedContext = false,
     isPinned = false,
     hideColumns = false,
     menuVariant,
@@ -242,6 +247,8 @@ export const SongCard = React.memo(
       }
       const track = item.trackInfo;
       if (!track) return;
+      // Shared context: play/download requires an explicit canDownload grant.
+      if (!canActOnSharedItem(item, "canDownload", sharedContext)) return;
       // The queue entry keeps the full filename as its display title so the
       // player bar reads like the Drive row it was started from; ID3 only
       // fills the artist.
@@ -402,7 +409,11 @@ export const SongCard = React.memo(
                   className="w-full h-full object-cover"
                 />
               ) : item.isFolder ? (
-                <Folder className="w-6 h-6" fill="currentColor" />
+                item.sourceKind !== undefined ? (
+                  <SourceIcon source={item.sourceKind} className="w-6 h-6" />
+                ) : (
+                  <Folder className="w-6 h-6" fill="currentColor" />
+                )
               ) : isVideoFile(undefined, item.trackInfo?.originalName ?? "") ? (
                 <FilmIcon />
               ) : (
@@ -503,6 +514,7 @@ export const SongCard = React.memo(
                   onRefresh={onRefresh}
                   onRemoveItem={onRemoveItem}
                   variant={menuVariant}
+                  sharedContext={sharedContext}
                   forceOpen={isContextMenuOpen}
                   onClose={() => {
                     setIsContextMenuOpen(false);
@@ -530,6 +542,8 @@ export const SongCard = React.memo(
       prev.item.id === next.item.id &&
       prev.item.title === next.item.title &&
       prev.item.isFolder === next.item.isFolder &&
+      prev.item.sourceKind === next.item.sourceKind &&
+      prev.item.capabilities === next.item.capabilities &&
       prev.item.parentId === next.item.parentId &&
       prev.item.trackInfo?.id === next.item.trackInfo?.id &&
       prev.item.trackInfo?.queueItemId === next.item.trackInfo?.queueItemId &&
@@ -549,6 +563,7 @@ export const SongCard = React.memo(
       prev.isHighlighted === next.isHighlighted &&
       prev.highlightTrigger === next.highlightTrigger &&
       prev.isPinned === next.isPinned &&
+      prev.sharedContext === next.sharedContext &&
       // The top watch bar's width is derived from watchProgress alone — without
       // this check a position update (e.g. after a replay) would leave the
       // mounted card showing the stale fill.

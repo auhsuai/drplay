@@ -1882,3 +1882,118 @@ describe("SongCard pin badge overlay", () => {
     expect(screen.getByTestId("pin-badge")).toBeTruthy();
   });
 });
+
+describe("SongCard root source icon and shared-context play gating", () => {
+  it("renders the source icon inside the folder tile for virtual-root rows", () => {
+    const { container } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          isFolder: true,
+          trackInfo: undefined,
+          sourceKind: "telegram",
+        })}
+      />,
+    );
+    const icon = container.querySelector('[data-source="telegram"]');
+    expect(icon).not.toBeNull();
+    expect(icon?.getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelector(".lucide-folder")).toBeNull();
+  });
+
+  it("renders google and shared source icons for the other virtual-root rows", () => {
+    const google = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          isFolder: true,
+          trackInfo: undefined,
+          sourceKind: "google",
+        })}
+      />,
+    );
+    expect(
+      google.container.querySelector('[data-source="google"]'),
+    ).not.toBeNull();
+    cleanup();
+    const shared = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          isFolder: true,
+          trackInfo: undefined,
+          sourceKind: "shared",
+        })}
+      />,
+    );
+    expect(
+      shared.container.querySelector('[data-source="shared"]'),
+    ).not.toBeNull();
+  });
+
+  it("suppresses play in shared context when canDownload is missing or false", () => {
+    const onPlay = vi.fn();
+    const { container, rerender } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          capabilities: { canDownload: false },
+        })}
+        onPlay={onPlay}
+        sharedContext
+      />,
+    );
+    fireEvent.click(container.querySelector(".cursor-pointer") as Element);
+    fireEvent.keyDown(container.querySelector(".cursor-pointer") as Element, {
+      key: "Enter",
+    });
+    expect(onPlay).not.toHaveBeenCalled();
+
+    rerender(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          capabilities: { canDownload: true },
+        })}
+        onPlay={onPlay}
+        sharedContext
+      />,
+    );
+    fireEvent.click(container.querySelector(".cursor-pointer") as Element);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps folder navigation in shared context even without canDownload", () => {
+    const onOpenFolder = vi.fn();
+    const { container } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          id: "folder-9",
+          isFolder: true,
+          trackInfo: undefined,
+          capabilities: { canDownload: false },
+        })}
+        onOpenFolder={onOpenFolder}
+        sharedContext
+      />,
+    );
+    fireEvent.click(container.querySelector(".cursor-pointer") as Element);
+    expect(onOpenFolder).toHaveBeenCalledWith("folder-9", "My Song");
+  });
+
+  it("keeps non-shared play unchanged even when capabilities deny", () => {
+    const onPlay = vi.fn();
+    const { container } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          capabilities: { canDownload: false },
+        })}
+        onPlay={onPlay}
+      />,
+    );
+    fireEvent.click(container.querySelector(".cursor-pointer") as Element);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+});

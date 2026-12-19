@@ -3,8 +3,12 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 
+import { db } from "../../db/db";
 import { useDriveStore } from "../../store/driveStore";
+import { getActiveAccountId } from "../../utils/activeAccount";
 import { captureError } from "../../utils/errorLog";
+import { findSharedRoot } from "../../utils/rootPermissions";
+import type { RootFolder } from "../../utils/rootFolders";
 import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
 import { probeUploadPath, toUploadFileInputs } from "../../utils/uploadPicker";
 import { enqueueUploads } from "../../utils/uploadQueue";
@@ -71,6 +75,43 @@ const HOVER_PROBE_OFFSET_PX = 8;
 const NO_SCALE_FACTOR = 1;
 
 const LOG_SOURCE = "UploadDropZone";
+
+/**
+ * Shared roots are read-only for uploads unless Drive explicitly granted
+ * `canAddChildren` on the target folder. Non-shared roots keep the existing
+ * unconditional behavior. Nested shared folders fall back to denied when
+ * their row capabilities cannot be read (deny-by-default, never guess true).
+ */
+async function canUploadIntoTarget(targetFolderId: string): Promise<boolean> {
+  const state = useDriveStore.getState();
+  const rootFolders = (state.rootFolders as RootFolder[] | undefined) ?? [];
+  if (rootFolders.length === 0) return true;
+  const folderHistory =
+    (state.folderHistory as { id: string; name: string }[] | undefined) ?? [];
+  const sharedRoot = findSharedRoot(
+    state.currentFolderId,
+    folderHistory,
+    rootFolders,
+  );
+  if (sharedRoot === null) return true;
+  if (
+    targetFolderId === state.currentFolderId &&
+    targetFolderId === sharedRoot.id
+  ) {
+    return sharedRoot.capabilities?.canAddChildren === true;
+  }
+  try {
+    const row = await db.files.get([getActiveAccountId(), targetFolderId]);
+    return row?.capabilities?.canAddChildren === true;
+  } catch (err: unknown) {
+    void captureError({
+      level: "warn",
+      source: LOG_SOURCE,
+      message: `drop-capability-read-failed:${err instanceof Error || err instanceof DOMException ? err.name : "unknown"}`,
+    });
+    return false;
+  }
+}
 
 /**
  * True once the effect that owns `ref` has been cleaned up.
@@ -305,6 +346,16 @@ export function UploadDropZone({ token }: UploadDropZoneProps) {
       }
       const parentId =
         hitTestFolderId(position) ?? useDriveStore.getState().currentFolderId;
+      const uploadAllowed = await canUploadIntoTarget(parentId);
+      if (isCancelled(cancelledRef)) return;
+      if (!uploadAllowed) {
+        void captureError({
+          level: "info",
+          source: LOG_SOURCE,
+          message: "drop-ignored:upload-denied",
+        });
+        return;
+      }
 
       // A drop carries files and DIRECTORIES in one list, and the queue is
       // file-only: `stat` (through `probeUploadPath`) is the one call that says

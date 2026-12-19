@@ -208,4 +208,31 @@ describe("useDriveListing account scope (S-01)", () => {
     expect(ids(view.result.current.items)).toEqual(["a-file"]);
     view.unmount();
   });
+
+  it("F: exposes persisted capabilities and resourceKey on listing rows", async () => {
+    const capabilities = {
+      canDownload: true,
+      canEdit: false,
+      canAddChildren: false,
+      canDelete: false,
+    };
+    await db.files.bulkPut([
+      {
+        ...makeRow("shared-folder", FOLDER_ID, A_EMAIL, "Shared folder"),
+        mimeType: "application/vnd.google-apps.folder",
+        isFolder: true,
+        capabilities,
+        resourceKey: "rk-1",
+      },
+    ]);
+    setAccount(A_EMAIL);
+
+    const view = renderListing();
+    await waitFor(() => {
+      expect(ids(view.result.current.items)).toEqual(["shared-folder"]);
+    });
+    expect(view.result.current.items[0]?.capabilities).toEqual(capabilities);
+    expect(view.result.current.items[0]?.resourceKey).toBe("rk-1");
+    view.unmount();
+  });
 });

@@ -33,9 +33,11 @@ import { UploadFab } from "./UploadFab";
  */
 interface UploadSurfacesProps {
   t: TFunction;
+  /** False hides the upload bubble/panel (read-only shared folder). */
+  canUpload?: boolean;
 }
 
-export function UploadSurfaces({ t }: UploadSurfacesProps) {
+export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   const { jobs, activeCount, aggregateBytesPerSec } = useUploads();
   const [isPanelOpen, setIsPanelOpen] = useState(false);
 
@@ -53,6 +55,8 @@ export function UploadSurfaces({ t }: UploadSurfacesProps) {
       }),
     [],
   );
+
+  if (!canUpload) return null;
 
   return (
     <>

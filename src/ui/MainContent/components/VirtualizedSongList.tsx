@@ -9,6 +9,7 @@ import {
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
 import type { SelectionClickModifiers } from "../../../utils/selectionRange";
+import { canActOnSharedItem } from "../../../utils/rootPermissions";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import { SongCard } from "./SongCard";
 
@@ -65,6 +66,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onBulkDownloadClick,
   hideRowMenus = false,
   hideRowColumns = false,
+  sharedContext = false,
   restorePosition,
   onPositionChange,
   watchProgressById,
@@ -112,6 +114,8 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   // date/size, and the column header is hidden there — two "—" placeholders
   // would float with nothing above them).
   hideRowColumns?: boolean;
+  /** True while browsing a shared root: gates play/download/menu actions. */
+  sharedContext?: boolean;
   /**
    * Position captured before the previous unmount of this list (same folder
    * AND same page), restored through the virtualizer's one-shot mount options.
@@ -274,6 +278,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
     }
     const track = item.trackInfo;
     if (!track) return;
+    if (!canActOnSharedItem(item, "canDownload", sharedContext)) return;
     onPlay(track);
   };
 
@@ -441,6 +446,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                 onBulkDownloadClick={onBulkDownloadClick}
                 hideMenu={hideRowMenus}
                 hideColumns={hideRowColumns}
+                sharedContext={sharedContext}
                 isPinned={pinnedIds.has(item.id)}
                 watchProgress={watchProgressById?.get(item.id)}
               />

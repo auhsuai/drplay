@@ -32,6 +32,8 @@ interface MainContentSurfacesProps {
   handlePanelDownload: () => void;
   cancelBulkDownload: () => Promise<void>;
   cancelBulkFile: (index: number) => Promise<void>;
+  /** Shared-root capability gate for the upload bubble/panel surfaces. */
+  canUpload: boolean;
   t: TFunction;
 }
 
@@ -50,6 +52,7 @@ export function MainContentSurfaces({
   handlePanelDownload,
   cancelBulkDownload,
   cancelBulkFile,
+  canUpload,
   t,
 }: MainContentSurfacesProps) {
   return (
@@ -76,7 +79,7 @@ export function MainContentSurfaces({
           area, and it must outlive a folder change — the surfaces read the
           queue, not the listing. `t` is threaded through so the panel renders
           with the same instance the rest of this tree uses. */}
-      <UploadSurfaces t={t} />
+      <UploadSurfaces t={t} canUpload={canUpload} />
 
       <DownloadPanel
         open={isDownloadPanelOpen}

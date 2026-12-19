@@ -173,7 +173,11 @@
     "song_list": "Library",
     "col_name": "Name",
     "col_date_modified": "Date modified",
-    "col_size": "Size"
+    "col_size": "Size",
+    "source_google": "Google",
+    "source_telegram": "Telegram",
+    "source_shared": "Shared with me",
+    "service_unavailable": "This service is unavailable"
   },
   "liked_songs": {
     "title": "Liked",

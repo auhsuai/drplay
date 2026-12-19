@@ -21,6 +21,10 @@ interface SelectionToolbarProps {
   /** While a bulk download runs, the same button cancels it. */
   onBulkDownloadCancel: () => void;
   isBulkDownloading: boolean;
+  /** Shared-context capability gating: false hides the action entirely. */
+  showMove?: boolean;
+  showDelete?: boolean;
+  showDownload?: boolean;
 }
 
 export function SelectionToolbar({
@@ -34,6 +38,9 @@ export function SelectionToolbar({
   onBulkDownloadClick,
   onBulkDownloadCancel,
   isBulkDownloading,
+  showMove = true,
+  showDelete = true,
+  showDownload = true,
 }: SelectionToolbarProps) {
   const { t } = useTranslation();
 
@@ -60,45 +67,53 @@ export function SelectionToolbar({
         <span className="hidden sm:inline">{selectAllLabel}</span>
       </button>
 
-      <button
-        onClick={onBulkMoveClick}
-        aria-label={t("drive.bulk_move")}
-        disabled={selectedCount === 0 || isBulkOperating}
-        className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        <FolderOutput className="w-4 h-4" />
-        <span className="hidden sm:inline">{t("drive.bulk_move")}</span>
-      </button>
+      {showMove && (
+        <button
+          onClick={onBulkMoveClick}
+          aria-label={t("drive.bulk_move")}
+          disabled={selectedCount === 0 || isBulkOperating}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <FolderOutput className="w-4 h-4" />
+          <span className="hidden sm:inline">{t("drive.bulk_move")}</span>
+        </button>
+      )}
 
-      <button
-        onClick={isBulkDownloading ? onBulkDownloadCancel : onBulkDownloadClick}
-        aria-label={isBulkDownloading ? t("menu.cancel") : t("menu.download")}
-        disabled={selectedCount === 0 && !isBulkDownloading}
-        className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        {isBulkDownloading ? (
-          <LoaderCircle className="w-4 h-4 animate-spin" />
-        ) : (
-          <Download className="w-4 h-4" />
-        )}
-        <span className="hidden sm:inline">
-          {isBulkDownloading ? t("menu.cancel") : t("menu.download")}
-        </span>
-      </button>
+      {showDownload && (
+        <button
+          onClick={
+            isBulkDownloading ? onBulkDownloadCancel : onBulkDownloadClick
+          }
+          aria-label={isBulkDownloading ? t("menu.cancel") : t("menu.download")}
+          disabled={selectedCount === 0 && !isBulkDownloading}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {isBulkDownloading ? (
+            <LoaderCircle className="w-4 h-4 animate-spin" />
+          ) : (
+            <Download className="w-4 h-4" />
+          )}
+          <span className="hidden sm:inline">
+            {isBulkDownloading ? t("menu.cancel") : t("menu.download")}
+          </span>
+        </button>
+      )}
 
-      <button
-        onClick={onBulkDeleteClick}
-        aria-label={t("drive.delete")}
-        disabled={selectedCount === 0 || isBulkOperating}
-        className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
-      >
-        {isBulkOperating ? (
-          <LoaderCircle className="w-4 h-4 animate-spin" />
-        ) : (
-          <Trash2 className="w-4 h-4" />
-        )}
-        <span className="hidden sm:inline">{t("drive.delete")}</span>
-      </button>
+      {showDelete && (
+        <button
+          onClick={onBulkDeleteClick}
+          aria-label={t("drive.delete")}
+          disabled={selectedCount === 0 || isBulkOperating}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          {isBulkOperating ? (
+            <LoaderCircle className="w-4 h-4 animate-spin" />
+          ) : (
+            <Trash2 className="w-4 h-4" />
+          )}
+          <span className="hidden sm:inline">{t("drive.delete")}</span>
+        </button>
+      )}
     </div>
   );
 }

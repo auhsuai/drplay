@@ -26,6 +26,8 @@ interface UseLibraryCommandBridgeParams extends BlockingOverlayFlags {
   /** DEV-only pagination override; the UI pages through the same value. */
   debugTotalPages: number | null;
   listRef: RefObject<VirtualizedSongListHandle | null>;
+  /** Shared-root capability gate: canAddChildren must be true to create. */
+  canCreateFolder: boolean;
   onNewFolder: () => void;
 }
 
@@ -59,7 +61,8 @@ function applyLibraryCommand(command: LibraryCommand, state: BridgeState) {
     const canCreateFolder =
       state.token !== null &&
       !state.isVirtualRoot &&
-      !state.explorer.isSelectionMode;
+      !state.explorer.isSelectionMode &&
+      state.canCreateFolder;
     if (!canCreateFolder) return;
     state.onNewFolder();
     return;

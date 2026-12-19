@@ -183,6 +183,12 @@ export function useDriveListing({
         // Same top-level parent contract as the search mapper: here it always
         // equals the listed folder, so navigation treats it as a drill-down.
         parentId: file.parentId,
+        ...(file.capabilities !== undefined
+          ? { capabilities: file.capabilities }
+          : {}),
+        ...(file.resourceKey !== undefined
+          ? { resourceKey: file.resourceKey }
+          : {}),
         trackInfo: file.isFolder
           ? undefined
           : {

@@ -12,6 +12,7 @@ import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
 import { startFolderUpload } from "../../utils/uploadFolderBatch";
 import { UploadDropZone } from "./UploadDropZone";
 import en from "../../locales/en/translation.json";
+import type { RootFolder } from "../../utils/rootFolders";
 
 const tauri = vi.hoisted(() => ({
   /** The listener the component registered; null until its effect ran. */
@@ -30,8 +31,14 @@ vi.mock("@tauri-apps/api/webview", () => ({
   }),
 }));
 
+const storeState = vi.hoisted(() => ({
+  currentFolderId: "FOLDER-1",
+  rootFolders: [] as RootFolder[],
+  folderHistory: [] as { id: string; name: string }[],
+}));
+
 vi.mock("../../store/driveStore", () => ({
-  useDriveStore: { getState: () => ({ currentFolderId: "FOLDER-1" }) },
+  useDriveStore: { getState: () => storeState },
 }));
 
 vi.mock("../../utils/uploadPicker", () => ({
@@ -222,6 +229,9 @@ let dropHost: HTMLDivElement | null = null;
 let dropRegion: HTMLDivElement | null = null;
 
 beforeEach(() => {
+  storeState.currentFolderId = "FOLDER-1";
+  storeState.rootFolders = [];
+  storeState.folderHistory = [];
   tauri.handler = null;
   tauri.registered = 0;
   tauri.unlisten.mockClear();
@@ -468,6 +478,80 @@ describe("UploadDropZone", () => {
     );
     // The overlay is gone the moment the drop lands.
     expect(screen.queryByTestId("upload-drop-overlay")).toBeNull();
+  });
+
+  it("ignores a dropped file when the open folder is a read-only shared root", async () => {
+    storeState.currentFolderId = "SHARED-ROOT";
+    storeState.rootFolders = [
+      {
+        id: "SHARED-ROOT",
+        name: "Shared",
+        source: "shared",
+        capabilities: {
+          canDownload: true,
+          canEdit: false,
+          canAddChildren: false,
+          canDelete: false,
+        },
+      },
+    ];
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", ["C:\\music\\a.mp3", FOLDER_PATH]));
+    });
+    await flush();
+
+    expect(probeUploadPath).not.toHaveBeenCalled();
+    expect(enqueueUploads).not.toHaveBeenCalled();
+    expect(startFolderUpload).not.toHaveBeenCalled();
+  });
+
+  it("ignores a dropped file when a shared root has no capabilities at all", async () => {
+    storeState.currentFolderId = "SHARED-ROOT";
+    storeState.rootFolders = [
+      { id: "SHARED-ROOT", name: "Shared", source: "shared" },
+    ];
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", ["C:\\music\\a.mp3"]));
+    });
+    await flush();
+
+    expect(enqueueUploads).not.toHaveBeenCalled();
+  });
+
+  it("enqueues into a shared root when canAddChildren is explicitly true", async () => {
+    storeState.currentFolderId = "SHARED-ROOT";
+    storeState.rootFolders = [
+      {
+        id: "SHARED-ROOT",
+        name: "Shared",
+        source: "shared",
+        capabilities: { canAddChildren: true },
+      },
+    ];
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", ["C:\\music\\a.mp3"]));
+    });
+    await flush();
+
+    expect(enqueueUploads).toHaveBeenCalledWith(
+      [input("C:\\music\\a.mp3")],
+      "SHARED-ROOT",
+    );
   });
 
   it("uploads into a hovered folder card instead of the open folder", async () => {

@@ -10,6 +10,7 @@ import {
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
+import { canActOnSharedItem } from "../../../utils/rootPermissions";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -36,6 +37,8 @@ interface DefaultMenuItemsProps {
   openDeleteConfirm: (item: DriveItem) => void;
   setIsOpen: (open: boolean) => void;
   onClose?: (() => void) | undefined;
+  /** True in a shared root: Move/Delete/Download require item capability true. */
+  sharedContext?: boolean | undefined;
   onSelectMultiple?: (() => void) | undefined;
   isBulkSelected?: boolean | undefined;
   onBulkMoveClick?: (() => void) | undefined;
@@ -59,6 +62,7 @@ export function DefaultMenuItems({
   openDeleteConfirm,
   setIsOpen,
   onClose,
+  sharedContext = false,
   onSelectMultiple,
   isBulkSelected,
   onBulkMoveClick,
@@ -73,6 +77,13 @@ export function DefaultMenuItems({
   // are the same value, so this must stay ONE row, never two.
   const copyLinkId = driveItem?.id ?? track?.id;
   const copyLinkIsFolder = driveItem?.isFolder ?? false;
+  const canMove = canActOnSharedItem(driveItem, "canEdit", sharedContext);
+  const canDelete = canActOnSharedItem(driveItem, "canDelete", sharedContext);
+  const canDownload = canActOnSharedItem(
+    driveItem,
+    "canDownload",
+    sharedContext,
+  );
 
   return (
     <>
@@ -113,23 +124,25 @@ export function DefaultMenuItems({
             }
             truncateLabel={false}
           />
-          <MoreMenuItem
-            icon={FolderOutput}
-            label={t("drive.move_to")}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (isBulkSelected && onBulkMoveClick) {
-                setIsOpen(false);
-                onClose?.();
-                onBulkMoveClick();
-              } else {
-                setShowMoveScreen(true);
-                setIsOpen(false);
-                onClose?.();
-              }
-            }}
-            className={MENU_ITEM_BASE_CLASS}
-          />
+          {canMove && (
+            <MoreMenuItem
+              icon={FolderOutput}
+              label={t("drive.move_to")}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isBulkSelected && onBulkMoveClick) {
+                  setIsOpen(false);
+                  onClose?.();
+                  onBulkMoveClick();
+                } else {
+                  setShowMoveScreen(true);
+                  setIsOpen(false);
+                  onClose?.();
+                }
+              }}
+              className={MENU_ITEM_BASE_CLASS}
+            />
+          )}
           {/* One row, two scopes: a folder row edits the folder subtree (and
               every file inside it inherits), a file row edits just that file.
               The dialog resolves the display name from the store, so only the
@@ -149,27 +162,29 @@ export function DefaultMenuItems({
             }}
             className={MENU_ITEM_BASE_CLASS}
           />
-          <MoreMenuItem
-            icon={Trash2}
-            label={t("drive.delete")}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (isBulkSelected && onBulkDeleteClick) {
-                setIsOpen(false);
-                onClose?.();
-                onBulkDeleteClick();
-              } else {
-                openDeleteConfirm(driveItem);
-                setIsOpen(false);
-                onClose?.();
-              }
-            }}
-            className={MENU_ITEM_DELETE_CLASS}
-          />
+          {canDelete && (
+            <MoreMenuItem
+              icon={Trash2}
+              label={t("drive.delete")}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (isBulkSelected && onBulkDeleteClick) {
+                  setIsOpen(false);
+                  onClose?.();
+                  onBulkDeleteClick();
+                } else {
+                  openDeleteConfirm(driveItem);
+                  setIsOpen(false);
+                  onClose?.();
+                }
+              }}
+              className={MENU_ITEM_DELETE_CLASS}
+            />
+          )}
         </>
       )}
 
-      {track && (
+      {track && canDownload && (
         <MoreMenuItem
           icon={Download}
           label={t("menu.download")}

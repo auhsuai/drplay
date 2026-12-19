@@ -1649,3 +1649,91 @@ describe("MoreMenu popup positioning clamps to viewport (P1)", () => {
     expect(menu.style.top).toBe("100px");
   });
 });
+
+describe("MoreMenu shared-context capability gating", () => {
+  it("hides Move to, Delete and Download in shared context when item capabilities are missing", () => {
+    render(
+      <MoreMenu
+        track={makeTrack()}
+        driveItem={makeDriveItem()}
+        token="tok"
+        sharedContext
+      />,
+    );
+    openTrigger();
+    expect(menuItemNames().sort()).toEqual([
+      "Add to playlist",
+      "Add to queue",
+      "Copy link",
+      "Pin to top",
+      "Select multiple items",
+      "Skip segments…",
+    ]);
+  });
+
+  it("shows only the actions whose item capability is explicitly true in shared context", () => {
+    render(
+      <MoreMenu
+        track={makeTrack()}
+        driveItem={makeDriveItem({
+          capabilities: { canEdit: true, canDelete: false, canDownload: false },
+        })}
+        token="tok"
+        sharedContext
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Move to…" }),
+    ).not.toBeNull();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Delete" }),
+    ).toBeNull();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Download file" }),
+    ).toBeNull();
+    cleanup();
+
+    render(
+      <MoreMenu
+        track={makeTrack()}
+        driveItem={makeDriveItem({
+          capabilities: { canEdit: false, canDelete: true, canDownload: true },
+        })}
+        token="tok"
+        sharedContext
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Move to…" }),
+    ).toBeNull();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Delete" }),
+    ).not.toBeNull();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Download file" }),
+    ).not.toBeNull();
+  });
+
+  it("keeps all default actions outside shared context even when item capabilities are false", () => {
+    render(
+      <MoreMenu
+        track={makeTrack()}
+        driveItem={makeDriveItem({
+          capabilities: {
+            canEdit: false,
+            canDelete: false,
+            canDownload: false,
+          },
+        })}
+        token="tok"
+      />,
+    );
+    openTrigger();
+    const names = menuItemNames();
+    expect(names).toContain("Move to…");
+    expect(names).toContain("Delete");
+    expect(names).toContain("Download file");
+  });
+});

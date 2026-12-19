@@ -31,8 +31,12 @@ import { useHighlightScroll } from "./hooks/useHighlightScroll";
 import { useMainContentKeyboard } from "./hooks/useMainContentKeyboard";
 import { useLibraryCommandBridge } from "./hooks/useLibraryCommandBridge";
 import { useWatchBarProgress } from "./hooks/watchBarProgress";
+import { useCurrentFolderPermissions } from "../../hooks/useCurrentFolderPermissions";
+import { canApplySelectionAction } from "../../utils/rootPermissions";
+import type { RootSource } from "../../utils/rootFolders";
 
 import { MainHeaderChrome } from "./components/MainHeaderChrome";
+import { RootSourceFilterBar } from "./components/RootSourceFilterBar";
 import { PaginationControls } from "./components/PaginationControls";
 import { SkeletonRowList } from "../components/Skeleton";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
@@ -120,6 +124,60 @@ export const MainContent = React.memo(function MainContent({
     sortOption,
   );
   const isVirtualRoot = explorer.isVirtualRoot;
+
+  // Shared-root capability gating (non-shared roots stay unrestricted).
+  const permissions = useCurrentFolderPermissions(
+    currentFolderId,
+    folderHistory,
+  );
+  const canBulkMoveSelection = canApplySelectionAction(
+    permissions,
+    "canEdit",
+    explorer.selectedIds,
+    explorer.filteredItems,
+  );
+  const canBulkDeleteSelection = canApplySelectionAction(
+    permissions,
+    "canDelete",
+    explorer.selectedIds,
+    explorer.filteredItems,
+  );
+  const canBulkDownloadSelection = canApplySelectionAction(
+    permissions,
+    "canDownload",
+    explorer.selectedIds,
+    explorer.filteredItems,
+  );
+  // Latest-ref mirror for the stable bulk callbacks: SongCard's memo
+  // comparator ignores callback props, so a mounted card can hold an older
+  // callback after the selection/capabilities change. Same trap as
+  // playContextRef below — the guard must read the CURRENT permission.
+  const bulkPermissionRef = useRef({
+    move: canBulkMoveSelection,
+    delete: canBulkDeleteSelection,
+    download: canBulkDownloadSelection,
+  });
+  useEffect(() => {
+    bulkPermissionRef.current = {
+      move: canBulkMoveSelection,
+      delete: canBulkDeleteSelection,
+      download: canBulkDownloadSelection,
+    };
+  });
+
+  // Display-only source filter for the virtual root (never persisted).
+  const [sourceFilter, setSourceFilter] = React.useState<RootSource | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!isVirtualRoot) setSourceFilter(null);
+  }, [isVirtualRoot]);
+  const displayedItems = React.useMemo(() => {
+    if (!isVirtualRoot || sourceFilter === null) return explorer.currentItems;
+    return explorer.currentItems.filter(
+      (item) => (item.sourceKind ?? "google") === sourceFilter,
+    );
+  }, [explorer.currentItems, isVirtualRoot, sourceFilter]);
 
   // Watch bar for the listing: ONE bulk IDB read for the whole page (the hook
   // keys on the id set, so liveQuery churn does not re-read), gated by the My
@@ -280,7 +338,9 @@ export const MainContent = React.memo(function MainContent({
     showBulkDeleteConfirm,
     isNowPlayingOpen,
     listRef: virtualizedListRef,
+    canCreateFolder: permissions.canAddChildren,
     onNewFolder: () => {
+      if (!permissions.canAddChildren) return;
       setShowNewFolderModal(true);
     },
   });
@@ -314,9 +374,11 @@ export const MainContent = React.memo(function MainContent({
   }, []);
 
   const handleBulkMoveClick = useCallback(() => {
+    if (!bulkPermissionRef.current.move) return;
     setShowBulkMoveScreen(true);
   }, []);
   const handleBulkDeleteClick = useCallback(() => {
+    if (!bulkPermissionRef.current.delete) return;
     setShowBulkDeleteConfirm(true);
   }, []);
 
@@ -366,6 +428,7 @@ export const MainContent = React.memo(function MainContent({
   // tree) instead of starting the download blind. While a job runs, the
   // panel just reopens onto the live job — no re-scan.
   const openDownloadPanel = useCallback(() => {
+    if (!bulkPermissionRef.current.download) return;
     if (bulkDownloadRef.current.isBulkDownloading) {
       setIsDownloadPanelOpen(true);
       return;
@@ -528,6 +591,7 @@ export const MainContent = React.memo(function MainContent({
               setShowBulkMoveScreen(false);
             }}
             onSelectFolder={(destId) => {
+              if (!bulkPermissionRef.current.move) return;
               void explorer.handleBulkMove(destId, () => {
                 setShowBulkMoveScreen(false);
               });
@@ -550,6 +614,7 @@ export const MainContent = React.memo(function MainContent({
           onSortChange={onSortChange}
           token={token}
           onNewFolderClick={() => {
+            if (!permissions.canAddChildren) return;
             setShowNewFolderModal(true);
           }}
           isInitialMount={isInitialMount}
@@ -557,6 +622,10 @@ export const MainContent = React.memo(function MainContent({
           onBulkMoveClick={handleBulkMoveClick}
           onBulkDeleteClick={handleBulkDeleteClick}
           onBulkDownloadClick={handleBulkDownloadClick}
+          canAddChildren={permissions.canAddChildren}
+          canBulkMove={canBulkMoveSelection}
+          canBulkDelete={canBulkDeleteSelection}
+          canBulkDownload={canBulkDownloadSelection}
           headerSortOption={headerSortOption}
           headerOnSortChange={headerOnSortChange}
           isSearchActive={isSearchActive}
@@ -650,7 +719,7 @@ export const MainContent = React.memo(function MainContent({
               <VirtualizedSongList
                 ref={virtualizedListRef}
                 scrollElementRef={mainRef}
-                items={explorer.currentItems}
+                items={displayedItems}
                 onPlay={handlePlay}
                 onOpenFolder={onOpenFolder}
                 token={token}
@@ -675,6 +744,7 @@ export const MainContent = React.memo(function MainContent({
                 onBulkDownloadClick={handleBulkDownloadClick}
                 hideRowMenus={isVirtualRoot}
                 hideRowColumns={isVirtualRoot}
+                sharedContext={permissions.isSharedContext}
               />
 
               <div
@@ -702,6 +772,7 @@ export const MainContent = React.memo(function MainContent({
             setShowBulkDeleteConfirm(false);
           }}
           onConfirm={() => {
+            if (!bulkPermissionRef.current.delete) return;
             void explorer.handleBulkDelete(() => {
               setShowBulkDeleteConfirm(false);
             });
@@ -727,6 +798,7 @@ export const MainContent = React.memo(function MainContent({
             setShowNewFolderModal(false);
           }}
           onCreate={(name) => {
+            if (!permissions.canAddChildren) return;
             void explorer.handleCreateFolder(name, () => {
               setShowNewFolderModal(false);
             });
@@ -734,6 +806,15 @@ export const MainContent = React.memo(function MainContent({
           isCreating={explorer.isCreatingFolder}
         />
       </main>
+
+      {isVirtualRoot && (
+        <RootSourceFilterBar
+          activeSource={sourceFilter}
+          onToggleSource={(source) => {
+            setSourceFilter((prev) => (prev === source ? null : source));
+          }}
+        />
+      )}
 
       <MainContentSurfaces
         isDownloadPanelOpen={isDownloadPanelOpen}
@@ -750,6 +831,7 @@ export const MainContent = React.memo(function MainContent({
         handlePanelDownload={handlePanelDownload}
         cancelBulkDownload={bulkDownload.cancelBulkDownload}
         cancelBulkFile={bulkDownload.cancelBulkFile}
+        canUpload={permissions.canAddChildren}
         t={t}
       />
     </div>

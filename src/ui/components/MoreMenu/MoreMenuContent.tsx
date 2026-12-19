@@ -62,6 +62,7 @@ interface MoreMenuFlags {
   disableRemoveFromQueue?: boolean | undefined;
   isBulkSelected?: boolean | undefined;
   isQueueOpen?: boolean | undefined;
+  sharedContext?: boolean | undefined;
 }
 
 interface MoreMenuCloseHandlers {
@@ -122,6 +123,7 @@ export function MoreMenuContent({
     disableRemoveFromQueue,
     isBulkSelected,
     isQueueOpen,
+    sharedContext,
   } = flags;
   const { setIsOpen, onClose } = close;
 
@@ -192,6 +194,7 @@ export function MoreMenuContent({
           openDeleteConfirm={openDeleteConfirm}
           setIsOpen={setIsOpen}
           onClose={onClose}
+          sharedContext={sharedContext}
           onSelectMultiple={onSelectMultiple}
           isBulkSelected={isBulkSelected}
           onBulkMoveClick={onBulkMoveClick}

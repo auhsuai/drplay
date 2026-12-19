@@ -218,6 +218,18 @@ describe("UploadSurfaces", () => {
     expect(screen.getByTestId("history-dup").textContent).toBe("skipped");
   });
 
+  it("renders no upload surface when uploads are not allowed in this folder", () => {
+    store.jobs = [job({ id: "run", status: "uploading" })];
+    store.activeCount = 1;
+    render(<UploadSurfaces t={t} canUpload={false} />);
+    expect(screen.queryByTestId("upload-fab")).toBeNull();
+
+    act(() => {
+      requestUploadPanel();
+    });
+    expect(screen.queryByTestId("upload-panel-open")).toBeNull();
+  });
+
   it("mounts the conflict dialog host: nothing while idle, modal while a batch is active", () => {
     render(<UploadSurfaces t={t} />);
     expect(screen.queryByRole("dialog")).toBeNull();
