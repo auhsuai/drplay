@@ -120,6 +120,15 @@
     "config_unavailable_body": "Không tải được danh sách thư mục gốc từ Google Drive. Kiểm tra kết nối rồi thử lại nhé.",
     "config_unavailable_retry": "Thử lại"
   },
+  "shared_folder": {
+    "title": "Thêm thư mục được chia sẻ",
+    "mode_link": "Liên kết",
+    "mode_path": "Chọn đường dẫn",
+    "link_placeholder": "Dán liên kết thư mục",
+    "link_valid": "Đã tìm thấy thư mục",
+    "path_loading": "Đang tải…",
+    "path_empty": "Không có thư mục được chia sẻ"
+  },
   "home": {
     "good_morning": "Chào buổi sáng",
     "good_afternoon": "Chào buổi chiều",

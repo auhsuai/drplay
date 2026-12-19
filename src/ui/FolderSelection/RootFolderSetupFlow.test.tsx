@@ -12,6 +12,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RootFolderSetupFlow } from "./RootFolderSetupFlow";
 import type { RootFolder } from "../../utils/rootFolders";
+import { useAuthStore } from "../../store/authStore";
 import en from "../../locales/en/translation.json";
 
 vi.mock("react-i18next", () => {
@@ -87,7 +88,35 @@ vi.mock("./FolderSelectionScreen", () => ({
 
 vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
+vi.mock("./SharedFolderDialog", () => ({
+  SharedFolderDialog: (props: {
+    onConfirm: (root: RootFolder) => void;
+    onCancel: () => void;
+  }) => (
+    <div data-testid="shared-dialog-stub">
+      <button
+        type="button"
+        onClick={() => {
+          props.onConfirm({
+            id: "shared-1",
+            name: "Shared One",
+            source: "shared",
+            resourceKey: "rk-1",
+            capabilities: { canDownload: true },
+          });
+        }}
+      >
+        shared-confirm
+      </button>
+      <button type="button" onClick={props.onCancel}>
+        shared-cancel
+      </button>
+    </div>
+  ),
+}));
+
 const enText = en.folder_selection;
+const enSource = en.drive;
 
 const onCommit = vi.fn<(roots: RootFolder[]) => Promise<boolean>>();
 const onDone = vi.fn();
@@ -98,6 +127,7 @@ beforeEach(() => {
   onCommit.mockResolvedValue(true);
   onDone.mockReset();
   onCancel.mockReset();
+  useAuthStore.setState({ googleConnected: true, telegramConnected: false });
 });
 
 afterEach(() => {
@@ -134,8 +164,22 @@ function missingSlotButton(index: number): HTMLElement | null {
   });
 }
 
+function sourceTypePicker(): HTMLElement | null {
+  return screen.queryByTestId("source-type-picker");
+}
+
+function sourceCard(source: "google" | "telegram" | "shared"): HTMLElement {
+  return screen.getByTestId(`source-type-card-${source}`);
+}
+
+function chooseGoogleType() {
+  expect(sourceTypePicker()).toBeTruthy();
+  fireEvent.click(sourceCard("google"));
+}
+
 function pickIntoSlot(index: number, folderId: string) {
   fireEvent.click(slotButton(index));
+  chooseGoogleType();
   expect(screen.getByTestId("picker-stub")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: `pick-${folderId}` }));
   expect(screen.queryByTestId("picker-stub")).toBeNull();
@@ -245,6 +289,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expectNoSetupControls();
 
     fireEvent.click(slotButton(1));
+    chooseGoogleType();
     expect(
       screen
         .getByTestId("picker-stub")
@@ -334,6 +379,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.getByRole("button", { name: enText.cancel })).toBeTruthy();
 
     fireEvent.click(slotButton(1));
+    chooseGoogleType();
     expect(
       screen
         .getByTestId("picker-stub")
@@ -391,14 +437,22 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.getByRole("button", { name: enText.cancel })).toBeTruthy();
     expect(addRootButton()).toBeTruthy();
 
-    // Row click and Refresh share the same staged slot picker.
+    // Row click and Refresh both go through the source type picker to the
+    // same staged slot picker.
     fireEvent.click(slotButton(1));
+    expect(sourceTypePicker()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: enText.cancel }));
+    expect(sourceTypePicker()).toBeNull();
+    expect(screen.getByText("Only")).toBeTruthy();
+    fireEvent.click(slotButton(1));
+    chooseGoogleType();
     expect(screen.getByTestId("picker-stub")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "picker-cancel" }));
     expect(screen.queryByTestId("picker-stub")).toBeNull();
     expect(screen.getByText("Only")).toBeTruthy();
 
     fireEvent.click(changeButton());
+    chooseGoogleType();
     expect(
       screen
         .getByTestId("picker-stub")
@@ -463,6 +517,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
 
     pickIntoSlot(1, "id-1");
     fireEvent.click(slotButton(2));
+    chooseGoogleType();
     fireEvent.click(screen.getByRole("button", { name: "picker-cancel" }));
 
     expect(screen.queryByTestId("picker-stub")).toBeNull();
@@ -617,6 +672,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect((add as HTMLElement).parentElement?.className).toContain("ml-4");
 
     fireEvent.click(add as HTMLElement);
+    chooseGoogleType();
     expect(
       screen
         .getByTestId("picker-stub")
@@ -642,6 +698,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     enterEditMode();
 
     fireEvent.click(addRootButton() as HTMLElement);
+    chooseGoogleType();
     fireEvent.click(screen.getByRole("button", { name: "picker-cancel" }));
 
     expect(screen.queryByTestId("picker-stub")).toBeNull();
@@ -656,6 +713,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     enterEditMode();
 
     fireEvent.click(addRootButton() as HTMLElement);
+    chooseGoogleType();
     fireEvent.click(screen.getByRole("button", { name: "pick-id-1" }));
 
     expect(slotButtons()).toHaveLength(2);
@@ -683,6 +741,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     enterEditMode();
 
     fireEvent.click(addRootButton() as HTMLElement);
+    chooseGoogleType();
     fireEvent.click(screen.getByRole("button", { name: "pick-id-2" }));
 
     expect(slotButtons()).toHaveLength(2);
@@ -811,6 +870,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     );
 
     fireEvent.click(changeButton());
+    chooseGoogleType();
     expect(
       screen
         .getByTestId("picker-stub")
@@ -868,6 +928,143 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     fireEvent.keyDown(window, { key: "Escape" });
 
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("(25) the type picker shows all three sources in order on add and edit/change; cancel keeps the draft", () => {
+    renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
+    enterEditMode();
+
+    fireEvent.click(addRootButton() as HTMLElement);
+    expect(sourceTypePicker()).toBeTruthy();
+    expect(
+      Array.from(sourceTypePicker()?.querySelectorAll("[data-testid]") ?? [])
+        .map((node) => node.getAttribute("data-testid"))
+        .filter((id) => id?.startsWith("source-type-card-")),
+    ).toEqual([
+      "source-type-card-google",
+      "source-type-card-telegram",
+      "source-type-card-shared",
+    ]);
+    expect(sourceCard("google").textContent).toContain(enSource.source_google);
+    expect(sourceCard("telegram").textContent).toContain(
+      enSource.source_telegram,
+    );
+    expect(sourceCard("shared").textContent).toContain(enSource.source_shared);
+
+    fireEvent.click(screen.getByRole("button", { name: enText.cancel }));
+    expect(sourceTypePicker()).toBeNull();
+    expect(screen.getByText("Root A")).toBeTruthy();
+    expect(flowConfirmButton()).toBeEnabled();
+
+    fireEvent.click(changeButton());
+    expect(sourceTypePicker()).toBeTruthy();
+    expect(sourceCard("google")).toBeTruthy();
+    expect(sourceCard("telegram")).toBeTruthy();
+    expect(sourceCard("shared")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: enText.cancel }));
+    expect(sourceTypePicker()).toBeNull();
+    expect(screen.getByText("Root A")).toBeTruthy();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("(26) unavailable sources are dimmed, labelled, have hover lift and ignore clicks/keys", () => {
+    useAuthStore.setState({ googleConnected: false, telegramConnected: false });
+    renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+
+    for (const source of ["google", "telegram", "shared"] as const) {
+      const card = sourceCard(source);
+      expect(card.getAttribute("aria-disabled")).toBe("true");
+      expect(card.className).toContain("cursor-not-allowed");
+      expect(card.className).toContain("opacity-50");
+      expect(card.className).toContain("group-hover:-translate-y-1");
+      expect(card.textContent).toContain(enSource.service_unavailable);
+    }
+
+    fireEvent.click(sourceCard("google"));
+    fireEvent.click(sourceCard("shared"));
+    fireEvent.keyDown(sourceCard("google"), { key: "Enter" });
+    expect(sourceTypePicker()).toBeTruthy();
+    expect(screen.queryByTestId("picker-stub")).toBeNull();
+    expect(screen.queryByTestId("shared-dialog-stub")).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("(27) available sources have no unavailable text; Telegram click is a no-op", () => {
+    useAuthStore.setState({ googleConnected: true, telegramConnected: true });
+    renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+
+    for (const source of ["google", "telegram", "shared"] as const) {
+      const card = sourceCard(source);
+      expect(card.getAttribute("aria-disabled")).toBeNull();
+      expect(card.className).not.toContain("cursor-not-allowed");
+      expect(card.textContent).not.toContain(enSource.service_unavailable);
+    }
+
+    fireEvent.click(sourceCard("telegram"));
+    expect(sourceTypePicker()).toBeTruthy();
+    expect(screen.queryByTestId("picker-stub")).toBeNull();
+    expect(screen.queryByTestId("shared-dialog-stub")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: enText.cancel }));
+    expect(screen.getByText("Root A")).toBeTruthy();
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("(28) shared card opens the shared dialog; confirmed root stages fields and commits them", async () => {
+    renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+    fireEvent.click(sourceCard("shared"));
+
+    expect(screen.getByTestId("shared-dialog-stub")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "shared-confirm" }));
+
+    expect(screen.queryByTestId("shared-dialog-stub")).toBeNull();
+    expect(sourceTypePicker()).toBeNull();
+    expect(screen.getByText("Shared One")).toBeTruthy();
+    const dialog = openConfirmDialog();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: enText.confirm }),
+    );
+
+    await waitFor(() => {
+      expect(onCommit).toHaveBeenCalledTimes(1);
+    });
+    expect(onCommit).toHaveBeenCalledWith([
+      { id: "root-a", name: "Root A" },
+      {
+        id: "shared-1",
+        name: "Shared One",
+        source: "shared",
+        resourceKey: "rk-1",
+        capabilities: { canDownload: true },
+      },
+    ]);
+  });
+
+  it("(29) shared cancel returns to the type picker; duplicate shared id shows the duplicate alert", () => {
+    renderFlow({
+      currentRoots: [{ id: "shared-1", name: "Existing Shared" }],
+      onCancel,
+    });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+    fireEvent.click(sourceCard("shared"));
+    fireEvent.click(screen.getByRole("button", { name: "shared-cancel" }));
+
+    expect(screen.queryByTestId("shared-dialog-stub")).toBeNull();
+    expect(sourceTypePicker()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: enText.cancel }));
+    expect(screen.getByText("Existing Shared")).toBeTruthy();
+
+    fireEvent.click(addRootButton() as HTMLElement);
+    fireEvent.click(sourceCard("shared"));
+    fireEvent.click(screen.getByRole("button", { name: "shared-confirm" }));
+    expect(screen.getByRole("alert").textContent).toBe(enText.roots_duplicate);
+    expect(flowConfirmButton()).toBeDisabled();
   });
 });
 

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, FolderPlus, Settings2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useAuthStore } from "../../store/authStore";
 import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { captureError } from "../../utils/errorLog";
 import { MAX_ROOT_FOLDERS } from "../../utils/rootFolders";
-import type { RootFolder } from "../../utils/rootFolders";
+import type { RootFolder, RootSource } from "../../utils/rootFolders";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import {
   PRIMARY_BUTTON_CLASS,
@@ -14,8 +15,10 @@ import { FolderSelectionScreen } from "./FolderSelectionScreen";
 import { RootFolderSetupShell } from "./rootFolderSetup/RootFolderSetupShell";
 import { RootRowActions } from "./rootFolderSetup/RootRowActions";
 import { RootSlotCard } from "./rootFolderSetup/RootSlotCard";
+import { RootSourceTypePicker } from "./RootSourceTypePicker";
+import { SharedFolderDialog } from "./SharedFolderDialog";
 
-type Step = "mode" | "slot-picker" | "add-picker" | "confirm";
+type Step = "mode" | "type-picker" | "slot-picker" | "add-picker" | "confirm";
 
 export interface RootFolderSetupFlowProps {
   token: string;
@@ -45,7 +48,10 @@ export function RootFolderSetupFlow({
   const [deleteIndex, setDeleteIndex] = useState<number | null>(null);
   const [isCommitting, setIsCommitting] = useState(false);
   const [commitFailed, setCommitFailed] = useState(false);
+  const [sharedDialogOpen, setSharedDialogOpen] = useState(false);
   const committingRef = useRef(false);
+  const googleConnected = useAuthStore((state) => state.googleConnected);
+  const telegramConnected = useAuthStore((state) => state.telegramConnected);
 
   const hasDuplicate =
     new Set(draftRoots.map((root) => root.id)).size !== draftRoots.length;
@@ -69,11 +75,19 @@ export function RootFolderSetupFlow({
 
   // Window CAPTURE: the setup overlay must swallow Escape before the layers
   // behind it (drawer/menu listeners run in the bubble phase). Stand down while
-  // the remove dialog (registered later on the same phase) owns the key.
+  // the remove dialog or the shared dialog (registered later on the same phase)
+  // owns the key.
   useEffect(() => {
-    if (step !== "mode") return;
+    if (step !== "mode" && step !== "type-picker") return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      if (step === "type-picker") {
+        if (sharedDialogOpen) return;
+        event.stopPropagation();
+        setActiveSlotIndex(null);
+        setStep("mode");
+        return;
+      }
       if (deleteIndex !== null) return;
       event.stopPropagation();
       onCancel?.();
@@ -82,30 +96,54 @@ export function RootFolderSetupFlow({
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [step, onCancel, deleteIndex]);
+  }, [step, onCancel, deleteIndex, sharedDialogOpen]);
 
   const handleRowClick = (index: number) => {
     if (!isEditing) return;
     setActiveSlotIndex(index);
-    setStep("slot-picker");
+    setStep("type-picker");
+  };
+
+  const applyPickedRoot = (root: RootFolder) => {
+    const targetIndex = activeSlotIndex;
+    setDraftRoots((prev) => {
+      if (targetIndex === null) return [...prev, root];
+      const next = [...prev];
+      next[targetIndex] = root;
+      return next;
+    });
+    if (targetIndex === null) setMultiMode(true);
+    setActiveSlotIndex(null);
+    setSharedDialogOpen(false);
+    setStep("mode");
   };
 
   const handleSlotFolderPicked = (folderId: string, folderName: string) => {
     if (activeSlotIndex === null) return;
-    const index = activeSlotIndex;
-    setDraftRoots((prev) => {
-      const next = [...prev];
-      next[index] = { id: folderId, name: folderName };
-      return next;
-    });
+    applyPickedRoot({ id: folderId, name: folderName });
+  };
+
+  const handleAddFolderPicked = (folderId: string, folderName: string) => {
+    applyPickedRoot({ id: folderId, name: folderName });
+  };
+
+  const backToModeFromTypePicker = () => {
+    setSharedDialogOpen(false);
     setActiveSlotIndex(null);
     setStep("mode");
   };
 
-  const handleAddFolderPicked = (folderId: string, folderName: string) => {
-    setDraftRoots((prev) => [...prev, { id: folderId, name: folderName }]);
-    setMultiMode(true);
-    setStep("mode");
+  const handleSourceSelected = (source: RootSource) => {
+    if (source === "google") {
+      setStep(activeSlotIndex === null ? "add-picker" : "slot-picker");
+      return;
+    }
+    if (source === "shared") {
+      setSharedDialogOpen(true);
+      return;
+    }
+    // Telegram browsing is not implemented in this slice: clicking the
+    // available card is a deliberate no-op.
   };
 
   const handleCancelDelete = useCallback(() => {
@@ -143,6 +181,45 @@ export function RootFolderSetupFlow({
       }
     })();
   };
+
+  if (step === "type-picker") {
+    return (
+      <>
+        <RootFolderSetupShell
+          footer={
+            <button
+              type="button"
+              onClick={backToModeFromTypePicker}
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              {t("folder_selection.cancel")}
+            </button>
+          }
+          onCancel={backToModeFromTypePicker}
+        >
+          <RootSourceTypePicker
+            availability={{
+              google: googleConnected,
+              telegram: telegramConnected,
+              shared: googleConnected,
+            }}
+            onSelect={handleSourceSelected}
+          />
+        </RootFolderSetupShell>
+        {sharedDialogOpen && (
+          <SharedFolderDialog
+            token={token}
+            onConfirm={(root) => {
+              applyPickedRoot(root);
+            }}
+            onCancel={() => {
+              setSharedDialogOpen(false);
+            }}
+          />
+        )}
+      </>
+    );
+  }
 
   if (step === "slot-picker") {
     return (
@@ -279,7 +356,8 @@ export function RootFolderSetupFlow({
               type="button"
               aria-label={t("folder_selection.add_root_folder")}
               onClick={() => {
-                setStep("add-picker");
+                setActiveSlotIndex(null);
+                setStep("type-picker");
               }}
               className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 transition-all duration-300 bg-amber-100 dark:bg-amber-900/30 text-amber-500 hover:bg-amber-200 dark:hover:bg-amber-900/50 hover:shadow-md hover:-translate-y-1 focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
             >

@@ -120,6 +120,15 @@
     "config_unavailable_body": "Couldn't load your root folders from Google Drive. Check your connection and try again.",
     "config_unavailable_retry": "Try again"
   },
+  "shared_folder": {
+    "title": "Add shared folder",
+    "mode_link": "Link",
+    "mode_path": "Choose path",
+    "link_placeholder": "Paste folder link",
+    "link_valid": "Folder found",
+    "path_loading": "Loading…",
+    "path_empty": "No shared folders"
+  },
   "home": {
     "good_morning": "Good morning",
     "good_afternoon": "Good afternoon",
