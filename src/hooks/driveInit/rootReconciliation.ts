@@ -3,6 +3,7 @@ import { getValidToken, fetchWithAuth } from "../../utils/apiClient";
 import { authHeaders, DRIVE_FILES_URL } from "../../utils/driveFiles";
 import {
   parseRootFolders,
+  rootSource,
   rootsSignature,
   type RootFolder,
 } from "../../utils/rootFolders";
@@ -12,8 +13,8 @@ import { getActiveAccountId } from "../../utils/activeAccount";
 import { readLegacyRootId, readLegacyRootName } from "./rootConfig";
 import { persistRootListLocally } from "./rootCache";
 
-// Exactly the fields the root verification needs: the real name (refresh),
-// the folder mimeType and driveId (Shared Drive folders are rejected).
+// Exactly the fields the google root verification needs: the real name
+// (refresh), the folder mimeType and driveId (Shared Drive folders are rejected).
 const VERIFY_FIELDS = "id,name,driveId,mimeType";
 
 // ─── Step 2: authoritative root list (pure) ────────────────────────────────
@@ -132,12 +133,14 @@ export type VerifyOutcome =
   | { kind: "transient" }
   | { kind: "verified"; verified: RootFolder[]; invalidIds: string[] };
 
-// Verify EVERY root in order (all-or-nothing). A single bad entry must not
-// silently adopt a partial list: only the verified primary may survive as the
-// fallback. A transient failure (network/timeout/5xx) must never invalidate a
-// stored configuration: first-init keeps the local roots instead of flashing
-// the setup gate, and a re-init keeps the live ones. 4xx and shape errors stay
-// definitive.
+// Verify EVERY google root in order (all-or-nothing): only source "google"
+// (legacy roots without a source included) is a Drive folder id that needs
+// files.get. Shared and Telegram roots pass through untouched with all their
+// fields intact. A single bad entry must not silently adopt a partial list:
+// only the verified primary may survive as the fallback. A transient failure
+// (network/timeout/5xx) must never invalidate a stored configuration:
+// first-init keeps the local roots instead of flashing the setup gate, and a
+// re-init keeps the live ones. 4xx and shape errors stay definitive.
 export async function verifyRoots(
   input: VerifyRootsInput,
 ): Promise<VerifyOutcome> {
@@ -153,6 +156,10 @@ export async function verifyRoots(
   const verified: RootFolder[] = [];
   const invalidIds: string[] = [];
   for (const root of proposed) {
+    if (rootSource(root) !== "google") {
+      verified.push(root);
+      continue;
+    }
     const verifyUrl = `${DRIVE_FILES_URL}/${encodeURIComponent(root.id)}?fields=${VERIFY_FIELDS}`;
     let verifyRes: Response;
     try {
@@ -256,7 +263,7 @@ export async function verifyRoots(
       typeof rawName === "string" && rawName.trim() !== ""
         ? rawName.trim()
         : root.name;
-    verified.push({ id: root.id, name: verifiedName });
+    verified.push({ ...root, name: verifiedName });
   }
   return { kind: "verified", verified, invalidIds };
 }

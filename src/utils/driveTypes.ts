@@ -21,6 +21,10 @@ export interface DriveFileItem {
   appProperties?: Record<string, string>;
   md5Checksum?: string;
   capabilities?: Record<string, boolean>;
+  // Output only. Key needed to access a link-shared item (REST reference,
+  // File resource). Send it back on later requests through the
+  // X-Goog-Drive-Resource-Keys header (see withDriveResourceKeys).
+  resourceKey?: string;
   // Shortcut target (mimeType application/vnd.google-apps.shortcut only):
   // `targetId` is the Drive id the shortcut points at, `targetMimeType`
   // says whether that target is a folder or a file. Drive does NOT resolve
@@ -44,6 +48,29 @@ export interface DriveFolderItem {
 export interface DriveFoldersListResponse {
   files?: DriveFolderItem[];
   nextPageToken?: string;
+}
+
+// Drive v3 passes resource keys for link-shared items in this HTTP header,
+// formatted as `fileId/resourceKey` pairs joined by commas — not as a query
+// parameter (developers.google.com/workspace/drive/api/guides/resource-keys).
+export const DRIVE_RESOURCE_KEYS_HEADER = "X-Goog-Drive-Resource-Keys";
+
+export interface DriveResourceKeyRef {
+  id: string;
+  resourceKey: string;
+}
+
+// Attach the known id/resourceKey pairs to request headers. Returns the
+// original headers unchanged when there is nothing valid to send.
+export function withDriveResourceKeys(
+  headers: Record<string, string>,
+  refs: readonly DriveResourceKeyRef[],
+): Record<string, string> {
+  const pairs = refs
+    .filter((ref) => ref.id.trim() !== "" && ref.resourceKey.trim() !== "")
+    .map((ref) => `${ref.id}/${ref.resourceKey}`);
+  if (pairs.length === 0) return headers;
+  return { ...headers, [DRIVE_RESOURCE_KEYS_HEADER]: pairs.join(",") };
 }
 
 export interface DriveStorageQuota {

@@ -226,6 +226,39 @@ describe("upsertFileRows", () => {
     );
   });
 
+  describe("capabilities and resourceKey persistence", () => {
+    it("persists capabilities/resourceKey and preserves them when a later row omits them", async () => {
+      await upsertFileRows(
+        [
+          makeRow({
+            id: "shared-row",
+            parents: ["folder-A"],
+            capabilities: { canDownload: true, canEdit: false },
+            resourceKey: "rk-1",
+          }),
+        ],
+        "user@example.com",
+      );
+      const stored = await db.files.get(["user@example.com", "shared-row"]);
+      expect(stored?.capabilities).toEqual({
+        canDownload: true,
+        canEdit: false,
+      });
+      expect(stored?.resourceKey).toBe("rk-1");
+
+      await upsertFileRows(
+        [makeRow({ id: "shared-row", parents: ["folder-A"] })],
+        "user@example.com",
+      );
+      const preserved = await db.files.get(["user@example.com", "shared-row"]);
+      expect(preserved?.capabilities).toEqual({
+        canDownload: true,
+        canEdit: false,
+      });
+      expect(preserved?.resourceKey).toBe("rk-1");
+    });
+  });
+
   // Metadata is app-local state (a pre-existing schema field that never comes
   // from the Drive API — app code writes it with db.files.update), so
   // sync-mapped rows arrive without it. bulkPut replaces whole rows, so the

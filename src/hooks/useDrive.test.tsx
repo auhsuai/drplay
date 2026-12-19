@@ -674,6 +674,91 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
     },
   );
 
+  it("verifies only google roots and keeps shared/telegram roots intact through init", async () => {
+    const sharedRoot = {
+      id: "shared-1",
+      name: "Shared",
+      source: "shared",
+      resourceKey: "rk-shared",
+      capabilities: {
+        canDownload: true,
+        canEdit: false,
+        canAddChildren: false,
+        canDelete: false,
+      },
+    };
+    const telegramRoot = {
+      id: "telegram:42",
+      name: "Saved",
+      source: "telegram",
+      capabilities: { canDownload: true },
+    };
+    localStorage.setItem(
+      ROOT_FOLDERS_KEY,
+      JSON.stringify([
+        { id: "root-A", name: "Old A" },
+        sharedRoot,
+        telegramRoot,
+      ]),
+    );
+    localStorage.setItem(ROOT_FOLDER_KEY, "root-A");
+    mockedGetAppConfig.mockResolvedValue(missingConfig());
+    mockVerifyByRootId({ "root-A": okFolderResponse("Real A") });
+
+    renderHook(() => useDrive(true, "tok1"));
+
+    await waitFor(() => {
+      expect(useDriveStore.getState().rootFolders).toEqual([
+        { id: "root-A", name: "Real A" },
+        sharedRoot,
+        telegramRoot,
+      ]);
+    });
+    expect(mockedFetchWithAuth).toHaveBeenCalledTimes(1);
+    expect(useDriveStore.getState().currentFolderId).toBe(VIRTUAL_ROOT_ID);
+  });
+
+  it("persists remote multi-source roots with all fields when the list changes", async () => {
+    localStorage.setItem(ROOT_FOLDER_KEY, "root-A");
+    const sharedRoot = {
+      id: "shared-1",
+      name: "Shared",
+      source: "shared",
+      resourceKey: "rk-shared",
+      capabilities: { canDownload: true, canEdit: false },
+    };
+    const telegramRoot = {
+      id: "telegram:42",
+      name: "Saved",
+      source: "telegram",
+      capabilities: { canDownload: true },
+    };
+    mockedGetAppConfig.mockResolvedValue(
+      foundConfig({
+        rootFolderId: "root-A",
+        rootFolders: [{ id: "root-A", name: "A" }, sharedRoot, telegramRoot],
+      }),
+    );
+    mockVerifyByRootId({ "root-A": okFolderResponse("Real A") });
+
+    renderHook(() => useDrive(true, "tok1"));
+
+    await waitFor(() => {
+      expect(useDriveStore.getState().currentFolderId).toBe(VIRTUAL_ROOT_ID);
+    });
+    expect(mockedFetchWithAuth).toHaveBeenCalledTimes(1);
+    expect(useDriveStore.getState().rootFolders).toEqual([
+      { id: "root-A", name: "Real A" },
+      sharedRoot,
+      telegramRoot,
+    ]);
+    expect(readStoredRoots()).toEqual([
+      { id: "root-A", name: "Real A" },
+      sharedRoot,
+      telegramRoot,
+    ]);
+  });
+
   it("gates (null root) when the primary root cannot be verified", async () => {
     seedLocalRoots(
       [

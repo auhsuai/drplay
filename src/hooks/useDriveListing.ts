@@ -7,6 +7,7 @@ import { metadataCache } from "../utils/metadata";
 import { stripAudioExtension } from "../utils/pathUtils";
 import { useActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
+import { rootSource } from "../utils/rootFolders";
 import { SORT_COLLATOR } from "../utils/naturalSortCollator";
 import { EMPTY_PINNED_IDS, pinGroupRank } from "../utils/pinSort";
 import { usePinnedIds } from "./usePinnedIds";
@@ -154,6 +155,13 @@ export function useDriveListing({
         title: root.name,
         isFolder: true,
         parentId: VIRTUAL_ROOT_ID,
+        sourceKind: rootSource(root),
+        ...(root.capabilities !== undefined
+          ? { capabilities: root.capabilities }
+          : {}),
+        ...(root.resourceKey !== undefined
+          ? { resourceKey: root.resourceKey }
+          : {}),
       }));
       return sortDriveItems(
         rootItems,

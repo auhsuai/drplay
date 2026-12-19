@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_ROOT_FOLDERS,
   parseRootFolders,
+  rootSource,
   rootsSignature,
   type RootFolder,
 } from "./rootFolders";
@@ -39,10 +40,80 @@ describe("parseRootFolders — valid input", () => {
     expect(Object.keys(parsed?.[0] ?? {})).toEqual(["id", "name"]);
   });
 
+  it("preserves valid source, resourceKey and boolean capabilities", () => {
+    const parsed = parseRootFolders([
+      { id: "g1", name: "Google" },
+      {
+        id: "s1",
+        name: "Shared",
+        source: "shared",
+        resourceKey: " rk-1 ",
+        capabilities: {
+          canDownload: true,
+          canEdit: false,
+          canAddChildren: true,
+          canDelete: false,
+        },
+      },
+      { id: "t1", name: "Telegram", source: "telegram" },
+      { id: "g2", name: "Explicit Google", source: "google" },
+    ]);
+    expect(parsed).toEqual([
+      { id: "g1", name: "Google" },
+      {
+        id: "s1",
+        name: "Shared",
+        source: "shared",
+        resourceKey: "rk-1",
+        capabilities: {
+          canDownload: true,
+          canEdit: false,
+          canAddChildren: true,
+          canDelete: false,
+        },
+      },
+      { id: "t1", name: "Telegram", source: "telegram" },
+      { id: "g2", name: "Explicit Google", source: "google" },
+    ]);
+  });
+
+  it("drops invalid optional values safely instead of rejecting the root", () => {
+    const parsed = parseRootFolders([
+      {
+        id: "bad",
+        name: "Bad",
+        source: "dropbox",
+        resourceKey: "   ",
+        capabilities: { canDownload: "yes", canEdit: true, extra: true },
+      },
+      {
+        id: "not-object",
+        name: "Caps",
+        resourceKey: 42,
+        capabilities: "not-an-object",
+      },
+    ]);
+    expect(parsed).toEqual([
+      { id: "bad", name: "Bad", capabilities: { canEdit: true } },
+      { id: "not-object", name: "Caps" },
+    ]);
+  });
+
   it("does not mutate the input array or its objects", () => {
     const input = [{ id: " a ", name: " A " }];
     parseRootFolders(input);
     expect(input).toEqual([{ id: " a ", name: " A " }]);
+  });
+});
+
+describe("rootSource", () => {
+  it("treats a missing source as google and returns configured sources verbatim", () => {
+    expect(rootSource({ id: "a", name: "A" })).toBe("google");
+    expect(rootSource({ id: "a", name: "A", source: "google" })).toBe("google");
+    expect(rootSource({ id: "a", name: "A", source: "shared" })).toBe("shared");
+    expect(rootSource({ id: "a", name: "A", source: "telegram" })).toBe(
+      "telegram",
+    );
   });
 });
 
@@ -125,5 +196,34 @@ describe("rootsSignature", () => {
     expect(rootsSignature(roots(["a", "b"], ["One", "Two"]))).toBe(
       rootsSignature(roots(["a", "b"], ["Uno", "Dos"])),
     );
+  });
+
+  it("treats legacy missing source and explicit google as the same identity", () => {
+    expect(rootsSignature([{ id: "a", name: "A" }])).toBe(
+      rootsSignature([{ id: "a", name: "A", source: "google" }]),
+    );
+  });
+
+  it("changes when source or resourceKey changes, but not when capabilities change", () => {
+    const google: RootFolder = { id: "a", name: "A" };
+    const shared: RootFolder = { id: "a", name: "A", source: "shared" };
+    const sharedKey: RootFolder = {
+      id: "a",
+      name: "A",
+      source: "shared",
+      resourceKey: "rk-1",
+    };
+    const telegram: RootFolder = {
+      id: "a",
+      name: "A",
+      source: "telegram",
+      capabilities: { canDownload: true },
+    };
+    expect(rootsSignature([google])).not.toBe(rootsSignature([shared]));
+    expect(rootsSignature([shared])).not.toBe(rootsSignature([sharedKey]));
+    expect(rootsSignature([sharedKey])).toBe(
+      rootsSignature([{ ...sharedKey, capabilities: { canEdit: true } }]),
+    );
+    expect(rootsSignature([shared])).not.toBe(rootsSignature([telegram]));
   });
 });

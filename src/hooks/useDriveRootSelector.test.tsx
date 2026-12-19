@@ -214,6 +214,53 @@ describe("commitRootFolders - multiple roots", () => {
   });
 });
 
+describe("commitRootFolders - multi-source roots", () => {
+  it("persists source, resourceKey and capabilities to local storage and the cloud payload", async () => {
+    const roots: RootFolder[] = [
+      { id: "g1", name: "My Drive", source: "google" },
+      {
+        id: "s1",
+        name: "Shared",
+        source: "shared",
+        resourceKey: "rk-1",
+        capabilities: {
+          canDownload: true,
+          canEdit: false,
+          canAddChildren: false,
+          canDelete: false,
+        },
+      },
+      {
+        id: "telegram:42",
+        name: "Saved",
+        source: "telegram",
+        capabilities: { canDownload: true },
+      },
+    ];
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    let committed: boolean | undefined;
+    await act(async () => {
+      committed = await result.current.commitRootFolders(roots);
+    });
+
+    expect(committed).toBe(true);
+    expect(readStoredRoots()).toEqual(roots);
+    expect(useDriveStore.getState().rootFolders).toEqual(roots);
+    expect(useDriveStore.getState().currentFolderId).toBe(VIRTUAL_ROOT_ID);
+    expect(mockedSaveAppConfig).toHaveBeenCalledTimes(1);
+    expect(mockedSaveAppConfig).toHaveBeenCalledWith(
+      "tok",
+      expect.objectContaining({
+        rootFolderId: "g1",
+        rootFolderName: "My Drive",
+        rootFolders: roots,
+      }),
+      undefined,
+    );
+  });
+});
+
 describe("commitRootFolders - invalid input", () => {
   beforeEach(() => {
     localStorage.setItem(ROOT_FOLDER_KEY, "keep-me");

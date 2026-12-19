@@ -75,6 +75,16 @@ describe("parseFolderInput", () => {
     expect(
       parseFolderInput(`drive.google.com/foo?usp=x&id=${LONG_ID}`),
     ).toMatchObject({ ok: true, kind: "id", id: LONG_ID });
+    expect(
+      parseFolderInput(
+        `https://drive.google.com/drive/folders/${LONG_ID}?usp=sharing&resourcekey=0-AbC_dEF`,
+      ),
+    ).toMatchObject({
+      ok: true,
+      kind: "id",
+      id: LONG_ID,
+      resourceKey: "0-AbC_dEF",
+    });
     expect(parseFolderInput("https://drive.google.com/drive/my-drive")).toEqual(
       { ok: false, reason: "invalidLink" },
     );
@@ -151,6 +161,7 @@ const FOLDER_ERROR_CODES: FolderErrorCode[] = [
   "idNotFound",
   "notFolder",
   "trashed",
+  "permission",
   "network",
   "unauthenticated",
 ];

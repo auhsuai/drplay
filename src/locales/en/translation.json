@@ -994,6 +994,7 @@
       "id_not_found": "Folder ID not found or you don't have access",
       "not_folder": "Not a folder",
       "trashed": "Folder has been deleted",
+      "permission": "You don't have permission to access this folder",
       "network": "Couldn't check the folder. Try again.",
       "unauthenticated": "Not signed in to Google Drive"
     },

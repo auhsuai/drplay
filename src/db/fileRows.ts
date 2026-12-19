@@ -109,6 +109,8 @@ export async function upsertFileRowsInTransaction(
       isFolder: row.isFolder,
       metadata: row.metadata,
       userEmail: ownerEmail,
+      capabilities: row.capabilities,
+      resourceKey: row.resourceKey,
       seenPassId: options?.seenPassId,
     });
   }
@@ -137,6 +139,10 @@ export async function upsertFileRowsInTransaction(
     const existing = existingRows[i];
     if (row.metadata === undefined) row.metadata = existing?.metadata;
     if (row.seenPassId === undefined) row.seenPassId = existing?.seenPassId;
+    if (row.capabilities === undefined) {
+      row.capabilities = existing?.capabilities;
+    }
+    if (row.resourceKey === undefined) row.resourceKey = existing?.resourceKey;
   });
 
   await db.files.bulkPut(ownedRows);

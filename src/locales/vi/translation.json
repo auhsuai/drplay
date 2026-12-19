@@ -994,6 +994,7 @@
       "id_not_found": "Folder ID không tồn tại/không có quyền",
       "not_folder": "Không phải folder",
       "trashed": "Folder đã bị xoá",
+      "permission": "Không có quyền truy cập thư mục này",
       "network": "Không kiểm tra được, thử lại",
       "unauthenticated": "Chưa đăng nhập Google Drive"
     },

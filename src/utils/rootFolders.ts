@@ -1,26 +1,101 @@
 // Ordered list of the user's root folders. Index 0 is the primary root — the
 // library scope and the default landing folder. A configured list always has
 // at least 1 entry and at most MAX_ROOT_FOLDERS.
+export type RootSource = "google" | "telegram" | "shared";
+
+// The subset of Drive file capabilities the library cares about. Fields are
+// optional because a source (e.g. Telegram) may not know all of them.
+export type RootCapabilities = {
+  canDownload?: boolean;
+  canEdit?: boolean;
+  canAddChildren?: boolean;
+  canDelete?: boolean;
+};
+
 export type RootFolder = {
   id: string;
   name: string;
+  // Absent in legacy data and means "google" (see rootSource).
+  source?: RootSource;
+  resourceKey?: string;
+  capabilities?: RootCapabilities;
 };
 
 export const MAX_ROOT_FOLDERS = 5;
 
+const ROOT_SOURCES: readonly RootSource[] = ["google", "telegram", "shared"];
+
+function isRootSource(value: unknown): value is RootSource {
+  return (
+    typeof value === "string" &&
+    (ROOT_SOURCES as readonly string[]).includes(value)
+  );
+}
+
+// Narrow an untyped capabilities payload to the four known boolean fields.
+// Non-objects, non-boolean values and unknown keys are dropped; an object with
+// no valid boolean becomes undefined (key omitted) instead of an empty shape.
+export function parseRootCapabilities(
+  value: unknown,
+): RootCapabilities | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const capabilities: RootCapabilities = {};
+  let hasAny = false;
+  if (typeof record.canDownload === "boolean") {
+    capabilities.canDownload = record.canDownload;
+    hasAny = true;
+  }
+  if (typeof record.canEdit === "boolean") {
+    capabilities.canEdit = record.canEdit;
+    hasAny = true;
+  }
+  if (typeof record.canAddChildren === "boolean") {
+    capabilities.canAddChildren = record.canAddChildren;
+    hasAny = true;
+  }
+  if (typeof record.canDelete === "boolean") {
+    capabilities.canDelete = record.canDelete;
+    hasAny = true;
+  }
+  return hasAny ? capabilities : undefined;
+}
+
+export function rootSource(root: RootFolder): RootSource {
+  return root.source ?? "google";
+}
+
 // Runtime validation is mandatory here: the value comes from localStorage or
 // an untyped remote JSON payload, so the TypeScript type proves nothing.
-// Normalizes id/name by trimming and keeps only {id, name}. Any invalid shape —
-// not an array, out-of-range length, non-object entry, blank/missing id or
-// name, duplicate id — returns null (never throws, never an empty array).
+// Normalizes id/name by trimming, preserves valid optional source/resourceKey/
+// capabilities, and drops invalid optional values individually. Any invalid
+// required shape — not an array, out-of-range length, non-object entry,
+// blank/missing id or name, duplicate id — returns null (never throws, never
+// an empty array).
 function parseRootFolder(value: unknown): RootFolder | null {
   if (typeof value !== "object" || value === null) return null;
-  const { id, name } = value as { id?: unknown; name?: unknown };
+  const { id, name, source, resourceKey, capabilities } = value as {
+    id?: unknown;
+    name?: unknown;
+    source?: unknown;
+    resourceKey?: unknown;
+    capabilities?: unknown;
+  };
   if (typeof id !== "string" || typeof name !== "string") return null;
   const trimmedId = id.trim();
   const trimmedName = name.trim();
   if (trimmedId === "" || trimmedName === "") return null;
-  return { id: trimmedId, name: trimmedName };
+  const root: RootFolder = { id: trimmedId, name: trimmedName };
+  if (isRootSource(source)) root.source = source;
+  if (typeof resourceKey === "string") {
+    const trimmedKey = resourceKey.trim();
+    if (trimmedKey !== "") root.resourceKey = trimmedKey;
+  }
+  const parsedCapabilities = parseRootCapabilities(capabilities);
+  if (parsedCapabilities !== undefined) root.capabilities = parsedCapabilities;
+  return root;
 }
 
 export function parseRootFolders(value: unknown): RootFolder[] | null {
@@ -38,8 +113,11 @@ export function parseRootFolders(value: unknown): RootFolder[] | null {
 }
 
 // Stable identity for the whole ordered root list, used by the race guard.
-// Derived from ids only (names can change when the verify API refreshes them),
-// so renames do not invalidate in-flight work.
+// Derived from id + source + resourceKey only (names can change when the verify
+// API refreshes them, and capabilities can be refreshed without changing which
+// root the list points at), so renames do not invalidate in-flight work.
 export function rootsSignature(roots: RootFolder[]): string {
-  return JSON.stringify(roots.map((root) => root.id));
+  return JSON.stringify(
+    roots.map((root) => [root.id, rootSource(root), root.resourceKey ?? ""]),
+  );
 }

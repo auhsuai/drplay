@@ -87,6 +87,120 @@ describe("useDriveOnDemandFetch", () => {
     });
   });
 
+  it("requests resourceKey and capabilities in the folder listing fields", async () => {
+    mockedFetch.mockResolvedValue(emptyPage());
+
+    renderHook(() => {
+      useDriveOnDemandFetch({ currentFolderId: "folder-1", token: "tok" });
+    });
+
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+    });
+    const firstCall = mockedFetch.mock.calls[0]?.[0];
+    const url = new URL(
+      typeof firstCall === "string" ? firstCall : (firstCall?.url ?? ""),
+    );
+    expect(url.searchParams.get("fields")).toBe(
+      "nextPageToken,files(id,name,mimeType,parents,size,modifiedTime,resourceKey,capabilities(canDownload,canEdit,canAddChildren,canDelete))",
+    );
+  });
+
+  it("persists capabilities and resourceKey from listing rows", async () => {
+    mockedFetch.mockResolvedValue({
+      ok: true,
+      json: () => ({
+        files: [
+          {
+            id: "shared-child",
+            name: "child.mp3",
+            mimeType: "audio/mpeg",
+            size: "5",
+            resourceKey: "rk-child",
+            capabilities: {
+              canDownload: true,
+              canEdit: false,
+              canAddChildren: false,
+              canDelete: false,
+            },
+          },
+        ],
+      }),
+    } as unknown as Response);
+
+    renderHook(() => {
+      useDriveOnDemandFetch({ currentFolderId: "folder-1", token: "tok" });
+    });
+
+    await waitFor(async () => {
+      expect(
+        await db.files.get([DEFAULT_USER_EMAIL, "shared-child"]),
+      ).toBeDefined();
+    });
+    const row = await db.files.get([DEFAULT_USER_EMAIL, "shared-child"]);
+    expect(row?.resourceKey).toBe("rk-child");
+    expect(row?.capabilities).toEqual({
+      canDownload: true,
+      canEdit: false,
+      canAddChildren: false,
+      canDelete: false,
+    });
+  });
+
+  it("skips Drive fetch for a telegram-source root even for a Google account", async () => {
+    useDriveStore.setState({
+      rootFolders: [{ id: "telegram-root", name: "Saved", source: "telegram" }],
+    });
+    try {
+      renderHook(() => {
+        useDriveOnDemandFetch({
+          currentFolderId: "telegram-root",
+          token: "tok",
+        });
+      });
+
+      await waitFor(() => {
+        expect(useDriveStore.getState().isLoadingTracks).toBe(false);
+      });
+      expect(mockedFetch).not.toHaveBeenCalled();
+    } finally {
+      useDriveStore.setState({ rootFolders: [] });
+    }
+  });
+
+  it("sends the shared root resourceKey header when listing its children", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        {
+          id: "shared-root",
+          name: "Shared",
+          source: "shared",
+          resourceKey: "rk-shared",
+        },
+      ],
+    });
+    mockedFetch.mockResolvedValue(emptyPage());
+    try {
+      renderHook(() => {
+        useDriveOnDemandFetch({
+          currentFolderId: "shared-root",
+          token: "tok",
+        });
+      });
+
+      await waitFor(() => {
+        expect(mockedFetch).toHaveBeenCalledTimes(1);
+      });
+      const options = mockedFetch.mock.calls[0]?.[1];
+      expect(options?.headers).toEqual({
+        Authorization: "Bearer tok",
+        "X-Goog-Drive-Resource-Keys": "shared-root/rk-shared",
+      });
+    } finally {
+      useDriveStore.setState({ rootFolders: [] });
+    }
+  });
+
   it("writes a child with omitted parents under the listed folder and keeps the row's own parents", async () => {
     mockedFetch.mockResolvedValue({
       ok: true,

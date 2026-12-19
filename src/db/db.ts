@@ -1,6 +1,7 @@
 import type { Table } from "dexie";
 import Dexie from "dexie";
 import type { Track } from "../types";
+import type { RootCapabilities } from "../utils/rootFolders";
 
 export interface DriveFile {
   id: string;
@@ -13,6 +14,10 @@ export interface DriveFile {
   isFolder: boolean;
   metadata?: unknown; // For future ID3 tag caching
   userEmail: string; // Owning account (schema v10 per-user scoping)
+  // Optional Drive metadata carried from folder listings (plain optional
+  // properties, no index -> no schema version bump needed).
+  capabilities?: RootCapabilities | undefined;
+  resourceKey?: string | undefined;
   /**
    * Id of the full-sync pass that last saw this file (stamping sweep, slice
    * 3A). The completion sweep deletes a row only when this value is NOT the

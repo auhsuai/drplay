@@ -1,3 +1,5 @@
+import type { RootCapabilities, RootSource } from "./utils/rootFolders";
+
 /**
  * A playable media item — an audio track OR a video file (Phase A), or the
  * audio half of a Drive item. The minimal contract every consumer agrees on:
@@ -78,6 +80,11 @@ export type DriveItem = {
   // from global search can carry it while trackInfo stays undefined for
   // folders. Absent for rows whose parent is unknown.
   parentId?: string | undefined;
+  // Multi-source root metadata (virtual root rows). Absent on normal Drive
+  // folder listings.
+  sourceKind?: RootSource | undefined;
+  capabilities?: RootCapabilities | undefined;
+  resourceKey?: string | undefined;
 };
 
 // moved from App.tsx

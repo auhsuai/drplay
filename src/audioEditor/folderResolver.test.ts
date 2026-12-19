@@ -31,9 +31,23 @@ function listFolderResponse(
   id: string,
   name: string,
   parents: string[] = [],
+  extra: { resourceKey?: string; capabilities?: Record<string, boolean> } = {},
 ): Response {
   return jsonResponse({
-    files: [{ id, name, mimeType: FOLDER_MIME, parents }],
+    files: [
+      {
+        id,
+        name,
+        mimeType: FOLDER_MIME,
+        parents,
+        ...(extra.resourceKey !== undefined
+          ? { resourceKey: extra.resourceKey }
+          : {}),
+        ...(extra.capabilities !== undefined
+          ? { capabilities: extra.capabilities }
+          : {}),
+      },
+    ],
   });
 }
 
@@ -44,6 +58,8 @@ function getFolderResponse(
     mimeType?: string;
     parents?: string[];
     trashed?: boolean;
+    resourceKey?: string;
+    capabilities?: Record<string, boolean>;
   } = {},
 ): Response {
   return jsonResponse({
@@ -52,6 +68,12 @@ function getFolderResponse(
     mimeType: options.mimeType ?? FOLDER_MIME,
     parents: options.parents ?? [],
     trashed: options.trashed ?? false,
+    ...(options.resourceKey !== undefined
+      ? { resourceKey: options.resourceKey }
+      : {}),
+    ...(options.capabilities !== undefined
+      ? { capabilities: options.capabilities }
+      : {}),
   });
 }
 
@@ -77,6 +99,7 @@ describe("resolveFolderInput", () => {
     expect(result).toEqual({
       kind: "path",
       id: "ok-id",
+      name: "ok",
       path: ["Series", "dub", "ok"],
     });
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(3);
@@ -89,7 +112,7 @@ describe("resolveFolderInput", () => {
       `name = 'Series' and 'root' in parents and mimeType = '${FOLDER_MIME}' and trashed = false`,
     );
     expect(first.searchParams.get("fields")).toBe(
-      "files(id,name,mimeType,parents)",
+      "files(id,name,mimeType,parents,resourceKey,capabilities(canDownload,canEdit,canAddChildren,canDelete))",
     );
     expect(first.searchParams.get("spaces")).toBe("drive");
     expect(first.searchParams.get("supportsAllDrives")).toBe("true");
@@ -160,6 +183,7 @@ describe("resolveFolderInput", () => {
     expect(result).toEqual({
       kind: "path",
       id: "nfc-id",
+      name: "Séries",
       path: ["Séries"],
     });
   });
@@ -178,13 +202,14 @@ describe("resolveFolderInput", () => {
     expect(result).toEqual({
       kind: "id",
       id: ID,
+      name: "ok",
       path: ["Series", "dub", "ok"],
     });
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(3);
     const first = calledUrl(0);
     expect(first.pathname).toBe(`/drive/v3/files/${ID}`);
     expect(first.searchParams.get("fields")).toBe(
-      "id,name,mimeType,parents,trashed",
+      "id,name,mimeType,parents,trashed,resourceKey,capabilities(canDownload,canEdit,canAddChildren,canDelete)",
     );
     expect(first.searchParams.get("supportsAllDrives")).toBe("true");
     const parentCall = calledUrl(1);
@@ -199,7 +224,12 @@ describe("resolveFolderInput", () => {
       `https://drive.google.com/drive/folders/${ID}?usp=sharing`,
       TOKEN,
     );
-    expect(result).toEqual({ kind: "id", id: ID, path: ["ok"] });
+    expect(result).toEqual({
+      kind: "id",
+      id: ID,
+      name: "ok",
+      path: ["ok"],
+    });
     expect(calledUrl(0).pathname).toContain(`/files/${ID}`);
   });
 
@@ -277,7 +307,7 @@ describe("resolveFolderInput", () => {
     expect(fetchWithAuthMock).toHaveBeenCalledTimes(1);
   });
 
-  it("treats 403 rate limits as network errors and permission 403 as missing", async () => {
+  it("treats 403 rate limits as network errors and other 403s as permission, never not-found", async () => {
     fetchWithAuthMock.mockResolvedValueOnce(
       jsonResponse(
         { error: { errors: [{ reason: "rateLimitExceeded" }] } },
@@ -296,7 +326,18 @@ describe("resolveFolderInput", () => {
       ),
     );
     await expect(resolveFolderInput(ID, TOKEN)).rejects.toMatchObject({
-      code: "idNotFound",
+      code: "permission",
+    });
+
+    fetchWithAuthMock.mockReset();
+    fetchWithAuthMock.mockResolvedValueOnce(
+      jsonResponse(
+        { error: { errors: [{ reason: "insufficientFilePermissions" }] } },
+        403,
+      ),
+    );
+    await expect(resolveFolderInput("Series", TOKEN)).rejects.toMatchObject({
+      code: "permission",
     });
 
     fetchWithAuthMock.mockReset();
@@ -304,6 +345,87 @@ describe("resolveFolderInput", () => {
     await expect(resolveFolderInput(ID, TOKEN)).rejects.toMatchObject({
       code: "unauthenticated",
     });
+  });
+
+  it("returns name, resourceKey and capabilities from files.get", async () => {
+    fetchWithAuthMock.mockResolvedValueOnce(
+      getFolderResponse(ID, "Shared Folder", {
+        resourceKey: "rk-folder",
+        capabilities: {
+          canDownload: true,
+          canEdit: false,
+          canAddChildren: true,
+          canDelete: false,
+        },
+      }),
+    );
+
+    const result = await resolveFolderInput(ID, TOKEN);
+
+    expect(result).toEqual({
+      kind: "id",
+      id: ID,
+      name: "Shared Folder",
+      path: ["Shared Folder"],
+      resourceKey: "rk-folder",
+      capabilities: {
+        canDownload: true,
+        canEdit: false,
+        canAddChildren: true,
+        canDelete: false,
+      },
+    });
+  });
+
+  it("sends the link resourceKey header on files.get and propagates parent keys to child lookups", async () => {
+    fetchWithAuthMock.mockResolvedValueOnce(
+      getFolderResponse(ID, "Linked", { resourceKey: "rk-returned" }),
+    );
+    const linked = await resolveFolderInput(
+      `https://drive.google.com/drive/folders/${ID}?resourcekey=rk-link`,
+      TOKEN,
+    );
+    expect(linked.resourceKey).toBe("rk-returned");
+    expect(fetchWithAuthMock.mock.calls[0]?.[1]?.headers).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
+      "X-Goog-Drive-Resource-Keys": `${ID}/rk-link`,
+    });
+
+    fetchWithAuthMock.mockReset();
+    fetchWithAuthMock
+      .mockResolvedValueOnce(
+        listFolderResponse("shared-id", "Shared", [], {
+          resourceKey: "rk-shared",
+          capabilities: { canDownload: true, canEdit: false },
+        }),
+      )
+      .mockResolvedValueOnce(
+        listFolderResponse("child-id", "Child", ["shared-id"], {
+          resourceKey: "rk-child",
+          capabilities: { canEdit: false },
+        }),
+      );
+
+    const result = await resolveFolderInput("Shared/Child", TOKEN);
+
+    expect(result).toEqual({
+      kind: "path",
+      id: "child-id",
+      name: "Child",
+      path: ["Shared", "Child"],
+      resourceKey: "rk-child",
+      capabilities: { canEdit: false },
+    });
+    expect(fetchWithAuthMock.mock.calls[0]?.[1]?.headers).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
+    });
+    expect(fetchWithAuthMock.mock.calls[1]?.[1]?.headers).toEqual({
+      Authorization: `Bearer ${TOKEN}`,
+      "X-Goog-Drive-Resource-Keys": "shared-id/rk-shared",
+    });
+    expect(calledUrl(1).searchParams.get("q")).toContain(
+      "'shared-id' in parents",
+    );
   });
 
   it("throws unauthenticated without a token and invalid-link errors for malformed links", async () => {

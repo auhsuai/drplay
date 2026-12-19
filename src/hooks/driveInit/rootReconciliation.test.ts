@@ -131,6 +131,35 @@ describe("selectAuthoritativeRoots (pure)", () => {
 
     expect(result.proposed).toEqual(local);
   });
+
+  it("preserves source, resourceKey and capabilities from the remote list", () => {
+    const remoteRoots: RootFolder[] = [
+      { id: "g1", name: "Google", source: "google" },
+      {
+        id: "s1",
+        name: "Shared",
+        source: "shared",
+        resourceKey: "rk-1",
+        capabilities: { canDownload: true, canAddChildren: false },
+      },
+      {
+        id: "telegram:42",
+        name: "Telegram",
+        source: "telegram",
+        capabilities: { canDownload: true },
+      },
+    ];
+    const result = selectAuthoritativeRoots({
+      remoteConfig: {
+        rootFolderId: "g1",
+        rootFolders: remoteRoots,
+      },
+      localRoots: local,
+      localUpdatedAt: 0,
+    });
+
+    expect(result.proposed).toEqual(remoteRoots);
+  });
 });
 
 describe("reconcileRemoteRoots outcome mapping", () => {
@@ -239,6 +268,93 @@ describe("reconcileRemoteRoots outcome mapping", () => {
     );
 
     expect(outcome).toEqual({ kind: "user-changed" });
+  });
+
+  it("verifies only google roots; shared and telegram roots pass through untouched", async () => {
+    const googleRoot: RootFolder = {
+      id: "g1",
+      name: "Old Google Name",
+      source: "google",
+      capabilities: { canDownload: true, canEdit: true },
+    };
+    const sharedRoot: RootFolder = {
+      id: "s1",
+      name: "Shared Folder",
+      source: "shared",
+      resourceKey: "rk-shared",
+      capabilities: {
+        canDownload: true,
+        canEdit: false,
+        canAddChildren: false,
+        canDelete: false,
+      },
+    };
+    const telegramRoot: RootFolder = {
+      id: "telegram:42",
+      name: "Telegram Saved",
+      source: "telegram",
+      capabilities: { canDownload: true },
+    };
+    mockedGetAppConfig.mockResolvedValue(
+      foundConfig({
+        rootFolderId: "g1",
+        rootFolders: [googleRoot, sharedRoot, telegramRoot],
+      }),
+    );
+    mockedFetchWithAuth.mockResolvedValue(okFolderResponse("Fresh Google"));
+
+    const outcome = await reconcileRemoteRoots(
+      makeInput({ localRoots: [googleRoot, sharedRoot, telegramRoot] }),
+    );
+
+    expect(outcome).toEqual({
+      kind: "resolved",
+      roots: [
+        { ...googleRoot, name: "Fresh Google" },
+        sharedRoot,
+        telegramRoot,
+      ],
+      rootChanged: false,
+    });
+    expect(mockedFetchWithAuth).toHaveBeenCalledTimes(1);
+    const verifiedUrl = mockedFetchWithAuth.mock.calls[0]?.[0];
+    const verifiedUrlText =
+      typeof verifiedUrl === "string"
+        ? verifiedUrl
+        : verifiedUrl instanceof URL
+          ? verifiedUrl.href
+          : (verifiedUrl?.url ?? "");
+    expect(verifiedUrlText).toContain("/files/g1?");
+    expect(mockedFetchWithAuth.mock.calls[0]?.[1]?.headers).toEqual({
+      Authorization: "Bearer tok",
+    });
+  });
+
+  it("does not fetch or rename a non-google primary root", async () => {
+    const sharedRoot: RootFolder = {
+      id: "s1",
+      name: "Shared Primary",
+      source: "shared",
+      resourceKey: "rk-primary",
+      capabilities: { canDownload: true },
+    };
+    mockedGetAppConfig.mockResolvedValue(
+      foundConfig({
+        rootFolderId: "s1",
+        rootFolders: [sharedRoot],
+      }),
+    );
+
+    const outcome = await reconcileRemoteRoots(
+      makeInput({ localRoots: [sharedRoot] }),
+    );
+
+    expect(outcome).toEqual({
+      kind: "resolved",
+      roots: [sharedRoot],
+      rootChanged: false,
+    });
+    expect(mockedFetchWithAuth).not.toHaveBeenCalled();
   });
 
   it("returns account-changed when the active account switches mid-flight", async () => {

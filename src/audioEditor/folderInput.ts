@@ -12,7 +12,13 @@ export interface FolderFieldMeta {
 
 export type FolderParseResult =
   | { ok: true; kind: "path"; segments: string[]; raw: string }
-  | { ok: true; kind: "id"; id: string; raw: string }
+  | {
+      ok: true;
+      kind: "id";
+      id: string;
+      raw: string;
+      resourceKey?: string;
+    }
   | { ok: false; reason: "empty" | "invalidLink" };
 
 // Drive ids are long opaque tokens (legacy ids are ~33 chars, newer ones ~44).
@@ -22,6 +28,7 @@ const DRIVE_LINK_PATTERN = /drive\.google\.com/i;
 const FOLDER_LINK_PATTERN = /\/folders\/([A-Za-z0-9_-]+)/i;
 const FILE_LINK_PATTERN = /\/file\/d\/([A-Za-z0-9_-]+)/i;
 const QUERY_ID_PATTERN = /[?&]id=([A-Za-z0-9_-]+)/i;
+const QUERY_RESOURCE_KEY_PATTERN = /[?&]resourcekey=([^&#\s]+)/i;
 
 export const MAX_FOLDER_DISPLAY_SEGMENTS = 4;
 export const MAX_FOLDER_DISPLAY_LENGTH = 48;
@@ -36,6 +43,17 @@ function extractLinkId(link: string): string | null {
   return null;
 }
 
+function extractLinkResourceKey(link: string): string | undefined {
+  const match = link.match(QUERY_RESOURCE_KEY_PATTERN);
+  if (!match?.[1]) return undefined;
+  try {
+    const decoded = decodeURIComponent(match[1]).trim();
+    return decoded === "" ? undefined : decoded;
+  } catch {
+    return undefined;
+  }
+}
+
 export function parseFolderInput(raw: string): FolderParseResult {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: false, reason: "empty" };
@@ -43,7 +61,14 @@ export function parseFolderInput(raw: string): FolderParseResult {
   if (DRIVE_LINK_PATTERN.test(trimmed)) {
     const id = extractLinkId(trimmed);
     if (!id) return { ok: false, reason: "invalidLink" };
-    return { ok: true, kind: "id", id, raw: trimmed };
+    const resourceKey = extractLinkResourceKey(trimmed);
+    return {
+      ok: true,
+      kind: "id",
+      id,
+      raw: trimmed,
+      ...(resourceKey !== undefined ? { resourceKey } : {}),
+    };
   }
 
   const normalizedId = normalizeDriveId(trimmed);
@@ -94,6 +119,7 @@ export const FOLDER_ERROR_CODES = [
   "idNotFound",
   "notFolder",
   "trashed",
+  "permission",
   "network",
   "unauthenticated",
 ] as const;
@@ -106,6 +132,7 @@ export const FOLDER_ERROR_I18N_KEYS = {
   idNotFound: "audio_editor_dashboard.folder_error.id_not_found",
   notFolder: "audio_editor_dashboard.folder_error.not_folder",
   trashed: "audio_editor_dashboard.folder_error.trashed",
+  permission: "audio_editor_dashboard.folder_error.permission",
   network: "audio_editor_dashboard.folder_error.network",
   unauthenticated: "audio_editor_dashboard.folder_error.unauthenticated",
 } as const satisfies Record<FolderErrorCode, string>;

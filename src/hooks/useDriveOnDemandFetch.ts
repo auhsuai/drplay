@@ -2,9 +2,18 @@ import { useEffect } from "react";
 import { db } from "../db/db";
 import { upsertFileRows, type UpsertableFileRow } from "../db/fileRows";
 import { pruneStaleRootRows } from "../db/pruneRootRows";
-import { driveFetch, FOLDER_MIME } from "../utils/driveApi";
-import type { DriveFileItem, DriveFilesListResponse } from "../utils/driveApi";
+import {
+  driveFetch,
+  FOLDER_MIME,
+  withDriveResourceKeys,
+} from "../utils/driveApi";
+import type {
+  DriveFileItem,
+  DriveFilesListResponse,
+  DriveResourceKeyRef,
+} from "../utils/driveApi";
 import { authHeaders, DRIVE_FILES_URL } from "../utils/driveFiles";
+import { parseRootCapabilities, rootSource } from "../utils/rootFolders";
 import { getFolderMediaQuery } from "../utils/audioQuery";
 import { isPlayableMediaFile } from "../utils/mediaKind";
 import { useDriveStore } from "../store/driveStore";
@@ -62,6 +71,19 @@ export function useDriveOnDemandFetch({
       setIsLoadingTracks(false);
       return;
     }
+    // A root whose source is telegram is not a Drive folder id, even when the
+    // active library account is Google.
+    const currentRoot = useDriveStore
+      .getState()
+      .rootFolders.find((root) => root.id === currentFolderId);
+    if (currentRoot !== undefined && rootSource(currentRoot) === "telegram") {
+      setIsLoadingTracks(false);
+      return;
+    }
+    const resourceRefs: DriveResourceKeyRef[] =
+      currentRoot?.resourceKey !== undefined
+        ? [{ id: currentRoot.id, resourceKey: currentRoot.resourceKey }]
+        : [];
 
     // Nếu có dữ liệu rồi thì fetch ngầm (không hiện spinner)
     // Nếu chưa có (dbFiles undefined hoặc = 0), hiện spinner.
@@ -105,7 +127,7 @@ export function useDriveOnDemandFetch({
           url.searchParams.set("q", q);
           url.searchParams.set(
             "fields",
-            "nextPageToken,files(id,name,mimeType,parents,size,modifiedTime)",
+            "nextPageToken,files(id,name,mimeType,parents,size,modifiedTime,resourceKey,capabilities(canDownload,canEdit,canAddChildren,canDelete))",
           );
           url.searchParams.set("pageSize", String(DRIVE_PAGE_SIZE));
           if (pageToken) url.searchParams.set("pageToken", pageToken);
@@ -116,7 +138,7 @@ export function useDriveOnDemandFetch({
           // immediate rejection (Google handle-errors guidance). A response
           // returned here is final — retried or non-retryable.
           const res = await driveFetch(url.toString(), {
-            headers: authHeaders(token),
+            headers: withDriveResourceKeys(authHeaders(token), resourceRefs),
             signal: abortController.signal,
           });
           if (isAborted()) break;
@@ -167,17 +189,24 @@ export function useDriveOnDemandFetch({
             // Schema v10: rows carry the owning account — the helper overwrites
             // the composed userEmail with its own ownerEmail argument.
             const rowsToUpsert: UpsertableFileRow[] = playableFiles.map(
-              (f: DriveFileItem) => ({
-                id: f.id,
-                name: f.name,
-                mimeType: f.mimeType,
-                ...(f.parents !== undefined ? { parents: f.parents } : {}),
-                size: f.size ? parseInt(f.size, 10) : undefined,
-                modifiedTime: f.modifiedTime,
-                trashed: false,
-                isFolder: f.mimeType === FOLDER_MIME,
-                userEmail: ownerEmail,
-              }),
+              (f: DriveFileItem) => {
+                const capabilities = parseRootCapabilities(f.capabilities);
+                const resourceKey =
+                  typeof f.resourceKey === "string" ? f.resourceKey.trim() : "";
+                return {
+                  id: f.id,
+                  name: f.name,
+                  mimeType: f.mimeType,
+                  ...(f.parents !== undefined ? { parents: f.parents } : {}),
+                  size: f.size ? parseInt(f.size, 10) : undefined,
+                  modifiedTime: f.modifiedTime,
+                  trashed: false,
+                  isFolder: f.mimeType === FOLDER_MIME,
+                  userEmail: ownerEmail,
+                  ...(capabilities !== undefined ? { capabilities } : {}),
+                  ...(resourceKey !== "" ? { resourceKey } : {}),
+                };
+              },
             );
             try {
               await upsertFileRows(rowsToUpsert, ownerEmail, [currentFolderId]);

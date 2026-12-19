@@ -405,6 +405,46 @@ describe("useDriveListing virtual root (multi-root)", () => {
     );
   });
 
+  it("carries sourceKind, capabilities and resourceKey from each root", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        { id: "root-g", name: "Google" },
+        {
+          id: "root-s",
+          name: "Shared",
+          source: "shared",
+          resourceKey: "rk-1",
+          capabilities: { canDownload: true, canEdit: false },
+        },
+        { id: "root-t", name: "Telegram", source: "telegram" },
+      ],
+    });
+
+    const { result } = renderHook(() =>
+      useDriveListing({
+        currentFolderId: VIRTUAL_ROOT_ID,
+        currentFolderName: VIRTUAL_ROOT_NAME,
+        sortOption: "name",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(3);
+    });
+    const google = result.current.items.find((item) => item.id === "root-g");
+    const shared = result.current.items.find((item) => item.id === "root-s");
+    const telegram = result.current.items.find((item) => item.id === "root-t");
+    expect(google?.sourceKind).toBe("google");
+    expect(google?.capabilities).toBeUndefined();
+    expect(google?.resourceKey).toBeUndefined();
+    expect(shared).toMatchObject({
+      sourceKind: "shared",
+      resourceKey: "rk-1",
+      capabilities: { canDownload: true, canEdit: false },
+    });
+    expect(telegram?.sourceKind).toBe("telegram");
+  });
+
   it("applies the selected sort option to the root list", async () => {
     useDriveStore.setState({
       rootFolders: [
