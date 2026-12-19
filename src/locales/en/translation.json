@@ -129,6 +129,17 @@
     "path_loading": "Loading…",
     "path_empty": "No shared folders"
   },
+  "telegram_channel": {
+    "title": "Add Telegram channel",
+    "subtitle": "Choose a joined channel or group.",
+    "alias_label": "Root name",
+    "alias_placeholder": "Enter a name",
+    "loading": "Loading channels…",
+    "empty": "No joined channels or groups",
+    "kind_channel": "Channel",
+    "kind_group": "Group",
+    "kind_unknown": "Chat"
+  },
   "home": {
     "good_morning": "Good morning",
     "good_afternoon": "Good afternoon",

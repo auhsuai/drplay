@@ -17,6 +17,7 @@ import { RootRowActions } from "./rootFolderSetup/RootRowActions";
 import { RootSlotCard } from "./rootFolderSetup/RootSlotCard";
 import { RootSourceTypePicker } from "./RootSourceTypePicker";
 import { SharedFolderDialog } from "./SharedFolderDialog";
+import { TelegramChannelDialog } from "./TelegramChannelDialog";
 
 type Step = "mode" | "type-picker" | "slot-picker" | "add-picker" | "confirm";
 
@@ -49,6 +50,7 @@ export function RootFolderSetupFlow({
   const [isCommitting, setIsCommitting] = useState(false);
   const [commitFailed, setCommitFailed] = useState(false);
   const [sharedDialogOpen, setSharedDialogOpen] = useState(false);
+  const [telegramDialogOpen, setTelegramDialogOpen] = useState(false);
   const committingRef = useRef(false);
   const googleConnected = useAuthStore((state) => state.googleConnected);
   const telegramConnected = useAuthStore((state) => state.telegramConnected);
@@ -75,14 +77,14 @@ export function RootFolderSetupFlow({
 
   // Window CAPTURE: the setup overlay must swallow Escape before the layers
   // behind it (drawer/menu listeners run in the bubble phase). Stand down while
-  // the remove dialog or the shared dialog (registered later on the same phase)
+  // the remove dialog or a source dialog (registered later on the same phase)
   // owns the key.
   useEffect(() => {
     if (step !== "mode" && step !== "type-picker") return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       if (step === "type-picker") {
-        if (sharedDialogOpen) return;
+        if (sharedDialogOpen || telegramDialogOpen) return;
         event.stopPropagation();
         setActiveSlotIndex(null);
         setStep("mode");
@@ -96,7 +98,7 @@ export function RootFolderSetupFlow({
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [step, onCancel, deleteIndex, sharedDialogOpen]);
+  }, [step, onCancel, deleteIndex, sharedDialogOpen, telegramDialogOpen]);
 
   const handleRowClick = (index: number) => {
     if (!isEditing) return;
@@ -115,6 +117,7 @@ export function RootFolderSetupFlow({
     if (targetIndex === null) setMultiMode(true);
     setActiveSlotIndex(null);
     setSharedDialogOpen(false);
+    setTelegramDialogOpen(false);
     setStep("mode");
   };
 
@@ -129,6 +132,7 @@ export function RootFolderSetupFlow({
 
   const backToModeFromTypePicker = () => {
     setSharedDialogOpen(false);
+    setTelegramDialogOpen(false);
     setActiveSlotIndex(null);
     setStep("mode");
   };
@@ -142,8 +146,7 @@ export function RootFolderSetupFlow({
       setSharedDialogOpen(true);
       return;
     }
-    // Telegram browsing is not implemented in this slice: clicking the
-    // available card is a deliberate no-op.
+    setTelegramDialogOpen(true);
   };
 
   const handleCancelDelete = useCallback(() => {
@@ -214,6 +217,16 @@ export function RootFolderSetupFlow({
             }}
             onCancel={() => {
               setSharedDialogOpen(false);
+            }}
+          />
+        )}
+        {telegramDialogOpen && (
+          <TelegramChannelDialog
+            onConfirm={(root) => {
+              applyPickedRoot(root);
+            }}
+            onCancel={() => {
+              setTelegramDialogOpen(false);
             }}
           />
         )}

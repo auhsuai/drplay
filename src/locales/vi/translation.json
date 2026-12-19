@@ -129,6 +129,17 @@
     "path_loading": "Đang tải…",
     "path_empty": "Không có thư mục được chia sẻ"
   },
+  "telegram_channel": {
+    "title": "Thêm kênh Telegram",
+    "subtitle": "Chọn một kênh hoặc nhóm đã tham gia.",
+    "alias_label": "Tên thư mục gốc",
+    "alias_placeholder": "Nhập tên",
+    "loading": "Đang tải kênh…",
+    "empty": "Chưa tham gia kênh hoặc nhóm nào",
+    "kind_channel": "Kênh",
+    "kind_group": "Nhóm",
+    "kind_unknown": "Trò chuyện"
+  },
   "home": {
     "good_morning": "Chào buổi sáng",
     "good_afternoon": "Chào buổi chiều",

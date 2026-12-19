@@ -115,6 +115,32 @@ vi.mock("./SharedFolderDialog", () => ({
   ),
 }));
 
+vi.mock("./TelegramChannelDialog", () => ({
+  TelegramChannelDialog: (props: {
+    onConfirm: (root: RootFolder) => void;
+    onCancel: () => void;
+  }) => (
+    <div data-testid="telegram-dialog-stub">
+      <button
+        type="button"
+        onClick={() => {
+          props.onConfirm({
+            id: "telegram--1001",
+            name: "My Channel",
+            source: "telegram",
+            telegramPeerId: "-1001",
+          });
+        }}
+      >
+        telegram-confirm
+      </button>
+      <button type="button" onClick={props.onCancel}>
+        telegram-cancel
+      </button>
+    </div>
+  ),
+}));
+
 const enText = en.folder_selection;
 const enSource = en.drive;
 
@@ -984,14 +1010,16 @@ describe("RootFolderSetupFlow merged mode screen", () => {
 
     fireEvent.click(sourceCard("google"));
     fireEvent.click(sourceCard("shared"));
+    fireEvent.click(sourceCard("telegram"));
     fireEvent.keyDown(sourceCard("google"), { key: "Enter" });
     expect(sourceTypePicker()).toBeTruthy();
     expect(screen.queryByTestId("picker-stub")).toBeNull();
     expect(screen.queryByTestId("shared-dialog-stub")).toBeNull();
+    expect(screen.queryByTestId("telegram-dialog-stub")).toBeNull();
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("(27) available sources have no unavailable text; Telegram click is a no-op", () => {
+  it("(27) available sources have no unavailable text; Telegram card opens the dialog", () => {
     useAuthStore.setState({ googleConnected: true, telegramConnected: true });
     renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
     enterEditMode();
@@ -1006,8 +1034,15 @@ describe("RootFolderSetupFlow merged mode screen", () => {
 
     fireEvent.click(sourceCard("telegram"));
     expect(sourceTypePicker()).toBeTruthy();
+    expect(screen.getByTestId("telegram-dialog-stub")).toBeTruthy();
     expect(screen.queryByTestId("picker-stub")).toBeNull();
     expect(screen.queryByTestId("shared-dialog-stub")).toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(sourceTypePicker()).toBeTruthy();
+    expect(screen.getByTestId("telegram-dialog-stub")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "telegram-cancel" }));
+    expect(screen.queryByTestId("telegram-dialog-stub")).toBeNull();
+    expect(sourceTypePicker()).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: enText.cancel }));
     expect(screen.getByText("Root A")).toBeTruthy();
     expect(onCommit).not.toHaveBeenCalled();
@@ -1063,6 +1098,62 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     fireEvent.click(addRootButton() as HTMLElement);
     fireEvent.click(sourceCard("shared"));
     fireEvent.click(screen.getByRole("button", { name: "shared-confirm" }));
+    expect(screen.getByRole("alert").textContent).toBe(enText.roots_duplicate);
+    expect(flowConfirmButton()).toBeDisabled();
+  });
+
+  it("(30) telegram card opens the telegram dialog; confirmed root stages fields and commits them", async () => {
+    useAuthStore.setState({ googleConnected: true, telegramConnected: true });
+    renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+    fireEvent.click(sourceCard("telegram"));
+
+    expect(screen.getByTestId("telegram-dialog-stub")).toBeTruthy();
+    expect(sourceTypePicker()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "telegram-confirm" }));
+
+    expect(screen.queryByTestId("telegram-dialog-stub")).toBeNull();
+    expect(sourceTypePicker()).toBeNull();
+    expect(screen.getByText("My Channel")).toBeTruthy();
+    const dialog = openConfirmDialog();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: enText.confirm }),
+    );
+
+    await waitFor(() => {
+      expect(onCommit).toHaveBeenCalledTimes(1);
+    });
+    expect(onCommit).toHaveBeenCalledWith([
+      { id: "root-a", name: "Root A" },
+      {
+        id: "telegram--1001",
+        name: "My Channel",
+        source: "telegram",
+        telegramPeerId: "-1001",
+      },
+    ]);
+  });
+
+  it("(31) telegram cancel returns to the type picker; duplicate telegram id shows the duplicate alert", () => {
+    useAuthStore.setState({ googleConnected: true, telegramConnected: true });
+    renderFlow({
+      currentRoots: [{ id: "telegram--1001", name: "Existing Channel" }],
+      onCancel,
+    });
+    enterEditMode();
+    fireEvent.click(addRootButton() as HTMLElement);
+    fireEvent.click(sourceCard("telegram"));
+    fireEvent.click(screen.getByRole("button", { name: "telegram-cancel" }));
+
+    expect(screen.queryByTestId("telegram-dialog-stub")).toBeNull();
+    expect(sourceTypePicker()).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: enText.cancel }));
+    expect(screen.getByText("Existing Channel")).toBeTruthy();
+
+    fireEvent.click(addRootButton() as HTMLElement);
+    fireEvent.click(sourceCard("telegram"));
+    fireEvent.click(screen.getByRole("button", { name: "telegram-confirm" }));
     expect(screen.getByRole("alert").textContent).toBe(enText.roots_duplicate);
     expect(flowConfirmButton()).toBeDisabled();
   });
