@@ -261,7 +261,13 @@ export function usePlayerTrackPlayback(
 
         const streamUrl =
           prefetchedUrl ||
-          buildStreamUrl(targetTrack.id, targetTrack.originalName);
+          (targetTrack.resourceKey !== undefined
+            ? buildStreamUrl(
+                targetTrack.id,
+                targetTrack.originalName,
+                targetTrack.resourceKey,
+              )
+            : buildStreamUrl(targetTrack.id, targetTrack.originalName));
         // R3.1a: this is the play intent's commit point — a superseded attempt
         // (newer user intent) or an epoch-invalidated one (delete/logout) must
         // not touch store/engine/recordPlay even if its token resolves late.
@@ -372,7 +378,16 @@ export function usePlayerTrackPlayback(
               playMode,
               brokenTrackIds,
             );
-            if (freshNext) prefetchTrackInServiceWorker(freshNext.id);
+            if (freshNext) {
+              if (freshNext.resourceKey !== undefined) {
+                prefetchTrackInServiceWorker(
+                  freshNext.id,
+                  freshNext.resourceKey,
+                );
+              } else {
+                prefetchTrackInServiceWorker(freshNext.id);
+              }
+            }
           },
           // Why: a failed playback must not prefetch for a dead track — the
           // next track's own play handles its own prefetch; track change

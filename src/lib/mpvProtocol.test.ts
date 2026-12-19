@@ -11,6 +11,7 @@ import {
   WATCHDOG_INTERVAL_MS,
   WATCHDOG_STALE_MS,
   classifyEndFileError,
+  buildProxyStreamUrl,
   dispatchMpvEvent,
   dispatchPropertyEvent,
   MPV_PROPERTIES,
@@ -30,6 +31,26 @@ import {
   type StallTruth,
   TimePosWatchdog,
 } from "./mpvPlaybackMachines";
+
+describe("buildProxyStreamUrl resourceKey", () => {
+  it("keeps the plain URL when no resourceKey is present", () => {
+    expect(buildProxyStreamUrl("file-1", 45678, "cap-1")).toBe(
+      "http://127.0.0.1:45678/stream/cap-1/file-1",
+    );
+    expect(buildProxyStreamUrl("file-1", 45678, "cap-1", undefined)).toBe(
+      "http://127.0.0.1:45678/stream/cap-1/file-1",
+    );
+    expect(buildProxyStreamUrl("file-1", 45678, "cap-1", "  ")).toBe(
+      "http://127.0.0.1:45678/stream/cap-1/file-1",
+    );
+  });
+
+  it("appends the encoded resourceKey as a query parameter when present", () => {
+    expect(buildProxyStreamUrl("file-1", 45678, "cap-1", "rk-1")).toBe(
+      "http://127.0.0.1:45678/stream/cap-1/file-1?resourceKey=rk-1",
+    );
+  });
+});
 
 function makeCb(): MpvEventCallbacks {
   return {

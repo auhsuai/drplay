@@ -114,6 +114,26 @@ describe("sw.js PREFETCH_TRACK → byte-cache warm-up (Slice 2)", () => {
     expect(await response.text()).toBe(patternBody(100));
   });
 
+  it("prefetch carries the resource-key header when the message includes resourceKey", async () => {
+    vi.stubGlobal("indexedDB", makeFakeIndexedDb());
+    const sw = makeSw();
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve(corsFiltered(300, patternBody(300))),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    sw.emit("message", { data: { type: "UPDATE_TOKEN", token: "tok" } });
+    sw.emit("message", {
+      data: { type: "PREFETCH_TRACK", fileId: "abc", resourceKey: "rk-1" },
+    });
+    await flush();
+
+    const req = fetchMock.mock.calls[0]?.[0] as Request | undefined;
+    expect(req?.headers.get("X-Goog-Drive-Resource-Keys")).toBe("abc/rk-1");
+  });
+
   it("prefetch with a non-ok upstream is a no-op with a warn log (no crash)", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubGlobal("indexedDB", makeFakeIndexedDb());

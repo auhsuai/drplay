@@ -890,6 +890,27 @@ describe("toSyncedTrack", () => {
     }
   });
 
+  it("keeps resourceKey across the wire only when present", () => {
+    const withKey = toSyncedTrack({
+      id: "t1",
+      title: "Song",
+      artist: "Artist",
+      streamUrl: "/drive-stream/t1?resourceKey=rk-1",
+      resourceKey: "rk-1",
+    });
+    expect(withKey.resourceKey).toBe("rk-1");
+    expect(parseSyncedTrack(withKey)).toEqual(withKey);
+
+    const withoutKey = toSyncedTrack({
+      id: "t1",
+      title: "Song",
+      artist: "Artist",
+      streamUrl: "/drive-stream/t1",
+    });
+    expect("resourceKey" in withoutKey).toBe(false);
+    expect(parseSyncedTrack(withoutKey)).toEqual(withoutKey);
+  });
+
   it("round-trips through parseSyncedTrack and rejects a row without id", () => {
     const synced = toSyncedTrack({
       id: "t1",

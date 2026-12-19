@@ -60,6 +60,15 @@ export interface DriveResourceKeyRef {
   resourceKey: string;
 }
 
+/** Trimmed non-empty resourceKey, or undefined when absent/blank. */
+export function normalizeDriveResourceKey(
+  resourceKey: string | undefined,
+): string | undefined {
+  if (typeof resourceKey !== "string") return undefined;
+  const trimmed = resourceKey.trim();
+  return trimmed === "" ? undefined : trimmed;
+}
+
 // Attach the known id/resourceKey pairs to request headers. Returns the
 // original headers unchanged when there is nothing valid to send.
 export function withDriveResourceKeys(

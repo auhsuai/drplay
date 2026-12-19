@@ -100,6 +100,7 @@ use tokio::sync::Notify;
 // follows the same rule (Bearer to the configured origin only, non-https hops
 // refused), so the token can never be handed to a redirect target.
 use crate::stream_proxy::{plan_redirect_hop, HopPlan};
+use crate::drive_resource_key::{header_value as drive_resource_key_header, DRIVE_RESOURCE_KEYS_HEADER};
 
 /// No byte for this long mid-stream: the network is dead, not slow. The
 /// header phase has its own (shorter) deadline in the transport; this only
@@ -197,6 +198,10 @@ pub struct FileDownloadRequest {
     pub token: String,
     pub expected_size: Option<u64>,
     pub md5: Option<String>,
+    /// Drive resourceKey for link-shared files. Absent/empty keeps the request
+    /// header-free and behavior unchanged.
+    #[serde(default)]
+    pub resource_key: Option<String>,
 }
 
 /// Returned by `start_file_download` when the file is on disk.
@@ -1115,6 +1120,9 @@ pub struct FetchRequest {
     /// A single validator for `If-Range`: ETag preferred, Last-Modified
     /// otherwise. `None` when resuming without a known validator.
     pub if_range: Option<String>,
+    /// Pre-built `X-Goog-Drive-Resource-Keys` value (`fileId/resourceKey`),
+    /// sent only to the start URL's origin (same policy as the Bearer token).
+    pub resource_key_header: Option<String>,
 }
 
 /// What the transport hands back. `stream` is `Some` only for 200/206;
@@ -1250,6 +1258,9 @@ impl FileTransport for HttpFileTransport {
                 let mut builder = self.client.get(current.clone());
                 if plan == HopPlan::WithCredentials {
                     builder = builder.header("Authorization", format!("Bearer {}", req.token));
+                    if let Some(value) = &req.resource_key_header {
+                        builder = builder.header(DRIVE_RESOURCE_KEYS_HEADER, value);
+                    }
                 }
                 if let Some(start) = req.range_start {
                     builder = builder.header("Range", format!("bytes={start}-"));
@@ -1743,6 +1754,8 @@ async fn download_single_stream(
     mut resumed: bool,
 ) -> Result<FileDownloadResult, FileDownloadError> {
     let url = format!("{}/{}?alt=media", DRIVE_FILES_URL, req.file_id);
+    let resource_key_header =
+        drive_resource_key_header(&req.file_id, req.resource_key.as_deref());
     let mut token = req.token.clone();
     let mut refreshed = false;
     let mut attempt: u32 = 0;
@@ -1772,6 +1785,7 @@ async fn download_single_stream(
             } else {
                 None
             },
+            resource_key_header: resource_key_header.clone(),
         };
         let fetched = match transport.fetch(&fetch_req).await {
             Ok(f) => f,
@@ -2087,6 +2101,8 @@ struct SegmentRun<'a> {
     aborted: AtomicBool,
     abort_notify: Notify,
     token: Mutex<String>,
+    /// Pre-built resource-key header value, identical for every segment/retry.
+    resource_key_header: Option<String>,
     /// The single 401 refresh this run allows, shared by all workers.
     token_refreshed: AtomicBool,
     /// Serialises the refresh itself so eight 401s mint exactly one token.
@@ -2395,6 +2411,7 @@ async fn run_segment(
             // every retry after the first response) carries `If-Range` and the
             // server can refuse to splice a changed file.
             if_range: run.validator_snapshot(),
+            resource_key_header: run.resource_key_header.clone(),
         };
         let fetched = match transport.fetch(&fetch_req).await {
             Ok(fetched) => fetched,
@@ -2936,6 +2953,8 @@ async fn download_segmented(
     mut resumed: bool,
 ) -> Result<SegmentedOutcome, FileDownloadError> {
     let url = format!("{}/{}?alt=media", DRIVE_FILES_URL, req.file_id);
+    let resource_key_header =
+        drive_resource_key_header(&req.file_id, req.resource_key.as_deref());
     let progress_sink: Mutex<&mut ProgressFn<'_>> = Mutex::new(on_progress);
     let mut ranges = initial_ranges;
     let mut etag = etag;
@@ -2960,6 +2979,7 @@ async fn download_segmented(
             aborted: AtomicBool::new(false),
             abort_notify: Notify::new(),
             token: Mutex::new(req.token.clone()),
+            resource_key_header: resource_key_header.clone(),
             token_refreshed: AtomicBool::new(false),
             refresh_lock: tokio::sync::Mutex::new(()),
         };
@@ -3824,6 +3844,7 @@ mod tests {
             token: "tok".to_string(),
             expected_size: None,
             md5: None,
+            resource_key: None,
         }
     }
 
@@ -3977,6 +3998,112 @@ mod tests {
                 })
             })
         }
+    }
+
+    /// Wraps any transport and logs every FetchRequest it was handed, so the
+    /// download engines' header propagation can be asserted without network.
+    struct RecordingTransport<T: FileTransport> {
+        inner: Arc<T>,
+        seen: Mutex<Vec<FetchRequest>>,
+    }
+
+    impl<T: FileTransport> RecordingTransport<T> {
+        fn new(inner: Arc<T>) -> Self {
+            Self {
+                inner,
+                seen: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn resource_key_headers(&self) -> Vec<Option<String>> {
+            self.seen
+                .lock()
+                .expect("recording lock")
+                .iter()
+                .map(|req| req.resource_key_header.clone())
+                .collect()
+        }
+    }
+
+    impl<T: FileTransport> FileTransport for RecordingTransport<T> {
+        fn fetch<'a>(
+            &'a self,
+            req: &'a FetchRequest,
+        ) -> BoxFuture<'a, Result<FetchedFile, FileDownloadError>> {
+            self.seen
+                .lock()
+                .expect("recording lock")
+                .push(req.clone());
+            self.inner.fetch(req)
+        }
+    }
+
+    #[tokio::test]
+    async fn single_stream_requests_carry_the_resource_key_header() {
+        let dir = temp_dir("resource_key_single");
+        let dest = dir.join("song.mp3");
+        let body = b"small shared body".to_vec();
+        let stub = StubTransport::serving(body.clone());
+        let transport = RecordingTransport::new(Arc::clone(&stub));
+        let control = Arc::new(DownloadControl::new());
+        let mut r = req(&dest);
+        r.resource_key = Some("rk-1".to_string());
+        download_file(&transport, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("single-stream download must succeed");
+        let headers = transport.resource_key_headers();
+        assert!(!headers.is_empty());
+        assert!(
+            headers.iter().all(|h| h.as_deref() == Some("file-1/rk-1")),
+            "every single-stream request must carry fileId/resourceKey: {headers:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let dir = temp_dir("resource_key_single_none");
+        let dest = dir.join("plain.mp3");
+        let stub = StubTransport::serving(b"plain".to_vec());
+        let transport = RecordingTransport::new(Arc::clone(&stub));
+        let control = Arc::new(DownloadControl::new());
+        download_file(
+            &transport,
+            &FixedToken,
+            &req(&dest),
+            &control,
+            &mut no_progress,
+        )
+        .await
+        .expect("plain download must succeed");
+        assert!(
+            transport
+                .resource_key_headers()
+                .iter()
+                .all(|h| h.is_none()),
+            "a file without resourceKey must keep the request header-free"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn segmented_requests_carry_the_resource_key_header() {
+        let dir = temp_dir("resource_key_segmented");
+        let dest = dir.join("big.bin");
+        let body = pattern_body(SEGMENTED_TOTAL);
+        let stub = Arc::new(SegmentStub::new(Arc::clone(&body)));
+        let transport = RecordingTransport::new(Arc::clone(&stub));
+        let mut r = req(&dest);
+        r.expected_size = Some(SEGMENTED_TOTAL as u64);
+        r.resource_key = Some("rk-1".to_string());
+        let control = Arc::new(DownloadControl::new());
+        download_file(&transport, &FixedToken, &r, &control, &mut no_progress)
+            .await
+            .expect("segmented download must succeed");
+        let headers = transport.resource_key_headers();
+        assert_eq!(headers.len(), MAX_SEGMENT_CONNECTIONS);
+        assert!(
+            headers.iter().all(|h| h.as_deref() == Some("file-1/rk-1")),
+            "every segmented request must carry fileId/resourceKey: {headers:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // --- decide_resume ------------------------------------------------------
@@ -5862,6 +5989,7 @@ mod tests {
     struct FixtureServer {
         port: u16,
         authorization: Arc<Mutex<Option<String>>>,
+        resource_key: Arc<Mutex<Option<String>>>,
         server: Arc<tiny_http::Server>,
         worker: Option<std::thread::JoinHandle<()>>,
     }
@@ -5877,9 +6005,11 @@ mod tests {
                 .expect("fixture transport address")
                 .port();
             let authorization = Arc::new(Mutex::new(None));
+            let resource_key = Arc::new(Mutex::new(None));
             let worker = {
                 let server = Arc::clone(&server);
                 let authorization = Arc::clone(&authorization);
+                let resource_key = Arc::clone(&resource_key);
                 std::thread::spawn(move || loop {
                     let request = match server.recv() {
                         Ok(request) => request,
@@ -5899,6 +6029,18 @@ mod tests {
                         })
                         .map(|header| header.value.as_str().to_string());
                     *authorization.lock().expect("fixture auth lock") = seen;
+                    let seen_key = request
+                        .headers()
+                        .iter()
+                        .find(|header| {
+                            header
+                                .field
+                                .as_str()
+                                .as_str()
+                                .eq_ignore_ascii_case("x-goog-drive-resource-keys")
+                        })
+                        .map(|header| header.value.as_str().to_string());
+                    *resource_key.lock().expect("fixture resource key lock") = seen_key;
                     let mut response =
                         tiny_http::Response::from_data(body.to_vec()).with_status_code(status);
                     if let Some(location) = &location {
@@ -5913,6 +6055,7 @@ mod tests {
             Self {
                 port,
                 authorization,
+                resource_key,
                 server,
                 worker: Some(worker),
             }
@@ -5928,6 +6071,13 @@ mod tests {
                 .expect("fixture auth lock")
                 .clone()
         }
+
+        fn resource_key(&self) -> Option<String> {
+            self.resource_key
+                .lock()
+                .expect("fixture resource key lock")
+                .clone()
+        }
     }
 
     impl Drop for FixtureServer {
@@ -5940,6 +6090,128 @@ mod tests {
                 let _ = worker.join();
             }
         }
+    }
+
+    /// Link-shared files need the resource-key header on same-origin hops and
+    /// must never leak it to a foreign redirect origin (same rule as Bearer).
+    #[tokio::test]
+    async fn resource_key_header_follows_the_credential_origin_policy() {
+        const RESOURCE_KEY: &str = "file-9/rk-9";
+        let final_host = FixtureServer::spawn(200, b"small body", None);
+        let redirecting_host =
+            FixtureServer::spawn(302, b"", Some(final_host.url("/final")));
+        let transport = HttpFileTransport::new().expect("transport must build");
+        let fetched = transport
+            .fetch(&FetchRequest {
+                url: redirecting_host.url("/start"),
+                token: "tok".to_string(),
+                range_start: None,
+                if_range: None,
+                resource_key_header: Some(RESOURCE_KEY.to_string()),
+            })
+            .await
+            .expect("the redirect chain must be followed");
+        assert_eq!(fetched.status, 200);
+        assert_eq!(
+            redirecting_host.resource_key().as_deref(),
+            Some(RESOURCE_KEY),
+            "the start origin gets the resource-key header"
+        );
+        assert_eq!(
+            final_host.resource_key(),
+            None,
+            "a foreign redirect origin must never receive the resource-key header"
+        );
+
+        let same_origin = FixtureServer::spawn(200, b"ok", None);
+        let fetched = transport
+            .fetch(&FetchRequest {
+                url: same_origin.url("/start"),
+                token: "tok".to_string(),
+                range_start: None,
+                if_range: None,
+                resource_key_header: Some(RESOURCE_KEY.to_string()),
+            })
+            .await
+            .expect("same-origin fetch must succeed");
+        assert_eq!(fetched.status, 200);
+        assert_eq!(
+            same_origin.resource_key().as_deref(),
+            Some(RESOURCE_KEY),
+            "a same-origin request sends the resource-key header"
+        );
+    }
+
+    /// A same-origin redirect chain re-applies the resource-key header on the
+    /// next hop, while a foreign hop still drops it.
+    #[tokio::test]
+    async fn same_origin_redirect_keeps_the_resource_key_header() {
+        const RESOURCE_KEY: &str = "file-9/rk-9";
+        let server = Arc::new(
+            tiny_http::Server::http("127.0.0.1:0").expect("fixture server must bind"),
+        );
+        let port = server
+            .server_addr()
+            .to_ip()
+            .expect("fixture address")
+            .port();
+        let seen = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let worker = {
+            let server = Arc::clone(&server);
+            let seen = Arc::clone(&seen);
+            std::thread::spawn(move || loop {
+                let request = match server.recv() {
+                    Ok(request) => request,
+                    Err(_) => break,
+                };
+                let header = request
+                    .headers()
+                    .iter()
+                    .find(|h| {
+                        h.field
+                            .as_str()
+                            .as_str()
+                            .eq_ignore_ascii_case("x-goog-drive-resource-keys")
+                    })
+                    .map(|h| h.value.as_str().to_string());
+                let first = {
+                    let mut seen = seen.lock().expect("seen lock");
+                    seen.push(header);
+                    seen.len() == 1
+                };
+                let response = if first {
+                    let mut r = tiny_http::Response::from_data(Vec::new()).with_status_code(302);
+                    r.add_header(
+                        tiny_http::Header::from_bytes(&b"Location"[..], b"/final")
+                            .expect("location header"),
+                    );
+                    r
+                } else {
+                    tiny_http::Response::from_data(b"final".to_vec()).with_status_code(200)
+                };
+                let _ = request.respond(response);
+            })
+        };
+        let transport = HttpFileTransport::new().expect("transport must build");
+        let fetched = transport
+            .fetch(&FetchRequest {
+                url: format!("http://127.0.0.1:{port}/start"),
+                token: "tok".to_string(),
+                range_start: None,
+                if_range: None,
+                resource_key_header: Some(RESOURCE_KEY.to_string()),
+            })
+            .await
+            .expect("same-origin redirect must be followed");
+        assert_eq!(fetched.status, 200);
+        let seen = seen.lock().expect("seen lock").clone();
+        assert_eq!(
+            seen,
+            vec![Some(RESOURCE_KEY.to_string()), Some(RESOURCE_KEY.to_string())],
+            "both same-origin hops send the resource-key header"
+        );
+        server.unblock();
+        let _ = worker.join();
     }
 
     /// F1: a redirect to another origin must be followed WITHOUT the Bearer
@@ -5958,6 +6230,7 @@ mod tests {
                 token: TOKEN.to_string(),
                 range_start: None,
                 if_range: None,
+                resource_key_header: None,
             })
             .await
             .expect("the redirect chain must be followed");
@@ -5987,6 +6260,7 @@ mod tests {
                 token: TOKEN.to_string(),
                 range_start: None,
                 if_range: None,
+                resource_key_header: None,
             })
             .await
             .expect("a 200 must succeed");
@@ -6032,6 +6306,7 @@ mod tests {
                 token: "fake-token-not-a-real-credential".to_string(),
                 range_start: None,
                 if_range: None,
+                resource_key_header: None,
             }),
         )
         .await
@@ -6066,6 +6341,7 @@ mod tests {
                 token: "fake-token-not-a-real-credential".to_string(),
                 range_start: None,
                 if_range: None,
+                resource_key_header: None,
             }),
         )
         .await

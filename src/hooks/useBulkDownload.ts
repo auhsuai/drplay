@@ -22,6 +22,7 @@ import {
 } from "../utils/folderDownload";
 import { createSemaphore } from "../utils/asyncLimit";
 import { captureError } from "../utils/errorLog";
+import { normalizeDriveResourceKey } from "../utils/driveTypes";
 import type { DriveItem } from "../types";
 import type { TFunction } from "i18next";
 
@@ -203,6 +204,7 @@ export function useBulkDownload(t: TFunction) {
       return;
     }
     const file: FolderDownloadFile = planned.file;
+    const resourceKey = normalizeDriveResourceKey(file.resourceKey);
     const downloadId = `${jobIdRef.current ?? "bd"}-${String(index)}`;
     runningIdsRef.current.set(index, downloadId);
     try {
@@ -236,6 +238,7 @@ export function useBulkDownload(t: TFunction) {
           token,
           expectedSize: file.size ?? null,
           md5: file.md5Checksum ?? null,
+          ...(resourceKey !== undefined ? { resourceKey } : {}),
         },
         onProgress: channel,
       });

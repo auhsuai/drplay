@@ -76,10 +76,17 @@ export function usePlayerSession(
             try {
               streamUrl = getPrefetchedStreamUrl(lastSession.track.id) || "";
               if (!streamUrl) {
-                streamUrl = buildStreamUrl(
-                  lastSession.track.id,
-                  lastSession.track.originalName,
-                );
+                streamUrl =
+                  lastSession.track.resourceKey !== undefined
+                    ? buildStreamUrl(
+                        lastSession.track.id,
+                        lastSession.track.originalName,
+                        lastSession.track.resourceKey,
+                      )
+                    : buildStreamUrl(
+                        lastSession.track.id,
+                        lastSession.track.originalName,
+                      );
               }
             } catch (e: unknown) {
               void captureError({

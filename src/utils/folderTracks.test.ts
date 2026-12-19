@@ -160,6 +160,20 @@ describe("collectFolderTracks", () => {
     expect(tracks[0]?.modifiedTime).toBeUndefined();
   });
 
+  it("carries the listing row's resourceKey onto the queued Track when present", async () => {
+    entriesByFolder({
+      root: [
+        audio({ id: "a1", name: "Shared.mp3", resourceKey: "rk-1" }),
+        audio({ id: "a2", name: "Plain.mp3" }),
+      ],
+    });
+
+    const { tracks } = await collectFolderTracks("tok", "root", "Root");
+
+    expect(tracks[0]?.resourceKey).toBe("rk-1");
+    expect(tracks[1]?.resourceKey).toBeUndefined();
+  });
+
   it("returns empty tracks for an empty folder", async () => {
     entriesByFolder({ root: [] });
 

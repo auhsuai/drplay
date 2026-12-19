@@ -137,4 +137,35 @@ describe("buildStreamUrl", () => {
     expect(buildStreamUrl("abc", "Tone.DFF")).toBe("/drive-stream/abc?ext=dff");
     expect(buildStreamUrl("abc", "Tone.WV")).toBe("/drive-stream/abc?ext=wv");
   });
+
+  it("carries a resourceKey in the URL query when present", () => {
+    expect(buildStreamUrl("abc", "song.flac", "rk-1")).toBe(
+      "/drive-stream/abc?ext=flac&resourceKey=rk-1",
+    );
+    expect(buildStreamUrl("abc", undefined, "rk-1")).toBe(
+      "/drive-stream/abc?resourceKey=rk-1",
+    );
+  });
+
+  it("keeps the URL unchanged for an absent or blank resourceKey", () => {
+    expect(buildStreamUrl("abc", "song.flac", undefined)).toBe(
+      "/drive-stream/abc?ext=flac",
+    );
+    expect(buildStreamUrl("abc", "song.flac", "")).toBe(
+      "/drive-stream/abc?ext=flac",
+    );
+    expect(buildStreamUrl("abc", "song.flac", "   ")).toBe(
+      "/drive-stream/abc?ext=flac",
+    );
+  });
+});
+
+describe("prefetchVisibleTracks resourceKey", () => {
+  it("prefetches the resource-keyed stream URL when the track carries one", () => {
+    clearPrefetchedStreams();
+    prefetchVisibleTracks([{ id: "shared", resourceKey: "rk-shared" }]);
+    expect(getPrefetchedStreamUrl("shared")).toBe(
+      "/drive-stream/shared?resourceKey=rk-shared",
+    );
+  });
 });

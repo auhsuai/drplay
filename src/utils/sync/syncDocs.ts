@@ -78,6 +78,7 @@ export type SyncedTrack = {
   size?: number;
   modifiedTime?: string;
   originalName?: string;
+  resourceKey?: string;
   parentId?: string;
   parentName?: string;
 };
@@ -101,6 +102,9 @@ export function toSyncedTrack(track: Track): SyncedTrack {
     ...(track.originalName === undefined
       ? {}
       : { originalName: track.originalName }),
+    ...(track.resourceKey === undefined
+      ? {}
+      : { resourceKey: track.resourceKey }),
     ...(track.parentId === undefined ? {} : { parentId: track.parentId }),
     ...(track.parentName === undefined ? {} : { parentName: track.parentName }),
   };
@@ -123,12 +127,14 @@ export function parseSyncedTrack(raw: unknown): SyncedTrack | null {
   const size = optionalFinite(raw["size"]);
   const modifiedTime = optionalString(raw["modifiedTime"]);
   const originalName = optionalString(raw["originalName"]);
+  const resourceKey = optionalString(raw["resourceKey"]);
   const parentId = optionalString(raw["parentId"]);
   const parentName = optionalString(raw["parentName"]);
   if (
     size === null ||
     modifiedTime === null ||
     originalName === null ||
+    resourceKey === null ||
     parentId === null ||
     parentName === null
   ) {
@@ -144,6 +150,7 @@ export function parseSyncedTrack(raw: unknown): SyncedTrack | null {
     ...(size === undefined ? {} : { size }),
     ...(modifiedTime === undefined ? {} : { modifiedTime }),
     ...(originalName === undefined ? {} : { originalName }),
+    ...(resourceKey === undefined ? {} : { resourceKey }),
     ...(parentId === undefined ? {} : { parentId }),
     ...(parentName === undefined ? {} : { parentName }),
   };
@@ -746,6 +753,7 @@ function sameSyncedTrack(a: SyncedTrack, b: SyncedTrack): boolean {
     a.size === b.size &&
     a.modifiedTime === b.modifiedTime &&
     a.originalName === b.originalName &&
+    a.resourceKey === b.resourceKey &&
     a.parentId === b.parentId &&
     a.parentName === b.parentName
   );

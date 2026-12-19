@@ -23,6 +23,9 @@ use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
 use super::types::{ProxyBody, ProxyContext};
 use super::upstream::{build_upstream_url, fetch_upstream, is_valid_file_id};
 use super::TokenSource;
+use crate::drive_resource_key::{
+    header_value, is_valid_resource_key, DRIVE_RESOURCE_KEY_QUERY_PARAM,
+};
 
 /// Re-exported so the call sites outside this module (`stream_proxy::mod`,
 /// `mpv::video_lifecycle::{drive, proxy}`) keep using
@@ -117,6 +120,11 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
     if !is_valid_file_id(file_id) {
         return message_response(StatusCode::BAD_REQUEST, "invalid file id");
     }
+    let resource_key = match parse_resource_key(request.uri().query()) {
+        Ok(resource_key) => resource_key,
+        Err(()) => return message_response(StatusCode::BAD_REQUEST, "invalid resource key"),
+    };
+    let resource_key_header = header_value(file_id, resource_key.as_deref());
     let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
     // Timing: t_start is here — the moment the request reached us, before the
     // token is even looked at, so the line explains the whole wait mpv sees.
@@ -126,7 +134,7 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
         file_id,
         range.clone(),
     )));
-    match fetch_stream(&context, file_id, range, &timing).await {
+    match fetch_stream(&context, file_id, range, resource_key_header.as_deref(), &timing).await {
         Ok(response) => response,
         Err((status, message)) => {
             log::warn!("[stream-proxy] file {file_id}: responding {status}: {message}");
@@ -144,10 +152,34 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
     }
 }
 
+/// Reads the optional `resourceKey` query parameter. Absent/blank means "no
+/// header"; a malformed non-empty value is rejected without echoing it.
+fn parse_resource_key(query: Option<&str>) -> Result<Option<String>, ()> {
+    let Some(query) = query else {
+        return Ok(None);
+    };
+    let mut parsed = None;
+    for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if name != DRIVE_RESOURCE_KEY_QUERY_PARAM {
+            continue;
+        }
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !is_valid_resource_key(trimmed) {
+            return Err(());
+        }
+        parsed = Some(trimmed.to_string());
+    }
+    Ok(parsed)
+}
+
 async fn fetch_stream(
     context: &ProxyContext,
     file_id: &str,
     range: Option<String>,
+    resource_key_header: Option<&str>,
     timing: &SharedTiming,
 ) -> Result<Response<ProxyBody>, (u16, String)> {
     // Seed a token up front (single-flight when several requests start cold).
@@ -172,7 +204,9 @@ async fn fetch_stream(
             })?,
     };
     let url = build_upstream_url(&context.base_url, file_id)?;
-    let mut upstream = fetch_upstream(context, url.clone(), Some(&token), range.as_deref()).await?;
+    let mut upstream =
+        fetch_upstream(context, url.clone(), Some(&token), range.as_deref(), resource_key_header)
+            .await?;
     if upstream.response.status() == reqwest::StatusCode::UNAUTHORIZED {
         // Exactly one refresh, then one retry; a second 401 is terminal (502).
         // The failure reason is classified, never echoed (see the cold-start
@@ -189,7 +223,9 @@ async fn fetch_stream(
                     ),
                 )
             })?;
-        upstream = fetch_upstream(context, url.clone(), Some(&fresh), range.as_deref()).await?;
+        upstream =
+            fetch_upstream(context, url.clone(), Some(&fresh), range.as_deref(), resource_key_header)
+                .await?;
         if upstream.response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err((502, "upstream rejected the request again after a token refresh".to_string()));
         }

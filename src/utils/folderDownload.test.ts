@@ -53,6 +53,50 @@ describe("scanFolderTree", () => {
     ]);
   });
 
+  it("propagates each file's resourceKey from listings and shortcut targets", async () => {
+    const listEntries = (
+      _token: string,
+      folderId: string,
+    ): Promise<DriveFileItem[]> =>
+      Promise.resolve(
+        folderId === "root"
+          ? [
+              item({
+                id: "a",
+                name: "song.mp3",
+                size: "100",
+                resourceKey: "rk-a",
+              }),
+              item({
+                id: "sc",
+                name: "Linked.mp3",
+                mimeType: SHORTCUT,
+                shortcutDetails: { targetId: "target" },
+              }),
+              item({ id: "plain", name: "plain.mp3", size: "10" }),
+            ]
+          : [],
+      );
+    const fetchTarget = (): Promise<DriveFileItem> =>
+      Promise.resolve(
+        item({
+          id: "target",
+          name: "orig.mp3",
+          size: "77",
+          resourceKey: "rk-target",
+        }),
+      );
+    const scan = await scanFolderTree("tok", "root", "Root", {
+      listEntries,
+      fetchTarget,
+    });
+    expect(scan.files.map((f) => [f.id, f.resourceKey])).toEqual([
+      ["a", "rk-a"],
+      ["target", "rk-target"],
+      ["plain", undefined],
+    ]);
+  });
+
   it("mediaOnly keeps only playable media files", async () => {
     const listEntries = (): Promise<DriveFileItem[]> =>
       Promise.resolve([
@@ -371,6 +415,36 @@ describe("expandSelectionToPlan", () => {
         [...f.rootSegments, ...f.file.destRelativePath].join("/"),
       ),
     ).toEqual(["Album/a.mp3", "single.mp3"]);
+  });
+
+  it("propagates a loose DriveItem's resourceKey into the plan and metadata read", async () => {
+    const metadataCalls: Array<{
+      fileId: string;
+      resourceKey: string | undefined;
+    }> = [];
+    const plan = await expandSelectionToPlan(
+      [
+        driveItem({
+          id: "shared",
+          title: "linked.mp3",
+          resourceKey: "rk-shared",
+        }),
+      ],
+      "tok",
+      {
+        fetchMetadata: (fileId, _signal, resourceKey) => {
+          metadataCalls.push({ fileId, resourceKey });
+          return Promise.resolve({
+            metadata: { size: 10, mimeType: "audio/mpeg" },
+            fileGone: false,
+          });
+        },
+      },
+    );
+    expect(metadataCalls).toEqual([
+      { fileId: "shared", resourceKey: "rk-shared" },
+    ]);
+    expect(plan.files[0]?.file.resourceKey).toBe("rk-shared");
   });
 
   it("de-duplicates two selected folders with the same name", async () => {

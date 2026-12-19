@@ -163,7 +163,7 @@ export async function listFolderAudioFiles(
     // Phase A: audio|video union — "add folder to queue" must reach movies
     // too, or a movie folder queues nothing at all.
     getFolderMediaQuery(folderId),
-    "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+    "nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey)",
     "list folder audio files",
     signal,
   );
@@ -213,7 +213,7 @@ export async function listFolderAllEntries(
   return fetchAllPages<DriveFileItem>(
     token,
     `'${folderId}' in parents and trashed=false`,
-    "nextPageToken,files(id,name,mimeType,size,md5Checksum,shortcutDetails(targetId),capabilities/canDownload)",
+    "nextPageToken,files(id,name,mimeType,size,md5Checksum,shortcutDetails(targetId),capabilities/canDownload,resourceKey)",
     "list folder entries",
     signal,
   );
@@ -228,7 +228,7 @@ export async function fetchDriveFileById(
   fileId: string,
   signal?: AbortSignal,
 ): Promise<DriveFileItem> {
-  const url = `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,md5Checksum,shortcutDetails(targetId),capabilities/canDownload`;
+  const url = `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,md5Checksum,shortcutDetails(targetId),capabilities/canDownload,resourceKey`;
   const response = await driveFetch(url, {
     headers: authHeaders(token),
     ...(signal ? { signal } : {}),

@@ -256,6 +256,43 @@ describe("useBulkDownload", () => {
     expect(dests).toContain("/Downloads/My Folder/Sub/b.mp3");
   });
 
+  it("propagates resourceKey for loose and folder files into start_file_download", async () => {
+    listStub.entries.set("root", [
+      {
+        id: "f1",
+        name: "a.mp3",
+        mimeType: "audio/mpeg",
+        size: "100",
+        resourceKey: "rk-folder-file",
+      },
+    ]);
+    const sharedLoose: DriveItem = {
+      ...looseItem,
+      id: "loose-shared",
+      title: "shared.mp3",
+      resourceKey: "rk-loose",
+    };
+    const hook = renderHook(() => useBulkDownload(t));
+    await act(async () => {
+      await hook.result.current.handleBulkDownload([sharedLoose, folderItem]);
+    });
+    const requests = mockedInvoke.mock.calls
+      .filter((c) => c[0] === "start_file_download")
+      .map(
+        (c) =>
+          (c[1] as { request: { fileId: string; resourceKey?: string } })
+            .request,
+      );
+    expect(
+      requests
+        .map((r) => [r.fileId, r.resourceKey])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    ).toEqual([
+      ["f1", "rk-folder-file"],
+      ["loose-shared", "rk-loose"],
+    ]);
+  });
+
   it("builds each destination with ONE join per file, not one per segment", async () => {
     const hook = renderHook(() => useBulkDownload(t));
     await act(async () => {

@@ -30,6 +30,7 @@ mod pip_window;
 mod pip_window_aspect;
 mod stream_proxy;
 mod path_scope;
+mod drive_resource_key;
 mod file_download;
 mod telegram;
 // Resumable upload engine (P1) + its Tauri commands (P2). The module stays

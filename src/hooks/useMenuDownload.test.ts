@@ -176,6 +176,25 @@ describe("useMenuDownload starts a Rust streaming download", () => {
     expect(request.downloadId).not.toBe("");
   });
 
+  it("passes the track's resourceKey to metadata and start_file_download", async () => {
+    await runDownload(makeTrack({ resourceKey: "rk-1" }));
+
+    const metadataInit = mockedFetchWithAuth.mock.calls[0]?.[1] as
+      RequestInit | undefined;
+    expect(
+      new Headers(metadataInit?.headers).get("X-Goog-Drive-Resource-Keys"),
+    ).toBe("file-123/rk-1");
+    const { request } = startCall();
+    expect(request.resourceKey).toBe("rk-1");
+  });
+
+  it("omits resourceKey from start_file_download when the track has none", async () => {
+    await runDownload();
+
+    const { request } = startCall();
+    expect("resourceKey" in request).toBe(false);
+  });
+
   it('shows the real save location ("Saved to:") after a successful download', async () => {
     const result = await runDownload();
 

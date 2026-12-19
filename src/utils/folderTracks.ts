@@ -103,6 +103,9 @@ export async function collectFolderTracks(
         // optional), and the cache collapses that onto its single "unknown" key.
         modifiedTime: entry.modifiedTime,
         originalName: entry.name,
+        ...(entry.resourceKey !== undefined && entry.resourceKey.trim() !== ""
+          ? { resourceKey: entry.resourceKey.trim() }
+          : {}),
         parentId: folder.id,
         parentName: folder.name,
         // Group stamp = the root folder of THIS walk, not the direct parent:

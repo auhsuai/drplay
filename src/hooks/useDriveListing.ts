@@ -5,6 +5,7 @@ import { db } from "../db/db";
 import { useLiveQuery } from "dexie-react-hooks";
 import { metadataCache } from "../utils/metadata";
 import { stripAudioExtension } from "../utils/pathUtils";
+import { normalizeDriveResourceKey } from "../utils/driveTypes";
 import { useActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import { rootSource } from "../utils/rootFolders";
@@ -300,6 +301,7 @@ export function useDriveListing({
     if (!dbFiles) return [];
     const _items: DriveItem[] = dbFiles.map((file) => {
       const title = stripExt(file.name, file.isFolder);
+      const resourceKey = normalizeDriveResourceKey(file.resourceKey);
       return {
         id: file.id,
         title,
@@ -312,9 +314,7 @@ export function useDriveListing({
         ...(file.capabilities !== undefined
           ? { capabilities: file.capabilities }
           : {}),
-        ...(file.resourceKey !== undefined
-          ? { resourceKey: file.resourceKey }
-          : {}),
+        ...(resourceKey !== undefined ? { resourceKey } : {}),
         trackInfo: file.isFolder
           ? undefined
           : {
@@ -329,6 +329,7 @@ export function useDriveListing({
               // no second fetch, no second source of truth.
               modifiedTime: file.modifiedTime,
               originalName: file.name,
+              ...(resourceKey !== undefined ? { resourceKey } : {}),
               parentId: file.parentId,
               parentName: currentFolderName,
             },

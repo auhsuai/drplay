@@ -135,6 +135,15 @@ describe("MpvAudioController — playback wiring (plan 2.3)", () => {
     );
   });
 
+  it("loadfile carries the track's resourceKey in the proxy URL query", async () => {
+    const sharedTrack: Track = { ...trackA, resourceKey: "rk-shared" };
+
+    await ctrl.playTrack(sharedTrack);
+
+    const loadCmd = mpvCommands().find((c) => c[0] === "loadfile");
+    expect(loadCmd?.[1]).toBe(`${PROXY_URL_PREFIX}A?resourceKey=rk-shared`);
+  });
+
   it("first playTrack: mpv_spawn + stream_proxy_start + loadfile replace with the proxy URL, in order", async () => {
     await ctrl.playTrack(trackA);
 

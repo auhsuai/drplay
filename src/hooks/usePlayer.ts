@@ -233,10 +233,14 @@ export const usePlayer = (accessToken: string | null) => {
             return;
           }
 
-          const url = buildStreamUrl(
-            currentTrack.id,
-            currentTrack.originalName,
-          );
+          const url =
+            currentTrack.resourceKey !== undefined
+              ? buildStreamUrl(
+                  currentTrack.id,
+                  currentTrack.originalName,
+                  currentTrack.resourceKey,
+                )
+              : buildStreamUrl(currentTrack.id, currentTrack.originalName);
 
           commitIfCurrent(intent.id, () => {
             setCurrentTrack((prev) =>

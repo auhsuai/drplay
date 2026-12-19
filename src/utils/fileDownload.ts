@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 import { fetchWithAuth } from "./apiClient";
 import { DRIVE_FILES_URL } from "./driveFiles";
+import { normalizeDriveResourceKey, withDriveResourceKeys } from "./driveTypes";
 import { captureError } from "./errorLog";
 
 // Frontend edge of the Rust streaming download (`src-tauri/src/file_download.rs`).
@@ -89,9 +90,18 @@ export class FileMetadataError extends Error {
 export async function fetchDriveFileMetadata(
   fileId: string,
   signal?: AbortSignal,
+  resourceKey?: string,
 ): Promise<DriveFileMetadata> {
   const url = `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=size,md5Checksum,mimeType,capabilities/canDownload`;
-  const response = await fetchWithAuth(url, signal ? { signal } : {});
+  const key = normalizeDriveResourceKey(resourceKey);
+  const headers =
+    key !== undefined
+      ? withDriveResourceKeys({}, [{ id: fileId, resourceKey: key }])
+      : undefined;
+  const response = await fetchWithAuth(url, {
+    ...(signal ? { signal } : {}),
+    ...(headers !== undefined ? { headers } : {}),
+  });
   if (!response.ok) {
     throw new FileMetadataError(
       `Failed to read file metadata (${String(response.status)})`,
@@ -252,9 +262,10 @@ export function downloadErrorMessage(
 export async function fetchMetadataBestEffort(
   fileId: string,
   signal?: AbortSignal,
+  resourceKey?: string,
 ): Promise<{ metadata: DriveFileMetadata; fileGone: boolean }> {
   try {
-    const metadata = await fetchDriveFileMetadata(fileId, signal);
+    const metadata = await fetchDriveFileMetadata(fileId, signal, resourceKey);
     return { metadata, fileGone: false };
   } catch (err: unknown) {
     const status = err instanceof FileMetadataError ? err.status : undefined;

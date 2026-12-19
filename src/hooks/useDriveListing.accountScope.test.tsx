@@ -235,4 +235,25 @@ describe("useDriveListing account scope (S-01)", () => {
     expect(view.result.current.items[0]?.resourceKey).toBe("rk-1");
     view.unmount();
   });
+
+  it("F2: carries a file row's resourceKey onto its Track", async () => {
+    await db.files.bulkPut([
+      {
+        ...makeRow("shared-file", FOLDER_ID, A_EMAIL, "Shared.mp3"),
+        isFolder: false,
+        resourceKey: "rk-file",
+      },
+    ]);
+    setAccount(A_EMAIL);
+
+    const view = renderListing();
+    await waitFor(() => {
+      expect(ids(view.result.current.items)).toEqual(["shared-file"]);
+    });
+    expect(view.result.current.items[0]?.resourceKey).toBe("rk-file");
+    expect(view.result.current.items[0]?.trackInfo?.resourceKey).toBe(
+      "rk-file",
+    );
+    view.unmount();
+  });
 });

@@ -57,7 +57,7 @@ describe("listFolderAudioFiles", () => {
     expect(first.searchParams.get("q")).toContain("name contains '.mp3'");
     expect(first.searchParams.get("q")).toContain("name contains '.mkv'");
     expect(first.searchParams.get("fields")).toBe(
-      "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+      "nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey)",
     );
     // Both version fields of the chapter-cache key must come back from THIS
     // one listing: `size` and `modifiedTime` are the key components, and a

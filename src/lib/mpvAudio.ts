@@ -810,7 +810,12 @@ export class MpvAudioController {
       MPV_COMMANDS.loadfile,
       // Same localhost Range proxy URL as audio — video needs no new scheme,
       // no token and no Drive URL.
-      buildProxyStreamUrl(track.id, proxy.port, proxy.capability),
+      buildProxyStreamUrl(
+        track.id,
+        proxy.port,
+        proxy.capability,
+        track.resourceKey,
+      ),
       MPV_COMMANDS.replace,
     ]);
     // Timing: the loadfile command has been accepted by mpv (the reply landed)
@@ -1082,9 +1087,11 @@ export class MpvAudioController {
     this.seekAck.setPendingResume(
       pinnedTime > STALL_MIN_RESUME_SECS ? pinnedTime : null,
     );
+    const resourceKey =
+      this.lastTrack?.id === trackId ? this.lastTrack.resourceKey : undefined;
     void this.sendCommand([
       MPV_COMMANDS.loadfile,
-      buildProxyStreamUrl(trackId, port, capability),
+      buildProxyStreamUrl(trackId, port, capability, resourceKey),
       MPV_COMMANDS.replace,
     ])
       .then((reply) => {

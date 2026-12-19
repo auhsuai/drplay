@@ -1,4 +1,5 @@
 import { PLAYABLE_AUDIO_EXTENSIONS } from "./audioQuery";
+import { normalizeDriveResourceKey } from "./driveTypes";
 
 const prefetchedStreams = new Map<string, string>();
 export const DRIVE_STREAM_PREFIX = "/drive-stream/";
@@ -20,10 +21,18 @@ function playableExtensionOf(name: string | undefined): string | undefined {
 // (public/sw.js) overrides Drive's application/octet-stream Content-Type for
 // playable files based on the ?ext= query param — the SW never sees the file
 // name, so the extension MUST travel through the URL query.
-export function buildStreamUrl(fileId: string, name?: string): string {
+export function buildStreamUrl(
+  fileId: string,
+  name?: string,
+  resourceKey?: string,
+): string {
   const base = `${DRIVE_STREAM_PREFIX}${encodeURIComponent(fileId)}`;
+  const params: string[] = [];
   const ext = playableExtensionOf(name);
-  return ext ? `${base}?ext=${ext}` : base;
+  if (ext) params.push(`ext=${ext}`);
+  const key = normalizeDriveResourceKey(resourceKey);
+  if (key !== undefined) params.push(`resourceKey=${encodeURIComponent(key)}`);
+  return params.length > 0 ? `${base}?${params.join("&")}` : base;
 }
 
 export function getPrefetchedStreamUrl(fileId: string): string | undefined {
@@ -41,11 +50,18 @@ function cacheSet(fileId: string, url: string) {
 }
 
 export function prefetchVisibleTracks(
-  items: ReadonlyArray<{ id: string; originalName?: string }>,
+  items: ReadonlyArray<{
+    id: string;
+    originalName?: string;
+    resourceKey?: string | undefined;
+  }>,
 ): void {
   for (const item of items) {
     if (item.id && !prefetchedStreams.has(item.id))
-      cacheSet(item.id, buildStreamUrl(item.id, item.originalName));
+      cacheSet(
+        item.id,
+        buildStreamUrl(item.id, item.originalName, item.resourceKey),
+      );
   }
 }
 

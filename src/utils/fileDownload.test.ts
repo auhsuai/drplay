@@ -200,6 +200,39 @@ describe("fetchDriveFileMetadata", () => {
       status: 404,
     });
   });
+
+  it("sends X-Goog-Drive-Resource-Keys on files.get when a resourceKey is given", async () => {
+    mockedFetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ size: "10" }),
+    } as unknown as Response);
+
+    await fetchDriveFileMetadata("shared-1", undefined, "rk-1");
+
+    expect(mockedFetchWithAuth).toHaveBeenCalledWith(
+      expect.stringContaining("files/shared-1?fields="),
+      expect.objectContaining({
+        headers: { "X-Goog-Drive-Resource-Keys": "shared-1/rk-1" },
+      }),
+    );
+  });
+
+  it("does not add the resource-key header when resourceKey is absent or blank", async () => {
+    mockedFetchWithAuth.mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ size: "10" }),
+    } as unknown as Response);
+
+    await fetchDriveFileMetadata("plain-1");
+    await fetchDriveFileMetadata("plain-1", undefined, "  ");
+
+    for (const call of mockedFetchWithAuth.mock.calls) {
+      const init = call[1] as RequestInit | undefined;
+      expect(new Headers(init?.headers).has("X-Goog-Drive-Resource-Keys")).toBe(
+        false,
+      );
+    }
+  });
 });
 
 describe("fetchMetadataBestEffort", () => {

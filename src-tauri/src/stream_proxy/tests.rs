@@ -13,6 +13,7 @@ struct RecordedRequest {
     path: String,
     authorization: Option<String>,
     range: Option<String>,
+    resource_key: Option<String>,
 }
 
 #[derive(Clone)]
@@ -118,6 +119,7 @@ fn spawn_fixture(script: Vec<FixtureResponse>) -> (u16, Arc<Mutex<Vec<RecordedRe
             let path = request.url().to_string();
             let mut authorization = None;
             let mut range = None;
+            let mut resource_key = None;
             for header in request.headers() {
                 let name = header.field.as_str().as_str();
                 if name.eq_ignore_ascii_case("authorization") {
@@ -126,8 +128,11 @@ fn spawn_fixture(script: Vec<FixtureResponse>) -> (u16, Arc<Mutex<Vec<RecordedRe
                 if name.eq_ignore_ascii_case("range") {
                     range = Some(header.value.as_str().to_string());
                 }
+                if name.eq_ignore_ascii_case("x-goog-drive-resource-keys") {
+                    resource_key = Some(header.value.as_str().to_string());
+                }
             }
-            recorded.lock().unwrap().push(RecordedRequest { path, authorization, range });
+            recorded.lock().unwrap().push(RecordedRequest { path, authorization, range, resource_key });
             let index = served.fetch_add(1, Ordering::SeqCst);
             let scripted = {
                 let script = script.lock().unwrap();
@@ -274,6 +279,132 @@ async fn proxies_file_path_bearer_and_body() {
     assert_eq!(recorded[0].path, "/drive/v3/files/abc?alt=media");
     assert_eq!(recorded[0].authorization.as_deref(), Some("Bearer stale-token-a"));
     assert_eq!(recorded[0].range, None);
+}
+
+async fn get_url(url: String) -> reqwest::Response {
+    tokio::time::timeout(CLIENT_TIMEOUT, reqwest::Client::new().get(url).send())
+        .await
+        .expect("client request timed out")
+        .expect("client request failed")
+}
+
+/// A resourceKey query param is sent as the Drive resource-key header, not
+/// as an upstream query parameter; absent/empty stays header-free.
+#[tokio::test(flavor = "multi_thread")]
+async fn forwards_resource_key_header_only_when_present() {
+    let (upstream_port, recorded) = spawn_fixture(vec![
+        respond(200, vec![], b"shared"),
+        respond(200, vec![], b"plain"),
+        respond(200, vec![], b"empty"),
+    ]);
+    let tokens = StubTokens::new("token", &[]);
+    let (port, _events) = start_proxy(
+        format!("http://127.0.0.1:{upstream_port}"),
+        tokens,
+        Duration::from_secs(2),
+        TEST_IDLE_TIMEOUT,
+    )
+    .await;
+
+    let shared = get_url(format!(
+        "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/abc?resourceKey=rk-1"
+    ))
+    .await;
+    assert_eq!(shared.status(), 200);
+    let plain = get_url(format!(
+        "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/abc"
+    ))
+    .await;
+    assert_eq!(plain.status(), 200);
+    let empty = get_url(format!(
+        "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/abc?resourceKey="
+    ))
+    .await;
+    assert_eq!(empty.status(), 200);
+
+    let recorded = recorded.lock().unwrap();
+    assert_eq!(recorded[0].path, "/drive/v3/files/abc?alt=media");
+    assert_eq!(recorded[0].resource_key.as_deref(), Some("abc/rk-1"));
+    assert_eq!(recorded[1].resource_key, None);
+    assert_eq!(recorded[2].resource_key, None);
+}
+
+/// A malformed resourceKey is rejected before any upstream request.
+#[tokio::test(flavor = "multi_thread")]
+async fn rejects_malformed_resource_key_query() {
+    let (upstream_port, recorded) = spawn_fixture(vec![respond(200, vec![], b"never")]);
+    let tokens = StubTokens::new("token", &[]);
+    let (port, _events) = start_proxy(
+        format!("http://127.0.0.1:{upstream_port}"),
+        tokens,
+        Duration::from_secs(2),
+        TEST_IDLE_TIMEOUT,
+    )
+    .await;
+
+    let response = get_url(format!(
+        "http://127.0.0.1:{port}/stream/{TEST_CAPABILITY}/abc?resourceKey=bad%2Fkey"
+    ))
+    .await;
+    assert_eq!(response.status(), 400);
+    assert!(recorded.lock().unwrap().is_empty());
+}
+
+/// Same-origin redirect keeps the resource-key header; a foreign-origin hop
+/// drops it exactly like the Bearer token.
+#[tokio::test(flavor = "multi_thread")]
+async fn resource_key_header_follows_credential_origin_policy_on_redirects() {
+    let (same_port, same_recorded) = spawn_fixture(vec![
+        respond(
+            302,
+            vec![("Location", "/drive/v3/files/same-target?alt=media".to_string())],
+            b"",
+        ),
+        respond(200, vec![], b"same-final"),
+    ]);
+    let tokens = StubTokens::new("token", &[]);
+    let (proxy_port, _events) = start_proxy(
+        format!("http://127.0.0.1:{same_port}"),
+        tokens,
+        Duration::from_secs(2),
+        TEST_IDLE_TIMEOUT,
+    )
+    .await;
+    let response = get_url(format!(
+        "http://127.0.0.1:{proxy_port}/stream/{TEST_CAPABILITY}/abc?resourceKey=rk-1"
+    ))
+    .await;
+    assert_eq!(response.status(), 200);
+    let same_recorded = same_recorded.lock().unwrap();
+    assert_eq!(same_recorded.len(), 2);
+    assert_eq!(same_recorded[0].resource_key.as_deref(), Some("abc/rk-1"));
+    assert_eq!(same_recorded[1].resource_key.as_deref(), Some("abc/rk-1"));
+
+    let (foreign_port, foreign_recorded) = spawn_fixture(vec![respond(200, vec![], b"foreign")]);
+    let location = format!("http://127.0.0.1:{foreign_port}/signed/file");
+    let (redirect_port, redirect_recorded) = spawn_fixture(vec![respond(
+        302,
+        vec![("Location", location)],
+        b"",
+    )]);
+    let tokens = StubTokens::new("token", &[]);
+    let (proxy_port, _events) = start_proxy(
+        format!("http://127.0.0.1:{redirect_port}"),
+        tokens,
+        Duration::from_secs(2),
+        TEST_IDLE_TIMEOUT,
+    )
+    .await;
+    let response = get_url(format!(
+        "http://127.0.0.1:{proxy_port}/stream/{TEST_CAPABILITY}/abc?resourceKey=rk-1"
+    ))
+    .await;
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        redirect_recorded.lock().unwrap()[0].resource_key.as_deref(),
+        Some("abc/rk-1")
+    );
+    assert_eq!(foreign_recorded.lock().unwrap()[0].resource_key, None);
 }
 
 /// (b) Range forwarded; 206 + Content-Range pass through untouched.

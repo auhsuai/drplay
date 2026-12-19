@@ -13,6 +13,7 @@ import {
   type FileDownloadProgressEvent,
 } from "../utils/fileDownload";
 import { captureError } from "../utils/errorLog";
+import { normalizeDriveResourceKey } from "../utils/driveTypes";
 import type { Track } from "../types";
 import type { TFunction } from "i18next";
 
@@ -173,6 +174,7 @@ export function useMenuDownload(t: TFunction) {
     setDownloadPaused(false);
 
     const track = downloadTrack;
+    const resourceKey = normalizeDriveResourceKey(track.resourceKey);
     const downloadId = newDownloadId();
     downloadIdRef.current = downloadId;
 
@@ -204,7 +206,11 @@ export function useMenuDownload(t: TFunction) {
       // not block the download (the command falls back to Content-Length),
       // but a 404/410 means the file is gone and the download is refused
       // here, before any byte moves.
-      const { metadata, fileGone } = await fetchMetadataBestEffort(track.id);
+      const { metadata, fileGone } = await fetchMetadataBestEffort(
+        track.id,
+        undefined,
+        resourceKey,
+      );
       if (fileGone)
         throw new Error("file_missing: the file is no longer on Drive");
       const expectedSize = metadata.size ?? track.size;
@@ -254,6 +260,7 @@ export function useMenuDownload(t: TFunction) {
           token: freshToken,
           expectedSize: expectedSize ?? null,
           md5: metadata.md5Checksum ?? null,
+          ...(resourceKey !== undefined ? { resourceKey } : {}),
         },
         onProgress: channel,
       });

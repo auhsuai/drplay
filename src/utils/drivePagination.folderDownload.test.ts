@@ -50,6 +50,7 @@ describe("listFolderAllEntries", () => {
     expect(url.searchParams.get("fields")).toContain(
       "capabilities/canDownload",
     );
+    expect(url.searchParams.get("fields")).toContain("resourceKey");
     expect(url.searchParams.get("fields")).toContain("nextPageToken");
   });
 });
@@ -71,6 +72,7 @@ describe("fetchDriveFileById", () => {
     const url = new URL(String(driveFetchMock.mock.calls[0]?.[0]));
     expect(url.origin + url.pathname).toBe(`${DRIVE_FILES_URL}/target`);
     expect(url.searchParams.get("fields")).toContain("md5Checksum");
+    expect(url.searchParams.get("fields")).toContain("resourceKey");
   });
 
   it("throws on a missing target so the scan can list it as unresolvable", async () => {

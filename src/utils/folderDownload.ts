@@ -1,4 +1,8 @@
-import { FOLDER_MIME, type DriveFileItem } from "./driveTypes";
+import {
+  FOLDER_MIME,
+  normalizeDriveResourceKey,
+  type DriveFileItem,
+} from "./driveTypes";
 import { isPlayableMediaFile } from "./mediaKind";
 import { sanitizeFilename } from "./sanitizeFilename";
 import { fetchDriveFileById, listFolderAllEntries } from "./drivePagination";
@@ -65,6 +69,8 @@ export interface FolderDownloadFileInput {
   mimeType: string;
   size?: number | undefined;
   md5Checksum?: string | undefined;
+  /** Drive resourceKey when the source row carried one (link-shared files). */
+  resourceKey?: string | undefined;
   /** Raw Drive folder segments from the root, e.g. `["Sub", "Deep"]`. */
   relativeDir: string[];
 }
@@ -260,12 +266,16 @@ export async function scanFolderTree(
           continue;
         }
         if (mediaOnly && !isPlayableMediaFile(entry.name)) continue;
+        const targetResourceKey = normalizeDriveResourceKey(target.resourceKey);
         inputs.push({
           id: targetId,
           name: entry.name,
           mimeType: target.mimeType,
           size: toSize(target.size),
           md5Checksum: target.md5Checksum,
+          ...(targetResourceKey !== undefined
+            ? { resourceKey: targetResourceKey }
+            : {}),
           relativeDir: folder.relativeDir,
         });
         if (inputs.length >= maxFiles) {
@@ -293,12 +303,16 @@ export async function scanFolderTree(
       }
       if (mediaOnly && !isPlayableMediaFile(entry.name)) continue;
 
+      const entryResourceKey = normalizeDriveResourceKey(entry.resourceKey);
       inputs.push({
         id: entry.id,
         name: entry.name,
         mimeType: entry.mimeType,
         size: toSize(entry.size),
         md5Checksum: entry.md5Checksum,
+        ...(entryResourceKey !== undefined
+          ? { resourceKey: entryResourceKey }
+          : {}),
         relativeDir: folder.relativeDir,
       });
       if (inputs.length >= maxFiles) {
@@ -468,6 +482,7 @@ export interface ExpandSelectionOptions {
   fetchMetadata?: (
     fileId: string,
     signal?: AbortSignal,
+    resourceKey?: string,
   ) => Promise<{ metadata: DriveFileMetadata; fileGone: boolean }>;
 }
 
@@ -544,7 +559,12 @@ export async function expandSelectionToPlan(
     await Promise.all(
       looseEntries.map(async ({ item, index }) => {
         const result = await semaphore.run(
-          () => fetchMetadata(item.id, signal),
+          () =>
+            fetchMetadata(
+              item.id,
+              signal,
+              normalizeDriveResourceKey(item.resourceKey),
+            ),
           signal,
         );
         looseMetadata.set(index, result);
@@ -600,12 +620,16 @@ export async function expandSelectionToPlan(
       });
       continue;
     }
+    const looseResourceKey = normalizeDriveResourceKey(item.resourceKey);
     looseInputs.push({
       id: item.id,
       name: item.title,
       mimeType: metadata.mimeType ?? "",
       size: metadata.size,
       md5Checksum: metadata.md5Checksum,
+      ...(looseResourceKey !== undefined
+        ? { resourceKey: looseResourceKey }
+        : {}),
       relativeDir: [],
     });
   }

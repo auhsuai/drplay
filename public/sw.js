@@ -89,6 +89,40 @@ const EXT_QUERY_PARAM = 'ext';
 // Lowercase alphanumeric, 2-5 chars — rejects "..", "MP3", oversized junk.
 const EXT_PATTERN = /^[a-z0-9]{2,5}$/;
 
+// Link-shared Drive files need the resourceKey on the Drive request header
+// (`<fileId>/<resourceKey>`), never as a Drive query parameter. The local
+// /drive-stream/ URL carries it as ?resourceKey=... because <audio>/fetch
+// requests cannot attach a custom header themselves.
+const DRIVE_RESOURCE_KEYS_HEADER = 'X-Goog-Drive-Resource-Keys';
+const RESOURCE_KEY_QUERY_PARAM = 'resourceKey';
+const MAX_RESOURCE_KEY_LEN = 1024;
+
+function isValidResourceKey(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > MAX_RESOURCE_KEY_LEN) {
+    return false;
+  }
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    // Visible ASCII only; '/' and ',' are header separators.
+    if (code < 0x21 || code > 0x7e || code === 0x2f || code === 0x2c) return false;
+  }
+  return true;
+}
+
+// Returns the header value for one file, or null when absent/blank/malformed
+// (no header is sent and the value is never logged).
+function driveResourceKeyHeader(fileId, resourceKey) {
+  if (typeof fileId !== 'string' || fileId === '') return null;
+  if (typeof resourceKey !== 'string') return null;
+  const trimmed = resourceKey.trim();
+  if (trimmed === '') return null;
+  if (!isValidResourceKey(trimmed)) {
+    byteCacheLog('warn', 'ignoring malformed resourceKey', new Error('invalid resourceKey'));
+    return null;
+  }
+  return `${fileId}/${trimmed}`;
+}
+
 // Drive serves app-uploaded files as application/octet-stream, which <audio>
 // refuses to decode (SRC_NOT_SUPPORTED). When the URL carries ?ext=<playable>,
 // rebuild the response with the correct Content-Type around the SAME body
@@ -903,7 +937,7 @@ self.addEventListener('message', (event) => {
     // Slice 2: warm the byte-cache for the next track (best-effort).
     const fileId = typeof event.data.fileId === 'string' ? event.data.fileId : '';
     if (!fileId || !accessToken) return;
-    const prefetchPromise = prefetchTrackBytes(fileId);
+    const prefetchPromise = prefetchTrackBytes(fileId, event.data.resourceKey);
     if (typeof event.waitUntil === 'function') {
       try {
         event.waitUntil(prefetchPromise);
@@ -921,13 +955,15 @@ self.addEventListener('message', (event) => {
 // storeBodyChunks, so the later <audio> load is served with zero Drive
 // round-trips. Learns the total size like ensureContentRange does — without
 // it the closed/open cache-serve path would never trust the cached bytes.
-async function prefetchTrackBytes(fileId) {
+async function prefetchTrackBytes(fileId, resourceKey) {
   try {
     const driveUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
+    const resourceKeyHeader = driveResourceKeyHeader(fileId, resourceKey);
     const buildRequest = () => {
       const headers = new Headers();
       headers.set('Range', 'bytes=0-');
       headers.set('Authorization', `Bearer ${accessToken}`);
+      if (resourceKeyHeader) headers.set(DRIVE_RESOURCE_KEYS_HEADER, resourceKeyHeader);
       return new Request(driveUrl, {
         method: 'GET',
         headers,
@@ -989,7 +1025,7 @@ async function fetchWithBackoff(buildRequest, allowRetries = true) {
   return response;
 }
 
-async function fetchDriveStream(event, driveUrl) {
+async function fetchDriveStream(event, driveUrl, resourceKeyHeader) {
   // SINGLE RETRY OWNER (Phase B4): metadata range requests are retried by the
   // page's RangeChunkFetcher (bounded, exponential backoff, Retry-After
   // aware). Retrying here too multiplied the worst case to 3 (page) × 3 (SW)
@@ -1005,6 +1041,8 @@ async function fetchDriveStream(event, driveUrl) {
     // failing the fetch before any Range GET happens.
     headers.delete(PURPOSE_HEADER);
     headers.set('Authorization', `Bearer ${accessToken}`);
+    headers.delete(DRIVE_RESOURCE_KEYS_HEADER);
+    if (resourceKeyHeader) headers.set(DRIVE_RESOURCE_KEYS_HEADER, resourceKeyHeader);
     return new Request(driveUrl, {
       method: event.request.method,
       headers,
@@ -1036,11 +1074,11 @@ async function fetchDriveStream(event, driveUrl) {
 // Order: cache-first serve → Drive fetch → background write-through tee →
 // Content-Range synthesis → MIME override (same rebuild order as before the
 // byte cache existed).
-async function handleDriveStream(event, fileId, driveUrl, ext) {
+async function handleDriveStream(event, fileId, driveUrl, ext, resourceKeyHeader) {
   const cached = await serveFromByteCache(fileId, event.request, ext);
   if (cached) return cached;
 
-  const response = await fetchDriveStream(event, driveUrl);
+  const response = await fetchDriveStream(event, driveUrl, resourceKeyHeader);
   const userResponse = writeThroughToCache(event, fileId, event.request, response);
   // Rebuild order matters: synthesize Content-Range FIRST (headers may
   // need it), then let overrideContentType fix the MIME on top.
@@ -1062,8 +1100,14 @@ self.addEventListener('fetch', (event) => {
 
     const ext = url.searchParams.get(EXT_QUERY_PARAM);
     const driveUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
+    const resourceKeyHeader = driveResourceKeyHeader(
+      fileId,
+      url.searchParams.get(RESOURCE_KEY_QUERY_PARAM)
+    );
 
     // Thực thi fetch trực tiếp lên Google Drive và trả về cho thẻ audio
-    event.respondWith(handleDriveStream(event, fileId, driveUrl, ext ?? ''));
+    event.respondWith(
+      handleDriveStream(event, fileId, driveUrl, ext ?? '', resourceKeyHeader)
+    );
   }
 });

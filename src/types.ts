@@ -42,6 +42,12 @@ export type Track = {
    */
   modifiedTime?: string | undefined;
   originalName?: string;
+  /**
+   * Drive resourceKey for a link-shared file. Carried so stream/download
+   * requests can send X-Goog-Drive-Resource-Keys; absent for normal files and
+   * older persisted sessions (no migration needed).
+   */
+  resourceKey?: string | undefined;
   restoreTime?: number;
   restoreDuration?: number;
   parentId?: string;

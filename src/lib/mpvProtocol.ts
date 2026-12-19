@@ -12,6 +12,7 @@
  */
 
 import { captureError } from "../utils/errorLog";
+import { normalizeDriveResourceKey } from "../utils/driveTypes";
 
 export const TAURI_COMMANDS = {
   mpvSpawn: "mpv_spawn",
@@ -220,8 +221,13 @@ export function buildProxyStreamUrl(
   trackId: string,
   port: number,
   capability: string,
+  resourceKey?: string,
 ): string {
-  return `${PROXY_ORIGIN}:${String(port)}${STREAM_PATH}${capability}/${trackId}`;
+  const base = `${PROXY_ORIGIN}:${String(port)}${STREAM_PATH}${capability}/${trackId}`;
+  const key = normalizeDriveResourceKey(resourceKey);
+  return key === undefined
+    ? base
+    : `${base}?resourceKey=${encodeURIComponent(key)}`;
 }
 
 /** Bound one promisified mpv IPC call to `timeoutMs` (default:
