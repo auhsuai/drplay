@@ -10,6 +10,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { AccountConnectionsSection } from "./components/AccountConnectionsSection";
+import type { AccountConnectionsSectionProps } from "./components/AccountConnectionsSection";
 import { LanguageDropdown } from "./components/LanguageDropdown";
 import { ThemeDropdown } from "./components/ThemeDropdown";
 import { CreditsSection } from "./components/CreditsSection";
@@ -48,11 +50,23 @@ interface SettingsTabProps {
   configSync: "saved" | "unsaved" | null;
   /** Retry that unconfirmed cloud write WITHOUT re-picking the roots. */
   onRetryConfigSync: () => Promise<void>;
+  /** Injected from App's single useAuth() instance (no duplicate hydrate). */
+  onConnectGoogle?:
+    AccountConnectionsSectionProps["onConnectGoogle"] | undefined;
+  onConnectTelegramSuccess?:
+    AccountConnectionsSectionProps["onConnectTelegramSuccess"] | undefined;
+  onDisconnectGoogle?:
+    AccountConnectionsSectionProps["onDisconnectGoogle"] | undefined;
+  onDisconnectTelegram?:
+    AccountConnectionsSectionProps["onDisconnectTelegram"] | undefined;
+  onSwitchActiveAccount?:
+    AccountConnectionsSectionProps["onSwitchActiveAccount"] | undefined;
 }
 
 /**
- * The page is one vertical run of eleven topical groups, in the order a user
- * meets them: where the music is, how it plays, how its cards look, the app's
+ * The page is one vertical run of twelve topical groups, in the order a user
+ * meets them: which accounts are connected, where the music is, how it plays,
+ * how its cards look, the app's
  * own appearance, its shortcuts, its transfers, its local data, what leaves the
  * device (sync), its playback engine, the contact links, and finally the error
  * log. Each group is wrapped in `data-settings-group` so the rows can be located
@@ -83,6 +97,11 @@ export function SettingsTab({
   setShowTrashScreen,
   configSync,
   onRetryConfigSync,
+  onConnectGoogle,
+  onConnectTelegramSuccess,
+  onDisconnectGoogle,
+  onDisconnectTelegram,
+  onSwitchActiveAccount,
 }: SettingsTabProps) {
   const { t } = useTranslation();
   const [showCacheManager, setShowCacheManager] = useState(false);
@@ -109,7 +128,19 @@ export function SettingsTab({
         </h1>
 
         <div className="space-y-8">
-          {/* ---- 1. Library ------------------------------------------------
+          {/* ---- 1. Accounts & connections ---------------------------------
+              Sign-in sources connected to this device and the active library. */}
+          <div data-settings-group="account" className={GROUP_CLASS}>
+            <AccountConnectionsSection
+              onConnectGoogle={onConnectGoogle}
+              onConnectTelegramSuccess={onConnectTelegramSuccess}
+              onDisconnectGoogle={onDisconnectGoogle}
+              onDisconnectTelegram={onDisconnectTelegram}
+              onSwitchActiveAccount={onSwitchActiveAccount}
+            />
+          </div>
+
+          {/* ---- 2. Library ------------------------------------------------
               The roots this device reads, the state of the cloud config write,
               and whether song details are fetched. */}
           <div data-settings-group="library" className={GROUP_CLASS}>

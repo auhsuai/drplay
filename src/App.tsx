@@ -105,7 +105,11 @@ function App() {
     accessToken,
     userProfile,
     activeAccountId,
+    connectGoogleAccount,
     connectTelegramSuccess,
+    disconnectGoogle,
+    disconnectTelegram,
+    switchActiveAccount,
     handleLoginSuccess,
     handleLogout,
   } = useAuth(() => {
@@ -661,6 +665,11 @@ function App() {
             onRetryConfigSync={async () => {
               await retryConfigSync();
             }}
+            onConnectGoogle={connectGoogleAccount}
+            onConnectTelegramSuccess={connectTelegramSuccess}
+            onDisconnectGoogle={disconnectGoogle}
+            onDisconnectTelegram={disconnectTelegram}
+            onSwitchActiveAccount={switchActiveAccount}
             isNowPlayingOpen={isNowPlayingOpen}
           />
         }

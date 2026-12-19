@@ -675,12 +675,14 @@ describe("SettingsTab upload transfer settings", () => {
   });
 });
 
-// The page is organised as eleven topical groups in a fixed order, each one
+// The page is organised as twelve topical groups in a fixed order, each one
 // addressable by data-settings-group so its rows can be asserted in place
-// instead of by global query. About and the error log are two topics (contact
-// links vs. the journal), so they own one group each; sync is its own group
-// because "what leaves this device" is neither storage nor playback.
+// instead of by global query. Accounts & connections sits first, above the
+// library it selects; About and the error log are two topics (contact links vs.
+// the journal), so they own one group each; sync is its own group because
+// "what leaves this device" is neither storage nor playback.
 const SETTINGS_GROUP_ORDER = [
+  "account",
   "library",
   "playback",
   "song-card",
@@ -717,7 +719,7 @@ describe("SettingsTab groups", () => {
     return element;
   }
 
-  it("renders the eleven groups in the approved order", () => {
+  it("renders the twelve groups in the approved order", () => {
     render(<SettingsTab {...baseProps} />);
 
     const rendered = [
@@ -795,6 +797,9 @@ describe("SettingsTab groups", () => {
     render(<SettingsTab {...baseProps} />);
 
     expect(
+      within(group("account")).getByText(en.settings.account.description),
+    ).toBeTruthy();
+    expect(
       within(group("library")).getByText(en.settings.music_library_desc),
     ).toBeTruthy();
     expect(
@@ -851,10 +856,10 @@ describe("SettingsTab groups", () => {
     const headings = [
       ...document.querySelectorAll<HTMLElement>("[data-settings-group] h2"),
     ];
-    // library, playback, song-card, appearance, uploads, data, sync, about.
-    // Shortcuts is a disclosure (its label is an h3), engine and error-log are
-    // stubbed here; all three are covered by their own test files.
-    expect(headings).toHaveLength(8);
+    // account, library, playback, song-card, appearance, uploads, data, sync,
+    // about. Shortcuts is a disclosure (its label is an h3), engine and
+    // error-log are stubbed here; all three are covered by their own test files.
+    expect(headings).toHaveLength(9);
 
     const first = headings[0];
     if (first === undefined) throw new Error("expected group headings");

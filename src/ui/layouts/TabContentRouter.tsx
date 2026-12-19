@@ -10,6 +10,7 @@ import {
   EDITOR_HIDDEN_TRANSLATE_Y_PX,
   useEditorTabTransitionContext,
 } from "./editorTabTransition";
+import type { AccountConnectionsSectionProps } from "../Settings/components/AccountConnectionsSection";
 
 const MainContent = React.lazy(() =>
   import("../MainContent/MainContent").then((module) => ({
@@ -73,6 +74,16 @@ interface TabContentRouterProps {
   configSync: "saved" | "unsaved" | null;
   /** Retry the unconfirmed cloud write without re-picking the roots. */
   onRetryConfigSync: () => Promise<void>;
+  onConnectGoogle?:
+    AccountConnectionsSectionProps["onConnectGoogle"] | undefined;
+  onConnectTelegramSuccess?:
+    AccountConnectionsSectionProps["onConnectTelegramSuccess"] | undefined;
+  onDisconnectGoogle?:
+    AccountConnectionsSectionProps["onDisconnectGoogle"] | undefined;
+  onDisconnectTelegram?:
+    AccountConnectionsSectionProps["onDisconnectTelegram"] | undefined;
+  onSwitchActiveAccount?:
+    AccountConnectionsSectionProps["onSwitchActiveAccount"] | undefined;
   // Fullscreen NowPlaying overlay state (from App): Backspace must stay a
   // no-op behind it in every tab it reaches.
   isNowPlayingOpen: boolean;
@@ -106,6 +117,11 @@ export function TabContentRouter({
   setShowTrashScreen,
   configSync,
   onRetryConfigSync,
+  onConnectGoogle,
+  onConnectTelegramSuccess,
+  onDisconnectGoogle,
+  onDisconnectTelegram,
+  onSwitchActiveAccount,
   isNowPlayingOpen,
 }: TabContentRouterProps) {
   const { t } = useTranslation();
@@ -249,6 +265,11 @@ export function TabContentRouter({
               setShowTrashScreen={setShowTrashScreen}
               configSync={configSync}
               onRetryConfigSync={onRetryConfigSync}
+              onConnectGoogle={onConnectGoogle}
+              onConnectTelegramSuccess={onConnectTelegramSuccess}
+              onDisconnectGoogle={onDisconnectGoogle}
+              onDisconnectTelegram={onDisconnectTelegram}
+              onSwitchActiveAccount={onSwitchActiveAccount}
             />
           ) : (
             <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto flex items-center justify-center transition-colors duration-300">

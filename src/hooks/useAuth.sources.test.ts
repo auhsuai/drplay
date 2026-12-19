@@ -737,4 +737,28 @@ describe("useAuth connectGoogleAccount (Settings connect Google)", () => {
     // even though isLoggedIn was already true.
     expect(mockedStartProSyncWorker).toHaveBeenCalledWith("tok-new");
   });
+
+  it("reports native login failures through onError without dropping the Telegram session", async () => {
+    mockedGetTelegramStatus.mockResolvedValue(telegramConnected);
+    mockedRefreshTelegramProfile.mockImplementation(
+      () => new Promise<TelegramStatus>(() => {}),
+    );
+    const { result } = await hydrateHook();
+    mockedInvoke.mockRejectedValueOnce("User cancelled authorization");
+    const onError = vi.fn();
+
+    let token: unknown;
+    await act(async () => {
+      token = await result.current.connectGoogleAccount(onError);
+      await flushMicrotasks();
+    });
+
+    expect(token).toBeNull();
+    expect(onError).toHaveBeenCalledWith("User cancelled authorization");
+    const state = useAuthStore.getState();
+    expect(state.googleConnected).toBe(false);
+    expect(state.telegramConnected).toBe(true);
+    expect(state.primaryProvider).toBe("telegram");
+    expect(state.activeAccountId).toBe("telegram:42");
+  });
 });

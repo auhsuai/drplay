@@ -269,8 +269,8 @@ export const useAuth = (onLogoutExt?: () => void) => {
     scheduleProactiveRefresh(tokenData.expires_in || TOKEN_EXPIRY_MS / 1000);
   };
 
-  const connectGoogleAccount =
-    useCallback(async (): Promise<TokenData | null> => {
+  const connectGoogleAccount = useCallback(
+    async (onError?: (error: unknown) => void): Promise<TokenData | null> => {
       if (isLoggingOutRef.current) return null;
       try {
         const token = await invoke<TokenData | null>("login_google_native");
@@ -283,6 +283,7 @@ export const useAuth = (onLogoutExt?: () => void) => {
             "error",
             "Google connect aborted: malformed token response (missing access_token) — no token leaked",
           );
+          onError?.(new Error("malformed token response"));
           return null;
         }
         handleLoginSuccess(token);
@@ -294,12 +295,15 @@ export const useAuth = (onLogoutExt?: () => void) => {
           "warn",
           `Google connect failed (Settings): ${name}: ${message}`,
         );
+        onError?.(err);
         return null;
       }
-      // handleLoginSuccess is recreated per render but only closes over stable
-      // store setters/actions and refs.
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    },
+    // handleLoginSuccess is recreated per render but only closes over stable
+    // store setters/actions and refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   const connectTelegramSuccess = useCallback(
     (profile: TelegramProfile) => {
