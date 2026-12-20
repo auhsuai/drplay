@@ -1,9 +1,9 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { db } from "../db/db";
-import { getMediaListChains, type MediaListChainId } from "../utils/audioQuery";
-import { handleWorkerMessage } from "./proSync.worker";
-import { performFullSync } from "./fullSync";
+import { db } from "../../db/db";
+import { getMediaListChains, type MediaListChainId } from "../../utils/audioQuery";
+import { handleWorkerMessage } from "../proSync.worker";
+import { performFullSync } from "./index";
 import {
   FULL_SYNC_CHECKPOINT_VERSION,
   FULL_SYNC_META_KEY,
@@ -14,17 +14,17 @@ import {
   readCheckpointMeta,
   writeChainCheckpoint,
   writeCheckpointMeta,
-} from "./fullSyncCheckpoint";
-import { START_PAGE_TOKEN_KEY } from "./syncState";
+} from "../fullSyncCheckpoint";
+import { START_PAGE_TOKEN_KEY } from "../syncState";
 
 // The checkpoint/sweep telemetry is asserted through the log sink; mocking it
 // keeps this suite off the errorLogs table (no async write racing cleanup).
-vi.mock("../utils/errorLog", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../utils/errorLog")>()),
+vi.mock("../../utils/errorLog", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/errorLog")>()),
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { captureError } from "../utils/errorLog";
+import { captureError } from "../../utils/errorLog";
 
 // Full-sync resume contract (slice 2/2): the pass walks three independent
 // `files.list` chains and persists a checkpoint per chain, so a failure in the

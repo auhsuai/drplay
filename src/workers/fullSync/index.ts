@@ -1,14 +1,14 @@
-import { db } from "../db/db";
+import { db } from "../../db/db";
 import {
   getMediaListChains,
   type MediaListChain,
   type MediaListChainId,
-} from "../utils/audioQuery";
-import { isPlayableMediaFile } from "../utils/mediaKind";
-import { FOLDER_MIME } from "../utils/driveApi";
-import { parseDriveJson } from "./driveFetch";
-import type { DriveFile as DriveFileItem } from "./driveMapping";
-import { logWorkerError, WorkerAbortError } from "./workerError";
+} from "../../utils/audioQuery";
+import { isPlayableMediaFile } from "../../utils/mediaKind";
+import { FOLDER_MIME } from "../../utils/driveApi";
+import { parseDriveJson } from "../driveFetch";
+import type { DriveFile as DriveFileItem } from "../driveMapping";
+import { logWorkerError, WorkerAbortError } from "../workerError";
 import {
   clearFullSyncCheckpoint,
   createPassId,
@@ -19,21 +19,21 @@ import {
   readCheckpointMeta,
   writeCheckpointMeta,
   type FullSyncChainCheckpoint,
-} from "./fullSyncCheckpoint";
+} from "../fullSyncCheckpoint";
 import {
   DRIVE_START_PAGE_TOKEN_URL,
   fetchDriveWithAuthRetry,
   hasCurrentToken,
   START_PAGE_TOKEN_KEY,
   throwIfSyncAborted,
-} from "./syncState";
+} from "../syncState";
 import {
   commitPage,
   isCurrentPassMeta,
   PassInvalidatedError,
-} from "./fullSyncCommit";
-import { LOG_MODULE_FILES, logPageDiagnostics } from "./fullSyncDiagnostics";
-import { buildFilesUrl, buildSweepConfirmUrl } from "./fullSyncRequests";
+} from "../fullSyncCommit";
+import { LOG_MODULE_FILES, logPageDiagnostics } from "../fullSyncDiagnostics";
+import { buildFilesUrl, buildSweepConfirmUrl } from "../fullSyncRequests";
 
 export { PassInvalidatedError };
 

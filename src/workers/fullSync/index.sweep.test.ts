@@ -1,20 +1,20 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { db, type DriveFile } from "../db/db";
-import { handleWorkerMessage } from "./proSync.worker";
-import { performFullSync } from "./fullSync";
-import { FOLDER_MIME } from "../utils/driveApi";
+import { db, type DriveFile } from "../../db/db";
+import { handleWorkerMessage } from "../proSync.worker";
+import { performFullSync } from "./index";
+import { FOLDER_MIME } from "../../utils/driveApi";
 
 // Completion sweep (slice 3A): the pass deletes a row only after Drive CONFIRMS
 // it is gone or no longer qualifies. Every failure mode keeps the row — a stale
 // row costs one extra full-sync cycle, a wrongly deleted folder orphans a whole
 // subtree.
-vi.mock("../utils/errorLog", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../utils/errorLog")>()),
+vi.mock("../../utils/errorLog", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/errorLog")>()),
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { captureError } from "../utils/errorLog";
+import { captureError } from "../../utils/errorLog";
 
 const EMAIL = "sweep-owner@example.com";
 const OTHER_EMAIL = "other-sweep-owner@example.com";
