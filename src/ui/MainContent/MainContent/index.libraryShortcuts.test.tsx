@@ -12,12 +12,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { MainContent } from "./MainContent";
-import type { DriveItem } from "../../types";
-import type { AudioController } from "../../lib/AudioController";
-import { VIRTUAL_ROOT_ID } from "../../utils/driveConstants";
-import { usePlayerCommands } from "../../player/usePlayerCommands";
-import { resetLibraryCommandsForTests } from "../../utils/libraryCommands";
+import { MainContent } from "./index";
+import type { DriveItem } from "../../../types";
+import type { AudioController } from "../../../lib/AudioController";
+import { VIRTUAL_ROOT_ID } from "../../../utils/driveConstants";
+import { usePlayerCommands } from "../../../player/usePlayerCommands";
+import { resetLibraryCommandsForTests } from "../../../utils/libraryCommands";
 
 // Same harness as MainContent.escape.test.tsx: the real components, the mock
 // layer for their data sources. One shared spy because the scroll-to-top rides
@@ -50,22 +50,22 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
 // The global keyboard layer also arms the native reload listener, which needs a
 // Tauri host; the reload flow is not under test here.
-vi.mock("../../player/reloadPlayer", () => ({
+vi.mock("../../../player/reloadPlayer", () => ({
   requestPlayerReload: vi.fn(),
   listenForNativeReloadRequests: vi.fn(() => vi.fn()),
 }));
@@ -74,17 +74,17 @@ const { useDriveExplorerMock } = vi.hoisted(() => ({
   useDriveExplorerMock: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
 }));
 
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: vi.fn(({ item }: { item: DriveItem }) => (
     <div data-testid="song-card" data-item-id={item.id} />
   )),
 }));
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => null,
   MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
 }));

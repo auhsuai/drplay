@@ -7,10 +7,10 @@ import {
   act,
   fireEvent,
 } from "@testing-library/react";
-import { MainContent } from "./MainContent";
-import { HEADER_CHROME_HEIGHT_PX } from "./hooks/useSkeletonRows";
-import type { DriveItem } from "../../types";
-import { DEBUG_EVENTS } from "../debug/debugEvents";
+import { MainContent } from "./index";
+import { HEADER_CHROME_HEIGHT_PX } from "../hooks/useSkeletonRows";
+import type { DriveItem } from "../../../types";
+import { DEBUG_EVENTS } from "../../debug/debugEvents";
 
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: vi.fn(({ count }: { count: number }) => ({
@@ -36,16 +36,16 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
@@ -53,11 +53,11 @@ const { useDriveExplorerMock } = vi.hoisted(() => ({
   useDriveExplorerMock: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
 }));
 
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: vi.fn(({ item }: { item: DriveItem }) => (
     <div data-testid="song-card" data-item-id={item.id} />
   )),
@@ -66,7 +66,7 @@ vi.mock("./components/SongCard", () => ({
 // FolderSelectionScreen is out of scope for this task (bulk move closes
 // immediately); the stub simulates the real screen's "choose folder" action
 // so MainContent's onSelectFolder wiring can be tested in isolation.
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: ({
     onSelectFolder,
     searchModesEnabled,

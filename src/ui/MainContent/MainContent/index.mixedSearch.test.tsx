@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import { MainContent } from "./MainContent";
-import type { DriveItem } from "../../types";
-import { useDriveStore } from "../../store/driveStore";
-import { useAuthStore } from "../../store/authStore";
+import { MainContent } from "./index";
+import type { DriveItem } from "../../../types";
+import { useDriveStore } from "../../../store/driveStore";
+import { useAuthStore } from "../../../store/authStore";
 
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: vi.fn(({ count }: { count: number }) => ({
@@ -31,16 +31,16 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => undefined,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn(), get: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
@@ -56,7 +56,7 @@ const scannerMock = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock("../../utils/telegramScanner", () => ({
+vi.mock("../../../utils/telegramScanner", () => ({
   scanTelegramChannel: (options: {
     accountId: string;
     peerId: string;
@@ -71,11 +71,11 @@ const { useDriveExplorerMock } = vi.hoisted(() => ({
   useDriveExplorerMock: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
 }));
 
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: ({ item }: { item: DriveItem }) => (
     <div
       data-testid="song-card"
@@ -85,7 +85,7 @@ vi.mock("./components/SongCard", () => ({
   ),
 }));
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => null,
   MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
 }));

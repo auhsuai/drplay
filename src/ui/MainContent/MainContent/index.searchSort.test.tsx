@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MainContent } from "./MainContent";
-import type { DriveItem } from "../../types";
-import { VIRTUAL_ROOT_ID, VIRTUAL_ROOT_NAME } from "../../utils/driveConstants";
+import { MainContent } from "./index";
+import type { DriveItem } from "../../../types";
+import {
+  VIRTUAL_ROOT_ID,
+  VIRTUAL_ROOT_NAME,
+} from "../../../utils/driveConstants";
 
 // Phase B tests: the FileListHeader stays visible while a search is active
 // (the old `searchQuery.trim() === ""` guard is gone) and its sort state is
@@ -34,16 +37,16 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
@@ -51,17 +54,17 @@ const { useDriveExplorerMock } = vi.hoisted(() => ({
   useDriveExplorerMock: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
 }));
 
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: ({ item }: { item: DriveItem }) => (
     <div data-testid="song-card" data-item-id={item.id} />
   ),
 }));
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => null,
   MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
 }));

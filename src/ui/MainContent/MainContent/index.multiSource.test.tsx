@@ -7,17 +7,17 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import en from "../../locales/en/translation.json";
-import viLocale from "../../locales/vi/translation.json";
-import { MainContent } from "./MainContent";
-import type { DriveItem } from "../../types";
-import { useDriveStore } from "../../store/driveStore";
-import { useAuthStore } from "../../store/authStore";
-import { VIRTUAL_ROOT_ID } from "../../utils/driveConstants";
+import en from "../../../locales/en/translation.json";
+import viLocale from "../../../locales/vi/translation.json";
+import { MainContent } from "./index";
+import type { DriveItem } from "../../../types";
+import { useDriveStore } from "../../../store/driveStore";
+import { useAuthStore } from "../../../store/authStore";
+import { VIRTUAL_ROOT_ID } from "../../../utils/driveConstants";
 import {
   requestLibraryCommand,
   resetLibraryCommandsForTests,
-} from "../../utils/libraryCommands";
+} from "../../../utils/libraryCommands";
 
 vi.mock("@tanstack/react-virtual", () => ({
   useVirtualizer: vi.fn(({ count }: { count: number }) => ({
@@ -59,16 +59,16 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
@@ -76,11 +76,11 @@ const { useDriveExplorerMock } = vi.hoisted(() => ({
   useDriveExplorerMock: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
 }));
 
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: ({
     item,
     sharedContext,
@@ -98,7 +98,7 @@ vi.mock("./components/SongCard", () => ({
   ),
 }));
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => <div data-testid="folder-screen-stub" />,
   MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
 }));

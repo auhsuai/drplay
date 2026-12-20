@@ -9,8 +9,8 @@ import {
   type Mock,
 } from "vitest";
 import { render, cleanup, act, fireEvent } from "@testing-library/react";
-import { MainContent } from "./MainContent";
-import type { DriveItem, Track } from "../../types";
+import { MainContent } from "./index";
+import type { DriveItem, Track } from "../../../types";
 
 // Phase B fix (2026-08-23): the highlight-scroll effect had no consume-once
 // latch keyed by highlightedFileId.ts, so every new filteredItems identity
@@ -44,20 +44,20 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
   ITEMS_PER_PAGE: 5,
 }));
@@ -71,7 +71,7 @@ vi.mock("../../hooks/useDriveExplorer", () => ({
 // compared) while staying free of the real card's Dexie/metadata/MoreMenu
 // dependencies. The stub was previously a plain vi.fn wrapper, which could
 // never bail out — hence no test crossed the memo boundary before.
-vi.mock("./components/SongCard", async () => {
+vi.mock("../components/SongCard", async () => {
   const React = await import("react");
   const StubSongCard = React.memo(
     function StubSongCard({
@@ -105,7 +105,7 @@ vi.mock("./components/SongCard", async () => {
   return { SongCard: StubSongCard };
 });
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => <div data-testid="folder-screen-stub" />,
 }));
 

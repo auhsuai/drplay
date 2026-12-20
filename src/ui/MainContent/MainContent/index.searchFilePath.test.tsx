@@ -7,9 +7,9 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MainContent } from "./MainContent";
-import { useDriveStore } from "../../store/driveStore";
-import type { DriveItem } from "../../types";
+import { MainContent } from "./index";
+import { useDriveStore } from "../../../store/driveStore";
+import type { DriveItem } from "../../../types";
 
 const mocks = vi.hoisted(() => ({
   rows: new Map<string, { name: string; parentId: string }>(),
@@ -48,20 +48,20 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn(), get: mocks.get } },
 }));
 
-vi.mock("../../utils/metadata", () => ({
+vi.mock("../../../utils/metadata", () => ({
   getTrackMetadata: mocks.getTrackMetadata,
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string): string => s.toLowerCase(),
 }));
 
@@ -69,11 +69,11 @@ const { useDriveExplorerMock } = vi.hoisted(() => ({
   useDriveExplorerMock: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
 }));
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => null,
   MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
 }));

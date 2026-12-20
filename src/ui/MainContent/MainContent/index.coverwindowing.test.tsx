@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
-import { MainContent } from "./MainContent";
-import type { DriveItem } from "../../types";
+import { MainContent } from "./index";
+import type { DriveItem } from "../../../types";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn().mockResolvedValue(null),
@@ -30,16 +30,16 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
@@ -59,7 +59,7 @@ function makeItems(n: number): DriveItem[] {
   }));
 }
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: () => ({
     searchQuery: "",
     setSearchQuery: vi.fn(),
@@ -82,7 +82,7 @@ vi.mock("../../hooks/useDriveExplorer", () => ({
 
 // Capture the coverUrl prop MainContent passes down to each SongCard.
 const receivedCoverUrls: Array<string | null | undefined> = [];
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: vi.fn(
     ({ item, coverUrl }: { item: DriveItem; coverUrl?: string | null }) => {
       receivedCoverUrls.push(coverUrl);

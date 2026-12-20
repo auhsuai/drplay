@@ -3,14 +3,14 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { StrictMode } from "react";
 import { render, cleanup, waitFor } from "@testing-library/react";
 import type { VirtualItem } from "@tanstack/react-virtual";
-import { MainContent } from "./MainContent";
+import { MainContent } from "./index";
 import {
   myDriveScopeKey,
   useDriveStore,
   type DriveScrollState,
-} from "../../store/driveStore";
-import { getCurrentUserEmail } from "../../utils/storageKeys";
-import type { DriveItem } from "../../types";
+} from "../../../store/driveStore";
+import { getCurrentUserEmail } from "../../../utils/storageKeys";
+import type { DriveItem } from "../../../types";
 
 // Regression: My Drive lost its scroll position on every tab switch.
 // TabContentRouter UNMOUNTS <MainContent> when the user leaves the My Drive
@@ -80,16 +80,16 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
@@ -98,18 +98,18 @@ const { useDriveExplorerMock } = vi.hoisted(() => ({
 }));
 
 // ITEMS_PER_PAGE is re-exported because useHighlightScroll imports it.
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
   ITEMS_PER_PAGE: 50,
 }));
 
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: vi.fn(({ item }: { item: DriveItem }) => (
     <div data-testid="song-card" data-item-id={item.id} />
   )),
 }));
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => <div data-testid="folder-screen-stub" />,
 }));
 

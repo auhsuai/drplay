@@ -7,15 +7,15 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import en from "../../locales/en/translation.json";
-import { MainContent } from "./MainContent";
-import type { DriveItem } from "../../types";
-import { useDriveStore } from "../../store/driveStore";
-import { useAuthStore } from "../../store/authStore";
+import en from "../../../locales/en/translation.json";
+import { MainContent } from "./index";
+import type { DriveItem } from "../../../types";
+import { useDriveStore } from "../../../store/driveStore";
+import { useAuthStore } from "../../../store/authStore";
 import {
   requestLibraryCommand,
   resetLibraryCommandsForTests,
-} from "../../utils/libraryCommands";
+} from "../../../utils/libraryCommands";
 
 const ROOT_ID = "telegram--1001";
 const PEER_ID = "-1001";
@@ -36,7 +36,7 @@ const scannerMock = vi.hoisted(() => ({
   }>,
 }));
 
-vi.mock("../../utils/telegramScanner", () => ({
+vi.mock("../../../utils/telegramScanner", () => ({
   scanTelegramChannel: (options: ScanOptions): Promise<"done" | "aborted"> =>
     new Promise<"done" | "aborted">((resolve, reject) => {
       scannerMock.calls.push({ options, resolve, reject });
@@ -93,16 +93,16 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => undefined,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn(), get: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
@@ -110,11 +110,11 @@ const { useDriveExplorerMock } = vi.hoisted(() => ({
   useDriveExplorerMock: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: useDriveExplorerMock,
 }));
 
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: ({
     item,
     hideMenu,
@@ -153,15 +153,15 @@ const { pickerMock, copyMocks, queueMocks } = vi.hoisted(() => ({
   queueMocks: { appendTracksToQueue: vi.fn() },
 }));
 
-vi.mock("../../utils/telegramCopyEnqueue", () => ({
+vi.mock("../../../utils/telegramCopyEnqueue", () => ({
   enqueueTelegramCopyTracks: copyMocks.enqueueTelegramCopyTracks,
 }));
 
-vi.mock("../../store/queueOps", () => ({
+vi.mock("../../../store/queueOps", () => ({
   appendTracksToQueue: queueMocks.appendTracksToQueue,
 }));
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: (props: {
     token?: string;
     onSelectFolder?: (folderId: string) => void;

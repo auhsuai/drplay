@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { MainContent } from "./MainContent";
-import type { DriveItem } from "../../types";
-import { setWatchBarLocationVisible } from "../../utils/displaySettings";
+import { MainContent } from "./index";
+import type { DriveItem } from "../../../types";
+import { setWatchBarLocationVisible } from "../../../utils/displaySettings";
 
 // My Drive wiring: MainContent builds the per-row entries, the shared hook does
 // ONE bulk IDB read for the whole listing, and the per-id percentage reaches
@@ -34,16 +34,16 @@ vi.mock("dexie-react-hooks", () => ({
   useLiveQuery: () => null,
 }));
 
-vi.mock("../../db/db", () => ({
+vi.mock("../../../db/db", () => ({
   db: { files: { toArray: vi.fn() } },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../utils/normalizeText", () => ({
+vi.mock("../../../utils/normalizeText", () => ({
   normalizeText: (s: string) => s.toLowerCase(),
 }));
 
@@ -52,12 +52,13 @@ const mocks = vi.hoisted(() => ({
   getWatchPositions: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveExplorer", () => ({
+vi.mock("../../../hooks/useDriveExplorer", () => ({
   useDriveExplorer: mocks.useDriveExplorer,
 }));
 
-vi.mock("../../utils/history", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../utils/history")>();
+vi.mock("../../../utils/history", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/history")>();
   return {
     ...actual,
     getWatchPositions: mocks.getWatchPositions,
@@ -66,7 +67,7 @@ vi.mock("../../utils/history", async (importOriginal) => {
 
 // Surfaces the bar input per row; the real card's paint is covered by its own
 // tests (and is deliberately not touched by this slice).
-vi.mock("./components/SongCard", () => ({
+vi.mock("../components/SongCard", () => ({
   SongCard: ({
     item,
     watchProgress,
@@ -82,7 +83,7 @@ vi.mock("./components/SongCard", () => ({
   ),
 }));
 
-vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => null,
   MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
 }));

@@ -1,73 +1,73 @@
 import React, { useRef, useEffect, useCallback, useState } from "react";
-import type { Track } from "../../types";
+import type { Track } from "../../../types";
 import { useTranslation } from "react-i18next";
 import type { VirtualItem } from "@tanstack/react-virtual";
-import { FolderSelectionScreen } from "../FolderSelection/FolderSelectionScreen";
+import { FolderSelectionScreen } from "../../FolderSelection/FolderSelectionScreen";
 
-import { clearPrefetchedStreams } from "../../utils/streamPrefetcher";
-import { VIRTUAL_ROOT_ID, type TabKey } from "../../utils/driveConstants";
+import { clearPrefetchedStreams } from "../../../utils/streamPrefetcher";
+import { VIRTUAL_ROOT_ID, type TabKey } from "../../../utils/driveConstants";
 import {
   buildWatchEntries,
   resetSourceFilter,
   resolveMainBodyView,
   shouldHideListChrome,
-} from "./utils/mainContentSelection";
+} from "../utils/mainContentSelection";
 
 import {
   VirtualizedSongList,
   type SongListPosition,
   type VirtualizedSongListHandle,
-} from "./components/VirtualizedSongList";
-import { BulkDeleteConfirmModal } from "./components/BulkDeleteConfirmModal";
-import { NewFolderModal } from "./components/NewFolderModal";
+} from "../components/VirtualizedSongList";
+import { BulkDeleteConfirmModal } from "../components/BulkDeleteConfirmModal";
+import { NewFolderModal } from "../components/NewFolderModal";
 
-import { useDriveExplorer } from "../../hooks/useDriveExplorer";
-import { useMyDriveScope } from "../../hooks/useMyDriveScope";
-import { useBulkDownload } from "../../hooks/useBulkDownload";
-import { DownloadToast } from "../components/MoreMenu/DownloadToast";
-import { MainContentSurfaces } from "./components/MainContentSurfaces";
+import { useDriveExplorer } from "../../../hooks/useDriveExplorer";
+import { useMyDriveScope } from "../../../hooks/useMyDriveScope";
+import { useBulkDownload } from "../../../hooks/useBulkDownload";
+import { DownloadToast } from "../../components/MoreMenu/DownloadToast";
+import { MainContentSurfaces } from "../components/MainContentSurfaces";
 import { CircleAlert } from "lucide-react";
-import { useDriveStore } from "../../store/driveStore";
-import type { SearchMode, SearchSort } from "../../hooks/useDriveSearch";
+import { useDriveStore } from "../../../store/driveStore";
+import type { SearchMode, SearchSort } from "../../../hooks/useDriveSearch";
 import {
   useSkeletonRows,
   HEADER_CHROME_HEIGHT_PX,
-} from "./hooks/useSkeletonRows";
-import { useHighlightScroll } from "./hooks/useHighlightScroll";
-import { useMainContentKeyboard } from "./hooks/useMainContentKeyboard";
-import { useLibraryCommandBridge } from "./hooks/useLibraryCommandBridge";
-import { useWatchBarProgress } from "./hooks/watchBarProgress";
-import { useCurrentFolderPermissions } from "../../hooks/useCurrentFolderPermissions";
-import { useTelegramRootScan } from "../../hooks/useTelegramRootScan";
-import { canApplySelectionAction } from "../../utils/rootPermissions";
-import { rootSource, type RootSource } from "../../utils/rootFolders";
-import { useAuthStore } from "../../store/authStore";
-import { isTelegramTrack } from "../../utils/telegram";
-import { telegramCopyInputForTrack } from "../../utils/telegramLinks";
-import { enqueueTelegramCopyTracks } from "../../utils/telegramCopyEnqueue";
-import { appendTracksToQueue } from "../../store/queueOps";
-import { addTracksToPlaylist } from "../../utils/playlistBulkAdd";
-import { requestUploadPanel } from "../../utils/uploadPanelRequest";
-import { captureError } from "../../utils/errorLog";
-import { showErrorToast, showSuccessToast } from "../../utils/simpleToast";
+} from "../hooks/useSkeletonRows";
+import { useHighlightScroll } from "../hooks/useHighlightScroll";
+import { useMainContentKeyboard } from "../hooks/useMainContentKeyboard";
+import { useLibraryCommandBridge } from "../hooks/useLibraryCommandBridge";
+import { useWatchBarProgress } from "../hooks/watchBarProgress";
+import { useCurrentFolderPermissions } from "../../../hooks/useCurrentFolderPermissions";
+import { useTelegramRootScan } from "../../../hooks/useTelegramRootScan";
+import { canApplySelectionAction } from "../../../utils/rootPermissions";
+import { rootSource, type RootSource } from "../../../utils/rootFolders";
+import { useAuthStore } from "../../../store/authStore";
+import { isTelegramTrack } from "../../../utils/telegram";
+import { telegramCopyInputForTrack } from "../../../utils/telegramLinks";
+import { enqueueTelegramCopyTracks } from "../../../utils/telegramCopyEnqueue";
+import { appendTracksToQueue } from "../../../store/queueOps";
+import { addTracksToPlaylist } from "../../../utils/playlistBulkAdd";
+import { requestUploadPanel } from "../../../utils/uploadPanelRequest";
+import { captureError } from "../../../utils/errorLog";
+import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 
-import { MainHeaderChrome } from "./components/MainHeaderChrome";
-import { TelegramScanStatus } from "./components/TelegramScanStatus";
-import { RootSourceFilterBar } from "./components/RootSourceFilterBar";
-import { PaginationControls } from "./components/PaginationControls";
-import { SkeletonRowList } from "../components/Skeleton";
-import { SkeletonTransition } from "../components/SkeletonTransition";
-import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
+import { MainHeaderChrome } from "../components/MainHeaderChrome";
+import { TelegramScanStatus } from "../components/TelegramScanStatus";
+import { RootSourceFilterBar } from "../components/RootSourceFilterBar";
+import { PaginationControls } from "../components/PaginationControls";
+import { SkeletonRowList } from "../../components/Skeleton";
+import { SkeletonTransition } from "../../components/SkeletonTransition";
+import { DEBUG_EVENTS, onDebugEvent } from "../../debug/debugEvents";
 import {
   searchSortToString,
   searchSortFromString,
-} from "./utils/searchSortWire";
-import { searchLoadingIndicator } from "./utils/searchStatus";
+} from "../utils/searchSortWire";
+import { searchLoadingIndicator } from "../utils/searchStatus";
 import {
   groupSearchResults,
   type SearchResultTreeInfo,
-} from "../../search/groupSearchResults";
-import { useSearchFilePaths } from "../../hooks/useSearchFilePaths";
+} from "../../../search/groupSearchResults";
+import { useSearchFilePaths } from "../../../hooks/useSearchFilePaths";
 
 interface MainContentProps {
   activeTab: TabKey;

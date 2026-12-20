@@ -11,13 +11,16 @@ import {
   within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
-import en from "../../locales/en/translation.json";
-import { MainContent } from "./MainContent";
-import { db, type DriveFile } from "../../db/db";
-import { useDriveStore } from "../../store/driveStore";
-import { useAuthStore } from "../../store/authStore";
-import { resetSearchWorkerState } from "../../search/search.worker";
-import { VIRTUAL_ROOT_ID, VIRTUAL_ROOT_NAME } from "../../utils/driveConstants";
+import en from "../../../locales/en/translation.json";
+import { MainContent } from "./index";
+import { db, type DriveFile } from "../../../db/db";
+import { useDriveStore } from "../../../store/driveStore";
+import { useAuthStore } from "../../../store/authStore";
+import { resetSearchWorkerState } from "../../../search/search.worker";
+import {
+  VIRTUAL_ROOT_ID,
+  VIRTUAL_ROOT_NAME,
+} from "../../../utils/driveConstants";
 
 // Ctrl/Cmd+A on the REAL My Drive stack (real useDriveExplorer, real
 // VirtualizedSongList/SongCard): selects the whole current result set (not the
@@ -96,16 +99,16 @@ vi.mock("react-i18next", () => {
   };
 });
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
 
-vi.mock("../../hooks/useDriveOnDemandFetch", () => ({
+vi.mock("../../../hooks/useDriveOnDemandFetch", () => ({
   useDriveOnDemandFetch: vi.fn(),
 }));
 
-vi.mock("./hooks/useSongCardMetadata", () => ({
+vi.mock("../hooks/useSongCardMetadata", () => ({
   useSongCardMetadata: () => ({
     meta: {
       title: "",

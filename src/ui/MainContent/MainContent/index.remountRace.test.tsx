@@ -2,15 +2,15 @@
 import "fake-indexeddb/auto";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MainContent } from "./MainContent";
-import { db, type DriveFile } from "../../db/db";
-import { useDriveStore } from "../../store/driveStore";
-import { useAuthStore } from "../../store/authStore";
+import { MainContent } from "./index";
+import { db, type DriveFile } from "../../../db/db";
+import { useDriveStore } from "../../../store/driveStore";
+import { useAuthStore } from "../../../store/authStore";
 import {
   ROOT_FOLDER_ID,
   VIRTUAL_ROOT_ID,
   VIRTUAL_ROOT_NAME,
-} from "../../utils/driveConstants";
+} from "../../../utils/driveConstants";
 
 // End-to-end reproduction of the reported defect, with the REAL
 // useDriveExplorer / useDriveListing / useDriveOnDemandFetch and a REAL Dexie
@@ -55,7 +55,7 @@ vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: vi.fn() },
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
@@ -64,7 +64,7 @@ vi.mock("../../utils/streamPrefetcher", () => ({
 // which is exactly the reported case (the user browses a folder he has opened
 // before). A never-resolving fetch keeps `isLoadingTracks` from masking the
 // defect — the flag can only be re-raised by that same async run.
-vi.mock("../../utils/apiClient", () => ({
+vi.mock("../../../utils/apiClient", () => ({
   fetchWithAuth: vi.fn(() => new Promise<Response>(() => {})),
 }));
 

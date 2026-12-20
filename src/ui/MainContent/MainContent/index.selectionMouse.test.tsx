@@ -10,13 +10,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import en from "../../locales/en/translation.json";
-import { MainContent } from "./MainContent";
-import { db, type DriveFile } from "../../db/db";
-import { useDriveStore } from "../../store/driveStore";
-import { useAuthStore } from "../../store/authStore";
-import { resetSearchWorkerState } from "../../search/search.worker";
-import type { Track } from "../../types";
+import en from "../../../locales/en/translation.json";
+import { MainContent } from "./index";
+import { db, type DriveFile } from "../../../db/db";
+import { useDriveStore } from "../../../store/driveStore";
+import { useAuthStore } from "../../../store/authStore";
+import { resetSearchWorkerState } from "../../../search/search.worker";
+import type { Track } from "../../../types";
 
 // Mouse selection wiring on the REAL My Drive stack (real useDriveExplorer,
 // real VirtualizedSongList/SongCard): Ctrl/Shift clicks must route through the
@@ -98,7 +98,7 @@ vi.mock("react-i18next", () => {
   };
 });
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
 }));
@@ -107,11 +107,11 @@ vi.mock("../../utils/streamPrefetcher", () => ({
 // (DefaultMenuItems gates it on `driveItem && token`), so the bugfix tests pass
 // a token — and this hook is stubbed to keep the on-demand Drive pagination
 // from doing real network I/O.
-vi.mock("../../hooks/useDriveOnDemandFetch", () => ({
+vi.mock("../../../hooks/useDriveOnDemandFetch", () => ({
   useDriveOnDemandFetch: vi.fn(),
 }));
 
-vi.mock("./hooks/useSongCardMetadata", () => ({
+vi.mock("../hooks/useSongCardMetadata", () => ({
   useSongCardMetadata: () => ({
     meta: {
       title: "",
