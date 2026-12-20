@@ -165,6 +165,7 @@ export interface TelegramChat {
   peerId: string;
   title: string;
   kind: TelegramChatKind;
+  username: string | null;
 }
 
 export interface TelegramAudioTrack {
@@ -287,6 +288,28 @@ export function isTelegramDriveItem(item: {
 
 export function buildTelegramStreamMarker(target: TelegramTrackTarget): string {
   return `${TELEGRAM_STREAM_MARKER_PREFIX}${target.peerId}/${String(target.messageId)}`;
+}
+
+const TELEGRAM_USERNAME_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
+
+/**
+ * Public message link for a channel/group with a username. Private chats have
+ * no username: return null instead of fabricating a link.
+ */
+export function buildTelegramMessageUrl(
+  username: string | null | undefined,
+  messageId: number,
+): string | null {
+  const clean = username?.trim().replace(/^@/, "") ?? "";
+  if (clean === "" || !TELEGRAM_USERNAME_PATTERN.test(clean)) return null;
+  if (
+    !Number.isInteger(messageId) ||
+    messageId <= 0 ||
+    messageId > TELEGRAM_I32_MAX
+  ) {
+    return null;
+  }
+  return `https://t.me/${clean}/${String(messageId)}`;
 }
 
 export function telegramStreamExtension(
@@ -490,10 +513,13 @@ function normalizeChat(value: unknown): TelegramChat | null {
   const peerId = readString(value.peerId)?.trim() ?? "";
   if (peerId === "") return null;
   const title = readString(value.title)?.trim() ?? "";
+  const usernameRaw = readString(value.username)?.trim() ?? "";
+  const username = usernameRaw.replace(/^@/, "");
   return {
     peerId,
     title: title === "" ? "Untitled" : title,
     kind: normalizeChatKind(value.kind),
+    username: username === "" ? null : username,
   };
 }
 

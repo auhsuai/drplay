@@ -20,6 +20,8 @@ export type RootFolder = {
   resourceKey?: string;
   // Telegram channel/group peer id, kept as a string (64-bit precision).
   telegramPeerId?: string;
+  // Public Telegram username (for t.me links); absent for private chats.
+  telegramUsername?: string;
   capabilities?: RootCapabilities;
 };
 
@@ -78,15 +80,23 @@ export function rootSource(root: RootFolder): RootSource {
 // an empty array).
 function parseRootFolder(value: unknown): RootFolder | null {
   if (typeof value !== "object" || value === null) return null;
-  const { id, name, source, resourceKey, telegramPeerId, capabilities } =
-    value as {
-      id?: unknown;
-      name?: unknown;
-      source?: unknown;
-      resourceKey?: unknown;
-      telegramPeerId?: unknown;
-      capabilities?: unknown;
-    };
+  const {
+    id,
+    name,
+    source,
+    resourceKey,
+    telegramPeerId,
+    telegramUsername,
+    capabilities,
+  } = value as {
+    id?: unknown;
+    name?: unknown;
+    source?: unknown;
+    resourceKey?: unknown;
+    telegramPeerId?: unknown;
+    telegramUsername?: unknown;
+    capabilities?: unknown;
+  };
   if (typeof id !== "string" || typeof name !== "string") return null;
   const trimmedId = id.trim();
   const trimmedName = name.trim();
@@ -100,6 +110,10 @@ function parseRootFolder(value: unknown): RootFolder | null {
   if (typeof telegramPeerId === "string") {
     const trimmedPeerId = telegramPeerId.trim();
     if (trimmedPeerId !== "") root.telegramPeerId = trimmedPeerId;
+  }
+  if (typeof telegramUsername === "string") {
+    const trimmedUsername = telegramUsername.trim().replace(/^@/, "");
+    if (trimmedUsername !== "") root.telegramUsername = trimmedUsername;
   }
   const parsedCapabilities = parseRootCapabilities(capabilities);
   if (parsedCapabilities !== undefined) root.capabilities = parsedCapabilities;

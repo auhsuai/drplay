@@ -1,8 +1,11 @@
 import { Link } from "lucide-react";
 import type { TFunction } from "i18next";
+import type { Track } from "../../../types";
 import { buildDriveItemUrl } from "../../../utils/driveLink";
 import { copyToClipboard } from "../../../utils/copyToClipboard";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
+import { isTelegramTrack } from "../../../utils/telegram";
+import { buildTelegramTrackUrl } from "../../../utils/telegramLinks";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { MoreMenuItem } from "./MoreMenuItem";
 
@@ -10,6 +13,8 @@ interface CopyLinkMenuItemProps {
   /** The Drive file/folder id (a Track.id IS the Drive file id). */
   fileId: string;
   isFolder?: boolean | undefined;
+  /** Track subject; Telegram tracks use a public t.me link instead of Drive. */
+  track?: Track | undefined;
   setIsOpen: (open: boolean) => void;
   onClose?: (() => void) | undefined;
   t: TFunction;
@@ -27,11 +32,15 @@ interface CopyLinkMenuItemProps {
 export function CopyLinkMenuItem({
   fileId,
   isFolder,
+  track,
   setIsOpen,
   onClose,
   t,
 }: CopyLinkMenuItemProps) {
-  const url = buildDriveItemUrl({ id: fileId, isFolder });
+  const url =
+    track !== undefined && isTelegramTrack(track)
+      ? buildTelegramTrackUrl(track)
+      : buildDriveItemUrl({ id: fileId, isFolder });
   if (!url) return null;
 
   return (

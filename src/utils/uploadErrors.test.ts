@@ -10,10 +10,10 @@ import { UPLOAD_ERROR_CODES } from "./uploadJobTypes";
 // a total function that still answers.
 
 describe("uploadErrorKey", () => {
-  it("maps each of the twelve engine codes to its own locale key", () => {
+  it("maps each of the thirteen engine codes to its own locale key", () => {
     // Guard the count so adding a code to the union without translating it here
     // fails loudly instead of quietly reporting "the upload failed".
-    expect(UPLOAD_ERROR_CODES).toHaveLength(12);
+    expect(UPLOAD_ERROR_CODES).toHaveLength(13);
 
     for (const code of UPLOAD_ERROR_CODES) {
       expect(uploadErrorKey(code)).toBe(`upload.errors.${code}`);

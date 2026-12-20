@@ -55,6 +55,8 @@ export type Track = {
   source?: RootSource | undefined;
   /** Telegram audio duration in seconds, when the channel index knows it. */
   durationSecs?: number | undefined;
+  /** Public Telegram channel username for t.me links; absent for private. */
+  telegramUsername?: string | undefined;
   restoreTime?: number;
   restoreDuration?: number;
   parentId?: string;

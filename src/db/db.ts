@@ -217,6 +217,11 @@ export interface UploadSessionRow {
   effectiveFileName?: string | undefined;
   /** Resolved duplicate-name conflict action (Slice 2 plumbing). */
   conflictAction?: "skip" | "replace" | "keepBoth" | undefined;
+  /** Telegram copy jobs reuse this row to restore/resume; absent = upload. */
+  kind?: "telegramCopy" | undefined;
+  telegramPeerId?: string | undefined;
+  telegramMessageId?: number | undefined;
+  telegramAccountId?: string | undefined;
   uploadedBytes: number;
   status: "uploading" | "paused" | "failed";
   updatedAt: number;

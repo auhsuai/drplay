@@ -22,6 +22,7 @@ const UPLOAD_ERROR_KEYS = {
   server: "upload.errors.server",
   io: "upload.errors.io",
   invalid_response: "upload.errors.invalid_response",
+  verification_failed: "upload.errors.verification_failed",
   already_in_progress: "upload.errors.already_in_progress",
   unknown: "upload.errors.unknown",
 } as const satisfies Record<

@@ -14,6 +14,7 @@ import {
   FOLDER_DOWNLOAD_CONCURRENCY,
   computeFolderProgress,
   expandSelectionToPlan,
+  expandTelegramSelectionToPlan,
   isFolderDownloadFatalKind,
   type BulkDownloadPlan,
   type FolderDownloadFile,
@@ -23,7 +24,11 @@ import {
 import { createSemaphore } from "../utils/asyncLimit";
 import { captureError } from "../utils/errorLog";
 import { normalizeDriveResourceKey } from "../utils/driveTypes";
-import { isTelegramDriveItem } from "../utils/telegram";
+import {
+  cancelTelegramDownload,
+  isTelegramDriveItem,
+  startTelegramDownload,
+} from "../utils/telegram";
 import type { DriveItem } from "../types";
 import type { TFunction } from "i18next";
 
@@ -125,6 +130,7 @@ export function useBulkDownload(t: TFunction) {
   const jobIdRef = useRef<string | null>(null);
   const cancelledIndicesRef = useRef<Set<number>>(new Set());
   const runningIdsRef = useRef<Map<number, string>>(new Map());
+  const runningTelegramRef = useRef<Set<number>>(new Set());
   const fatalKindRef = useRef<DownloadErrorKind | null>(null);
   const planRef = useRef<BulkDownloadPlan | null>(null);
   const destDirRef = useRef("");
@@ -186,12 +192,17 @@ export function useBulkDownload(t: TFunction) {
   };
 
   const cancelRunning = async (): Promise<void> => {
-    const ids = [...runningIdsRef.current.values()];
-    await Promise.all(
-      ids.map((id) =>
-        invoke("cancel_file_download", { downloadId: id }).catch(() => {}),
-      ),
-    );
+    const tasks: Promise<unknown>[] = [];
+    for (const [index, id] of runningIdsRef.current) {
+      if (runningTelegramRef.current.has(index)) {
+        tasks.push(cancelTelegramDownload(id).catch(() => undefined));
+      } else {
+        tasks.push(
+          invoke("cancel_file_download", { downloadId: id }).catch(() => {}),
+        );
+      }
+    }
+    await Promise.all(tasks);
   };
 
   const downloadOne = async (
@@ -208,6 +219,7 @@ export function useBulkDownload(t: TFunction) {
     const resourceKey = normalizeDriveResourceKey(file.resourceKey);
     const downloadId = `${jobIdRef.current ?? "bd"}-${String(index)}`;
     runningIdsRef.current.set(index, downloadId);
+    if (file.telegram !== undefined) runningTelegramRef.current.add(index);
     try {
       // ONE join per file: Tauri's `join(...paths)` is a single IPC call,
       // so handing it every segment at once costs 1 round trip instead of
@@ -231,18 +243,31 @@ export function useBulkDownload(t: TFunction) {
         updateProgress(false);
       });
       updateFileState(index, { status: "downloading" });
-      await invoke("start_file_download", {
-        request: {
-          downloadId,
-          fileId: file.id,
-          destPath,
-          token,
-          expectedSize: file.size ?? null,
-          md5: file.md5Checksum ?? null,
-          ...(resourceKey !== undefined ? { resourceKey } : {}),
-        },
-        onProgress: channel,
-      });
+      if (file.telegram !== undefined) {
+        await startTelegramDownload(
+          {
+            downloadId,
+            peerId: file.telegram.peerId,
+            messageId: file.telegram.messageId,
+            destPath,
+            ...(file.size !== undefined ? { expectedSize: file.size } : {}),
+          },
+          channel,
+        );
+      } else {
+        await invoke("start_file_download", {
+          request: {
+            downloadId,
+            fileId: file.id,
+            destPath,
+            token,
+            expectedSize: file.size ?? null,
+            md5: file.md5Checksum ?? null,
+            ...(resourceKey !== undefined ? { resourceKey } : {}),
+          },
+          onProgress: channel,
+        });
+      }
       updateFileState(index, {
         status: "done",
         downloaded: file.size ?? 0,
@@ -282,6 +307,7 @@ export function useBulkDownload(t: TFunction) {
       updateProgress(true);
     } finally {
       runningIdsRef.current.delete(index);
+      runningTelegramRef.current.delete(index);
     }
   };
 
@@ -439,6 +465,7 @@ export function useBulkDownload(t: TFunction) {
       token: string,
       signal: AbortSignal,
     ) => Promise<BulkDownloadPlan>,
+    requiresToken = true,
   ): Promise<void> => {
     if (activeRef.current) return;
     activeRef.current = true;
@@ -453,9 +480,13 @@ export function useBulkDownload(t: TFunction) {
     jobIdRef.current = newJobId();
     cancelledIndicesRef.current = new Set();
     runningIdsRef.current = new Map();
+    runningTelegramRef.current = new Set();
     try {
-      const freshToken = await getValidToken(false);
-      if (!freshToken) throw new Error("unauthorized: no valid token");
+      let freshToken: string | null = null;
+      if (requiresToken) {
+        freshToken = await getValidToken(false);
+        if (!freshToken) throw new Error("unauthorized: no valid token");
+      }
       const dir = await getEffectiveDownloadPath();
       destDirRef.current = dir;
       try {
@@ -472,7 +503,7 @@ export function useBulkDownload(t: TFunction) {
           message: `Failed to extend fs scope for the download dir: ${scopeErr instanceof Error ? scopeErr.message : String(scopeErr)}`,
         });
       }
-      const plan = await resolvePlan(freshToken, controller.signal);
+      const plan = await resolvePlan(freshToken ?? "", controller.signal);
       planRef.current = plan;
       if (plan.files.length === 0 && plan.unavailable.length === 0) {
         // Nothing downloadable (e.g. only native Docs selected): say so
@@ -485,7 +516,7 @@ export function useBulkDownload(t: TFunction) {
       }
       const outcome = await executePlan(
         plan,
-        freshToken,
+        freshToken ?? "",
         dir,
         controller.signal,
       );
@@ -515,22 +546,48 @@ export function useBulkDownload(t: TFunction) {
     finishJob(controller.signal.aborted, destDirRef.current);
   };
 
-  const handleBulkDownload = async (items: DriveItem[]): Promise<void> => {
-    // Telegram bulk download is not wired in this slice; drop Telegram rows
-    // before any Drive metadata/start call can see them.
+  const buildSelectionPlan = async (
+    items: DriveItem[],
+    token: string,
+    signal: AbortSignal,
+  ): Promise<BulkDownloadPlan> => {
+    const telegramItems = items.filter(isTelegramDriveItem);
     const driveItems = items.filter((item) => !isTelegramDriveItem(item));
-    if (driveItems.length === 0) {
-      if (items.length === 0) return;
+    const telegramPlan = expandTelegramSelectionToPlan(telegramItems);
+    if (driveItems.length === 0) return telegramPlan;
+    // Expand the selection first: a folder's scan tells the user the
+    // job's size before any byte moves, and a scan failure fails the
+    // job instead of downloading half a folder.
+    const drivePlan = await expandSelectionToPlan(driveItems, token, {
+      signal,
+    });
+    return {
+      files: [...telegramPlan.files, ...drivePlan.files],
+      skipped: [...telegramPlan.skipped, ...drivePlan.skipped],
+      unavailable: [...telegramPlan.unavailable, ...drivePlan.unavailable],
+      roots: [...telegramPlan.roots, ...drivePlan.roots],
+      truncated: telegramPlan.truncated || drivePlan.truncated,
+      totalBytes: telegramPlan.totalBytes + drivePlan.totalBytes,
+      totalFiles: telegramPlan.totalFiles + drivePlan.totalFiles,
+    };
+  };
+
+  const handleBulkDownload = async (items: DriveItem[]): Promise<void> => {
+    if (items.length === 0) return;
+    const hasDriveItems = items.some((item) => !isTelegramDriveItem(item));
+    if (
+      !hasDriveItems &&
+      items.every(
+        (item) => isTelegramDriveItem(item) && item.trackInfo === undefined,
+      )
+    ) {
       setBulkMessageKind("info");
       setBulkMessage(t("menu.bulk_download_empty"));
       return;
     }
     await beginJob(async (token, signal) => {
-      // Expand the selection first: a folder's scan tells the user the
-      // job's size before any byte moves, and a scan failure fails the
-      // job instead of downloading half a folder.
-      return expandSelectionToPlan(driveItems, token, { signal });
-    });
+      return buildSelectionPlan(items, token, signal);
+    }, hasDriveItems);
   };
 
   /**
@@ -541,24 +598,30 @@ export function useBulkDownload(t: TFunction) {
   const previewBulkSelection = async (
     items: DriveItem[],
   ): Promise<BulkDownloadPlan | null> => {
-    const driveItems = items.filter((item) => !isTelegramDriveItem(item));
-    if (driveItems.length === 0) {
+    if (items.length === 0) {
       previewAbortRef.current?.abort();
       setPreviewPlan(null);
       setPreviewError(null);
       return null;
     }
+    const hasDriveItems = items.some((item) => !isTelegramDriveItem(item));
     previewAbortRef.current?.abort();
     const controller = new AbortController();
     previewAbortRef.current = controller;
     setIsPreviewing(true);
     setPreviewError(null);
     try {
-      const freshToken = await getValidToken(false);
-      if (!freshToken) throw new Error("unauthorized: no valid token");
-      const plan = await expandSelectionToPlan(driveItems, freshToken, {
-        signal: controller.signal,
-      });
+      let freshToken = "";
+      if (hasDriveItems) {
+        const token = await getValidToken(false);
+        if (!token) throw new Error("unauthorized: no valid token");
+        freshToken = token;
+      }
+      const plan = await buildSelectionPlan(
+        items,
+        freshToken,
+        controller.signal,
+      );
       if (controller.signal.aborted) return null;
       setPreviewPlan(plan);
       return plan;
@@ -596,7 +659,10 @@ export function useBulkDownload(t: TFunction) {
   const startPlannedDownload = async (
     plan: BulkDownloadPlan,
   ): Promise<void> => {
-    await beginJob(() => Promise.resolve(plan));
+    const requiresToken = plan.files.some(
+      (file) => file.file.telegram === undefined,
+    );
+    await beginJob(() => Promise.resolve(plan), requiresToken);
   };
 
   const cancelBulkDownload = async (): Promise<void> => {
@@ -618,7 +684,13 @@ export function useBulkDownload(t: TFunction) {
     cancelledIndicesRef.current.add(index);
     const id = runningIdsRef.current.get(index);
     if (id) {
-      await invoke("cancel_file_download", { downloadId: id }).catch(() => {});
+      if (runningTelegramRef.current.has(index)) {
+        await cancelTelegramDownload(id).catch(() => {});
+      } else {
+        await invoke("cancel_file_download", { downloadId: id }).catch(
+          () => {},
+        );
+      }
     }
     updateFileState(index, { status: "cancelled" });
     updateProgress(false);

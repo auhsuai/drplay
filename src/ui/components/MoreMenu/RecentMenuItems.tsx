@@ -1,6 +1,7 @@
-import { Download, MapPin, Trash2 } from "lucide-react";
+import { Copy, Download, MapPin, SkipForward, Trash2 } from "lucide-react";
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
+import { emitPlayerUi } from "../../../player/playerUiBus";
 import { isTelegramDriveItem, isTelegramTrack } from "../../../utils/telegram";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
@@ -18,6 +19,7 @@ interface RecentMenuItemsProps {
   ) => void;
   handleNavigateClick: (e: React.MouseEvent) => void;
   openDeleteConfirm: (item: DriveItem) => void;
+  onCopyToGoogleClick?: (() => void) | undefined;
   setIsOpen: (open: boolean) => void;
   onClose?: (() => void) | undefined;
   t: import("i18next").TFunction;
@@ -30,6 +32,7 @@ export function RecentMenuItems({
   handleDownloadClick,
   handleNavigateClick,
   openDeleteConfirm,
+  onCopyToGoogleClick,
   setIsOpen,
   onClose,
   t,
@@ -70,34 +73,61 @@ export function RecentMenuItems({
             className={MENU_ITEM_BASE_CLASS}
           />
 
-          {!isTelegram && (
-            <>
-              <CopyLinkMenuItem
-                fileId={track.id}
-                setIsOpen={setIsOpen}
-                onClose={onClose}
-                t={t}
-              />
+          <CopyLinkMenuItem
+            fileId={track.id}
+            track={track}
+            setIsOpen={setIsOpen}
+            onClose={onClose}
+            t={t}
+          />
 
+          <MoreMenuItem
+            icon={MapPin}
+            label={t("menu.navigate")}
+            onClick={handleNavigateClick}
+            className={MENU_ITEM_BASE_CLASS}
+          />
+
+          {isTelegram && (
+            <>
               <MoreMenuItem
-                icon={MapPin}
-                label={t("menu.navigate")}
-                onClick={handleNavigateClick}
+                icon={SkipForward}
+                label={t("skip_segments.menu_open")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  emitPlayerUi("skip-segments", {
+                    scope: { kind: "file", trackId: track.id },
+                  });
+                  setIsOpen(false);
+                  onClose?.();
+                }}
                 className={MENU_ITEM_BASE_CLASS}
               />
+
+              {onCopyToGoogleClick && (
+                <MoreMenuItem
+                  icon={Copy}
+                  label={t("menu.copy_to")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsOpen(false);
+                    onClose?.();
+                    onCopyToGoogleClick();
+                  }}
+                  className={MENU_ITEM_BASE_CLASS}
+                />
+              )}
             </>
           )}
         </>
       )}
 
-      {!isTelegram && (
-        <PinMenuItem
-          itemId={pinId}
-          setIsOpen={setIsOpen}
-          onClose={onClose}
-          t={t}
-        />
-      )}
+      <PinMenuItem
+        itemId={pinId}
+        setIsOpen={setIsOpen}
+        onClose={onClose}
+        t={t}
+      />
     </>
   );
 }

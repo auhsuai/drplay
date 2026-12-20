@@ -316,6 +316,39 @@ describe("usePlayerSkipSegments - loading", () => {
     expect(store().loadedTrackId).toBeNull();
     expect(store().segments).toEqual([]);
   });
+
+  it("loads local segments for a Telegram track keyed by its raw peer:message id", async () => {
+    resolveWith([
+      segment({
+        id: "seg-tg",
+        scope: { kind: "file", trackId: "-1001:7" },
+      }),
+    ]);
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: makeTrack({
+          id: "-1001:7",
+          source: "telegram",
+          parentId: "telegram--1001",
+          streamUrl: "",
+        }),
+        isPlaying: true,
+      });
+    });
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe("-1001:7");
+    });
+
+    expect(mockedResolve).toHaveBeenCalledWith({
+      trackId: "-1001:7",
+      parentId: "telegram--1001",
+      chapters: [],
+    });
+    expect(store().segments.map((item) => item.id)).toContain("seg-tg");
+  });
 });
 
 describe("usePlayerSkipSegments - AUTO mode", () => {
@@ -1608,7 +1641,7 @@ describe("usePlayerSkipSegments - chapter precedence toast (Part D)", () => {
     expect(store().chapterSuppressedSegments).toHaveLength(1);
   });
 
-  it("does not resolve segments or read Drive chapters for Telegram tracks", async () => {
+  it("resolves local Telegram segments but never reads Drive chapters for Telegram tracks", async () => {
     mockedResolve.mockClear();
     vi.mocked(loadChaptersForTrack).mockClear();
     renderHook(() => {
@@ -1624,13 +1657,15 @@ describe("usePlayerSkipSegments - chapter precedence toast (Part D)", () => {
         isPlaying: true,
       });
     });
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(store().loadedTrackId).toBe("-1001:42");
     });
 
-    expect(mockedResolve).not.toHaveBeenCalled();
+    expect(mockedResolve).toHaveBeenCalledWith({
+      trackId: "-1001:42",
+      parentId: PARENT_ID,
+      chapters: [],
+    });
     expect(loadChaptersForTrack).not.toHaveBeenCalled();
-    expect(store().loadedTrackId).toBeNull();
   });
 });

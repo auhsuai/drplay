@@ -268,6 +268,61 @@ describe("restorePendingUploads", () => {
     expect(calls.start).toHaveLength(0);
   });
 
+  it("restores a persisted Telegram copy row and resumes it with the same copyId/accountId", async () => {
+    invokeMock.mockImplementation(
+      (command: string, args?: Record<string, unknown>) => {
+        if (command === "telegram_copy_start") {
+          calls.start.push(
+            (args as { request: Record<string, unknown> }).request,
+          );
+          return new Promise(() => undefined);
+        }
+        return Promise.resolve(null);
+      },
+    );
+    await db.uploadSessions.put(
+      row({
+        uploadId: "copy-1",
+        kind: "telegramCopy",
+        telegramPeerId: "-1001",
+        telegramMessageId: 7,
+        telegramAccountId: "g@example.com",
+        filePath: "",
+        parentId: "folder-1",
+        fileName: "song.flac",
+        mimeType: "audio/flac",
+        totalSize: 2048,
+        sessionUri: "copy-session",
+        status: "paused",
+      }),
+    );
+
+    await expect(restorePendingUploads()).resolves.toBe(1);
+    await settle();
+    expect(getUploadJobs()).toHaveLength(1);
+    expect(getUploadJobs()[0]).toMatchObject({
+      id: "copy-1",
+      kind: "telegramCopy",
+      status: "paused",
+      copy: { peerId: "-1001", messageId: 7, accountId: "g@example.com" },
+    });
+    expect(calls.start).toHaveLength(0);
+
+    await expect(resumeJob("copy-1")).resolves.toBe(true);
+    await settle();
+    expect(calls.start).toHaveLength(1);
+    expect(calls.start[0]).toMatchObject({
+      copyId: "copy-1",
+      accountId: "g@example.com",
+      peerId: "-1001",
+      messageId: 7,
+      parentId: "folder-1",
+    });
+    const commands = invokeMock.mock.calls.map((call: unknown[]) => call[0]);
+    expect(commands).not.toContain("plugin:fs|stat");
+    expect(commands).not.toContain("register_upload_path");
+  });
+
   it("resumes a restored paused session through start_file_upload with its stored URI", async () => {
     calls.sizes.set(PATH_A, 2048);
     await db.uploadSessions.put(

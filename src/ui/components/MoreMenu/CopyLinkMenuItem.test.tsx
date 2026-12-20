@@ -121,3 +121,45 @@ describe("CopyLinkMenuItem", () => {
     expect(mocks.copyToClipboard).not.toHaveBeenCalled();
   });
 });
+
+describe("CopyLinkMenuItem Telegram links", () => {
+  it("copies https://t.me/<username>/<messageId> for a public Telegram channel", async () => {
+    const props = renderItem({
+      fileId: "-1001:7",
+      track: {
+        id: "-1001:7",
+        title: "TG",
+        artist: "",
+        streamUrl: "",
+        source: "telegram",
+        telegramUsername: "music_ch",
+      },
+    });
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "menu.copy_link" }));
+
+    await waitFor(() => {
+      expect(mocks.copyToClipboard).toHaveBeenCalledWith(
+        "https://t.me/music_ch/7",
+      );
+    });
+    expect(mocks.showSuccessToast).toHaveBeenCalledWith("menu.copy_link_done");
+    expect(props.setIsOpen).toHaveBeenCalledWith(false);
+  });
+
+  it("renders nothing for a private/no-username Telegram track (never fabricates a link)", () => {
+    renderItem({
+      fileId: "-1001:7",
+      track: {
+        id: "-1001:7",
+        title: "TG",
+        artist: "",
+        streamUrl: "",
+        source: "telegram",
+      },
+    });
+
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+    expect(mocks.copyToClipboard).not.toHaveBeenCalled();
+  });
+});

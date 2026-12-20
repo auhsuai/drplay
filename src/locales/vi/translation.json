@@ -463,6 +463,9 @@
     "copy_link": "Sao chép liên kết",
     "copy_link_done": "Đã sao chép",
     "copy_link_error": "Không sao chép được liên kết.",
+    "copy_to": "Sao chép đến…",
+    "copy_to_desc": "Chọn nơi sao chép đến cho",
+    "copy_failed": "Không sao chép được tệp. Hãy thử lại.",
     "download": "Tải tệp xuống",
     "downloading": "Đang tải…",
     "download_title": "Tải tệp",
@@ -1021,6 +1024,7 @@
       "server": "Google Drive trả về lỗi. Hãy thử lại sau giây lát.",
       "io": "Không đọc được tệp. Hãy kiểm tra tệp còn tồn tại rồi thử lại.",
       "invalid_response": "Google Drive trả về phản hồi không mong đợi. Hãy thử lại.",
+      "verification_failed": "Tệp sao chép không vượt qua kiểm tra. Hãy thử lại.",
       "already_in_progress": "Tệp này đang được tải lên.",
       "unknown": "Tải lên thất bại. Hãy thử lại."
     }

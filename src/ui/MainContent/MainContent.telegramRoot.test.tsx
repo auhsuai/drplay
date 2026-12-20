@@ -139,8 +139,47 @@ vi.mock("./components/SongCard", () => ({
   ),
 }));
 
+const { pickerMock, copyMocks, queueMocks } = vi.hoisted(() => ({
+  pickerMock: {
+    props: null as null | {
+      token?: string;
+      onSelectFolder?: (folderId: string) => void;
+      startAtDriveRoot?: boolean;
+      searchModesEnabled?: boolean;
+      title?: string;
+    },
+  },
+  copyMocks: { enqueueTelegramCopyTracks: vi.fn() },
+  queueMocks: { appendTracksToQueue: vi.fn() },
+}));
+
+vi.mock("../../utils/telegramCopyEnqueue", () => ({
+  enqueueTelegramCopyTracks: copyMocks.enqueueTelegramCopyTracks,
+}));
+
+vi.mock("../../store/queueOps", () => ({
+  appendTracksToQueue: queueMocks.appendTracksToQueue,
+}));
+
 vi.mock("../FolderSelection/FolderSelectionScreen", () => ({
-  FolderSelectionScreen: () => <div data-testid="folder-screen-stub" />,
+  FolderSelectionScreen: (props: {
+    token?: string;
+    onSelectFolder?: (folderId: string) => void;
+    startAtDriveRoot?: boolean;
+    searchModesEnabled?: boolean;
+    title?: string;
+  }) => {
+    pickerMock.props = props;
+    return (
+      <button
+        type="button"
+        data-testid="copy-picker-choose"
+        onClick={() => {
+          props.onSelectFolder?.("google-dest");
+        }}
+      />
+    );
+  },
   MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
 }));
 
@@ -254,7 +293,12 @@ afterEach(() => {
   resetLibraryCommandsForTests();
   act(() => {
     useDriveStore.setState({ rootFolders: [] });
-    useAuthStore.setState({ activeAccountId: null });
+    useAuthStore.setState({
+      activeAccountId: null,
+      googleConnected: false,
+      accessToken: null,
+      googleProfile: null,
+    });
   });
 });
 
@@ -386,11 +430,12 @@ describe("MainContent Telegram root scan status", () => {
 });
 
 describe("MainContent Telegram root actions", () => {
-  it("hides New Folder, Upload, and bulk write/download actions but keeps row menus playable", () => {
+  it("hides New Folder, Upload, and bulk write actions but keeps bulk download and row menus playable", () => {
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeTelegramItems(), {
         isSelectionMode: true,
         selectedIds: new Set([`${PEER_ID}:10`]),
+        exitSelection: vi.fn(),
       }),
     );
     render(<MainContent {...baseProps} />);
@@ -401,8 +446,7 @@ describe("MainContent Telegram root actions", () => {
       screen.queryByRole("button", { name: en.drive.bulk_move }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: en.drive.delete })).toBeNull();
-    // Bulk selection download stays hidden: useBulkDownload only supports Drive.
-    expect(screen.queryByRole("button", { name: en.menu.download })).toBeNull();
+    expect(screen.getByRole("button", { name: en.menu.download })).toBeTruthy();
     expect(screen.getByTestId("song-card").getAttribute("data-hide-menu")).toBe(
       "false",
     );
@@ -411,6 +455,78 @@ describe("MainContent Telegram root actions", () => {
       requestLibraryCommand("newFolder");
     });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("wires Telegram selection toolbar actions: add to queue and copy to Google Drive", () => {
+    copyMocks.enqueueTelegramCopyTracks.mockReset();
+    queueMocks.appendTracksToQueue.mockReset();
+    act(() => {
+      useAuthStore.setState({
+        googleConnected: true,
+        accessToken: "google-tok",
+        googleProfile: { name: "G", email: "g@example.com", picture: "" },
+      });
+    });
+    const exitSelection = vi.fn();
+    const setSelectedIds = vi.fn();
+    const setIsSelectionMode = vi.fn();
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState(makeTelegramItems(), {
+        isSelectionMode: true,
+        selectedIds: new Set([`${PEER_ID}:10`]),
+        setSelectedIds,
+        setIsSelectionMode,
+        exitSelection,
+      }),
+    );
+    render(<MainContent {...baseProps} token="google-tok" />);
+
+    const queueButton = screen.getByRole("button", {
+      name: en.menu.add_to_queue,
+    });
+    fireEvent.click(queueButton);
+    expect(queueMocks.appendTracksToQueue).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: `${PEER_ID}:10`,
+        source: "telegram",
+      }),
+    ]);
+
+    const copyButton = screen.getByRole("button", { name: en.menu.copy_to });
+    fireEvent.click(copyButton);
+    expect(pickerMock.props?.token).toBe("google-tok");
+    expect(pickerMock.props?.startAtDriveRoot).toBe(true);
+    fireEvent.click(screen.getByTestId("copy-picker-choose"));
+    expect(copyMocks.enqueueTelegramCopyTracks).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          peerId: PEER_ID,
+          messageId: 10,
+          fileName: "song.mp3",
+          totalSize: 2048,
+        }),
+      ],
+      "google-dest",
+    );
+    expect(exitSelection).toHaveBeenCalled();
+  });
+
+  it("hides the copy-to-Google toolbar action when Google is disconnected", () => {
+    act(() => {
+      useAuthStore.setState({
+        googleConnected: false,
+        accessToken: null,
+        googleProfile: null,
+      });
+    });
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState(makeTelegramItems(), {
+        isSelectionMode: true,
+        selectedIds: new Set([`${PEER_ID}:10`]),
+      }),
+    );
+    render(<MainContent {...baseProps} token={null} />);
+    expect(screen.queryByRole("button", { name: en.menu.copy_to })).toBeNull();
   });
 
   it("forwards a Telegram track to the player with the Telegram context queue", () => {

@@ -19,6 +19,7 @@ import {
   enqueueUploads,
   pauseJob,
   resumeJob,
+  retryTelegramCopyJob,
   type UploadJob,
   type UploadJobStatus,
 } from "../../../../utils/uploadQueue";
@@ -179,7 +180,11 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
               data-testid={`upload-job-${job.id}-retry`}
               aria-label={t("upload.retry")}
               onClick={() => {
-                enqueueUploads([retryInput(job)], job.parentId);
+                if (job.kind === "telegramCopy") {
+                  retryTelegramCopyJob(job);
+                } else {
+                  enqueueUploads([retryInput(job)], job.parentId);
+                }
               }}
               className="p-1 rounded-full text-gray-400 hover:text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors shrink-0"
             >

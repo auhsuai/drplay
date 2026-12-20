@@ -1738,7 +1738,7 @@ describe("MoreMenu shared-context capability gating", () => {
   });
 });
 
-describe("MoreMenu Telegram-safe actions", () => {
+describe("MoreMenu Telegram parity actions", () => {
   const tgTrack = () =>
     makeTrack({
       id: "-1001:7",
@@ -1762,7 +1762,7 @@ describe("MoreMenu Telegram-safe actions", () => {
       trackInfo: tgTrack(),
     });
 
-  it("default Telegram row menu works without a Google token and offers only safe actions", () => {
+  it("default Telegram row menu offers local parity actions and hides move/delete without a Google token", () => {
     render(
       <MoreMenu
         variant="default"
@@ -1774,19 +1774,21 @@ describe("MoreMenu Telegram-safe actions", () => {
     );
     openTrigger();
 
-    expect(menuItemNames().sort()).toEqual([
-      "Add to playlist",
-      "Add to queue",
-      "Download file",
-    ]);
+    expect(menuItemNames().sort()).toEqual(
+      [
+        "Add to playlist",
+        "Add to queue",
+        "Download file",
+        "Pin to top",
+        "Select multiple items",
+        "Skip segments\u2026",
+      ].sort(),
+    );
     for (const absent of [
-      "Select multiple items",
-      "Move to?",
+      "Move to\u2026",
       "Delete",
       "Copy link",
-      "Pin to top",
-      "Show file location",
-      "Skip segments…",
+      "Copy to\u2026",
     ]) {
       expect(
         within(menuEl()).queryByRole("menuitem", { name: absent }),
@@ -1794,14 +1796,18 @@ describe("MoreMenu Telegram-safe actions", () => {
     }
   });
 
-  it("track-only default Telegram menu still offers queue/download/playlist without a token", () => {
+  it("track-only default Telegram menu offers queue/download/skip/pin/playlist without a token", () => {
     render(<MoreMenu variant="default" track={tgTrack()} token={null} />);
     openTrigger();
-    expect(menuItemNames().sort()).toEqual([
-      "Add to playlist",
-      "Add to queue",
-      "Download file",
-    ]);
+    expect(menuItemNames().sort()).toEqual(
+      [
+        "Add to playlist",
+        "Add to queue",
+        "Download file",
+        "Pin to top",
+        "Skip segments\u2026",
+      ].sort(),
+    );
   });
 
   it("Add to queue works for a Telegram row with no Google token", () => {
@@ -1820,7 +1826,7 @@ describe("MoreMenu Telegram-safe actions", () => {
     expect(mocks.showSuccessToast).toHaveBeenCalled();
   });
 
-  it("queue variant hides Drive-only Copy link/Show location and keeps Download/remove/Add to playlist", () => {
+  it("queue variant shows Telegram locate/skip/pin parity and keeps Download/remove/Add to playlist", () => {
     render(
       <MoreMenu
         variant="queue"
@@ -1830,14 +1836,19 @@ describe("MoreMenu Telegram-safe actions", () => {
     );
     openTrigger();
 
-    expect(menuItemNames().sort()).toEqual([
-      "Add to playlist",
-      "Download file",
-      "Remove from Queue",
-    ]);
+    expect(menuItemNames().sort()).toEqual(
+      [
+        "Add to playlist",
+        "Download file",
+        "Pin to top",
+        "Remove from Queue",
+        "Show file location",
+        "Skip segments\u2026",
+      ].sort(),
+    );
   });
 
-  it("playerbar variant hides Drive-only Copy link/Show location/Skip segments for Telegram", () => {
+  it("playerbar variant shows Telegram locate/skip/pin parity", () => {
     render(
       <MoreMenu
         variant="playerbar"
@@ -1848,25 +1859,21 @@ describe("MoreMenu Telegram-safe actions", () => {
     );
     openTrigger();
 
-    expect(menuItemNames().sort()).toEqual([
-      "Add to playlist",
-      "Download file",
-    ]);
+    expect(menuItemNames().sort()).toEqual(
+      [
+        "Add to playlist",
+        "Download file",
+        "Pin to top",
+        "Show file location",
+        "Skip segments\u2026",
+      ].sort(),
+    );
     expect(
       within(menuEl()).getByRole("menuitemcheckbox", { name: "Play Queue" }),
     ).toBeTruthy();
-    for (const absent of [
-      "Copy link",
-      "Show file location",
-      "Skip segments…",
-    ]) {
-      expect(
-        within(menuEl()).queryByRole("menuitem", { name: absent }),
-      ).toBeNull();
-    }
   });
 
-  it("playlist variant shows Telegram Download/Remove/Select multiple and hides Drive-only locate/copy link", () => {
+  it("playlist variant shows Telegram Download/Remove/Select plus locate/skip/pin", () => {
     render(
       <MoreMenu
         variant="playlist"
@@ -1877,20 +1884,19 @@ describe("MoreMenu Telegram-safe actions", () => {
     );
     openTrigger();
 
-    expect(menuItemNames().sort()).toEqual([
-      "Download file",
-      "Remove from playlist",
-      "Select multiple items",
-    ]);
-    expect(
-      within(menuEl()).queryByRole("menuitem", { name: "Copy link" }),
-    ).toBeNull();
-    expect(
-      within(menuEl()).queryByRole("menuitem", { name: "Show file location" }),
-    ).toBeNull();
+    expect(menuItemNames().sort()).toEqual(
+      [
+        "Download file",
+        "Pin to top",
+        "Remove from playlist",
+        "Select multiple items",
+        "Show file location",
+        "Skip segments\u2026",
+      ].sort(),
+    );
   });
 
-  it("recent variant shows only Download + Add to playlist for Telegram (no delete/copy/pin/locate)", () => {
+  it("recent variant shows Telegram Download/Add to playlist plus locate/skip/pin and no delete", () => {
     render(
       <MoreMenu
         variant="recent"
@@ -1901,9 +1907,17 @@ describe("MoreMenu Telegram-safe actions", () => {
     );
     openTrigger();
 
-    expect(menuItemNames().sort()).toEqual([
-      "Add to playlist",
-      "Download file",
-    ]);
+    expect(menuItemNames().sort()).toEqual(
+      [
+        "Add to playlist",
+        "Download file",
+        "Pin to top",
+        "Show file location",
+        "Skip segments\u2026",
+      ].sort(),
+    );
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: "Delete" }),
+    ).toBeNull();
   });
 });

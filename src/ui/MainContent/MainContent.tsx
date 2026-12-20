@@ -35,6 +35,15 @@ import { useCurrentFolderPermissions } from "../../hooks/useCurrentFolderPermiss
 import { useTelegramRootScan } from "../../hooks/useTelegramRootScan";
 import { canApplySelectionAction } from "../../utils/rootPermissions";
 import type { RootSource } from "../../utils/rootFolders";
+import { useAuthStore } from "../../store/authStore";
+import { isTelegramTrack } from "../../utils/telegram";
+import { telegramCopyInputForTrack } from "../../utils/telegramLinks";
+import { enqueueTelegramCopyTracks } from "../../utils/telegramCopyEnqueue";
+import { appendTracksToQueue } from "../../store/queueOps";
+import { addTracksToPlaylist } from "../../utils/playlistBulkAdd";
+import { requestUploadPanel } from "../../utils/uploadPanelRequest";
+import { captureError } from "../../utils/errorLog";
+import { showErrorToast, showSuccessToast } from "../../utils/simpleToast";
 
 import { MainHeaderChrome } from "./components/MainHeaderChrome";
 import { TelegramScanStatus } from "./components/TelegramScanStatus";
@@ -102,8 +111,11 @@ export const MainContent = React.memo(function MainContent({
 
   const [showNewFolderModal, setShowNewFolderModal] = React.useState(false);
   const [showBulkMoveScreen, setShowBulkMoveScreen] = React.useState(false);
+  const [showBulkCopyScreen, setShowBulkCopyScreen] = React.useState(false);
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] =
     React.useState(false);
+  const googleConnected = useAuthStore((state) => state.googleConnected);
+  const googleAvailable = googleConnected && token !== null;
   // DEV-only override (Ctrl+Shift+D panel → "Pagination"): totalPages is
   // DERIVED from real data (Math.ceil(filteredItems.length / ITEMS_PER_PAGE)),
   // so it cannot be set directly — a local override forces the controls to
@@ -415,6 +427,76 @@ export const MainContent = React.memo(function MainContent({
   useEffect(() => {
     bulkDownloadRef.current = bulkDownload;
   });
+  const googleAvailableRef = useRef(googleAvailable);
+  googleAvailableRef.current = googleAvailable;
+
+  const selectedTelegramTracks = React.useCallback((): Track[] => {
+    const { filteredItems, selectedIds } = bulkSelectionRef.current;
+    return filteredItems
+      .filter(
+        (item) =>
+          selectedIds.has(item.id) &&
+          item.trackInfo !== undefined &&
+          isTelegramTrack(item.trackInfo),
+      )
+      .map((item) => item.trackInfo as Track);
+  }, []);
+
+  const handleBulkAddToQueue = useCallback(() => {
+    const tracks = selectedTelegramTracks();
+    if (tracks.length === 0) return;
+    const added = appendTracksToQueue(tracks);
+    if (added > 0) {
+      showSuccessToast(t("queue.added_toast", { count: added }));
+    }
+  }, [selectedTelegramTracks, t]);
+
+  const handleBulkAddToPlaylist = useCallback(
+    async (playlistId: string) => {
+      const tracks = selectedTelegramTracks();
+      if (tracks.length === 0) return;
+      try {
+        await addTracksToPlaylist(playlistId, tracks);
+      } catch (err: unknown) {
+        void captureError({
+          level: "error",
+          source: "MainContent",
+          message: `bulk-add-to-playlist-failed:${
+            err instanceof Error ? err.name : typeof err
+          }`,
+        });
+      }
+    },
+    [selectedTelegramTracks],
+  );
+
+  const handleBulkCopyClick = useCallback(() => {
+    if (!googleAvailableRef.current) return;
+    if (selectedTelegramTracks().length === 0) return;
+    setShowBulkCopyScreen(true);
+  }, [selectedTelegramTracks]);
+
+  const handleBulkCopyFolder = (folderId: string): void => {
+    const inputs = selectedTelegramTracks()
+      .map(telegramCopyInputForTrack)
+      .filter((input): input is NonNullable<typeof input> => input !== null);
+    setShowBulkCopyScreen(false);
+    if (inputs.length === 0) return;
+    try {
+      enqueueTelegramCopyTracks(inputs, folderId);
+      requestUploadPanel();
+      explorer.exitSelection();
+    } catch (err: unknown) {
+      void captureError({
+        level: "error",
+        source: "MainContent",
+        message: `bulk-copy-to-google-failed:${
+          err instanceof Error ? err.name : typeof err
+        }`,
+      });
+      showErrorToast(t("menu.copy_failed"));
+    }
+  };
 
   // DownloadPanel state: which preview files are ticked. The ref mirror
   // exists for the same stale-closure reason as bulkSelectionRef (the
@@ -568,6 +650,20 @@ export const MainContent = React.memo(function MainContent({
   // - hasSearchQuery: a search answers from its own result set, so the listing
   //   has nothing to add (and must not hide "no results").
   // - listingError: a failed listing renders the retry UI, never a skeleton.
+  const hasTelegramSelection =
+    explorer.selectedIds.size > 0 &&
+    explorer.filteredItems.some(
+      (item) =>
+        explorer.selectedIds.has(item.id) &&
+        item.trackInfo !== undefined &&
+        isTelegramTrack(item.trackInfo),
+    );
+  const showTelegramBulkQueue =
+    permissions.isTelegramContext === true || hasTelegramSelection;
+  const showTelegramBulkCopy =
+    googleAvailable &&
+    (permissions.isTelegramContext === true || hasTelegramSelection);
+
   const listingPendingField = explorer.isListingPending as boolean | undefined;
   const isListingPending =
     listingPendingField === true && !hasSearchQuery && !listingError;
@@ -607,6 +703,20 @@ export const MainContent = React.memo(function MainContent({
           />
         )}
 
+        {showBulkCopyScreen && googleAvailable && token && (
+          <FolderSelectionScreen
+            token={token}
+            onCancel={() => {
+              setShowBulkCopyScreen(false);
+            }}
+            onSelectFolder={handleBulkCopyFolder}
+            startAtDriveRoot
+            title={t("menu.copy_to")}
+            subtitle={t("menu.copy_to_desc")}
+            searchModesEnabled
+          />
+        )}
+
         <MainHeaderChrome
           explorer={explorer}
           bulkDownload={bulkDownload}
@@ -628,10 +738,14 @@ export const MainContent = React.memo(function MainContent({
           onBulkMoveClick={handleBulkMoveClick}
           onBulkDeleteClick={handleBulkDeleteClick}
           onBulkDownloadClick={handleBulkDownloadClick}
+          onBulkAddToQueueClick={handleBulkAddToQueue}
+          onBulkCopyClick={handleBulkCopyClick}
           canAddChildren={permissions.canAddChildren}
           canBulkMove={canBulkMoveSelection}
           canBulkDelete={canBulkDeleteSelection}
           canBulkDownload={canBulkDownloadSelection}
+          showBulkAddToQueue={showTelegramBulkQueue}
+          showBulkCopyToGoogle={showTelegramBulkCopy}
           headerSortOption={headerSortOption}
           headerOnSortChange={headerOnSortChange}
           isSearchActive={isSearchActive}
@@ -754,6 +868,9 @@ export const MainContent = React.memo(function MainContent({
                 onBulkMoveClick={handleBulkMoveClick}
                 onBulkDeleteClick={handleBulkDeleteClick}
                 onBulkDownloadClick={handleBulkDownloadClick}
+                onBulkAddToQueueClick={handleBulkAddToQueue}
+                onBulkAddToPlaylist={handleBulkAddToPlaylist}
+                onBulkCopyClick={handleBulkCopyClick}
                 hideRowMenus={isVirtualRoot}
                 hideRowColumns={isVirtualRoot}
                 sharedContext={permissions.isSharedContext}

@@ -585,4 +585,59 @@ describe("useLocateFile multi-root (virtual root)", () => {
     expect(setters.setCurrentFolderName).toHaveBeenCalledWith("My Drive");
     expect(setters.setFolderHistory).toHaveBeenCalledWith([]);
   });
+
+  it("Telegram track locate navigates to its root and highlights without a Google token or Drive API call", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        {
+          id: "telegram--1001",
+          name: "TG Root",
+          source: "telegram",
+          telegramPeerId: "-1001",
+        },
+      ],
+    });
+    const utils = mountLocate(null, "google-elsewhere");
+
+    await locateAndWait({
+      fileId: "-1001:7",
+      parentId: "telegram--1001",
+      parentName: "TG Root",
+    });
+
+    expect(setters.setActiveTab).toHaveBeenCalledWith("My Drive");
+    expect(setters.setCurrentFolderId).toHaveBeenCalledWith("telegram--1001");
+    expect(setters.setCurrentFolderName).toHaveBeenCalledWith("TG Root");
+    expect(setters.setFolderHistory).toHaveBeenCalledWith([]);
+    expect(utils.result.current.highlightedFileId).toMatchObject({
+      id: "-1001:7",
+      folderId: "telegram--1001",
+    });
+    expect(mockedFetch).not.toHaveBeenCalled();
+    expect(setters.setIsLoadingTracks).not.toHaveBeenCalledWith(true);
+  });
+
+  it("Telegram track locate in a multi-root setup puts the virtual root first in history", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        { id: "google-root", name: "My Drive" },
+        {
+          id: "telegram--1001",
+          name: "TG Root",
+          source: "telegram",
+          telegramPeerId: "-1001",
+        },
+      ],
+    });
+    mountLocate(TOKEN, "google-elsewhere");
+
+    await locateAndWait({ fileId: "-1001:8" });
+
+    expect(setters.setCurrentFolderId).toHaveBeenCalledWith("telegram--1001");
+    expect(setters.setCurrentFolderName).toHaveBeenCalledWith("TG Root");
+    expect(setters.setFolderHistory).toHaveBeenCalledWith([
+      { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+    ]);
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
 });

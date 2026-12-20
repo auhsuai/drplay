@@ -1,9 +1,18 @@
-import { Download, ListX, MapPin, SquareCheckBig } from "lucide-react";
+import {
+  Copy,
+  Download,
+  ListX,
+  MapPin,
+  SkipForward,
+  SquareCheckBig,
+} from "lucide-react";
 import type { Track } from "../../../types";
+import { emitPlayerUi } from "../../../player/playerUiBus";
 import { isTelegramTrack } from "../../../utils/telegram";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
+import { PinMenuItem } from "./PinMenuItem";
 
 interface PlaylistMenuItemsProps {
   track?: Track | undefined;
@@ -15,6 +24,7 @@ interface PlaylistMenuItemsProps {
   handleNavigateClick: (e: React.MouseEvent) => void;
   onSelectMultiple?: (() => void) | undefined;
   onRemoveFromPlaylist?: (() => void) | undefined;
+  onCopyToGoogleClick?: (() => void) | undefined;
   setIsOpen: (open: boolean) => void;
   onClose?: (() => void) | undefined;
   t: import("i18next").TFunction;
@@ -32,6 +42,7 @@ export function PlaylistMenuItems({
   handleNavigateClick,
   onSelectMultiple,
   onRemoveFromPlaylist,
+  onCopyToGoogleClick,
   setIsOpen,
   onClose,
   t,
@@ -65,17 +76,53 @@ export function PlaylistMenuItems({
         className={MENU_ITEM_BASE_CLASS}
       />
 
-      {!isTelegram && (
+      <MoreMenuItem
+        icon={MapPin}
+        label={t("menu.navigate")}
+        onClick={handleNavigateClick}
+        className={MENU_ITEM_BASE_CLASS}
+      />
+
+      <CopyLinkMenuItem
+        fileId={track.id}
+        track={track}
+        setIsOpen={setIsOpen}
+        onClose={onClose}
+        t={t}
+      />
+
+      {isTelegram && (
         <>
           <MoreMenuItem
-            icon={MapPin}
-            label={t("menu.navigate")}
-            onClick={handleNavigateClick}
+            icon={SkipForward}
+            label={t("skip_segments.menu_open")}
+            onClick={(e) => {
+              e.stopPropagation();
+              emitPlayerUi("skip-segments", {
+                scope: { kind: "file", trackId: track.id },
+              });
+              setIsOpen(false);
+              onClose?.();
+            }}
             className={MENU_ITEM_BASE_CLASS}
           />
 
-          <CopyLinkMenuItem
-            fileId={track.id}
+          {onCopyToGoogleClick && (
+            <MoreMenuItem
+              icon={Copy}
+              label={t("menu.copy_to")}
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsOpen(false);
+                onClose?.();
+                onCopyToGoogleClick();
+              }}
+              className={MENU_ITEM_BASE_CLASS}
+            />
+          )}
+
+          <PinMenuItem
+            itemId={track.id}
             setIsOpen={setIsOpen}
             onClose={onClose}
             t={t}

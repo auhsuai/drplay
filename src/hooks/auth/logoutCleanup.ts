@@ -17,6 +17,7 @@ import { invalidateCurrentSession } from "../../utils/sessionGuard";
 import { stopProSyncWorker } from "../../utils/proSyncManager";
 import { purgeServiceWorkerByteCache } from "../../utils/swByteCachePurge";
 import { discardAllUploads } from "../../utils/uploadQueue";
+import { clearTelegramCopySessions } from "../../utils/telegramCopy";
 import { wipeUploadFolderMapsForUser } from "../../utils/uploadFolderMapStore";
 import { wipeUploadSessionsForUser } from "../../utils/uploadSessionStore";
 import { clearFullSyncCheckpoint } from "../../workers/fullSyncCheckpoint";
@@ -182,6 +183,12 @@ export async function runLogoutCleanup(deps: LogoutCleanupDeps): Promise<void> {
   // and inside the wipe itself, never silent, and logout never rejects
   // because of it.
   if (isValidLogoutWipeEmail(loggingOutEmail)) {
+    void clearTelegramCopySessions(loggingOutEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Telegram copy sessions wipe failed — continuing logout: ${classifyError(e)}`,
+      );
+    });
     void wipeFileRowsForUser(loggingOutEmail).catch((e: unknown) => {
       void logAuth(
         "warn",
@@ -354,6 +361,12 @@ export async function runGooglePartialCleanup(
   }
 
   if (hasWipeEmail) {
+    void clearTelegramCopySessions(googleEmail).catch((e: unknown) => {
+      void logAuth(
+        "warn",
+        `Telegram copy sessions wipe failed — continuing Google disconnect: ${classifyError(e)}`,
+      );
+    });
     void wipePersistedMetadataCacheForUser(googleEmail).catch((e: unknown) => {
       void logAuth(
         "warn",

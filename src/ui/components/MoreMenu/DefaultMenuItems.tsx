@@ -1,4 +1,5 @@
 import {
+  Copy,
   SquareCheckBig,
   Download,
   FolderOutput,
@@ -49,6 +50,7 @@ interface DefaultMenuItemsProps {
    * downloads the selection instead of just this track — the same rule
    * Move/Delete already follow. */
   onBulkDownloadClick?: (() => void) | undefined;
+  onCopyToGoogleClick?: (() => void) | undefined;
   setShowMoveScreen: (value: boolean) => void;
   t: import("i18next").TFunction;
 }
@@ -69,6 +71,7 @@ export function DefaultMenuItems({
   onBulkMoveClick,
   onBulkDeleteClick,
   onBulkDownloadClick,
+  onCopyToGoogleClick,
   setShowMoveScreen,
   t,
 }: DefaultMenuItemsProps) {
@@ -107,26 +110,58 @@ export function DefaultMenuItems({
       truncateLabel={false}
     />
   );
+  const skipId = driveItem?.id ?? track?.id;
+  const skipSegmentsItem =
+    skipId !== undefined ? (
+      <MoreMenuItem
+        icon={SkipForward}
+        label={t("skip_segments.menu_open")}
+        onClick={(e) => {
+          e.stopPropagation();
+          emitPlayerUi("skip-segments", {
+            scope:
+              driveItem !== undefined && driveItem.isFolder
+                ? { kind: "folder", folderId: driveItem.id }
+                : { kind: "file", trackId: skipId },
+          });
+          setIsOpen(false);
+          onClose?.();
+        }}
+        className={MENU_ITEM_BASE_CLASS}
+      />
+    ) : null;
+  const copyToGoogleItem =
+    isTelegram && track && onCopyToGoogleClick ? (
+      <MoreMenuItem
+        icon={Copy}
+        label={t("menu.copy_to")}
+        onClick={(e) => {
+          e.stopPropagation();
+          setIsOpen(false);
+          onClose?.();
+          onCopyToGoogleClick();
+        }}
+        className={MENU_ITEM_BASE_CLASS}
+      />
+    ) : null;
 
   return (
     <>
       {driveItem && showRowActions && (
         <>
-          {!isTelegram && (
-            <MoreMenuItem
-              icon={SquareCheckBig}
-              label={t("menu.select_multiple")}
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsOpen(false);
-                onClose?.();
-                onSelectMultiple?.();
-              }}
-              className={MENU_ITEM_BASE_CLASS}
-              iconClassName="w-4 h-4 text-gray-400 group-hover:text-brand-text"
-              truncateLabel={false}
-            />
-          )}
+          <MoreMenuItem
+            icon={SquareCheckBig}
+            label={t("menu.select_multiple")}
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsOpen(false);
+              onClose?.();
+              onSelectMultiple?.();
+            }}
+            className={MENU_ITEM_BASE_CLASS}
+            iconClassName="w-4 h-4 text-gray-400 group-hover:text-brand-text"
+            truncateLabel={false}
+          />
           {addToQueueItem}
           {!isTelegram && canMove && (
             <MoreMenuItem
@@ -151,23 +186,7 @@ export function DefaultMenuItems({
               every file inside it inherits), a file row edits just that file.
               The dialog resolves the display name from the store, so only the
               ids travel on the bus. */}
-          {!isTelegram && (
-            <MoreMenuItem
-              icon={SkipForward}
-              label={t("skip_segments.menu_open")}
-              onClick={(e) => {
-                e.stopPropagation();
-                emitPlayerUi("skip-segments", {
-                  scope: driveItem.isFolder
-                    ? { kind: "folder", folderId: driveItem.id }
-                    : { kind: "file", trackId: driveItem.id },
-                });
-                setIsOpen(false);
-                onClose?.();
-              }}
-              className={MENU_ITEM_BASE_CLASS}
-            />
-          )}
+          {skipSegmentsItem}
           {!isTelegram && canDelete && (
             <MoreMenuItem
               icon={Trash2}
@@ -192,7 +211,12 @@ export function DefaultMenuItems({
 
       {/* Track-only Telegram rows (e.g. Liked Songs / Recent) still get Add
           to queue without needing a Google token or a DriveItem. */}
-      {driveItem === undefined && isTelegram && track && addToQueueItem}
+      {driveItem === undefined && isTelegram && track && (
+        <>
+          {addToQueueItem}
+          {skipSegmentsItem}
+        </>
+      )}
 
       {track && canDownload && (
         <MoreMenuItem
@@ -218,26 +242,27 @@ export function DefaultMenuItems({
 
       {/* After Download, as specified. Gated on the row's own id, NOT on the
           token: copying a Drive web link needs no API call. */}
-      {!isTelegram && copyLinkId !== undefined && (
+      {copyLinkId !== undefined && (
         <CopyLinkMenuItem
           fileId={copyLinkId}
           isFolder={copyLinkIsFolder}
+          track={track}
           setIsOpen={setIsOpen}
           onClose={onClose}
           t={t}
         />
       )}
 
+      {copyToGoogleItem}
+
       {/* Pin is local (plus sync), so it is gated on the row's own id, NOT the
           token — folder rows without trackInfo still pin/unpin their id. */}
-      {!isTelegram && (
-        <PinMenuItem
-          itemId={copyLinkId}
-          setIsOpen={setIsOpen}
-          onClose={onClose}
-          t={t}
-        />
-      )}
+      <PinMenuItem
+        itemId={copyLinkId}
+        setIsOpen={setIsOpen}
+        onClose={onClose}
+        t={t}
+      />
     </>
   );
 }

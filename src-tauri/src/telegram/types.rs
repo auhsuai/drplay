@@ -70,6 +70,8 @@ pub struct TelegramChat {
     pub peer_id: String,
     pub title: String,
     pub kind: String,
+    #[serde(default)]
+    pub username: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -103,6 +105,7 @@ pub(crate) struct DialogEntry {
     pub peer_id: String,
     pub title: String,
     pub kind: DialogPeerKind,
+    pub username: Option<String>,
 }
 
 pub(crate) fn joined_chats_from_dialogs(entries: Vec<DialogEntry>) -> Vec<TelegramChat> {
@@ -120,10 +123,15 @@ pub(crate) fn joined_chats_from_dialogs(entries: Vec<DialogEntry>) -> Vec<Telegr
             } else {
                 title.to_string()
             };
+            let username = entry
+                .username
+                .map(|name| name.trim().trim_start_matches('@').to_string())
+                .filter(|name| !name.is_empty());
             Some(TelegramChat {
                 peer_id: entry.peer_id,
                 title,
                 kind: kind.to_string(),
+                username,
             })
         })
         .collect()

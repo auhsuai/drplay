@@ -3,7 +3,11 @@ import type { UploadSessionRow } from "../db/db";
 import { captureError } from "./errorLog";
 import { pruneExpiredFolderMaps } from "./uploadFolderMapStore";
 import { registerUploadPath } from "./uploadPathGate";
-import { enqueueUploads, getUploadJob } from "./uploadQueue";
+import {
+  enqueueTelegramCopies,
+  enqueueUploads,
+  getUploadJob,
+} from "./uploadQueue";
 import {
   deleteUploadSession,
   listResumableUploadSessions,
@@ -119,6 +123,24 @@ export async function restorePendingUploads(): Promise<number> {
     // the restore finished): nothing to do.
     if (getUploadJob(row.uploadId)) continue;
 
+    if (row.kind === "telegramCopy") {
+      if (
+        row.telegramPeerId === undefined ||
+        row.telegramMessageId === undefined ||
+        row.telegramAccountId === undefined
+      ) {
+        await deleteUploadSession(row.uploadId);
+        continue;
+      }
+      enqueueRestoredCopy(row, {
+        peerId: row.telegramPeerId,
+        messageId: row.telegramMessageId,
+        accountId: row.telegramAccountId,
+      });
+      restored += 1;
+      continue;
+    }
+
     const probe = await probeSourceFile(row.filePath);
     if (probe.kind === "ok" && probe.size === row.totalSize) {
       enqueueRestored(row);
@@ -179,6 +201,35 @@ function enqueueRestored(row: UploadSessionRow): void {
         folderName: row.folderName,
         relativePath: row.relativePath ?? row.fileName,
         // Slice 2: old rows read these as undefined and keep the create path.
+        replaceFileId: row.replaceFileId,
+        effectiveFileName: row.effectiveFileName,
+        conflictAction: row.conflictAction,
+      },
+    ],
+    row.parentId,
+  );
+}
+
+/** Re-queues one persisted Telegram copy row under its original copy id. */
+function enqueueRestoredCopy(
+  row: UploadSessionRow,
+  copy: { peerId: string; messageId: number; accountId: string },
+): void {
+  enqueueTelegramCopies(
+    [
+      {
+        copyId: row.uploadId,
+        peerId: copy.peerId,
+        messageId: copy.messageId,
+        accountId: copy.accountId,
+        fileName: row.fileName,
+        mimeType: row.mimeType,
+        totalSize: row.totalSize,
+        chunkSize: row.chunkSize,
+        uploaded: row.uploadedBytes,
+        startPaused: row.status === "paused",
+        resumeSessionUri: row.sessionUri,
+        batchId: row.batchId,
         replaceFileId: row.replaceFileId,
         effectiveFileName: row.effectiveFileName,
         conflictAction: row.conflictAction,

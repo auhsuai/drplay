@@ -71,6 +71,10 @@ vi.mock("lucide-react", () => {
     "GripVertical",
     // Telegram track menu download action
     "Download",
+    "Copy",
+    "SkipForward",
+    "Pin",
+    "PinOff",
   ];
   const Stub = () => null;
   return Object.fromEntries(icons.map((n) => [n, Stub]));

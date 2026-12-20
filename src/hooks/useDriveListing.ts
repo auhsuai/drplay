@@ -34,8 +34,9 @@ function telegramTrackToDriveItem(
   _peerId: string,
   parentId: string,
   parentName: string,
+  telegramUsername?: string | null,
 ): DriveItem {
-  const display = mapTelegramTrackRow(row);
+  const display = mapTelegramTrackRow(row, telegramUsername);
   return {
     id: display.id,
     title: display.title,
@@ -53,6 +54,9 @@ function telegramTrackToDriveItem(
       ...(display.size !== undefined ? { size: display.size } : {}),
       durationSecs: display.durationSecs,
       originalName: display.originalName,
+      ...(display.telegramUsername !== undefined
+        ? { telegramUsername: display.telegramUsername }
+        : {}),
       parentId,
       parentName,
     },
@@ -156,6 +160,7 @@ export function useDriveListing({
       ? currentRoot.telegramPeerId
       : undefined;
   const telegramParentName = currentRoot?.name ?? currentFolderName;
+  const telegramUsername = currentRoot?.telegramUsername;
   // Nested folders have no currentRoot; the breadcrumb still carries the
   // branch boundary root, so shared folders keep their source attribution.
   const branchRoot =
@@ -292,6 +297,7 @@ export function useDriveListing({
           telegramPeerId,
           currentFolderId,
           telegramParentName,
+          telegramUsername,
         ),
       );
       return sortDriveItems(
@@ -357,6 +363,7 @@ export function useDriveListing({
     isTelegramRoot,
     telegramPeerId,
     telegramParentName,
+    telegramUsername,
     telegramRows,
     rootFolders,
     pinnedIds,

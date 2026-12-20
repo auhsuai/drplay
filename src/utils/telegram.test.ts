@@ -168,9 +168,14 @@ describe("telegram service", () => {
 
   it("listTelegramChats invokes telegram_list_joined_chats and normalizes chats", async () => {
     invokeMock.mockResolvedValueOnce([
-      { peerId: " -1001 ", title: " Music ", kind: "channel" },
+      {
+        peerId: " -1001 ",
+        title: " Music ",
+        kind: "channel",
+        username: " music_ch ",
+      },
       { peerId: "-2002", title: "", kind: "group" },
-      { peerId: "-3003", title: "Future", kind: "supergroup" },
+      { peerId: "-3003", title: "Future", kind: "supergroup", username: "   " },
       { peerId: "   ", title: "Drop me", kind: "channel" },
       { title: "Missing peer", kind: "channel" },
     ]);
@@ -182,9 +187,14 @@ describe("telegram service", () => {
       undefined,
     );
     expect(chats).toEqual([
-      { peerId: "-1001", title: "Music", kind: "channel" },
-      { peerId: "-2002", title: "Untitled", kind: "group" },
-      { peerId: "-3003", title: "Future", kind: "unknown" },
+      {
+        peerId: "-1001",
+        title: "Music",
+        kind: "channel",
+        username: "music_ch",
+      },
+      { peerId: "-2002", title: "Untitled", kind: "group", username: null },
+      { peerId: "-3003", title: "Future", kind: "unknown", username: null },
     ]);
   });
 

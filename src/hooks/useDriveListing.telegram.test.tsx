@@ -128,6 +128,32 @@ describe("useDriveListing telegram roots", () => {
     view.unmount();
   });
 
+  it("carries the Telegram root's public username onto each track", async () => {
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          {
+            id: ROOT_ID,
+            name: "Channel Music",
+            source: "telegram",
+            telegramPeerId: PEER_ID,
+            telegramUsername: "music_ch",
+          },
+        ],
+      });
+    });
+    await db.telegramTracks.put(row(ACCOUNT_A, 1, { title: "First" }));
+
+    const view = renderListing();
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    expect(view.result.current.items[0]?.trackInfo?.telegramUsername).toBe(
+      "music_ch",
+    );
+    view.unmount();
+  });
+
   it("refreshes the listing as new tracks are written to the local index", async () => {
     await db.telegramTracks.put(row(ACCOUNT_A, 1, { title: "First" }));
 

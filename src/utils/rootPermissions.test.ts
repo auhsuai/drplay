@@ -364,14 +364,31 @@ describe("canApplySelectionAction", () => {
     ).toBe(false);
   });
 
-  it("keeps bulk selection actions denied for a telegram root (write caps false; bulk download unsupported)", () => {
+  it("allows bulk download for a telegram root but keeps write actions denied", () => {
+    // owner requirement: Telegram selection supports bulk download (and copy),
+    // while move/delete stay absent.
     const telegramPermissions = resolveFolderPermissions({
       currentFolderId: "telegram-root",
       folderHistory: [],
       rootFolders: [telegramRoot],
     });
+    expect(
+      canApplySelectionAction(
+        telegramPermissions,
+        "canDownload",
+        new Set(["a"]),
+        [makeItem("a", { canDownload: true })],
+      ),
+    ).toBe(true);
+    expect(
+      canApplySelectionAction(
+        telegramPermissions,
+        "canDownload",
+        new Set(),
+        [],
+      ),
+    ).toBe(true);
     for (const capability of [
-      "canDownload",
       "canEdit",
       "canAddChildren",
       "canDelete",

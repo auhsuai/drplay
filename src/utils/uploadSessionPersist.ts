@@ -104,6 +104,14 @@ export function noteUploadSession(
     replaceFileId: job.replaceFileId,
     effectiveFileName: job.effectiveFileName,
     conflictAction: job.conflictAction,
+    ...(job.kind === "telegramCopy" && job.copy !== undefined
+      ? {
+          kind: "telegramCopy" as const,
+          telegramPeerId: job.copy.peerId,
+          telegramMessageId: job.copy.messageId,
+          telegramAccountId: job.copy.accountId,
+        }
+      : {}),
     updatedAt: now,
   });
 }

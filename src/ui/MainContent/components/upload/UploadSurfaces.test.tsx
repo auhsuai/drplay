@@ -230,6 +230,25 @@ describe("UploadSurfaces", () => {
     expect(screen.queryByTestId("upload-panel-open")).toBeNull();
   });
 
+  it("shows Telegram copy jobs in the transfer panel even when uploads are disabled", () => {
+    store.jobs = [
+      job({
+        id: "copy-1",
+        status: "uploading",
+        kind: "telegramCopy",
+        copy: { peerId: "-1001", messageId: 7, accountId: "g@example.com" },
+      }),
+    ];
+    store.activeCount = 1;
+    render(<UploadSurfaces t={t} canUpload={false} />);
+    expect(screen.getByTestId("upload-fab")).toBeTruthy();
+
+    act(() => {
+      requestUploadPanel();
+    });
+    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+  });
+
   it("mounts the conflict dialog host: nothing while idle, modal while a batch is active", () => {
     render(<UploadSurfaces t={t} />);
     expect(screen.queryByRole("dialog")).toBeNull();

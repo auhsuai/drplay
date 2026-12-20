@@ -8,6 +8,7 @@ import {
   enqueueUploads,
   pauseJob,
   resumeJob,
+  retryTelegramCopyJob,
   type UploadJob,
 } from "../../../../utils/uploadQueue";
 import {
@@ -159,7 +160,11 @@ export function UploadPanelFooter({
           aria-label={t("upload.retry_all")}
           onClick={() => {
             for (const job of failed) {
-              enqueueUploads([retryInput(job)], job.parentId);
+              if (job.kind === "telegramCopy") {
+                retryTelegramCopyJob(job);
+              } else {
+                enqueueUploads([retryInput(job)], job.parentId);
+              }
             }
           }}
           className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"

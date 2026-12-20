@@ -17,8 +17,10 @@ import {
 import {
   createUploadJob,
   isTerminalStatus,
+  retryInput,
   snapshotJob,
   validateFileInput,
+  type UploadConflictAction,
   type UploadFileInput,
   type UploadJob,
 } from "./uploadJobTypes";
@@ -29,7 +31,16 @@ import {
   startUploadConflictPreflight,
   type UploadPreflightHost,
 } from "./uploadConflictFlow";
-import { resetUploadConflictCoordinatorForTests } from "./uploadConflictCoordinator";
+import {
+  classifyTelegramCopyPreflight,
+  cancelTelegramCopyPreflight,
+  resetTelegramCopyFlowForTests,
+  startTelegramCopyPreflight,
+} from "./telegramCopyFlow";
+import {
+  resetUploadConflictCoordinatorForTests,
+  withdrawUploadConflicts,
+} from "./uploadConflictCoordinator";
 import { resetPathGatesForTests } from "./uploadPathGate";
 import {
   adoptUploadSession,
@@ -37,6 +48,13 @@ import {
 } from "./uploadSessionPersist";
 import { getUploadStreams } from "./uploadSettings";
 import { runUploadJob } from "./uploadRunJob";
+import { runTelegramCopyJob } from "./telegramCopyRunJob";
+import { getActiveGoogleAccountId } from "./activeAccount";
+import {
+  cancelTelegramCopy,
+  pauseTelegramCopy,
+  resumeTelegramCopy,
+} from "./telegramCopy";
 
 // Upload queue / scheduler (P4): the public entry point for uploads.
 //
@@ -154,7 +172,11 @@ function pump(): void {
       // `semaphore.run` hands out its slot on a microtask.
       activeCount += 1;
       void semaphore
-        .run(() => runUploadJob(job))
+        .run(() =>
+          job.kind === "telegramCopy"
+            ? runTelegramCopyJob(job)
+            : runUploadJob(job),
+        )
         .catch((err: unknown) => {
           // runUploadJob folds its own failures; this is belt-and-braces so a
           // surprise throw can never leak a slot.
@@ -226,6 +248,105 @@ export function enqueueUploads(
   return ids;
 }
 
+export interface TelegramCopyInput {
+  copyId?: string | undefined;
+  peerId: string;
+  messageId: number;
+  fileName: string;
+  mimeType?: string | undefined;
+  totalSize?: number | undefined;
+  accountId?: string | undefined;
+  chunkSize?: number | undefined;
+  uploaded?: number | undefined;
+  startPaused?: boolean | undefined;
+  batchId?: string | undefined;
+  resumeSessionUri?: string | undefined;
+  replaceFileId?: string | undefined;
+  effectiveFileName?: string | undefined;
+  conflictAction?: UploadConflictAction | undefined;
+}
+
+/** Queues Telegram -> Google Drive copy jobs in the shared transfer queue. */
+export function enqueueTelegramCopies(
+  inputs: TelegramCopyInput[],
+  parentId: string,
+): string[] {
+  const ids: string[] = [];
+  const preflightJobs: UploadJob[] = [];
+  const batchId =
+    inputs.find((input) => input.batchId !== undefined)?.batchId ??
+    newUploadId();
+  for (const input of inputs) {
+    const id = input.copyId ?? newUploadId();
+    const accountId = input.accountId ?? getActiveGoogleAccountId();
+    const totalSize = input.totalSize ?? 0;
+    const job: UploadJob = {
+      id,
+      filePath: "",
+      parentId,
+      fileName: input.fileName,
+      mimeType: input.mimeType ?? "",
+      totalSize,
+      status: input.startPaused ? "paused" : "queued",
+      uploaded: input.uploaded ?? 0,
+      total: totalSize,
+      batchId: input.batchId ?? batchId,
+      relativePath: input.fileName,
+      speedBytesPerSec: undefined,
+      error: undefined,
+      chunkSize: input.chunkSize,
+      resumeSessionUri: input.resumeSessionUri,
+      fileId: undefined,
+      replaceFileId: input.replaceFileId,
+      effectiveFileName: input.effectiveFileName,
+      conflictAction: input.conflictAction,
+      kind: "telegramCopy",
+      copy: { peerId: input.peerId, messageId: input.messageId, accountId },
+    };
+    if (input.resumeSessionUri) {
+      adoptUploadSession(id, input.resumeSessionUri);
+    }
+    jobs.set(id, job);
+    order.push(id);
+    ids.push(id);
+    const preflight = classifyTelegramCopyPreflight(job);
+    if (preflight === "skip") {
+      markSkipped(job);
+    } else if (preflight === "lookup") {
+      pendingPreflight.add(id);
+      preflightJobs.push(job);
+    }
+  }
+  if (preflightJobs.length > 0) {
+    startTelegramCopyPreflight(preflightJobs, preflightHost);
+  }
+  notifyUploadsNow();
+  pump();
+  return ids;
+}
+
+/** Retries a settled copy job under a fresh queue id (Rust resumes its own
+ *  persisted copy session by metadata key). */
+export function retryTelegramCopyJob(job: UploadJob): void {
+  if (job.kind !== "telegramCopy" || job.copy === undefined) return;
+  enqueueTelegramCopies(
+    [
+      {
+        peerId: job.copy.peerId,
+        messageId: job.copy.messageId,
+        accountId: job.copy.accountId,
+        fileName: job.fileName,
+        mimeType: job.mimeType,
+        totalSize: job.totalSize,
+        replaceFileId: job.replaceFileId,
+        effectiveFileName: job.effectiveFileName,
+        conflictAction: job.conflictAction,
+      },
+    ],
+    job.parentId,
+  );
+}
+
 /** One job by id, or undefined. Used by the restore path to skip a session that
  *  is already in the queue, so calling it twice cannot duplicate a job. */
 export function getUploadJob(id: string): UploadJob | undefined {
@@ -256,16 +377,21 @@ export function getUploadJobs(): UploadJob[] {
 /** Sends a control command to Rust for a running upload. Returns false (and
  *  logs) when the command fails; the caller then leaves the job state alone. */
 async function runControl(
-  command: "pause_upload" | "resume_upload" | "cancel_upload",
-  id: string,
+  job: UploadJob,
+  action: "pause" | "resume" | "cancel",
 ): Promise<boolean> {
   try {
-    return await invoke<boolean>(command, { uploadId: id });
+    if (job.kind === "telegramCopy") {
+      if (action === "pause") return await pauseTelegramCopy(job.id);
+      if (action === "resume") return await resumeTelegramCopy(job.id);
+      return await cancelTelegramCopy(job.id);
+    }
+    return await invoke<boolean>(`${action}_upload`, { uploadId: job.id });
   } catch (err: unknown) {
     void captureError({
       level: "warn",
       source: LOG_SOURCE,
-      message: `${command}-failed:${err instanceof Error ? err.message : String(err)}`,
+      message: `${action}-${job.kind ?? "upload"}-failed:${err instanceof Error ? err.message : String(err)}`,
     });
     return false;
   }
@@ -286,7 +412,7 @@ export async function pauseJob(id: string): Promise<boolean> {
     return true;
   }
   if (job.status !== "uploading") return false;
-  const ok = await runControl("pause_upload", id);
+  const ok = await runControl(job, "pause");
   if (!ok) return false;
   // The worker stays parked in Rust until this job is resumed.
   job.enginePaused = true;
@@ -306,7 +432,7 @@ export async function resumeJob(id: string): Promise<boolean> {
   if (job.enginePaused) {
     // Live worker parked in Rust: clear its pause flag; it continues from
     // the offset it held, on the same session.
-    const ok = await runControl("resume_upload", id);
+    const ok = await runControl(job, "resume");
     if (!ok) return false;
     markUploading(job);
     return true;
@@ -333,7 +459,9 @@ export async function cancelJob(id: string): Promise<boolean> {
   markCancelled(job);
   pendingPreflight.delete(id);
   cancelUploadConflictPreflight(id);
-  if (wasRunning) await runControl("cancel_upload", id);
+  cancelTelegramCopyPreflight(id);
+  withdrawUploadConflicts([id]);
+  if (wasRunning) await runControl(job, "cancel");
   // A cancel that emptied a queue slot can be followed immediately by the next
   // file; a running job's own finally does the same when it settles.
   pump();
@@ -371,6 +499,7 @@ export function clearFinishedJobs(): void {
     jobs.delete(id);
     pendingPreflight.delete(id);
     cancelUploadConflictPreflight(id);
+    cancelTelegramCopyPreflight(id);
   }
   // Rebuild `order` instead of splicing per id: one pass, and the surviving jobs
   // keep their enqueue order.
@@ -405,8 +534,18 @@ export function discardAllUploads(): void {
   order.length = 0;
   pendingPreflight.clear();
   resetUploadConflictFlowForTests();
+  resetTelegramCopyFlowForTests();
   resetUploadConflictCoordinatorForTests();
   if (hadJobs) notifyUploadsNow();
+}
+
+/** Retries any settled job through its own queue (copy or upload). */
+export function retryJob(job: UploadJob): void {
+  if (job.kind === "telegramCopy") {
+    retryTelegramCopyJob(job);
+    return;
+  }
+  enqueueUploads([retryInput(job)], job.parentId);
 }
 
 export { subscribeUploads };
@@ -429,6 +568,7 @@ export function resetUploadsForTests(): void {
   semaphores.clear();
   pendingPreflight.clear();
   resetUploadConflictFlowForTests();
+  resetTelegramCopyFlowForTests();
   resetUploadConflictCoordinatorForTests();
   resetPathGatesForTests();
   resetUploadSessionPersistForTests();

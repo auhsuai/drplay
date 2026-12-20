@@ -130,10 +130,10 @@ export function canApplySelectionAction(
   selectedIds: ReadonlySet<string>,
   items: readonly DriveItem[],
 ): boolean {
-  // Bulk selection actions stay off for Telegram: write caps are false and
-  // useBulkDownload only supports Drive items (single-track download/queue/
-  // playlist go through the row menu instead).
-  if (permissions.isTelegramContext === true) return false;
+  // Telegram selection supports bulk download/copy only; move/delete stay off.
+  if (permissions.isTelegramContext === true) {
+    return capability === "canDownload";
+  }
   if (!permissions.isSharedContext) return true;
   if (!permissions[capability]) return false;
   if (selectedIds.size === 0) return true;

@@ -123,8 +123,8 @@ describe("PlaylistMenuItems", () => {
   });
 });
 
-describe("PlaylistMenuItems Telegram-safe", () => {
-  it("shows Download/Select/Remove and hides Drive-only navigate/copy link", () => {
+describe("PlaylistMenuItems Telegram parity", () => {
+  it("shows Download/Select/navigate/skip/pin/Remove and hides Copy link without a username", () => {
     const tgTrack = {
       ...makeTrack(),
       id: "-1001:7",
@@ -140,6 +140,9 @@ describe("PlaylistMenuItems Telegram-safe", () => {
     ).toEqual([
       "menu.download_song",
       "menu.select_multiple",
+      "menu.navigate",
+      "skip_segments.menu_open",
+      "pin_to_top",
       "remove_from_playlist",
     ]);
     fireEvent.click(
@@ -153,8 +156,28 @@ describe("PlaylistMenuItems Telegram-safe", () => {
     expect(
       screen.queryByRole("menuitem", { name: "menu.copy_link" }),
     ).toBeNull();
-    expect(
-      screen.queryByRole("menuitem", { name: "menu.navigate" }),
-    ).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "menu.copy_to" })).toBeNull();
+  });
+
+  it("shows Copy link and Copy to… for a public Telegram track when wired", () => {
+    const tgTrack = {
+      ...makeTrack(),
+      id: "-1001:7",
+      title: "TG",
+      source: "telegram" as const,
+      telegramUsername: "music_ch",
+    };
+    const onCopyToGoogleClick = vi.fn();
+    renderItems({
+      track: tgTrack,
+      onCopyToGoogleClick,
+    });
+    const names = screen
+      .getAllByRole("menuitem")
+      .map((b) => b.textContent?.trim());
+    expect(names).toContain("menu.copy_link");
+    expect(names).toContain("menu.copy_to");
+    fireEvent.click(screen.getByRole("menuitem", { name: "menu.copy_to" }));
+    expect(onCopyToGoogleClick).toHaveBeenCalledTimes(1);
   });
 });

@@ -7,6 +7,13 @@ import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { FolderSelectionScreen } from "../FolderSelection/FolderSelectionScreen";
 import { useTranslation } from "react-i18next";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
+import { useAuthStore } from "../../store/authStore";
+import { isTelegramTrack } from "../../utils/telegram";
+import { enqueueTelegramCopyTracks } from "../../utils/telegramCopyEnqueue";
+import { telegramCopyInputForTrack } from "../../utils/telegramLinks";
+import { requestUploadPanel } from "../../utils/uploadPanelRequest";
+import { captureError } from "../../utils/errorLog";
+import { showErrorToast } from "../../utils/simpleToast";
 
 // Custom Hooks and Components
 import { useMenuDownload } from "../../hooks/useMenuDownload";
@@ -55,6 +62,10 @@ export interface MoreMenuProps {
    * only by the explorer rows; everywhere else the per-row Download
    * (single file) is the only download action. */
   onBulkDownloadClick?: (() => void) | undefined;
+  /** Bulk Telegram selection actions wired by the explorer rows. */
+  onBulkAddToQueueClick?: (() => void) | undefined;
+  onBulkAddToPlaylist?: ((playlistId: string) => Promise<void>) | undefined;
+  onBulkCopyClick?: (() => void) | undefined;
   onRemoveFromQueue?: (() => void) | undefined;
   disableRemoveFromQueue?: boolean | undefined;
   onRemoveFolderFromQueue?: (() => void) | undefined;
@@ -94,6 +105,9 @@ export function MoreMenu({
   onBulkMoveClick,
   onBulkDeleteClick,
   onBulkDownloadClick,
+  onBulkAddToQueueClick,
+  onBulkAddToPlaylist,
+  onBulkCopyClick,
   onRemoveFromQueue,
   disableRemoveFromQueue,
   onRemoveFolderFromQueue,
@@ -108,6 +122,9 @@ export function MoreMenu({
 }: MoreMenuProps) {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
+  const [showCopyScreen, setShowCopyScreen] = useState(false);
+  const googleConnected = useAuthStore((state) => state.googleConnected);
+  const authToken = useAuthStore((state) => state.accessToken);
   const menuRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const [buttonRect, setButtonRect] = useState<DOMRect | null>(null);
@@ -197,6 +214,104 @@ export function MoreMenu({
     });
   }, [setDownloadMessage]);
 
+  const subjectTrack = track ?? driveItem?.trackInfo;
+  const isTelegramSubject =
+    subjectTrack !== undefined && isTelegramTrack(subjectTrack);
+  const googleToken = googleConnected ? (token ?? authToken ?? null) : null;
+  const canCopyToGoogle = isTelegramSubject && googleToken !== null;
+  const isBulkTelegram =
+    isBulkSelected === true &&
+    subjectTrack !== undefined &&
+    isTelegramTrack(subjectTrack);
+
+  const handleAddToQueueClickLocal = (
+    e: React.MouseEvent,
+    item: DriveItem | undefined,
+    subjectTrackArg: Track | undefined,
+    subjectToken: string | null | undefined,
+    setOpen: (o: boolean) => void,
+    onCloseArg?: () => void,
+  ) => {
+    if (
+      isBulkTelegram &&
+      onBulkAddToQueueClick !== undefined &&
+      subjectTrackArg !== undefined &&
+      isTelegramTrack(subjectTrackArg)
+    ) {
+      e.stopPropagation();
+      setOpen(false);
+      onCloseArg?.();
+      onBulkAddToQueueClick();
+      return;
+    }
+    handleAddToQueueClick(
+      e,
+      item,
+      subjectTrackArg,
+      subjectToken,
+      setOpen,
+      onCloseArg,
+    );
+  };
+
+  const handleAddToPlaylist = async (
+    e: React.MouseEvent,
+    playlistId: string,
+    subjectTrackArg: Track | undefined,
+    setOpen: (o: boolean) => void,
+    onCloseArg?: () => void,
+  ) => {
+    if (
+      isBulkTelegram &&
+      onBulkAddToPlaylist !== undefined &&
+      subjectTrackArg !== undefined &&
+      isTelegramTrack(subjectTrackArg)
+    ) {
+      e.stopPropagation();
+      setOpen(false);
+      onCloseArg?.();
+      await onBulkAddToPlaylist(playlistId);
+      return;
+    }
+    await menuPlaylists.handleAddToPlaylist(
+      e,
+      playlistId,
+      subjectTrackArg,
+      setOpen,
+      onCloseArg,
+    );
+  };
+
+  const handleCopyToGoogleClick = () => {
+    if (!canCopyToGoogle) return;
+    if (isBulkSelected && onBulkCopyClick) {
+      onBulkCopyClick();
+      return;
+    }
+    setShowCopyScreen(true);
+  };
+
+  const handleCopySelectFolder = (folderId: string) => {
+    setShowCopyScreen(false);
+    setIsOpen(false);
+    onClose?.();
+    const input = subjectTrack ? telegramCopyInputForTrack(subjectTrack) : null;
+    if (input === null) return;
+    try {
+      enqueueTelegramCopyTracks([input], folderId);
+      requestUploadPanel();
+    } catch (err: unknown) {
+      void captureError({
+        level: "error",
+        source: "MoreMenu",
+        message: `copy-to-google-enqueue-failed:${
+          err instanceof Error ? err.name : typeof err
+        }`,
+      });
+      showErrorToast(t("menu.copy_failed"));
+    }
+  };
+
   const handleNavigateClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     if (track) {
@@ -232,7 +347,8 @@ export function MoreMenu({
       actions={{
         handleDownloadClick,
         handleNavigateClick,
-        handleAddToQueueClick,
+        handleAddToQueueClick: handleAddToQueueClickLocal,
+        handleAddToPlaylist,
         openDeleteConfirm,
       }}
       variantActions={{
@@ -247,6 +363,9 @@ export function MoreMenu({
         onBulkMoveClick,
         onBulkDeleteClick,
         onBulkDownloadClick,
+        onCopyToGoogleClick: canCopyToGoogle
+          ? handleCopyToGoogleClick
+          : undefined,
         setShowMoveScreen,
       }}
       flags={{
@@ -397,6 +516,35 @@ export function MoreMenu({
             initialFolderHistory={folderHistory}
             title={t("drive.move_to")}
             subtitle={`${t("drive.move_item_desc")} ${driveItem?.title ?? ""}`}
+            searchModesEnabled
+          />,
+          document.body,
+        )}
+
+      {/* Copy to Google Drive picker: Telegram tracks only, Google folders only. */}
+      {showCopyScreen &&
+        googleToken &&
+        subjectTrack &&
+        isTelegramSubject &&
+        createPortal(
+          <FolderSelectionScreen
+            token={googleToken}
+            onSelectFolder={(folderId) => {
+              handleCopySelectFolder(folderId);
+            }}
+            onCancel={() => {
+              setShowCopyScreen(false);
+              menuRef.current
+                ?.querySelector<HTMLButtonElement>(
+                  'button[aria-haspopup="menu"]',
+                )
+                ?.focus();
+            }}
+            startAtDriveRoot
+            title={t("menu.copy_to")}
+            subtitle={`${t("menu.copy_to_desc")} ${
+              subjectTrack.originalName ?? subjectTrack.title
+            }`}
             searchModesEnabled
           />,
           document.body,

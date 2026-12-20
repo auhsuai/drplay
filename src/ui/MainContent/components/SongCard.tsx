@@ -80,6 +80,9 @@ interface SongCardProps {
   onBulkMoveClick?: (() => void) | undefined;
   onBulkDeleteClick?: (() => void) | undefined;
   onBulkDownloadClick?: (() => void) | undefined;
+  onBulkAddToQueueClick?: (() => void) | undefined;
+  onBulkAddToPlaylist?: ((playlistId: string) => Promise<void>) | undefined;
+  onBulkCopyClick?: (() => void) | undefined;
   /**
    * Fill percentage (0-100) of the thin watch bar along the card's top edge —
    * "where the user last was in this file". Only Recent Files passes it; every
@@ -198,6 +201,9 @@ export const SongCard = React.memo(
     onBulkMoveClick,
     onBulkDeleteClick,
     onBulkDownloadClick,
+    onBulkAddToQueueClick,
+    onBulkAddToPlaylist,
+    onBulkCopyClick,
     watchProgress,
   }: SongCardProps) {
     const { t } = useTranslation();
@@ -532,6 +538,9 @@ export const SongCard = React.memo(
                   onBulkMoveClick={onBulkMoveClick}
                   onBulkDeleteClick={onBulkDeleteClick}
                   onBulkDownloadClick={onBulkDownloadClick}
+                  onBulkAddToQueueClick={onBulkAddToQueueClick}
+                  onBulkAddToPlaylist={onBulkAddToPlaylist}
+                  onBulkCopyClick={onBulkCopyClick}
                 />
               </div>
             )}

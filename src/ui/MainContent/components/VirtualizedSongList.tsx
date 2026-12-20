@@ -64,6 +64,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onBulkMoveClick,
   onBulkDeleteClick,
   onBulkDownloadClick,
+  onBulkAddToQueueClick,
+  onBulkAddToPlaylist,
+  onBulkCopyClick,
   hideRowMenus = false,
   hideRowColumns = false,
   sharedContext = false,
@@ -107,6 +110,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onBulkMoveClick: () => void;
   onBulkDeleteClick: () => void;
   onBulkDownloadClick?: (() => void) | undefined;
+  onBulkAddToQueueClick?: (() => void) | undefined;
+  onBulkAddToPlaylist?: ((playlistId: string) => Promise<void>) | undefined;
+  onBulkCopyClick?: (() => void) | undefined;
   // Hides each row's MoreMenu + context menu (virtual root: root rows are
   // navigation targets, never delete/move targets).
   hideRowMenus?: boolean;
@@ -444,6 +450,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                 onBulkMoveClick={onBulkMoveClick}
                 onBulkDeleteClick={onBulkDeleteClick}
                 onBulkDownloadClick={onBulkDownloadClick}
+                onBulkAddToQueueClick={onBulkAddToQueueClick}
+                onBulkAddToPlaylist={onBulkAddToPlaylist}
+                onBulkCopyClick={onBulkCopyClick}
                 hideMenu={hideRowMenus}
                 hideColumns={hideRowColumns}
                 sharedContext={sharedContext}

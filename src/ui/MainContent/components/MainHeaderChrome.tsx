@@ -34,10 +34,14 @@ interface MainHeaderChromeProps {
   onBulkMoveClick: () => void;
   onBulkDeleteClick: () => void;
   onBulkDownloadClick: () => void;
+  onBulkAddToQueueClick?: (() => void) | undefined;
+  onBulkCopyClick?: (() => void) | undefined;
   canAddChildren: boolean;
   canBulkMove: boolean;
   canBulkDelete: boolean;
   canBulkDownload: boolean;
+  showBulkAddToQueue?: boolean;
+  showBulkCopyToGoogle?: boolean;
   headerSortOption: string;
   headerOnSortChange: ((option: string) => void) | undefined;
   isSearchActive: boolean;
@@ -61,10 +65,14 @@ export function MainHeaderChrome({
   onBulkMoveClick,
   onBulkDeleteClick,
   onBulkDownloadClick,
+  onBulkAddToQueueClick,
+  onBulkCopyClick,
   canAddChildren,
   canBulkMove,
   canBulkDelete,
   canBulkDownload,
+  showBulkAddToQueue = false,
+  showBulkCopyToGoogle = false,
   headerSortOption,
   headerOnSortChange,
   isSearchActive,
@@ -113,6 +121,10 @@ export function MainHeaderChrome({
         showMove={canBulkMove}
         showDelete={canBulkDelete}
         showDownload={canBulkDownload}
+        showAddToQueue={showBulkAddToQueue}
+        onBulkAddToQueueClick={onBulkAddToQueueClick}
+        showCopyToGoogle={showBulkCopyToGoogle}
+        onBulkCopyClick={onBulkCopyClick}
       />
 
       {/* Trash-style sortable column header, living INSIDE the sticky

@@ -17,6 +17,7 @@ export interface TelegramTrackDisplay {
   size: number | undefined;
   durationSecs: number;
   rootId: string;
+  telegramUsername?: string | undefined;
 }
 
 export function telegramRootId(peerId: string): string {
@@ -25,6 +26,7 @@ export function telegramRootId(peerId: string): string {
 
 export function mapTelegramTrackRow(
   row: TelegramTrackRow,
+  telegramUsername?: string | null,
 ): TelegramTrackDisplay {
   const fileName = row.fileName.trim();
   const metadataTitle = row.title.trim();
@@ -33,6 +35,7 @@ export function mapTelegramTrackRow(
     (fileName !== "" ? stripAudioExtension(fileName) : "") ||
     `#${String(row.messageId)}`;
   const originalName = fileName || metadataTitle || title;
+  const username = telegramUsername?.trim();
   return {
     id: `${row.peerId}:${String(row.messageId)}`,
     title,
@@ -41,5 +44,8 @@ export function mapTelegramTrackRow(
     size: row.fileSize > 0 ? row.fileSize : undefined,
     durationSecs: row.durationSecs,
     rootId: telegramRootId(row.peerId),
+    ...(username !== undefined && username !== ""
+      ? { telegramUsername: username }
+      : {}),
   };
 }

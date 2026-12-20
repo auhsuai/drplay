@@ -47,6 +47,9 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   const attentionCount = activeCount + failedCount;
   // Any row — including finished history — keeps the way back to the panel.
   const hasJobs = jobs.length > 0;
+  // Copy jobs (Telegram -> Drive) still need the transfer panel inside
+  // read-only Telegram roots where ordinary uploads are disabled.
+  const hasCopyJobs = jobs.some((job) => job.kind === "telegramCopy");
 
   useEffect(
     () =>
@@ -56,7 +59,7 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
     [],
   );
 
-  if (!canUpload) return null;
+  if (!canUpload && !hasCopyJobs) return null;
 
   return (
     <>

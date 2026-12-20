@@ -26,6 +26,7 @@ export const UPLOAD_ERROR_CODES = [
   "server",
   "io",
   "invalid_response",
+  "verification_failed",
   "already_in_progress",
 ] as const;
 

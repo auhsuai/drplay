@@ -158,11 +158,15 @@ export function TelegramChannelDialog({
 
   const handleConfirm = () => {
     if (selectedChat === null || trimmedAlias === "") return;
+    const username = selectedChat.username?.trim();
     onConfirm({
       id: `telegram-${selectedChat.peerId}`,
       name: trimmedAlias,
       source: "telegram",
       telegramPeerId: selectedChat.peerId,
+      ...(username !== undefined && username !== ""
+        ? { telegramUsername: username }
+        : {}),
     });
   };
 

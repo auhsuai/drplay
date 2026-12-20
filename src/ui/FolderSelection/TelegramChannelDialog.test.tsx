@@ -57,9 +57,9 @@ const onConfirm = vi.fn();
 const onCancel = vi.fn();
 
 const CHATS: TelegramChat[] = [
-  { peerId: "-1001", title: "Music Channel", kind: "channel" },
-  { peerId: "-2002", title: "Friends Group", kind: "group" },
-  { peerId: "-3003", title: "Mystery Chat", kind: "unknown" },
+  { peerId: "-1001", title: "Music Channel", kind: "channel", username: null },
+  { peerId: "-2002", title: "Friends Group", kind: "group", username: null },
+  { peerId: "-3003", title: "Mystery Chat", kind: "unknown", username: null },
 ];
 
 beforeEach(() => {
@@ -207,6 +207,30 @@ describe("TelegramChannelDialog", () => {
       name: "Group Alias",
       source: "telegram",
       telegramPeerId: "-2002",
+    });
+  });
+
+  it("persists the public chat username on the root when the selected chat has one", async () => {
+    vi.mocked(listTelegramChats).mockResolvedValue([
+      {
+        peerId: "-1001",
+        title: "Music Channel",
+        kind: "channel",
+        username: "music_ch",
+      },
+    ]);
+    renderDialog();
+    await waitFor(() => {
+      expect(screen.getByText("Music Channel")).toBeTruthy();
+    });
+    fireEvent.click(chatButton("Music Channel"));
+    fireEvent.click(confirmButton());
+    expect(onConfirm).toHaveBeenCalledWith({
+      id: "telegram--1001",
+      name: "Music Channel",
+      source: "telegram",
+      telegramPeerId: "-1001",
+      telegramUsername: "music_ch",
     });
   });
 

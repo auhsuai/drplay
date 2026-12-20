@@ -250,7 +250,9 @@ export function usePlayerSkipSegments(): void {
     // A retry armed by the PREVIOUS load must never fire for this one.
     retryChapterReadRef.current = null;
 
-    if (trackId === null || isTelegram) {
+    // Telegram tracks keep local per-track skip segments too (keyed by the
+    // raw `<peerId>:<messageId>` id, which cannot collide with Drive ids).
+    if (trackId === null) {
       state.clear();
       return;
     }

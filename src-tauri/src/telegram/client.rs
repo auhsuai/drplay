@@ -362,6 +362,12 @@ impl LoginClient for GrammersClient {
                     peer_id: peer_id.to_string(),
                     title: dialog.peer().name().unwrap_or_default().to_string(),
                     kind,
+                    username: dialog
+                        .peer()
+                        .username()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_string),
                 });
             }
             Ok(entries)

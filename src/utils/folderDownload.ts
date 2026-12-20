@@ -13,6 +13,7 @@ import {
   type DownloadErrorKind,
   type DriveFileMetadata,
 } from "./fileDownload";
+import { isTelegramDriveItem, parseTelegramTrackId } from "./telegram";
 
 // Folder download (Step 2): walk a Drive folder tree and download every
 // file in it with the Step 1 Rust streamer, preserving the tree structure
@@ -73,6 +74,8 @@ export interface FolderDownloadFileInput {
   resourceKey?: string | undefined;
   /** Raw Drive folder segments from the root, e.g. `["Sub", "Deep"]`. */
   relativeDir: string[];
+  /** Telegram source target (present only for Telegram selections). */
+  telegram?: { peerId: string; messageId: number } | undefined;
 }
 
 /** One downloadable file, with its final on-disk name already decided:
@@ -650,6 +653,51 @@ export async function expandSelectionToPlan(
     unavailable,
     roots,
     truncated,
+    totalBytes: files.reduce((sum, f) => sum + (f.file.size ?? 0), 0),
+    totalFiles: files.length,
+  };
+}
+
+/**
+ * Selection plan for Telegram tracks: loose files straight into the download
+ * dir, sanitized + de-duplicated by the same `assignDestNames` rules as Drive.
+ */
+export function expandTelegramSelectionToPlan(
+  items: DriveItem[],
+): BulkDownloadPlan {
+  const inputs: FolderDownloadFileInput[] = [];
+  const unavailable: BulkDownloadUnavailableItem[] = [];
+  for (const item of items) {
+    if (!isTelegramDriveItem(item)) continue;
+    const target = parseTelegramTrackId(item.id);
+    const track = item.trackInfo;
+    if (target === null || track === undefined) {
+      unavailable.push({ name: item.title, kind: "not_found" });
+      continue;
+    }
+    const name =
+      track.originalName?.trim() ||
+      item.title.trim() ||
+      `${target.peerId}:${String(target.messageId)}`;
+    inputs.push({
+      id: item.id,
+      name,
+      mimeType: "audio/mpeg",
+      size: item.size ?? track.size,
+      relativeDir: [],
+      telegram: target,
+    });
+  }
+  const files = assignDestNames(inputs).map((file) => ({
+    file,
+    rootSegments: [],
+  }));
+  return {
+    files,
+    skipped: [],
+    unavailable,
+    roots: [],
+    truncated: false,
     totalBytes: files.reduce((sum, f) => sum + (f.file.size ?? 0), 0),
     totalFiles: files.length,
   };

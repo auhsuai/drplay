@@ -123,7 +123,7 @@ describe("upload locale parity (en vs vi)", () => {
   it("translates every engine error code, in both locales", () => {
     // The UI never shows Rust prose: one code = one sentence per language. A new
     // code added to the union must be translated before it can ship.
-    expect(UPLOAD_ERROR_CODES.length).toBe(12);
+    expect(UPLOAD_ERROR_CODES.length).toBe(13);
     for (const code of UPLOAD_ERROR_CODES) {
       for (const locale of [en as Json, vi as Json]) {
         const value = readAt(locale, `upload.errors.${code}`);

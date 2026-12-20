@@ -1,7 +1,9 @@
 import {
+  Copy,
   Square,
   SquareCheckBig,
   FolderOutput,
+  ListPlus,
   Trash2,
   LoaderCircle,
   Download,
@@ -25,6 +27,10 @@ interface SelectionToolbarProps {
   showMove?: boolean;
   showDelete?: boolean;
   showDownload?: boolean;
+  showAddToQueue?: boolean;
+  onBulkAddToQueueClick?: (() => void) | undefined;
+  showCopyToGoogle?: boolean;
+  onBulkCopyClick?: (() => void) | undefined;
 }
 
 export function SelectionToolbar({
@@ -41,6 +47,10 @@ export function SelectionToolbar({
   showMove = true,
   showDelete = true,
   showDownload = true,
+  showAddToQueue = false,
+  onBulkAddToQueueClick,
+  showCopyToGoogle = false,
+  onBulkCopyClick,
 }: SelectionToolbarProps) {
   const { t } = useTranslation();
 
@@ -76,6 +86,30 @@ export function SelectionToolbar({
         >
           <FolderOutput className="w-4 h-4" />
           <span className="hidden sm:inline">{t("drive.bulk_move")}</span>
+        </button>
+      )}
+
+      {showAddToQueue && (
+        <button
+          onClick={onBulkAddToQueueClick}
+          aria-label={t("menu.add_to_queue")}
+          disabled={selectedCount === 0 || isBulkOperating}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <ListPlus className="w-4 h-4" />
+          <span className="hidden sm:inline">{t("menu.add_to_queue")}</span>
+        </button>
+      )}
+
+      {showCopyToGoogle && (
+        <button
+          onClick={onBulkCopyClick}
+          aria-label={t("menu.copy_to")}
+          disabled={selectedCount === 0 || isBulkOperating}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Copy className="w-4 h-4" />
+          <span className="hidden sm:inline">{t("menu.copy_to")}</span>
         </button>
       )}
 

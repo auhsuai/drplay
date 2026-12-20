@@ -15,6 +15,7 @@ import { ROOT_FOLDER_KEY } from "../utils/storageKeys";
 import { getActiveAccountId } from "../utils/activeAccount";
 import { readScopedValue } from "../utils/accountScopedStorage";
 import { useDriveStore } from "../store/driveStore";
+import { parseTelegramTrackId } from "../utils/telegram";
 
 const HISTORY_LIMIT = 20;
 const HIGHLIGHT_DURATION_MS = 5000;
@@ -67,14 +68,70 @@ export function useLocateFile(
       if (locateInFlightRef.current) return;
       // Duck-typed event payload: locate-file is dispatched internally with
       // { fileId }, but a corrupt/malformed event must not crash the listener.
-      const detail = (ev as CustomEvent<{ fileId?: unknown } | null>).detail;
+      const detail = (
+        ev as CustomEvent<{ fileId?: unknown; parentId?: unknown } | null>
+      ).detail;
       const rawFileId = detail?.fileId;
-      if (typeof rawFileId !== "string" || !rawFileId || !accessToken) return;
+      if (typeof rawFileId !== "string" || !rawFileId) return;
       let fileId: string = rawFileId;
 
       if (fileId.startsWith(DRIVE_ID_PREFIX)) {
         fileId = fileId.replace(DRIVE_ID_PREFIX, "");
       }
+
+      const clearHighlightTimer = () => {
+        if (highlightTimerRef.current !== null) {
+          clearTimeout(highlightTimerRef.current);
+          highlightTimerRef.current = null;
+        }
+      };
+
+      const scheduleHighlightClear = () => {
+        clearHighlightTimer();
+        highlightTimerRef.current = setTimeout(() => {
+          highlightTimerRef.current = null;
+          setHighlightedFileId(null);
+        }, HIGHLIGHT_DURATION_MS);
+      };
+
+      const telegramTarget = parseTelegramTrackId(fileId);
+      if (telegramTarget !== null) {
+        const { rootFolders } = useDriveStore.getState();
+        const detailParentId =
+          typeof detail.parentId === "string" ? detail.parentId : "";
+        const rootId =
+          detailParentId !== ""
+            ? detailParentId
+            : `telegram-${telegramTarget.peerId}`;
+        const root =
+          rootFolders.find((entry) => entry.id === rootId) ??
+          rootFolders.find(
+            (entry) =>
+              entry.source === "telegram" &&
+              entry.telegramPeerId === telegramTarget.peerId,
+          );
+        if (!root) return;
+        const isMultiRoot = rootFolders.length > 1;
+        if (currentFolderId !== root.id) {
+          setFolderHistory(
+            isMultiRoot
+              ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+              : [],
+          );
+          setCurrentFolderId(root.id);
+          setCurrentFolderName(root.name);
+        }
+        setActiveTab(MY_DRIVE_TAB);
+        setHighlightedFileId({
+          id: fileId,
+          ts: Date.now(),
+          folderId: root.id,
+        });
+        scheduleHighlightClear();
+        return;
+      }
+
+      if (!accessToken) return;
 
       const rebuildHistory = async (
         targetFolderId: string,
@@ -174,21 +231,6 @@ export function useLocateFile(
           current = pId;
         }
         return newHistory;
-      };
-
-      const clearHighlightTimer = () => {
-        if (highlightTimerRef.current !== null) {
-          clearTimeout(highlightTimerRef.current);
-          highlightTimerRef.current = null;
-        }
-      };
-
-      const scheduleHighlightClear = () => {
-        clearHighlightTimer();
-        highlightTimerRef.current = setTimeout(() => {
-          highlightTimerRef.current = null;
-          setHighlightedFileId(null);
-        }, HIGHLIGHT_DURATION_MS);
       };
 
       locateInFlightRef.current = true;

@@ -5,10 +5,13 @@
 
 import {
   isTerminalStatus,
+  retryInput,
   type UploadFileInput,
   type UploadJob,
   type UploadJobStatus,
 } from "../../../../utils/uploadJobTypes";
+
+export { retryInput };
 
 /**
  * How long the "Cancel all" button stays armed before it disarms itself.
@@ -142,21 +145,7 @@ export type PanelTitle =
  * `UploadPanel`): the two used to hold separate copies of this mapping, so
  * teaching one about P9 left the other silently behind.
  */
-export function retryInput(job: UploadJob): UploadFileInput {
-  return {
-    filePath: job.filePath,
-    fileName: job.fileName,
-    mimeType: job.mimeType,
-    totalSize: job.totalSize,
-    clientGeneratedId: job.fileId,
-    batchId: job.batchId,
-    folderName: job.folderName,
-    relativePath: job.relativePath,
-    replaceFileId: job.replaceFileId,
-    effectiveFileName: job.effectiveFileName,
-    conflictAction: job.conflictAction,
-  };
-}
+export type { UploadFileInput };
 
 /**
  * Which sentence the header shows.

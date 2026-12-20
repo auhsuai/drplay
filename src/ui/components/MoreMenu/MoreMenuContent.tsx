@@ -38,6 +38,13 @@ interface MoreMenuRowActions {
     setIsOpen: (o: boolean) => void,
     onClose?: () => void,
   ) => void;
+  handleAddToPlaylist: (
+    e: React.MouseEvent,
+    playlistId: string,
+    track: Track | undefined,
+    setIsOpen: (o: boolean) => void,
+    onClose?: () => void,
+  ) => Promise<void>;
   openDeleteConfirm: (item: DriveItem) => void;
 }
 
@@ -54,6 +61,7 @@ interface MoreMenuVariantActions {
   onBulkMoveClick?: (() => void) | undefined;
   onBulkDeleteClick?: (() => void) | undefined;
   onBulkDownloadClick?: (() => void) | undefined;
+  onCopyToGoogleClick?: (() => void) | undefined;
   setShowMoveScreen: (value: boolean) => void;
 }
 
@@ -102,6 +110,7 @@ export function MoreMenuContent({
     handleDownloadClick,
     handleNavigateClick,
     handleAddToQueueClick,
+    handleAddToPlaylist,
     openDeleteConfirm,
   } = actions;
   const {
@@ -116,6 +125,7 @@ export function MoreMenuContent({
     onBulkMoveClick,
     onBulkDeleteClick,
     onBulkDownloadClick,
+    onCopyToGoogleClick,
     setShowMoveScreen,
   } = variantActions;
   const {
@@ -138,6 +148,8 @@ export function MoreMenuContent({
           onRemoveFromQueue={onRemoveFromQueue}
           disableRemoveFromQueue={disableRemoveFromQueue}
           onRemoveFolderFromQueue={onRemoveFolderFromQueue}
+          onCopyToGoogleClick={onCopyToGoogleClick}
+          onClose={onClose}
           setIsOpen={setIsOpen}
           t={t}
         />
@@ -148,6 +160,7 @@ export function MoreMenuContent({
           handleNavigateClick={handleNavigateClick}
           onSelectMultiple={onSelectMultiple}
           onRemoveFromPlaylist={onRemoveFromPlaylist}
+          onCopyToGoogleClick={onCopyToGoogleClick}
           setIsOpen={setIsOpen}
           onClose={onClose}
           t={t}
@@ -171,6 +184,8 @@ export function MoreMenuContent({
           t={t}
           isQueueOpen={isQueueOpen}
           onToggleQueue={onToggleQueue}
+          onCopyToGoogleClick={onCopyToGoogleClick}
+          onClose={onClose}
         />
       ) : mode === "recent" ? (
         <RecentMenuItems
@@ -180,6 +195,7 @@ export function MoreMenuContent({
           handleDownloadClick={handleDownloadClick}
           handleNavigateClick={handleNavigateClick}
           openDeleteConfirm={openDeleteConfirm}
+          onCopyToGoogleClick={onCopyToGoogleClick}
           setIsOpen={setIsOpen}
           onClose={onClose}
           t={t}
@@ -201,6 +217,7 @@ export function MoreMenuContent({
           onBulkMoveClick={onBulkMoveClick}
           onBulkDeleteClick={onBulkDeleteClick}
           onBulkDownloadClick={onBulkDownloadClick}
+          onCopyToGoogleClick={onCopyToGoogleClick}
           setShowMoveScreen={setShowMoveScreen}
           t={t}
         />
@@ -219,7 +236,7 @@ export function MoreMenuContent({
           setPlaylistCurrentPage={playlists.setPlaylistCurrentPage}
           playlistSubmenuOpenLeft={playlists.playlistSubmenuOpenLeft}
           playlists={playlists.playlists}
-          handleAddToPlaylist={playlists.handleAddToPlaylist}
+          handleAddToPlaylist={handleAddToPlaylist}
           handleToggleSubmenu={playlists.handleToggleSubmenu}
           setIsOpen={setIsOpen}
           onClose={onClose}

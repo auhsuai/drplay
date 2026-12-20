@@ -41,6 +41,15 @@ export type UploadJobStatus =
 /** How a duplicate-name conflict was resolved (Slice 2 plumbing). */
 export type UploadConflictAction = "skip" | "replace" | "keepBoth";
 
+/** Backend scope for a Telegram -> Google Drive copy job. */
+export interface TelegramCopyJobData {
+  peerId: string;
+  messageId: number;
+  accountId: string;
+}
+
+export type UploadJobKind = "upload" | "telegramCopy";
+
 export interface UploadFileInput {
   /** Absolute path of the source file on disk. */
   filePath: string;
@@ -104,6 +113,8 @@ export interface UploadFileInput {
   effectiveFileName?: string | undefined;
   /** How a duplicate-name conflict was resolved (Slice 2 plumbing). */
   conflictAction?: UploadConflictAction | undefined;
+  kind?: UploadJobKind | undefined;
+  copy?: TelegramCopyJobData | undefined;
 }
 
 export interface UploadJob {
@@ -153,6 +164,8 @@ export interface UploadJob {
   effectiveFileName?: string | undefined;
   /** How a duplicate-name conflict was resolved (Slice 2 plumbing). */
   conflictAction?: UploadConflictAction | undefined;
+  kind?: UploadJobKind | undefined;
+  copy?: TelegramCopyJobData | undefined;
 }
 
 /** Progress payload from the Rust `Channel`, mirroring `UploadProgress`. */
@@ -241,6 +254,8 @@ export function snapshotJob(job: UploadJob): UploadJob {
     replaceFileId: job.replaceFileId,
     effectiveFileName: job.effectiveFileName,
     conflictAction: job.conflictAction,
+    kind: job.kind,
+    copy: job.copy ? { ...job.copy } : undefined,
   };
 }
 
@@ -282,6 +297,25 @@ export function createUploadJob(
     replaceFileId: input.replaceFileId,
     effectiveFileName: input.effectiveFileName,
     conflictAction: input.conflictAction,
+    kind: input.kind,
+    copy: input.copy,
+  };
+}
+
+/** One retry input built from a settled upload job (keeps its grouping/idempotency). */
+export function retryInput(job: UploadJob): UploadFileInput {
+  return {
+    filePath: job.filePath,
+    fileName: job.fileName,
+    mimeType: job.mimeType,
+    totalSize: job.totalSize,
+    clientGeneratedId: job.fileId,
+    batchId: job.batchId,
+    folderName: job.folderName,
+    relativePath: job.relativePath,
+    replaceFileId: job.replaceFileId,
+    effectiveFileName: job.effectiveFileName,
+    conflictAction: job.conflictAction,
   };
 }
 

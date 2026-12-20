@@ -935,21 +935,25 @@ async fn list_joined_chats_filters_users_and_maps_channels_and_groups() {
             peer_id: "777".to_string(),
             title: "Some Bot".to_string(),
             kind: DialogPeerKind::User,
+            username: Some("bot".to_string()),
         },
         DialogEntry {
             peer_id: "-1001234567890".to_string(),
             title: "Music Channel".to_string(),
             kind: DialogPeerKind::Channel,
+            username: Some(" music_ch ".to_string()),
         },
         DialogEntry {
             peer_id: "-1009876543210".to_string(),
             title: "Megagroup Chat".to_string(),
             kind: DialogPeerKind::Group,
+            username: None,
         },
         DialogEntry {
             peer_id: "-42".to_string(),
             title: "   ".to_string(),
             kind: DialogPeerKind::Group,
+            username: Some("  ".to_string()),
         },
     ];
 
@@ -958,11 +962,14 @@ async fn list_joined_chats_filters_users_and_maps_channels_and_groups() {
     assert_eq!(chats[0].peer_id, "-1001234567890");
     assert_eq!(chats[0].title, "Music Channel");
     assert_eq!(chats[0].kind, "channel");
+    assert_eq!(chats[0].username.as_deref(), Some("music_ch"));
     assert_eq!(chats[1].peer_id, "-1009876543210");
     assert_eq!(chats[1].title, "Megagroup Chat");
     assert_eq!(chats[1].kind, "group");
+    assert_eq!(chats[1].username, None);
     assert_eq!(chats[2].peer_id, "-42");
     assert_eq!(chats[2].kind, "group");
+    assert_eq!(chats[2].username, None);
     assert!(!chats[2].title.trim().is_empty());
     assert!(chats.iter().all(|chat| chat.peer_id != "777"));
     assert_eq!(server.lock().dialogs_calls, 1);

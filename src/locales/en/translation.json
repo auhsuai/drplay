@@ -463,6 +463,9 @@
     "copy_link": "Copy link",
     "copy_link_done": "Copied",
     "copy_link_error": "Couldn't copy the link.",
+    "copy_to": "Copy to…",
+    "copy_to_desc": "Choose a destination for",
+    "copy_failed": "Couldn't copy the file. Please try again.",
     "download": "Download file",
     "downloading": "Downloading…",
     "download_title": "Download file",
@@ -1021,6 +1024,7 @@
       "server": "Google Drive returned an error. Try again in a moment.",
       "io": "The file couldn't be read. Check that it still exists, then try again.",
       "invalid_response": "Google Drive sent an unexpected answer. Try again.",
+      "verification_failed": "The copied file failed verification. Try again.",
       "already_in_progress": "This file is already uploading.",
       "unknown": "The upload failed. Please try again."
     }
