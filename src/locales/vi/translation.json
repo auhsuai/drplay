@@ -128,7 +128,8 @@
     "link_placeholder": "Dán liên kết thư mục",
     "link_valid": "Đã tìm thấy thư mục",
     "path_loading": "Đang tải…",
-    "path_empty": "Không có thư mục được chia sẻ"
+    "path_empty": "Không có thư mục được chia sẻ",
+    "no_results": "Không tìm thấy thư mục phù hợp."
   },
   "telegram_channel": {
     "title": "Thêm kênh Telegram",

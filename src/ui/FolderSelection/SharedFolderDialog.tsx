@@ -23,6 +23,7 @@ import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
 } from "../components/folderDialogButtonStyles";
+import { FolderSearchInput } from "./FolderSearchInput";
 
 const SHARED_DIALOG_SOURCE = "SharedFolderDialog";
 const SHARED_LINK_VALIDATION_DEBOUNCE_MS = 500;
@@ -93,6 +94,8 @@ export function SharedFolderDialog({
   const [pathErrorKey, setPathErrorKey] = useState<PathErrorKey | null>(null);
   const [selectedPathFolder, setSelectedPathFolder] =
     useState<SharedWithMeFolder | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const pathAbortRef = useRef<AbortController | null>(null);
 
   const clearPendingTimer = useCallback(() => {
@@ -260,6 +263,13 @@ export function SharedFolderDialog({
       : selectedPathFolder !== null
         ? toSharedRoot(selectedPathFolder)
         : null;
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const visiblePathFolders =
+    trimmedQuery === ""
+      ? pathFolders
+      : pathFolders.filter((folder) =>
+          folder.name.toLowerCase().includes(trimmedQuery),
+        );
   const linkErrorText =
     linkStatus === "error" && linkErrorCode !== null
       ? t(FOLDER_ERROR_I18N_KEYS[linkErrorCode])
@@ -397,35 +407,48 @@ export function SharedFolderDialog({
               </p>
             )}
             {pathStatus === "loaded" && pathFolders.length > 0 && (
-              <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
-                {pathFolders.map((folder) => {
-                  const selected = selectedPathFolder?.id === folder.id;
-                  return (
-                    <button
-                      key={folder.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => {
-                        setSelectedPathFolder(folder);
-                      }}
-                      className={`flex items-center gap-3 p-3 rounded-xl text-left transition-colors ${
-                        selected
-                          ? "bg-brand-primary/10 text-brand-text"
-                          : "bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] text-gray-800 dark:text-gray-200"
-                      }`}
-                    >
-                      <Folder
-                        className="w-5 h-5 shrink-0 text-amber-500"
-                        fill="currentColor"
-                        aria-hidden="true"
-                      />
-                      <span className="truncate text-sm font-medium">
-                        {folder.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              <>
+                <FolderSearchInput
+                  value={searchQuery}
+                  onChange={setSearchQuery}
+                  inputRef={searchInputRef}
+                />
+                {visiblePathFolders.length === 0 ? (
+                  <p className="text-sm text-gray-500 dark:text-gray-400">
+                    {t("shared_folder.no_results")}
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
+                    {visiblePathFolders.map((folder) => {
+                      const selected = selectedPathFolder?.id === folder.id;
+                      return (
+                        <button
+                          key={folder.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => {
+                            setSelectedPathFolder(folder);
+                          }}
+                          className={`flex items-center gap-3 p-3 rounded-xl text-left transition-colors ${
+                            selected
+                              ? "bg-brand-primary/10 text-brand-text"
+                              : "bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] text-gray-800 dark:text-gray-200"
+                          }`}
+                        >
+                          <Folder
+                            className="w-5 h-5 shrink-0 text-amber-500"
+                            fill="currentColor"
+                            aria-hidden="true"
+                          />
+                          <span className="truncate text-sm font-medium">
+                            {folder.name}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

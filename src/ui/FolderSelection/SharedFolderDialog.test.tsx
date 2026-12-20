@@ -21,6 +21,7 @@ import {
 } from "../../utils/sharedWithMe";
 import type { ResolvedFolder } from "../../audioEditor/folderResolver";
 import en from "../../locales/en/translation.json";
+import viLocale from "../../locales/vi/translation.json";
 
 vi.mock("react-i18next", () => {
   const resolveKey = (key: string): string | undefined => {
@@ -314,6 +315,34 @@ describe("SharedFolderDialog link mode", () => {
 });
 
 describe("SharedFolderDialog path mode", () => {
+  const PATH_FOLDERS: SharedWithMeFolder[] = [
+    {
+      id: "s1",
+      name: "Shared Alpha",
+      resourceKey: "rk-a",
+      capabilities: { canDownload: true },
+    },
+    { id: "s2", name: "Shared Beta" },
+    { id: "s3", name: "Family Photos" },
+  ];
+
+  function searchInput(): HTMLInputElement {
+    return screen.getByRole<HTMLInputElement>("textbox", {
+      name: en.search_placeholder,
+    });
+  }
+
+  async function renderLoadedPath() {
+    vi.mocked(listSharedWithMeFolders).mockResolvedValue(PATH_FOLDERS);
+    renderDialog();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.shared_folder.mode_path }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Shared Alpha")).toBeTruthy();
+    });
+  }
+
   it("loads shared folders via the service with token + abort signal and confirms the selected folder", async () => {
     const pending = deferred<SharedWithMeFolder[]>();
     vi.mocked(listSharedWithMeFolders).mockImplementation(
@@ -439,9 +468,135 @@ describe("SharedFolderDialog path mode", () => {
     expect(signal?.aborted).toBe(true);
   });
 
+  it("filters shared folders by name case-insensitively as the user types and clearing restores the full list", async () => {
+    await renderLoadedPath();
+    const input = searchInput();
+    expect(input.getAttribute("aria-label")).toBe(en.search_placeholder);
+
+    fireEvent.change(input, { target: { value: "ALPHA" } });
+    expect(screen.getByText("Shared Alpha")).toBeTruthy();
+    expect(screen.queryByText("Shared Beta")).toBeNull();
+    expect(screen.queryByText("Family Photos")).toBeNull();
+
+    fireEvent.change(input, { target: { value: "  family  " } });
+    expect(screen.getByText("Family Photos")).toBeTruthy();
+    expect(screen.queryByText("Shared Alpha")).toBeNull();
+    expect(screen.queryByText("Shared Beta")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.common.clear_search }),
+    );
+    expect(searchInput().value).toBe("");
+    expect(screen.getByText("Shared Alpha")).toBeTruthy();
+    expect(screen.getByText("Shared Beta")).toBeTruthy();
+    expect(screen.getByText("Family Photos")).toBeTruthy();
+  });
+
+  it("keeps the current selection and confirm enabled while filtering hides or excludes it", async () => {
+    await renderLoadedPath();
+    const confirm = screen.getByRole("button", {
+      name: en.folder_selection.confirm,
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Shared Alpha" }));
+    expect(confirm).toBeEnabled();
+
+    fireEvent.change(searchInput(), { target: { value: "beta" } });
+    expect(screen.queryByText("Shared Alpha")).toBeNull();
+    expect(screen.getByText("Shared Beta")).toBeTruthy();
+    expect(confirm).toBeEnabled();
+
+    fireEvent.change(searchInput(), { target: { value: "zzz" } });
+    expect(screen.getByText(en.shared_folder.no_results)).toBeTruthy();
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm).toHaveBeenCalledWith({
+      id: "s1",
+      name: "Shared Alpha",
+      source: "shared",
+      resourceKey: "rk-a",
+      capabilities: { canDownload: true },
+    });
+  });
+
+  it("allows selecting and confirming a folder while filtered", async () => {
+    await renderLoadedPath();
+    fireEvent.change(searchInput(), { target: { value: "beta" } });
+    expect(screen.queryByText("Shared Alpha")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Shared Beta" }));
+    const confirm = screen.getByRole("button", {
+      name: en.folder_selection.confirm,
+    });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    expect(onConfirm).toHaveBeenCalledWith({
+      id: "s2",
+      name: "Shared Beta",
+      source: "shared",
+    });
+  });
+
+  it("shows a short empty-result label when no folders match, distinct from the no-shared-folders state", async () => {
+    await renderLoadedPath();
+    fireEvent.change(searchInput(), { target: { value: "does-not-exist" } });
+    expect(screen.getByText(en.shared_folder.no_results)).toBeTruthy();
+    expect(screen.queryByText(en.shared_folder.path_empty)).toBeNull();
+    expect(screen.queryByText("Shared Alpha")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: en.folder_selection.confirm }),
+    ).toBeDisabled();
+
+    fireEvent.change(searchInput(), { target: { value: "   " } });
+    expect(screen.queryByText(en.shared_folder.no_results)).toBeNull();
+    expect(screen.getByText("Shared Alpha")).toBeTruthy();
+    expect(screen.getByText("Shared Beta")).toBeTruthy();
+    expect(screen.getByText("Family Photos")).toBeTruthy();
+  });
+
+  it("does not show the search field while loading or when there are no shared folders", async () => {
+    const pending = deferred<SharedWithMeFolder[]>();
+    vi.mocked(listSharedWithMeFolders).mockImplementation(
+      () => pending.promise,
+    );
+    renderDialog();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.shared_folder.mode_path }),
+    );
+    expect(
+      screen.queryByRole("textbox", { name: en.search_placeholder }),
+    ).toBeNull();
+    await act(async () => {
+      pending.resolve([]);
+      await pending.promise;
+    });
+    await waitFor(() => {
+      expect(screen.getByText(en.shared_folder.path_empty)).toBeTruthy();
+    });
+    expect(
+      screen.queryByRole("textbox", { name: en.search_placeholder }),
+    ).toBeNull();
+  });
+
   it("cancel/X invokes onCancel", () => {
     renderDialog();
     fireEvent.click(screen.getByRole("button", { name: en.common.close }));
     expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SharedFolderDialog search locale parity", () => {
+  it("declares a short empty-result label in both en and vi, distinct from path_empty", () => {
+    expect(en.shared_folder.no_results.trim().length).toBeGreaterThan(0);
+    expect(viLocale.shared_folder.no_results.trim().length).toBeGreaterThan(0);
+    expect(en.shared_folder.path_empty.trim().length).toBeGreaterThan(0);
+    expect(viLocale.shared_folder.path_empty.trim().length).toBeGreaterThan(0);
+    expect(viLocale.shared_folder.no_results).not.toBe(
+      en.shared_folder.no_results,
+    );
+    expect(en.shared_folder.no_results).not.toBe(en.shared_folder.path_empty);
+    expect(viLocale.shared_folder.no_results).not.toBe(
+      viLocale.shared_folder.path_empty,
+    );
   });
 });

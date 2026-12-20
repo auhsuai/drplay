@@ -128,7 +128,8 @@
     "link_placeholder": "Paste folder link",
     "link_valid": "Folder found",
     "path_loading": "Loading…",
-    "path_empty": "No shared folders"
+    "path_empty": "No shared folders",
+    "no_results": "No matching folders."
   },
   "telegram_channel": {
     "title": "Add Telegram channel",
