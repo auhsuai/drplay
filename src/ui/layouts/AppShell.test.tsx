@@ -247,6 +247,24 @@ describe("AppShell shell inert khi modal phủ (P2-13a-2)", () => {
     expect(shell.getAttribute("aria-hidden")).toBe("false");
     expect(shell.hasAttribute("inert")).toBe(false);
   });
+
+  it("shell root dùng transition-all duration-700 ease-in-out cho lock/unlock", () => {
+    const { rerender } = render(
+      <AppShell {...baseProps()} appRootFolder={null} />,
+    );
+    const shell = shellRoot();
+    expect(shell.className).toContain("transition-all");
+    expect(shell.className).toContain("duration-700");
+    expect(shell.className).toContain("ease-in-out");
+    expect(shell.className).toContain("blur-xl");
+    expect(shell.className).toContain("scale-[0.97]");
+    expect(shell.className).toContain("opacity-40");
+
+    rerender(<AppShell {...baseProps()} />);
+    expect(shell.className).toContain("blur-0");
+    expect(shell.className).toContain("scale-100");
+    expect(shell.className).toContain("opacity-100");
+  });
 });
 
 describe("AppShell PlayerBar full-width layout", () => {

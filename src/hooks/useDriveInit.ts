@@ -45,6 +45,12 @@ interface UseDriveInitParams {
   reloadNonce?: number;
 }
 
+// Mirrors AppShell's root `transition-all duration-700 ease-in-out`. Telegram
+// roots are local, so without holding the locked (appRootFolder=null) state
+// for that window the Google -> Telegram switch would skip the shell transition
+// that the remote-reconcile Google path gets.
+const SHELL_LOCK_TRANSITION_MS = 700;
+
 // Restore the persisted nav snapshot for this account. A real Google account
 // migrates the legacy unscoped syncState row once and deletes it, so another
 // account can never inherit it; Telegram only reads its own scoped key.
@@ -132,7 +138,8 @@ export const useDriveInit = ({
     // blanking the flag would only risk a gate blink on a no-root screen.
     const sessionActive =
       isLoggedIn && (isTelegramActive || accessToken !== null);
-    if ((sessionActive && !sessionActiveRef.current) || accountChanged) {
+    const wasSessionActive = sessionActiveRef.current;
+    if ((sessionActive && !wasSessionActive) || accountChanged) {
       setIsHydrated(false);
     }
     sessionActiveRef.current = sessionActive;
@@ -284,6 +291,14 @@ export const useDriveInit = ({
             setAppRootFolder(null);
             setRootFolders([]);
             return;
+          }
+          // Only a mid-session switch (previous run already had a logged-in
+          // session); initial boot/login must keep its existing timing.
+          if (accountChanged && wasSessionActive && isTelegramActive) {
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, SHELL_LOCK_TRANSITION_MS);
+            });
+            if (isCancelled()) return;
           }
           const primaryId = primaryRoot.id;
           const isMulti = roots.length > 1;
