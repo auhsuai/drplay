@@ -12,8 +12,6 @@ import {
   applyPitchAndSpeed,
   applyTrackSetup,
   changePitch,
-  clipPitch,
-  clipSpeedPercent,
   copySelection,
   cutSelection,
   deleteSelection,
@@ -42,10 +40,8 @@ import {
 import { projectDurationFrames } from "../../audioEditor/project";
 import {
   DEFAULT_PROJECT_SAMPLE_RATE,
-  frameToPixelInView,
   pixelsPerSecondToFramesPerPixel,
   secondsToFrames,
-  zoomFramesPerPixelByFactor,
   type Frame,
   type FrameTimelineView,
 } from "../../audioEditor/timeline";
@@ -57,7 +53,6 @@ import {
   formatEpisodeFileName,
   loadDashboardSettings,
   loadEditorSettings,
-  normalizeDashboardSettings,
   resolveWorkspaceRetentionSeconds,
   saveDashboardSettings,
   saveEditorSettings,
@@ -132,30 +127,49 @@ import { AudioEditorDashboard } from "./AudioEditorDashboard";
 import { EditorSettingsDialog } from "./EditorSettingsDialog";
 import { RetentionNoticeDialog } from "./RetentionNoticeDialog";
 import { WorkspaceReimportDialog } from "./WorkspaceReimportDialog";
-import type { SourceRuntimeInfo } from "./waveformDrawing";
 import type { WaveformSelection } from "./WaveformLanes";
+import {
+  clampSeekFrame,
+  editableContentSignature,
+  errorMessage,
+  errorText,
+  hasSelectionForEdit,
+  isEditableTarget,
+  resolvePlaybackRange,
+  resolvePitchSpeedTarget,
+  resolveRenameClipTarget,
+  trackSetupFromSettings,
+  zoomViewForShortcut,
+} from "./AudioEditorScreen/editorModel";
+import {
+  formatExportSuccessMessage,
+  resolveExportStart,
+} from "./AudioEditorScreen/exportModel";
+import {
+  buildRestoredSourceMetaMap,
+  computeReimportPercent,
+  expectedSourceChecksum,
+  isRestoredBaselineClean,
+  missingSourceMetadataMessage,
+  restoredEpisodeStatus,
+  restoredWorkspaceName,
+  withReimportPercent,
+  type ReimportState,
+} from "./AudioEditorScreen/projectModel";
+import {
+  driveSourceCheckError,
+  headerChunksFor,
+  isSignalAborted,
+  sourceRefsForEdl,
+  toSourceMeta,
+  toSourceRuntime,
+} from "./AudioEditorScreen/sourceModel";
 
 const INITIAL_PIXELS_PER_SECOND = 80;
-const ZOOM_IN_FACTOR = 1.25;
-const ZOOM_OUT_FACTOR = 0.8;
 const ENGINE_POLL_INTERVAL_MS = 200;
 const ENGINE_FIRST_POLL_DELAY_MS = 120;
 const PEAK_BUILD_BATCH = 4;
 const AUTOSAVE_DEBOUNCE_MS = 400;
-
-// Editable content fingerprint: volumeDb is monitoring-only, and selection /
-// playhead / view live outside this projection.
-function editableContentSignature(edl: Edl): string {
-  return JSON.stringify(
-    {
-      sampleRate: edl.sampleRate,
-      tracks: edl.tracks.map((track) => ({ ...track, volumeDb: 0 })),
-      clips: edl.clips,
-    },
-    (_key, value: unknown) =>
-      typeof value === "bigint" ? value.toString() : value,
-  );
-}
 
 interface ExportBaseline {
   signature: string;
@@ -169,48 +183,6 @@ interface AudioEditorScreenProps {
   token?: string | null;
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT" ||
-    target.isContentEditable
-  );
-}
-
-function toSourceMeta(file: EpisodeDriveFile): SourceMeta {
-  return {
-    fileId: file.id,
-    name: file.name,
-    sizeBytes: file.sizeBytes,
-    md5: file.md5,
-  };
-}
-
-function isSignalAborted(signal: AbortSignal): boolean {
-  return signal.aborted;
-}
-
-function headerChunksFor(name: string, chunkCount: number): number[] {
-  const chunks = [0];
-  if (/\.(m4a|mp4)$/i.test(name) && chunkCount > 1) {
-    chunks.push(chunkCount - 1);
-  }
-  return chunks;
-}
-
-function sourceRefsForEdl(edl: Edl): SourceRefCount[] {
-  const counts = new Map<string, number>();
-  for (const clip of edl.clips) {
-    if (!clip.sourceId) continue;
-    counts.set(clip.sourceId, (counts.get(clip.sourceId) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([sourceId, count]) => ({ sourceId, count }));
-}
-
 interface RestoreSourceOptions {
   expected?: { md5: string; sizeBytes: number };
   verifyDrive?: boolean;
@@ -219,12 +191,6 @@ interface RestoreSourceOptions {
 interface RestoreSourceOutcome {
   ok: boolean;
   error?: string;
-}
-
-interface ReimportState {
-  status: "loading" | "error";
-  percent: number;
-  error: string | null;
 }
 
 export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
@@ -381,7 +347,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       void captureError({
         level: "warn",
         source: "audioEditorCache",
-        message: `workspace-retention-sync-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        message: `workspace-retention-sync-failed: ${errorMessage(err)}`,
       });
     });
   }, [
@@ -478,19 +444,20 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       void captureError({
         level: "warn",
         source: "audioEditorPlayback",
-        message: `pause-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        message: `pause-failed: ${errorMessage(err)}`,
       });
     }
   }, [getPlayheadFrame]);
 
   const startRealPlayback = useCallback(async () => {
     const currentEdl = edlRef.current;
-    const sel = selectionRef.current;
-    const projectEnd = Number(projectDurationFrames(currentEdl));
-    // Space plays the selection when one exists, otherwise from playhead.
-    const start = sel ? Number(sel.startFrame) : Number(playheadRef.current);
-    const end = sel ? Number(sel.endFrame) : projectEnd;
-    if (end <= start) return;
+    const range = resolvePlaybackRange(
+      currentEdl,
+      selectionRef.current,
+      playheadRef.current,
+    );
+    if (!range) return;
+    const { start, end } = range;
     try {
       await engineConfigure(buildEngineConfig(currentEdl));
       await enginePlay(start, end);
@@ -510,7 +477,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       void captureError({
         level: "warn",
         source: "audioEditorPlayback",
-        message: `play-failed: ${err instanceof Error ? err.message : "unknown"}`,
+        message: `play-failed: ${errorMessage(err)}`,
       });
       showErrorToast("Cannot start audio playback");
     }
@@ -533,10 +500,11 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
     (frame: Frame) => {
       if (reimportBlockingRef.current) return;
       const currentEdl = edlRef.current;
-      const maxFrame = projectReadyRef.current
-        ? projectDurationFrames(currentEdl)
-        : secondsToFrames(20, currentEdl.sampleRate);
-      const clamped = frame > maxFrame ? maxFrame : frame;
+      const clamped = clampSeekFrame(
+        frame,
+        currentEdl,
+        projectReadyRef.current,
+      );
       playheadRef.current = clamped;
       setPlayheadFrame(clamped);
       if (!projectReadyRef.current) return;
@@ -554,7 +522,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorPlayback",
-          message: `seek-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          message: `seek-failed: ${errorMessage(err)}`,
         });
       });
       prioritizeDownloadsAt(Number(clamped));
@@ -592,7 +560,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorEdit",
-          message: `command-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          message: `command-failed: ${errorMessage(err)}`,
         });
         showErrorToast("Edit failed: invalid edit state");
       }
@@ -626,7 +594,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorEdit",
-          message: `edit-failed: ${label}: ${err instanceof Error ? err.message : "unknown"}`,
+          message: `edit-failed: ${label}: ${errorMessage(err)}`,
         });
         showErrorToast("Edit failed: invalid edit state");
       }
@@ -684,7 +652,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           void captureError({
             level: "warn",
             source: "audioEditorWaveform",
-            message: `peaks-build-failed: ${err instanceof Error ? err.message : "unknown"}`,
+            message: `peaks-build-failed: ${errorMessage(err)}`,
           });
         } finally {
           buildBusyRef.current.delete(id);
@@ -745,15 +713,8 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             },
             accessToken,
           );
-          if (check.status === "missing") {
-            return { ok: false, error: `${meta.name} was deleted on Drive` };
-          }
-          if (check.status === "changed") {
-            return { ok: false, error: `${meta.name} changed on Drive` };
-          }
-          if (check.status === "unverified") {
-            return { ok: false, error: `${meta.name}: ${check.message}` };
-          }
+          const driveError = driveSourceCheckError(meta.name, check);
+          if (driveError) return { ok: false, error: driveError };
         }
         sessionsRef.current = sessionsRef.current.filter(
           (existing) => existing.meta.fileId !== sourceId,
@@ -799,7 +760,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         await run.catch(() => undefined);
         return { ok: true };
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "unknown";
+        const message = errorMessage(err);
         void captureError({
           level: "warn",
           source: "audioEditorCache",
@@ -839,7 +800,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             void captureError({
               level: "warn",
               source: "audioEditorCache",
-              message: `source-refs-sync-failed: ${err instanceof Error ? err.message : "unknown"}`,
+              message: `source-refs-sync-failed: ${errorMessage(err)}`,
             });
           }
         });
@@ -886,7 +847,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       void captureError({
         level: "warn",
         source: "audioEditorCache",
-        message: `workspace-enter-failed (${workspaceId}): ${err instanceof Error ? err.message : "unknown"}`,
+        message: `workspace-enter-failed (${workspaceId}): ${errorMessage(err)}`,
       });
     }
     sourcesRef.current = {};
@@ -1066,7 +1027,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorPlayback",
-          message: `engine-configure-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          message: `engine-configure-failed: ${errorMessage(err)}`,
         });
         showErrorToast("Audio output device unavailable");
       }
@@ -1111,7 +1072,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       }, 0);
     } catch (err) {
       if (isSignalAborted(controller.signal)) return;
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorText(err);
       void captureError({
         level: "warn",
         source: "audioEditorLoad",
@@ -1163,9 +1124,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         // No engine/source state exists yet on a fresh app start.
       }
       const workspaceId = audioEditorWorkspaceId(
-        doc.episode === null
-          ? "restored-project"
-          : `episode-${String(doc.episode)}`,
+        restoredWorkspaceName(doc.episode),
       );
       try {
         await enterEditorWorkspace(
@@ -1176,7 +1135,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorCache",
-          message: `workspace-enter-failed (${workspaceId}): ${err instanceof Error ? err.message : "unknown"}`,
+          message: `workspace-enter-failed (${workspaceId}): ${errorMessage(err)}`,
         });
       }
       sourcesRef.current = {};
@@ -1198,11 +1157,13 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       selectionRef.current = state.selection;
       setSelection(state.selection);
       episodeNumberRef.current = doc.episode;
-      const restoredStatus =
-        doc.episode === null ? "unopened" : getEpisodeStatus(doc.episode);
+      const restoredStatus = restoredEpisodeStatus(
+        doc.episode,
+        getEpisodeStatus,
+      );
       exportBaselineRef.current = {
         signature: editableContentSignature(state.edl),
-        clean: restoredStatus === "opened" || restoredStatus === "exported",
+        clean: isRestoredBaselineClean(restoredStatus),
       };
       undoStack.clear();
       clipboardRef.current = { items: [] };
@@ -1212,24 +1173,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       setTrackRenameTarget(null);
       setResampleTrackTarget(null);
 
-      const metaMap: Record<string, SourceMeta> = {};
-      for (const source of doc.sources) {
-        metaMap[source.id] = {
-          fileId: source.id,
-          name: source.name,
-          sizeBytes: source.sizeBytes,
-          md5: source.md5,
-        };
-      }
-      for (const clip of state.edl.clips) {
-        if (!clip.sourceId || metaMap[clip.sourceId]) continue;
-        metaMap[clip.sourceId] = {
-          fileId: clip.sourceId,
-          name: clip.sourceName,
-          sizeBytes: clip.sourceFormat?.sizeBytes ?? 0,
-          md5: clip.sourceFormat?.md5 ?? "",
-        };
-      }
+      const metaMap = buildRestoredSourceMetaMap(doc.sources, state.edl.clips);
       const metas = Object.values(metaMap);
       const missingSources: SourceMeta[] = [];
       if (metas.length > 0) {
@@ -1266,11 +1210,10 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           { md5: string; sizeBytes: number }
         >();
         for (const meta of metas) {
-          const saved = doc.sources.find((item) => item.id === meta.fileId);
-          expectedById.set(meta.fileId, {
-            md5: saved?.md5 ?? meta.md5,
-            sizeBytes: saved?.sizeBytes ?? meta.sizeBytes,
-          });
+          expectedById.set(
+            meta.fileId,
+            expectedSourceChecksum(doc.sources, meta),
+          );
         }
         const runReimport = async (): Promise<void> => {
           reimportBlockingRef.current = true;
@@ -1283,29 +1226,15 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           restoringSourcesRef.current.clear();
           const totals = new Map<string, number>();
           const dones = new Map<string, number>();
-          const computePercent = (): number => {
-            let total = 0;
-            let done = 0;
-            for (const value of totals.values()) total += value;
-            for (const value of dones.values()) done += value;
-            return total > 0
-              ? Math.min(100, Math.round((done / total) * 100))
-              : 0;
-          };
+          const computePercent = (): number =>
+            computeReimportPercent(totals, dones);
           setReimportState({ status: "loading", percent: 0, error: null });
           setLoadingStatus(null);
           const sessions: SourceDownloadSession[] = [];
           try {
             for (const meta of metas) {
-              if (
-                !meta.fileId.trim() ||
-                !meta.name.trim() ||
-                !(meta.sizeBytes > 0)
-              ) {
-                throw new Error(
-                  `Missing source metadata for ${meta.name.trim() || meta.fileId || "unknown source"}`,
-                );
-              }
+              const metadataError = missingSourceMetadataMessage(meta);
+              if (metadataError) throw new Error(metadataError);
             }
             const accessToken = await resolveAccessToken(false);
             if (!accessToken) {
@@ -1324,9 +1253,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
                     totals.set(meta.fileId, total);
                     const percent = computePercent();
                     setReimportState((prev) =>
-                      prev && prev.status === "loading"
-                        ? { ...prev, percent }
-                        : prev,
+                      withReimportPercent(prev, percent),
                     );
                   },
                 },
@@ -1346,9 +1273,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             });
             const initialPercent = computePercent();
             setReimportState((prev) =>
-              prev && prev.status === "loading"
-                ? { ...prev, percent: initialPercent }
-                : prev,
+              withReimportPercent(prev, initialPercent),
             );
             const runs = sessions.map((session) => session.start());
             await Promise.all(runs);
@@ -1410,7 +1335,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
               void captureError({
                 level: "warn",
                 source: "audioEditorPlayback",
-                message: `reimport-engine-configure-failed: ${err instanceof Error ? err.message : "unknown"}`,
+                message: `reimport-engine-configure-failed: ${errorMessage(err)}`,
               });
               showErrorToast("Audio output device unavailable");
             }
@@ -1430,7 +1355,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             sessionsRef.current = sessionsRef.current.filter(
               (existing) => !sessions.includes(existing),
             );
-            const message = err instanceof Error ? err.message : String(err);
+            const message = errorText(err);
             void captureError({
               level: "warn",
               source: "audioEditorReimport",
@@ -1452,16 +1377,12 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       }
 
       const results = await Promise.all(
-        metas.map((meta) => {
-          const saved = doc.sources.find((item) => item.id === meta.fileId);
-          return restoreSource(meta, {
+        metas.map((meta) =>
+          restoreSource(meta, {
             verifyDrive: true,
-            expected: {
-              md5: saved?.md5 ?? meta.md5,
-              sizeBytes: saved?.sizeBytes ?? meta.sizeBytes,
-            },
-          });
-        }),
+            expected: expectedSourceChecksum(doc.sources, meta),
+          }),
+        ),
       );
       if (isSignalAborted(controller.signal)) return;
       if (outcome.recoveredFromBackup) {
@@ -1492,7 +1413,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorPlayback",
-          message: `restore-engine-configure-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          message: `restore-engine-configure-failed: ${errorMessage(err)}`,
         });
         showErrorToast("Audio output device unavailable");
       }
@@ -1504,7 +1425,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       setCurrentEpisode(doc.episode);
     } catch (err) {
       setCurrentEpisode(null);
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorText(err);
       void captureError({
         level: "warn",
         source: "audioEditorProject",
@@ -1549,7 +1470,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           void captureError({
             level: "warn",
             source: "audioEditorProject",
-            message: `autosave-failed: ${err instanceof Error ? err.message : "unknown"}`,
+            message: `autosave-failed: ${errorMessage(err)}`,
           });
         }
       });
@@ -1617,23 +1538,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
 
   const handleApplySetup = useCallback(
     (trackId: string) => {
-      const settings = normalizeDashboardSettings(dashboardSettingsRef.current);
-      const channels =
-        settings.channels === "mono"
-          ? 1
-          : settings.channels === "stereo"
-            ? 2
-            : settings.customChannelCount;
-      const bitDepth =
-        settings.format === "mp3" || settings.format === "m4a"
-          ? null
-          : settings.bitDepth;
-      const setup = {
-        format: settings.format,
-        channels,
-        sampleRate: settings.sampleRate,
-        bitDepth,
-      };
+      const setup = trackSetupFromSettings(dashboardSettingsRef.current);
       applyEdit("Apply setup", (state) =>
         applyTrackSetup(state, trackId, setup),
       );
@@ -1651,28 +1556,24 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
   };
 
   const runExport = useCallback(async (): Promise<void> => {
-    if (reimportBlockingRef.current) return;
-    if (onExport) {
-      onExport();
+    const decision = resolveExportStart({
+      reimportBlocking: reimportBlockingRef.current,
+      hasOnExport: onExport !== undefined,
+      exportBusy: exportBusyRef.current,
+      currentEdl: edlRef.current,
+      dashboardSettings: dashboardSettingsRef.current,
+      episode: episodeNumberRef.current,
+    });
+    if (decision.kind === "noop") return;
+    if (decision.kind === "delegate") {
+      onExport?.();
       return;
     }
-    if (exportBusyRef.current) return;
-    const currentEdl = edlRef.current;
-    if (!currentEdl.clips.some((clip) => clip.sourceId)) {
-      showErrorToast("Open an episode before exporting");
+    if (decision.kind === "error") {
+      showErrorToast(decision.message);
       return;
     }
-    const settings = normalizeDashboardSettings(dashboardSettingsRef.current);
-    const exportFolderId = settings.exportFolderId.trim();
-    if (!exportFolderId) {
-      showErrorToast("Choose an export folder in Dashboard before exporting");
-      return;
-    }
-    const episode = episodeNumberRef.current;
-    if (episode === null) {
-      showErrorToast("Open an episode from Dashboard before exporting");
-      return;
-    }
+    const { currentEdl, settings, exportFolderId, episode } = decision;
     exportBusyRef.current = true;
     try {
       const sessions = sessionsRef.current;
@@ -1705,16 +1606,14 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
             dispatchEpisodeStatus(episode, "EDIT");
           }
         }
-        const clipped =
-          artifact.clippedSamples > 0
-            ? ` (${String(artifact.clippedSamples)} samples clipped)`
-            : "";
-        showSuccessToast(`Exported ${outcome.name}${clipped}`);
+        showSuccessToast(
+          formatExportSuccessMessage(outcome.name, artifact.clippedSamples),
+        );
         void discardExport(artifact.path).catch((err: unknown) => {
           void captureError({
             level: "warn",
             source: "audioEditorExport",
-            message: `discard-export-failed: ${err instanceof Error ? err.message : "unknown"}`,
+            message: `discard-export-failed: ${errorMessage(err)}`,
           });
         });
       } else {
@@ -1722,7 +1621,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void discardExport(artifact.path).catch(() => undefined);
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = errorText(err);
       void captureError({
         level: "warn",
         source: "audioEditorExport",
@@ -1774,7 +1673,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorPlayback",
-          message: `state-poll-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          message: `state-poll-failed: ${errorMessage(err)}`,
         });
       }
     };
@@ -1808,7 +1707,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorPlayback",
-          message: `update-tracks-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          message: `update-tracks-failed: ${errorMessage(err)}`,
         });
       },
     );
@@ -1836,7 +1735,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
         void captureError({
           level: "warn",
           source: "audioEditorPlayback",
-          message: `reconfigure-failed: ${err instanceof Error ? err.message : "unknown"}`,
+          message: `reconfigure-failed: ${errorMessage(err)}`,
         });
       },
     );
@@ -1920,21 +1819,15 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           break;
         case "zoom-in":
         case "zoom-out": {
-          const factor =
-            shortcut === "zoom-in" ? ZOOM_IN_FACTOR : ZOOM_OUT_FACTOR;
-          setView((prev) => {
-            const playheadPx = frameToPixelInView(playheadRef.current, prev);
-            const anchorPx = Math.max(
-              0,
-              Math.min(viewportWidthRef.current, playheadPx),
-            );
-            return zoomFramesPerPixelByFactor(
+          setView((prev) =>
+            zoomViewForShortcut(
+              shortcut,
               prev,
               edlRef.current.sampleRate,
-              factor,
-              anchorPx,
-            );
-          });
+              playheadRef.current,
+              viewportWidthRef.current,
+            ),
+          );
           break;
         }
         case "undo": {
@@ -1992,29 +1885,12 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           break;
         }
         case "pitch-speed": {
-          const current = edlRef.current;
-          const ids = current.selectedClipIds.filter((id) =>
-            current.clips.some((clip) => clip.id === id),
-          );
-          const clip = current.clips.find((item) => item.id === ids[0]);
-          if (ids.length === 0 || !clip) {
+          const target = resolvePitchSpeedTarget(edlRef.current);
+          if (!target) {
             showErrorToast("Select a clip first");
             break;
           }
-          const pitch = clipPitch(clip);
-          const semitones = Math.trunc(pitch);
-          const cents = Math.round((pitch - semitones) * 100);
-          setPitchSpeedTarget({
-            clipIds: ids,
-            clipLabel:
-              ids.length > 1 ? `${String(ids.length)} clips` : clip.name,
-            initial: {
-              semitones,
-              cents,
-              speedPercent: clipSpeedPercent(clip),
-              formantCompensation: clip.formantCompensation === true,
-            },
-          });
+          setPitchSpeedTarget(target);
           break;
         }
         case "copy": {
@@ -2055,7 +1931,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           const current = edlRef.current;
           const sel = selectionRef.current;
           const ids = [...current.selectedClipIds];
-          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+          if (!hasSelectionForEdit(sel, ids)) {
             break;
           }
           applyEdit("Delete", (state) => deleteSelection(state, sel, ids));
@@ -2066,7 +1942,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           const current = edlRef.current;
           const sel = selectionRef.current;
           const ids = [...current.selectedClipIds];
-          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+          if (!hasSelectionForEdit(sel, ids)) {
             break;
           }
           applyEdit("Ripple delete", (state) =>
@@ -2079,7 +1955,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           const current = edlRef.current;
           const sel = selectionRef.current;
           const ids = [...current.selectedClipIds];
-          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+          if (!hasSelectionForEdit(sel, ids)) {
             break;
           }
           applyEdit("Duplicate", (state) =>
@@ -2091,7 +1967,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           const current = edlRef.current;
           const sel = selectionRef.current;
           const ids = [...current.selectedClipIds];
-          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+          if (!hasSelectionForEdit(sel, ids)) {
             break;
           }
           applyEdit("Silence selection", (state) =>
@@ -2104,7 +1980,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           const current = edlRef.current;
           const sel = selectionRef.current;
           const ids = [...current.selectedClipIds];
-          if (!(sel && sel.endFrame > sel.startFrame) && ids.length === 0) {
+          if (!hasSelectionForEdit(sel, ids)) {
             break;
           }
           applyEdit("Trim to selection", (state) =>
@@ -2121,12 +1997,8 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
           break;
         }
         case "rename-clip": {
-          const current = edlRef.current;
-          const selectedId = current.selectedClipIds[0];
-          const clip = selectedId
-            ? current.clips.find((c) => c.id === selectedId)
-            : undefined;
-          if (clip) setRenameTarget({ clipId: clip.id, value: clip.name });
+          const target = resolveRenameClipTarget(edlRef.current);
+          if (target) setRenameTarget(target);
           break;
         }
         default:
@@ -2489,18 +2361,4 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       ) : null}
     </main>
   );
-}
-
-function toSourceRuntime(
-  sources: Record<string, OpenSourceInfo>,
-): Record<string, SourceRuntimeInfo> {
-  const runtime: Record<string, SourceRuntimeInfo> = {};
-  for (const [id, info] of Object.entries(sources)) {
-    runtime[id] = {
-      sampleRate: info.sampleRate,
-      durationFrames: info.durationFrames,
-      channels: info.channels,
-    };
-  }
-  return runtime;
 }
