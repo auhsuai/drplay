@@ -595,6 +595,57 @@ describe("AccountConnectionsSection", () => {
     ).toBeTruthy();
   });
 
+  it("styles Use this library like the primary Change folder button and shows Active library as plain matching text", async () => {
+    resetStore({
+      googleConnected: true,
+      googleProfile,
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: testTelegramProfile,
+      activeAccountId: "g@example.com",
+    });
+    const props = renderSection();
+
+    const useButton = within(telegramRow()).getByRole("button", {
+      name: en.settings.account.use_this_library,
+    });
+    const useButtonClasses = useButton.className.split(" ");
+    const changeFolderClasses =
+      "px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-all transform active:scale-95 shadow-sm border border-transparent flex items-center gap-2".split(
+        " ",
+      );
+    for (const token of changeFolderClasses) {
+      expect(useButtonClasses).toContain(token);
+    }
+    expect(useButton.className).toBe(
+      "px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-all transform active:scale-95 shadow-sm border border-transparent flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed",
+    );
+
+    const activeLabel = within(googleRow()).getByText(
+      en.settings.account.active_library,
+    );
+    const activeClasses = activeLabel.className.split(" ");
+    expect(activeClasses).not.toContain("bg-brand-primary/10");
+    expect(activeClasses).not.toContain("rounded-full");
+    expect(activeClasses).not.toContain("px-2.5");
+    expect(activeClasses).not.toContain("py-1");
+    expect(activeClasses).not.toContain("text-xs");
+    expect(useButtonClasses).toContain("text-sm");
+    expect(activeClasses).toContain("text-sm");
+
+    const signOut = within(googleRow()).getByRole("button", {
+      name: en.sidebar.log_out,
+    });
+    expect(signOut.className).toBe(
+      "p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors shrink-0",
+    );
+    expect(signOut.querySelector("svg")).not.toBeNull();
+    fireEvent.click(signOut);
+    await waitFor(() => {
+      expect(props.onDisconnectGoogle).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("reports a failed active-library switch", () => {
     resetStore({
       googleConnected: true,

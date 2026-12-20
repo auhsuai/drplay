@@ -25,10 +25,8 @@ const PRIMARY_BUTTON_CLASS =
 // Same control as the sidebar sign-out button (UserProfileSection).
 const SIGN_OUT_BUTTON_CLASS =
   "p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors shrink-0";
-const SWITCH_BUTTON_CLASS =
-  "px-4 py-2 rounded-xl text-sm font-medium text-brand-text hover:bg-brand-primary/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
-const ACTIVE_BADGE_CLASS =
-  "px-2.5 py-1 rounded-full text-xs font-semibold bg-brand-primary/10 text-brand-text whitespace-nowrap";
+const ACTIVE_LIBRARY_LABEL_CLASS =
+  "text-sm font-semibold text-brand-text whitespace-nowrap";
 
 type BusyAction =
   | "google-connect"
@@ -318,7 +316,7 @@ export function AccountConnectionsSection({
 
         <div className="flex items-center gap-2 shrink-0">
           {bothConnected && googleIsActive ? (
-            <span className={ACTIVE_BADGE_CLASS}>
+            <span className={ACTIVE_LIBRARY_LABEL_CLASS}>
               {t("settings.account.active_library")}
             </span>
           ) : bothConnected && googleAccountId !== null ? (
@@ -328,7 +326,7 @@ export function AccountConnectionsSection({
               onClick={() => {
                 switchActive(googleAccountId, "google");
               }}
-              className={SWITCH_BUTTON_CLASS}
+              className={PRIMARY_BUTTON_CLASS}
             >
               {t("settings.account.use_this_library")}
             </button>
@@ -398,7 +396,7 @@ export function AccountConnectionsSection({
 
         <div className="flex items-center gap-2 shrink-0">
           {bothConnected && telegramIsActive ? (
-            <span className={ACTIVE_BADGE_CLASS}>
+            <span className={ACTIVE_LIBRARY_LABEL_CLASS}>
               {t("settings.account.active_library")}
             </span>
           ) : bothConnected && telegramAccountIdValue !== null ? (
@@ -408,7 +406,7 @@ export function AccountConnectionsSection({
               onClick={() => {
                 switchActive(telegramAccountIdValue, "telegram");
               }}
-              className={SWITCH_BUTTON_CLASS}
+              className={PRIMARY_BUTTON_CLASS}
             >
               {t("settings.account.use_this_library")}
             </button>
