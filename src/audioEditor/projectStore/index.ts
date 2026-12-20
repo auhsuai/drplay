@@ -5,17 +5,17 @@ import {
   type Clip,
   type Edl,
   type Track,
-} from "./edl";
-import { validateEdl } from "./editing";
+} from "../edl";
+import { validateEdl } from "../editing";
 import {
   isTrackColor,
   resolveClipColor,
   resolveTrackColor,
-} from "./trackColors";
-import type { Frame, FrameTimelineView } from "./timeline";
-import { DRIVE_FILES_URL, authHeaders } from "../utils/driveFiles";
-import { driveFetch } from "../utils/driveHttp";
-import { captureError } from "../utils/errorLog";
+} from "../trackColors";
+import type { Frame, FrameTimelineView } from "../timeline";
+import { DRIVE_FILES_URL, authHeaders } from "../../utils/driveFiles";
+import { driveFetch } from "../../utils/driveHttp";
+import { captureError } from "../../utils/errorLog";
 
 // Local project persistence: the Rust side writes the primary document with
 // temp-file + fsync + rename and keeps one rotating backup. Drive source files

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../utils/errorLog", () => ({
+vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -15,7 +15,7 @@ import {
   loadProjectDocument,
   parseProjectDocument,
   saveProjectDocument,
-} from "./projectStore";
+} from "./index";
 
 type JsonObject = Record<string, unknown>;
 

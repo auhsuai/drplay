@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createEdl } from "./edl";
-import type { AudioFormatInfo, Edl } from "./edl";
-import { TRACK_COLOR_PALETTE } from "./trackColors";
+import { createEdl } from "../edl";
+import type { AudioFormatInfo, Edl } from "../edl";
+import { TRACK_COLOR_PALETTE } from "../trackColors";
 
 const invokeMock = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -19,7 +19,7 @@ import {
   saveProjectDocument,
   type ProjectDocument,
   type ProjectSourceMeta,
-} from "./projectStore";
+} from "./index";
 
 const SR = 48000;
 
