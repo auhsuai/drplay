@@ -1,5 +1,9 @@
+import { expect } from "vitest";
 import type { Clip, Edl, Track } from "../../../audioEditor/edl";
+import { GRIDLINE_STYLE, getTrackLevelStyle } from "../../../audioEditor/theme";
+import type { TrackLevelStyle, TrackVisualLevel } from "../../../audioEditor/theme";
 import { TRACK_COLOR_PALETTE } from "../../../audioEditor/trackColors";
+import { drawWaveformLayer } from "./index";
 
 export interface PathPoint {
   cmd: "M" | "L" | "Q" | "Z";
@@ -230,4 +234,270 @@ export function singleTrackEdl(clipOverrides: Partial<Clip> = {}): Edl {
     tracks: [makeTrack("t1", 0)],
     clips: [makeClip(clipOverrides)],
   };
+}
+
+export const edl: Edl = {
+  sampleRate: 48000,
+  selectedTrackId: "t1",
+  selectedClipIds: ["a"],
+  tracks: [
+    {
+      id: "t1",
+      name: "t1",
+      volumeDb: 0,
+      muted: false,
+      solo: false,
+      color: TRACK_COLOR_PALETTE[0],
+    },
+    {
+      id: "t2",
+      name: "t2",
+      volumeDb: 0,
+      muted: false,
+      solo: false,
+      color: TRACK_COLOR_PALETTE[1],
+    },
+  ],
+  clips: [
+    {
+      id: "a",
+      name: "a",
+      sourceName: "a.wav",
+      trackId: "t1",
+      color: TRACK_COLOR_PALETTE[0],
+      startFrame: 0n,
+      durationFrames: 10000n,
+      offsetFrames: 0n,
+    },
+    {
+      id: "b",
+      name: "b",
+      sourceName: "b.wav",
+      trackId: "t2",
+      color: TRACK_COLOR_PALETTE[1],
+      startFrame: 0n,
+      durationFrames: 10000n,
+      offsetFrames: 0n,
+    },
+  ],
+};
+
+export const view = { framesPerPixel: 100, viewStartFrame: 0n };
+
+export const colorsView = { framesPerPixel: 1000, viewStartFrame: 0n };
+
+export function colorEdl(overrides: Partial<Edl> = {}): Edl {
+  return {
+    sampleRate: 48000,
+    tracks: [
+      {
+        id: "t1",
+        name: "t1",
+        volumeDb: 0,
+        muted: false,
+        solo: false,
+        color: TRACK_COLOR_PALETTE[0],
+      },
+      {
+        id: "t2",
+        name: "t2",
+        volumeDb: 0,
+        muted: false,
+        solo: false,
+        color: TRACK_COLOR_PALETTE[1],
+      },
+      {
+        id: "t3",
+        name: "t3",
+        volumeDb: 0,
+        muted: true,
+        solo: false,
+        color: TRACK_COLOR_PALETTE[2],
+      },
+    ],
+    clips: [
+      {
+        id: "a",
+        name: "a",
+        sourceName: "a.wav",
+        trackId: "t1",
+        color: TRACK_COLOR_PALETTE[0],
+        startFrame: 0n,
+        durationFrames: 200000n,
+        offsetFrames: 0n,
+      },
+      {
+        id: "b",
+        name: "b",
+        sourceName: "b.wav",
+        trackId: "t1",
+        color: TRACK_COLOR_PALETTE[0],
+        startFrame: 250000n,
+        durationFrames: 200000n,
+        offsetFrames: 0n,
+      },
+      {
+        id: "c",
+        name: "c",
+        sourceName: "c.wav",
+        trackId: "t2",
+        color: TRACK_COLOR_PALETTE[1],
+        startFrame: 0n,
+        durationFrames: 200000n,
+        offsetFrames: 0n,
+      },
+      {
+        id: "d",
+        name: "d",
+        sourceName: "d.wav",
+        trackId: "t3",
+        color: TRACK_COLOR_PALETTE[2],
+        startFrame: 0n,
+        durationFrames: 200000n,
+        offsetFrames: 0n,
+      },
+    ],
+    selectedTrackId: "t1",
+    selectedClipIds: [],
+    ...overrides,
+  };
+}
+
+export function drawWave(edlState: Edl): DrawOp[] {
+  const { ctx, ops } = createRecordingContext();
+  drawWaveformLayer({
+    ctx,
+    width: 900,
+    height: 288,
+    edl: edlState,
+    view: colorsView,
+    trackHeight: 96,
+    lanesTop: 0,
+    sources: {},
+    caches: { peaks: new Map(), pcm: new Map() },
+  });
+  return ops;
+}
+
+export function clipBackgroundOp(
+  ops: DrawOp[],
+  left: number,
+  laneTop: number,
+): DrawOp | undefined {
+  return ops.find(
+    (op) =>
+      op.op === "fill" &&
+      Math.abs(op.x - left) < 0.01 &&
+      Math.abs(op.y - (laneTop + 6)) < 0.01 &&
+      Math.abs(op.h - 84) < 0.01,
+  );
+}
+
+export function waveformBars(ops: DrawOp[], left: number, laneTop: number): DrawOp[] {
+  const top = laneTop + 24;
+  const bottom = laneTop + 90;
+  return ops.filter(
+    (op) =>
+      op.op === "fillRect" &&
+      op.x >= left &&
+      op.x < left + 200 &&
+      op.y >= top &&
+      op.y < bottom &&
+      op.w < 20,
+  );
+}
+
+export function expectClipColors(
+  ops: DrawOp[],
+  left: number,
+  laneTop: number,
+  expected: { background: string; waveform: string; alpha: number },
+): void {
+  const background = clipBackgroundOp(ops, left, laneTop);
+  expect(background).toBeDefined();
+  expect(background?.style).toBe(expected.background);
+  expect(background?.alpha).toBe(expected.alpha);
+  const bars = waveformBars(ops, left, laneTop);
+  expect(bars.length).toBeGreaterThan(0);
+  for (const bar of bars) {
+    expect(bar.style).toBe(expected.waveform);
+    expect(bar.alpha).toBe(expected.alpha);
+  }
+}
+
+export const ALL_LEVELS: readonly TrackVisualLevel[] = ["selected", "normal", "muted"];
+
+export function styleFor(
+  trackIndex: number,
+  level: TrackVisualLevel,
+): TrackLevelStyle {
+  return getTrackLevelStyle(TRACK_COLOR_PALETTE[trackIndex], level);
+}
+
+export function clipColors(
+  level: TrackVisualLevel,
+  trackIndex: number,
+): { background: string; waveform: string; alpha: number } {
+  const style = styleFor(trackIndex, level);
+  return {
+    background: style.clipBackground,
+    waveform: style.waveform,
+    alpha: style.opacity,
+  };
+}
+
+export const ALL_CLIP_BACKGROUNDS = new Set(
+  TRACK_COLOR_PALETTE.flatMap((color) =>
+    ALL_LEVELS.map((level) => getTrackLevelStyle(color, level).clipBackground),
+  ),
+);
+export const ALL_WAVEFORM_INKS = new Set(
+  TRACK_COLOR_PALETTE.flatMap((color) =>
+    ALL_LEVELS.map((level) => getTrackLevelStyle(color, level).waveform),
+  ),
+);
+
+export const SELECTION_FILL = "#ffffff";
+export const SELECTION_ALPHA = 0.35;
+export const RULER_BAND_ALPHA = 0.4;
+
+export function drawWaveformWithSelection(
+  selection: {
+    startFrame: bigint;
+    endFrame: bigint;
+    trackIds?: readonly string[];
+  } | null,
+  view = colorsView,
+): DrawOp[] {
+  const { ctx, ops } = createRecordingContext();
+  drawWaveformLayer({
+    ctx,
+    width: 900,
+    height: 288,
+    edl: colorEdl(),
+    view,
+    trackHeight: 96,
+    lanesTop: 0,
+    sources: {},
+    caches: { peaks: new Map(), pcm: new Map() },
+    selection,
+  });
+  return ops;
+}
+
+export function isSelectionFill(op: DrawOp, alpha: number): boolean {
+  return (
+    op.op === "fillRect" &&
+    op.style === SELECTION_FILL &&
+    Math.abs(op.alpha - alpha) < 1e-9
+  );
+}
+
+export function gridOps(ops: DrawOp[], alpha: number): DrawOp[] {
+  return ops.filter(
+    (op) =>
+      op.op === "fillRect" &&
+      op.style === GRIDLINE_STYLE.color &&
+      Math.abs(op.alpha - alpha) < 1e-9,
+  );
 }
