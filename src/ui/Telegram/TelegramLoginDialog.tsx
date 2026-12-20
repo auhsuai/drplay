@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { SubmitEvent } from "react";
-import { LoaderCircle, X } from "lucide-react";
+import { Globe, LoaderCircle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import "flag-icons/css/flag-icons.min.css";
+import { allCountries } from "country-telephone-data";
 import {
   buildTelegramPhone,
   cancelTelegramLogin,
@@ -95,6 +97,50 @@ function sanitizeCountryCode(value: string): string {
   return cleaned.startsWith("+")
     ? `+${cleaned.slice(1).replace(/\+/g, "")}`
     : cleaned.replace(/\+/g, "");
+}
+
+// Calling code -> ISO alpha-2, from country-telephone-data (which carries the
+// NANP area-code entries such as +1242 Bahamas). Lower priority wins (+1 -> US
+// over CA); a format-bearing entry beats format-less shared-code territories
+// (+44 -> GB, +61 -> AU); remaining ties keep the later entry.
+const DIAL_CODE_COUNTRIES: ReadonlyMap<string, string> = (() => {
+  const best = new Map<
+    string,
+    { iso2: string; priority: number; hasFormat: boolean }
+  >();
+  for (const country of allCountries) {
+    const candidate = {
+      iso2: country.iso2.toUpperCase(),
+      priority: country.priority,
+      hasFormat: Boolean(country.format),
+    };
+    const current = best.get(country.dialCode);
+    const better =
+      current === undefined ||
+      candidate.priority < current.priority ||
+      (candidate.priority === current.priority &&
+        (candidate.hasFormat || !current.hasFormat));
+    if (better) best.set(country.dialCode, candidate);
+  }
+  return new Map(
+    Array.from(best, ([dialCode, entry]) => [dialCode, entry.iso2] as const),
+  );
+})();
+
+const DIAL_CODES_LONGEST_FIRST: readonly string[] = Array.from(
+  DIAL_CODE_COUNTRIES.keys(),
+).sort((a, b) => b.length - a.length);
+
+function resolveCountryIso2(countryCode: string): string | null {
+  if (!countryCode.startsWith("+")) return null;
+  const digits = countryCode.slice(1);
+  if (digits.length === 0) return null;
+  for (const dialCode of DIAL_CODES_LONGEST_FIRST) {
+    if (digits.startsWith(dialCode)) {
+      return DIAL_CODE_COUNTRIES.get(dialCode) ?? null;
+    }
+  }
+  return null;
 }
 
 export function TelegramLoginDialog({
@@ -384,6 +430,8 @@ export function TelegramLoginDialog({
       ? codeMeta.codeLength
       : null;
 
+  const countryIso2 = resolveCountryIso2(countryCode);
+
   return (
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
@@ -441,18 +489,39 @@ export function TelegramLoginDialog({
                 <label htmlFor={countryId} className={LABEL_CLASS}>
                   {t("telegram.country_code_label")}
                 </label>
-                <input
-                  id={countryId}
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel-country-code"
-                  spellCheck={false}
-                  value={countryCode}
-                  onChange={(event) => {
-                    setCountryCode(sanitizeCountryCode(event.target.value));
-                  }}
-                  className={INPUT_CLASS}
-                />
+                <div className="relative flex">
+                  <input
+                    id={countryId}
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel-country-code"
+                    spellCheck={false}
+                    value={countryCode}
+                    onChange={(event) => {
+                      setCountryCode(sanitizeCountryCode(event.target.value));
+                    }}
+                    className={`${INPUT_CLASS} pr-11`}
+                  />
+                  <div
+                    aria-hidden="true"
+                    data-testid="telegram-country-flag"
+                    data-country={countryIso2 ?? undefined}
+                    className="pointer-events-none absolute right-4 top-1/2 flex h-[15px] w-5 -translate-y-1/2 items-center justify-center"
+                  >
+                    {countryIso2 ? (
+                      <span
+                        data-testid="telegram-country-flag-image"
+                        className={`fi-${countryIso2.toLowerCase()} block h-full w-full rounded-[2px] bg-contain bg-center bg-no-repeat`}
+                      />
+                    ) : (
+                      <Globe
+                        aria-hidden="true"
+                        data-testid="telegram-country-flag-fallback"
+                        className="h-4 w-4 text-gray-400 dark:text-gray-500"
+                      />
+                    )}
+                  </div>
+                </div>
               </div>
               <div className="flex-1 min-w-0">
                 <label htmlFor={phoneId} className={LABEL_CLASS}>
