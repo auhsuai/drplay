@@ -7,7 +7,7 @@ import i18next from "i18next";
 import {
   setVideoPresentationStatus,
   type VideoPresentationStatus,
-} from "../lib/videoHost";
+} from "../../lib/videoHost";
 import {
   closePipWindow,
   handoffSurfaceToMain,
@@ -20,15 +20,15 @@ import {
   type PipActionEvent,
   type PipHandoffResult,
   type PipStatePayload,
-} from "../lib/pipWindow";
-import { AudioController } from "../lib/AudioController";
-import { isForeignTrackEvent } from "../lib/audioNativeEvents";
-import { emitPlayerUi } from "../player/playerUiBus";
-import { usePlayerStore } from "../store/playerStore";
-import { dismissPrompt, skipPromptNow } from "./player/usePlayerSkipSegments";
-import { commitIsPlaying } from "../store/playbackCommit";
-import { retryCurrentTrack } from "../utils/playerError";
-import { showErrorToast } from "../utils/simpleToast";
+} from "../../lib/pipWindow";
+import { AudioController } from "../../lib/AudioController";
+import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
+import { emitPlayerUi } from "../../player/playerUiBus";
+import { usePlayerStore } from "../../store/playerStore";
+import { dismissPrompt, skipPromptNow } from "../player/usePlayerSkipSegments";
+import { commitIsPlaying } from "../../store/playbackCommit";
+import { retryCurrentTrack } from "../../utils/playerError";
+import { showErrorToast } from "../../utils/simpleToast";
 import {
   logPipError,
   PIP_MAX_CHAPTERS,
@@ -40,9 +40,9 @@ import {
   setPipHostOwner,
   statusForHandoff,
   type PipChapterCache,
-} from "./pipStateReaders";
+} from "../pipStateReaders";
 
-import type { Track } from "../types";
+import type { Track } from "../../types";
 
 /** Engine timeupdate throttle is ~200-250ms; publishing any slower than that
  *  leaves the PiP buffer fill lagging visibly behind the playhead. */
