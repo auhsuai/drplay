@@ -769,6 +769,87 @@ impl<T: TransferTransport> TransferService<T> {
         }
     }
 
+    /// Enqueue every missing sparse chunk intersecting `[offset, end)` as P2
+    /// bulk traffic owned by `owner_id`, then wait until all of them are cached
+    /// and return the exact bytes of the range.
+    ///
+    /// Chunks already present in the sparse cache are never requested again;
+    /// the scheduler keeps its own appConfig queue/file limits, flood waits and
+    /// budgets because every request still goes through `enqueue_chunk`.
+    pub async fn next_bulk_slice_wait(
+        &self,
+        peer_id: i64,
+        message_id: i32,
+        offset: u64,
+        end: u64,
+        wait_timeout: Duration,
+        owner_id: Option<&str>,
+    ) -> Result<Vec<u8>, TransferError> {
+        let metadata = self.prepare_transfer(peer_id, message_id).await?;
+        let end = end.min(metadata.size);
+        if offset >= end {
+            return Ok(Vec::new());
+        }
+        let deadline = tokio::time::Instant::now() + wait_timeout;
+        loop {
+            let notified = self.inner.progress_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            // Read first so a failed chunk surfaces its error instead of being
+            // silently re-enqueued (enqueue_chunk clears failed_chunks).
+            match self.read_cached_range(peer_id, message_id, offset, end - offset) {
+                Ok(bytes) => return Ok(bytes),
+                Err(TransferError::Waiting { .. }) => {}
+                Err(err) => return Err(err),
+            }
+            self.request_bulk_range(peer_id, message_id, offset, end, owner_id)
+                .await?;
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep_until(deadline) => {
+                    return Err(TransferError::Waiting { retry_after_secs: None });
+                }
+            }
+        }
+    }
+
+    async fn request_bulk_range(
+        &self,
+        peer_id: i64,
+        message_id: i32,
+        offset: u64,
+        end: u64,
+        owner_id: Option<&str>,
+    ) -> Result<(), TransferError> {
+        let metadata = self.prepare_transfer(peer_id, message_id).await?;
+        let file_key = transfer_file_key(peer_id, message_id);
+        let end = end.min(metadata.size);
+        if offset >= end {
+            return Ok(());
+        }
+        let chunk_size = super::scheduler::SPARSE_CHUNK_SIZE_BYTES;
+        let first = offset / chunk_size;
+        let last = (end - 1) / chunk_size;
+        let mut enqueued = 0usize;
+        {
+            let mut st = lock(&self.inner.state);
+            for index in first..=last {
+                enqueued += self.enqueue_chunk(
+                    &mut st,
+                    &file_key,
+                    index,
+                    Priority::P2,
+                    RequestKind::Bulk,
+                    owner_id,
+                )?;
+            }
+        }
+        if enqueued > 0 {
+            self.inner.work_notify.notify_waiters();
+        }
+        Ok(())
+    }
+
     fn read_cached_range(
         &self,
         peer_id: i64,
@@ -1292,7 +1373,7 @@ impl<T: TransferTransport> TransferService<T> {
         let result = self
             .run_download_inner(&request, peer_id, &control, on_progress)
             .await;
-        self.cancel_download_requests(&request.download_id);
+        self.cancel_owned_bulk_requests(&request.download_id);
         lock(&self.inner.state).downloads.remove(&request.download_id);
         result
     }
@@ -1587,14 +1668,14 @@ impl<T: TransferTransport> TransferService<T> {
         Ok(enqueued)
     }
 
-    fn cancel_download_requests(&self, download_id: &str) {
+    fn cancel_owned_bulk_requests(&self, owner_id: &str) {
         let now = self.now();
         let mut st = lock(&self.inner.state);
         let ids: Vec<RequestId> = st
             .pending_requests
             .values()
             .filter(|pending| {
-                pending.download_id.as_deref() == Some(download_id)
+                pending.download_id.as_deref() == Some(owner_id)
                     && pending.kind == RequestKind::Bulk
             })
             .map(|pending| pending.request_id)
@@ -1602,6 +1683,13 @@ impl<T: TransferTransport> TransferService<T> {
         for id in ids {
             cancel_pending_request(&mut st, id, now);
         }
+    }
+
+    /// Cancel queued/in-flight P2 bulk requests owned by a Telegram copy id.
+    /// Cached chunks stay in the sparse cache; a later resume re-enqueues only
+    /// what is still missing.
+    pub fn cancel_copy_requests(&self, owner_id: &str) {
+        self.cancel_owned_bulk_requests(owner_id);
     }
 
     fn failed_download_chunk(
@@ -1640,7 +1728,7 @@ impl<T: TransferTransport> TransferService<T> {
         *lock(&control.state) = next;
         control.notify.notify_waiters();
         if matches!(next, DownloadState::Paused | DownloadState::Cancelled) {
-            self.cancel_download_requests(download_id);
+            self.cancel_owned_bulk_requests(download_id);
         }
         Ok(())
     }
@@ -1816,4 +1904,4 @@ impl<T: TransferTransport> TelegramTransferService<T> {
 
 #[cfg(test)]
 #[path = "transfer_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -467,6 +467,12 @@ pub fn run() {
             telegram::telegram_pause_download,
             telegram::telegram_resume_download,
             telegram::telegram_cancel_download,
+            telegram::copy::telegram_copy_start,
+            telegram::copy::telegram_copy_inspect,
+            telegram::copy::telegram_copy_pause,
+            telegram::copy::telegram_copy_resume,
+            telegram::copy::telegram_copy_cancel,
+            telegram::copy::telegram_copy_clear_sessions,
         ])
         .build(tauri::generate_context!());
 

@@ -102,11 +102,10 @@ impl ChunkPrefetch {
         }
     }
 
-    /// Wrap a spawned read. `pub(crate)` + `#[cfg(test)]`: the engine only ever
-    /// gets a handle through [`ChunkSource::prefetch_at`], but a fake source in
-    /// the tests must produce the *same* handle type to exercise the real abort
-    /// and take semantics instead of a reimplementation of them.
-    #[cfg(test)]
+    /// Wrap a spawned read. The engine only ever gets a handle through
+    /// [`ChunkSource::prefetch_at`]; the Telegram copy source and the test
+    /// fakes use this constructor so they exercise the real abort / take
+    /// semantics instead of reimplementing them.
     pub(crate) fn spawned(
         handle: JoinHandle<Result<Bytes, UploadError>>,
         offset: u64,

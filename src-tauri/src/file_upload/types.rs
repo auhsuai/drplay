@@ -71,6 +71,21 @@ pub struct UploadResult {
     pub md5_checksum: Option<String>,
 }
 
+/// One Drive child returned by `files.list` for duplicate-name lookup.
+///
+/// `size` is normalized from Drive's int64-as-string (or number) and is
+/// `None` when the item did not report a size (e.g. a Google-native doc).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveChildEntry {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub size: Option<u64>,
+    pub md5_checksum: Option<String>,
+    pub modified_time: Option<String>,
+}
+
 /// Progress event sent over the Tauri `Channel` (P2). Mirrors
 /// `FileDownloadProgress`: a tagged enum so the frontend switches on `stage`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

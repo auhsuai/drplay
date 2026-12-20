@@ -102,7 +102,11 @@ mod types;
 pub mod commands;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
+
+pub(crate) use constants::SESSION_DELETE_TIMEOUT;
+pub(crate) use engine::upload_with_source;
+pub(crate) use reader::{ChunkPrefetch, ChunkSource};
 
 pub use chunk::normalize_chunk_size;
 pub use constants::{
@@ -116,6 +120,6 @@ pub use transport::{
 };
 pub use tree::{TreeLimits, UploadTree, UploadTreeFile};
 pub use types::{
-    upload_error_message, ByteRange, ChunkOutcome, InitiateOutcome, UploadError, UploadProgress,
-    UploadRequest, UploadResult,
+    upload_error_message, ByteRange, ChunkOutcome, DriveChildEntry, InitiateOutcome, UploadError,
+    UploadProgress, UploadRequest, UploadResult,
 };

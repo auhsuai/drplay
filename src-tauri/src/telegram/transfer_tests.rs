@@ -37,7 +37,7 @@ const PEER: i64 = 12345;
 const MSG: i32 = 77;
 const MB: u64 = 1024 * 1024;
 
-fn temp_dir(tag: &str) -> PathBuf {
+pub(crate) fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "drplay_transfer_{}_{}_{}",
         std::process::id(),
@@ -49,13 +49,13 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn pattern_bytes(len: usize, seed: u8) -> Vec<u8> {
+pub(crate) fn pattern_bytes(len: usize, seed: u8) -> Vec<u8> {
     (0..len)
         .map(|i| seed.wrapping_add((i % 251) as u8))
         .collect()
 }
 
-fn manual_clock(start: u64) -> (Arc<AtomicU64>, super::ClockFn) {
+pub(crate) fn manual_clock(start: u64) -> (Arc<AtomicU64>, super::ClockFn) {
     let slot = Arc::new(AtomicU64::new(start));
     let clock_slot = Arc::clone(&slot);
     let clock: super::ClockFn = Arc::new(move || clock_slot.load(Ordering::SeqCst));
@@ -66,7 +66,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn dc_config_json() -> String {
+pub(crate) fn dc_config_json() -> String {
     r#"{"dc_options":[
         {"id":2,"ip_address":"10.0.0.2","port":443,"media_only":false,"static":true},
         {"id":2,"ip_address":"10.0.0.12","port":443,"media_only":true,"static":false},
@@ -77,7 +77,7 @@ fn dc_config_json() -> String {
 }
 
 #[derive(Debug, Clone, Copy)]
-enum FakeFailure {
+pub(crate) enum FakeFailure {
     FloodWait(u64),
     PremiumFloodWait(u64),
     FileMigrate(i32),
@@ -129,14 +129,14 @@ struct FakeState {
 }
 
 #[derive(Clone)]
-struct FakeTransferTransport {
+pub(crate) struct FakeTransferTransport {
     state: Arc<Mutex<FakeState>>,
     gate_open: Arc<AtomicBool>,
     gate_notify: Arc<tokio::sync::Notify>,
 }
 
 impl FakeTransferTransport {
-    fn new(data: Vec<u8>) -> Self {
+    pub(crate) fn new(data: Vec<u8>) -> Self {
         let reference = FileReference {
             document_id: 9001,
             access_hash: 12,
@@ -177,7 +177,7 @@ impl FakeTransferTransport {
         lock(&self.state)
     }
 
-    fn set_app_config(&self, json: &str) {
+    pub(crate) fn set_app_config(&self, json: &str) {
         self.lock().app_config_json = json.to_string();
     }
 
@@ -197,7 +197,7 @@ impl FakeTransferTransport {
         self.lock().required_reference = bytes.map(|b| b.to_vec());
     }
 
-    fn push_failure(&self, offset: u64, failure: FakeFailure) {
+    pub(crate) fn push_failure(&self, offset: u64, failure: FakeFailure) {
         self.lock()
             .failures
             .entry(offset)
@@ -209,16 +209,16 @@ impl FakeTransferTransport {
         self.lock().cdn = Some(cdn);
     }
 
-    fn close_gate(&self) {
+    pub(crate) fn close_gate(&self) {
         self.gate_open.store(false, Ordering::SeqCst);
     }
 
-    fn open_gate(&self) {
+    pub(crate) fn open_gate(&self) {
         self.gate_open.store(true, Ordering::SeqCst);
         self.gate_notify.notify_waiters();
     }
 
-    fn upload_requests(&self) -> Vec<UploadFileRequest> {
+    pub(crate) fn upload_requests(&self) -> Vec<UploadFileRequest> {
         self.lock().upload_requests.clone()
     }
 
@@ -486,7 +486,7 @@ impl TransferTransport for FakeTransferTransport {
     }
 }
 
-async fn make_service(
+pub(crate) async fn make_service(
     fake: &FakeTransferTransport,
     clock: super::ClockFn,
 ) -> (TransferService<FakeTransferTransport>, PathBuf) {
@@ -497,7 +497,7 @@ async fn make_service(
     (service, cache_root)
 }
 
-async fn wait_until<F: FnMut() -> bool>(mut cond: F) {
+pub(crate) async fn wait_until<F: FnMut() -> bool>(mut cond: F) {
     for _ in 0..20_000 {
         if cond() {
             return;

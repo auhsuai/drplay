@@ -119,6 +119,23 @@ pub(crate) const FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 /// upload (`fields` is what makes Drive return `size` and `md5Checksum`).
 pub(crate) const FILE_FIELDS_QUERY: &str = "fields=id,name,size,md5Checksum";
 
+/// `files.list` fields for duplicate-name lookup: mirrors the frontend
+/// `DRIVE_LOOKUP_FIELDS` (`src/utils/uploadDriveLookup.ts`) so Telegram copy
+/// applies the exact same conflict rules as file upload.
+pub(crate) const DRIVE_LOOKUP_FIELDS: &str =
+    "nextPageToken,files(id,name,mimeType,size,md5Checksum,modifiedTime)";
+/// Page size Drive documents as the maximum for `files.list`.
+pub(crate) const DRIVE_LOOKUP_PAGE_SIZE: u32 = 1_000;
+/// Same safety cap as the frontend lookup: a server that keeps returning a
+/// nextPageToken fails loudly instead of silently truncating the listing.
+pub(crate) const DRIVE_LOOKUP_MAX_PAGES: usize = 100;
+/// Include My Drive and every shared drive the user belongs to.
+pub(crate) const DRIVE_LOOKUP_CORPORA: &str = "allDrives";
+/// Bounded attempts for one `files.list` page on transient failures.
+pub(crate) const DRIVE_LOOKUP_MAX_ATTEMPTS: u32 = 4;
+/// Hard guard around the best-effort `DELETE <session URI>` on cancel.
+pub(crate) const SESSION_DELETE_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// `fields` is what makes Drive return `size` / `md5Checksum` in the final
 /// response — the default field set omits both.
 pub(crate) const UPLOAD_FIELDS: &str = "id,name,size,md5Checksum";

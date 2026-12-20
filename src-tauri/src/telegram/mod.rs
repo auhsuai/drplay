@@ -27,6 +27,7 @@ use crate::telegram::types::{
 
 mod client;
 mod config;
+pub(crate) mod copy;
 mod error;
 pub(crate) mod scheduler;
 mod service;
@@ -48,12 +49,16 @@ pub const TELEGRAM_PREMIUM_LIMIT_NOTICE_EVENT: &str = "telegram_premium_limit_no
 pub struct TelegramState {
     inner: Option<Arc<TelegramService<GrammersFactory>>>,
     transfer: Option<Arc<TelegramTransferService<GrammersTransferClient>>>,
+    copy_store: Option<Arc<copy::CopySessionStore>>,
 }
 
 impl TelegramState {
     pub fn init(app: tauri::AppHandle, telegram_root: PathBuf) -> Self {
         let config = TelegramConfig::from_build();
         let cache_root = telegram_root.join(TELEGRAM_CACHE_DIR_NAME);
+        let copy_store = Some(Arc::new(copy::CopySessionStore::new(
+            telegram_root.join(copy::COPY_SESSION_DIR_NAME),
+        )));
         let service = TelegramService::new(config, telegram_root, GrammersFactory);
         let notice_app = app.clone();
         let notice_sink: crate::telegram::transfer::PremiumNoticeSink =
@@ -75,6 +80,7 @@ impl TelegramState {
         Self {
             inner: Some(Arc::new(service)),
             transfer: Some(Arc::new(transfer)),
+            copy_store,
         }
     }
 
@@ -97,7 +103,16 @@ impl TelegramState {
         Self {
             inner: None,
             transfer: None,
+            copy_store: None,
         }
+    }
+
+    fn copy_sessions(
+        &self,
+    ) -> Result<Arc<copy::CopySessionStore>, TelegramErrorPayload> {
+        self.copy_store
+            .clone()
+            .ok_or_else(|| TelegramErrorPayload::from(error::TelegramError::NotConfigured))
     }
 
     async fn require_transfer_service(
@@ -484,5 +499,13 @@ pub async fn telegram_logout(app: tauri::AppHandle) -> TelegramStatus {
         None => state.status(),
     };
     state.reset_transfer().await;
+    // Copy sessions are keyed to the Telegram account (track peer/message); a
+    // Telegram logout must not leave another account's resumable session URIs
+    // on disk.
+    if let Some(store) = state.copy_store.as_ref() {
+        if let Err(err) = store.clear_all() {
+            log::warn!("[telegram][copy] session store clear failed during logout: {err}");
+        }
+    }
     status
 }

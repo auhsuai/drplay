@@ -18,8 +18,8 @@ use super::constants::IDLE_TIMEOUT;
 use super::retry::UploadTuning;
 use super::transport::{UploadTokenSource, UploadTransport};
 use super::types::{
-    ByteRange, ChunkOutcome, InitiateOutcome, UploadError, UploadProgress, UploadRequest,
-    UploadResult,
+    ByteRange, ChunkOutcome, DriveChildEntry, InitiateOutcome, UploadError, UploadProgress,
+    UploadRequest, UploadResult,
 };
 
 mod engine;
@@ -41,11 +41,11 @@ mod hash;
 
 // --- fixtures ---------------------------------------------------------------
 
-fn pattern(size: usize) -> Vec<u8> {
+pub(crate) fn pattern(size: usize) -> Vec<u8> {
     (0..size).map(|i| (i % 251) as u8).collect()
 }
 
-fn temp_dir(tag: &str) -> PathBuf {
+pub(crate) fn temp_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
         "drplay_file_upload_{}_{}",
         std::process::id(),
@@ -57,13 +57,13 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// A real file on disk with a deterministic byte pattern.
-fn fixture(dir: &Path, name: &str, size: u64) -> PathBuf {
+pub(crate) fn fixture(dir: &Path, name: &str, size: u64) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(&path, pattern(size as usize)).expect("fixture must be writable");
     path
 }
 
-fn request(path: &Path, total: u64) -> UploadRequest {
+pub(crate) fn request(path: &Path, total: u64) -> UploadRequest {
     UploadRequest {
         upload_id: "up-1".to_string(),
         file_path: path.to_string_lossy().into_owned(),
@@ -84,7 +84,7 @@ fn request(path: &Path, total: u64) -> UploadRequest {
 }
 
 /// Fast tuning: no production backoff, no 30-minute request guard.
-fn fast_tuning() -> UploadTuning {
+pub(crate) fn fast_tuning() -> UploadTuning {
     UploadTuning {
         idle_timeout: IDLE_TIMEOUT,
         request_guard: Duration::from_secs(5),
@@ -99,7 +99,7 @@ fn fast_tuning() -> UploadTuning {
 
 /// One scripted answer for one `initiate` / `put_chunk` / `query_status` call.
 #[derive(Debug, Clone)]
-enum Step {
+pub(crate) enum Step {
     /// Accept everything the request carries (and complete if that fills the
     /// file). For `initiate` this simply means "here is a session".
     AcceptAll,
@@ -141,15 +141,15 @@ fn status_to_error(status: u16) -> UploadError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct PutCall {
-    start: u64,
-    end: u64,
-    total: u64,
-    len: usize,
-    token: String,
+pub(crate) struct PutCall {
+    pub(crate) start: u64,
+    pub(crate) end: u64,
+    pub(crate) total: u64,
+    pub(crate) len: usize,
+    pub(crate) token: String,
 }
 
-struct FakeTransport {
+pub(crate) struct FakeTransport {
     /// Bytes the "server" holds, in order.
     received: Mutex<Vec<u8>>,
     /// Answers for `put_chunk` / `query_status`, in call order.
@@ -181,10 +181,25 @@ struct FakeTransport {
     /// Runs before each `put_chunk` answer, so a test can flip pause/cancel
     /// from inside the transfer.
     hook: Option<Box<dyn Fn() + Send + Sync>>,
+    /// Optional gate that holds every `put_chunk` answer (copy backpressure /
+    /// pause / cancel tests). Open by default so no existing test changes.
+    put_gate_open: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    put_gate_notify: std::sync::Arc<tokio::sync::Notify>,
+    /// Name the completed resource reports (the last effective name sent).
+    completion_name: Mutex<String>,
+    /// Overrides for the completed resource (md5/size verification tests).
+    completion_md5: Option<String>,
+    completion_size: Option<u64>,
+    /// Children `list_children` returns (duplicate-name lookup tests).
+    children: Mutex<Vec<DriveChildEntry>>,
+    list_children_calls: AtomicUsize,
+    /// Best-effort DELETE calls recorded by `delete_session`.
+    deleted_sessions: Mutex<Vec<(String, String)>>,
+    delete_fails: bool,
 }
 
 impl FakeTransport {
-    fn new(total: u64) -> Self {
+    pub(crate) fn new(total: u64) -> Self {
         Self {
             received: Mutex::new(Vec::new()),
             script: Mutex::new(VecDeque::new()),
@@ -204,44 +219,53 @@ impl FakeTransport {
             file_script: Mutex::new(VecDeque::new()),
             violation: Mutex::new(None),
             hook: None,
+            put_gate_open: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            put_gate_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
+            completion_name: Mutex::new("song.mp3".to_string()),
+            completion_md5: None,
+            completion_size: None,
+            children: Mutex::new(Vec::new()),
+            list_children_calls: AtomicUsize::new(0),
+            deleted_sessions: Mutex::new(Vec::new()),
+            delete_fails: false,
         }
     }
 
     /// Pretend the session already holds the first `bytes` bytes of the file —
     /// the state a resumed session is in after the app restarted.
-    fn with_held(self, bytes: u64) -> Self {
+    pub(crate) fn with_held(self, bytes: u64) -> Self {
         *self.received.lock().unwrap() = pattern(bytes as usize);
         self
     }
 
-    fn with_script(mut self, steps: Vec<Step>) -> Self {
+    pub(crate) fn with_script(mut self, steps: Vec<Step>) -> Self {
         self.script = Mutex::new(steps.into());
         self
     }
 
-    fn with_default(mut self, step: Step) -> Self {
+    pub(crate) fn with_default(mut self, step: Step) -> Self {
         self.default_step = step;
         self
     }
 
-    fn with_hook(mut self, hook: Box<dyn Fn() + Send + Sync>) -> Self {
+    pub(crate) fn with_hook(mut self, hook: Box<dyn Fn() + Send + Sync>) -> Self {
         self.hook = Some(hook);
         self
     }
 
-    fn with_initiate_script(mut self, steps: Vec<Step>) -> Self {
+    pub(crate) fn with_initiate_script(mut self, steps: Vec<Step>) -> Self {
         self.initiate_script = Mutex::new(steps.into());
         self
     }
 
     /// Let `generate_file_id` hand out these ids, in order (P6).
-    fn with_generated_ids(self, ids: Vec<&str>) -> Self {
+    pub(crate) fn with_generated_ids(self, ids: Vec<&str>) -> Self {
         *self.generated_ids.lock().unwrap() = ids.into_iter().map(|id| id.to_string()).collect();
         self
     }
 
     /// A file `get_file` can read back, as if an earlier attempt created it.
-    fn with_file(self, file: UploadResult) -> Self {
+    pub(crate) fn with_file(self, file: UploadResult) -> Self {
         self.files
             .lock()
             .unwrap()
@@ -249,42 +273,121 @@ impl FakeTransport {
         self
     }
 
-    fn with_file_script(mut self, steps: Vec<Step>) -> Self {
+    pub(crate) fn with_file_script(mut self, steps: Vec<Step>) -> Self {
         self.file_script = Mutex::new(steps.into());
         self
     }
 
+    /// The md5Checksum the completed resource reports (default "deadbeef").
+    pub(crate) fn with_completion_md5(mut self, md5: &str) -> Self {
+        self.completion_md5 = Some(md5.to_string());
+        self
+    }
+
+    /// The size the completed resource reports (default: the real total).
+    pub(crate) fn with_completion_size(mut self, size: u64) -> Self {
+        self.completion_size = Some(size);
+        self
+    }
+
+    /// Direct children returned by `list_children`.
+    pub(crate) fn with_children(mut self, children: Vec<DriveChildEntry>) -> Self {
+        self.children = Mutex::new(children);
+        self
+    }
+
+    /// Make `delete_session` fail (cancel must still complete cleanly).
+    pub(crate) fn with_delete_failure(mut self) -> Self {
+        self.delete_fails = true;
+        self
+    }
+
+    /// Hold every `put_chunk` answer until `release_puts`.
+    pub(crate) fn hold_puts(&self) {
+        self.put_gate_open.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) fn release_puts(&self) {
+        self.put_gate_open.store(true, Ordering::SeqCst);
+        self.put_gate_notify.notify_waiters();
+    }
+
+    async fn wait_put_gate(&self) {
+        loop {
+            let notified = self.put_gate_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.put_gate_open.load(Ordering::SeqCst) {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    pub(crate) fn completion_result(&self, requested_size: u64) -> UploadResult {
+        UploadResult {
+            file_id: "drive-file-1".to_string(),
+            name: self.completion_name.lock().unwrap().clone(),
+            size: self.completion_size.unwrap_or(requested_size),
+            md5_checksum: Some(
+                self.completion_md5
+                    .clone()
+                    .unwrap_or_else(|| "deadbeef".to_string()),
+            ),
+        }
+    }
+
     /// The pre-generated id each `initiate` carried, in call order.
-    fn initiate_ids(&self) -> Vec<Option<String>> {
+    pub(crate) fn initiate_ids(&self) -> Vec<Option<String>> {
         self.initiate_ids.lock().unwrap().clone()
     }
 
-    fn initiate_replace_ids(&self) -> Vec<Option<String>> {
+    pub(crate) fn initiate_replace_ids(&self) -> Vec<Option<String>> {
         self.initiate_replace_ids.lock().unwrap().clone()
     }
 
-    fn initiate_effective_names(&self) -> Vec<String> {
+    pub(crate) fn initiate_effective_names(&self) -> Vec<String> {
         self.initiate_effective_names.lock().unwrap().clone()
+    }
+
+    pub(crate) fn initiations(&self) -> usize {
+        self.initiations.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn queries(&self) -> usize {
+        self.queries.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn generate_calls(&self) -> usize {
+        self.generate_calls.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn list_children_calls(&self) -> usize {
+        self.list_children_calls.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn deleted_sessions(&self) -> Vec<(String, String)> {
+        self.deleted_sessions.lock().unwrap().clone()
     }
 
     fn next_step(&self) -> Step {
         take_step(&self.script, &self.default_step)
     }
 
-    fn put_calls(&self) -> Vec<PutCall> {
+    pub(crate) fn put_calls(&self) -> Vec<PutCall> {
         self.puts.lock().unwrap().clone()
     }
 
     /// Every session URI a chunk was addressed to, in call order.
-    fn put_session_uris(&self) -> Vec<String> {
+    pub(crate) fn put_session_uris(&self) -> Vec<String> {
         self.put_sessions.lock().unwrap().clone()
     }
 
-    fn received_bytes(&self) -> Vec<u8> {
+    pub(crate) fn received_bytes(&self) -> Vec<u8> {
         self.received.lock().unwrap().clone()
     }
 
-    fn violation(&self) -> Option<String> {
+    pub(crate) fn violation(&self) -> Option<String> {
         self.violation.lock().unwrap().clone()
     }
 
@@ -314,12 +417,7 @@ impl FakeTransport {
         drop(received);
         if next_offset >= self.total && take == data.len() {
             ChunkOutcome::Complete {
-                file: UploadResult {
-                    file_id: "drive-file-1".to_string(),
-                    name: "song.mp3".to_string(),
-                    size: self.total,
-                    md5_checksum: Some("deadbeef".to_string()),
-                },
+                file: self.completion_result(self.total),
             }
         } else {
             ChunkOutcome::Incomplete { next_offset }
@@ -349,11 +447,15 @@ impl UploadTransport for FakeTransport {
             .lock()
             .unwrap()
             .push(req.replace_file_id.clone());
-        self.initiate_effective_names.lock().unwrap().push(
-            req.effective_file_name
-                .clone()
-                .unwrap_or_else(|| req.file_name.clone()),
-        );
+        let effective_name = req
+            .effective_file_name
+            .clone()
+            .unwrap_or_else(|| req.file_name.clone());
+        self.initiate_effective_names
+            .lock()
+            .unwrap()
+            .push(effective_name.clone());
+        *self.completion_name.lock().unwrap() = effective_name;
         let step = take_step(&self.initiate_script, &Step::AcceptAll);
         let requested_id = req.client_generated_id.clone();
         Box::pin(async move {
@@ -433,6 +535,7 @@ impl UploadTransport for FakeTransport {
         self.put_sessions.lock().unwrap().push(session_uri.to_string());
         let step = self.next_step();
         Box::pin(async move {
+            self.wait_put_gate().await;
             match step {
                 Step::Hang => {
                     std::future::pending::<Result<ChunkOutcome, UploadError>>().await
@@ -479,16 +582,42 @@ impl UploadTransport for FakeTransport {
                 Step::Transport(error) => Err(error),
                 Step::Incomplete(next_offset) => Ok(ChunkOutcome::Incomplete { next_offset }),
                 _ if held >= self.total => Ok(ChunkOutcome::Complete {
-                    file: UploadResult {
-                        file_id: "drive-file-1".to_string(),
-                        name: "song.mp3".to_string(),
-                        size: self.total,
-                        md5_checksum: Some("deadbeef".to_string()),
-                    },
+                    file: self.completion_result(self.total),
                 }),
                 _ => Ok(ChunkOutcome::Incomplete { next_offset: held }),
             }
         })
+    }
+
+    fn delete_session<'a>(
+        &'a self,
+        session_uri: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<(), UploadError>> {
+        self.deleted_sessions
+            .lock()
+            .unwrap()
+            .push((session_uri.to_string(), token.to_string()));
+        let fails = self.delete_fails;
+        Box::pin(async move {
+            if fails {
+                Err(UploadError::Network {
+                    detail: "simulated session delete failure".to_string(),
+                })
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    fn list_children<'a>(
+        &'a self,
+        _parent_id: &'a str,
+        _token: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<DriveChildEntry>, UploadError>> {
+        self.list_children_calls.fetch_add(1, Ordering::SeqCst);
+        let children = self.children.lock().unwrap().clone();
+        Box::pin(async move { Ok(children) })
     }
 }
 

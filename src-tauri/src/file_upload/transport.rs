@@ -10,12 +10,16 @@ use futures_util::future::BoxFuture;
 use serde::Serialize;
 
 use super::constants::{
-    FILE_FIELDS_QUERY, FILES_URL, GENERATE_IDS_QUERY, GENERATE_IDS_URL, HEADER_UPLOAD_LENGTH,
-    HEADER_UPLOAD_MIME, IDLE_TIMEOUT, UPLOAD_CONTENT_TYPE, UPLOAD_FIELDS, UPLOAD_URL,
+    DRIVE_LOOKUP_CORPORA, DRIVE_LOOKUP_FIELDS, DRIVE_LOOKUP_MAX_ATTEMPTS, DRIVE_LOOKUP_MAX_PAGES,
+    DRIVE_LOOKUP_PAGE_SIZE, FILE_FIELDS_QUERY, FILES_URL, GENERATE_IDS_QUERY, GENERATE_IDS_URL,
+    HEADER_UPLOAD_LENGTH, HEADER_UPLOAD_MIME, IDLE_TIMEOUT, SESSION_DELETE_TIMEOUT,
+    UPLOAD_CONTENT_TYPE, UPLOAD_FIELDS, UPLOAD_URL,
 };
 use super::redact::sanitize_error_detail;
+use super::retry::{upload_backoff_delay_ms, UploadTuning};
 use super::types::{
-    ByteRange, ChunkOutcome, InitiateOutcome, UploadError, UploadRequest, UploadResult,
+    ByteRange, ChunkOutcome, DriveChildEntry, InitiateOutcome, UploadError, UploadRequest,
+    UploadResult,
 };
 
 /// Injected network boundary: five calls, no policy.
@@ -82,6 +86,35 @@ pub trait UploadTransport: Send + Sync {
         total: u64,
         token: &'a str,
     ) -> BoxFuture<'a, Result<ChunkOutcome, UploadError>>;
+
+    /// Best-effort `DELETE <session URI>` used when a copy is cancelled.
+    ///
+    /// Default is a no-op so every pre-existing test transport keeps working;
+    /// the real transport performs the delete and treats 404/410 as success.
+    fn delete_session<'a>(
+        &'a self,
+        _session_uri: &'a str,
+        _token: &'a str,
+    ) -> BoxFuture<'a, Result<(), UploadError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    /// List every non-trashed direct child of `parent_id` (`files.list`,
+    /// shared drives included) for duplicate-name lookup.
+    ///
+    /// Default is an explicit error instead of an empty list: a transport that
+    /// cannot look up conflicts must never make every name look free.
+    fn list_children<'a>(
+        &'a self,
+        _parent_id: &'a str,
+        _token: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<DriveChildEntry>, UploadError>> {
+        Box::pin(async {
+            Err(UploadError::InvalidResponse {
+                detail: "this transport cannot list Drive children".to_string(),
+            })
+        })
+    }
 }
 
 /// Something that can mint a fresh access token. P1 ships the seam only; P2
@@ -443,6 +476,207 @@ impl UploadTransport for HttpUploadTransport {
             chunk_outcome(response, total).await
         })
     }
+
+    fn delete_session<'a>(
+        &'a self,
+        session_uri: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<(), UploadError>> {
+        Box::pin(async move {
+            // Same origin guard as every other session call: the token is
+            // never attached to a URI that does not belong to Drive.
+            if !session_uri_shares_upload_origin(session_uri) {
+                return Err(off_origin_session_uri_error());
+            }
+            let request = self
+                .client
+                .delete(session_uri)
+                .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+                .send();
+            let response = match tokio::time::timeout(SESSION_DELETE_TIMEOUT, request).await {
+                Ok(Ok(response)) => response,
+                Ok(Err(err)) => {
+                    return Err(UploadError::Network {
+                        detail: describe_reqwest(&err),
+                    })
+                }
+                Err(_) => {
+                    return Err(UploadError::Network {
+                        detail: format!(
+                            "the session delete made no progress for {SESSION_DELETE_TIMEOUT:?}"
+                        ),
+                    })
+                }
+            };
+            let status = response.status();
+            // 404/410: the session is already gone (expired or finished), so
+            // the cleanup goal is met.
+            if status.is_success() || matches!(status.as_u16(), 404 | 410) {
+                return Ok(());
+            }
+            Err(map_error_response_with(response, false).await)
+        })
+    }
+
+    fn list_children<'a>(
+        &'a self,
+        parent_id: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<DriveChildEntry>, UploadError>> {
+        Box::pin(async move {
+            let query = format!(
+                "'{}' in parents and trashed=false",
+                escape_drive_query_literal(parent_id)
+            );
+            let mut entries = Vec::new();
+            let mut page_token: Option<String> = None;
+            for _page in 0..DRIVE_LOOKUP_MAX_PAGES {
+                let mut url = url::Url::parse(FILES_URL).map_err(|err| {
+                    UploadError::InvalidResponse {
+                        detail: format!("the Drive files URL is invalid: {err}"),
+                    }
+                })?;
+                {
+                    let mut pairs = url.query_pairs_mut();
+                    pairs.append_pair("q", &query);
+                    pairs.append_pair("fields", DRIVE_LOOKUP_FIELDS);
+                    pairs.append_pair("pageSize", &DRIVE_LOOKUP_PAGE_SIZE.to_string());
+                    pairs.append_pair("corpora", DRIVE_LOOKUP_CORPORA);
+                    pairs.append_pair("includeItemsFromAllDrives", "true");
+                    pairs.append_pair("supportsAllDrives", "true");
+                    if let Some(page) = page_token.as_deref() {
+                        pairs.append_pair("pageToken", page);
+                    }
+                }
+                let response = self.fetch_lookup_page(url, token).await?;
+                let body = response.text().await.map_err(|err| UploadError::Network {
+                    detail: describe_reqwest(&err),
+                })?;
+                let value: serde_json::Value =
+                    serde_json::from_str(&body).map_err(|err| UploadError::InvalidResponse {
+                        detail: format!("Drive files.list returned malformed JSON: {err}"),
+                    })?;
+                if let Some(files) = value.get("files") {
+                    let files = files.as_array().ok_or_else(|| UploadError::InvalidResponse {
+                        detail: "Drive files.list returned a non-array files field".to_string(),
+                    })?;
+                    for file in files {
+                        entries.push(parse_child_entry(file)?);
+                    }
+                }
+                let next = value
+                    .get("nextPageToken")
+                    .and_then(|value| value.as_str())
+                    .filter(|token| !token.is_empty())
+                    .map(str::to_string);
+                match next {
+                    Some(token) => page_token = Some(token),
+                    None => return Ok(entries),
+                }
+            }
+            Err(UploadError::InvalidResponse {
+                detail: format!(
+                    "Drive files.list pagination limit ({DRIVE_LOOKUP_MAX_PAGES} pages) reached"
+                ),
+            })
+        })
+    }
+}
+
+impl HttpUploadTransport {
+    /// One `files.list` page with bounded retry on transient failures and a
+    /// hard timeout per attempt.
+    async fn fetch_lookup_page(
+        &self,
+        url: url::Url,
+        token: &str,
+    ) -> Result<reqwest::Response, UploadError> {
+        let tuning = UploadTuning::default();
+        let mut attempt: u32 = 0;
+        loop {
+            let call = self
+                .client
+                .get(url.clone())
+                .header(reqwest::header::AUTHORIZATION, format!("Bearer {token}"))
+                .send();
+            let result: Result<reqwest::Response, UploadError> =
+                match tokio::time::timeout(tuning.request_guard, call).await {
+                Ok(Ok(response)) => {
+                    if response.status().is_success() {
+                        return Ok(response);
+                    }
+                    Err(map_error_response_with(response, false).await)
+                }
+                Ok(Err(err)) => Err(UploadError::Network {
+                    detail: describe_reqwest(&err),
+                }),
+                Err(_) => Err(UploadError::Network {
+                    detail: format!(
+                        "the Drive lookup made no progress for {:?}",
+                        tuning.request_guard
+                    ),
+                }),
+            };
+            let Err(error) = result else {
+                unreachable!("success returned above");
+            };
+            attempt += 1;
+            if error.is_retryable() && attempt < DRIVE_LOOKUP_MAX_ATTEMPTS {
+                let delay =
+                    upload_backoff_delay_ms(attempt, error.retry_after_secs(), &tuning);
+                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+            } else {
+                return Err(error);
+            }
+        }
+    }
+}
+
+/// Escape a Drive query literal exactly like `escapeDriveQueryLiteral` in
+/// `src/search/driveSearchQuery.ts`: backslashes first, then single quotes.
+fn escape_drive_query_literal(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('\'', "\\'")
+}
+
+/// Parse one `files.list` item into the normalized lookup entry.
+fn parse_child_entry(value: &serde_json::Value) -> Result<DriveChildEntry, UploadError> {
+    let id = value["id"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| UploadError::InvalidResponse {
+            detail: "Drive files.list returned an item without id".to_string(),
+        })?;
+    let name = value["name"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| UploadError::InvalidResponse {
+            detail: "Drive files.list returned an item without name".to_string(),
+        })?;
+    let mime_type = value["mimeType"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| UploadError::InvalidResponse {
+            detail: "Drive files.list returned an item without mimeType".to_string(),
+        })?;
+    let size = value["size"]
+        .as_u64()
+        .or_else(|| value["size"].as_str().and_then(|raw| raw.trim().parse().ok()));
+    let md5_checksum = value["md5Checksum"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let modified_time = value["modifiedTime"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    Ok(DriveChildEntry {
+        id: id.to_string(),
+        name: name.to_string(),
+        mime_type: mime_type.to_string(),
+        size,
+        md5_checksum,
+        modified_time,
+    })
 }
 
 /// reqwest errors can embed the full URL (including the session URI, which is
@@ -537,6 +771,16 @@ pub fn parse_range_next_offset(value: &str) -> Option<u64> {
 /// Map a non-2xx response onto a typed error, reading the (small) Drive error
 /// body for the reason and for the rate-limit classification.
 async fn map_error_response(response: reqwest::Response) -> UploadError {
+    map_error_response_with(response, true).await
+}
+
+/// Same mapping, with `gone_is_session_expired` false for non-session calls
+/// (`files.list`, `DELETE`): a 404 there means "file not found", never "the
+/// resumable session expired".
+async fn map_error_response_with(
+    response: reqwest::Response,
+    gone_is_session_expired: bool,
+) -> UploadError {
     let status = response.status().as_u16();
     let retry_after_secs = response
         .headers()
@@ -552,7 +796,7 @@ async fn map_error_response(response: reqwest::Response) -> UploadError {
     };
 
     match status {
-        404 | 410 => UploadError::SessionExpired,
+        404 | 410 if gone_is_session_expired => UploadError::SessionExpired,
         401 => UploadError::Auth { detail },
         // 403 with a Drive usage-limit reason is a rate limit wearing a
         // permission status; anything else is a real refusal.

@@ -92,7 +92,7 @@ impl UploadErrorDto {
 /// The vault read + `auth::refresh_google_token` mint already exists as
 /// `file_download::ProductionTokenRefresher`, so this is an adapter over it, not
 /// a second copy: one place mints tokens, one place persists the rotation.
-struct DownloadTokenAdapter;
+pub(crate) struct DownloadTokenAdapter;
 
 impl UploadTokenSource for DownloadTokenAdapter {
     fn refresh<'a>(&'a self) -> BoxFuture<'a, Result<String, UploadError>> {
