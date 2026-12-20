@@ -1,22 +1,22 @@
 import MiniSearch from "minisearch";
-import { normalizeText } from "../utils/normalizeText";
-import { sortByFields } from "./hitSort";
-import type { SearchSortSpec, SortableHitFields } from "./hitSort";
-import { metadataRowPrefix } from "../utils/metadata/cacheKeys";
-import type { CachedMetadata } from "../utils/metadata/types";
+import { normalizeText } from "../../utils/normalizeText";
+import { sortByFields } from "../hitSort";
+import type { SearchSortSpec, SortableHitFields } from "../hitSort";
+import { metadataRowPrefix } from "../../utils/metadata/cacheKeys";
+import type { CachedMetadata } from "../../utils/metadata/types";
 import {
   isRealCacheEntry,
   stripExtension,
-} from "../utils/metadata/pipelineHelpers";
-import type { DriveFile, MetadataCacheRow, TelegramTrackRow } from "../db/db";
-import { parseRootCapabilities } from "../utils/rootFolders";
-import type { RootCapabilities, RootSource } from "../utils/rootFolders";
+} from "../../utils/metadata/pipelineHelpers";
+import type { DriveFile, MetadataCacheRow, TelegramTrackRow } from "../../db/db";
+import { parseRootCapabilities } from "../../utils/rootFolders";
+import type { RootCapabilities, RootSource } from "../../utils/rootFolders";
 import {
   mapTelegramTrackRow,
   parseTelegramTopicFolderId,
   TELEGRAM_TRACK_CAPABILITIES,
   telegramRootId,
-} from "../utils/telegramTrackMapping";
+} from "../../utils/telegramTrackMapping";
 
 // Pure functions over MiniSearch (v7), Vietnamese-aware via the shared
 // normalizeText util. Hosted in search.worker.ts via useSearchWorker.
@@ -122,7 +122,7 @@ export function assertNever(value: never): never {
 // worker's MiniSearch results and the main-thread Drive results share ONE
 // ordering. Re-exported here so every existing importer (search.worker.ts, the
 // hooks, the tests) keeps its import path unchanged.
-export type { SearchSortSpec } from "./hitSort";
+export type { SearchSortSpec } from "../hitSort";
 
 // The no-spec default. Equal to what the hook sends, so the engine's default
 // ordering and an explicit relevance request can never disagree.

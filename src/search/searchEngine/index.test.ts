@@ -8,11 +8,11 @@ import {
   buildParentToChildren,
   computeRootMembership,
   computeSubtreeIds,
-} from "./searchEngine";
-import type { DriveFile, MetadataCacheRow } from "../db/db";
-import type { CachedMetadata } from "../utils/metadata";
-import { compareNatural } from "../utils/naturalSortCollator";
-import type { SearchHit } from "./searchEngine";
+} from ".";
+import type { DriveFile, MetadataCacheRow } from "../../db/db";
+import type { CachedMetadata } from "../../utils/metadata";
+import { compareNatural } from "../../utils/naturalSortCollator";
+import type { SearchHit } from ".";
 
 // Pure module tests: no fake-indexeddb needed — buildSearchIndex/queryIndex
 // operate entirely in memory over DriveFile objects.
