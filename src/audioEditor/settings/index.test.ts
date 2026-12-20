@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../utils/errorLog", () => ({
+vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -20,7 +20,7 @@ import {
   saveDashboardSettings,
   saveEditorSettings,
   splitRetentionHoursMinutes,
-} from "./settings";
+} from "./index";
 
 describe("audio editor settings persistence", () => {
   beforeEach(() => {

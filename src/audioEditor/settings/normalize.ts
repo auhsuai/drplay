@@ -1,38 +1,32 @@
-import { getActiveAccountId } from "../utils/activeAccount";
+import type { FolderFieldMeta } from "../folderInput";
 import {
-  readScopedValue,
-  writeScopedValue,
-} from "../utils/accountScopedStorage";
-import {
-  DEFAULT_USER_EMAIL,
-  safeLocalStorageGet,
-  safeLocalStorageSet,
-} from "../utils/storageKeys";
-import type { FolderFieldMeta } from "./folderInput";
+  AAC_SAMPLE_RATES,
+  BIT_RATE_MODES,
+  CHANNEL_MODES,
+  DEFAULT_EDITOR_SETTINGS,
+  DEFAULT_WORKSPACE_RETENTION_CUSTOM_SECONDS,
+  FLAC_BIT_DEPTHS,
+  FORMATS,
+  M4A_KBPS_MAX,
+  M4A_KBPS_MIN,
+  M4A_MONO_KBPS_MAX,
+  MAX_BITRATE_KBPS,
+  MAX_CUSTOM_CHANNELS,
+  MAX_FLAC_LEVEL,
+  MAX_QUALITY,
+  MAX_WORKSPACE_RETENTION_CUSTOM_SECONDS,
+  MIN_BITRATE_KBPS,
+  MIN_WORKSPACE_RETENTION_CUSTOM_SECONDS,
+  MISMATCH_MODES,
+  MP3_SAMPLE_RATES,
+  WAV_BIT_DEPTHS,
+  WORKSPACE_RETENTION_MODES,
+  type DashboardSettings,
+  type EditorSettings,
+  type ExportFormat,
+  type WorkspaceRetentionMode,
+} from "./types";
 
-// Persistence follows DrPlay's device-local preference convention
-// (localStorage + safe wrappers, like sidebarState/appUiState). Keys are
-// prefixed drplay_ and intentionally not synced to Drive.
-
-export const EDITOR_SETTINGS_KEY = "drplay_audio_editor_settings";
-export const DASHBOARD_SETTINGS_KEY = "drplay_audio_editor_dashboard";
-
-export type WorkspaceRetentionMode =
-  "never" | "5m" | "10m" | "30m" | "1h" | "2h" | "custom";
-
-export const WORKSPACE_RETENTION_MODES: readonly WorkspaceRetentionMode[] = [
-  "never",
-  "5m",
-  "10m",
-  "30m",
-  "1h",
-  "2h",
-  "custom",
-];
-export const DEFAULT_WORKSPACE_RETENTION_MODE: WorkspaceRetentionMode = "5m";
-export const DEFAULT_WORKSPACE_RETENTION_CUSTOM_SECONDS = 300;
-export const MIN_WORKSPACE_RETENTION_CUSTOM_SECONDS = 60;
-export const MAX_WORKSPACE_RETENTION_CUSTOM_SECONDS = 24 * 60 * 60;
 const WORKSPACE_RETENTION_PRESET_SECONDS: Record<
   Exclude<WorkspaceRetentionMode, "never" | "custom">,
   number
@@ -42,27 +36,6 @@ const WORKSPACE_RETENTION_PRESET_SECONDS: Record<
   "30m": 1800,
   "1h": 3600,
   "2h": 7200,
-};
-
-export interface EditorSettings {
-  fitTrackHeight: boolean;
-  rememberTrackHeight: boolean;
-  workspaceRetention: WorkspaceRetentionMode;
-  /** Custom retention duration; edited via hh:mm inputs, min 00:01, max 24:00. */
-  workspaceRetentionCustomSeconds: number;
-  /** True once the user actually changed workspace retention (for 05c import). */
-  workspaceRetentionTouched: boolean;
-  /** True once the user ticked "Don't show again" on the cleanup notice. */
-  workspaceRetentionNoticeDismissed: boolean;
-}
-
-export const DEFAULT_EDITOR_SETTINGS: EditorSettings = {
-  fitTrackHeight: false,
-  rememberTrackHeight: true,
-  workspaceRetention: DEFAULT_WORKSPACE_RETENTION_MODE,
-  workspaceRetentionCustomSeconds: DEFAULT_WORKSPACE_RETENTION_CUSTOM_SECONDS,
-  workspaceRetentionTouched: false,
-  workspaceRetentionNoticeDismissed: false,
 };
 
 export function clampWorkspaceRetentionCustomSeconds(value: number): number {
@@ -131,61 +104,6 @@ export function resolveWorkspaceRetentionSeconds(
   }
 }
 
-export type ExportFormat = "wav" | "flac" | "mp3" | "m4a";
-export type MismatchHandling = "matchSource" | "matchDub" | "off";
-export type ChannelMode = "mono" | "stereo" | "custom";
-export type BitRateMode = "preset" | "variable" | "average" | "constant";
-
-export interface DashboardSettings {
-  sourceFolderId: string;
-  dubFolderId: string;
-  exportFolderId: string;
-  sourceFolderMeta: FolderFieldMeta | null;
-  dubFolderMeta: FolderFieldMeta | null;
-  exportFolderMeta: FolderFieldMeta | null;
-  namePrefix: string;
-  nameSuffix: string;
-  fileExtension: string;
-  /** Regex used to pull the episode number from a file name (first capture group). */
-  episodePattern: string;
-  format: ExportFormat;
-  mismatchHandling: MismatchHandling;
-  channels: ChannelMode;
-  /** Destination channel count for custom mapping (1..8 depending on format). */
-  customChannelCount: number;
-  /** Custom mapping matrix: [destination channel][left, right] gains. */
-  channelMatrix: number[][];
-  sampleRate: number;
-  bitDepth: number;
-  bitRateMode: BitRateMode;
-  /** MP3: preset index (0..3) or VBR quality (0..9). */
-  quality: number;
-  /** MP3 average/constant and M4A AAC quality in kbps. */
-  bitrateKbps: number;
-  /** FLAC lossless compression level (0..8). */
-  flacLevel: number;
-}
-
-export const SAMPLE_RATES = [
-  8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200,
-  96000, 176400, 192000,
-];
-export const MP3_SAMPLE_RATES = [32000, 44100, 48000];
-export const AAC_SAMPLE_RATES = [
-  8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200,
-  96000,
-];
-export const WAV_BIT_DEPTHS = [16, 24, 32];
-export const FLAC_BIT_DEPTHS = [16, 24];
-export const MP3_BITRATES = [
-  8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
-];
-export const FLAC_LEVELS = [0, 1, 2, 3, 4, 5, 6, 7, 8];
-export const M4A_KBPS_MIN = 98;
-export const M4A_KBPS_MAX = 320;
-export const M4A_MONO_KBPS_MAX = 160;
-export const MAX_CUSTOM_CHANNELS = 8;
-
 export function defaultChannelMatrix(channels: number): number[][] {
   const count = Math.max(
     1,
@@ -205,52 +123,7 @@ export function allowedChannelCounts(format: ExportFormat): number[] {
   return [1, 2, 3, 4, 5, 6, 7, 8];
 }
 
-export const DEFAULT_DASHBOARD_SETTINGS: DashboardSettings = {
-  sourceFolderId: "",
-  dubFolderId: "",
-  exportFolderId: "",
-  sourceFolderMeta: null,
-  dubFolderMeta: null,
-  exportFolderMeta: null,
-  namePrefix: "",
-  nameSuffix: "",
-  fileExtension: "wav",
-  episodePattern: "(\\d+)(?!.*\\d)",
-  format: "wav",
-  mismatchHandling: "off",
-  channels: "stereo",
-  customChannelCount: 2,
-  channelMatrix: [
-    [1, 0],
-    [0, 1],
-  ],
-  sampleRate: 48000,
-  bitDepth: 24,
-  bitRateMode: "preset",
-  quality: 2,
-  bitrateKbps: 192,
-  flacLevel: 5,
-};
-
-const FORMATS: readonly ExportFormat[] = ["wav", "flac", "mp3", "m4a"];
-const MISMATCH_MODES: readonly MismatchHandling[] = [
-  "matchSource",
-  "matchDub",
-  "off",
-];
-const CHANNEL_MODES: readonly ChannelMode[] = ["mono", "stereo", "custom"];
-const BIT_RATE_MODES: readonly BitRateMode[] = [
-  "preset",
-  "variable",
-  "average",
-  "constant",
-];
-const MAX_QUALITY = 10;
-const MIN_BITRATE_KBPS = 8;
-const MAX_BITRATE_KBPS = 320;
-const MAX_FLAC_LEVEL = 8;
-
-function parseJson(raw: string | null): Record<string, unknown> | null {
+export function parseJson(raw: string | null): Record<string, unknown> | null {
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -271,7 +144,7 @@ function pickBool(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function pickFolderMeta(value: unknown): FolderFieldMeta | null {
+export function pickFolderMeta(value: unknown): FolderFieldMeta | null {
   if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   if (record.kind !== "path" && record.kind !== "id") return null;
@@ -289,11 +162,11 @@ function pickFolderMeta(value: unknown): FolderFieldMeta | null {
   };
 }
 
-function pickString(value: unknown, fallback: string): string {
+export function pickString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }
 
-function pickEnum<T extends string>(
+export function pickEnum<T extends string>(
   value: unknown,
   allowed: readonly T[],
   fallback: T,
@@ -304,7 +177,7 @@ function pickEnum<T extends string>(
     : fallback;
 }
 
-function pickNumber(
+export function pickNumber(
   value: unknown,
   fallback: number,
   isValid: (n: number) => boolean,
@@ -328,7 +201,7 @@ function isFiniteMatrix(value: unknown): value is number[][] {
   );
 }
 
-function pickMatrix(value: unknown, fallback: number[][]): number[][] {
+export function pickMatrix(value: unknown, fallback: number[][]): number[][] {
   return isFiniteMatrix(value)
     ? value.map((row) => row.slice())
     : fallback.map((row) => row.slice());
@@ -491,113 +364,6 @@ export function normalizeEditorSettings(
       d.workspaceRetentionNoticeDismissed,
     ),
   };
-}
-
-export function loadEditorSettings(): EditorSettings {
-  const raw = parseJson(
-    safeLocalStorageGet(
-      EDITOR_SETTINGS_KEY,
-      "audio-editor-settings-read",
-      "audioEditorSettings",
-    ),
-  );
-  if (!raw) return { ...DEFAULT_EDITOR_SETTINGS };
-  return normalizeEditorSettings(raw);
-}
-
-export function saveEditorSettings(settings: EditorSettings): void {
-  safeLocalStorageSet(
-    EDITOR_SETTINGS_KEY,
-    JSON.stringify(normalizeEditorSettings(settings)),
-    "audio-editor-settings-write",
-    "audioEditorSettings",
-  );
-}
-
-export function audioEditorWorkspaceId(base: string): string {
-  const accountId = getActiveAccountId();
-  if (accountId === DEFAULT_USER_EMAIL) return base;
-  const safe = accountId.replace(/[^a-zA-Z0-9._-]/g, "_");
-  return `${safe}-${base}`;
-}
-
-export function loadDashboardSettings(): DashboardSettings {
-  const raw = parseJson(
-    readScopedValue(
-      DASHBOARD_SETTINGS_KEY,
-      getActiveAccountId(),
-      "audio-editor-dashboard-read",
-      "audioEditorSettings",
-    ),
-  );
-  const d = DEFAULT_DASHBOARD_SETTINGS;
-  if (!raw) {
-    return normalizeDashboardSettings({
-      ...d,
-      channelMatrix: d.channelMatrix.map((row) => row.slice()),
-    });
-  }
-  const loaded: DashboardSettings = {
-    sourceFolderId: pickString(raw.sourceFolderId, d.sourceFolderId),
-    dubFolderId: pickString(raw.dubFolderId, d.dubFolderId),
-    exportFolderId: pickString(raw.exportFolderId, d.exportFolderId),
-    sourceFolderMeta: pickFolderMeta(raw.sourceFolderMeta),
-    dubFolderMeta: pickFolderMeta(raw.dubFolderMeta),
-    exportFolderMeta: pickFolderMeta(raw.exportFolderMeta),
-    namePrefix: pickString(raw.namePrefix, d.namePrefix),
-    nameSuffix: pickString(raw.nameSuffix, d.nameSuffix),
-    fileExtension: pickString(raw.fileExtension, d.fileExtension),
-    episodePattern: pickString(raw.episodePattern, d.episodePattern),
-    format: pickEnum(raw.format, FORMATS, d.format),
-    mismatchHandling: pickEnum(
-      raw.mismatchHandling,
-      MISMATCH_MODES,
-      d.mismatchHandling,
-    ),
-    channels: pickEnum(raw.channels, CHANNEL_MODES, d.channels),
-    customChannelCount: pickNumber(
-      raw.customChannelCount,
-      d.customChannelCount,
-      (n) => Number.isInteger(n) && n >= 1 && n <= MAX_CUSTOM_CHANNELS,
-    ),
-    channelMatrix: pickMatrix(raw.channelMatrix, defaultChannelMatrix(2)),
-    sampleRate: pickNumber(
-      raw.sampleRate,
-      d.sampleRate,
-      (n) => Number.isInteger(n) && n >= 8000 && n <= 192000,
-    ),
-    bitDepth: pickNumber(raw.bitDepth, d.bitDepth, (n) =>
-      WAV_BIT_DEPTHS.includes(n),
-    ),
-    bitRateMode: pickEnum(raw.bitRateMode, BIT_RATE_MODES, d.bitRateMode),
-    quality: pickNumber(
-      raw.quality,
-      d.quality,
-      (n) => Number.isInteger(n) && n >= 0 && n <= MAX_QUALITY,
-    ),
-    bitrateKbps: pickNumber(
-      raw.bitrateKbps,
-      d.bitrateKbps,
-      (n) =>
-        Number.isInteger(n) && n >= MIN_BITRATE_KBPS && n <= MAX_BITRATE_KBPS,
-    ),
-    flacLevel: pickNumber(
-      raw.flacLevel,
-      d.flacLevel,
-      (n) => Number.isInteger(n) && n >= 0 && n <= MAX_FLAC_LEVEL,
-    ),
-  };
-  return normalizeDashboardSettings(loaded);
-}
-
-export function saveDashboardSettings(settings: DashboardSettings): void {
-  writeScopedValue(
-    DASHBOARD_SETTINGS_KEY,
-    JSON.stringify(settings),
-    getActiveAccountId(),
-    "audio-editor-dashboard-write",
-    "audioEditorSettings",
-  );
 }
 
 const RESERVED_WINDOWS_NAMES = new Set([

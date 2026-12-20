@@ -19,21 +19,21 @@
 // the real `publishPipState` + the real `pip-action` switch, not a copy.
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "./App";
-import { PIP_EVENTS, type PipStatePayload } from "./lib/pipWindow";
+import App from "./index";
+import { PIP_EVENTS, type PipStatePayload } from "../lib/pipWindow";
 import {
   getVideoHostOwner,
   getVideoPresentationStatus,
   setVideoHostOwner,
   setVideoPresentationStatus,
-} from "./lib/videoHost";
-import { usePlayerStore } from "./store/playerStore";
+} from "../lib/videoHost";
+import { usePlayerStore } from "../store/playerStore";
 import {
   __resetSkipSegmentsStoreForTest,
   useSkipSegmentsStore,
-} from "./store/skipSegmentsStore";
-import type { ActiveSkipSegment } from "./utils/skipSegments/types";
-import type { ClassifiedChapter } from "./utils/chapters/types";
+} from "../store/skipSegmentsStore";
+import type { ActiveSkipSegment } from "../utils/skipSegments/types";
+import type { ClassifiedChapter } from "../utils/chapters/types";
 
 const RETARGET_TO_MAIN = "video_surface_retarget_to_main_cmd";
 const RETARGET_TO_PIP = "video_surface_retarget_to_pip_cmd";
@@ -233,8 +233,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 // Keep the REAL protocol constants/shape; only the window lifecycle (which
 // would construct a real WebviewWindow in jsdom) is replaced.
-vi.mock("./lib/pipWindow", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./lib/pipWindow")>();
+vi.mock("../lib/pipWindow", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/pipWindow")>();
   return {
     ...actual,
     openPipWindowAndWaitReady: mocks.openPip,
@@ -245,7 +245,7 @@ vi.mock("./lib/pipWindow", async (importOriginal) => {
   };
 });
 
-vi.mock("./lib/AudioController", () => ({
+vi.mock("../lib/AudioController", () => ({
   AudioController: {
     getInstance: () =>
       ({
@@ -267,17 +267,17 @@ vi.mock("./lib/AudioController", () => ({
 // App subscribes to the bus for dialogs/toasts and (after this fix) publishes
 // volume changes to it, so the mock keeps both halves: the spy the PiP tests
 // assert on and an inert `onPlayerUi` that App can call without crashing.
-vi.mock("./player/playerUiBus", () => ({
+vi.mock("../player/playerUiBus", () => ({
   emitPlayerUi: mocks.emitPlayerUi,
   onPlayerUi: () => () => undefined,
 }));
 
-vi.mock("./utils/playerError", () => ({
+vi.mock("../utils/playerError", () => ({
   retryCurrentTrack: mocks.retryCurrentTrack,
   resetAdvanceGuard: vi.fn(),
 }));
 
-vi.mock("./player/usePlayerCommands", () => ({
+vi.mock("../player/usePlayerCommands", () => ({
   usePlayerCommands: (context: Record<string, unknown>) => {
     mocks.commandContext.value = context;
   },
@@ -292,7 +292,7 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 
-vi.mock("./hooks/useAuth", () => ({
+vi.mock("../hooks/useAuth", () => ({
   useAuth: () => ({
     isLoggedIn: true,
     isAuthHydrated: true,
@@ -303,7 +303,7 @@ vi.mock("./hooks/useAuth", () => ({
   }),
 }));
 
-vi.mock("./hooks/useDrive", () => ({
+vi.mock("../hooks/useDrive", () => ({
   useDrive: () => ({
     appRootFolder: "root",
     rootFolders: [{ id: "root", name: "Root" }],
@@ -325,7 +325,7 @@ vi.mock("./hooks/useDrive", () => ({
   }),
 }));
 
-vi.mock("./hooks/usePlayer", () => ({
+vi.mock("../hooks/usePlayer", () => ({
   usePlayer: () => ({
     currentTrack: mocks.player.value.currentTrack,
     isPlaying: mocks.player.value.isPlaying,
@@ -341,37 +341,37 @@ vi.mock("./hooks/usePlayer", () => ({
   }),
 }));
 
-vi.mock("./hooks/useTheme", () => ({
+vi.mock("../hooks/useTheme", () => ({
   useTheme: () => ({ theme: "dark", setTheme: vi.fn() }),
 }));
-vi.mock("./hooks/useServiceWorker", () => ({ useServiceWorker: vi.fn() }));
-vi.mock("./hooks/useAppGlobalEvents", () => ({
+vi.mock("../hooks/useServiceWorker", () => ({ useServiceWorker: vi.fn() }));
+vi.mock("../hooks/useAppGlobalEvents", () => ({
   useAppGlobalEvents: vi.fn(),
 }));
-vi.mock("./hooks/useLocateFile", () => ({
+vi.mock("../hooks/useLocateFile", () => ({
   useLocateFile: () => ({ highlightedFileId: null }),
 }));
-vi.mock("./store/driveStore", () => ({
+vi.mock("../store/driveStore", () => ({
   useDriveStore: Object.assign(
     () => ({ setIsLoadingTracks: vi.fn(), isLoadingTracks: false }),
     { getState: () => ({ setRootFolders: vi.fn() }) },
   ),
 }));
 
-vi.mock("./ui/Sidebar/Sidebar", () => ({ Sidebar: () => null }));
-vi.mock("./ui/NowPlaying/NowPlayingView", () => ({
+vi.mock("../ui/Sidebar/Sidebar", () => ({ Sidebar: () => null }));
+vi.mock("../ui/NowPlaying/NowPlayingView", () => ({
   NowPlayingView: () => null,
 }));
-vi.mock("./ui/NowPlayingOverlay", () => ({ NowPlayingOverlay: () => null }));
-vi.mock("./ui/PlayerBar/PlayerBar", () => ({ PlayerBar: () => null }));
-vi.mock("./ui/PlayerBar/QueuePanel", () => ({ QueuePanel: () => null }));
-vi.mock("./ui/components/MoreMenu/VideoMenu", () => ({
+vi.mock("../ui/NowPlayingOverlay", () => ({ NowPlayingOverlay: () => null }));
+vi.mock("../ui/PlayerBar/PlayerBar", () => ({ PlayerBar: () => null }));
+vi.mock("../ui/PlayerBar/QueuePanel", () => ({ QueuePanel: () => null }));
+vi.mock("../ui/components/MoreMenu/VideoMenu", () => ({
   VideoMenu: () => null,
 }));
-vi.mock("./ui/layouts/TabContentRouter", () => ({
+vi.mock("../ui/layouts/TabContentRouter", () => ({
   TabContentRouter: () => null,
 }));
-vi.mock("./ui/components/MediaInfoDialog", () => ({
+vi.mock("../ui/components/MediaInfoDialog", () => ({
   MediaInfoDialog: () => null,
 }));
 

@@ -1,60 +1,6 @@
-/**
- * ONE sync cycle: read the cloud documents, merge them with this machine's
- * state, write back what the merge decided, and report a per-part outcome.
- *
- * This is the ENGINE only — no React, no timers, no `setInterval`, no UI. Those
- * belong to the hook (slice 5b), which is also the only place allowed to decide
- * WHEN a cycle runs. Keeping the engine imperative means a test can drive an
- * exact sequence of cycles without waiting on a scheduler.
- *
- * ── Pull before push ───────────────────────────────────────────────────────
- * A push without a read is a blind overwrite: it would publish this device's
- * copy of a row the other device edited more recently. Same order as the
- * skip-segment sync (`src/utils/skipSegments/sync.ts`): GET → merge → PUT, and
- * the PUT itself re-reads through `putDocWithCas`, so a write always merges
- * against the revision it is about to replace (and retries once the other
- * device wins the race).
- *
- * ── Direction ──────────────────────────────────────────────────────────────
- * `pull` never PUTs, `push` never applies a remote value locally (it only merges
- * so the write cannot destroy what the other device already has), `both` does
- * the full round. `push` therefore exists for "upload this device's edits now"
- * without letting the cloud rewrite the local UI mid-session.
- *
- * ── A remote that cannot be READ is not an empty remote ────────────────────
- * Every GET failure (401/network/5xx/unparsable body) stops that part BEFORE any
- * merge: merging against `null` would treat "the cloud has rows" as "the cloud
- * has nothing", which is how a sync deletes data. The same rule applies to a
- * document of an UNKNOWN shape (`v: 2`): `./syncDocs` parses it as `null`, and
- * the engine then leaves both sides untouched instead of republishing this
- * machine's copy over a document a newer app version owns.
- *
- * ── Clock ──────────────────────────────────────────────────────────────────
- * Stamps come from `Date.now()`. MDN's High precision timing guide notes `Date`
- * times "are subject to system clock skew or adjustments" and are not
- * monotonically increasing
- * (https://developer.mozilla.org/en-US/docs/Web/API/Performance_API/High_precision_timing),
- * so a stamp may go BACKWARDS mid-session. Nothing here repairs that: the merge
- * rules resolve per key/row with last-write-wins and a tie to the REMOTE copy,
- * so a skewed clock costs one round, never data.
- *
- * The engine deliberately does NOT consult `navigator.onLine` / the `online`
- * event to decide whether to run. MDN calls `navigator.onLine` "inherently
- * unreliable" — a LAN with no internet, a VPN or a firewall can report `true`,
- * and the event only fires when the BROWSER thinks connectivity changed
- * (https://developer.mozilla.org/en-US/docs/Web/API/Navigator/onLine). The only
- * honest signal is the request itself, so an unreachable Worker surfaces as
- * `offline` from the failed attempt.
- *
- * Nothing here throws: every part is guarded, every failure is classified into
- * `SyncResultKind`, and a lost cycle only leaves the dirty flags for the next
- * one. Logs carry the part/kind and an error NAME — never the token, the
- * account email, or a track/playlist title.
- */
-
-import { captureError } from "../errorLog";
-import { getDoc, isSyncWorkerConfigured, putDocWithCas } from "./syncClient";
-import type { SyncDocKind, SyncFailureReason } from "./syncClient";
+import { captureError } from "../../errorLog";
+import { getDoc, isSyncWorkerConfigured, putDocWithCas } from "../syncClient";
+import type { SyncDocKind, SyncFailureReason } from "../syncClient";
 import {
   mergeCollections,
   mergeSettings,
@@ -62,25 +8,25 @@ import {
   parseCollectionsDoc,
   parseSettingsDoc,
   parseWatchDoc,
-} from "./syncDocs";
+} from "../syncDocs";
 import type {
   HistoryCollectionsDoc,
   HistoryWatchDoc,
   SettingsDoc,
-} from "./syncDocs";
+} from "../syncDocs";
 import {
   applySyncedSettings,
   buildSettingsDoc,
   collectSyncableSettings,
   deriveSettingStamps,
-} from "./syncSettings";
+} from "../syncSettings";
 import {
   applyCollectionsMerge,
   applyWatchMerge,
   collectCollectionsDoc,
   collectWatchDoc,
   pruneLocalTombstones,
-} from "./syncRows";
+} from "../syncRows";
 import {
   clearDirty,
   readDirtyFlags,
@@ -90,86 +36,18 @@ import {
   writeEtag,
   writeSettingsMeta,
   writeSettingsSnapshot,
-} from "./syncState";
-import type { SyncPart, SyncResultKind } from "./syncState";
-
-const LOG_SOURCE = "sync/engine";
-
-/** Which way a cycle is allowed to move data. */
-export type SyncDirection = "both" | "pull" | "push";
-
-/**
- * What happened to one part:
- * - `skipped`   — switched off by the caller, nothing was read or written.
- * - `unchanged` — read, and neither side had anything the other lacked.
- * - `pulled`    — local state adopted rows/values from the cloud.
- * - `pushed`    — this machine's edits reached the cloud.
- * - `synced`    — both directions did work in the same cycle.
- * - `failed`    — this part is not in sync; the next cycle retries it.
- */
-export type PartOutcome =
-  "skipped" | "unchanged" | "pulled" | "pushed" | "synced" | "failed";
-
-export interface SyncRunOptions {
-  /** Google access token (never logged, never part of a URL). */
-  token: string;
-  /** Account the watch/collections rows belong to. */
-  email: string;
-  direction: SyncDirection;
-  /** Per-category switch from `./syncSettings`; `false` means "leave it alone". */
-  categories: Record<SyncPart, boolean>;
-  /**
-   * Set by the ONE cycle that runs while the app is closing.
-   *
-   * It makes every request `keepalive` (survives the unload) and — because the
-   * browser caps such a body at 64 KiB — it also turns on the size gate below:
-   * a document that could not possibly be delivered is NOT sent, and stays
-   * dirty for the next ordinary cycle instead of being reported as pushed.
-   */
-  keepalive?: boolean;
-}
-
-/**
- * Largest document a `keepalive` cycle may publish, in serialized characters.
- *
- * MDN documents the cap ("the body size for `keepalive` requests is limited to
- * 64 kibibytes",
- * https://developer.mozilla.org/en-US/docs/Web/API/RequestInit#keepalive) and
- * the Fetch standard makes an over-quota keepalive request a NETWORK ERROR (§
- * "HTTP-network-or-cache fetch": "if the sum of contentLength and
- * inflightKeepaliveBytes is greater than 64 kibibytes, then return a network
- * error"), i.e. `fetch()` rejects and the bytes never leave the app.
- *
- * 60 000 leaves room under the 64 KiB (65 536) ceiling for the URL, the
- * `Authorization` header and whatever else the same keepalive quota already
- * holds. The margin is deliberately generous: the exact accounting of
- * "body + headers + other inflight keepalive requests" is browser-internal, and
- * a false negative (an oversized PUT that silently fails at unload) is far worse
- * than skipping a push that the next cycle performs anyway.
- */
-export const KEEPALIVE_MAX_BYTES = 60_000;
-
-export interface SyncRunOutcome {
-  status: SyncResultKind;
-  parts: Record<SyncPart, PartOutcome>;
-}
-
-interface PartContext {
-  readonly token: string;
-  readonly email: string;
-  readonly direction: SyncDirection;
-  /** One timestamp for the whole cycle, so a merge cannot straddle two clocks. */
-  readonly nowIso: string;
-  readonly nowMs: number;
-  readonly dirty: Record<SyncPart, boolean>;
-  /** True for the "app is closing" cycle (see `SyncRunOptions.keepalive`). */
-  readonly keepalive: boolean;
-}
-
-interface PartResult {
-  readonly outcome: PartOutcome;
-  readonly status: SyncResultKind;
-}
+} from "../syncState";
+import type { SyncPart, SyncResultKind } from "../syncState";
+import {
+  KEEPALIVE_MAX_BYTES,
+  LOG_SOURCE,
+  type PartContext,
+  type PartOutcome,
+  type PartResult,
+  type RowPartConfig,
+  type SyncRunOptions,
+  type SyncRunOutcome,
+} from "./types";
 
 function ok(outcome: PartOutcome): PartResult {
   return { outcome, status: "ok" };
@@ -476,28 +354,6 @@ async function runSettingsPart(ctx: PartContext): Promise<PartResult> {
 }
 
 // ─── Row parts (history-watch / history-collections) ────────────────────────
-
-interface RowPartConfig<TDoc extends { updatedAt: string }> {
-  readonly kind: SyncDocKind;
-  readonly part: SyncPart;
-  readonly collect: () => Promise<TDoc>;
-  readonly parse: (
-    raw: unknown,
-    onWarn: (message: string) => void,
-  ) => TDoc | null;
-  /** Pure: merge local + remote, and expose the local writes it decided. */
-  readonly merge: (
-    local: TDoc,
-    remote: TDoc | null,
-  ) => {
-    readonly doc: TDoc;
-    readonly apply: () => Promise<void>;
-    /** True when the merge adopted at least one remote row locally. */
-    readonly adopted: boolean;
-  };
-  /** Runs ONLY after an accepted write (collections tombstone pruning). */
-  readonly afterPush?: () => Promise<void>;
-}
 
 /**
  * The two history documents differ only in which rows they carry, so they share

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // The sync settings module must never write the error log to IndexedDB in a
 // test, and the skip/key-filter paths are asserted through this spy.
-vi.mock("../errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../errorLog", () => ({ captureError: vi.fn() }));
 
 import {
   SYNCABLE_SETTING_KEYS,
@@ -26,17 +26,17 @@ import {
   setSyncMode,
   subscribeSyncEnabled,
   subscribeSyncMode,
-} from "./syncSettings";
-import { captureError } from "../errorLog";
-import i18n from "../../i18n";
-import { isMetadataFetchEnabled } from "../metadata/settings";
-import { SYNC_STATE_KEYS } from "./syncState";
+} from "./index";
+import { captureError } from "../../errorLog";
+import i18n from "../../../i18n";
+import { isMetadataFetchEnabled } from "../../metadata/settings";
+import { SYNC_STATE_KEYS } from "../syncState";
 import {
   isResumePlaybackEnabled,
   isWatchBarLocationVisible,
   isWatchBarMediaVisible,
-} from "../displaySettings";
-import { UPLOAD_CONFLICT_MODE_KEY } from "../storageKeys";
+} from "../../displaySettings";
+import { UPLOAD_CONFLICT_MODE_KEY } from "../../storageKeys";
 
 const NOW_ISO = "2026-12-13T00:00:00.000Z";
 
