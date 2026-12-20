@@ -22,7 +22,7 @@
 //! * **Staging never leaks.** Every exit path -- success, error, panic -- removes
 //!   the staging directory.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::download::{receive_asset, AssetTransport};
 use super::error::FallbackError;
@@ -32,27 +32,14 @@ use super::status::{engine_exe_path, engine_version_dir, staging_root, FallbackP
 use super::win_version;
 
 mod slot;
+mod staging;
 
 #[allow(unused_imports)]
 pub(crate) use slot::{try_acquire_install_slot, InstallSlotGuard};
 
-/// Removes the staging directory when dropped: the "never leak" invariant.
-struct StagingDirGuard {
-    path: PathBuf,
-}
-
-impl Drop for StagingDirGuard {
-    fn drop(&mut self) {
-        if self.path.exists() {
-            if let Err(err) = std::fs::remove_dir_all(&self.path) {
-                log::warn!(
-                    "[playback_runtime] could not remove staging dir {}: {err}",
-                    self.path.display()
-                );
-            }
-        }
-    }
-}
+#[allow(unused_imports)]
+pub use staging::{cleanup_stale_staging, cleanup_stale_staging_older_than};
+use staging::{new_staging_name, StagingDirGuard};
 
 mod types;
 
@@ -312,62 +299,6 @@ pub fn remove_installed(local_data_root: &Path) -> Result<FallbackStatus, Fallba
 }
 
 
-/// Removes staging directories older than [`metadata::STAGING_MAX_AGE`].
-///
-/// Exposed for Slice 3 to call at startup (a crashed install leaves one behind)
-/// and called at the start of every install.
-pub fn cleanup_stale_staging(local_data_root: &Path) -> usize {
-    cleanup_stale_staging_older_than(local_data_root, metadata::STAGING_MAX_AGE)
-}
-
-/// [`cleanup_stale_staging`] with an explicit age threshold.
-///
-/// Split out so the age rule is testable without back-dating a directory's
-/// timestamp (not portable with plain `std` on Windows). Returns the number of
-/// directories removed; a missing staging root is a no-op, not an error.
-pub fn cleanup_stale_staging_older_than(
-    local_data_root: &Path,
-    max_age: std::time::Duration,
-) -> usize {
-    let root = staging_root(local_data_root);
-    let entries = match std::fs::read_dir(&root) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return 0,
-        Err(err) => {
-            log::warn!(
-                "[playback_runtime] could not list staging root {}: {err}",
-                root.display()
-            );
-            return 0;
-        }
-    };
-
-    let now = std::time::SystemTime::now();
-    let mut removed = 0usize;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let age = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok());
-        match age {
-            Some(age) if age >= max_age => {
-                if std::fs::remove_dir_all(&path).is_ok() {
-                    removed += 1;
-                } else {
-                    log::warn!(
-                        "[playback_runtime] could not remove stale staging dir {}",
-                        path.display()
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-    removed
-}
-
 /// Removes the `Zone.Identifier` alternate data stream from a published binary.
 ///
 /// This is the Mark-of-the-Web: a `file:ZoneId=3` stream Windows attaches to
@@ -410,9 +341,6 @@ fn strip_zone_identifier(published: &Path) {
 #[cfg(not(windows))]
 fn strip_zone_identifier(_published: &Path) {}
 
-fn new_staging_name() -> String {
-    format!("{}-{}", std::process::id(), uuid::Uuid::new_v4())
-}
 
 fn describe_io(action: &str, err: &std::io::Error) -> String {
     let kind = match err.kind() {
@@ -428,8 +356,9 @@ fn describe_io(action: &str, err: &std::io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::playback_runtime::test_support::{temp_scope_dir, StubTransport, SLOT_LOCK};
     use crate::playback_runtime::download::ExpectedAsset;
+    use crate::playback_runtime::test_support::{temp_scope_dir, StubTransport, SLOT_LOCK};
+    use std::path::PathBuf;
 
     fn no_progress(_: FallbackProgress) {}
 
