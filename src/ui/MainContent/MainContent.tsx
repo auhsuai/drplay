@@ -22,7 +22,7 @@ import { DownloadToast } from "../components/MoreMenu/DownloadToast";
 import { MainContentSurfaces } from "./components/MainContentSurfaces";
 import { CircleAlert } from "lucide-react";
 import { useDriveStore } from "../../store/driveStore";
-import type { SearchSort } from "../../hooks/useDriveSearch";
+import type { SearchMode, SearchSort } from "../../hooks/useDriveSearch";
 import {
   useSkeletonRows,
   HEADER_CHROME_HEIGHT_PX,
@@ -630,6 +630,31 @@ export const MainContent = React.memo(function MainContent({
   const hasSearchQueryField = explorer.hasSearchQuery as boolean | undefined;
   const hasSearchQuery =
     hasSearchQueryField ?? explorer.searchQuery.trim() !== "";
+
+  // Transition identity for the content area. Folder view keys on the folder;
+  // the active search view keys on the visible result generation (trimmed
+  // query + mode + sort + ordered ids) so results appearing/replacing replay
+  // the shared fade/slide, while the pending spinner keeps ONE stable key so
+  // typing does not replay on every keystroke and a settled zero-hit view
+  // still animates when the query changes. Unrelated re-renders (selection,
+  // metadata) keep the same ids/query and never replay.
+  const trimmedSearchQuery = explorer.searchQuery.trim();
+  const searchResultsSignature = React.useMemo(
+    () => explorer.filteredItems.map((item) => item.id).join("\u0000"),
+    [explorer.filteredItems],
+  );
+  const searchModeField = explorer.searchMode as SearchMode | undefined;
+  const searchModeKey = searchModeField ?? "global";
+  const searchSortKey = searchSort
+    ? `${searchSort.field}:${searchSort.dir}`
+    : "relevance:desc";
+  const contentKey = !hasSearchQuery
+    ? `folder:${currentFolderId}`
+    : explorer.filteredItems.length > 0
+      ? `search-results:${trimmedSearchQuery}:${searchModeKey}:${searchSortKey}:${searchResultsSignature}`
+      : isSearchLoading
+        ? `search-pending:${searchModeKey}`
+        : `search-empty:${trimmedSearchQuery}:${searchModeKey}:${searchSortKey}`;
   // S-05: the result cap is deliberate, so the UI must ADMIT that the list is
   // partial instead of presenting the derived page count as everything. Both
   // members are runtime-guarded (`as boolean | undefined`) so mocked explorers
@@ -836,7 +861,7 @@ export const MainContent = React.memo(function MainContent({
             // crossfades to the list without remounting the scroll container.
             <SkeletonTransition
               loading={isLoading || isListingPending}
-              contentKey={currentFolderId}
+              contentKey={contentKey}
               data-testid="main-content-transition"
               skeleton={
                 <div role="status" aria-label={t("loading")}>
