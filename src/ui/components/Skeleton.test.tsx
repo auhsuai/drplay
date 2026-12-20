@@ -53,14 +53,21 @@ describe("SkeletonCardGrid", () => {
     );
   });
 
-  it("each card has one aspect-square cover skeleton and two text-line skeletons", () => {
+  it("each card mirrors PremiumCard metrics: aspect-square + mb-4 cover, px-1 block with h-5 title line + mb-1 and h-4 artist line", () => {
     const { container } = render(<SkeletonCardGrid cols={2} rows={1} />);
     const card = container.querySelector(
       '[data-testid="skeleton-card"]',
     ) as HTMLElement;
+    const cover = card.querySelector(".aspect-square") as HTMLElement;
     expect(card.querySelectorAll(".aspect-square")).toHaveLength(1);
-    expect(card.querySelectorAll('[class~="h-3.5"]')).toHaveLength(1);
-    expect(card.querySelectorAll(".h-3")).toHaveLength(1);
+    expect(cover.className).toContain("mb-4");
+    const textBlock = cover.nextElementSibling as HTMLElement;
+    expect(textBlock.className).toContain("px-1");
+    const title = textBlock.querySelector('[class~="h-5"]') as HTMLElement;
+    const artist = textBlock.querySelector('[class~="h-4"]') as HTMLElement;
+    expect(title).not.toBeNull();
+    expect(title.className).toContain("mb-1");
+    expect(artist).not.toBeNull();
   });
 });
 
@@ -214,6 +221,33 @@ describe("SkeletonRowList variants (dimensions mirror the real list rows)", () =
     ) as HTMLElement;
     const firstLine = row.querySelector('[class~="h-4"]') as HTMLElement;
     expect(firstLine.className).toContain("w-3/4");
+  });
+
+  it('variant="recent" mirrors Home Jump Back In RecentFolderCard: p-3.5 + rounded-2xl + 48px icon', () => {
+    const { container } = render(<SkeletonRowList rows={1} variant="recent" />);
+    const row = container.querySelector(
+      '[data-testid="skeleton-row"]',
+    ) as HTMLElement;
+    expect(rowTokens(row)).toContain("p-3.5");
+    expect(rowTokens(row)).toContain("rounded-2xl");
+    expect(rowTokens(row)).not.toContain("p-4");
+    expect(row.querySelectorAll(".w-12.h-12")).toHaveLength(1);
+    expect(textLinesInRow(row)).toBe(2);
+  });
+
+  it('variant="playlist" mirrors PlaylistTrackList rows: p-2 pb-3 + 40px (w-10 h-10) tile, no card background, 60px pitch', () => {
+    const { container } = render(
+      <SkeletonRowList rows={1} variant="playlist" />,
+    );
+    const row = container.querySelector(
+      '[data-testid="skeleton-row"]',
+    ) as HTMLElement;
+    expect(rowTokens(row)).toContain("p-2");
+    expect(rowTokens(row)).toContain("pb-3");
+    expect(rowTokens(row)).toContain("gap-4");
+    expect(rowTokens(row)).not.toContain("bg-[#F8F9FA]");
+    expect(row.querySelectorAll(".w-10.h-10")).toHaveLength(1);
+    expect(textLinesInRow(row)).toBe(2);
   });
 });
 

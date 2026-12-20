@@ -11,6 +11,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { OptionDropdown } from "../../components/OptionDropdown";
 import { Skeleton } from "../../components/Skeleton";
+import { SkeletonTransition } from "../../components/SkeletonTransition";
 import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
@@ -214,9 +215,6 @@ const PROGRESS_TRACK_CLASS =
   "h-1.5 w-full rounded-full bg-gray-200 dark:bg-[#2a2b2f] overflow-hidden";
 const PROGRESS_FILL_CLASS =
   "h-full bg-brand-primary transition-all duration-200";
-
-/** Skeleton rows while the first folder list read is in flight. */
-const SCOPE_LOADING_ROWS = 2;
 
 /**
  * The shared dropdown, narrowed to fit a 3-column grid cell.
@@ -608,42 +606,49 @@ export function SkipSegmentsSection(): React.JSX.Element {
               </span>
 
               <div className="shrink-0">
-                {!isHydrated && scopeFolders.length === 0 ? (
-                  // The roots hydrate after boot, so an empty list at this
-                  // moment is not proof that there is nothing to scan: showing
-                  // "no folders" would be a claim the data has not earned yet.
-                  <div className="flex flex-col gap-1.5 items-end">
-                    {Array.from({ length: SCOPE_LOADING_ROWS }).map(
-                      (_value, index) => (
-                        <Skeleton key={index} className="h-4 w-32 rounded" />
-                      ),
-                    )}
-                  </div>
-                ) : scopeFolders.length === 0 ? (
-                  <p className="text-sm text-gray-500 dark:text-gray-400 max-w-[220px] text-right">
-                    {t("skip_segments.chapter_scan.no_folders")}
-                  </p>
-                ) : (
-                  <div data-testid={SCOPE_SELECT_TESTID}>
-                    <OptionDropdown
-                      ariaLabel={t("skip_segments.chapter_scan.folder")}
-                      value={selectedFolderId ?? ""}
-                      options={[
-                        {
-                          value: "",
-                          label: t("skip_segments.chapter_scan.none"),
-                        },
-                        ...scopeFolders.map((folder) => ({
-                          value: folder.id,
-                          label: folder.name,
-                        })),
-                      ]}
-                      triggerClassName={SCOPE_DROPDOWN_TRIGGER_CLASS}
-                      menuClassName={SCOPE_DROPDOWN_MENU_CLASS}
-                      onChange={chooseFolder}
-                    />
-                  </div>
-                )}
+                <SkeletonTransition
+                  loading={!isHydrated && scopeFolders.length === 0}
+                  skeletonClassName="flex items-center justify-end"
+                  data-testid="skip-scope-transition"
+                  skeleton={
+                    // The roots hydrate after boot, so an empty list at this
+                    // moment is not proof that there is nothing to scan: showing
+                    // "no folders" would be a claim the data has not earned yet.
+                    // Bar matches the real dropdown trigger (w-[180px] h-7).
+                    <div
+                      aria-hidden="true"
+                      className="flex items-center justify-end"
+                    >
+                      <Skeleton className="h-7 w-[180px] rounded-lg" />
+                    </div>
+                  }
+                >
+                  {scopeFolders.length === 0 ? (
+                    <p className="text-sm text-gray-500 dark:text-gray-400 max-w-[220px] text-right">
+                      {t("skip_segments.chapter_scan.no_folders")}
+                    </p>
+                  ) : (
+                    <div data-testid={SCOPE_SELECT_TESTID}>
+                      <OptionDropdown
+                        ariaLabel={t("skip_segments.chapter_scan.folder")}
+                        value={selectedFolderId ?? ""}
+                        options={[
+                          {
+                            value: "",
+                            label: t("skip_segments.chapter_scan.none"),
+                          },
+                          ...scopeFolders.map((folder) => ({
+                            value: folder.id,
+                            label: folder.name,
+                          })),
+                        ]}
+                        triggerClassName={SCOPE_DROPDOWN_TRIGGER_CLASS}
+                        menuClassName={SCOPE_DROPDOWN_MENU_CLASS}
+                        onChange={chooseFolder}
+                      />
+                    </div>
+                  )}
+                </SkeletonTransition>
               </div>
             </div>
 

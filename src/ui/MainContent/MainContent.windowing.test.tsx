@@ -249,6 +249,86 @@ describe("MainContent loading state (skeleton rows replace centered spinner)", (
     expect(screen.queryByText("drive.no_audio")).toBeNull();
   });
 
+  it("crossfades skeleton to the real list with no blank frame and preserves scrollTop/container", () => {
+    const queue = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    vi.stubGlobal(
+      "requestAnimationFrame",
+      vi.fn((cb: FrameRequestCallback) => {
+        const id = nextId++;
+        queue.set(id, cb);
+        return id;
+      }),
+    );
+    vi.stubGlobal(
+      "cancelAnimationFrame",
+      vi.fn((id: number) => {
+        queue.delete(id);
+      }),
+    );
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+    try {
+      const { rerender } = render(
+        <MainContent {...baseProps} isLoading={true} />,
+      );
+      const main = screen.getByTestId("main-scroll");
+      main.scrollTop = 140;
+      expect(screen.getAllByTestId("skeleton-row").length).toBeGreaterThan(0);
+
+      rerender(<MainContent {...baseProps} isLoading={false} />);
+
+      // Same scroll container, same scroll position, and BOTH layers exist
+      // during the crossfade (never a frame with neither).
+      expect(screen.getByTestId("main-scroll")).toBe(main);
+      expect(main.scrollTop).toBe(140);
+      expect(screen.getAllByTestId("song-card")).toHaveLength(3);
+      const skeletonRows = screen.getAllByTestId("skeleton-row");
+      expect(skeletonRows.length).toBeGreaterThan(0);
+      const skeletonLayer = skeletonRows[0]?.closest(
+        '[data-transition-skeleton="true"]',
+      ) as HTMLElement;
+      expect(skeletonLayer.className).toContain("absolute");
+      expect(skeletonLayer.getAttribute("aria-hidden")).toBe("true");
+      expect(
+        document.querySelector('[data-transition-phase="transitioning"]'),
+      ).not.toBeNull();
+
+      act(() => {
+        const step = (ts: number) => {
+          const batch = [...queue.entries()];
+          queue.clear();
+          for (const [, cb] of batch) cb(ts);
+        };
+        step(0);
+        step(150);
+        const contentLayer = document.querySelector(
+          '[data-transition-content="true"]',
+        ) as HTMLElement;
+        expect(Number(contentLayer.style.opacity)).toBeCloseTo(0.5, 2);
+        step(300);
+      });
+
+      expect(screen.queryAllByTestId("skeleton-row")).toHaveLength(0);
+      expect(screen.getAllByTestId("song-card")).toHaveLength(3);
+      expect(screen.getByTestId("main-scroll")).toBe(main);
+      expect(main.scrollTop).toBe(140);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("recomputes the skeleton row count on window resize (useSyncExternalStore subscription)", () => {
     const originalHeight = window.innerHeight;
     const setInnerHeight = (value: number): void => {

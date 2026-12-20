@@ -238,6 +238,19 @@ describe("TrashScreen skeleton loading", () => {
     expect(markers).not.toContain("empty");
   });
 
+  it("loading skeleton reserves the sticky header height (h-9) so rows do not jump when content arrives", async () => {
+    renderScreen();
+    await waitFor(() => {
+      expect(deferredCalls).toHaveLength(1);
+    });
+    const placeholder = screen.getByTestId("trash-header-skeleton");
+    const tokens = placeholder.className.split(/\s+/);
+    expect(tokens).toContain("h-9");
+    expect(tokens).toContain("border-b");
+    expect(tokens).toContain("sticky");
+    expect(tokens).toContain("top-0");
+  });
+
   it("keeps the loading skeleton rows at their natural height (h-full wrapper, no flex-1, no h-full container)", async () => {
     renderScreen();
     await waitFor(() => {

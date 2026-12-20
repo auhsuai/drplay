@@ -14,6 +14,7 @@ import {
 import { formatBytes } from "../../../utils/formatBytes";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import { captureError } from "../../../utils/errorLog";
+import { SkeletonTransition } from "../../components/SkeletonTransition";
 
 const CACHE_MANAGER_MODULE = "CacheManagerModal";
 
@@ -277,24 +278,30 @@ export function CacheManagerModal({ open, onClose }: CacheManagerModalProps) {
                   {t(`cache.label.${id}`, CACHE_CATEGORY_LABELS[id])}
                 </span>
               </label>
-              <span className="w-20 h-5 shrink-0 flex items-center justify-end">
-                {sizes[id] === null ? (
+              <SkeletonTransition
+                loading={sizes[id] === null}
+                className="w-20 h-5 shrink-0 flex items-center justify-end"
+                skeletonClassName="h-full flex items-center justify-end"
+                data-testid="cache-size-transition"
+                skeleton={
                   // Skeleton bar sized to the size column (80px = w-20) inside
                   // a fixed h-5 slot (text-sm line height = 20px): the column
                   // keeps its exact width AND height in both states, so nothing
                   // visibly jumps when sizes load.
                   <span
                     data-testid="size-placeholder"
-                    className="w-20 h-3.5 rounded bg-gray-200 dark:bg-[#2a2b2f] animate-pulse"
+                    className="w-20 h-3.5 rounded bg-gray-200 dark:bg-[#2a2b2f] animate-pulse motion-reduce:animate-none"
                     role="status"
                     aria-label={t("loading")}
                   />
-                ) : (
+                }
+              >
+                {sizes[id] !== null ? (
                   <span className="w-20 text-sm leading-none text-right whitespace-nowrap text-gray-500 dark:text-gray-400">
                     {formatBytes(sizes[id])}
                   </span>
-                )}
-              </span>
+                ) : null}
+              </SkeletonTransition>
             </div>
           ))}
 

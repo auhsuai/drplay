@@ -18,6 +18,7 @@ import {
   SkeletonCardGrid,
   SkeletonRowList,
 } from "../components/Skeleton";
+import { SkeletonTransition } from "../components/SkeletonTransition";
 
 export function HomeTab({
   onPlay,
@@ -174,12 +175,19 @@ export function HomeTab({
   return (
     <main className="flex-1 bg-white dark:bg-[#0A0A0A] overflow-y-auto custom-scrollbar transition-colors duration-300">
       <div className="max-w-6xl mx-auto p-8 pb-32">
-        {recent === null ? (
-          <div data-testid="home-greeting-skeleton" className="space-y-2 mb-10">
-            <Skeleton className="h-8 w-64" />
-            <Skeleton className="h-4 w-40" />
-          </div>
-        ) : (
+        <SkeletonTransition
+          loading={recent === null}
+          data-testid="home-greeting-transition"
+          skeleton={
+            <div
+              data-testid="home-greeting-skeleton"
+              className="mb-10 mt-4 flex flex-col gap-1"
+            >
+              <Skeleton className="h-9 w-64" />
+              <Skeleton className="h-5 w-40" />
+            </div>
+          }
+        >
           <header className="mb-10 mt-4 flex flex-col gap-1">
             <h2 className="text-3xl font-bold tracking-tight text-gray-900 dark:text-white">
               {greeting}
@@ -191,116 +199,151 @@ export function HomeTab({
               {subtitle}
             </p>
           </header>
-        )}
+        </SkeletonTransition>
 
         {/* QUICK ACCESS: Sleek List View */}
-        {recent === null ? (
-          <SectionSkeleton>
-            <Skeleton className="h-4 w-32 mb-4" />
-            <SkeletonCardGrid rows={1} cols={visibleCount} />
-          </SectionSkeleton>
-        ) : quickAccess.length > 0 ? (
-          <HomeSection
-            icon={Clock}
-            title={t("home.recent_files")}
-            justifyBetween
-          >
-            <PremiumGrid
-              items={quickAccess}
-              onPlay={handleHomeSectionPlay}
-              token={token}
-              isOverlay={(_track, index) =>
-                index === visibleCount - 1 && recent.length > visibleCount
-              }
-              onOverlayClick={() => {
-                setShowFullRecent(true);
-              }}
-            />
-          </HomeSection>
-        ) : null}
+        <SkeletonTransition
+          loading={recent === null}
+          data-testid="home-recent-transition"
+          skeleton={
+            <SectionSkeleton>
+              <Skeleton className="h-5 w-32 mb-4" />
+              <SkeletonCardGrid rows={1} cols={visibleCount} />
+            </SectionSkeleton>
+          }
+        >
+          {quickAccess.length > 0 ? (
+            <HomeSection
+              icon={Clock}
+              title={t("home.recent_files")}
+              justifyBetween
+            >
+              <PremiumGrid
+                items={quickAccess}
+                onPlay={handleHomeSectionPlay}
+                token={token}
+                isOverlay={(_track, index) =>
+                  index === visibleCount - 1 &&
+                  (recent?.length ?? 0) > visibleCount
+                }
+                onOverlayClick={() => {
+                  setShowFullRecent(true);
+                }}
+              />
+            </HomeSection>
+          ) : null}
+        </SkeletonTransition>
 
         {/* RECENTLY ADDED TO DRIVE */}
-        {recentlyAdded === null ? (
-          <SectionSkeleton>
-            <Skeleton className="h-4 w-32 mb-4" />
-            <SkeletonCardGrid rows={1} cols={visibleCount} />
-          </SectionSkeleton>
-        ) : recentlyAdded.length > 0 ? (
-          <HomeSection
-            icon={PlusCircle}
-            title={t("home.recently_added")}
-            justifyBetween
-          >
-            {/* Mirror of the Recent Files overlay contract, with one
-                deliberate difference: `>=` instead of `>`. The list is
-                capped at the mirror query's limit (100), so a list exactly
-                as long as the grid (e.g. 5 == visibleCount on desktop)
-                means more files may exist behind it, and the last card must
-                open the full view. Recent Files keeps `>`: its data is an
-                unbounded local history slice. */}
-            <PremiumGrid
-              items={recentlyAddedItems}
-              onPlay={handleHomeSectionPlay}
-              token={token}
-              isOverlay={(_track, index) =>
-                index === visibleCount - 1 &&
-                recentlyAdded.length >= visibleCount
-              }
-              onOverlayClick={() => {
-                setShowFullRecentlyAdded(true);
-              }}
-            />
-          </HomeSection>
-        ) : null}
+        <SkeletonTransition
+          loading={recentlyAdded === null}
+          data-testid="home-recently-added-transition"
+          skeleton={
+            <SectionSkeleton>
+              <Skeleton className="h-5 w-32 mb-4" />
+              <SkeletonCardGrid rows={1} cols={visibleCount} />
+            </SectionSkeleton>
+          }
+        >
+          {recentlyAdded !== null && recentlyAdded.length > 0 ? (
+            <HomeSection
+              icon={PlusCircle}
+              title={t("home.recently_added")}
+              justifyBetween
+            >
+              {/* Mirror of the Recent Files overlay contract, with one
+                  deliberate difference: `>=` instead of `>`. The list is
+                  capped at the mirror query's limit (100), so a list exactly
+                  as long as the grid (e.g. 5 == visibleCount on desktop)
+                  means more files may exist behind it, and the last card must
+                  open the full view. Recent Files keeps `>`: its data is an
+                  unbounded local history slice. */}
+              <PremiumGrid
+                items={recentlyAddedItems}
+                onPlay={handleHomeSectionPlay}
+                token={token}
+                isOverlay={(_track, index) =>
+                  index === visibleCount - 1 &&
+                  recentlyAdded.length >= visibleCount
+                }
+                onOverlayClick={() => {
+                  setShowFullRecentlyAdded(true);
+                }}
+              />
+            </HomeSection>
+          ) : null}
+        </SkeletonTransition>
 
         {/* JUMP BACK IN: Most Visited Folders */}
-        {mostVisitedFolders === null ? (
-          <SectionSkeleton>
-            <Skeleton className="h-4 w-32 mb-4" />
-            <SkeletonRowList
-              rows={4}
-              variant="folder"
-              containerClassName="grid grid-cols-2 md:grid-cols-4 gap-4"
-            />
-          </SectionSkeleton>
-        ) : mostVisitedFolders.length > 0 ? (
-          <HomeSection icon={Folder} title={t("home.jump_back_in")}>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {mostVisitedFolders.map((folder) => (
-                <RecentFolderCard
-                  key={folder.id}
-                  folder={folder}
-                  onOpenFolder={onOpenFolder}
-                  isPinned={pinnedIds.has(folder.id)}
-                />
-              ))}
-            </div>
-          </HomeSection>
-        ) : null}
+        <SkeletonTransition
+          loading={mostVisitedFolders === null}
+          data-testid="home-folders-transition"
+          skeleton={
+            <SectionSkeleton>
+              <Skeleton className="h-5 w-32 mb-4" />
+              <SkeletonRowList
+                rows={4}
+                variant="recent"
+                containerClassName="grid grid-cols-2 md:grid-cols-4 gap-4"
+              />
+            </SectionSkeleton>
+          }
+        >
+          {mostVisitedFolders !== null && mostVisitedFolders.length > 0 ? (
+            <HomeSection icon={Folder} title={t("home.jump_back_in")}>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 editor-stagger-rows">
+                {mostVisitedFolders.map((folder) => (
+                  <RecentFolderCard
+                    key={folder.id}
+                    folder={folder}
+                    onOpenFolder={onOpenFolder}
+                    isPinned={pinnedIds.has(folder.id)}
+                  />
+                ))}
+              </div>
+            </HomeSection>
+          ) : null}
+        </SkeletonTransition>
 
         {/* HEAVY ROTATION */}
-        {heavy === null ? (
-          <SectionSkeleton>
-            <Skeleton className="h-4 w-32 mb-4" />
-            <SkeletonCardGrid rows={1} cols={visibleCount} />
-          </SectionSkeleton>
-        ) : heavyItems.length > 0 ? (
-          <HomeSection icon={Repeat} title={t("home.heavy_rotation")}>
-            <PremiumGrid items={heavyItems} onPlay={onPlay} token={token} />
-          </HomeSection>
-        ) : null}
+        <SkeletonTransition
+          loading={heavy === null}
+          data-testid="home-heavy-transition"
+          skeleton={
+            <SectionSkeleton>
+              <Skeleton className="h-5 w-32 mb-4" />
+              <SkeletonCardGrid rows={1} cols={visibleCount} />
+            </SectionSkeleton>
+          }
+        >
+          {heavyItems.length > 0 ? (
+            <HomeSection icon={Repeat} title={t("home.heavy_rotation")}>
+              <PremiumGrid items={heavyItems} onPlay={onPlay} token={token} />
+            </HomeSection>
+          ) : null}
+        </SkeletonTransition>
 
         {/* DISCOVER: Premium Cards */}
-        {discover === null ? (
-          <SectionSkeleton>
-            <Skeleton className="h-4 w-32 mb-4" />
-            <SkeletonCardGrid rows={1} cols={visibleCount} />
-          </SectionSkeleton>
-        ) : discoverItems.length > 0 ? (
-          <HomeSection icon={Sparkles} title={t("home.discover")}>
-            <PremiumGrid items={discoverItems} onPlay={onPlay} token={token} />
-          </HomeSection>
-        ) : null}
+        <SkeletonTransition
+          loading={discover === null}
+          data-testid="home-discover-transition"
+          skeleton={
+            <SectionSkeleton>
+              <Skeleton className="h-5 w-32 mb-4" />
+              <SkeletonCardGrid rows={1} cols={visibleCount} />
+            </SectionSkeleton>
+          }
+        >
+          {discoverItems.length > 0 ? (
+            <HomeSection icon={Sparkles} title={t("home.discover")}>
+              <PremiumGrid
+                items={discoverItems}
+                onPlay={onPlay}
+                token={token}
+              />
+            </HomeSection>
+          ) : null}
+        </SkeletonTransition>
 
         {/* Fully-empty Home: greeting alone gives a new user nothing to do. */}
         {allSectionsEmpty && (

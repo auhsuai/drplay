@@ -3,7 +3,7 @@ import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import { PremiumCard } from "./PremiumCard";
 
 const PREMIUM_GRID_CLASS =
-  "grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6";
+  "grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-6 editor-stagger-rows";
 
 export function PremiumGrid({
   items,

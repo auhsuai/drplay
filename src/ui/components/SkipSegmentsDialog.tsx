@@ -41,6 +41,7 @@ import { FolderDialogHeader } from "./FolderDialogHeader";
 import { OptionDropdown } from "./OptionDropdown";
 import { DOT_CLASS, SegmentRow } from "./SegmentRow";
 import { Skeleton } from "./Skeleton";
+import { SkeletonTransition } from "./SkeletonTransition";
 import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
@@ -532,38 +533,44 @@ export function SkipSegmentsDialog(): React.JSX.Element | null {
         />
 
         <div className="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-5">
-          {isLoading ? (
-            <div className="space-y-2">
-              {Array.from({ length: LOADING_ROWS }).map((_, index) => (
-                <Skeleton key={index} className="h-4 w-2/3 rounded" />
-              ))}
-            </div>
-          ) : segments.length === 0 ? (
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              {t("skip_segments.dialog.empty")}
-            </p>
-          ) : (
-            <div className="flex flex-col">
-              {segments.map((segment) => (
-                <SegmentRow
-                  key={segment.id}
-                  segment={segment}
-                  categoryLabel={categoryLabel(segment.category)}
-                  enabledLabel={t("skip_segments.dialog.enabled")}
-                  editLabel={t("skip_segments.dialog.edit")}
-                  deleteLabel={t("common.delete")}
-                  disabled={isBusy}
-                  suppressedByChapter={suppressedIds.has(segment.id)}
-                  suppressedLabel={t(
-                    "skip_segments.dialog.suppressed_by_chapter",
-                  )}
-                  onToggle={handleToggle}
-                  onEdit={handleStartEditing}
-                  onDelete={setDeleteTarget}
-                />
-              ))}
-            </div>
-          )}
+          <SkeletonTransition
+            loading={isLoading}
+            data-testid="skip-segments-dialog-transition"
+            skeleton={
+              <div className="space-y-2" aria-hidden="true">
+                {Array.from({ length: LOADING_ROWS }).map((_, index) => (
+                  <Skeleton key={index} className="h-4 w-2/3 rounded" />
+                ))}
+              </div>
+            }
+          >
+            {segments.length === 0 ? (
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                {t("skip_segments.dialog.empty")}
+              </p>
+            ) : (
+              <div className="flex flex-col editor-stagger-rows">
+                {segments.map((segment) => (
+                  <SegmentRow
+                    key={segment.id}
+                    segment={segment}
+                    categoryLabel={categoryLabel(segment.category)}
+                    enabledLabel={t("skip_segments.dialog.enabled")}
+                    editLabel={t("skip_segments.dialog.edit")}
+                    deleteLabel={t("common.delete")}
+                    disabled={isBusy}
+                    suppressedByChapter={suppressedIds.has(segment.id)}
+                    suppressedLabel={t(
+                      "skip_segments.dialog.suppressed_by_chapter",
+                    )}
+                    onToggle={handleToggle}
+                    onEdit={handleStartEditing}
+                    onDelete={setDeleteTarget}
+                  />
+                ))}
+              </div>
+            )}
+          </SkeletonTransition>
 
           <form
             data-testid="skip-segments-form"

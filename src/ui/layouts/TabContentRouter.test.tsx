@@ -69,6 +69,40 @@ function routerProps(
   };
 }
 
+describe("TabContentRouter shared fade/slide transition (audio-editor timing)", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("wraps non-editor tab content in the shared editor-fade-slide-in panel with the editor timing vars", async () => {
+    const { rerender } = render(
+      <TabContentRouter {...routerProps("My Drive")} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("tab-panel-transition")).toBeTruthy();
+    });
+    const drivePanel = screen.getByTestId("tab-panel-transition");
+    expect(drivePanel.className).toContain("editor-fade-slide-in");
+    expect(drivePanel.style.getPropertyValue("--editor-transition-ms")).toBe(
+      "300ms",
+    );
+    expect(
+      drivePanel.style.getPropertyValue("--editor-transition-easing"),
+    ).toBe("cubic-bezier(0.42, 0, 0.58, 1)");
+    expect(
+      drivePanel.style.getPropertyValue("--editor-enter-translate-y"),
+    ).toBe("12px");
+
+    rerender(<TabContentRouter {...routerProps("Liked")} />);
+    await waitFor(() => {
+      expect(screen.getByTestId("tab-panel-transition")).not.toBe(drivePanel);
+    });
+    expect(screen.getByTestId("tab-panel-transition").className).toContain(
+      "editor-fade-slide-in",
+    );
+  });
+});
+
 describe("TabContentRouter playlist remount (P2-13a-6)", () => {
   afterEach(() => {
     cleanup();

@@ -5,11 +5,21 @@ import {
   useRef,
   useState,
 } from "react";
+import type { CSSProperties } from "react";
 
 export const EDITOR_TAB_TRANSITION_MS = 300;
 export const EDITOR_TAB_TRANSITION_EASING = "cubic-bezier(0.42, 0, 0.58, 1)";
 export const PLAYERBAR_HEIGHT_PX = 98;
 export const EDITOR_HIDDEN_TRANSLATE_Y_PX = 12;
+
+// Shared by every non-editor tab panel and loading transition so they reuse the
+// editor's exact duration/easing/offset instead of inventing per-surface motion.
+export const EDITOR_FADE_SLIDE_CLASS = "editor-fade-slide-in";
+export const EDITOR_FADE_SLIDE_STYLE = {
+  "--editor-transition-ms": `${String(EDITOR_TAB_TRANSITION_MS)}ms`,
+  "--editor-transition-easing": EDITOR_TAB_TRANSITION_EASING,
+  "--editor-enter-translate-y": `${String(EDITOR_HIDDEN_TRANSLATE_Y_PX)}px`,
+} as CSSProperties;
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
@@ -34,9 +44,11 @@ export function easeInOutEditorTab(progress: number): number {
   return cubicBezierCoordinate(s, 0, 1);
 }
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   if (typeof window === "undefined") return false;
-  if (typeof window.matchMedia !== "function") return false;
+  // jsdom (and any host without matchMedia) cannot report a motion preference;
+  // fall back to no motion so tests/snapshots do not depend on real rAF timers.
+  if (typeof window.matchMedia !== "function") return true;
   return window.matchMedia(REDUCED_MOTION_QUERY).matches;
 }
 

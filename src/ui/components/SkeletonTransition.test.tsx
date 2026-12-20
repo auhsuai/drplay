@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  EDITOR_HIDDEN_TRANSLATE_Y_PX,
+  EDITOR_TAB_TRANSITION_MS,
+} from "../layouts/editorTabTransition";
+import { SkeletonTransition } from "./SkeletonTransition";
+
+function createFakeRaf() {
+  let nextId = 1;
+  const queue = new Map<number, FrameRequestCallback>();
+  const raf = vi.fn((cb: FrameRequestCallback) => {
+    const id = nextId++;
+    queue.set(id, cb);
+    return id;
+  });
+  const caf = vi.fn((id: number) => {
+    queue.delete(id);
+  });
+  vi.stubGlobal("requestAnimationFrame", raf);
+  vi.stubGlobal("cancelAnimationFrame", caf);
+  return {
+    raf,
+    pending: () => queue.size,
+    step(timestamp: number) {
+      const batch = [...queue.entries()];
+      queue.clear();
+      for (const [, cb] of batch) cb(timestamp);
+    },
+  };
+}
+
+function stubMatchMedia(reduced: boolean) {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: reduced && query.includes("prefers-reduced-motion"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+}
+
+function renderSwap(loading: boolean) {
+  return (
+    <SkeletonTransition
+      loading={loading}
+      skeleton={<div data-testid="sk">skeleton</div>}
+    >
+      <div data-testid="real">content</div>
+    </SkeletonTransition>
+  );
+}
+
+describe("SkeletonTransition (shared audio-editor fade/slide timing)", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("crossfades skeleton out and content in from one progress over the editor 300ms ease-in-out", () => {
+    stubMatchMedia(false);
+    const raf = createFakeRaf();
+    const { container, rerender } = render(renderSwap(true));
+
+    expect(screen.getByTestId("sk")).toBeTruthy();
+    expect(screen.queryByTestId("real")).toBeNull();
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.dataset.transitionPhase).toBe("loading");
+
+    rerender(renderSwap(false));
+
+    // No blank frame: content is mounted in the same commit the skeleton starts
+    // fading (both layers exist while phase = transitioning).
+    expect(root.dataset.transitionPhase).toBe("transitioning");
+    const content = screen.getByTestId("real").parentElement as HTMLElement;
+    const skeleton = screen
+      .getByTestId("sk")
+      .closest('[data-transition-skeleton="true"]') as HTMLElement;
+    expect(skeleton.className).toContain("absolute");
+    expect(skeleton.className).toContain("pointer-events-none");
+    expect(skeleton.getAttribute("aria-hidden")).toBe("true");
+    expect(content.style.opacity).toBe("0");
+    expect(content.style.transform).toBe(
+      `translate3d(0, ${String(-EDITOR_HIDDEN_TRANSLATE_Y_PX)}px, 0)`,
+    );
+    expect(skeleton.style.opacity).toBe("1");
+    expect(raf.pending()).toBe(1);
+
+    act(() => {
+      raf.step(0);
+    });
+    expect(content.style.opacity).toBe("0");
+    act(() => {
+      raf.step(150);
+    });
+    // ease-in-out midpoint = 0.5 → true crossfade (opacity sums to 1).
+    const mid = Number(content.style.opacity);
+    expect(mid).toBeCloseTo(0.5, 2);
+    expect(Number(skeleton.style.opacity)).toBeCloseTo(1 - mid, 2);
+    expect(parseFloat(content.style.transform.split(",")[1] ?? "")).toBeCloseTo(
+      (mid - 1) * EDITOR_HIDDEN_TRANSLATE_Y_PX,
+      1,
+    );
+
+    act(() => {
+      raf.step(EDITOR_TAB_TRANSITION_MS);
+    });
+    expect(root.dataset.transitionPhase).toBe("ready");
+    expect(screen.queryByTestId("sk")).toBeNull();
+    expect(screen.getByTestId("real")).toBeTruthy();
+    expect(raf.pending()).toBe(0);
+  });
+
+  it("snaps instantly under prefers-reduced-motion without scheduling rAF", () => {
+    stubMatchMedia(true);
+    const raf = createFakeRaf();
+    const { container, rerender } = render(renderSwap(true));
+    expect(screen.getByTestId("sk")).toBeTruthy();
+
+    rerender(renderSwap(false));
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.dataset.transitionPhase).toBe("ready");
+    expect(screen.queryByTestId("sk")).toBeNull();
+    expect(screen.getByTestId("real")).toBeTruthy();
+    expect(raf.raf).not.toHaveBeenCalled();
+  });
+
+  it("aborts a running fade cleanly when loading flips back true and restarts on next load", () => {
+    stubMatchMedia(false);
+    const raf = createFakeRaf();
+    const { container, rerender } = render(renderSwap(true));
+    rerender(renderSwap(false));
+    act(() => {
+      raf.step(0);
+      raf.step(100);
+    });
+    expect(raf.pending()).toBe(1);
+
+    rerender(renderSwap(true));
+
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.dataset.transitionPhase).toBe("loading");
+    expect(screen.getByTestId("sk")).toBeTruthy();
+    expect(screen.queryByTestId("real")).toBeNull();
+    expect(raf.pending()).toBe(0);
+
+    rerender(renderSwap(false));
+    expect(root.dataset.transitionPhase).toBe("transitioning");
+    expect(raf.pending()).toBe(1);
+    act(() => {
+      raf.step(0);
+      raf.step(EDITOR_TAB_TRANSITION_MS);
+    });
+    expect(root.dataset.transitionPhase).toBe("ready");
+    expect(screen.queryByTestId("sk")).toBeNull();
+  });
+
+  it("initial render with loading=false shows only content (no transition)", () => {
+    stubMatchMedia(false);
+    const raf = createFakeRaf();
+    const { container } = render(renderSwap(false));
+    expect(
+      (container.firstElementChild as HTMLElement).dataset.transitionPhase,
+    ).toBe("ready");
+    expect(screen.queryByTestId("sk")).toBeNull();
+    expect(raf.raf).not.toHaveBeenCalled();
+  });
+});

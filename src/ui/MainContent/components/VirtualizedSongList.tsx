@@ -13,10 +13,12 @@ import { canActOnSharedItem } from "../../../utils/rootPermissions";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import { SongCard } from "./SongCard";
 
-// Estimated height of one virtualized row: SongCard (~80px) + pb-3 wrapper (12px).
+// Estimated height of one virtualized row: SongCard (48px icon + p-3 24px = 72px)
+// + pb-3 wrapper (12px) = 84px, matching SkeletonRowList's 72px + gap-3 pitch so
+// the skeleton→list crossfade has no per-row shift.
 // Must match the real rendered height or the virtualizer miscalculates scroll
 // offsets and scrollToIndex jumps to the wrong position.
-const ROW_ESTIMATED_SIZE_PX = 92;
+const ROW_ESTIMATED_SIZE_PX = 84;
 
 // PageUp/PageDown step. No viewport height is available here; 10 rows is a
 // screenful, same step QueueList uses.

@@ -14,6 +14,7 @@ import { copyToClipboard } from "../../../utils/copyToClipboard";
 import { showErrorToast } from "../../../utils/simpleToast";
 import { ChevronDown, ChevronRight, ScrollText } from "lucide-react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { SkeletonTransition } from "../../components/SkeletonTransition";
 import {
   SETTINGS_GROUP_CLASS,
   SETTINGS_ROW_CLASS,
@@ -265,72 +266,78 @@ export function ErrorLogSection() {
       )}
 
       <div className="max-h-80 overflow-y-auto">
-        {loading ? (
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            {t("loading")}
-          </p>
-        ) : logList.length === 0 ? (
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            {t("settings.error_log_empty")}
-          </p>
-        ) : selectedDate === null ? (
-          <div className="flex flex-col gap-3">
-            {groupLogsByDate(logList).map((group) => {
-              const isOpen = isDayExpanded(group.dateKey);
-              return (
-                <button
-                  key={group.dateKey}
-                  onClick={() => {
-                    setSelectedDate(group.dateKey);
-                  }}
-                  // A day row IS a disclosure, so it says so: the arrow next to
-                  // the count is the visual, `aria-expanded` is the fact.
-                  aria-expanded={isOpen}
-                  // The shared row inset lives in SETTINGS_ROW_CLASS; this card
-                  // therefore does NOT repeat `px-3`, so its border sits on the
-                  // column edge while its text joins the same 12px axis as
-                  // every other Settings row.
-                  className={`${SETTINGS_ROW_CLASS} w-full text-left py-2.5 rounded-lg bg-white dark:bg-[#1a1b1e] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] border border-gray-200 dark:border-[#2a2b2f] transition-all`}
-                >
-                  <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
-                    {group.dateKey}
-                  </span>
-                  <span className="flex items-center gap-2 shrink-0">
-                    {/* A day that exists logged at least one error, so the count
-                        wears the error level tokens, not the neutral grey pill. */}
-                    <span
-                      data-testid="error-day-count-badge"
-                      className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${LEVEL_BADGE.error}`}
-                    >
-                      {t("settings.error_log_count", {
-                        count: group.entries.length,
-                      })}
+        <SkeletonTransition
+          loading={loading}
+          data-testid="error-log-transition"
+          skeleton={
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {t("loading")}
+            </p>
+          }
+        >
+          {logList.length === 0 ? (
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {t("settings.error_log_empty")}
+            </p>
+          ) : selectedDate === null ? (
+            <div className="flex flex-col gap-3">
+              {groupLogsByDate(logList).map((group) => {
+                const isOpen = isDayExpanded(group.dateKey);
+                return (
+                  <button
+                    key={group.dateKey}
+                    onClick={() => {
+                      setSelectedDate(group.dateKey);
+                    }}
+                    // A day row IS a disclosure, so it says so: the arrow next to
+                    // the count is the visual, `aria-expanded` is the fact.
+                    aria-expanded={isOpen}
+                    // The shared row inset lives in SETTINGS_ROW_CLASS; this card
+                    // therefore does NOT repeat `px-3`, so its border sits on the
+                    // column edge while its text joins the same 12px axis as
+                    // every other Settings row.
+                    className={`${SETTINGS_ROW_CLASS} w-full text-left py-2.5 rounded-lg bg-white dark:bg-[#1a1b1e] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] border border-gray-200 dark:border-[#2a2b2f] transition-all`}
+                  >
+                    <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+                      {group.dateKey}
                     </span>
-                    {isOpen ? (
-                      <ChevronDown
-                        aria-hidden="true"
-                        className="w-5 h-5 text-gray-400"
-                      />
-                    ) : (
-                      <ChevronRight
-                        aria-hidden="true"
-                        className="w-5 h-5 text-gray-400"
-                      />
-                    )}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="flex flex-col gap-3 select-text">
-            {groupLogsByDate(logList)
-              .find((g) => g.dateKey === selectedDate)
-              ?.entries.map((entry) => (
-                <LogEntryCard key={entry.id} entry={entry} />
-              ))}
-          </div>
-        )}
+                    <span className="flex items-center gap-2 shrink-0">
+                      {/* A day that exists logged at least one error, so the count
+                        wears the error level tokens, not the neutral grey pill. */}
+                      <span
+                        data-testid="error-day-count-badge"
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${LEVEL_BADGE.error}`}
+                      >
+                        {t("settings.error_log_count", {
+                          count: group.entries.length,
+                        })}
+                      </span>
+                      {isOpen ? (
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="w-5 h-5 text-gray-400"
+                        />
+                      ) : (
+                        <ChevronRight
+                          aria-hidden="true"
+                          className="w-5 h-5 text-gray-400"
+                        />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-3 select-text">
+              {groupLogsByDate(logList)
+                .find((g) => g.dateKey === selectedDate)
+                ?.entries.map((entry) => (
+                  <LogEntryCard key={entry.id} entry={entry} />
+                ))}
+            </div>
+          )}
+        </SkeletonTransition>
       </div>
 
       <ConfirmDialog

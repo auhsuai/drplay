@@ -79,15 +79,11 @@ export function SkeletonCardGrid({
   return (
     <div className={`${CARD_GRID_CLASS} ${className}`} aria-hidden="true">
       {Array.from({ length: rows * cols }).map((_, i) => (
-        <div
-          key={i}
-          data-testid="skeleton-card"
-          className="flex flex-col gap-4"
-        >
-          <Skeleton className="aspect-square w-full rounded-2xl" />
-          <div className="space-y-1.5">
-            <Skeleton className="h-3.5 w-full rounded" />
-            <Skeleton className="h-3 w-2/3 rounded" />
+        <div key={i} data-testid="skeleton-card" className="flex flex-col">
+          <Skeleton className="aspect-square w-full rounded-2xl mb-4" />
+          <div className="px-1">
+            <Skeleton className="h-5 w-full rounded mb-1" />
+            <Skeleton className="h-4 w-2/3 rounded" />
           </div>
         </div>
       ))}
@@ -95,7 +91,8 @@ export function SkeletonCardGrid({
   );
 }
 
-export type SkeletonRowVariant = "audio" | "folder" | "trash";
+export type SkeletonRowVariant =
+  "audio" | "folder" | "recent" | "trash" | "playlist";
 
 export interface SkeletonRowListProps {
   rows?: number;
@@ -130,8 +127,13 @@ const ROW_CLASS: Record<SkeletonRowVariant, string> = {
     "flex items-center gap-4 p-3 bg-[#F8F9FA] dark:bg-[#202124] rounded-xl",
   folder:
     "flex items-center gap-4 p-4 bg-[#F8F9FA] dark:bg-[#202124] rounded-xl",
+  // HomeTab Jump Back In mirrors RecentFolderCard (p-3.5 rounded-2xl, 76px).
+  recent:
+    "flex items-center gap-4 p-3.5 bg-[#F8F9FA] dark:bg-[#202124] rounded-2xl",
   trash:
     "flex items-center gap-3 h-12 px-3 border-b border-gray-200 dark:border-[#2A2A2A]",
+  // PlaylistTrackList row: p-2 pb-3 (8+12) + 40px tile = 60px pitch.
+  playlist: "flex items-center gap-4 p-2 pb-3 rounded-lg",
 };
 
 // Icon boxes: SongCard/FolderCard/JumpBackIn use 48px (w-12 h-12),
@@ -145,7 +147,11 @@ const ROW_ICON_CLASS: Record<SkeletonRowVariant, string> = {
   audio: "w-12 h-12 rounded-lg shrink-0 ring-1 ring-black/5 dark:ring-white/10",
   folder:
     "w-12 h-12 rounded-lg shrink-0 ring-1 ring-black/5 dark:ring-white/10",
+  recent:
+    "w-12 h-12 rounded-lg shrink-0 ring-1 ring-black/5 dark:ring-white/10",
   trash: "w-8 h-8 rounded-lg shrink-0 ring-1 ring-black/5 dark:ring-white/10",
+  playlist:
+    "w-10 h-10 rounded-md shrink-0 ring-1 ring-black/5 dark:ring-white/10",
 };
 
 // Title line maps to the real text size (15px → h-4, 14px → h-3.5); sub line
@@ -153,7 +159,9 @@ const ROW_ICON_CLASS: Record<SkeletonRowVariant, string> = {
 const TITLE_LINE_CLASS: Record<SkeletonRowVariant, string> = {
   audio: "h-4 w-3/4 rounded",
   folder: "h-4 w-3/4 rounded",
+  recent: "h-4 w-3/4 rounded",
   trash: "h-3.5 w-1/2 rounded",
+  playlist: "h-4 w-1/2 rounded",
 };
 
 export function SkeletonRowList({

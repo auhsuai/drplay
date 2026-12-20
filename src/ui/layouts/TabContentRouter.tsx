@@ -8,6 +8,8 @@ import { getActiveAccountId } from "../../utils/activeAccount";
 import { writeScopedValue } from "../../utils/accountScopedStorage";
 import { SORT_OPTION_KEY } from "../../utils/storageKeys";
 import {
+  EDITOR_FADE_SLIDE_CLASS,
+  EDITOR_FADE_SLIDE_STYLE,
   EDITOR_HIDDEN_TRANSLATE_Y_PX,
   useEditorTabTransitionContext,
 } from "./editorTabTransition";
@@ -177,8 +179,11 @@ export function TabContentRouter({
           rotates on every refresh and would remount constantly. */}
       <div
         className={
-          activeTab === TABS.home ? "flex-1 min-h-0 flex flex-col" : "hidden"
+          activeTab === TABS.home
+            ? `flex-1 min-h-0 flex flex-col ${EDITOR_FADE_SLIDE_CLASS}`
+            : "hidden"
         }
+        style={activeTab === TABS.home ? EDITOR_FADE_SLIDE_STYLE : undefined}
       >
         <React.Suspense fallback={tabLoadingFallback}>
           <HomeTab
@@ -200,84 +205,91 @@ export function TabContentRouter({
         </React.Suspense>
       </div>
       {activeTab !== TABS.home && activeTab !== TABS.audioEditor ? (
-        <React.Suspense fallback={tabLoadingFallback}>
-          {activeTab === TABS.myDrive ? (
-            <MainContent
-              activeTab={activeTab}
-              onPlay={onPlayTrack}
-              isLoading={isLoading}
-              onOpenFolder={onOpenFolder}
-              onBack={onBack}
-              hasHistory={hasHistory}
-              folderHistory={folderHistory}
-              currentFolderName={currentFolderName}
-              currentFolderId={currentFolderId}
-              onBreadcrumbClick={onBreadcrumbClick}
-              token={token}
-              currentTrack={currentTrack}
-              isPlaying={isPlaying}
-              highlightedFileId={highlightedFileId}
-              onRefresh={() => {
-                /* No-op, sync runs in background */
-              }}
-              onRemoveItem={() => {
-                /* useLiveQuery handles UI updates automatically now */
-              }}
-              sortOption={sortOption}
-              isNowPlayingOpen={isNowPlayingOpen}
-              onSortChange={(val) => {
-                setSortOption(val);
-                writeScopedValue(
-                  SORT_OPTION_KEY,
-                  val,
-                  getActiveAccountId(),
-                  "sort-write",
-                  "App",
-                );
-              }}
-            />
-          ) : activeTab === TABS.likedSongs ? (
-            <LikedSongs
-              onPlay={(t: Track, c: Track[]) => {
-                onPlayTrack(t, c);
-              }}
-              currentTrack={currentTrack}
-            />
-          ) : activeTab.startsWith("playlist_") ? (
-            <PlaylistView
-              // Remount per playlist: playlist A → B must not keep A's header/
-              // tracks on screen (or let A's late load overwrite B's state).
-              key={activeTab}
-              playlistId={activeTab.replace("playlist_", "")}
-              onPlay={(t: Track, c?: Track[]) => {
-                onPlayTrack(t, c);
-              }}
-              currentTrack={currentTrack}
-            />
-          ) : activeTab === TABS.settings ? (
-            <SettingsTab
-              theme={theme}
-              setTheme={setTheme}
-              minimizeToTray={minimizeToTray}
-              setMinimizeToTray={setMinimizeToTray}
-              setShowFolderSelection={setShowFolderSelection}
-              setShowTrashScreen={setShowTrashScreen}
-              configSync={configSync}
-              onRetryConfigSync={onRetryConfigSync}
-              onConnectGoogle={onConnectGoogle}
-              onConnectTelegramSuccess={onConnectTelegramSuccess}
-              onDisconnectGoogle={onDisconnectGoogle}
-              onDisconnectTelegram={onDisconnectTelegram}
-              onSwitchActiveAccount={onSwitchActiveAccount}
-            />
-          ) : (
-            <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto flex items-center justify-center transition-colors duration-300">
-              <h1 className="text-2xl text-gray-500">
-                {t("common.coming_soon")}: {activeTab}
-              </h1>
-            </main>
-          )}
-        </React.Suspense>
+        <div
+          key={activeTab}
+          data-testid="tab-panel-transition"
+          className={`flex-1 min-h-0 flex flex-col ${EDITOR_FADE_SLIDE_CLASS}`}
+          style={EDITOR_FADE_SLIDE_STYLE}
+        >
+          <React.Suspense fallback={tabLoadingFallback}>
+            {activeTab === TABS.myDrive ? (
+              <MainContent
+                activeTab={activeTab}
+                onPlay={onPlayTrack}
+                isLoading={isLoading}
+                onOpenFolder={onOpenFolder}
+                onBack={onBack}
+                hasHistory={hasHistory}
+                folderHistory={folderHistory}
+                currentFolderName={currentFolderName}
+                currentFolderId={currentFolderId}
+                onBreadcrumbClick={onBreadcrumbClick}
+                token={token}
+                currentTrack={currentTrack}
+                isPlaying={isPlaying}
+                highlightedFileId={highlightedFileId}
+                onRefresh={() => {
+                  /* No-op, sync runs in background */
+                }}
+                onRemoveItem={() => {
+                  /* useLiveQuery handles UI updates automatically now */
+                }}
+                sortOption={sortOption}
+                isNowPlayingOpen={isNowPlayingOpen}
+                onSortChange={(val) => {
+                  setSortOption(val);
+                  writeScopedValue(
+                    SORT_OPTION_KEY,
+                    val,
+                    getActiveAccountId(),
+                    "sort-write",
+                    "App",
+                  );
+                }}
+              />
+            ) : activeTab === TABS.likedSongs ? (
+              <LikedSongs
+                onPlay={(t: Track, c: Track[]) => {
+                  onPlayTrack(t, c);
+                }}
+                currentTrack={currentTrack}
+              />
+            ) : activeTab.startsWith("playlist_") ? (
+              <PlaylistView
+                // Remount per playlist: playlist A → B must not keep A's header/
+                // tracks on screen (or let A's late load overwrite B's state).
+                key={activeTab}
+                playlistId={activeTab.replace("playlist_", "")}
+                onPlay={(t: Track, c?: Track[]) => {
+                  onPlayTrack(t, c);
+                }}
+                currentTrack={currentTrack}
+              />
+            ) : activeTab === TABS.settings ? (
+              <SettingsTab
+                theme={theme}
+                setTheme={setTheme}
+                minimizeToTray={minimizeToTray}
+                setMinimizeToTray={setMinimizeToTray}
+                setShowFolderSelection={setShowFolderSelection}
+                setShowTrashScreen={setShowTrashScreen}
+                configSync={configSync}
+                onRetryConfigSync={onRetryConfigSync}
+                onConnectGoogle={onConnectGoogle}
+                onConnectTelegramSuccess={onConnectTelegramSuccess}
+                onDisconnectGoogle={onDisconnectGoogle}
+                onDisconnectTelegram={onDisconnectTelegram}
+                onSwitchActiveAccount={onSwitchActiveAccount}
+              />
+            ) : (
+              <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto flex items-center justify-center transition-colors duration-300">
+                <h1 className="text-2xl text-gray-500">
+                  {t("common.coming_soon")}: {activeTab}
+                </h1>
+              </main>
+            )}
+          </React.Suspense>
+        </div>
       ) : null}
       {showEditor ? (
         <div

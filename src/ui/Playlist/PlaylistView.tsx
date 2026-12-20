@@ -8,7 +8,8 @@ import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { showErrorToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
-import { SkeletonRowList } from "../components/Skeleton";
+import { Skeleton, SkeletonRowList } from "../components/Skeleton";
+import { SkeletonTransition } from "../components/SkeletonTransition";
 import { PLAYLIST_VIEW_MODULE, usePlaylistData } from "./usePlaylistData";
 import { usePlaylistSelection } from "./usePlaylistSelection";
 import { usePlaylistArrange } from "./usePlaylistArrange";
@@ -29,6 +30,42 @@ interface PlaylistViewProps {
   playlistId: string;
   onPlay: (track: Track, contextQueue?: Track[]) => void;
   currentTrack?: Track | null;
+}
+
+// Loading skeleton mirrors the loaded header geometry (px-8 pt-20 pb-8, 192px
+// cover, 20px/48px/20px title stack) and PlaylistTrackList's 60px row pitch so
+// the skeleton→content crossfade has no layout shift.
+function PlaylistLoadingSkeleton({
+  label,
+}: {
+  label: string;
+}): React.JSX.Element {
+  return (
+    <div
+      role="status"
+      aria-label={label}
+      className="flex-1 flex flex-col min-h-0"
+    >
+      <div
+        aria-hidden="true"
+        className="relative z-10 px-8 pt-20 pb-8 flex items-end gap-6 flex-shrink-0"
+      >
+        <Skeleton className="w-48 h-48 rounded-xl shrink-0" />
+        <div className="flex-1 pb-2">
+          <Skeleton className="h-5 w-24 rounded mb-2" />
+          <Skeleton className="h-12 w-64 rounded mb-6" />
+          <Skeleton className="h-5 w-20 rounded" />
+        </div>
+      </div>
+      <div aria-hidden="true" className="px-8 pb-24 flex-1 min-h-0">
+        <SkeletonRowList
+          rows={8}
+          variant="playlist"
+          containerClassName="flex flex-col"
+        />
+      </div>
+    </div>
+  );
 }
 
 export function PlaylistView({
@@ -138,16 +175,7 @@ export function PlaylistView({
     overscan: 3,
   });
 
-  if (!playlist) {
-    if (!isLoadSettled) {
-      return (
-        <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto flex flex-col relative transition-colors duration-300">
-          <div className="px-8 pt-8 pb-24 flex-1 min-h-0">
-            <SkeletonRowList variant="audio" />
-          </div>
-        </main>
-      );
-    }
+  if (!playlist && isLoadSettled) {
     return (
       <main className="flex-1 bg-white dark:bg-[#121212] flex items-center justify-center transition-colors duration-300">
         <div className="text-center text-gray-500 dark:text-gray-400">
@@ -222,166 +250,181 @@ export function PlaylistView({
       {/* Header Gradient */}
       <div className="absolute top-0 left-0 right-0 h-80 bg-gradient-to-b from-brand-primary/40 to-transparent pointer-events-none opacity-50 dark:opacity-20" />
 
-      <div className="relative z-10 px-8 pt-20 pb-8 flex items-end gap-6 flex-shrink-0">
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => fileInputRef.current?.click()}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              fileInputRef.current?.click();
-            }
-          }}
-          className="relative w-48 h-48 rounded-xl shadow-2xl shrink-0 group overflow-hidden cursor-pointer"
-        >
-          {playlist.coverImage ? (
-            <img
-              src={playlist.coverImage}
-              className="w-full h-full object-cover"
-              alt={playlist.name}
-            />
-          ) : (
-            <div className="w-full h-full bg-gradient-to-br from-brand-primary to-[#34A853] flex items-center justify-center">
-              <Music className="w-20 h-20 text-white opacity-80" />
-            </div>
-          )}
+      <SkeletonTransition
+        loading={playlist === null}
+        className="flex-1 flex flex-col min-h-0"
+        contentClassName="flex-1 flex flex-col min-h-0"
+        skeletonClassName="flex-1 flex flex-col min-h-0"
+        data-testid="playlist-transition"
+        skeleton={<PlaylistLoadingSkeleton label={t("loading")} />}
+      >
+        {playlist !== null ? (
+          <>
+            <div className="relative z-10 px-8 pt-20 pb-8 flex items-end gap-6 flex-shrink-0">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className="relative w-48 h-48 rounded-xl shadow-2xl shrink-0 group overflow-hidden cursor-pointer"
+              >
+                {playlist.coverImage ? (
+                  <img
+                    src={playlist.coverImage}
+                    className="w-full h-full object-cover"
+                    alt={playlist.name}
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-brand-primary to-[#34A853] flex items-center justify-center">
+                    <Music className="w-20 h-20 text-white opacity-80" />
+                  </div>
+                )}
 
-          <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center transition-opacity duration-200">
-            <Camera className="w-8 h-8 text-white mb-2" />
-            <span className="text-white text-sm font-medium">
-              {t("playlist.change_cover")}
-            </span>
-          </div>
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleFileChange}
-            accept="image/*"
-            className="hidden"
-          />
-        </div>
-        <div className="flex-1 pb-2">
-          <span className="text-sm font-semibold uppercase tracking-widest text-gray-500 dark:text-gray-400">
-            {t("playlist_name")}
-          </span>
-          <h1
-            className="text-5xl font-black mt-2 mb-6 text-gray-900 dark:text-white truncate"
-            title={playlist.name}
-          >
-            {playlist.name}
-          </h1>
-          <div className="flex items-center gap-4 text-sm text-gray-600 dark:text-gray-300 font-medium">
-            <span>{t("song", { count: playlist.tracks.length })}</span>
-          </div>
-        </div>
-      </div>
-
-      <div className="px-8 pb-24 flex-1 min-h-0">
-        {tracks.length > 0 && (
-          <div className="mb-8 flex-shrink-0">
-            {selectionMode ? (
-              arrangeMode ? (
-                <div
-                  data-testid="playlist-arrange-toolbar"
-                  className="flex min-w-0 flex-col gap-2 animate-in fade-in duration-300"
+                <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center transition-opacity duration-200">
+                  <Camera className="w-8 h-8 text-white mb-2" />
+                  <span className="text-white text-sm font-medium">
+                    {t("playlist.change_cover")}
+                  </span>
+                </div>
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleFileChange}
+                  accept="image/*"
+                  className="hidden"
+                />
+              </div>
+              <div className="flex-1 pb-2">
+                <span className="text-sm font-semibold uppercase tracking-widest text-gray-500 dark:text-gray-400">
+                  {t("playlist_name")}
+                </span>
+                <h1
+                  className="text-5xl font-black mt-2 mb-6 text-gray-900 dark:text-white truncate"
+                  title={playlist.name}
                 >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={handleArrangeCancel}
-                      className="px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95"
-                    >
-                      {t("playlist.arrange_cancel")}
-                    </button>
-                    <span className="min-w-0 truncate px-2 py-1 font-semibold text-lg text-gray-900 dark:text-white">
-                      {t("playlist.arrange_mode")}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm text-gray-500 dark:text-gray-400">
-                      {t("playlist.arrange_hint")}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleArrangeDone}
-                      className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-white bg-brand-primary hover:bg-blue-600 rounded-lg transition-colors shadow-sm active:scale-95"
-                    >
-                      {t("playlist.arrange_done")}
-                    </button>
-                  </div>
+                  {playlist.name}
+                </h1>
+                <div className="flex items-center gap-4 text-sm text-gray-600 dark:text-gray-300 font-medium">
+                  <span>{t("song", { count: playlist.tracks.length })}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-8 pb-24 flex-1 min-h-0">
+              {tracks.length > 0 && (
+                <div className="mb-8 flex-shrink-0">
+                  {selectionMode ? (
+                    arrangeMode ? (
+                      <div
+                        data-testid="playlist-arrange-toolbar"
+                        className="flex min-w-0 flex-col gap-2 animate-in fade-in duration-300"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleArrangeCancel}
+                            className="px-3 py-1.5 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95"
+                          >
+                            {t("playlist.arrange_cancel")}
+                          </button>
+                          <span className="min-w-0 truncate px-2 py-1 font-semibold text-lg text-gray-900 dark:text-white">
+                            {t("playlist.arrange_mode")}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-sm text-gray-500 dark:text-gray-400">
+                            {t("playlist.arrange_hint")}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleArrangeDone}
+                            className="flex items-center gap-2 px-3 py-1.5 text-sm font-medium text-white bg-brand-primary hover:bg-blue-600 rounded-lg transition-colors shadow-sm active:scale-95"
+                          >
+                            {t("playlist.arrange_done")}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <QueueSelectionToolbar
+                        selectedCount={selected.size}
+                        allSelected={allSelected}
+                        onToggleSelectAll={toggleSelectAll}
+                        onRemove={() => {
+                          void handleBulkRemove();
+                        }}
+                        onExit={exitSelection}
+                        removeLabel={t("remove_from_playlist")}
+                        onArrange={enterArrangeMode}
+                        arrangeLabel={t("playlist.arrange")}
+                      />
+                    )
+                  ) : (
+                    <div className="flex items-center gap-3">
+                      <button
+                        onClick={() => {
+                          const first = tracks[0];
+                          if (first === undefined) return;
+                          onPlay(first, tracks);
+                        }}
+                        className="w-14 h-14 bg-brand-primary rounded-full flex items-center justify-center text-white hover:scale-105 hover:bg-blue-600 transition-all shadow-lg"
+                        aria-label={t("player.play")}
+                      >
+                        <Play className="w-7 h-7 fill-current ml-1" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          enterSelection();
+                        }}
+                        className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95"
+                      >
+                        <SquareCheckBig className="w-4 h-4" />
+                        <span>{t("playlist.select")}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {tracks.length === 0 ? (
+                <div className="text-center py-20 text-gray-500">
+                  <Music className="w-16 h-16 mx-auto mb-4 opacity-20" />
+                  <h3 className="text-xl font-medium text-gray-700 dark:text-gray-300">
+                    {t("playlist.empty_state_title")}
+                  </h3>
+                  <p className="mt-2 text-sm">
+                    {t("playlist.empty_state_subtitle")}
+                  </p>
                 </div>
               ) : (
-                <QueueSelectionToolbar
-                  selectedCount={selected.size}
-                  allSelected={allSelected}
-                  onToggleSelectAll={toggleSelectAll}
-                  onRemove={() => {
-                    void handleBulkRemove();
-                  }}
-                  onExit={exitSelection}
-                  removeLabel={t("remove_from_playlist")}
-                  onArrange={enterArrangeMode}
-                  arrangeLabel={t("playlist.arrange")}
+                <PlaylistTrackList
+                  tracks={tracks}
+                  virtualItems={rowVirtualizer.getVirtualItems()}
+                  totalSize={rowVirtualizer.getTotalSize()}
+                  listRef={listRef}
+                  arrangeMode={arrangeMode}
+                  dragPreview={dragPreview}
+                  suppressRowClickRef={suppressRowClickRef}
+                  selectionMode={selectionMode}
+                  selected={selected}
+                  currentTrack={currentTrack}
+                  onPlay={onPlay}
+                  toggleSelected={toggleSelected}
+                  onSelectionClick={handleSelectionClick}
+                  handleRowPointerDown={handleRowPointerDown}
+                  removeTrackById={removeTrackById}
+                  enterSelection={enterSelection}
                 />
-              )
-            ) : (
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={() => {
-                    const first = tracks[0];
-                    if (first === undefined) return;
-                    onPlay(first, tracks);
-                  }}
-                  className="w-14 h-14 bg-brand-primary rounded-full flex items-center justify-center text-white hover:scale-105 hover:bg-blue-600 transition-all shadow-lg"
-                  aria-label={t("player.play")}
-                >
-                  <Play className="w-7 h-7 fill-current ml-1" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    enterSelection();
-                  }}
-                  className="flex items-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-[#1a1b1e] hover:bg-gray-50 dark:hover:bg-[#25262a] rounded-lg transition-colors shadow-sm active:scale-95"
-                >
-                  <SquareCheckBig className="w-4 h-4" />
-                  <span>{t("playlist.select")}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {tracks.length === 0 ? (
-          <div className="text-center py-20 text-gray-500">
-            <Music className="w-16 h-16 mx-auto mb-4 opacity-20" />
-            <h3 className="text-xl font-medium text-gray-700 dark:text-gray-300">
-              {t("playlist.empty_state_title")}
-            </h3>
-            <p className="mt-2 text-sm">{t("playlist.empty_state_subtitle")}</p>
-          </div>
-        ) : (
-          <PlaylistTrackList
-            tracks={tracks}
-            virtualItems={rowVirtualizer.getVirtualItems()}
-            totalSize={rowVirtualizer.getTotalSize()}
-            listRef={listRef}
-            arrangeMode={arrangeMode}
-            dragPreview={dragPreview}
-            suppressRowClickRef={suppressRowClickRef}
-            selectionMode={selectionMode}
-            selected={selected}
-            currentTrack={currentTrack}
-            onPlay={onPlay}
-            toggleSelected={toggleSelected}
-            onSelectionClick={handleSelectionClick}
-            handleRowPointerDown={handleRowPointerDown}
-            removeTrackById={removeTrackById}
-            enterSelection={enterSelection}
-          />
-        )}
-      </div>
+              )}
+            </div>
+          </>
+        ) : null}
+      </SkeletonTransition>
 
       {isCropperOpen && selectedImage && (
         <ImageCropperModal

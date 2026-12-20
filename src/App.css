@@ -218,3 +218,61 @@ html.drplay-cursor-hidden,
 html.drplay-cursor-hidden * {
   cursor: none !important;
 }
+
+/* Shared tab / skeleton→content motion. Mirrors editorTabTransition.ts
+   (300ms cubic-bezier(0.42, 0, 0.58, 1), 12px translate) via the CSS vars set
+   from EDITOR_FADE_SLIDE_STYLE so every surface uses the same timing. */
+@keyframes editorFadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(
+      0,
+      calc(-1 * var(--editor-enter-translate-y, 12px)),
+      0
+    );
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+.editor-fade-slide-in {
+  animation: editorFadeSlideIn var(--editor-transition-ms, 300ms)
+    var(--editor-transition-easing, cubic-bezier(0.42, 0, 0.58, 1)) both;
+}
+/* Optional subtle per-row stagger (non-virtual lists only): same duration and
+   easing, capped at 8 rows so long lists never wait longer than ~105ms. */
+.editor-stagger-rows > * {
+  animation: editorFadeSlideIn var(--editor-transition-ms, 300ms)
+    var(--editor-transition-easing, cubic-bezier(0.42, 0, 0.58, 1)) both;
+}
+.editor-stagger-rows > :nth-child(2) {
+  animation-delay: 15ms;
+}
+.editor-stagger-rows > :nth-child(3) {
+  animation-delay: 30ms;
+}
+.editor-stagger-rows > :nth-child(4) {
+  animation-delay: 45ms;
+}
+.editor-stagger-rows > :nth-child(5) {
+  animation-delay: 60ms;
+}
+.editor-stagger-rows > :nth-child(6) {
+  animation-delay: 75ms;
+}
+.editor-stagger-rows > :nth-child(7) {
+  animation-delay: 90ms;
+}
+.editor-stagger-rows > :nth-child(8) {
+  animation-delay: 105ms;
+}
+.editor-stagger-rows > :nth-child(n + 9) {
+  animation-delay: 120ms;
+}
+@media (prefers-reduced-motion: reduce) {
+  .editor-fade-slide-in,
+  .editor-stagger-rows > * {
+    animation: none;
+  }
+}

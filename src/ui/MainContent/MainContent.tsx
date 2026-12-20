@@ -50,6 +50,7 @@ import { TelegramScanStatus } from "./components/TelegramScanStatus";
 import { RootSourceFilterBar } from "./components/RootSourceFilterBar";
 import { PaginationControls } from "./components/PaginationControls";
 import { SkeletonRowList } from "../components/Skeleton";
+import { SkeletonTransition } from "../components/SkeletonTransition";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
 import {
   searchSortToString,
@@ -824,141 +825,143 @@ export const MainContent = React.memo(function MainContent({
           {!hasSearchQuery && <TelegramScanStatus scan={telegramScan} />}
           {activeTab === TABS.settings ? (
             <div className="text-gray-500">{t("settings.coming_soon")}</div>
-          ) : isLoading ? (
+          ) : (
             // Deterministic skeleton: SkeletonRowList keeps its natural row
             // height (72px) + 12px gap and useSkeletonRows() already returns
             // enough rows to cover the region. No percentage-derived wrapper
             // and no flex-1 stretching — that relied on the WebView resolving
             // min-height:calc(100% - 140px) inside the auto-height
-            // [data-drop-region] container.
-            <div role="status" aria-label={t("loading")}>
-              <SkeletonRowList rows={skeletonRows} />
-            </div>
-          ) : isListingPending ? (
-            // The Dexie mirror has not answered for this folder yet, so
-            // `filteredItems` is empty because nothing is known — NOT because the
-            // folder holds no playable file. Rendering the empty copy here was the
-            // intermittent "No playable files in this folder." defect: on a tab
-            // remount the store's isLoadingTracks is still the `false` a previous
-            // mount left behind, while the fresh liveQuery needs at least one
-            // IndexedDB round trip (Dexie schedules the querier from
-            // setTimeout(doQuery, 0)). Same skeleton contract as `isLoading`, so
-            // the two loading windows are indistinguishable to the user.
-            <div role="status" aria-label={t("loading")}>
-              <SkeletonRowList rows={skeletonRows} />
-            </div>
-          ) : explorer.filteredItems.length === 0 ? (
-            // A search half still in flight owns this frame: the result set is
-            // unknown, so neither "no results" nor "no audio" is truthful
-            // (S-03) — one spinner instead (same markup as the one the
-            // populated branch renders, and the branches exclude each other).
-            isSearchLoading ? (
-              searchLoadingIndicator(t, "py-10")
-            ) : (
-              <div className="text-gray-500 py-10 text-center">
-                {hasSearchQuery ? (
-                  t("drive.no_search_results")
-                ) : listingError ? (
-                  <div className="flex flex-col items-center gap-3">
-                    <p className="flex items-center gap-2 text-red-500">
-                      <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
-                      {t("drive.listing_error")}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={onRefresh}
-                      className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
-                    >
-                      {t("common.retry")}
-                    </button>
-                  </div>
-                ) : telegramScan.isTelegramRoot ? (
-                  telegramScan.peerId === null ||
-                  telegramScan.phase === "done" ? (
-                    t("telegram_root.empty")
-                  ) : null
-                ) : (
-                  t("drive.no_audio")
-                )}
-              </div>
-            )
-          ) : (
-            <>
-              {/* Local hits never wait for Drive: the merged list renders right
-                away and the remaining half only keeps this single spinner
-                alive. */}
-              {isSearchLoading ? searchLoadingIndicator(t, "pb-3") : null}
-              {isSearchTruncated ? (
-                // S-05: the cap is deliberate (perf), so the counter above is NOT
-                // a total. Say so explicitly instead of letting "10 pages" read
-                // as "everything". `filteredItems.length` is the number of hits
-                // that actually arrived (the capped set).
-                <div
-                  data-testid="search-truncated-notice"
-                  role="status"
-                  className="text-gray-500 pb-3 text-center text-sm"
-                >
-                  {t("drive.results_truncated", {
-                    shown: explorer.filteredItems.length,
-                    total: searchTotalMatchesField,
-                    count: searchTotalMatchesField,
-                  })}
+            // [data-drop-region] container. isListingPending (Dexie mirror not
+            // answered yet) shares the same skeleton contract as isLoading and
+            // crossfades to the list without remounting the scroll container.
+            <SkeletonTransition
+              loading={isLoading || isListingPending}
+              data-testid="main-content-transition"
+              skeleton={
+                <div role="status" aria-label={t("loading")}>
+                  <SkeletonRowList rows={skeletonRows} />
                 </div>
-              ) : null}
-              <VirtualizedSongList
-                ref={virtualizedListRef}
-                scrollElementRef={mainRef}
-                items={displayedItems}
-                onPlay={handlePlay}
-                onOpenFolder={onOpenFolder}
-                token={token}
-                currentFolderId={currentFolderId}
-                currentFolderName={currentFolderName}
-                folderHistory={folderHistory}
-                highlightedFileId={highlightedFileId}
-                currentTrackId={currentTrack?.id}
-                isPlaying={isPlaying}
-                onRefresh={onRefresh}
-                onRemoveItem={onRemoveItem}
-                restorePosition={restoreForList}
-                onPositionChange={handlePositionChange}
-                watchProgressById={watchProgressById}
-                isSelectionMode={explorer.isSelectionMode}
-                selectedIds={explorer.selectedIds}
-                onToggleSelection={explorer.handleToggleSelection}
-                onEnableSelectionMode={explorer.handleEnableSelectionMode}
-                onSelectionClick={explorer.handleSelectionClick}
-                onBulkMoveClick={handleBulkMoveClick}
-                onBulkDeleteClick={handleBulkDeleteClick}
-                onBulkDownloadClick={handleBulkDownloadClick}
-                onBulkAddToQueueClick={handleBulkAddToQueue}
-                onBulkAddToPlaylist={handleBulkAddToPlaylist}
-                onBulkCopyClick={handleBulkCopyClick}
-                hideRowMenus={
-                  isVirtualRoot || (isTelegramForumListing && !hasSearchQuery)
-                }
-                hideRowColumns={
-                  isVirtualRoot || (isTelegramForumListing && !hasSearchQuery)
-                }
-                sharedContext={permissions.isSharedContext}
-              />
+              }
+            >
+              {explorer.filteredItems.length === 0 ? (
+                // A search half still in flight owns this frame: the result set
+                // is unknown, so neither "no results" nor "no audio" is truthful
+                // (S-03) — one spinner instead (same markup as the one the
+                // populated branch renders, and the branches exclude each other).
+                isSearchLoading ? (
+                  searchLoadingIndicator(t, "py-10")
+                ) : (
+                  <div className="text-gray-500 py-10 text-center">
+                    {hasSearchQuery ? (
+                      t("drive.no_search_results")
+                    ) : listingError ? (
+                      <div className="flex flex-col items-center gap-3">
+                        <p className="flex items-center gap-2 text-red-500">
+                          <CircleAlert
+                            className="w-4 h-4 shrink-0"
+                            aria-hidden
+                          />
+                          {t("drive.listing_error")}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onRefresh}
+                          className="px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+                        >
+                          {t("common.retry")}
+                        </button>
+                      </div>
+                    ) : telegramScan.isTelegramRoot ? (
+                      telegramScan.peerId === null ||
+                      telegramScan.phase === "done" ? (
+                        t("telegram_root.empty")
+                      ) : null
+                    ) : (
+                      t("drive.no_audio")
+                    )}
+                  </div>
+                )
+              ) : (
+                <>
+                  {/* Local hits never wait for Drive: the merged list renders right
+                    away and the remaining half only keeps this single spinner
+                    alive. */}
+                  {isSearchLoading ? searchLoadingIndicator(t, "pb-3") : null}
+                  {isSearchTruncated ? (
+                    // S-05: the cap is deliberate (perf), so the counter above is NOT
+                    // a total. Say so explicitly instead of letting "10 pages" read
+                    // as "everything". `filteredItems.length` is the number of hits
+                    // that actually arrived (the capped set).
+                    <div
+                      data-testid="search-truncated-notice"
+                      role="status"
+                      className="text-gray-500 pb-3 text-center text-sm"
+                    >
+                      {t("drive.results_truncated", {
+                        shown: explorer.filteredItems.length,
+                        total: searchTotalMatchesField,
+                        count: searchTotalMatchesField,
+                      })}
+                    </div>
+                  ) : null}
+                  <VirtualizedSongList
+                    ref={virtualizedListRef}
+                    scrollElementRef={mainRef}
+                    items={displayedItems}
+                    onPlay={handlePlay}
+                    onOpenFolder={onOpenFolder}
+                    token={token}
+                    currentFolderId={currentFolderId}
+                    currentFolderName={currentFolderName}
+                    folderHistory={folderHistory}
+                    highlightedFileId={highlightedFileId}
+                    currentTrackId={currentTrack?.id}
+                    isPlaying={isPlaying}
+                    onRefresh={onRefresh}
+                    onRemoveItem={onRemoveItem}
+                    restorePosition={restoreForList}
+                    onPositionChange={handlePositionChange}
+                    watchProgressById={watchProgressById}
+                    isSelectionMode={explorer.isSelectionMode}
+                    selectedIds={explorer.selectedIds}
+                    onToggleSelection={explorer.handleToggleSelection}
+                    onEnableSelectionMode={explorer.handleEnableSelectionMode}
+                    onSelectionClick={explorer.handleSelectionClick}
+                    onBulkMoveClick={handleBulkMoveClick}
+                    onBulkDeleteClick={handleBulkDeleteClick}
+                    onBulkDownloadClick={handleBulkDownloadClick}
+                    onBulkAddToQueueClick={handleBulkAddToQueue}
+                    onBulkAddToPlaylist={handleBulkAddToPlaylist}
+                    onBulkCopyClick={handleBulkCopyClick}
+                    hideRowMenus={
+                      isVirtualRoot ||
+                      (isTelegramForumListing && !hasSearchQuery)
+                    }
+                    hideRowColumns={
+                      isVirtualRoot ||
+                      (isTelegramForumListing && !hasSearchQuery)
+                    }
+                    sharedContext={permissions.isSharedContext}
+                  />
 
-              <div
-                data-testid="main-pagination-chrome"
-                className="sticky bottom-0 py-1 transition-opacity duration-200"
-              >
-                <PaginationControls
-                  currentPage={explorer.currentPage}
-                  totalPages={debugTotalPages ?? explorer.totalPages}
-                  setCurrentPage={explorer.setCurrentPage}
-                  onScrollTop={() =>
-                    virtualizedListRef.current?.scrollToIndex(0, {
-                      align: "start",
-                    })
-                  }
-                />
-              </div>
-            </>
+                  <div
+                    data-testid="main-pagination-chrome"
+                    className="sticky bottom-0 py-1 transition-opacity duration-200"
+                  >
+                    <PaginationControls
+                      currentPage={explorer.currentPage}
+                      totalPages={debugTotalPages ?? explorer.totalPages}
+                      setCurrentPage={explorer.setCurrentPage}
+                      onScrollTop={() =>
+                        virtualizedListRef.current?.scrollToIndex(0, {
+                          align: "start",
+                        })
+                      }
+                    />
+                  </div>
+                </>
+              )}
+            </SkeletonTransition>
           )}
         </div>
 
