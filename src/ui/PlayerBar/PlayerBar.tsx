@@ -107,16 +107,16 @@ function PlayerBarImpl({
   // listener.
 
   return (
-    <div className="h-[98px] bg-white dark:bg-[#202124] flex flex-col px-4 sm:px-6 shrink-0 z-10 transition-colors duration-300 relative border-t border-gray-200 dark:border-white/10">
+    <div className="h-[98px] bg-white dark:bg-[#202124] flex flex-col px-4 sm:px-6 shrink-0 z-10 transition-colors duration-300 relative">
       {/* Row 1: the bar's own read-out line — elapsed at the left, the shared
           rail, total at the right. It is a FLOW child now (default variant:
           `items-center`), so the bar's `px-4 sm:px-6` insets the line and the
           bar pays for the reserved height:
-            98px = 1px border-top + 18px seek row + 79px content row
+            98px = 18px seek row + 80px content row
             18px = pt-1.5 (6px top pad) + `leading-none` labels (12px line box)
-          The content row (the old bar's 80px - 1px border = 79px) therefore
-          keeps the exact height it had, so the cover, title, transport,
-          volume and More menu do not move.
+          The bar has no top border; the content row takes the remaining 80px
+          of the fixed 98px height, so the cover, title, transport, volume and
+          More menu do not move.
           `pt-1.5` (not 0) is what keeps the line off the top edge — and it is
           also the smallest pad that keeps the rail's two-sided hit area
           (`before:-inset-y-[9px]`, in-flow rail) inside the bar: rail top =

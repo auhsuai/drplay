@@ -135,11 +135,12 @@ const PRIMARY_BUTTON_CLASS =
 const SECONDARY_BUTTON_CLASS =
   "px-5 py-2.5 rounded-xl text-sm font-medium text-gray-900 dark:text-white bg-gray-100 dark:bg-[#1f2024] border border-transparent hover:bg-gray-200 dark:hover:bg-[#2a2b2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0";
 /**
- * The wipe trigger. No new colour: the amber pair is the one the "saved on this
- * device only" warning already uses, and the hover fill is the dialog's own.
+ * The wipe trigger. Destructive red pair (`text-red-500 dark:text-red-400`),
+ * the same one the app's error badges and delete actions use; the hover fill is
+ * the dialog's own.
  */
 const WIPE_BUTTON_CLASS =
-  "px-5 py-2.5 rounded-xl text-sm font-medium text-amber-600 dark:text-amber-400 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0";
+  "px-5 py-2.5 rounded-xl text-sm font-medium text-red-500 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0";
 
 /** Row copy + write target for one synced category, in the order users see it. */
 const CATEGORY_ROWS: readonly {

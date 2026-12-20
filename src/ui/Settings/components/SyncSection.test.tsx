@@ -383,6 +383,18 @@ describe("SyncSection — status line", () => {
     expect(status.className).toContain("justify-between");
     expect(status.className).toContain("items-center");
   });
+
+  it("8c. the delete-cloud action uses the app's destructive red, not amber", () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "true");
+    mount(makeState({ status: { at: 1, result: "ok" } }));
+
+    const wipeClasses = screen
+      .getByRole("button", { name: en.settings.sync_wipe_cloud })
+      .className.split(" ");
+    expect(wipeClasses).toContain("text-red-500");
+    expect(wipeClasses).toContain("dark:text-red-400");
+    expect(wipeClasses.join(" ")).not.toContain("amber");
+  });
 });
 
 describe("SyncSection — unconfigured server", () => {

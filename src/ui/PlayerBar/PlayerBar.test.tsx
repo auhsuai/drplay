@@ -2541,11 +2541,11 @@ describe("PlayerBar seek row (in-flow read-out line above the content row)", () 
     const row = contentRow(root);
     const rootClasses = root.className.split(" ");
 
-    // Height arithmetic (border-box — the root carries `border-t`):
-    //   h-[98px] = 1px border + 18px seek row + 79px content row
+    // Height arithmetic (no top border on the root):
+    //   h-[98px] = 18px seek row + 80px content row
     //   18px seek row = pt-1.5 (6px) + the labels' `leading-none` line (12px)
-    // The pre-change bar was h-20 (80px) - 1px border = 79px of content, so
-    // the cover/title/controls/volume keep the exact height they had.
+    // With the 1px top border removed, the content row grows from 79px to
+    // 80px while the bar's total height stays 98px.
     expect(rootClasses).toContain("h-[98px]");
     expect(rootClasses).not.toContain("h-20");
     expect(rootClasses).toContain("flex-col");
@@ -2679,7 +2679,7 @@ describe("PlayerBar buffering display identity (R2.1 — stale-track misattribut
 });
 
 describe("PlayerBar 3-column layout (playerbar-3-column-layout)", () => {
-  it("T1: the content ROW is the 3-column grid with a top separator on the bar root", () => {
+  it("T1: the content ROW is the 3-column grid and the bar root has no top border", () => {
     const { container } = renderPlayer();
     const root = container.firstElementChild as HTMLElement;
     const rootClasses = root.className.split(" ");
@@ -2688,7 +2688,9 @@ describe("PlayerBar 3-column layout (playerbar-3-column-layout)", () => {
     // Row 2 owns the three columns; row 1 is the seek read-out line above it.
     expect(rowClasses).toContain("grid");
     expect(rowClasses).toContain("grid-cols-[1fr_auto_1fr]");
-    expect(rootClasses).toContain("border-t");
+    expect(rootClasses).not.toContain("border-t");
+    expect(rootClasses).not.toContain("border-gray-200");
+    expect(rootClasses).not.toContain("dark:border-white/10");
     expect(rootClasses).toContain("px-4");
     expect(rootClasses).toContain("flex-col");
     expect(rootClasses).not.toContain("justify-between");
