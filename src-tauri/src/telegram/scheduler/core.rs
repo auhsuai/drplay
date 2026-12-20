@@ -737,6 +737,11 @@ impl Scheduler {
                 self.file_dc_overrides
                     .insert(entry.request.file_key.clone(), target_dc);
             }
+            // Reference refresh / CDN redirect are routing signals, not DC
+            // transport failures: requeue without AIMD or breaker penalty.
+            UploadError::FileReferenceExpired
+            | UploadError::FileReferenceInvalid
+            | UploadError::CdnRedirect { .. } => {}
             UploadError::Retryable => {
                 if let Some(state) = self.dc_states.get_mut(&dc_id) {
                     state.aimd_connections = (state.aimd_connections

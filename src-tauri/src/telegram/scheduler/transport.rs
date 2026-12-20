@@ -29,6 +29,12 @@ pub enum UploadError {
     PremiumFloodWait { seconds: u64 },
     /// `FILE_MIGRATE_X`: file lives on DC X.
     FileMigrate { dc_id: i32 },
+    /// `FILE_REFERENCE_EXPIRED`: refresh the document file_reference and retry.
+    FileReferenceExpired,
+    /// `FILE_REFERENCE_INVALID`: refresh the document file_reference and retry.
+    FileReferenceInvalid,
+    /// `upload.getFile` answered `upload.fileCdnRedirect` to CDN DC `dc_id`.
+    CdnRedirect { dc_id: i32 },
     /// Transient network/server failure (counts toward AIMD and breaker).
     Retryable,
     /// Permanent failure for this request (invalid offset, etc.).
@@ -41,6 +47,9 @@ impl std::fmt::Display for UploadError {
             Self::FloodWait { seconds } => write!(f, "FLOOD_WAIT_{seconds}"),
             Self::PremiumFloodWait { seconds } => write!(f, "FLOOD_PREMIUM_WAIT_{seconds}"),
             Self::FileMigrate { dc_id } => write!(f, "FILE_MIGRATE_{dc_id}"),
+            Self::FileReferenceExpired => write!(f, "FILE_REFERENCE_EXPIRED"),
+            Self::FileReferenceInvalid => write!(f, "FILE_REFERENCE_INVALID"),
+            Self::CdnRedirect { dc_id } => write!(f, "CDN_REDIRECT_{dc_id}"),
             Self::Retryable => write!(f, "retryable transport error"),
             Self::Fatal => write!(f, "fatal request error"),
         }

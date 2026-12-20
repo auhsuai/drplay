@@ -1741,3 +1741,37 @@ async fn fake_client_migrate_and_config_fetch_errors_are_classified() {
     assert_eq!(recorded[1].address, "10.0.0.14");
     assert!(recorded[1].media_only);
 }
+
+#[test]
+fn scheduler_requeues_file_reference_and_cdn_redirect_errors_without_penalty() {
+    let mut sched = scheduler(RuntimeLimits::default());
+    for err in [
+        UploadError::FileReferenceExpired,
+        UploadError::FileReferenceInvalid,
+        UploadError::CdnRedirect { dc_id: 203 },
+    ] {
+        let id = sched
+            .enqueue(bulk("ref", 4096, Priority::P2, MIB), 0)
+            .unwrap();
+        assert_eq!(sched.next_grant(0).unwrap().id, id);
+        assert_eq!(
+            sched.on_error(id, 10, err.clone()),
+            Ok(ErrorAction::Requeued)
+        );
+        assert_eq!(sched.aimd_connections(2), AIMD_INITIAL_CONNECTIONS);
+        assert_eq!(sched.queued_count(), 1);
+        sched.cancel(id, 10).unwrap();
+    }
+    assert_eq!(
+        UploadError::FileReferenceExpired.to_string(),
+        "FILE_REFERENCE_EXPIRED"
+    );
+    assert_eq!(
+        UploadError::FileReferenceInvalid.to_string(),
+        "FILE_REFERENCE_INVALID"
+    );
+    assert_eq!(
+        UploadError::CdnRedirect { dc_id: 203 }.to_string(),
+        "CDN_REDIRECT_203"
+    );
+}

@@ -48,8 +48,11 @@
 //!   open the breaker.
 #![allow(dead_code, unused_imports)]
 
+mod cache;
+mod cdn;
 mod config;
 mod core;
+mod file_ref;
 mod plan;
 mod transport;
 
@@ -78,6 +81,31 @@ pub use plan::{
 pub use transport::{
     BoxFut, TransportError, UploadError, UploadFileRequest, UploadTransport,
 };
+pub use cache::{
+    ByteRange, CachedFile, SparseCacheError, SparseChunkCache, MAX_SPARSE_BITMAP_BYTES,
+    SPARSE_CHUNK_SIZE_BYTES,
+};
+pub use cdn::{
+    decrypt_cdn_chunk, CdnDownloader, CdnError, CdnFileHash, CdnFileResult, CdnRedirect,
+    CdnTransport, CdnTransportError, CDN_HASH_BYTES, CDN_IV_BYTES, CDN_KEY_BYTES,
+    CDN_MAX_REUPLOAD_RETRIES, CDN_REQUEST_LIMIT_BYTES,
+};
+pub use file_ref::{
+    FileRefError, FileRefFetcher, FileRefKey, FileRefResolveError, FileRefResolver,
+    FileReference,
+};
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests_cache.rs"]
+mod tests_cache;
+
+#[cfg(test)]
+#[path = "tests_cdn.rs"]
+mod tests_cdn;
+
+#[cfg(test)]
+#[path = "tests_file_ref.rs"]
+mod tests_file_ref;

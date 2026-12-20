@@ -1592,10 +1592,12 @@ dependencies = [
 name = "drplay"
 version = "0.1.0"
 dependencies = [
+ "aes 0.9.4",
  "audio-stretch",
  "base64 0.22.1",
  "bytes",
  "cpal",
+ "ctr",
  "flacenc",
  "flate2",
  "futures-util",
