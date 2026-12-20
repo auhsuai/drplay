@@ -22,6 +22,8 @@ export type RootFolder = {
   telegramPeerId?: string;
   // Public Telegram username (for t.me links); absent for private chats.
   telegramUsername?: string;
+  // True when the Telegram chat is a forum (topics subfolders).
+  telegramForum?: boolean;
   capabilities?: RootCapabilities;
 };
 
@@ -87,6 +89,7 @@ function parseRootFolder(value: unknown): RootFolder | null {
     resourceKey,
     telegramPeerId,
     telegramUsername,
+    telegramForum,
     capabilities,
   } = value as {
     id?: unknown;
@@ -95,6 +98,7 @@ function parseRootFolder(value: unknown): RootFolder | null {
     resourceKey?: unknown;
     telegramPeerId?: unknown;
     telegramUsername?: unknown;
+    telegramForum?: unknown;
     capabilities?: unknown;
   };
   if (typeof id !== "string" || typeof name !== "string") return null;
@@ -115,6 +119,7 @@ function parseRootFolder(value: unknown): RootFolder | null {
     const trimmedUsername = telegramUsername.trim().replace(/^@/, "");
     if (trimmedUsername !== "") root.telegramUsername = trimmedUsername;
   }
+  if (typeof telegramForum === "boolean") root.telegramForum = telegramForum;
   const parsedCapabilities = parseRootCapabilities(capabilities);
   if (parsedCapabilities !== undefined) root.capabilities = parsedCapabilities;
   return root;

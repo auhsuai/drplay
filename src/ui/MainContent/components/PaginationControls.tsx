@@ -69,6 +69,7 @@ export function PaginationControls({
             <input
               ref={pageInputRef}
               type="text"
+              spellCheck={false}
               readOnly={!isEditingPage}
               value={isEditingPage ? pageInputValue : currentPage}
               aria-label={t("pagination.page")}

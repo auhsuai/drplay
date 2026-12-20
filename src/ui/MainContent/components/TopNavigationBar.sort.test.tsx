@@ -93,7 +93,9 @@ describe("TopNavigationBar toolbar (post-dropdown-removal)", () => {
 
   it("names the search input for assistive tech", () => {
     render(<TopNavigationBar {...makeProps()} />);
-    expect(screen.getByRole("textbox", { name: "Search…" })).toBeTruthy();
+    const search = screen.getByRole("textbox", { name: "Search…" });
+    expect(search).toBeTruthy();
+    expect(search.getAttribute("spellcheck")).toBe("false");
   });
 
   it("keeps the sortOption/onSortChange props accepted for call-site compatibility", () => {

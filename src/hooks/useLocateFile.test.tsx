@@ -15,16 +15,23 @@ import type { DriveFile } from "../db/db";
 import { useDriveStore } from "../store/driveStore";
 import { VIRTUAL_ROOT_ID, VIRTUAL_ROOT_NAME } from "../utils/driveConstants";
 import { ROOT_FOLDER_KEY } from "../utils/storageKeys";
+import { telegramTopicFolderId } from "../utils/telegramTrackMapping";
 
 const fetchWithAuthMock = vi.hoisted(() => vi.fn());
 const filesGetMock = vi.hoisted(() => vi.fn());
+const telegramTrackGetMock = vi.hoisted(() => vi.fn());
+const telegramTopicGetMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../utils/apiClient", () => ({
   fetchWithAuth: fetchWithAuthMock,
 }));
 
 vi.mock("../db/db", () => ({
-  db: { files: { get: filesGetMock } },
+  db: {
+    files: { get: filesGetMock },
+    telegramTracks: { get: telegramTrackGetMock },
+    telegramTopics: { get: telegramTopicGetMock },
+  },
 }));
 
 vi.mock("../utils/errorLog", () => ({
@@ -64,6 +71,8 @@ let unmountHook: (() => void) | undefined;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: [...FAKE_TIMERS_TOFAKE] });
   vi.clearAllMocks();
+  telegramTrackGetMock.mockResolvedValue(undefined);
+  telegramTopicGetMock.mockResolvedValue(undefined);
   localStorage.clear();
   setters = {
     setCurrentFolderId: vi.fn(),
@@ -639,5 +648,136 @@ describe("useLocateFile multi-root (virtual root)", () => {
       { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
     ]);
     expect(mockedFetch).not.toHaveBeenCalled();
+  });
+
+  it("Telegram forum track locate resolves the stored topicId into the topic folder and highlights there", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        {
+          id: "telegram--1001",
+          name: "TG Forum",
+          source: "telegram",
+          telegramPeerId: "-1001",
+          telegramForum: true,
+        },
+      ],
+    });
+    telegramTrackGetMock.mockResolvedValue({
+      accountId: "telegram:42",
+      peerId: "-1001",
+      messageId: 7,
+      topicId: 77,
+      title: "Song",
+    });
+    telegramTopicGetMock.mockResolvedValue({
+      accountId: "telegram:42",
+      peerId: "-1001",
+      topicId: 77,
+      title: "NHAC TET",
+      deleted: false,
+    });
+    const utils = mountLocate(null, "google-elsewhere");
+
+    await locateAndWait({ fileId: "-1001:7" });
+
+    const topicFolderId = telegramTopicFolderId("-1001", 77);
+    expect(setters.setActiveTab).toHaveBeenCalledWith("My Drive");
+    expect(setters.setCurrentFolderId).toHaveBeenCalledWith(topicFolderId);
+    expect(setters.setCurrentFolderName).toHaveBeenCalledWith("NHAC TET");
+    expect(setters.setFolderHistory).toHaveBeenCalledWith([
+      { id: "telegram--1001", name: "TG Forum" },
+    ]);
+    expect(utils.result.current.highlightedFileId).toMatchObject({
+      id: "-1001:7",
+      folderId: topicFolderId,
+    });
+    expect(telegramTrackGetMock).toHaveBeenCalledWith([
+      expect.any(String),
+      "-1001",
+      7,
+    ]);
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
+
+  it("Telegram forum track locate accepts event topicId / topic parentId and falls back to General title", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        { id: "google-root", name: "My Drive" },
+        {
+          id: "telegram--1001",
+          name: "TG Forum",
+          source: "telegram",
+          telegramPeerId: "-1001",
+          telegramForum: true,
+        },
+      ],
+    });
+    mountLocate(TOKEN, "google-elsewhere");
+
+    await locateAndWait({
+      fileId: "-1001:8",
+      parentId: telegramTopicFolderId("-1001", 1),
+    });
+
+    const generalFolderId = telegramTopicFolderId("-1001", 1);
+    expect(setters.setCurrentFolderId).toHaveBeenCalledWith(generalFolderId);
+    expect(setters.setCurrentFolderName).toHaveBeenCalledWith("General");
+    expect(setters.setFolderHistory).toHaveBeenCalledWith([
+      { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+      { id: "telegram--1001", name: "TG Forum" },
+    ]);
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
+
+  it("Telegram forum track locate uses event topicId when no DB row/topic folder parent is given", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        {
+          id: "telegram--1001",
+          name: "TG Forum",
+          source: "telegram",
+          telegramPeerId: "-1001",
+          telegramForum: true,
+        },
+      ],
+    });
+    telegramTopicGetMock.mockResolvedValue({
+      accountId: "telegram:42",
+      peerId: "-1001",
+      topicId: 5,
+      title: "CHINA",
+      deleted: false,
+    });
+    mountLocate(null, "google-elsewhere");
+
+    await locateAndWait({ fileId: "-1001:9", topicId: 5 });
+
+    expect(setters.setCurrentFolderId).toHaveBeenCalledWith(
+      telegramTopicFolderId("-1001", 5),
+    );
+    expect(setters.setCurrentFolderName).toHaveBeenCalledWith("CHINA");
+    expect(setters.setFolderHistory).toHaveBeenCalledWith([
+      { id: "telegram--1001", name: "TG Forum" },
+    ]);
+  });
+
+  it("non-forum Telegram track locate ignores topic hints and stays at the root as before", async () => {
+    useDriveStore.setState({
+      rootFolders: [
+        {
+          id: "telegram--1001",
+          name: "TG Channel",
+          source: "telegram",
+          telegramPeerId: "-1001",
+        },
+      ],
+    });
+    mountLocate(null, "google-elsewhere");
+
+    await locateAndWait({ fileId: "-1001:9", topicId: 5 });
+
+    expect(setters.setCurrentFolderId).toHaveBeenCalledWith("telegram--1001");
+    expect(setters.setCurrentFolderName).toHaveBeenCalledWith("TG Channel");
+    expect(setters.setFolderHistory).toHaveBeenCalledWith([]);
   });
 });

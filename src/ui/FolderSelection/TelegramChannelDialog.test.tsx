@@ -57,9 +57,27 @@ const onConfirm = vi.fn();
 const onCancel = vi.fn();
 
 const CHATS: TelegramChat[] = [
-  { peerId: "-1001", title: "Music Channel", kind: "channel", username: null },
-  { peerId: "-2002", title: "Friends Group", kind: "group", username: null },
-  { peerId: "-3003", title: "Mystery Chat", kind: "unknown", username: null },
+  {
+    peerId: "-1001",
+    title: "Music Channel",
+    kind: "channel",
+    username: null,
+    forum: false,
+  },
+  {
+    peerId: "-2002",
+    title: "Friends Group",
+    kind: "group",
+    username: null,
+    forum: false,
+  },
+  {
+    peerId: "-3003",
+    title: "Mystery Chat",
+    kind: "unknown",
+    username: null,
+    forum: false,
+  },
 ];
 
 beforeEach(() => {
@@ -151,6 +169,7 @@ describe("TelegramChannelDialog", () => {
     expect(screen.queryByLabelText(en.telegram_channel.alias_label)).toBeNull();
     expect(screen.queryAllByRole("textbox")).toHaveLength(1);
     expect(searchInput()).toBeTruthy();
+    expect(searchInput().getAttribute("spellcheck")).toBe("false");
     expect(confirmButton()).toBeDisabled();
     expect(listTelegramChats).toHaveBeenCalledTimes(1);
   });
@@ -166,6 +185,7 @@ describe("TelegramChannelDialog", () => {
       "false",
     );
     expect(aliasInput().value).toBe("Music Channel");
+    expect(aliasInput().getAttribute("spellcheck")).toBe("false");
     expect(screen.getAllByRole("textbox")).toHaveLength(2);
     expect(confirmButton()).toBeEnabled();
 
@@ -217,6 +237,7 @@ describe("TelegramChannelDialog", () => {
         title: "Music Channel",
         kind: "channel",
         username: "music_ch",
+        forum: false,
       },
     ]);
     renderDialog();
@@ -231,6 +252,31 @@ describe("TelegramChannelDialog", () => {
       source: "telegram",
       telegramPeerId: "-1001",
       telegramUsername: "music_ch",
+    });
+  });
+
+  it("persists the forum marker on a selected forum root", async () => {
+    vi.mocked(listTelegramChats).mockResolvedValue([
+      {
+        peerId: "-1009",
+        title: "Music Forum",
+        kind: "group",
+        username: null,
+        forum: true,
+      },
+    ]);
+    renderDialog();
+    await waitFor(() => {
+      expect(screen.getByText("Music Forum")).toBeTruthy();
+    });
+    fireEvent.click(chatButton("Music Forum"));
+    fireEvent.click(confirmButton());
+    expect(onConfirm).toHaveBeenCalledWith({
+      id: "telegram--1009",
+      name: "Music Forum",
+      source: "telegram",
+      telegramPeerId: "-1009",
+      telegramForum: true,
     });
   });
 

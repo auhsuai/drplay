@@ -284,6 +284,7 @@ export function FullRecentView({
                 type="text"
                 placeholder={t("search_placeholder")}
                 aria-label={t("search_placeholder")}
+                spellCheck={false}
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);

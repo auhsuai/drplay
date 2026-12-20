@@ -16,6 +16,55 @@ import { getActiveAccountId } from "../utils/activeAccount";
 import { readScopedValue } from "../utils/accountScopedStorage";
 import { useDriveStore } from "../store/driveStore";
 import { parseTelegramTrackId } from "../utils/telegram";
+import {
+  parseTelegramTopicFolderId,
+  telegramTopicFolderId,
+  telegramTopicTitle,
+} from "../utils/telegramTrackMapping";
+
+function positiveTopicId(value: unknown): number | null {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    Number.isInteger(value) &&
+    value > 0
+    ? value
+    : null;
+}
+
+interface TelegramLocateTables {
+  telegramTracks?: {
+    get: (
+      key: [string, string, number],
+    ) => Promise<{ topicId?: number | null | undefined } | undefined>;
+  };
+  telegramTopics?: {
+    get: (
+      key: [string, string, number],
+    ) => Promise<{ title?: string | null | undefined } | undefined>;
+  };
+}
+
+async function readTelegramTrackTopicId(
+  accountId: string,
+  peerId: string,
+  messageId: number,
+): Promise<number | null> {
+  const table = (db as unknown as TelegramLocateTables).telegramTracks;
+  if (table === undefined) return null;
+  const row = await table.get([accountId, peerId, messageId]);
+  return positiveTopicId(row?.topicId);
+}
+
+async function readTelegramTopicTitle(
+  accountId: string,
+  peerId: string,
+  topicId: number,
+): Promise<string> {
+  const table = (db as unknown as TelegramLocateTables).telegramTopics;
+  if (table === undefined) return telegramTopicTitle(topicId, null);
+  const row = await table.get([accountId, peerId, topicId]);
+  return telegramTopicTitle(topicId, row?.title);
+}
 
 const HISTORY_LIMIT = 20;
 const HIGHLIGHT_DURATION_MS = 5000;
@@ -69,7 +118,12 @@ export function useLocateFile(
       // Duck-typed event payload: locate-file is dispatched internally with
       // { fileId }, but a corrupt/malformed event must not crash the listener.
       const detail = (
-        ev as CustomEvent<{ fileId?: unknown; parentId?: unknown } | null>
+        ev as CustomEvent<{
+          fileId?: unknown;
+          parentId?: unknown;
+          parentName?: unknown;
+          topicId?: unknown;
+        } | null>
       ).detail;
       const rawFileId = detail?.fileId;
       if (typeof rawFileId !== "string" || !rawFileId) return;
@@ -99,19 +153,95 @@ export function useLocateFile(
         const { rootFolders } = useDriveStore.getState();
         const detailParentId =
           typeof detail.parentId === "string" ? detail.parentId : "";
-        const rootId =
-          detailParentId !== ""
-            ? detailParentId
-            : `telegram-${telegramTarget.peerId}`;
+        const detailTopicRef = parseTelegramTopicFolderId(detailParentId);
         const root =
-          rootFolders.find((entry) => entry.id === rootId) ??
           rootFolders.find(
             (entry) =>
               entry.source === "telegram" &&
               entry.telegramPeerId === telegramTarget.peerId,
+          ) ??
+          (detailParentId !== ""
+            ? rootFolders.find((entry) => entry.id === detailParentId)
+            : undefined) ??
+          rootFolders.find(
+            (entry) => entry.id === `telegram-${telegramTarget.peerId}`,
           );
         if (!root) return;
         const isMultiRoot = rootFolders.length > 1;
+
+        let resolvedTopicId: number | null = null;
+        if (root.telegramForum === true) {
+          if (
+            detailTopicRef !== null &&
+            detailTopicRef.peerId === telegramTarget.peerId
+          ) {
+            resolvedTopicId = detailTopicRef.topicId;
+          } else {
+            const eventTopicId = positiveTopicId(detail.topicId);
+            if (eventTopicId !== null) {
+              resolvedTopicId = eventTopicId;
+            } else {
+              try {
+                resolvedTopicId = await readTelegramTrackTopicId(
+                  getActiveAccountId(),
+                  telegramTarget.peerId,
+                  telegramTarget.messageId,
+                );
+              } catch (e: unknown) {
+                void captureError({
+                  level: "warn",
+                  source: "useLocateFile",
+                  message: `Telegram track topic lookup failed: ${
+                    e instanceof Error ? e.name : typeof e
+                  }`,
+                });
+              }
+            }
+          }
+        }
+
+        if (resolvedTopicId !== null) {
+          let topicTitle = telegramTopicTitle(resolvedTopicId, null);
+          try {
+            topicTitle = await readTelegramTopicTitle(
+              getActiveAccountId(),
+              telegramTarget.peerId,
+              resolvedTopicId,
+            );
+          } catch (e: unknown) {
+            void captureError({
+              level: "warn",
+              source: "useLocateFile",
+              message: `Telegram topic title lookup failed: ${
+                e instanceof Error ? e.name : typeof e
+              }`,
+            });
+          }
+          const targetFolderId = telegramTopicFolderId(
+            telegramTarget.peerId,
+            resolvedTopicId,
+          );
+          if (currentFolderId !== targetFolderId) {
+            const history = isMultiRoot
+              ? [
+                  { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+                  { id: root.id, name: root.name },
+                ]
+              : [{ id: root.id, name: root.name }];
+            setFolderHistory(history);
+            setCurrentFolderId(targetFolderId);
+            setCurrentFolderName(topicTitle);
+          }
+          setActiveTab(MY_DRIVE_TAB);
+          setHighlightedFileId({
+            id: fileId,
+            ts: Date.now(),
+            folderId: targetFolderId,
+          });
+          scheduleHighlightClear();
+          return;
+        }
+
         if (currentFolderId !== root.id) {
           setFolderHistory(
             isMultiRoot

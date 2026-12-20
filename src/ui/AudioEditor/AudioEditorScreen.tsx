@@ -2393,6 +2393,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
               id="editor-rename-track-input"
               ref={trackRenameInputRef}
               aria-label="Rename track"
+              spellCheck={false}
               value={trackRenameTarget.value}
               onChange={(event) => {
                 setTrackRenameTarget({
@@ -2452,6 +2453,7 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
               id="editor-rename-clip-input"
               ref={renameInputRef}
               aria-label="Rename clip"
+              spellCheck={false}
               value={renameTarget.value}
               onChange={(event) => {
                 setRenameTarget({

@@ -36,6 +36,7 @@ export function FolderSearchInput({
         type="text"
         placeholder={t("search_placeholder")}
         aria-label={t("search_placeholder")}
+        spellCheck={false}
         value={value}
         onChange={(e) => {
           onChange(e.target.value);

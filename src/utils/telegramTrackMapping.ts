@@ -9,6 +9,18 @@ export const TELEGRAM_TRACK_CAPABILITIES: RootCapabilities = {
   canDelete: false,
 };
 
+export const TELEGRAM_GENERAL_TOPIC_ID = 1;
+const TELEGRAM_GENERAL_TOPIC_TITLE = "General";
+const TELEGRAM_TOPIC_FOLDER_PREFIX = "telegram-topic:";
+const TELEGRAM_TOPIC_FOLDER_PATTERN =
+  /^telegram-topic:(-[1-9][0-9]*):([1-9][0-9]*)$/;
+const TELEGRAM_I32_MAX = 2147483647;
+
+export interface TelegramTopicFolderRef {
+  peerId: string;
+  topicId: number;
+}
+
 export interface TelegramTrackDisplay {
   id: string;
   title: string;
@@ -18,10 +30,45 @@ export interface TelegramTrackDisplay {
   durationSecs: number;
   rootId: string;
   telegramUsername?: string | undefined;
+  topicId?: number | undefined;
 }
 
 export function telegramRootId(peerId: string): string {
   return `telegram-${peerId}`;
+}
+
+export function telegramTopicFolderId(peerId: string, topicId: number): string {
+  return `${TELEGRAM_TOPIC_FOLDER_PREFIX}${peerId}:${String(topicId)}`;
+}
+
+export function parseTelegramTopicFolderId(
+  id: string,
+): TelegramTopicFolderRef | null {
+  const match = TELEGRAM_TOPIC_FOLDER_PATTERN.exec(id);
+  if (!match) return null;
+  const peerId = match[1];
+  const topicRaw = match[2];
+  if (peerId === undefined || topicRaw === undefined) return null;
+  const topicId = Number(topicRaw);
+  if (
+    !Number.isInteger(topicId) ||
+    topicId <= 0 ||
+    topicId > TELEGRAM_I32_MAX
+  ) {
+    return null;
+  }
+  return { peerId, topicId };
+}
+
+export function telegramTopicTitle(
+  topicId: number,
+  title?: string | null,
+): string {
+  const trimmed = title?.trim() ?? "";
+  if (trimmed !== "") return trimmed;
+  return topicId === TELEGRAM_GENERAL_TOPIC_ID
+    ? TELEGRAM_GENERAL_TOPIC_TITLE
+    : `Topic #${String(topicId)}`;
 }
 
 export function mapTelegramTrackRow(
@@ -36,6 +83,12 @@ export function mapTelegramTrackRow(
     `#${String(row.messageId)}`;
   const originalName = fileName || metadataTitle || title;
   const username = telegramUsername?.trim();
+  const topicId =
+    typeof row.topicId === "number" &&
+    Number.isFinite(row.topicId) &&
+    row.topicId > 0
+      ? row.topicId
+      : undefined;
   return {
     id: `${row.peerId}:${String(row.messageId)}`,
     title,
@@ -47,5 +100,6 @@ export function mapTelegramTrackRow(
     ...(username !== undefined && username !== ""
       ? { telegramUsername: username }
       : {}),
+    ...(topicId !== undefined ? { topicId } : {}),
   };
 }

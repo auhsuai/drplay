@@ -21,6 +21,9 @@ import {
   type TelegramProfile,
   type TelegramStatus,
 } from "../utils/telegram";
+import { telegramAccountId } from "../utils/accountIds";
+import { wipeTelegramAccountData } from "../utils/telegramIndex";
+import { stopTelegramTopicScans } from "../utils/telegramTopicScanQueue";
 import { logAuth } from "./auth/authLog";
 import {
   runGooglePartialCleanup,
@@ -42,6 +45,18 @@ const TELEGRAM_UNAVAILABLE_STATUS: TelegramStatus = {
   connected: false,
   profile: null,
 };
+
+function clearTelegramLocalIndex(profile: TelegramProfile | null): void {
+  stopTelegramTopicScans();
+  if (profile === null) return;
+  const accountId = telegramAccountId(profile.id);
+  void wipeTelegramAccountData(accountId).catch((err: unknown) => {
+    void logAuth(
+      "warn",
+      `Telegram local index wipe failed: ${classifyError(err)}`,
+    );
+  });
+}
 
 function readStoredGoogleEmail(): string {
   try {
@@ -326,8 +341,9 @@ export const useAuth = (onLogoutExt?: () => void) => {
         `Telegram logout failed — clearing local Telegram state anyway: ${classifyError(err)}`,
       );
     }
+    clearTelegramLocalIndex(telegramProfile);
     clearTelegramSource();
-  }, [clearTelegramSource]);
+  }, [clearTelegramSource, telegramProfile]);
 
   const handleLogout = useCallback(async () => {
     if (isLoggingOutRef.current) return;
@@ -353,12 +369,14 @@ export const useAuth = (onLogoutExt?: () => void) => {
             `Telegram logout failed during full logout: ${classifyError(err)}`,
           );
         }
+        clearTelegramLocalIndex(telegramProfile);
       }
     } finally {
       isLoggingOutRef.current = false;
     }
   }, [
     telegramConnected,
+    telegramProfile,
     setIsLoggedIn,
     setAccessToken,
     setUserProfile,

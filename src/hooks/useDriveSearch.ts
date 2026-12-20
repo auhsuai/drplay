@@ -76,6 +76,7 @@ export function mapSearchHitToDriveItem(
             ? { modifiedTime: hit.modifiedTime }
             : {}),
           originalName: hit.originalName ?? hit.name,
+          ...(hit.topicId !== undefined ? { topicId: hit.topicId } : {}),
           ...(resourceKey !== undefined ? { resourceKey } : {}),
           parentId: hit.parentId,
           parentName: searchResultLabel,

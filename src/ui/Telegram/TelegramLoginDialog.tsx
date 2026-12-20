@@ -435,6 +435,7 @@ export function TelegramLoginDialog({
                   type="tel"
                   inputMode="tel"
                   autoComplete="tel-country-code"
+                  spellCheck={false}
                   value={countryCode}
                   onChange={(event) => {
                     setCountryCode(event.target.value);
@@ -451,6 +452,7 @@ export function TelegramLoginDialog({
                   type="tel"
                   inputMode="tel"
                   autoComplete="tel-national"
+                  spellCheck={false}
                   value={phoneInput}
                   onChange={(event) => {
                     setPhoneInput(event.target.value);
@@ -518,6 +520,7 @@ export function TelegramLoginDialog({
                 type="text"
                 inputMode="numeric"
                 autoComplete="one-time-code"
+                spellCheck={false}
                 maxLength={codeLength ?? undefined}
                 value={code}
                 onChange={(event) => {
@@ -596,6 +599,7 @@ export function TelegramLoginDialog({
                 id={passwordId}
                 type="password"
                 autoComplete="current-password"
+                spellCheck={false}
                 value={password}
                 onChange={(event) => {
                   setPassword(event.target.value);

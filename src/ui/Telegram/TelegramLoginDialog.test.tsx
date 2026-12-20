@@ -276,6 +276,37 @@ describe("TelegramLoginDialog", () => {
     expect(codeInput).toHaveValue("11111");
   });
 
+  it("disables spellcheck on phone, code, and password text inputs", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    signInMock.mockResolvedValueOnce({
+      status: "password_required",
+      hint: null,
+    });
+    renderDialog();
+    expect(
+      screen.getByLabelText("Country code").getAttribute("spellcheck"),
+    ).toBe("false");
+    expect(
+      screen.getByLabelText("Phone number").getAttribute("spellcheck"),
+    ).toBe("false");
+
+    await submitPhone();
+    expect(screen.getByLabelText("Login code").getAttribute("spellcheck")).toBe(
+      "false",
+    );
+
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Password")).toBeInTheDocument();
+    });
+    expect(screen.getByLabelText("Password").getAttribute("spellcheck")).toBe(
+      "false",
+    );
+  });
+
   it("shows the 2FA hint and completes the password step", async () => {
     requestCodeMock.mockResolvedValueOnce(meta());
     signInMock.mockResolvedValueOnce({

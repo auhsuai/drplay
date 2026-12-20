@@ -12,6 +12,7 @@ export const TELEGRAM_COMMANDS = {
   refreshProfile: "telegram_refresh_profile",
   logout: "telegram_logout",
   listChats: "telegram_list_joined_chats",
+  listForumTopics: "telegram_list_forum_topics",
   fetchAudioPage: "telegram_fetch_audio_page",
   transferPrepare: "telegram_transfer_prepare",
   setPremium: "telegram_set_premium",
@@ -166,6 +167,16 @@ export interface TelegramChat {
   title: string;
   kind: TelegramChatKind;
   username: string | null;
+  forum: boolean;
+}
+
+export interface TelegramForumTopic {
+  id: number;
+  title: string;
+  iconColor: number | null;
+  iconEmojiId: string | null;
+  closed: boolean;
+  hidden: boolean;
 }
 
 export interface TelegramAudioTrack {
@@ -176,6 +187,7 @@ export interface TelegramAudioTrack {
   durationSecs: number;
   fileName: string;
   fileSize: number;
+  topicId: number | null;
 }
 
 export interface TelegramAudioPage {
@@ -370,6 +382,7 @@ export function bufferAheadSecs(snapshot: BufferedSnapshot): number | null {
 export interface TelegramAudioPageOptions {
   offsetId?: number | null;
   minId?: number | null;
+  topicId?: number | null;
 }
 
 export class TelegramCommandError extends Error {
@@ -520,6 +533,7 @@ function normalizeChat(value: unknown): TelegramChat | null {
     title: title === "" ? "Untitled" : title,
     kind: normalizeChatKind(value.kind),
     username: username === "" ? null : username,
+    forum: value.forum === true,
   };
 }
 
@@ -533,12 +547,41 @@ function normalizeChatList(value: unknown): TelegramChat[] {
   return chats;
 }
 
+function normalizeForumTopic(value: unknown): TelegramForumTopic | null {
+  if (!isRecord(value)) return null;
+  const id = readNumber(value.id);
+  if (id === null || !Number.isInteger(id) || id <= 0) return null;
+  const title = readString(value.title)?.trim() ?? "";
+  return {
+    id,
+    title,
+    iconColor: readNumber(value.iconColor),
+    iconEmojiId: readString(value.iconEmojiId),
+    closed: value.closed === true,
+    hidden: value.hidden === true,
+  };
+}
+
+function normalizeForumTopics(value: unknown): TelegramForumTopic[] {
+  if (!Array.isArray(value)) throw new TelegramCommandError("server_error");
+  const topics: TelegramForumTopic[] = [];
+  const seen = new Set<number>();
+  for (const entry of value) {
+    const topic = normalizeForumTopic(entry);
+    if (topic === null || seen.has(topic.id)) continue;
+    seen.add(topic.id);
+    topics.push(topic);
+  }
+  return topics;
+}
+
 function normalizeAudioTrack(value: unknown): TelegramAudioTrack | null {
   if (!isRecord(value)) return null;
   const peerId = readString(value.peerId)?.trim() ?? "";
   if (peerId === "") return null;
   const messageId = readNumber(value.messageId);
   if (messageId === null) return null;
+  const topicId = readNumber(value.topicId);
   return {
     peerId,
     messageId,
@@ -547,6 +590,7 @@ function normalizeAudioTrack(value: unknown): TelegramAudioTrack | null {
     durationSecs: readNonNegativeNumber(value.durationSecs),
     fileName: readString(value.fileName) ?? "",
     fileSize: readNonNegativeNumber(value.fileSize),
+    topicId: topicId !== null && topicId > 0 ? topicId : null,
   };
 }
 
@@ -693,6 +737,17 @@ export async function listTelegramChats(): Promise<TelegramChat[]> {
 }
 
 /** Explicit user action: errors surface as normalized TelegramCommandError. */
+export async function listTelegramForumTopics(
+  peerId: string,
+): Promise<TelegramForumTopic[]> {
+  return invokeCommand(
+    TELEGRAM_COMMANDS.listForumTopics,
+    { peerId },
+    normalizeForumTopics,
+  );
+}
+
+/** Explicit user action: errors surface as normalized TelegramCommandError. */
 export async function fetchTelegramAudioPage(
   peerId: string,
   options: TelegramAudioPageOptions = {},
@@ -703,6 +758,7 @@ export async function fetchTelegramAudioPage(
       peerId,
       offsetId: options.offsetId ?? null,
       minId: options.minId ?? null,
+      topicId: options.topicId ?? null,
     },
     normalizeAudioPage,
   );

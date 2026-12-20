@@ -153,7 +153,9 @@ describe("NewFolderModal APG dialog semantics (P2-04-4)", () => {
 
   it("labels the name input and the close button", () => {
     render(<NewFolderModal {...baseProps()} />);
-    expect(screen.getByLabelText("drive.folder_name_placeholder")).toBeTruthy();
+    const nameInput = screen.getByLabelText("drive.folder_name_placeholder");
+    expect(nameInput).toBeTruthy();
+    expect(nameInput.getAttribute("spellcheck")).toBe("false");
     expect(screen.getByRole("button", { name: "common.close" })).toBeTruthy();
   });
 

@@ -16,6 +16,7 @@ export function QueueSearchInput({ value, onChange }: QueueSearchInputProps) {
       <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
       <input
         type="text"
+        spellCheck={false}
         value={value}
         onChange={(e) => {
           onChange(e.target.value);

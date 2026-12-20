@@ -221,6 +221,9 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                               fileId: track.id,
                               parentId: track.parentId,
                               parentName: track.parentName,
+                              ...(typeof track.topicId === "number"
+                                ? { topicId: track.topicId }
+                                : {}),
                             },
                           }),
                         );

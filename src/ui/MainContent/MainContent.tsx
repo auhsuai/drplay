@@ -145,6 +145,12 @@ export const MainContent = React.memo(function MainContent({
     folderHistory,
   );
   const telegramScan = useTelegramRootScan(currentFolderId);
+  const currentRootFolder = useDriveStore((state) =>
+    state.rootFolders.find((entry) => entry.id === currentFolderId),
+  );
+  const isTelegramForumListing =
+    currentRootFolder?.source === "telegram" &&
+    currentRootFolder.telegramForum === true;
   const canBulkMoveSelection = canApplySelectionAction(
     permissions,
     "canEdit",
@@ -871,8 +877,12 @@ export const MainContent = React.memo(function MainContent({
                 onBulkAddToQueueClick={handleBulkAddToQueue}
                 onBulkAddToPlaylist={handleBulkAddToPlaylist}
                 onBulkCopyClick={handleBulkCopyClick}
-                hideRowMenus={isVirtualRoot}
-                hideRowColumns={isVirtualRoot}
+                hideRowMenus={
+                  isVirtualRoot || (isTelegramForumListing && !hasSearchQuery)
+                }
+                hideRowColumns={
+                  isVirtualRoot || (isTelegramForumListing && !hasSearchQuery)
+                }
                 sharedContext={permissions.isSharedContext}
               />
 

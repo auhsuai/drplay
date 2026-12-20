@@ -173,6 +173,7 @@ export function UploadSettingsSection() {
           <input
             data-testid="upload-streams-input"
             type="text"
+            spellCheck={false}
             inputMode="numeric"
             autoComplete="off"
             maxLength={MAX_DRAFT_DIGITS}

@@ -127,6 +127,46 @@ describe("parseRootFolders — valid input", () => {
     );
   });
 
+  it("preserves a boolean telegramForum marker and drops non-boolean values", () => {
+    const parsed = parseRootFolders([
+      {
+        id: "tg-forum",
+        name: "Forum",
+        source: "telegram",
+        telegramPeerId: "-1001",
+        telegramForum: true,
+      },
+      {
+        id: "tg-channel",
+        name: "Channel",
+        source: "telegram",
+        telegramForum: false,
+      },
+      {
+        id: "tg-bad",
+        name: "Bad flag",
+        source: "telegram",
+        telegramForum: "yes",
+      },
+    ]);
+    expect(parsed).toEqual([
+      {
+        id: "tg-forum",
+        name: "Forum",
+        source: "telegram",
+        telegramPeerId: "-1001",
+        telegramForum: true,
+      },
+      {
+        id: "tg-channel",
+        name: "Channel",
+        source: "telegram",
+        telegramForum: false,
+      },
+      { id: "tg-bad", name: "Bad flag", source: "telegram" },
+    ]);
+  });
+
   it("drops invalid telegramPeerId values without rejecting the root", () => {
     expect(
       parseRootFolders([

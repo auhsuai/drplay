@@ -222,6 +222,7 @@ export function PlaylistSection({
           >
             <input
               type="text"
+              spellCheck={false}
               value={newPlaylistName}
               onChange={(e) => {
                 setNewPlaylistName(e.target.value);

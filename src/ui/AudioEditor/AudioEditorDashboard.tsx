@@ -392,6 +392,7 @@ export function AudioEditorDashboard({
               <input
                 id="dashboard-name-prefix"
                 type="text"
+                spellCheck={false}
                 value={settings.namePrefix}
                 onChange={(event) => {
                   onChange({ namePrefix: event.target.value });
@@ -407,6 +408,7 @@ export function AudioEditorDashboard({
               <input
                 id="dashboard-name-suffix"
                 type="text"
+                spellCheck={false}
                 value={settings.nameSuffix}
                 onChange={(event) => {
                   onChange({ nameSuffix: event.target.value });
@@ -422,6 +424,7 @@ export function AudioEditorDashboard({
               <input
                 id="dashboard-name-extension"
                 type="text"
+                spellCheck={false}
                 value={settings.fileExtension}
                 onChange={(event) => {
                   onChange({ fileExtension: event.target.value });
@@ -1332,6 +1335,7 @@ function FolderField({
           <input
             id={id}
             type="text"
+            spellCheck={false}
             value={inputValue}
             onChange={(event) => {
               handleChange(event.target.value);

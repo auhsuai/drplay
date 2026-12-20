@@ -164,6 +164,7 @@ export function TelegramChannelDialog({
       name: trimmedAlias,
       source: "telegram",
       telegramPeerId: selectedChat.peerId,
+      ...(selectedChat.forum ? { telegramForum: true } : {}),
       ...(username !== undefined && username !== ""
         ? { telegramUsername: username }
         : {}),

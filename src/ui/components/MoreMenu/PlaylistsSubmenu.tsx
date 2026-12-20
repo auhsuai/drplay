@@ -63,6 +63,7 @@ export function PlaylistsSubmenu({
             type="text"
             placeholder={t("search_placeholder")}
             aria-label={t("search_placeholder")}
+            spellCheck={false}
             value={playlistSearchQuery}
             onChange={(e) => {
               setPlaylistSearchQuery(e.target.value);

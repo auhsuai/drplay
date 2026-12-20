@@ -454,6 +454,40 @@ describe("MoreMenu Telegram parity — playerbar / playlist / recent / queue var
     window.removeEventListener("locate-file", spy);
   });
 
+  it("playerbar Show file location carries the track topicId when present", () => {
+    const spy = vi.fn();
+    window.addEventListener("locate-file", spy);
+    render(
+      <MoreMenu
+        variant="playerbar"
+        track={makeTrack({
+          topicId: 77,
+          parentId: "telegram-topic:-1001:77",
+          parentName: "NHAC TET",
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    fireEvent.click(
+      within(menuEl()).getByRole("menuitem", { name: en.menu.navigate }),
+    );
+    expect(spy).toHaveBeenCalledTimes(1);
+    const event = spy.mock.calls[0]?.[0] as CustomEvent<{
+      fileId?: string;
+      parentId?: string;
+      parentName?: string;
+      topicId?: number;
+    }>;
+    expect(event.detail).toEqual({
+      fileId: "-1001:7",
+      parentId: "telegram-topic:-1001:77",
+      parentName: "NHAC TET",
+      topicId: 77,
+    });
+    window.removeEventListener("locate-file", spy);
+  });
+
   it("playlist variant shows Telegram parity items", () => {
     render(
       <MoreMenu

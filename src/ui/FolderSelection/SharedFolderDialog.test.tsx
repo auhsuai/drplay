@@ -472,6 +472,7 @@ describe("SharedFolderDialog path mode", () => {
     await renderLoadedPath();
     const input = searchInput();
     expect(input.getAttribute("aria-label")).toBe(en.search_placeholder);
+    expect(input.getAttribute("spellcheck")).toBe("false");
 
     fireEvent.change(input, { target: { value: "ALPHA" } });
     expect(screen.getByText("Shared Alpha")).toBeTruthy();

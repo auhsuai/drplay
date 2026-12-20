@@ -13,7 +13,9 @@ import { parseRootCapabilities } from "../utils/rootFolders";
 import type { RootCapabilities, RootSource } from "../utils/rootFolders";
 import {
   mapTelegramTrackRow,
+  parseTelegramTopicFolderId,
   TELEGRAM_TRACK_CAPABILITIES,
+  telegramRootId,
 } from "../utils/telegramTrackMapping";
 
 // Pure functions over MiniSearch (v7), Vietnamese-aware via the shared
@@ -36,6 +38,7 @@ export interface SearchDoc {
   source?: RootSource;
   peerId?: string;
   messageId?: number;
+  topicId?: number;
   durationSecs?: number;
   originalName?: string;
   capabilities?: RootCapabilities;
@@ -57,6 +60,7 @@ export interface SearchHit {
   source?: RootSource;
   peerId?: string;
   messageId?: number;
+  topicId?: number;
   durationSecs?: number;
   originalName?: string;
   capabilities?: RootCapabilities;
@@ -195,6 +199,7 @@ export function buildSearchIndex(
       "source",
       "peerId",
       "messageId",
+      "topicId",
       "durationSecs",
       "originalName",
       "capabilities",
@@ -258,6 +263,7 @@ export function buildSearchIndex(
       source: "telegram",
       peerId: row.peerId,
       messageId: row.messageId,
+      ...(display.topicId !== undefined ? { topicId: display.topicId } : {}),
       durationSecs: display.durationSecs,
       originalName: display.originalName,
       capabilities: { ...TELEGRAM_TRACK_CAPABILITIES },
@@ -468,82 +474,104 @@ export function queryIndexWithStats(
       : computeRootMembership(index, parentToChildren, scope.rootIds));
   if (inRootIds.size === 0) return EMPTY_QUERY_RESULT;
   let filterIds: Set<string> | null = null;
-  switch (scope.mode) {
-    case "global": {
-      // filterIds stays null → the root membership is the whole scope.
-      break;
-    }
-    case "recursive": {
-      // VIRTUAL_ROOT is the one recursive scope that intentionally means "every
-      // configured root" (the synthetic multi-root container has no subtree).
-      if (scope.currentFolderId === VIRTUAL_ROOT_ID) {
-        // filterIds stays null → the root membership is the whole scope.
-      } else if (
-        scope.currentFolderId === undefined ||
-        scope.currentFolderId === ""
+  const topicFolder = parseTelegramTopicFolderId(scope.currentFolderId ?? "");
+  if (
+    topicFolder !== null &&
+    (scope.mode === "recursive" || scope.mode === "folder")
+  ) {
+    const rootId = telegramRootId(topicFolder.peerId);
+    if (!inRootIds.has(rootId)) return EMPTY_QUERY_RESULT;
+    const topicIds = new Set<string>();
+    const wildcard = index.search(MiniSearch.wildcard) as SearchResultLike[];
+    for (const result of wildcard) {
+      const stored = index.getStoredFields(result.id);
+      if (
+        stored?.sourceKind === "telegram" &&
+        stored.peerId === topicFolder.peerId &&
+        stored.topicId === topicFolder.topicId
       ) {
-        // FAIL CLOSED: recursive mode without a folder id is a caller bug (a
-        // frame lost its context). Degrading to the global root scope would
-        // silently widen the user's search beyond the folder they are in.
-        return EMPTY_QUERY_RESULT;
-      } else {
-        // The current folder MUST itself be inside the configured roots (B3).
-        // An ancestor that lives outside every root (but happens to contain a
-        // configured root deeper down) must not resurrect scoped results: the
-        // intersection of its subtree with the roots is not the user's scope.
-        if (!inRootIds.has(scope.currentFolderId)) return EMPTY_QUERY_RESULT;
-        // Recursive mode narrows the root scope to the current folder's
-        // subtree. The current folder itself is NOT part of the results — only
-        // its descendants (the UI shows it as the container, not a hit).
-        const subtree = computeSubtreeIds(
-          parentToChildren,
-          scope.currentFolderId,
-        );
-        subtree.delete(scope.currentFolderId);
-        filterIds = subtree;
-        if (filterIds.size === 0) return EMPTY_QUERY_RESULT;
+        topicIds.add(String(result.id));
       }
-      break;
     }
-    case "folder": {
-      // Folder-only mode: exactly the direct children of the open folder, no
-      // recursion and no hierarchy walk — one adjacency lookup. The folder
-      // itself is never a hit because it is not in its OWN children set (no
-      // delete() needed, unlike the recursive branch).
-      const currentFolderId = scope.currentFolderId;
-      if (currentFolderId === VIRTUAL_ROOT_ID) {
-        // The synthetic multi-root container has no children of its own, so
-        // its "direct children" are the configured roots themselves: a root
-        // matches only by its own name, never by anything inside it.
-        const rootScope = new Set<string>();
-        for (const rootId of scope.rootIds) {
-          if (inRootIds.has(rootId)) rootScope.add(rootId);
-        }
-        if (rootScope.size === 0) return EMPTY_QUERY_RESULT;
-        filterIds = rootScope;
+    if (topicIds.size === 0) return EMPTY_QUERY_RESULT;
+    filterIds = topicIds;
+  } else
+    switch (scope.mode) {
+      case "global": {
+        // filterIds stays null → the root membership is the whole scope.
         break;
       }
-      // Same fail-closed rule as recursive mode: folder mode without a real
-      // folder id must never degrade into a wider scope.
-      if (currentFolderId === undefined || currentFolderId === "") {
-        return EMPTY_QUERY_RESULT;
+      case "recursive": {
+        // VIRTUAL_ROOT is the one recursive scope that intentionally means "every
+        // configured root" (the synthetic multi-root container has no subtree).
+        if (scope.currentFolderId === VIRTUAL_ROOT_ID) {
+          // filterIds stays null → the root membership is the whole scope.
+        } else if (
+          scope.currentFolderId === undefined ||
+          scope.currentFolderId === ""
+        ) {
+          // FAIL CLOSED: recursive mode without a folder id is a caller bug (a
+          // frame lost its context). Degrading to the global root scope would
+          // silently widen the user's search beyond the folder they are in.
+          return EMPTY_QUERY_RESULT;
+        } else {
+          // The current folder MUST itself be inside the configured roots (B3).
+          // An ancestor that lives outside every root (but happens to contain a
+          // configured root deeper down) must not resurrect scoped results: the
+          // intersection of its subtree with the roots is not the user's scope.
+          if (!inRootIds.has(scope.currentFolderId)) return EMPTY_QUERY_RESULT;
+          // Recursive mode narrows the root scope to the current folder's
+          // subtree. The current folder itself is NOT part of the results — only
+          // its descendants (the UI shows it as the container, not a hit).
+          const subtree = computeSubtreeIds(
+            parentToChildren,
+            scope.currentFolderId,
+          );
+          subtree.delete(scope.currentFolderId);
+          filterIds = subtree;
+          if (filterIds.size === 0) return EMPTY_QUERY_RESULT;
+        }
+        break;
       }
-      // Out-of-root folder (an ancestor of a root, an unconfigured branch):
-      // its children are not the user's scope.
-      if (!inRootIds.has(currentFolderId)) return EMPTY_QUERY_RESULT;
-      // A leaf folder (or a folder whose children are all unindexed) has an
-      // empty child set: nothing can match, so fail closed without querying.
-      const directChildren = parentToChildren.get(currentFolderId);
-      if (directChildren === undefined || directChildren.size === 0) {
-        return EMPTY_QUERY_RESULT;
+      case "folder": {
+        // Folder-only mode: exactly the direct children of the open folder, no
+        // recursion and no hierarchy walk — one adjacency lookup. The folder
+        // itself is never a hit because it is not in its OWN children set (no
+        // delete() needed, unlike the recursive branch).
+        const currentFolderId = scope.currentFolderId;
+        if (currentFolderId === VIRTUAL_ROOT_ID) {
+          // The synthetic multi-root container has no children of its own, so
+          // its "direct children" are the configured roots themselves: a root
+          // matches only by its own name, never by anything inside it.
+          const rootScope = new Set<string>();
+          for (const rootId of scope.rootIds) {
+            if (inRootIds.has(rootId)) rootScope.add(rootId);
+          }
+          if (rootScope.size === 0) return EMPTY_QUERY_RESULT;
+          filterIds = rootScope;
+          break;
+        }
+        // Same fail-closed rule as recursive mode: folder mode without a real
+        // folder id must never degrade into a wider scope.
+        if (currentFolderId === undefined || currentFolderId === "") {
+          return EMPTY_QUERY_RESULT;
+        }
+        // Out-of-root folder (an ancestor of a root, an unconfigured branch):
+        // its children are not the user's scope.
+        if (!inRootIds.has(currentFolderId)) return EMPTY_QUERY_RESULT;
+        // A leaf folder (or a folder whose children are all unindexed) has an
+        // empty child set: nothing can match, so fail closed without querying.
+        const directChildren = parentToChildren.get(currentFolderId);
+        if (directChildren === undefined || directChildren.size === 0) {
+          return EMPTY_QUERY_RESULT;
+        }
+        filterIds = directChildren;
+        break;
       }
-      filterIds = directChildren;
-      break;
+      default: {
+        return assertNever(scope.mode);
+      }
     }
-    default: {
-      return assertNever(scope.mode);
-    }
-  }
 
   // MiniSearch filter option (verified: node_modules/minisearch/dist/es/
   // index.js:1295-1301 — the filter runs while results are being assembled,
@@ -626,6 +654,7 @@ export function queryIndexWithStats(
       if (typeof stored?.peerId === "string") hit.peerId = stored.peerId;
       if (typeof stored?.messageId === "number")
         hit.messageId = stored.messageId;
+      if (typeof stored?.topicId === "number") hit.topicId = stored.topicId;
       if (typeof stored?.durationSecs === "number")
         hit.durationSecs = stored.durationSecs;
       if (typeof stored?.originalName === "string")

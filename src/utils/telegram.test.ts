@@ -7,6 +7,7 @@ import {
   fetchTelegramAudioPage,
   getTelegramStatus,
   listTelegramChats,
+  listTelegramForumTopics,
   normalizeTelegramError,
   requestTelegramCode,
   signInTelegram,
@@ -174,7 +175,7 @@ describe("telegram service", () => {
         kind: "channel",
         username: " music_ch ",
       },
-      { peerId: "-2002", title: "", kind: "group" },
+      { peerId: "-2002", title: "", kind: "group", forum: true },
       { peerId: "-3003", title: "Future", kind: "supergroup", username: "   " },
       { peerId: "   ", title: "Drop me", kind: "channel" },
       { title: "Missing peer", kind: "channel" },
@@ -192,10 +193,112 @@ describe("telegram service", () => {
         title: "Music",
         kind: "channel",
         username: "music_ch",
+        forum: false,
       },
-      { peerId: "-2002", title: "Untitled", kind: "group", username: null },
-      { peerId: "-3003", title: "Future", kind: "unknown", username: null },
+      {
+        peerId: "-2002",
+        title: "Untitled",
+        kind: "group",
+        username: null,
+        forum: true,
+      },
+      {
+        peerId: "-3003",
+        title: "Future",
+        kind: "unknown",
+        username: null,
+        forum: false,
+      },
     ]);
+  });
+
+  it("listTelegramForumTopics invokes telegram_list_forum_topics and normalizes topics", async () => {
+    invokeMock.mockResolvedValueOnce([
+      {
+        id: 1,
+        title: "General",
+        iconColor: 7322096,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+      },
+      {
+        id: 77,
+        title: " NHAC TET ",
+        iconColor: 16766590,
+        iconEmojiId: "5343456789012345678",
+        closed: true,
+        hidden: true,
+      },
+      { id: "bad", title: "Drop", closed: false, hidden: false },
+      { title: "Missing id", closed: false, hidden: false },
+    ]);
+
+    const topics = await listTelegramForumTopics("-1001");
+
+    expect(invokeMock).toHaveBeenCalledWith("telegram_list_forum_topics", {
+      peerId: "-1001",
+    });
+    expect(topics).toEqual([
+      {
+        id: 1,
+        title: "General",
+        iconColor: 7322096,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+      },
+      {
+        id: 77,
+        title: "NHAC TET",
+        iconColor: 16766590,
+        iconEmojiId: "5343456789012345678",
+        closed: true,
+        hidden: true,
+      },
+    ]);
+  });
+
+  it("listTelegramForumTopics defaults missing optional fields and rejects non-arrays", async () => {
+    invokeMock.mockResolvedValueOnce([
+      { id: 5, title: "Topic" },
+      { id: 6, title: "", iconColor: "bad", closed: "yes", hidden: 1 },
+      { id: 7, title: "Partial", iconColor: 12, iconEmojiId: 99 },
+    ]);
+
+    const topics = await listTelegramForumTopics("-1001");
+
+    expect(topics).toEqual([
+      {
+        id: 5,
+        title: "Topic",
+        iconColor: null,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+      },
+      {
+        id: 6,
+        title: "",
+        iconColor: null,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+      },
+      {
+        id: 7,
+        title: "Partial",
+        iconColor: 12,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+      },
+    ]);
+
+    invokeMock.mockResolvedValueOnce({ not: "an array" });
+    await expect(listTelegramForumTopics("-1001")).rejects.toMatchObject({
+      code: "server_error",
+    });
   });
 
   it("listTelegramChats throws normalized TelegramCommandError", async () => {
@@ -224,11 +327,12 @@ describe("telegram service", () => {
       peerId: "-1001",
       offsetId: null,
       minId: null,
+      topicId: null,
     });
     expect(page).toEqual({ tracks: [], nextOffsetId: null });
   });
 
-  it("fetchTelegramAudioPage forwards offsetId/minId and normalizes tracks", async () => {
+  it("fetchTelegramAudioPage forwards offsetId/minId/topicId and normalizes tracks", async () => {
     invokeMock.mockResolvedValueOnce({
       tracks: [
         {
@@ -239,6 +343,7 @@ describe("telegram service", () => {
           durationSecs: 180,
           fileName: "song.mp3",
           fileSize: 2048,
+          topicId: 77,
         },
         {
           peerId: "",
@@ -248,6 +353,7 @@ describe("telegram service", () => {
           durationSecs: 0,
           fileName: "",
           fileSize: 0,
+          topicId: 77,
         },
         {
           peerId: "-1001",
@@ -257,6 +363,7 @@ describe("telegram service", () => {
           durationSecs: 0,
           fileName: "",
           fileSize: 0,
+          topicId: 77,
         },
         {
           peerId: "-1001",
@@ -266,6 +373,7 @@ describe("telegram service", () => {
           durationSecs: "x",
           fileName: null,
           fileSize: null,
+          topicId: null,
         },
       ],
       nextOffsetId: 42,
@@ -274,12 +382,14 @@ describe("telegram service", () => {
     const page = await fetchTelegramAudioPage("-1001", {
       offsetId: 100,
       minId: 7,
+      topicId: 77,
     });
 
     expect(invokeMock).toHaveBeenCalledWith("telegram_fetch_audio_page", {
       peerId: "-1001",
       offsetId: 100,
       minId: 7,
+      topicId: 77,
     });
     expect(page).toEqual({
       tracks: [
@@ -291,6 +401,7 @@ describe("telegram service", () => {
           durationSecs: 180,
           fileName: "song.mp3",
           fileSize: 2048,
+          topicId: 77,
         },
         {
           peerId: "-1001",
@@ -300,6 +411,7 @@ describe("telegram service", () => {
           durationSecs: 0,
           fileName: "",
           fileSize: 0,
+          topicId: null,
         },
       ],
       nextOffsetId: 42,

@@ -83,7 +83,7 @@ export interface PinTableRow {
   deleted?: boolean | undefined;
 }
 
-/** Cached metadata for one Telegram audio message (schema v17). */
+/** Cached metadata for one Telegram audio message (schema v17/v18 topicId). */
 export interface TelegramTrackRow {
   accountId: string;
   peerId: string;
@@ -94,12 +94,40 @@ export interface TelegramTrackRow {
   fileName: string;
   fileSize: number;
   indexedAt: number;
+  /** Forum topic id; null/absent for non-forum channels. Added in schema v18. */
+  topicId?: number | null | undefined;
 }
 
 /** Account-scoped Telegram channel scan cursor/checkpoint (schema v17). */
 export interface TelegramScanRow {
   accountId: string;
   peerId: string;
+  initialComplete: boolean;
+  highestMessageId: number;
+  nextOffsetId: number | null;
+  updatedAt: number;
+}
+
+/** Account-scoped Telegram forum topic cache (schema v18). */
+export interface TelegramTopicRow {
+  accountId: string;
+  peerId: string;
+  topicId: number;
+  title: string;
+  iconColor: number | null;
+  iconEmojiId: string | null;
+  closed: boolean;
+  hidden: boolean;
+  /** True once a rescan no longer returned the topic; tracks are kept. */
+  deleted: boolean;
+  updatedAt: number;
+}
+
+/** Account-scoped per-topic Telegram scan cursor/checkpoint (schema v18). */
+export interface TelegramTopicScanRow {
+  accountId: string;
+  peerId: string;
+  topicId: number;
   initialComplete: boolean;
   highestMessageId: number;
   nextOffsetId: number | null;
@@ -364,6 +392,8 @@ export class DriveDatabase extends Dexie {
   pins!: Table<PinTableRow, [string, string]>; // Compound PK [userEmail+id] (schema v16)
   telegramTracks!: Table<TelegramTrackRow, [string, string, number]>; // (schema v17)
   telegramScans!: Table<TelegramScanRow, [string, string]>; // (schema v17)
+  telegramTopics!: Table<TelegramTopicRow, [string, string, number]>; // (schema v18)
+  telegramTopicScans!: Table<TelegramTopicScanRow, [string, string, number]>; // (schema v18)
   errorLogs!: Table<ErrorLogEntry, string>; // Primary key is 'id', index on 'ts'
   kv!: Table<KvRow, string>;
   playlists!: Table<PlaylistRow, string>;
@@ -661,6 +691,19 @@ export class DriveDatabase extends Dexie {
     this.version(17).stores({
       telegramTracks: "[accountId+peerId+messageId], [accountId+peerId]",
       telegramScans: "[accountId+peerId]",
+    });
+
+    // Version 18 adds Telegram forum topics + per-topic scan state and a
+    // per-topic track index. Existing telegramTracks rows are preserved; the
+    // added indexes do not change the primary key. Plain add otherwise (no
+    // upgrade callback needed).
+    this.version(18).stores({
+      telegramTracks:
+        "[accountId+peerId+messageId], [accountId+peerId], [accountId+peerId+topicId], accountId",
+      telegramScans: "[accountId+peerId], accountId",
+      telegramTopics:
+        "[accountId+peerId+topicId], [accountId+peerId], accountId",
+      telegramTopicScans: "[accountId+peerId+topicId], accountId",
     });
 
     // Bind the public table names to the new compound-key tables so app code

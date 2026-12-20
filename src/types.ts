@@ -57,6 +57,8 @@ export type Track = {
   durationSecs?: number | undefined;
   /** Public Telegram channel username for t.me links; absent for private. */
   telegramUsername?: string | undefined;
+  /** Telegram forum topic id; absent for non-forum channels. */
+  topicId?: number | null | undefined;
   restoreTime?: number;
   restoreDuration?: number;
   parentId?: string;

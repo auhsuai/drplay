@@ -28,6 +28,7 @@ function track(
     durationSecs: 120,
     fileName: `song-${String(messageId)}.mp3`,
     fileSize: 1024,
+    topicId: null,
     ...overrides,
   };
 }

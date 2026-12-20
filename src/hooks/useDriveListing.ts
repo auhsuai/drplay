@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type { DriveItem } from "../types";
-import type { DriveFile, TelegramTrackRow } from "../db/db";
+import type { DriveFile, TelegramTopicRow, TelegramTrackRow } from "../db/db";
 import { db } from "../db/db";
 import { useLiveQuery } from "dexie-react-hooks";
 import { metadataCache } from "../utils/metadata";
@@ -10,10 +10,19 @@ import { normalizeDriveResourceKey } from "../utils/driveTypes";
 import { useActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import { rootSource } from "../utils/rootFolders";
-import { listTelegramTracks } from "../utils/telegramIndex";
+import {
+  getTelegramTopic,
+  listTelegramTopicTracks,
+  listTelegramTopics,
+  listTelegramTracks,
+} from "../utils/telegramIndex";
 import {
   mapTelegramTrackRow,
+  parseTelegramTopicFolderId,
   TELEGRAM_TRACK_CAPABILITIES,
+  telegramRootId,
+  telegramTopicFolderId,
+  telegramTopicTitle,
 } from "../utils/telegramTrackMapping";
 import { SORT_COLLATOR } from "../utils/naturalSortCollator";
 import { EMPTY_PINNED_IDS, pinGroupRank } from "../utils/pinSort";
@@ -57,6 +66,7 @@ function telegramTrackToDriveItem(
       ...(display.telegramUsername !== undefined
         ? { telegramUsername: display.telegramUsername }
         : {}),
+      ...(display.topicId !== undefined ? { topicId: display.topicId } : {}),
       parentId,
       parentName,
     },
@@ -153,6 +163,8 @@ export function useDriveListing({
   const currentRoot = rootFolders.find((root) => root.id === currentFolderId);
   const isTelegramRoot =
     currentRoot !== undefined && rootSource(currentRoot) === "telegram";
+  const isTelegramForumRoot =
+    isTelegramRoot && currentRoot.telegramForum === true;
   const telegramPeerId =
     isTelegramRoot &&
     typeof currentRoot.telegramPeerId === "string" &&
@@ -160,11 +172,27 @@ export function useDriveListing({
       ? currentRoot.telegramPeerId
       : undefined;
   const telegramParentName = currentRoot?.name ?? currentFolderName;
-  const telegramUsername = currentRoot?.telegramUsername;
+  const topicRef = parseTelegramTopicFolderId(currentFolderId);
+  const topicRoot =
+    topicRef === null
+      ? undefined
+      : rootFolders.find(
+          (root) =>
+            rootSource(root) === "telegram" &&
+            typeof root.telegramPeerId === "string" &&
+            (root.telegramPeerId === topicRef.peerId ||
+              root.id === telegramRootId(topicRef.peerId)),
+        );
+  const isTelegramTopic = topicRef !== null && topicRoot !== undefined;
+  const topicPeerId = isTelegramTopic ? topicRef.peerId : null;
+  const topicId = isTelegramTopic ? topicRef.topicId : null;
+  const telegramUsername =
+    currentRoot?.telegramUsername ?? topicRoot?.telegramUsername;
   // Nested folders have no currentRoot; the breadcrumb still carries the
   // branch boundary root, so shared folders keep their source attribution.
   const branchRoot =
     currentRoot ??
+    topicRoot ??
     folderHistory
       .map((entry) => rootFolders.find((root) => root.id === entry.id))
       .find((root) => root !== undefined);
@@ -188,22 +216,66 @@ export function useDriveListing({
     | {
         email: string;
         folderId: string;
-        telegram: false;
+        kind: "idle";
         rows: DriveFile[];
       }
     | {
         email: string;
         folderId: string;
-        telegram: true;
+        kind: "drive";
+        rows: DriveFile[];
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "telegram-flat";
         rows: TelegramTrackRow[];
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "telegram-forum";
+        rows: TelegramTopicRow[];
+      }
+    | {
+        email: string;
+        folderId: string;
+        kind: "telegram-topic";
+        rows: TelegramTrackRow[];
+        topic: TelegramTopicRow | undefined;
       };
+  const expectedKind: ListingResult["kind"] =
+    !currentFolderId || currentFolderId === VIRTUAL_ROOT_ID
+      ? "idle"
+      : isTelegramTopic
+        ? "telegram-topic"
+        : isTelegramRoot
+          ? telegramPeerId === undefined
+            ? "telegram-flat"
+            : isTelegramForumRoot
+              ? "telegram-forum"
+              : "telegram-flat"
+          : "drive";
   const result = useLiveQuery<ListingResult | undefined>(async () => {
     if (!currentFolderId || currentFolderId === VIRTUAL_ROOT_ID) {
       return {
         email: accountEmail,
         folderId: currentFolderId,
-        telegram: false,
+        kind: "idle",
         rows: [] as DriveFile[],
+      };
+    }
+    if (isTelegramTopic && topicPeerId !== null && topicId !== null) {
+      const [rows, topic] = await Promise.all([
+        listTelegramTopicTracks(accountEmail, topicPeerId, topicId),
+        getTelegramTopic(accountEmail, topicPeerId, topicId),
+      ]);
+      return {
+        email: accountEmail,
+        folderId: currentFolderId,
+        kind: "telegram-topic",
+        rows,
+        topic: topic ?? undefined,
       };
     }
     if (isTelegramRoot) {
@@ -211,15 +283,24 @@ export function useDriveListing({
         return {
           email: accountEmail,
           folderId: currentFolderId,
-          telegram: true,
+          kind: "telegram-flat",
           rows: [] as TelegramTrackRow[],
+        };
+      }
+      if (isTelegramForumRoot) {
+        const rows = await listTelegramTopics(accountEmail, telegramPeerId);
+        return {
+          email: accountEmail,
+          folderId: currentFolderId,
+          kind: "telegram-forum",
+          rows,
         };
       }
       const rows = await listTelegramTracks(accountEmail, telegramPeerId);
       return {
         email: accountEmail,
         folderId: currentFolderId,
-        telegram: true,
+        kind: "telegram-flat",
         rows,
       };
     }
@@ -231,10 +312,20 @@ export function useDriveListing({
     return {
       email: accountEmail,
       folderId: currentFolderId,
-      telegram: false,
+      kind: "drive",
       rows,
     };
-  }, [currentFolderId, accountEmail, isTelegramRoot, telegramPeerId]);
+  }, [
+    currentFolderId,
+    accountEmail,
+    expectedKind,
+    isTelegramRoot,
+    isTelegramForumRoot,
+    isTelegramTopic,
+    topicPeerId,
+    topicId,
+    telegramPeerId,
+  ]);
 
   // A result answered for another account/folder/source is exposed as
   // `undefined`, which the items memo already maps to [] (the same
@@ -243,17 +334,15 @@ export function useDriveListing({
     result !== undefined &&
     result.email === accountEmail &&
     result.folderId === currentFolderId &&
-    result.telegram === isTelegramRoot
+    result.kind === expectedKind
       ? result
       : undefined;
   const dbFiles =
     settled === undefined
       ? undefined
-      : settled.telegram
-        ? EMPTY_DRIVE_FILES
-        : settled.rows;
-  const telegramRows =
-    settled !== undefined && settled.telegram ? settled.rows : undefined;
+      : settled.kind === "drive"
+        ? settled.rows
+        : EMPTY_DRIVE_FILES;
 
   // "The mirror still owes us an answer" — distinct from "the answer is zero
   // rows". `undefined` alone cannot carry that on the virtual root (which never
@@ -289,9 +378,53 @@ export function useDriveListing({
         pinnedIds,
       );
     }
+    if (isTelegramTopic) {
+      if (
+        topicPeerId === null ||
+        topicId === null ||
+        settled?.kind !== "telegram-topic"
+      ) {
+        return [];
+      }
+      const topicTitle = telegramTopicTitle(topicId, settled.topic?.title);
+      const topicItems = settled.rows.map((row) =>
+        telegramTrackToDriveItem(
+          row,
+          topicPeerId,
+          currentFolderId,
+          topicTitle,
+          telegramUsername,
+        ),
+      );
+      return sortDriveItems(
+        topicItems,
+        sortOption,
+        SORT_COLLATOR,
+        cachedTitle,
+        pinnedIds,
+      );
+    }
     if (isTelegramRoot) {
-      if (telegramPeerId === undefined || !telegramRows) return [];
-      const telegramItems = telegramRows.map((row) =>
+      if (telegramPeerId === undefined) return [];
+      if (isTelegramForumRoot) {
+        if (settled?.kind !== "telegram-forum") return [];
+        const topicItems: DriveItem[] = settled.rows.map((topic) => ({
+          id: telegramTopicFolderId(telegramPeerId, topic.topicId),
+          title: telegramTopicTitle(topic.topicId, topic.title),
+          isFolder: true,
+          parentId: currentFolderId,
+          sourceKind: "telegram",
+        }));
+        return sortDriveItems(
+          topicItems,
+          sortOption,
+          SORT_COLLATOR,
+          cachedTitle,
+          pinnedIds,
+        );
+      }
+      if (settled?.kind !== "telegram-flat") return [];
+      const telegramItems = settled.rows.map((row) =>
         telegramTrackToDriveItem(
           row,
           telegramPeerId,
@@ -356,15 +489,19 @@ export function useDriveListing({
     );
   }, [
     dbFiles,
+    settled,
     currentFolderName,
     currentFolderId,
     sortOption,
     isVirtualRoot,
     isTelegramRoot,
+    isTelegramForumRoot,
+    isTelegramTopic,
+    topicPeerId,
+    topicId,
     telegramPeerId,
     telegramParentName,
     telegramUsername,
-    telegramRows,
     rootFolders,
     pinnedIds,
     driveTrackSource,

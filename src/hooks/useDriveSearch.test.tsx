@@ -8,6 +8,7 @@ import { useDriveStore } from "../store/driveStore";
 import { useAuthStore } from "../store/authStore";
 import { USER_EMAIL_KEY } from "../utils/storageKeys";
 import { resetSearchWorkerState } from "../search/search.worker";
+import { telegramTopicFolderId } from "../utils/telegramTrackMapping";
 
 // Phase A hook-state tests (I2): mode/sort state machine + root wiring.
 // Inline search path (jsdom has no Worker) with the REAL engine over
@@ -655,5 +656,85 @@ describe("useDriveSearch unified mixed sources", () => {
     });
     expect(view.result.current.searchLoading).toBe(false);
     view.unmount();
+  });
+
+  it("M12. searches forum topic tracks globally, keeps topicId additive metadata, and scopes folder search to the topic", async () => {
+    act(() => {
+      useAuthStore.setState({ activeAccountId: "telegram:42" });
+      useDriveStore.setState({
+        rootFolders: [
+          {
+            id: "telegram--1001",
+            name: "Forum",
+            source: "telegram",
+            telegramPeerId: "-1001",
+            telegramForum: true,
+          },
+        ],
+      });
+    });
+    const baseRow: TelegramTrackRow = {
+      accountId: "telegram:42",
+      peerId: "-1001",
+      messageId: 10,
+      topicId: 7,
+      title: "Tet song",
+      performer: "TG Singer",
+      durationSecs: 90,
+      fileName: "tet-song.flac",
+      fileSize: 4096,
+      indexedAt: 1,
+    };
+    await db.telegramTracks.bulkPut([
+      baseRow,
+      {
+        ...baseRow,
+        messageId: 11,
+        topicId: 1,
+        title: "General song",
+        fileName: "general-song.flac",
+      },
+    ]);
+
+    // Global search from the root finds both topic tracks.
+    const globalView = renderHook(() =>
+      useDriveSearch("telegram--1001", null, "telegram:42"),
+    );
+    await settle(globalView, "song");
+    const globalItems = globalView.result.current.globalSearchItems;
+    expect(globalItems.map((item) => item.id).sort()).toEqual([
+      "-1001:10",
+      "-1001:11",
+    ]);
+    const tet = globalItems.find((item) => item.id === "-1001:10");
+    expect(tet?.trackInfo).toMatchObject({
+      id: "-1001:10",
+      topicId: 7,
+      source: "telegram",
+      parentId: "telegram--1001",
+    });
+    globalView.unmount();
+
+    // Folder/recursive search inside the topic folder only sees that topic's tracks.
+    const topicView = renderHook(() =>
+      useDriveSearch(telegramTopicFolderId("-1001", 7), null, "telegram:42"),
+    );
+    act(() => {
+      topicView.result.current.setSearchMode("folder");
+    });
+    await settle(topicView, "song");
+    expect(
+      topicView.result.current.globalSearchItems.map((item) => item.id),
+    ).toEqual(["-1001:10"]);
+    act(() => {
+      topicView.result.current.setSearchMode("recursive");
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(
+      topicView.result.current.globalSearchItems.map((item) => item.id),
+    ).toEqual(["-1001:10"]);
+    topicView.unmount();
   });
 });

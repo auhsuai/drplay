@@ -7,6 +7,7 @@ import { db, type TelegramTrackRow } from "../db/db";
 import { useDriveListing } from "./useDriveListing";
 import { useDriveStore } from "../store/driveStore";
 import { useAuthStore } from "../store/authStore";
+import { telegramTopicFolderId } from "../utils/telegramTrackMapping";
 
 const DB_NAME = "DrPlayDriveDB";
 const ROOT_ID = "telegram--1001";
@@ -218,6 +219,309 @@ describe("useDriveListing telegram roots", () => {
     );
     expect(byId.get(`${PEER_ID}:2`)?.title).toBe("#2");
     expect(byId.get(`${PEER_ID}:2`)?.trackInfo?.originalName).toBe("#2");
+    view.unmount();
+  });
+
+  it("renders topic subfolders for a forum root and hides deleted topics", async () => {
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          {
+            id: ROOT_ID,
+            name: "Forum Music",
+            source: "telegram",
+            telegramPeerId: PEER_ID,
+            telegramForum: true,
+          },
+        ],
+      });
+    });
+    await db.telegramTopics.bulkPut([
+      {
+        accountId: ACCOUNT_A,
+        peerId: PEER_ID,
+        topicId: 1,
+        title: "General",
+        iconColor: null,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+        deleted: false,
+        updatedAt: 1,
+      },
+      {
+        accountId: ACCOUNT_A,
+        peerId: PEER_ID,
+        topicId: 7,
+        title: "NHAC TET",
+        iconColor: 16766590,
+        iconEmojiId: null,
+        closed: true,
+        hidden: false,
+        deleted: false,
+        updatedAt: 1,
+      },
+      {
+        accountId: ACCOUNT_A,
+        peerId: PEER_ID,
+        topicId: 9,
+        title: "Deleted topic",
+        iconColor: null,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+        deleted: true,
+        updatedAt: 1,
+      },
+    ]);
+    await db.telegramTracks.bulkPut([
+      row(ACCOUNT_A, 10, { topicId: 7, title: "Topic track" }),
+    ]);
+
+    const view = renderListing();
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+
+    const items = view.result.current.items;
+    expect(items.map((item) => item.id)).toEqual([
+      telegramTopicFolderId(PEER_ID, 1),
+      telegramTopicFolderId(PEER_ID, 7),
+    ]);
+    expect(items[0]).toMatchObject({
+      id: telegramTopicFolderId(PEER_ID, 1),
+      title: "General",
+      isFolder: true,
+      parentId: ROOT_ID,
+      sourceKind: "telegram",
+    });
+    expect(items[1]).toMatchObject({
+      id: telegramTopicFolderId(PEER_ID, 7),
+      title: "NHAC TET",
+      isFolder: true,
+      parentId: ROOT_ID,
+      sourceKind: "telegram",
+    });
+    expect(items.every((item) => item.trackInfo === undefined)).toBe(true);
+    view.unmount();
+  });
+
+  it("lists only the opened topic's tracks when entering a topic folder", async () => {
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          {
+            id: ROOT_ID,
+            name: "Forum Music",
+            source: "telegram",
+            telegramPeerId: PEER_ID,
+            telegramForum: true,
+          },
+        ],
+      });
+    });
+    await db.telegramTopics.bulkPut([
+      {
+        accountId: ACCOUNT_A,
+        peerId: PEER_ID,
+        topicId: 7,
+        title: "NHAC TET",
+        iconColor: null,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+        deleted: false,
+        updatedAt: 1,
+      },
+    ]);
+    await db.telegramTracks.bulkPut([
+      row(ACCOUNT_A, 1, { topicId: 1, title: "Other topic" }),
+      row(ACCOUNT_A, 50, { topicId: 7, title: "Beta" }),
+      row(ACCOUNT_A, 51, { topicId: 7, title: "Alpha" }),
+      row(ACCOUNT_B, 52, { topicId: 7, title: "Other account" }),
+    ]);
+
+    const topicFolderId = telegramTopicFolderId(PEER_ID, 7);
+    const view = renderListing(topicFolderId);
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+
+    const items = view.result.current.items;
+    expect(items.map((item) => item.id)).toEqual([
+      `${PEER_ID}:51`,
+      `${PEER_ID}:50`,
+    ]);
+    expect(items[0]).toMatchObject({
+      id: `${PEER_ID}:51`,
+      title: "Alpha",
+      isFolder: false,
+      parentId: topicFolderId,
+      sourceKind: "telegram",
+    });
+    expect(items[0]?.trackInfo).toMatchObject({
+      id: `${PEER_ID}:51`,
+      topicId: 7,
+      parentId: topicFolderId,
+      parentName: "NHAC TET",
+      source: "telegram",
+    });
+    view.unmount();
+  });
+
+  it("updates a topic folder title/removal in place when the topic index is rescanned", async () => {
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          {
+            id: ROOT_ID,
+            name: "Forum Music",
+            source: "telegram",
+            telegramPeerId: PEER_ID,
+            telegramForum: true,
+          },
+        ],
+      });
+    });
+    await db.telegramTopics.put({
+      accountId: ACCOUNT_A,
+      peerId: PEER_ID,
+      topicId: 7,
+      title: "Old title",
+      iconColor: null,
+      iconEmojiId: null,
+      closed: false,
+      hidden: false,
+      deleted: false,
+      updatedAt: 1,
+    });
+
+    const view = renderListing(ROOT_ID);
+    await waitFor(() => {
+      expect(view.result.current.items.map((item) => item.title)).toEqual([
+        "Old title",
+      ]);
+    });
+
+    await act(async () => {
+      await db.telegramTopics.put({
+        accountId: ACCOUNT_A,
+        peerId: PEER_ID,
+        topicId: 7,
+        title: "Renamed",
+        iconColor: null,
+        iconEmojiId: null,
+        closed: true,
+        hidden: false,
+        deleted: false,
+        updatedAt: 2,
+      });
+    });
+    await waitFor(() => {
+      expect(view.result.current.items.map((item) => item.title)).toEqual([
+        "Renamed",
+      ]);
+    });
+
+    await act(async () => {
+      await db.telegramTopics.put({
+        accountId: ACCOUNT_A,
+        peerId: PEER_ID,
+        topicId: 7,
+        title: "Renamed",
+        iconColor: null,
+        iconEmojiId: null,
+        closed: false,
+        hidden: false,
+        deleted: true,
+        updatedAt: 3,
+      });
+    });
+    await waitFor(() => {
+      expect(view.result.current.items).toEqual([]);
+    });
+    view.unmount();
+  });
+
+  it("keeps non-forum channels flat even when topic rows exist for the peer", async () => {
+    await db.telegramTopics.put({
+      accountId: ACCOUNT_A,
+      peerId: PEER_ID,
+      topicId: 7,
+      title: "Stray topic",
+      iconColor: null,
+      iconEmojiId: null,
+      closed: false,
+      hidden: false,
+      deleted: false,
+      updatedAt: 1,
+    });
+    await db.telegramTracks.put(row(ACCOUNT_A, 1, { title: "Flat track" }));
+
+    const view = renderListing();
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    expect(view.result.current.items.map((item) => item.id)).toEqual([
+      `${PEER_ID}:1`,
+    ]);
+    expect(view.result.current.items[0]?.isFolder).toBe(false);
+    view.unmount();
+  });
+
+  it("reactively adds tracks to an open topic folder as the index writes them", async () => {
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          {
+            id: ROOT_ID,
+            name: "Forum Music",
+            source: "telegram",
+            telegramPeerId: PEER_ID,
+            telegramForum: true,
+          },
+        ],
+      });
+    });
+    await db.telegramTopics.put({
+      accountId: ACCOUNT_A,
+      peerId: PEER_ID,
+      topicId: 7,
+      title: "NHAC TET",
+      iconColor: null,
+      iconEmojiId: null,
+      closed: false,
+      hidden: false,
+      deleted: false,
+      updatedAt: 1,
+    });
+    const view = renderListing(telegramTopicFolderId(PEER_ID, 7));
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    expect(view.result.current.items).toEqual([]);
+
+    await act(async () => {
+      await db.telegramTracks.put(
+        row(ACCOUNT_A, 1, { topicId: 7, title: "First" }),
+      );
+    });
+    await waitFor(() => {
+      expect(view.result.current.items.map((item) => item.id)).toEqual([
+        `${PEER_ID}:1`,
+      ]);
+    });
+    await act(async () => {
+      await db.telegramTracks.put(
+        row(ACCOUNT_A, 2, { topicId: 7, title: "Second" }),
+      );
+    });
+    await waitFor(() => {
+      expect(view.result.current.items.map((item) => item.id)).toEqual([
+        `${PEER_ID}:1`,
+        `${PEER_ID}:2`,
+      ]);
+    });
     view.unmount();
   });
 

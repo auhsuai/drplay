@@ -25,6 +25,7 @@ import {
 } from "../utils/driveConstants";
 import { useActiveAccountId } from "../utils/activeAccount";
 import { isTelegramAccountId } from "../utils/accountIds";
+import { parseTelegramTopicFolderId } from "../utils/telegramTrackMapping";
 import { rememberTotalSizesInServiceWorker } from "../utils/swPrefetch";
 
 const DRIVE_PAGE_SIZE = 1000;
@@ -77,6 +78,12 @@ export function useDriveOnDemandFetch({
       .getState()
       .rootFolders.find((root) => root.id === currentFolderId);
     if (currentRoot !== undefined && rootSource(currentRoot) === "telegram") {
+      setIsLoadingTracks(false);
+      return;
+    }
+    // Forum topic folders are synthetic Telegram folders too: never send their
+    // id to Drive, even under a Google account with a mixed root list.
+    if (parseTelegramTopicFolderId(currentFolderId) !== null) {
       setIsLoadingTracks(false);
       return;
     }

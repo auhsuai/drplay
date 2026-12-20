@@ -169,6 +169,39 @@ describe("useDriveOnDemandFetch", () => {
     }
   });
 
+  it("skips Drive fetch for a Telegram forum topic folder even with a Google token", async () => {
+    const whereSpy = vi.spyOn(db.files, "where");
+    useDriveStore.setState({
+      rootFolders: [
+        {
+          id: "telegram--1009",
+          name: "Forum",
+          source: "telegram",
+          telegramPeerId: "-1009",
+          telegramForum: true,
+        },
+      ],
+      isLoadingTracks: true,
+    });
+    try {
+      renderHook(() => {
+        useDriveOnDemandFetch({
+          currentFolderId: "telegram-topic:-1009:7",
+          token: "tok",
+        });
+      });
+
+      await waitFor(() => {
+        expect(useDriveStore.getState().isLoadingTracks).toBe(false);
+      });
+      expect(mockedFetch).not.toHaveBeenCalled();
+      expect(whereSpy).not.toHaveBeenCalled();
+    } finally {
+      whereSpy.mockRestore();
+      useDriveStore.setState({ rootFolders: [] });
+    }
+  });
+
   it("telegram-source root with token=null clears the skeleton and performs no Drive/Dexie work", async () => {
     const whereSpy = vi.spyOn(db.files, "where");
     useAuthStore.setState({ activeAccountId: null });

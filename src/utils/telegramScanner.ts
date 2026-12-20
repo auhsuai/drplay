@@ -11,12 +11,15 @@ import {
   type TelegramErrorCode,
 } from "./telegram";
 import {
+  countTelegramTopicTracks,
   countTelegramTracks,
   getTelegramScanState,
+  getTelegramTopicScanState,
   saveTelegramScanState,
+  saveTelegramTopicScanState,
   saveTelegramTracks,
 } from "./telegramIndex";
-import type { TelegramScanRow } from "../db/db";
+import type { TelegramScanRow, TelegramTopicScanRow } from "../db/db";
 
 export const DEFAULT_TELEGRAM_SCAN_PAGE_DELAY_MS = 750;
 const DEFAULT_PAUSE_POLL_MS = 500;
@@ -30,8 +33,10 @@ const SOURCE = "telegramScanner";
 
 export interface TelegramScanProgress {
   peerId: string;
+  /** Present only for forum topic scans. */
+  topicId?: number;
   phase: "scanning" | "waiting" | "paused" | "done" | "error";
-  /** Total cached tracks for this peer after the latest page. */
+  /** Total cached tracks for this peer/topic after the latest page. */
   indexedCount: number;
   /** Remaining flood-wait seconds (only on phase "waiting"). */
   waitSeconds?: number;
@@ -42,9 +47,15 @@ export interface TelegramScanProgress {
 export interface ScanTelegramChannelOptions {
   accountId: string;
   peerId: string;
+  /** Forum topic id; omit for non-forum channels (flat scan). */
+  topicId?: number | null;
   fetchPage?: (
     peerId: string,
-    opts: { offsetId?: number | null; minId?: number | null },
+    opts: {
+      offsetId?: number | null;
+      minId?: number | null;
+      topicId?: number | null;
+    },
   ) => Promise<TelegramAudioPage>;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   shouldPause?: () => boolean;
@@ -96,6 +107,9 @@ export async function scanTelegramChannel(
     onProgress,
     signal,
   } = options;
+  const topicId = options.topicId ?? null;
+  const hasTopic = topicId !== null;
+  const topicField = hasTopic ? { topicId } : {};
   const pageDelayMs = Math.max(
     0,
     options.pageDelayMs ?? DEFAULT_TELEGRAM_SCAN_PAGE_DELAY_MS,
@@ -126,10 +140,14 @@ export async function scanTelegramChannel(
     return !isAborted();
   };
 
-  const savedState = await getTelegramScanState(accountId, peerId);
+  const savedState = hasTopic
+    ? await getTelegramTopicScanState(accountId, peerId, topicId)
+    : await getTelegramScanState(accountId, peerId);
   const mode: "initial" | "incremental" =
     savedState?.initialComplete === true ? "incremental" : "initial";
-  let indexedCount = await countTelegramTracks(accountId, peerId);
+  let indexedCount = hasTopic
+    ? await countTelegramTopicTracks(accountId, peerId, topicId)
+    : await countTelegramTracks(accountId, peerId);
   let highestMessageId = savedState?.highestMessageId ?? 0;
   let cursor: number | null =
     mode === "initial" ? (savedState?.nextOffsetId ?? null) : null;
@@ -143,11 +161,35 @@ export async function scanTelegramChannel(
   const waitWhilePaused = async (): Promise<"ok" | "aborted"> => {
     while (shouldPause()) {
       if (isAborted()) return "aborted";
-      emit({ peerId, phase: "paused", indexedCount, mode });
+      emit({ peerId, ...topicField, phase: "paused", indexedCount, mode });
       const resumed = await wait(pausePollMs);
       if (!resumed) return "aborted";
     }
     return "ok";
+  };
+
+  const persistState = async (fields: {
+    initialComplete: boolean;
+    highestMessageId: number;
+    nextOffsetId: number | null;
+    updatedAt: number;
+  }): Promise<void> => {
+    if (hasTopic) {
+      const state: TelegramTopicScanRow = {
+        accountId,
+        peerId,
+        topicId,
+        ...fields,
+      };
+      await saveTelegramTopicScanState(state);
+      return;
+    }
+    const state: TelegramScanRow = {
+      accountId,
+      peerId,
+      ...fields,
+    };
+    await saveTelegramScanState(state);
   };
 
   const fetchPageWithRecovery = async (): Promise<
@@ -163,6 +205,7 @@ export async function scanTelegramChannel(
         const page = await fetchPage(peerId, {
           offsetId: cursor,
           minId,
+          ...(hasTopic ? { topicId } : {}),
         });
         if (isAborted()) return { kind: "aborted" };
         return { kind: "page", page };
@@ -179,6 +222,7 @@ export async function scanTelegramChannel(
             const waitSeconds = Math.ceil(remainingMs / 1000);
             emit({
               peerId,
+              ...topicField,
               phase: "waiting",
               indexedCount,
               waitSeconds,
@@ -203,6 +247,7 @@ export async function scanTelegramChannel(
         }
         emit({
           peerId,
+          ...topicField,
           phase: "error",
           indexedCount,
           errorCode: normalized.code,
@@ -218,8 +263,16 @@ export async function scanTelegramChannel(
     const fetched = await fetchPageWithRecovery();
     if (fetched.kind === "aborted") return "aborted";
     const page = fetched.page;
-    await saveTelegramTracks(accountId, peerId, page.tracks);
-    indexedCount = await countTelegramTracks(accountId, peerId);
+    const pageTracks = hasTopic
+      ? page.tracks.map((track) => ({
+          ...track,
+          topicId: track.topicId ?? topicId,
+        }))
+      : page.tracks;
+    await saveTelegramTracks(accountId, peerId, pageTracks);
+    indexedCount = hasTopic
+      ? await countTelegramTopicTracks(accountId, peerId, topicId)
+      : await countTelegramTracks(accountId, peerId);
     const pageMax = maxMessageId(page.tracks);
     const nextOffsetId = page.nextOffsetId ?? null;
     const isLast = nextOffsetId === null;
@@ -227,21 +280,16 @@ export async function scanTelegramChannel(
 
     if (mode === "initial") {
       highestMessageId = Math.max(highestMessageId, pageMax);
-      const nextState: TelegramScanRow = {
-        accountId,
-        peerId,
+      await persistState({
         initialComplete: isLast,
         highestMessageId,
         nextOffsetId: isLast ? null : nextOffsetId,
         updatedAt: now,
-      };
-      await saveTelegramScanState(nextState);
+      });
     } else {
       maxSeenThisPass = Math.max(maxSeenThisPass, pageMax);
       if (isLast) {
-        await saveTelegramScanState({
-          accountId,
-          peerId,
+        await persistState({
           initialComplete: true,
           highestMessageId: Math.max(highestMessageId, maxSeenThisPass),
           nextOffsetId: null,
@@ -250,9 +298,9 @@ export async function scanTelegramChannel(
       }
     }
 
-    emit({ peerId, phase: "scanning", indexedCount, mode });
+    emit({ peerId, ...topicField, phase: "scanning", indexedCount, mode });
     if (isLast) {
-      emit({ peerId, phase: "done", indexedCount, mode });
+      emit({ peerId, ...topicField, phase: "done", indexedCount, mode });
       return "done";
     }
     cursor = nextOffsetId;
