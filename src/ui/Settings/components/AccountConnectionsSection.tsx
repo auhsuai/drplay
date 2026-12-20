@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { LoaderCircle } from "lucide-react";
+import { LoaderCircle, LogOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useAuthStore } from "../../../store/authStore";
@@ -22,8 +22,9 @@ const TIMEOUT_MATCH = /timeout|timed out/;
 
 const PRIMARY_BUTTON_CLASS =
   "px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-all transform active:scale-95 shadow-sm border border-transparent flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
-const DISCONNECT_BUTTON_CLASS =
-  "px-5 py-2.5 rounded-xl text-sm font-medium border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:text-red-600 hover:border-red-200 dark:hover:text-red-400 transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed";
+// Same control as the sidebar sign-out button (UserProfileSection).
+const SIGN_OUT_BUTTON_CLASS =
+  "p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors shrink-0";
 const SWITCH_BUTTON_CLASS =
   "px-4 py-2 rounded-xl text-sm font-medium text-brand-text hover:bg-brand-primary/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed";
 const ACTIVE_BADGE_CLASS =
@@ -108,7 +109,6 @@ export function AccountConnectionsSection({
   const {
     googleConnected,
     googleProfile,
-    telegramAvailable,
     telegramConnected,
     telegramProfile,
     activeAccountId,
@@ -116,7 +116,6 @@ export function AccountConnectionsSection({
     useShallow((state) => ({
       googleConnected: state.googleConnected,
       googleProfile: state.googleProfile,
-      telegramAvailable: state.telegramAvailable,
       telegramConnected: state.telegramConnected,
       telegramProfile: state.telegramProfile,
       activeAccountId: state.activeAccountId,
@@ -342,14 +341,14 @@ export function AccountConnectionsSection({
               onClick={() => {
                 void handleDisconnectGoogle();
               }}
-              className={DISCONNECT_BUTTON_CLASS}
+              className={SIGN_OUT_BUTTON_CLASS}
+              title={t("sidebar.log_out")}
             >
-              {busy === "google-disconnect" && (
+              {busy === "google-disconnect" ? (
                 <LoaderCircle className="w-4 h-4 animate-spin" />
+              ) : (
+                <LogOut className="w-4 h-4" />
               )}
-              {busy === "google-disconnect"
-                ? t("settings.account.disconnecting")
-                : t("settings.account.disconnect")}
             </button>
           ) : (
             <button
@@ -371,92 +370,88 @@ export function AccountConnectionsSection({
         </div>
       </div>
 
-      {telegramAvailable ? (
-        <div className={SETTINGS_ROW_CLASS} data-testid="account-row-telegram">
-          <div className="flex items-center gap-4 min-w-0">
-            <ProfileAvatar
-              name={telegramTitle}
-              picture={
-                telegramConnected ? (telegramProfile?.avatarDataUrl ?? "") : ""
-              }
-              alt={t("common.profile_alt")}
-            />
-            <div className="min-w-0">
-              <p className="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
-                {telegramTitle}
+      <div className={SETTINGS_ROW_CLASS} data-testid="account-row-telegram">
+        <div className="flex items-center gap-4 min-w-0">
+          <ProfileAvatar
+            name={telegramTitle}
+            picture={
+              telegramConnected ? (telegramProfile?.avatarDataUrl ?? "") : ""
+            }
+            alt={t("common.profile_alt")}
+          />
+          <div className="min-w-0">
+            <p className="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
+              {telegramTitle}
+            </p>
+            {telegramDetails ? (
+              <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
+                {telegramDetails}
               </p>
-              {telegramDetails ? (
-                <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
-                  {telegramDetails}
-                </p>
-              ) : null}
-              <p className="text-xs text-gray-500 dark:text-gray-400">
-                {telegramConnected
-                  ? t("settings.account.status_connected")
-                  : t("settings.account.status_not_connected")}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {bothConnected && telegramIsActive ? (
-              <span className={ACTIVE_BADGE_CLASS}>
-                {t("settings.account.active_library")}
-              </span>
-            ) : bothConnected && telegramAccountIdValue !== null ? (
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => {
-                  switchActive(telegramAccountIdValue, "telegram");
-                }}
-                className={SWITCH_BUTTON_CLASS}
-              >
-                {t("settings.account.use_this_library")}
-              </button>
             ) : null}
-
-            {telegramConnected ? (
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => {
-                  void handleDisconnectTelegram();
-                }}
-                className={DISCONNECT_BUTTON_CLASS}
-              >
-                {busy === "telegram-disconnect" && (
-                  <LoaderCircle className="w-4 h-4 animate-spin" />
-                )}
-                {busy === "telegram-disconnect"
-                  ? t("settings.account.disconnecting")
-                  : t("settings.account.disconnect")}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={isBusy || !onConnectTelegramSuccess}
-                onClick={() => {
-                  setTelegramDialogOpen(true);
-                }}
-                className={PRIMARY_BUTTON_CLASS}
-              >
-                {t("settings.account.connect")}
-              </button>
-            )}
+            <p className="text-xs text-gray-500 dark:text-gray-400">
+              {telegramConnected
+                ? t("settings.account.status_connected")
+                : t("settings.account.status_not_connected")}
+            </p>
           </div>
         </div>
-      ) : null}
 
-      {telegramAvailable ? (
-        <TelegramLoginDialog
-          open={telegramDialogOpen}
-          onClose={() => {
-            setTelegramDialogOpen(false);
-          }}
-          onConnected={handleTelegramConnected}
-        />
-      ) : null}
+        <div className="flex items-center gap-2 shrink-0">
+          {bothConnected && telegramIsActive ? (
+            <span className={ACTIVE_BADGE_CLASS}>
+              {t("settings.account.active_library")}
+            </span>
+          ) : bothConnected && telegramAccountIdValue !== null ? (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                switchActive(telegramAccountIdValue, "telegram");
+              }}
+              className={SWITCH_BUTTON_CLASS}
+            >
+              {t("settings.account.use_this_library")}
+            </button>
+          ) : null}
+
+          {telegramConnected ? (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => {
+                void handleDisconnectTelegram();
+              }}
+              className={SIGN_OUT_BUTTON_CLASS}
+              title={t("sidebar.log_out")}
+            >
+              {busy === "telegram-disconnect" ? (
+                <LoaderCircle className="w-4 h-4 animate-spin" />
+              ) : (
+                <LogOut className="w-4 h-4" />
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={isBusy || !onConnectTelegramSuccess}
+              onClick={() => {
+                setTelegramDialogOpen(true);
+              }}
+              className={PRIMARY_BUTTON_CLASS}
+            >
+              {t("settings.account.connect")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <TelegramLoginDialog
+        open={telegramDialogOpen}
+        onClose={() => {
+          setTelegramDialogOpen(false);
+        }}
+        onConnected={handleTelegramConnected}
+      />
     </>
   );
 }

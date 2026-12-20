@@ -162,8 +162,15 @@ describe("AccountConnectionsSection", () => {
     localStorage.clear();
   });
 
-  it("renders Google connected with profile details and disconnects it", async () => {
-    resetStore({ googleConnected: true, googleProfile });
+  it("renders Google connected with profile details and disconnects it without touching Telegram", async () => {
+    resetStore({
+      googleConnected: true,
+      googleProfile,
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: testTelegramProfile,
+      activeAccountId: "g@example.com",
+    });
     const props = renderSection();
 
     const row = googleRow();
@@ -176,13 +183,48 @@ describe("AccountConnectionsSection", () => {
 
     fireEvent.click(
       within(row).getByRole("button", {
-        name: en.settings.account.disconnect,
+        name: en.sidebar.log_out,
       }),
     );
 
     await waitFor(() => {
       expect(props.onDisconnectGoogle).toHaveBeenCalledTimes(1);
     });
+    expect(props.onDisconnectTelegram).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().telegramConnected).toBe(true);
+  });
+
+  it("offers connecting Google when signed in with Telegram only", async () => {
+    resetStore({
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: testTelegramProfile,
+      activeAccountId: telegramAccountId(testTelegramProfile.id),
+    });
+    const props = renderSection();
+
+    const row = googleRow();
+    expect(
+      within(row).getByText(en.settings.account.status_not_connected),
+    ).toBeTruthy();
+    expect(
+      within(telegramRow()).queryByRole("button", {
+        name: en.settings.account.connect,
+      }),
+    ).toBeNull();
+    expect(
+      within(telegramRow()).getByRole("button", { name: en.sidebar.log_out }),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      within(row).getByRole("button", { name: en.settings.account.connect }),
+    );
+
+    await waitFor(() => {
+      expect(props.onConnectGoogle).toHaveBeenCalledTimes(1);
+    });
+    expect(props.onDisconnectTelegram).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().telegramConnected).toBe(true);
   });
 
   it("shows Google not connected and connects successfully with a toast", async () => {
@@ -300,7 +342,7 @@ describe("AccountConnectionsSection", () => {
 
     fireEvent.click(
       within(googleRow()).getByRole("button", {
-        name: en.settings.account.disconnect,
+        name: en.sidebar.log_out,
       }),
     );
 
@@ -314,24 +356,47 @@ describe("AccountConnectionsSection", () => {
     );
   });
 
-  it("hides the Telegram row and dialog when Telegram is unavailable", () => {
+  it("offers connecting Telegram when signed in with Google only", () => {
     resetStore({ googleConnected: true, googleProfile });
-    renderSection();
+    const props = renderSection();
 
-    expect(screen.queryByTestId("account-row-telegram")).toBeNull();
     expect(screen.queryByTestId("telegram-login-dialog")).toBeNull();
+    const row = telegramRow();
     expect(
-      within(googleRow()).getByRole("button", {
-        name: en.settings.account.disconnect,
-      }),
+      within(row).getByText(en.settings.account.status_not_connected),
     ).toBeTruthy();
+    expect(
+      within(googleRow()).queryByRole("button", {
+        name: en.settings.account.connect,
+      }),
+    ).toBeNull();
+    expect(
+      within(googleRow()).getByRole("button", { name: en.sidebar.log_out }),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      within(row).getByRole("button", { name: en.settings.account.connect }),
+    );
+    expect(screen.getByTestId("telegram-login-dialog")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "mock-connect-telegram" }),
+    );
+    expect(props.onConnectTelegramSuccess).toHaveBeenCalledWith(
+      testTelegramProfile,
+    );
+    expect(props.onDisconnectGoogle).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().googleConnected).toBe(true);
   });
 
-  it("renders connected Telegram profile with initial fallback and disconnects", async () => {
+  it("renders connected Telegram profile with initial fallback and disconnects without touching Google", async () => {
     resetStore({
+      googleConnected: true,
+      googleProfile,
       telegramAvailable: true,
       telegramConnected: true,
       telegramProfile: testTelegramProfile,
+      activeAccountId: "g@example.com",
     });
     const props = renderSection();
 
@@ -343,13 +408,38 @@ describe("AccountConnectionsSection", () => {
 
     fireEvent.click(
       within(row).getByRole("button", {
-        name: en.settings.account.disconnect,
+        name: en.sidebar.log_out,
       }),
     );
 
     await waitFor(() => {
       expect(props.onDisconnectTelegram).toHaveBeenCalledTimes(1);
     });
+    expect(props.onDisconnectGoogle).not.toHaveBeenCalled();
+    expect(useAuthStore.getState().googleConnected).toBe(true);
+  });
+
+  it("uses the existing Sign out control instead of an invented Disconnect button", () => {
+    resetStore({
+      googleConnected: true,
+      googleProfile,
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: testTelegramProfile,
+      activeAccountId: "g@example.com",
+    });
+    renderSection();
+
+    for (const row of [googleRow(), telegramRow()]) {
+      const signOut = within(row).getByRole("button", {
+        name: en.sidebar.log_out,
+      });
+      expect(signOut.getAttribute("title")).toBe(en.sidebar.log_out);
+      expect(signOut.className).toBe(
+        "p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors shrink-0",
+      );
+    }
+    expect(screen.queryByRole("button", { name: /^disconnect$/i })).toBeNull();
   });
 
   it("falls back to the initial letter when the Telegram avatar fails to load", () => {
@@ -410,7 +500,7 @@ describe("AccountConnectionsSection", () => {
 
     fireEvent.click(
       within(telegramRow()).getByRole("button", {
-        name: en.settings.account.disconnect,
+        name: en.sidebar.log_out,
       }),
     );
 
