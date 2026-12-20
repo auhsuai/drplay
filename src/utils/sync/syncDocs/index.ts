@@ -45,7 +45,7 @@
  * only ever see already-parsed documents.
  */
 
-import type { Track } from "../../types";
+import type { Track } from "../../../types";
 
 /** Shape version of the settings document. Bump when the entry shape changes. */
 export const SETTINGS_DOC_VERSION = 1;

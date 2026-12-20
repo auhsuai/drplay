@@ -14,7 +14,7 @@ import {
   parseSettingsDoc,
   parseSyncedTrack,
   parseWatchDoc,
-} from "./syncDocs";
+} from "./index";
 import type {
   FavoriteDocRow,
   HistoryCollectionsDoc,
@@ -24,7 +24,7 @@ import type {
   RecentTrackDocRow,
   SettingsDoc,
   SyncedTrack,
-} from "./syncDocs";
+} from "./index";
 
 const T1 = "2026-01-01T00:00:00.000Z";
 const T2 = "2026-02-01T00:00:00.000Z";

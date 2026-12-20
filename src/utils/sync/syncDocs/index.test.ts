@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import type { Track } from "../../types";
+import type { Track } from "../../../types";
 import {
   TOMBSTONE_MAX_AGE_MS,
   emptyCollectionsDoc,
@@ -21,7 +21,7 @@ import {
   parseSyncedTrack,
   parseWatchDoc,
   toSyncedTrack,
-} from "./syncDocs";
+} from "./index";
 import type {
   DocParseStats,
   FavoriteDocRow,
@@ -35,7 +35,7 @@ import type {
   SettingEntry,
   SettingsDoc,
   SyncedTrack,
-} from "./syncDocs";
+} from "./index";
 
 const T1 = "2026-01-01T00:00:00.000Z";
 const T2 = "2026-02-01T00:00:00.000Z";
