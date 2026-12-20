@@ -1,5 +1,6 @@
 import { Download, FolderMinus, ListX, MapPin } from "lucide-react";
 import type { Track } from "../../../types";
+import { isTelegramTrack } from "../../../utils/telegram";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -72,6 +73,8 @@ export function QueueMenuItems({
     );
   }
 
+  const isTelegram = track !== undefined && isTelegramTrack(track);
+
   return (
     <>
       {track && (
@@ -85,14 +88,18 @@ export function QueueMenuItems({
             className={MENU_ITEM_BASE_CLASS}
           />
 
-          <CopyLinkMenuItem fileId={track.id} setIsOpen={setIsOpen} t={t} />
+          {!isTelegram && (
+            <>
+              <CopyLinkMenuItem fileId={track.id} setIsOpen={setIsOpen} t={t} />
 
-          <MoreMenuItem
-            icon={MapPin}
-            label={t("menu.navigate")}
-            onClick={handleNavigateClick}
-            className={MENU_ITEM_BASE_CLASS}
-          />
+              <MoreMenuItem
+                icon={MapPin}
+                label={t("menu.navigate")}
+                onClick={handleNavigateClick}
+                className={MENU_ITEM_BASE_CLASS}
+              />
+            </>
+          )}
 
           <MoreMenuItem
             icon={ListX}

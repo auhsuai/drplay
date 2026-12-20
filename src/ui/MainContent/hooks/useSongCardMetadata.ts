@@ -7,6 +7,7 @@ import {
   useTrackMetadata,
   TRACK_METADATA_DEBOUNCE_MS,
 } from "../../../hooks/useTrackMetadata";
+import { isTelegramDriveItem } from "../../../utils/telegram";
 
 const SONG_CARD_MODULE = "SongCard";
 // Mirrors V_PLACEHOLDER (constants.ts). Any v below it is a real parse — the
@@ -106,8 +107,8 @@ export function useSongCardMetadata({
     token,
     size: item.trackInfo?.size,
     originalName: item.trackInfo?.originalName,
-    // Telegram tracks have no Drive stream/metadata path yet (slice 3).
-    enabled: !item.isFolder && !!token && item.sourceKind !== "telegram",
+    // Telegram tracks have no Drive metadata path.
+    enabled: !item.isFolder && !!token && !isTelegramDriveItem(item),
     debounceMs: TRACK_METADATA_DEBOUNCE_MS,
     imgRef,
     onMetadata,

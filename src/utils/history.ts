@@ -1,11 +1,14 @@
 import Dexie from "dexie";
 import { db } from "../db/db";
+import type { RecentTrackRow } from "../db/db";
 import type { Track } from "../types";
 import { ROOT_FOLDER_ID } from "./driveConstants";
 import { captureError } from "./errorLog";
 import { metadataRowPrefix } from "./metadata/cacheKeys";
 import { isRealCacheEntry } from "./metadata/pipelineHelpers";
 import { getActiveAccountId } from "./activeAccount";
+import { trackIdentityKey } from "./trackIdentity";
+import type { RootSource } from "./rootFolders";
 
 const RECENT_CAP = 1000;
 const PLAY_COUNT_CAP = 1000;
@@ -78,11 +81,12 @@ export async function recordPlay(track: Track) {
       "rw",
       [db.recentTracks, db.playCounts, db.errorLogs],
       async () => {
+        const storageId = trackIdentityKey(track);
         // Compound PK [userEmail+id] (schema v7): the row is addressable by its
         // exact key — no need to scan + filter by id like the old raw-id schema.
-        const existing = await db.recentTracks.get([email, track.id]);
+        const existing = await db.recentTracks.get([email, storageId]);
         if (existing) {
-          await db.recentTracks.delete([email, track.id]);
+          await db.recentTracks.delete([email, storageId]);
         }
         // Monotonic per-user timestamp: two plays in the same millisecond would
         // otherwise tie, and the read path's `b.createdAt - a.createdAt` sort
@@ -104,7 +108,7 @@ export async function recordPlay(track: Track) {
         }
         const createdAt = Math.max(Date.now(), latestCreatedAt + 1);
         await db.recentTracks.put({
-          id: track.id,
+          id: storageId,
           track,
           userEmail: email,
           createdAt,
@@ -127,10 +131,10 @@ export async function recordPlay(track: Track) {
         });
         await pruneRecentTracks(email);
 
-        const countRow = await db.playCounts.get([email, track.id]);
+        const countRow = await db.playCounts.get([email, storageId]);
         const nextCount = (countRow?.count || 0) + 1;
         await db.playCounts.put({
-          id: track.id,
+          id: storageId,
           track,
           count: nextCount,
           userEmail: email,
@@ -168,20 +172,45 @@ export async function recordWatchPosition(
   trackId: string,
   positionSec: number,
   durationSec: number,
+  source?: RootSource,
 ): Promise<void> {
   // Invalid input is dropped before touching IDB: a NaN position would make
   // the card's ratio NaN, and a non-positive duration would divide by zero.
   if (!Number.isFinite(positionSec) || positionSec < 0) return;
   if (!Number.isFinite(durationSec) || durationSec <= 0) return;
   try {
-    await db.recentTracks.update([getActiveAccountId(), trackId], {
+    const email = getActiveAccountId();
+    const patch = {
       watchPosition: positionSec,
       watchDuration: durationSec,
       // LWW clock for the watch-history sync merge: this is the moment the
       // POSITION was written, which is what the other devices compare. Without
       // it a position flushed minutes ago would look as fresh as the play.
       watchUpdatedAt: Date.now(),
-    });
+    };
+    const key =
+      source === "telegram"
+        ? `telegram:${trackId}`
+        : source === "shared"
+          ? `shared:${trackId}`
+          : trackId;
+    let updated = await db.recentTracks.update([email, key], patch);
+    if (
+      updated === 0 &&
+      source === undefined &&
+      !trackId.startsWith("telegram:") &&
+      !trackId.startsWith("shared:")
+    ) {
+      // Legacy caller with only a raw id: resolve a Telegram/shared-source row
+      // when no Google row owns that exact key.
+      updated = await db.recentTracks.update(
+        [email, `telegram:${trackId}`],
+        patch,
+      );
+      if (updated === 0) {
+        await db.recentTracks.update([email, `shared:${trackId}`], patch);
+      }
+    }
   } catch (e: unknown) {
     // A failed write must never break playback — log with context and move on.
     await logHistoryError("recordWatchPosition-failed", e);
@@ -228,23 +257,45 @@ export async function getWatchPositions(
   try {
     // ONE bulkGet for the whole list (compound PK [userEmail+id]) — the
     // requirement this function exists for: N visible rows must never mean N
-    // IDB reads.
-    const rows = await db.recentTracks.bulkGet(
-      ids.map((id): [string, string] => [email, id]),
-    );
-    const positions = new Map<string, WatchPosition>();
+    // IDB reads. Each raw id probes the legacy Google key plus the source-
+    // prefixed Telegram/shared keys so mixed listings find their row.
+    const candidatesById = new Map<string, string[]>();
+    const lookupKeys: [string, string][] = [];
+    for (const id of ids) {
+      const prefixed = id.startsWith("telegram:") || id.startsWith("shared:");
+      const candidates = prefixed
+        ? [id]
+        : [id, `telegram:${id}`, `shared:${id}`];
+      candidatesById.set(id, candidates);
+      for (const key of candidates) lookupKeys.push([email, key]);
+    }
+    const rows = await db.recentTracks.bulkGet(lookupKeys);
+    const rowByKey = new Map<string, RecentTrackRow>();
     rows.forEach((row, index) => {
-      const id = ids[index];
-      if (id === undefined || row === undefined) return;
-      // Both halves are required for the ratio — skip partial rows.
-      if (row.watchPosition === undefined || row.watchDuration === undefined) {
-        return;
+      const lookup = lookupKeys[index];
+      if (lookup !== undefined && row !== undefined) {
+        rowByKey.set(lookup[1], row);
       }
-      positions.set(id, {
-        watchPosition: row.watchPosition,
-        watchDuration: row.watchDuration,
-      });
     });
+    const positions = new Map<string, WatchPosition>();
+    for (const id of ids) {
+      for (const key of candidatesById.get(id) ?? []) {
+        const row = rowByKey.get(key);
+        // Both halves are required for the ratio — skip partial rows.
+        if (
+          row === undefined ||
+          row.watchPosition === undefined ||
+          row.watchDuration === undefined
+        ) {
+          continue;
+        }
+        positions.set(id, {
+          watchPosition: row.watchPosition,
+          watchDuration: row.watchDuration,
+        });
+        break;
+      }
+    }
     return positions;
   } catch (e: unknown) {
     await logHistoryError("getWatchPositions-failed", e);

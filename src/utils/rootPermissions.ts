@@ -14,7 +14,7 @@ export type ResolvedCapabilities = {
 
 export type FolderPermissions = ResolvedCapabilities & {
   isSharedContext: boolean;
-  /** Telegram roots are always read-only (no stream/write path in this slice). */
+  /** Telegram roots are read-only for writes; download/playback are allowed. */
   isTelegramContext?: boolean;
 };
 
@@ -31,7 +31,7 @@ const UNRESTRICTED: FolderPermissions = {
 const TELEGRAM_READ_ONLY: FolderPermissions = {
   isSharedContext: false,
   isTelegramContext: true,
-  canDownload: false,
+  canDownload: true,
   canEdit: false,
   canAddChildren: false,
   canDelete: false,
@@ -130,6 +130,9 @@ export function canApplySelectionAction(
   selectedIds: ReadonlySet<string>,
   items: readonly DriveItem[],
 ): boolean {
+  // Bulk selection actions stay off for Telegram: write caps are false and
+  // useBulkDownload only supports Drive items (single-track download/queue/
+  // playlist go through the row menu instead).
   if (permissions.isTelegramContext === true) return false;
   if (!permissions.isSharedContext) return true;
   if (!permissions[capability]) return false;

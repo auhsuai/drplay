@@ -105,7 +105,7 @@ describe("useDriveListing telegram roots", () => {
       size: 2048,
       parentId: ROOT_ID,
       capabilities: {
-        canDownload: false,
+        canDownload: true,
         canEdit: false,
         canAddChildren: false,
         canDelete: false,
@@ -118,6 +118,7 @@ describe("useDriveListing telegram roots", () => {
       streamUrl: "",
       source: "telegram",
       size: 2048,
+      durationSecs: 180,
       originalName: "song-2.mp3",
       parentId: ROOT_ID,
       parentName: "Channel Music",

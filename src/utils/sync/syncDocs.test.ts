@@ -925,3 +925,70 @@ describe("toSyncedTrack", () => {
     expect(parseSyncedTrack(null)).toBeNull();
   });
 });
+
+describe("mixed-source track sync allowlist", () => {
+  it("preserves Telegram source and duration across toSyncedTrack/parseSyncedTrack with an empty streamUrl", () => {
+    const tg: Track = {
+      id: "-1001:7",
+      title: "TG Song",
+      artist: "TG Artist",
+      streamUrl: "",
+      source: "telegram",
+      originalName: "tg.flac",
+      durationSecs: 180,
+      size: 2048,
+    };
+    const synced = toSyncedTrack(tg);
+    expect(synced).toMatchObject({
+      id: "-1001:7",
+      source: "telegram",
+      durationSecs: 180,
+      streamUrl: "",
+      originalName: "tg.flac",
+    });
+    expect(parseSyncedTrack(synced)).toEqual(synced);
+  });
+
+  it("preserves shared source while still rejecting non-Telegram empty streamUrl and unknown source", () => {
+    const shared: Track = {
+      id: "shared-1",
+      title: "Shared",
+      artist: "",
+      streamUrl: "/drive-stream/shared-1",
+      source: "shared",
+      resourceKey: "rk-shared",
+    };
+    const synced = toSyncedTrack(shared);
+    expect(synced.source).toBe("shared");
+    expect(parseSyncedTrack(synced)).toEqual(synced);
+
+    expect(
+      parseSyncedTrack({
+        id: "x",
+        title: "X",
+        artist: "",
+        streamUrl: "",
+      }),
+    ).toBeNull();
+    expect(
+      parseSyncedTrack({
+        id: "-1001:7",
+        title: "X",
+        artist: "",
+        streamUrl: "",
+        source: "bogus",
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps old tracks without source valid and merged as Google tracks", () => {
+    const legacy = {
+      id: "old-1",
+      title: "Old",
+      artist: "Artist",
+      streamUrl: "/drive-stream/old-1",
+    };
+    expect(parseSyncedTrack(legacy)).toEqual(legacy);
+    expect(parseSyncedTrack(toSyncedTrack({ ...legacy }))).toEqual(legacy);
+  });
+});

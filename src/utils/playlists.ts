@@ -4,6 +4,7 @@ import { showErrorToast } from "./simpleToast";
 import { captureError } from "./errorLog";
 import { getActiveAccountId } from "./activeAccount";
 import { isSyncEnabled } from "./sync/syncSettings";
+import { trackIdentityKey } from "./trackIdentity";
 import i18n from "../i18n";
 
 export interface Playlist {
@@ -217,7 +218,8 @@ export async function addTrackToPlaylist(
         playlist.deleted !== true
       ) {
         const tracks = getPlaylistTracks(playlist) ?? [];
-        if (!tracks.some((t) => t.id === track.id)) {
+        const identity = trackIdentityKey(track);
+        if (!tracks.some((t) => trackIdentityKey(t) === identity)) {
           tracks.push(track);
           // put replaces the whole row, so the legacy row is healed with
           // `tracks` on write.
@@ -243,9 +245,34 @@ export async function addTrackToPlaylist(
   }
 }
 
+type TrackRemovalTarget = string | Pick<Track, "id" | "source">;
+
+// Resolve removal targets source-aware: exact identity keys remove only that
+// source; a legacy bare id that matches no exact identity falls back to raw
+// id (so removing a Telegram-only row by its raw id still works, while a
+// Drive raw id never removes a colliding Telegram/shared row).
+function removalKeys(
+  tracks: readonly Track[],
+  targets: readonly TrackRemovalTarget[],
+): Set<string> {
+  const identities = new Set(tracks.map((track) => trackIdentityKey(track)));
+  const drop = new Set<string>();
+  for (const target of targets) {
+    const key = typeof target === "string" ? target : trackIdentityKey(target);
+    if (identities.has(key)) {
+      drop.add(key);
+      continue;
+    }
+    for (const track of tracks) {
+      if (track.id === key) drop.add(trackIdentityKey(track));
+    }
+  }
+  return drop;
+}
+
 export async function removeTrackFromPlaylist(
   playlistId: string,
-  trackId: string,
+  trackId: TrackRemovalTarget,
 ): Promise<void> {
   try {
     await db.transaction("rw", db.playlists, async () => {
@@ -255,8 +282,10 @@ export async function removeTrackFromPlaylist(
         playlist.userEmail === getActiveAccountId() &&
         playlist.deleted !== true
       ) {
-        const tracks = (getPlaylistTracks(playlist) ?? []).filter(
-          (t) => t.id !== trackId,
+        const existingTracks = getPlaylistTracks(playlist) ?? [];
+        const drop = removalKeys(existingTracks, [trackId]);
+        const tracks = existingTracks.filter(
+          (t) => !drop.has(trackIdentityKey(t)),
         );
         // put replaces the whole row, so the legacy row is healed with
         // `tracks` on write.
@@ -281,7 +310,7 @@ export async function removeTrackFromPlaylist(
 
 export async function removeTracksFromPlaylist(
   playlistId: string,
-  trackIds: readonly string[],
+  trackIds: readonly TrackRemovalTarget[],
 ): Promise<boolean> {
   // Empty batch is a no-op: no transaction, no "playlists-updated" event.
   if (trackIds.length === 0) return true;
@@ -293,9 +322,10 @@ export async function removeTracksFromPlaylist(
         playlist.userEmail === getActiveAccountId() &&
         playlist.deleted !== true
       ) {
-        const drop = new Set(trackIds);
-        const tracks = (getPlaylistTracks(playlist) ?? []).filter(
-          (t) => !drop.has(t.id),
+        const existingTracks = getPlaylistTracks(playlist) ?? [];
+        const drop = removalKeys(existingTracks, trackIds);
+        const tracks = existingTracks.filter(
+          (t) => !drop.has(trackIdentityKey(t)),
         );
         // put replaces the whole row, so the legacy row is healed with
         // `tracks` on write.

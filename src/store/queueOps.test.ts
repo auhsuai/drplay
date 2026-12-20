@@ -453,3 +453,58 @@ describe("persistQueue", () => {
     );
   });
 });
+
+describe("queueOps mixed sources + stable identity", () => {
+  it("appends Drive + shared + Telegram tracks, keeps source, and persists them", () => {
+    const drive = makeTrack("same", { source: "google" });
+    const shared = makeTrack("shared-1", { source: "shared" });
+    const tg = makeTrack("same", {
+      source: "telegram",
+      title: "Telegram Song",
+      streamUrl: "",
+    });
+    appendTracksToQueue([drive, shared, tg]);
+    const state = usePlayerStore.getState();
+    expect(state.originalQueue.map((t) => [t.id, t.source])).toEqual([
+      ["same", "google"],
+      ["shared-1", "shared"],
+      ["same", "telegram"],
+    ]);
+    expect(vi.mocked(idbSet)).toHaveBeenCalledWith(
+      PLAYER_PERSISTENCE_KEYS.queue,
+      expect.objectContaining({ tracks: state.originalQueue }),
+    );
+  });
+
+  it("removeTracksByDriveIds removes the Drive entry only, never the Telegram track with the same id", () => {
+    const drive = makeTrack("same", {
+      source: "google",
+      queueItemId: "q-drive",
+    });
+    const tg = makeTrack("same", {
+      source: "telegram",
+      queueItemId: "q-tg",
+      title: "TG",
+    });
+    seed({ originalQueue: [drive, tg], playbackQueue: [drive, tg] });
+
+    const removed = removeTracksByDriveIds(["same"]);
+
+    expect(removed).toBe(1);
+    const state = usePlayerStore.getState();
+    expect(state.originalQueue.map((t) => t.queueItemId)).toEqual(["q-tg"]);
+    expect(state.playbackQueue.map((t) => t.queueItemId)).toEqual(["q-tg"]);
+  });
+
+  it("removeTracksByDriveIds skips Telegram tracks whose parentId/folderGroupId equal a Drive id", () => {
+    const tg = makeTrack("-1001:7", {
+      source: "telegram",
+      queueItemId: "q-tg",
+      parentId: "drive-folder",
+      folderGroupId: "drive-folder",
+    });
+    seed({ originalQueue: [tg], playbackQueue: [tg] });
+    expect(removeTracksByDriveIds(["drive-folder"])).toBe(0);
+    expect(usePlayerStore.getState().originalQueue).toHaveLength(1);
+  });
+});

@@ -536,3 +536,50 @@ describe("mergeSearchHits", () => {
     });
   });
 });
+
+describe("mergeSearchHits source-aware identity", () => {
+  it("keeps a local Telegram hit and a remote Drive hit that share the raw id", () => {
+    const local: SearchHit = {
+      ...makeHit("-1001:7", "tg-song.mp3", {
+        title: "Telegram Song",
+        artist: "TG Artist",
+      }),
+      sourceKind: "telegram",
+      source: "telegram",
+      peerId: "-1001",
+      messageId: 7,
+      capabilities: {
+        canDownload: true,
+        canEdit: false,
+        canAddChildren: false,
+        canDelete: false,
+      },
+    };
+    const remote = makeHit("-1001:7", "drive-song.mp3", {
+      title: "Drive Song",
+    });
+
+    const result = mergeSearchHits([local], [remote], RELEVANCE, 10);
+
+    expect(result.hits).toHaveLength(2);
+    expect(result.hits.some((h) => h.sourceKind === "telegram")).toBe(true);
+    expect(result.hits.some((h) => h.sourceKind === undefined)).toBe(true);
+    expect(result.addedFromRemote).toBe(1);
+  });
+
+  it("still dedupes two hits from the same Telegram source and local wins", () => {
+    const local: SearchHit = {
+      ...makeHit("-1001:9", "tg.mp3", { title: "Local TG" }),
+      sourceKind: "telegram",
+      source: "telegram",
+    };
+    const duplicate: SearchHit = {
+      ...makeHit("-1001:9", "tg.mp3", { title: "Duplicate TG" }),
+      sourceKind: "telegram",
+      source: "telegram",
+    };
+    const result = mergeSearchHits([local], [duplicate], RELEVANCE, 10);
+    expect(result.hits).toHaveLength(1);
+    expect(result.hits[0]?.title).toBe("Local TG");
+  });
+});

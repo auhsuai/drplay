@@ -225,9 +225,6 @@ export function MoreMenu({
     onClose?.();
   };
 
-  // Telegram rows are read-only with no stream path yet (slice 3): no menu.
-  if (driveItem?.sourceKind === "telegram") return null;
-
   const renderMenuContent = () => (
     <MoreMenuContent
       mode={mode}

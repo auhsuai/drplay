@@ -1,6 +1,7 @@
 import { Download, MapPin, Trash2 } from "lucide-react";
 import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
+import { isTelegramDriveItem, isTelegramTrack } from "../../../utils/telegram";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -36,10 +37,14 @@ export function RecentMenuItems({
   // Same single id as the other Drive-item rows: folder rows in Recent carry
   // only driveItem.id (no trackInfo), file rows carry it in driveItem/track.
   const pinId = driveItem?.id ?? track?.id;
+  const isTelegram =
+    driveItem !== undefined
+      ? isTelegramDriveItem(driveItem)
+      : track !== undefined && isTelegramTrack(track);
 
   return (
     <>
-      {driveItem && token && (
+      {!isTelegram && driveItem && token && (
         <MoreMenuItem
           icon={Trash2}
           label={t("drive.delete")}
@@ -65,28 +70,34 @@ export function RecentMenuItems({
             className={MENU_ITEM_BASE_CLASS}
           />
 
-          <CopyLinkMenuItem
-            fileId={track.id}
-            setIsOpen={setIsOpen}
-            onClose={onClose}
-            t={t}
-          />
+          {!isTelegram && (
+            <>
+              <CopyLinkMenuItem
+                fileId={track.id}
+                setIsOpen={setIsOpen}
+                onClose={onClose}
+                t={t}
+              />
 
-          <MoreMenuItem
-            icon={MapPin}
-            label={t("menu.navigate")}
-            onClick={handleNavigateClick}
-            className={MENU_ITEM_BASE_CLASS}
-          />
+              <MoreMenuItem
+                icon={MapPin}
+                label={t("menu.navigate")}
+                onClick={handleNavigateClick}
+                className={MENU_ITEM_BASE_CLASS}
+              />
+            </>
+          )}
         </>
       )}
 
-      <PinMenuItem
-        itemId={pinId}
-        setIsOpen={setIsOpen}
-        onClose={onClose}
-        t={t}
-      />
+      {!isTelegram && (
+        <PinMenuItem
+          itemId={pinId}
+          setIsOpen={setIsOpen}
+          onClose={onClose}
+          t={t}
+        />
+      )}
     </>
   );
 }

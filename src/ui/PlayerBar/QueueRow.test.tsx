@@ -115,3 +115,39 @@ describe("QueueRow metadata loaded parity with SongCard (D23)", () => {
     expect(mockedFetch.mock.calls[1]?.[1]).toBe("tok-2");
   });
 });
+
+describe("QueueRow Telegram metadata guard", () => {
+  beforeEach(() => {
+    mockedFetch.mockReset();
+    useAuthStore.setState({ accessToken: "tok" });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAuthStore.setState({ accessToken: null });
+  });
+
+  it("never calls Drive metadata for a Telegram track even with a Google token", async () => {
+    render(
+      <QueueRow
+        track={{
+          ...TRACK,
+          id: "-1001:7",
+          title: "TG Song",
+          source: "telegram",
+          durationSecs: 180,
+        }}
+        isCurrent={false}
+        isChecked={false}
+        selectionMode={false}
+        onActivate={vi.fn()}
+        onToggleSelected={vi.fn()}
+        onRemoveFromQueue={vi.fn()}
+      />,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
+});

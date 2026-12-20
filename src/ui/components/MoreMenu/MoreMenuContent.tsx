@@ -144,6 +144,7 @@ export function MoreMenuContent({
       ) : mode === "playlist" ? (
         <PlaylistMenuItems
           track={track}
+          handleDownloadClick={handleDownloadClick}
           handleNavigateClick={handleNavigateClick}
           onSelectMultiple={onSelectMultiple}
           onRemoveFromPlaylist={onRemoveFromPlaylist}

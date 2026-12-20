@@ -1998,7 +1998,7 @@ describe("SongCard root source icon and shared-context play gating", () => {
   });
 });
 
-describe("SongCard Telegram read-only tracks", () => {
+describe("SongCard Telegram playable tracks", () => {
   beforeEach(() => {
     mockedFetch.mockReset();
     mockedFetch.mockResolvedValue({
@@ -2013,14 +2013,14 @@ describe("SongCard Telegram read-only tracks", () => {
     cleanup();
   });
 
-  it("never plays on click/Enter/Space, skips Drive metadata, shows no row menu", async () => {
+  it("plays on click/Enter/Space, skips Drive metadata, and shows a row menu trigger", async () => {
     const onPlay = vi.fn();
     const item = makeItem({
       id: "-1001:5",
       title: "TG Song",
       sourceKind: "telegram",
       capabilities: {
-        canDownload: false,
+        canDownload: true,
         canEdit: false,
         canAddChildren: false,
         canDelete: false,
@@ -2030,7 +2030,9 @@ describe("SongCard Telegram read-only tracks", () => {
         title: "TG Song",
         artist: "TG Artist",
         streamUrl: "",
+        source: "telegram",
         size: 1234,
+        durationSecs: 180,
         originalName: "tg.mp3",
         parentId: "telegram--1001",
         parentName: "Channel",
@@ -2044,12 +2046,17 @@ describe("SongCard Telegram read-only tracks", () => {
     fireEvent.click(card);
     fireEvent.keyDown(card, { key: "Enter" });
     fireEvent.keyDown(card, { key: " " });
-    expect(onPlay).not.toHaveBeenCalled();
+    expect(onPlay).toHaveBeenCalledTimes(3);
+    expect(onPlay).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        id: "-1001:5",
+        source: "telegram",
+        title: "tg.mp3",
+      }),
+    );
 
     expect(screen.getByText("TG Artist")).not.toBeNull();
-    expect(container.querySelector('[aria-haspopup="menu"]')).toBeNull();
-    fireEvent.contextMenu(card);
-    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(container.querySelector('[aria-haspopup="menu"]')).not.toBeNull();
 
     await act(async () => {
       await new Promise((resolve) => {

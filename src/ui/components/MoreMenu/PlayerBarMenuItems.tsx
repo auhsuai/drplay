@@ -1,6 +1,7 @@
 import { Download, List, MapPin, SkipForward } from "lucide-react";
 import type { Track } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
+import { isTelegramTrack } from "../../../utils/telegram";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -28,6 +29,7 @@ export function PlayerBarMenuItems({
   isQueueOpen,
   onToggleQueue,
 }: PlayerBarMenuItemsProps) {
+  const isTelegram = track !== undefined && isTelegramTrack(track);
   return (
     <>
       {onToggleQueue && (
@@ -54,30 +56,34 @@ export function PlayerBarMenuItems({
             className={MENU_ITEM_BASE_CLASS}
           />
 
-          <CopyLinkMenuItem fileId={track.id} setIsOpen={setIsOpen} t={t} />
+          {!isTelegram && (
+            <>
+              <CopyLinkMenuItem fileId={track.id} setIsOpen={setIsOpen} t={t} />
 
-          <MoreMenuItem
-            icon={MapPin}
-            label={t("menu.navigate")}
-            onClick={handleNavigateClick}
-            className={MENU_ITEM_BASE_CLASS}
-          />
+              <MoreMenuItem
+                icon={MapPin}
+                label={t("menu.navigate")}
+                onClick={handleNavigateClick}
+                className={MENU_ITEM_BASE_CLASS}
+              />
 
-          {/* Editor for the PLAYING track's own segments. Emitted on the bus
-              instead of raised through a prop: the dialog is mounted once in
-              App, so no menu caller needs to know it exists. */}
-          <MoreMenuItem
-            icon={SkipForward}
-            label={t("skip_segments.menu_open")}
-            onClick={(e) => {
-              e.stopPropagation();
-              emitPlayerUi("skip-segments", {
-                scope: { kind: "file", trackId: track.id },
-              });
-              setIsOpen(false);
-            }}
-            className={MENU_ITEM_BASE_CLASS}
-          />
+              {/* Editor for the PLAYING track's own segments. Emitted on the bus
+                  instead of raised through a prop: the dialog is mounted once in
+                  App, so no menu caller needs to know it exists. */}
+              <MoreMenuItem
+                icon={SkipForward}
+                label={t("skip_segments.menu_open")}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  emitPlayerUi("skip-segments", {
+                    scope: { kind: "file", trackId: track.id },
+                  });
+                  setIsOpen(false);
+                }}
+                className={MENU_ITEM_BASE_CLASS}
+              />
+            </>
+          )}
         </>
       )}
     </>

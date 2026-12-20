@@ -53,6 +53,8 @@ export type Track = {
    * persisted tracks created before multi-source keep the Drive behavior.
    */
   source?: RootSource | undefined;
+  /** Telegram audio duration in seconds, when the channel index knows it. */
+  durationSecs?: number | undefined;
   restoreTime?: number;
   restoreDuration?: number;
   parentId?: string;

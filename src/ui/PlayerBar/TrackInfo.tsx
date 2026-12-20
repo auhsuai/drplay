@@ -8,6 +8,7 @@ import { usePlayerStore } from "../../store/playerStore";
 import { captureError } from "../../utils/errorLog";
 import { useTrackMetadata } from "../../hooks/useTrackMetadata";
 import { isDuplicateTagTitleForCurrentTrack } from "../../utils/metadata/duplicateTagTitleStore";
+import { isTelegramTrack } from "../../utils/telegram";
 import type { Track } from "../../types";
 
 const PLAYER_BAR_MODULE = "PlayerBar";
@@ -151,7 +152,7 @@ export function TrackInfo({
     token: authToken,
     size: currentTrack?.size,
     originalName: currentTrack?.originalName,
-    enabled: !!currentTrack && !!authToken,
+    enabled: !!currentTrack && !!authToken && !isTelegramTrack(currentTrack),
     // TASK-3: the bar is the player surface — its metadata head read (~1.5MB)
     // must not race mpv's own first stream request for the same file. The fetch
     // now waits for the engine's `first-audio` proof (or the shared fallback),

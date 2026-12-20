@@ -278,7 +278,6 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
     }
     const track = item.trackInfo;
     if (!track) return;
-    if (item.sourceKind === "telegram") return;
     if (!canActOnSharedItem(item, "canDownload", sharedContext)) return;
     onPlay(track);
   };

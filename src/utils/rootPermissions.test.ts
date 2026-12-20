@@ -216,7 +216,7 @@ describe("resolveFolderPermissions", () => {
     });
   });
 
-  it("telegram root is read-only regardless of stored capabilities", () => {
+  it("telegram root is read-only except download regardless of stored capabilities", () => {
     expect(
       resolveFolderPermissions({
         currentFolderId: "telegram-root",
@@ -226,14 +226,14 @@ describe("resolveFolderPermissions", () => {
     ).toEqual({
       isSharedContext: false,
       isTelegramContext: true,
-      canDownload: false,
+      canDownload: true,
       canEdit: false,
       canAddChildren: false,
       canDelete: false,
     });
   });
 
-  it("telegram root without capabilities is also read-only", () => {
+  it("telegram root without capabilities is also read-only except download", () => {
     expect(
       resolveFolderPermissions({
         currentFolderId: "telegram-root",
@@ -243,14 +243,14 @@ describe("resolveFolderPermissions", () => {
     ).toEqual({
       isSharedContext: false,
       isTelegramContext: true,
-      canDownload: false,
+      canDownload: true,
       canEdit: false,
       canAddChildren: false,
       canDelete: false,
     });
   });
 
-  it("nested rows under a telegram root inherit read-only even with true row capabilities", () => {
+  it("nested rows under a telegram root inherit read-only except download even with true row capabilities", () => {
     expect(
       resolveFolderPermissions({
         currentFolderId: "nested",
@@ -269,7 +269,7 @@ describe("resolveFolderPermissions", () => {
     ).toEqual({
       isSharedContext: false,
       isTelegramContext: true,
-      canDownload: false,
+      canDownload: true,
       canEdit: false,
       canAddChildren: false,
       canDelete: false,
@@ -364,7 +364,7 @@ describe("canApplySelectionAction", () => {
     ).toBe(false);
   });
 
-  it("denies every selection action for a telegram root", () => {
+  it("keeps bulk selection actions denied for a telegram root (write caps false; bulk download unsupported)", () => {
     const telegramPermissions = resolveFolderPermissions({
       currentFolderId: "telegram-root",
       folderHistory: [],

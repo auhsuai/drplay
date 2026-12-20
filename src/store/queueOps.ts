@@ -1,5 +1,6 @@
 import type { Track } from "../types";
 import { captureError } from "../utils/errorLog";
+import { isTelegramSource } from "../utils/trackIdentity";
 import { writeQueue } from "../utils/playerPersistence";
 import {
   classifyPlayerError,
@@ -96,6 +97,7 @@ export function removeTracksByDriveIds(driveIds: readonly string[]): number {
   const { originalQueue, playbackQueue } = usePlayerStore.getState();
   const keys = new Set<string>();
   for (const track of [...originalQueue, ...playbackQueue]) {
+    if (isTelegramSource(track)) continue;
     if (
       ids.has(track.id) ||
       (track.folderGroupId !== undefined && ids.has(track.folderGroupId)) ||
@@ -122,7 +124,8 @@ export function removeTracksByFolderFromQueue(folderId: string): number {
   const ids = originalQueue
     .filter(
       (track) =>
-        track.folderGroupId === folderId || track.parentId === folderId,
+        !isTelegramSource(track) &&
+        (track.folderGroupId === folderId || track.parentId === folderId),
     )
     .filter((track) => currentTrack === null || !sameTrack(track, currentTrack))
     .map((track) => trackKey(track));

@@ -40,6 +40,12 @@ export interface MergeSearchResult {
 
 // The sorter's view of a hit: only the fields the ordering rules read, so the
 // merge cannot accidentally sort by something the engine ignores.
+// Same source-aware identity rule as the library: a Drive hit and a Telegram
+// track may share the raw id without collapsing into one row.
+function hitIdentity(hit: Pick<SearchHit, "id" | "sourceKind">): string {
+  return hit.sourceKind === "telegram" ? `telegram:${hit.id}` : hit.id;
+}
+
 function toSortableFields(hit: SearchHit): SortableHitFields {
   const fields: SortableHitFields = { isFolder: hit.isFolder, name: hit.name };
   // exactOptionalPropertyTypes: keep "absent" and "undefined" identical to the
@@ -86,12 +92,13 @@ export function mergeSearchHits(
   // which is what makes "local wins" true regardless of remote order.
   const merged: SearchHit[] = [...localHits];
   const claimedIds = new Set<string>();
-  for (const hit of localHits) claimedIds.add(hit.id);
+  for (const hit of localHits) claimedIds.add(hitIdentity(hit));
 
   let addedFromRemote = 0;
   for (const hit of remoteHits) {
-    if (claimedIds.has(hit.id)) continue;
-    claimedIds.add(hit.id);
+    const identity = hitIdentity(hit);
+    if (claimedIds.has(identity)) continue;
+    claimedIds.add(identity);
     merged.push(hit);
     addedFromRemote += 1;
   }

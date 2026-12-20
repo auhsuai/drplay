@@ -2,7 +2,7 @@
 import "fake-indexeddb/auto";
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
-import { db, type DriveFile } from "../db/db";
+import { db, type DriveFile, type TelegramTrackRow } from "../db/db";
 import { useDriveSearch } from "./useDriveSearch";
 import { useDriveStore } from "../store/driveStore";
 import { useAuthStore } from "../store/authStore";
@@ -513,6 +513,147 @@ describe("useDriveSearch pin ordering (integration)", () => {
         "song-c",
       ]);
     });
+    view.unmount();
+  });
+});
+
+describe("useDriveSearch unified mixed sources", () => {
+  beforeEach(async () => {
+    localStorage.clear();
+    await db.files.clear();
+    await db.metadataCache.clear();
+    await db.telegramTracks.clear();
+    resetSearchWorkerState();
+    act(() => {
+      useAuthStore.setState({ activeAccountId: "me@x" });
+    });
+  });
+
+  afterEach(async () => {
+    await db.files.clear();
+    await db.metadataCache.clear();
+    await db.telegramTracks.clear();
+    act(() => {
+      useDriveStore.setState({ rootFolders: [] });
+      useAuthStore.setState({ activeAccountId: null });
+    });
+  });
+
+  it("M10. maps mixed own Drive + shared + Telegram hits into playable items with source metadata", async () => {
+    await db.files.bulkPut([
+      {
+        ...makeFile("own-1", "Song own.mp3", { parentId: "root" }),
+        userEmail: "me@x",
+      },
+      {
+        ...makeFile("shared-1", "Song shared.mp3", {
+          parentId: "shared-root",
+        }),
+        userEmail: "me@x",
+        resourceKey: "rk-shared",
+      },
+    ]);
+    const tgRow: TelegramTrackRow = {
+      accountId: "me@x",
+      peerId: "-1001",
+      messageId: 7,
+      title: "Song telegram",
+      performer: "TG Artist",
+      durationSecs: 180,
+      fileName: "song-tg.flac",
+      fileSize: 2048,
+      indexedAt: 1,
+    };
+    await db.telegramTracks.put(tgRow);
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          { id: "root", name: "My Drive" },
+          { id: "shared-root", name: "Shared", source: "shared" },
+          {
+            id: "telegram--1001",
+            name: "Channel",
+            source: "telegram",
+            telegramPeerId: "-1001",
+          },
+        ],
+      });
+    });
+    const view = renderHook(() => useDriveSearch("root", "tok", "me@x"));
+    await settle(view, "song");
+
+    const items = view.result.current.globalSearchItems;
+    expect(items.map((i) => i.id).sort()).toEqual(
+      ["own-1", "shared-1", "-1001:7"].sort(),
+    );
+    const tg = items.find((i) => i.id === "-1001:7");
+    expect(tg).toMatchObject({
+      id: "-1001:7",
+      title: "Song telegram",
+      isFolder: false,
+      sourceKind: "telegram",
+      capabilities: {
+        canDownload: true,
+        canEdit: false,
+        canAddChildren: false,
+        canDelete: false,
+      },
+    });
+    expect(tg?.trackInfo).toMatchObject({
+      id: "-1001:7",
+      title: "Song telegram",
+      artist: "TG Artist",
+      source: "telegram",
+      originalName: "song-tg.flac",
+      durationSecs: 180,
+      parentId: "telegram--1001",
+    });
+    const shared = items.find((i) => i.id === "shared-1");
+    expect(shared?.resourceKey).toBe("rk-shared");
+    expect(shared?.trackInfo?.resourceKey).toBe("rk-shared");
+    view.unmount();
+  });
+
+  it("M11. Telegram-only account with no Drive token searches its local Telegram index", async () => {
+    act(() => {
+      useAuthStore.setState({ activeAccountId: "telegram:42" });
+      useDriveStore.setState({
+        rootFolders: [
+          {
+            id: "telegram--1001",
+            name: "Channel",
+            source: "telegram",
+            telegramPeerId: "-1001",
+          },
+        ],
+      });
+    });
+    await db.telegramTracks.put({
+      accountId: "telegram:42",
+      peerId: "-1001",
+      messageId: 10,
+      title: "No Token Song",
+      performer: "TG Singer",
+      durationSecs: 90,
+      fileName: "no-token.flac",
+      fileSize: 4096,
+      indexedAt: 1,
+    });
+    const view = renderHook(() =>
+      useDriveSearch("telegram--1001", null, "telegram:42"),
+    );
+    await settle(view, "no token");
+
+    const items = view.result.current.globalSearchItems;
+    expect(items).toHaveLength(1);
+    expect(items[0]?.id).toBe("-1001:10");
+    expect(items[0]?.sourceKind).toBe("telegram");
+    expect(items[0]?.trackInfo).toMatchObject({
+      id: "-1001:10",
+      source: "telegram",
+      originalName: "no-token.flac",
+    });
+    expect(view.result.current.searchLoading).toBe(false);
     view.unmount();
   });
 });

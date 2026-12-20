@@ -1,11 +1,17 @@
-import { ListX, MapPin, SquareCheckBig } from "lucide-react";
+import { Download, ListX, MapPin, SquareCheckBig } from "lucide-react";
 import type { Track } from "../../../types";
+import { isTelegramTrack } from "../../../utils/telegram";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
 
 interface PlaylistMenuItemsProps {
   track?: Track | undefined;
+  handleDownloadClick?: (
+    e: React.MouseEvent,
+    track: Track | undefined,
+    setIsOpen: (o: boolean) => void,
+  ) => void;
   handleNavigateClick: (e: React.MouseEvent) => void;
   onSelectMultiple?: (() => void) | undefined;
   onRemoveFromPlaylist?: (() => void) | undefined;
@@ -22,6 +28,7 @@ interface PlaylistMenuItemsProps {
  */
 export function PlaylistMenuItems({
   track,
+  handleDownloadClick,
   handleNavigateClick,
   onSelectMultiple,
   onRemoveFromPlaylist,
@@ -30,9 +37,22 @@ export function PlaylistMenuItems({
   t,
 }: PlaylistMenuItemsProps) {
   if (!track) return null;
+  const isTelegram = isTelegramTrack(track);
 
   return (
     <>
+      {isTelegram && handleDownloadClick && (
+        <MoreMenuItem
+          icon={Download}
+          label={t("menu.download_song")}
+          onClick={(e) => {
+            handleDownloadClick(e, track, setIsOpen);
+            onClose?.();
+          }}
+          className={MENU_ITEM_BASE_CLASS}
+        />
+      )}
+
       <MoreMenuItem
         icon={SquareCheckBig}
         label={t("menu.select_multiple")}
@@ -45,19 +65,23 @@ export function PlaylistMenuItems({
         className={MENU_ITEM_BASE_CLASS}
       />
 
-      <MoreMenuItem
-        icon={MapPin}
-        label={t("menu.navigate")}
-        onClick={handleNavigateClick}
-        className={MENU_ITEM_BASE_CLASS}
-      />
+      {!isTelegram && (
+        <>
+          <MoreMenuItem
+            icon={MapPin}
+            label={t("menu.navigate")}
+            onClick={handleNavigateClick}
+            className={MENU_ITEM_BASE_CLASS}
+          />
 
-      <CopyLinkMenuItem
-        fileId={track.id}
-        setIsOpen={setIsOpen}
-        onClose={onClose}
-        t={t}
-      />
+          <CopyLinkMenuItem
+            fileId={track.id}
+            setIsOpen={setIsOpen}
+            onClose={onClose}
+            t={t}
+          />
+        </>
+      )}
 
       <MoreMenuItem
         icon={ListX}

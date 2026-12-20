@@ -236,7 +236,16 @@ export function usePlayerSession(
         // try/catch + captureError and never throws (and silently no-ops when
         // the recent row does not exist yet, which is legal: the row is created
         // by the play intent, not by the first position write).
-        void recordWatchPosition(currentTrack.id, time, duration);
+        if (currentTrack.source !== undefined) {
+          void recordWatchPosition(
+            currentTrack.id,
+            time,
+            duration,
+            currentTrack.source,
+          );
+        } else {
+          void recordWatchPosition(currentTrack.id, time, duration);
+        }
       } catch (e: unknown) {
         void captureError({
           level: "warn",

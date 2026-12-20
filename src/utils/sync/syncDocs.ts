@@ -81,6 +81,8 @@ export type SyncedTrack = {
   resourceKey?: string;
   parentId?: string;
   parentName?: string;
+  source?: "google" | "telegram" | "shared";
+  durationSecs?: number;
 };
 
 /**
@@ -107,6 +109,10 @@ export function toSyncedTrack(track: Track): SyncedTrack {
       : { resourceKey: track.resourceKey }),
     ...(track.parentId === undefined ? {} : { parentId: track.parentId }),
     ...(track.parentName === undefined ? {} : { parentName: track.parentName }),
+    ...(track.source === undefined ? {} : { source: track.source }),
+    ...(track.durationSecs === undefined
+      ? {}
+      : { durationSecs: track.durationSecs }),
   };
 }
 
@@ -122,7 +128,25 @@ export function parseSyncedTrack(raw: unknown): SyncedTrack | null {
   const { id, title, artist, streamUrl } = raw;
   if (!isNonEmptyString(id)) return null;
   if (typeof title !== "string" || typeof artist !== "string") return null;
-  if (!isNonEmptyString(streamUrl)) return null;
+  const sourceRaw = optionalString(raw["source"]);
+  if (sourceRaw === null) return null;
+  if (
+    sourceRaw !== undefined &&
+    sourceRaw !== "google" &&
+    sourceRaw !== "telegram" &&
+    sourceRaw !== "shared"
+  ) {
+    return null;
+  }
+  // Telegram tracks stream through the proxy from their id; their persisted
+  // streamUrl is legitimately empty. Every other source keeps the non-empty
+  // streamUrl requirement.
+  if (
+    !isNonEmptyString(streamUrl) &&
+    !(sourceRaw === "telegram" && typeof streamUrl === "string")
+  ) {
+    return null;
+  }
 
   const size = optionalFinite(raw["size"]);
   const modifiedTime = optionalString(raw["modifiedTime"]);
@@ -130,17 +154,20 @@ export function parseSyncedTrack(raw: unknown): SyncedTrack | null {
   const resourceKey = optionalString(raw["resourceKey"]);
   const parentId = optionalString(raw["parentId"]);
   const parentName = optionalString(raw["parentName"]);
+  const durationSecs = optionalFinite(raw["durationSecs"]);
   if (
     size === null ||
     modifiedTime === null ||
     originalName === null ||
     resourceKey === null ||
     parentId === null ||
-    parentName === null
+    parentName === null ||
+    durationSecs === null
   ) {
     return null;
   }
   if (size !== undefined && size < 0) return null;
+  if (durationSecs !== undefined && durationSecs < 0) return null;
 
   return {
     id,
@@ -153,6 +180,8 @@ export function parseSyncedTrack(raw: unknown): SyncedTrack | null {
     ...(resourceKey === undefined ? {} : { resourceKey }),
     ...(parentId === undefined ? {} : { parentId }),
     ...(parentName === undefined ? {} : { parentName }),
+    ...(sourceRaw === undefined ? {} : { source: sourceRaw }),
+    ...(durationSecs === undefined ? {} : { durationSecs }),
   };
 }
 
@@ -755,7 +784,9 @@ function sameSyncedTrack(a: SyncedTrack, b: SyncedTrack): boolean {
     a.originalName === b.originalName &&
     a.resourceKey === b.resourceKey &&
     a.parentId === b.parentId &&
-    a.parentName === b.parentName
+    a.parentName === b.parentName &&
+    a.source === b.source &&
+    a.durationSecs === b.durationSecs
   );
 }
 

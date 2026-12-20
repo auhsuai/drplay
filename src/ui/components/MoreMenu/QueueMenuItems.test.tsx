@@ -154,3 +154,34 @@ describe("QueueMenuItems", () => {
     ).toBeNull();
   });
 });
+
+describe("QueueMenuItems Telegram-safe", () => {
+  it("shows Download + queue actions and hides Drive-only Copy link/Show location", () => {
+    const props = renderItems({
+      track: {
+        ...makeTrack(),
+        id: "-1001:7",
+        title: "TG",
+        source: "telegram",
+      },
+      onRemoveFromQueue: vi.fn(),
+    });
+    const names = screen
+      .getAllByRole("menuitem")
+      .map((b) => b.textContent?.trim());
+    expect(names.sort()).toEqual([
+      "menu.download_song",
+      "queue.remove_from_queue",
+    ]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "menu.download_song" }),
+    );
+    expect(props.handleDownloadClick).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("menuitem", { name: "menu.copy_link" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("menuitem", { name: "menu.navigate" }),
+    ).toBeNull();
+  });
+});

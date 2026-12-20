@@ -9,6 +9,8 @@ import type { SearchHit } from "../search/searchEngine";
 import { mergeSearchHits } from "../search/mergeSearchHits";
 import { usePinnedIds } from "./usePinnedIds";
 import { useDriveStore } from "../store/driveStore";
+import { normalizeDriveResourceKey } from "../utils/driveTypes";
+import type { RootSource } from "../utils/rootFolders";
 
 const GLOBAL_SEARCH_LIMIT = 500;
 
@@ -31,20 +33,30 @@ const DEFAULT_SORT: SearchSort = { field: "relevance", dir: "desc" };
 // when no real metadata exists) — this layer only adapts those into the Track
 // contract. Module-level because the mapping is pure; keeps the hook body
 // small.
-function mapSearchHitToDriveItem(
+export function mapSearchHitToDriveItem(
   hit: SearchHit,
   searchResultLabel: string,
 ): DriveItem {
+  const resourceKey = normalizeDriveResourceKey(hit.resourceKey);
+  const sourceKind = hit.sourceKind;
+  const trackSource: RootSource = hit.source ?? sourceKind ?? "google";
   return {
     id: hit.id,
     title: hit.title,
     isFolder: hit.isFolder,
-    size: hit.size,
-    modifiedTime: hit.modifiedTime,
+    ...(hit.size !== undefined ? { size: hit.size } : {}),
+    ...(hit.modifiedTime !== undefined
+      ? { modifiedTime: hit.modifiedTime }
+      : {}),
     // Top-level parent (NOT in trackInfo): folder hits must keep
     // trackInfo === undefined, but navigation still needs the real parent to
     // tell a same-folder drill-down from a cross-branch search jump.
     parentId: hit.parentId,
+    ...(sourceKind !== undefined ? { sourceKind } : {}),
+    ...(hit.capabilities !== undefined
+      ? { capabilities: { ...hit.capabilities } }
+      : {}),
+    ...(resourceKey !== undefined ? { resourceKey } : {}),
     trackInfo: hit.isFolder
       ? undefined
       : {
@@ -52,12 +64,19 @@ function mapSearchHitToDriveItem(
           title: hit.title,
           artist: hit.artist ?? "",
           streamUrl: "",
-          source: "google",
-          size: hit.size,
-          // Same reason as the listing mapper: the search hit IS a Drive row,
-          // and the file version it carries is what the chapter cache keys on.
-          modifiedTime: hit.modifiedTime,
-          originalName: hit.name,
+          source: trackSource,
+          ...(hit.size !== undefined ? { size: hit.size } : {}),
+          ...(hit.durationSecs !== undefined
+            ? { durationSecs: hit.durationSecs }
+            : {}),
+          // Same reason as the listing mapper: the search hit IS a Drive row
+          // (or the Telegram index row), and the file version it carries is
+          // what the chapter cache keys on for Drive.
+          ...(hit.modifiedTime !== undefined
+            ? { modifiedTime: hit.modifiedTime }
+            : {}),
+          originalName: hit.originalName ?? hit.name,
+          ...(resourceKey !== undefined ? { resourceKey } : {}),
           parentId: hit.parentId,
           parentName: searchResultLabel,
         },

@@ -210,6 +210,7 @@ function createInlineExecutor(): SearchExecutor {
     db: {
       files: db.files,
       metadataCache: db.metadataCache,
+      telegramTracks: db.telegramTracks,
     },
     build: buildSearchIndex,
     query: queryIndexWithStats,
@@ -552,6 +553,20 @@ export function useSearchWorker(
     db.metadataCache.hook("creating", onFilesChanged);
     db.metadataCache.hook("updating", onFilesChanged);
     db.metadataCache.hook("deleting", onFilesChanged);
+    const telegramTracksTable = db.telegramTracks as
+      typeof db.telegramTracks | undefined;
+    const telegramScansTable = db.telegramScans as
+      typeof db.telegramScans | undefined;
+    if (telegramTracksTable) {
+      telegramTracksTable.hook("creating", onFilesChanged);
+      telegramTracksTable.hook("updating", onFilesChanged);
+      telegramTracksTable.hook("deleting", onFilesChanged);
+    }
+    if (telegramScansTable) {
+      telegramScansTable.hook("creating", onFilesChanged);
+      telegramScansTable.hook("updating", onFilesChanged);
+      telegramScansTable.hook("deleting", onFilesChanged);
+    }
     window.addEventListener(PRO_SYNC_PROGRESS_EVENT, onProSyncProgress);
     window.addEventListener(PRO_SYNC_COMPLETE_EVENT, onProSyncComplete);
     window.addEventListener(PRO_SYNC_ERROR_EVENT, onProSyncError);
@@ -571,6 +586,16 @@ export function useSearchWorker(
       db.metadataCache.hook("creating").unsubscribe(onFilesChanged);
       db.metadataCache.hook("updating").unsubscribe(onFilesChanged);
       db.metadataCache.hook("deleting").unsubscribe(onFilesChanged);
+      if (telegramTracksTable) {
+        telegramTracksTable.hook("creating").unsubscribe(onFilesChanged);
+        telegramTracksTable.hook("updating").unsubscribe(onFilesChanged);
+        telegramTracksTable.hook("deleting").unsubscribe(onFilesChanged);
+      }
+      if (telegramScansTable) {
+        telegramScansTable.hook("creating").unsubscribe(onFilesChanged);
+        telegramScansTable.hook("updating").unsubscribe(onFilesChanged);
+        telegramScansTable.hook("deleting").unsubscribe(onFilesChanged);
+      }
       window.removeEventListener(PRO_SYNC_PROGRESS_EVENT, onProSyncProgress);
       window.removeEventListener(PRO_SYNC_COMPLETE_EVENT, onProSyncComplete);
       window.removeEventListener(PRO_SYNC_ERROR_EVENT, onProSyncError);

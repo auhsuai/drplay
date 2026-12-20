@@ -132,7 +132,6 @@ export const MainContent = React.memo(function MainContent({
     currentFolderId,
     folderHistory,
   );
-  const isTelegramContext = permissions.isTelegramContext === true;
   const telegramScan = useTelegramRootScan(currentFolderId);
   const canBulkMoveSelection = canApplySelectionAction(
     permissions,
@@ -363,24 +362,15 @@ export const MainContent = React.memo(function MainContent({
   const playContextRef = useRef({
     filteredItems: explorer.filteredItems,
     onPlay,
-    isTelegramContext,
   });
   useEffect(() => {
     playContextRef.current = {
       filteredItems: explorer.filteredItems,
       onPlay,
-      isTelegramContext,
     };
   });
   const handlePlay = useCallback((t: Track) => {
-    const {
-      filteredItems,
-      onPlay: play,
-      isTelegramContext: telegram,
-    } = playContextRef.current;
-    // Telegram has no stream path yet (slice 3): never hand a Telegram track
-    // to the player, whatever path invoked onPlay.
-    if (telegram) return;
+    const { filteredItems, onPlay: play } = playContextRef.current;
     play(
       t,
       filteredItems
@@ -654,7 +644,7 @@ export const MainContent = React.memo(function MainContent({
             minHeight: `calc(100% - ${String(HEADER_CHROME_HEIGHT_PX)}px)`,
           }}
         >
-          <TelegramScanStatus scan={telegramScan} />
+          {!hasSearchQuery && <TelegramScanStatus scan={telegramScan} />}
           {activeTab === TABS.settings ? (
             <div className="text-gray-500">{t("settings.coming_soon")}</div>
           ) : isLoading ? (
@@ -764,7 +754,7 @@ export const MainContent = React.memo(function MainContent({
                 onBulkMoveClick={handleBulkMoveClick}
                 onBulkDeleteClick={handleBulkDeleteClick}
                 onBulkDownloadClick={handleBulkDownloadClick}
-                hideRowMenus={isVirtualRoot || isTelegramContext}
+                hideRowMenus={isVirtualRoot}
                 hideRowColumns={isVirtualRoot}
                 sharedContext={permissions.isSharedContext}
               />

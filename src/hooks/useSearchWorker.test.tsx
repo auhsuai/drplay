@@ -159,6 +159,7 @@ async function flush(ms = 250): Promise<void> {
 describe("useSearchWorker", () => {
   beforeEach(async () => {
     await db.files.clear();
+    await db.telegramTracks.clear();
     vi.useFakeTimers({ toFake: [...FAKE_TIMERS_TOFAKE] });
     setSearchExecutorFactoryForTests(createSearchExecutor);
     resetSearchWorkerState();
@@ -2120,5 +2121,39 @@ describe("useSearchWorker", () => {
       expect(view.result.current.totalMatches).toBeUndefined();
       view.unmount();
     });
+  });
+  it("52. telegramTracks write invalidates the index and refreshes live hits", async () => {
+    const TELEGRAM_CTX = {
+      mode: "global" as const,
+      rootIds: ["telegram--1001"],
+      sortField: "relevance" as const,
+      sortDir: "desc" as const,
+    };
+    const view = renderHook(({ q }) => useSearchWorker(q, 10, TELEGRAM_CTX), {
+      initialProps: { q: "tg live" },
+    });
+    await flush(250);
+    expect(view.result.current.hits).toEqual([]);
+
+    await db.telegramTracks.put({
+      accountId: "default",
+      peerId: "-1001",
+      messageId: 5,
+      title: "TG Live Song",
+      performer: "TG Artist",
+      durationSecs: 120,
+      fileName: "tg-live.mp3",
+      fileSize: 1000,
+      indexedAt: 1,
+    });
+    await flushRefresh();
+
+    expect(view.result.current.hits.map((h) => h.id)).toEqual(["-1001:5"]);
+    expect(view.result.current.hits[0]).toMatchObject({
+      sourceKind: "telegram",
+      title: "TG Live Song",
+      artist: "TG Artist",
+    });
+    view.unmount();
   });
 });

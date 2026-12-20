@@ -245,8 +245,6 @@ export const SongCard = React.memo(
         }
         return;
       }
-      // Telegram roots have no stream path yet (slice 3): never play.
-      if (item.sourceKind === "telegram") return;
       const track = item.trackInfo;
       if (!track) return;
       // Shared context: play/download requires an explicit canDownload grant.

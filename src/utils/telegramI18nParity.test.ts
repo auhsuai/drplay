@@ -13,6 +13,15 @@ function readAt(locale: Json, path: string): unknown {
   return cursor;
 }
 
+const TELEGRAM_SAFE_MENU_KEYS = [
+  "menu.download",
+  "menu.download_song",
+  "menu.add_to_queue",
+  "menu.add_to_playlist",
+  "remove_from_playlist",
+  "queue.remove_from_queue",
+] as const;
+
 const MENU_KEYS = [
   "menu.download_folder_title",
   "menu.download_failed_telegram_limited",
@@ -46,5 +55,20 @@ describe("Telegram download locale parity (en vs vi)", () => {
     const title = readAt(en, "menu.download_folder_title");
     expect(title).toBe("Choose where to save");
     expect(readAt(vi, "menu.download_folder_title")).toBe("Chọn nơi lưu");
+  });
+});
+
+describe("Telegram-safe unified menu locale parity (en vs vi)", () => {
+  it("declares every reused menu key in both locales without new source labels", () => {
+    for (const key of TELEGRAM_SAFE_MENU_KEYS) {
+      for (const [name, locale] of [
+        ["en", en as Json],
+        ["vi", vi as Json],
+      ] as const) {
+        const value = readAt(locale, key);
+        expect(`${name}:${key}:${typeof value}`).toBe(`${name}:${key}:string`);
+        expect((value as string).trim().length).toBeGreaterThan(0);
+      }
+    }
   });
 });

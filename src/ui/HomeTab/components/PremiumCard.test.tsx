@@ -434,3 +434,31 @@ describe("PremiumCard pin badge", () => {
     expect(screen.queryByTestId("pin-badge")).toBeNull();
   });
 });
+
+describe("PremiumCard Telegram metadata guard", () => {
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("never calls Drive metadata for a Telegram track even with a token", async () => {
+    render(
+      <PremiumCard
+        {...baseProps({
+          track: makeTrack({
+            id: "-1001:7",
+            title: "TG Song",
+            source: "telegram",
+            streamUrl: "",
+          }),
+        })}
+      />,
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+    expect(mockedFetch).not.toHaveBeenCalled();
+  });
+});

@@ -544,3 +544,82 @@ describe("playlists legacy rows missing `tracks`", () => {
     expect(store.get(LEGACY_ID)?.tracks).toEqual([]);
   });
 });
+
+describe("playlists mixed sources + stable identity", () => {
+  const sourceTrack = (
+    id: string,
+    source: Track["source"],
+    title = `Track ${id}`,
+  ): Track => ({
+    ...track(id),
+    title,
+    ...(source === undefined ? {} : { source }),
+  });
+
+  it("stores Drive, shared and Telegram tracks and keeps source through reorder/persist", async () => {
+    setUser(EMAIL_A);
+    const p = nonNull(await createPlaylist("Mixed"), "playlist");
+    const drive = sourceTrack("drive-1", "google", "Drive");
+    const shared = sourceTrack("shared-1", "shared", "Shared");
+    const tg = sourceTrack("-1001:7", "telegram", "Telegram");
+    await addTrackToPlaylist(p.id, drive);
+    await addTrackToPlaylist(p.id, shared);
+    await addTrackToPlaylist(p.id, tg);
+
+    const reordered = [tg, drive, shared];
+    await updatePlaylist(p.id, { tracks: reordered });
+    const fetched = nonNull(await getPlaylistById(p.id), "playlist");
+    expect(fetched.tracks).toEqual(reordered);
+    expect(fetched.tracks.map((t) => t.source)).toEqual([
+      "telegram",
+      "google",
+      "shared",
+    ]);
+  });
+
+  it("dedupes by source-aware identity and treats old no-source tracks as google", async () => {
+    setUser(EMAIL_A);
+    const p = nonNull(await createPlaylist("Dedupe"), "playlist");
+    const legacy = sourceTrack("same", undefined, "Legacy");
+    const google = sourceTrack("same", "google", "Google");
+    const telegram = sourceTrack("same", "telegram", "Telegram");
+    await addTrackToPlaylist(p.id, legacy);
+    await addTrackToPlaylist(p.id, google);
+    await addTrackToPlaylist(p.id, telegram);
+    await addTrackToPlaylist(p.id, sourceTrack("same", "telegram", "TG dup"));
+
+    const fetched = nonNull(await getPlaylistById(p.id), "playlist");
+    expect(fetched.tracks.map((t) => [t.id, t.source, t.title])).toEqual([
+      ["same", undefined, "Legacy"],
+      ["same", "telegram", "Telegram"],
+    ]);
+  });
+
+  it("removing Drive ids never removes a Telegram/ shared track with the same raw id", async () => {
+    setUser(EMAIL_A);
+    const p = nonNull(await createPlaylist("Collision"), "playlist");
+    const drive = sourceTrack("same", "google", "Drive");
+    const shared = sourceTrack("same", "shared", "Shared");
+    const telegram = sourceTrack("same", "telegram", "Telegram");
+    await addTrackToPlaylist(p.id, drive);
+    await addTrackToPlaylist(p.id, shared);
+    await addTrackToPlaylist(p.id, telegram);
+
+    await removeTrackFromPlaylist(p.id, "same");
+    let fetched = nonNull(await getPlaylistById(p.id), "playlist");
+    expect(fetched.tracks.map((t) => t.source)).toEqual(["shared", "telegram"]);
+
+    await removeTracksFromPlaylist(p.id, ["telegram:same"]);
+    fetched = nonNull(await getPlaylistById(p.id), "playlist");
+    expect(fetched.tracks.map((t) => t.source)).toEqual(["shared"]);
+  });
+
+  it("still removes a Telegram track when a legacy caller passes only its raw id", async () => {
+    setUser(EMAIL_A);
+    const p = nonNull(await createPlaylist("TelegramRaw"), "playlist");
+    await addTrackToPlaylist(p.id, sourceTrack("-1001:7", "telegram"));
+    await removeTrackFromPlaylist(p.id, "-1001:7");
+    const fetched = nonNull(await getPlaylistById(p.id), "playlist");
+    expect(fetched.tracks).toEqual([]);
+  });
+});

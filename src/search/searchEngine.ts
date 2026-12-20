@@ -8,13 +8,21 @@ import {
   isRealCacheEntry,
   stripExtension,
 } from "../utils/metadata/pipelineHelpers";
-import type { DriveFile, MetadataCacheRow } from "../db/db";
+import type { DriveFile, MetadataCacheRow, TelegramTrackRow } from "../db/db";
+import { parseRootCapabilities } from "../utils/rootFolders";
+import type { RootCapabilities, RootSource } from "../utils/rootFolders";
+import {
+  mapTelegramTrackRow,
+  TELEGRAM_TRACK_CAPABILITIES,
+} from "../utils/telegramTrackMapping";
 
 // Pure functions over MiniSearch (v7), Vietnamese-aware via the shared
 // normalizeText util. Hosted in search.worker.ts via useSearchWorker.
 
 export interface SearchDoc {
   id: string;
+  /** Public id when the MiniSearch internal id had to be disambiguated. */
+  hitId?: string;
   name: string;
   isFolder: boolean;
   title?: string;
@@ -23,6 +31,14 @@ export interface SearchDoc {
   mimeType: string;
   size?: number;
   modifiedTime?: string;
+  resourceKey?: string;
+  sourceKind?: RootSource;
+  source?: RootSource;
+  peerId?: string;
+  messageId?: number;
+  durationSecs?: number;
+  originalName?: string;
+  capabilities?: RootCapabilities;
 }
 
 export interface SearchHit {
@@ -36,6 +52,14 @@ export interface SearchHit {
   mimeType: string;
   size?: number;
   modifiedTime?: string;
+  resourceKey?: string;
+  sourceKind?: RootSource;
+  source?: RootSource;
+  peerId?: string;
+  messageId?: number;
+  durationSecs?: number;
+  originalName?: string;
+  capabilities?: RootCapabilities;
 }
 
 // Result of a query INCLUDING the cap bookkeeping. The cap itself is unchanged
@@ -148,6 +172,7 @@ export function loadRealMetadata(
 export function buildSearchIndex(
   files: DriveFile[],
   realMetadata: ReadonlyMap<string, CachedMetadata>,
+  telegramTracks: readonly TelegramTrackRow[] = [],
 ): MiniSearch<SearchDoc> {
   const index = new MiniSearch<SearchDoc>({
     idField: "id",
@@ -164,6 +189,15 @@ export function buildSearchIndex(
       "modifiedTime",
       "title",
       "artist",
+      "hitId",
+      "resourceKey",
+      "sourceKind",
+      "source",
+      "peerId",
+      "messageId",
+      "durationSecs",
+      "originalName",
+      "capabilities",
     ],
     // v7 API: constructor-level `boost` no longer exists (v6 signature); it
     // lives in SearchOptions — set via `searchOptions` so the name > title >
@@ -188,6 +222,7 @@ export function buildSearchIndex(
     // exactOptionalPropertyTypes: only write optional fields when defined.
     if (f.size !== undefined) doc.size = f.size;
     if (f.modifiedTime !== undefined) doc.modifiedTime = f.modifiedTime;
+    if (f.resourceKey !== undefined) doc.resourceKey = f.resourceKey;
     // title/artist come ONLY from real metadata and only for files — folders
     // are never decorated, even if a stray metadata row exists for them.
     if (!f.isFolder) {
@@ -199,6 +234,38 @@ export function buildSearchIndex(
     }
     return doc;
   });
+
+  const usedIds = new Set(docs.map((doc) => doc.id));
+  const seenTelegramIds = new Set<string>();
+  for (const row of telegramTracks) {
+    const display = mapTelegramTrackRow(row);
+    if (seenTelegramIds.has(display.id)) continue;
+    seenTelegramIds.add(display.id);
+    // MiniSearch requires unique internal ids. Keep the public id stable, and
+    // only disambiguate when a Drive file already owns the same raw id.
+    let internalId = display.id;
+    if (usedIds.has(internalId)) internalId = `telegram:${display.id}`;
+    usedIds.add(internalId);
+    const doc: SearchDoc = {
+      id: internalId,
+      hitId: display.id,
+      name: display.originalName,
+      isFolder: false,
+      title: display.title,
+      parentId: display.rootId,
+      mimeType: "audio/mpeg",
+      sourceKind: "telegram",
+      source: "telegram",
+      peerId: row.peerId,
+      messageId: row.messageId,
+      durationSecs: display.durationSecs,
+      originalName: display.originalName,
+      capabilities: { ...TELEGRAM_TRACK_CAPABILITIES },
+    };
+    if (display.artist !== "") doc.artist = display.artist;
+    if (display.size !== undefined) doc.size = display.size;
+    docs.push(doc);
+  }
 
   index.addAll(docs);
   return index;
@@ -519,8 +586,26 @@ export function queryIndexWithStats(
       const storedArtist =
         typeof stored?.artist === "string" ? stored.artist : undefined;
 
+      const readSource = (): RootSource | undefined => {
+        if (
+          stored?.sourceKind === "google" ||
+          stored?.sourceKind === "telegram" ||
+          stored?.sourceKind === "shared"
+        ) {
+          return stored.sourceKind;
+        }
+        return undefined;
+      };
+      const sourceKind = readSource();
+      const source: RootSource | undefined =
+        stored?.source === "google" ||
+        stored?.source === "telegram" ||
+        stored?.source === "shared"
+          ? stored.source
+          : undefined;
       const hit: SearchHit = {
-        id: String(result.id),
+        id:
+          typeof stored?.hitId === "string" ? stored.hitId : String(result.id),
         score: result.score,
         name,
         isFolder,
@@ -534,6 +619,19 @@ export function queryIndexWithStats(
       if (typeof stored?.size === "number") hit.size = stored.size;
       if (typeof stored?.modifiedTime === "string")
         hit.modifiedTime = stored.modifiedTime;
+      if (typeof stored?.resourceKey === "string")
+        hit.resourceKey = stored.resourceKey;
+      if (sourceKind !== undefined) hit.sourceKind = sourceKind;
+      if (source !== undefined) hit.source = source;
+      if (typeof stored?.peerId === "string") hit.peerId = stored.peerId;
+      if (typeof stored?.messageId === "number")
+        hit.messageId = stored.messageId;
+      if (typeof stored?.durationSecs === "number")
+        hit.durationSecs = stored.durationSecs;
+      if (typeof stored?.originalName === "string")
+        hit.originalName = stored.originalName;
+      const capabilities = parseRootCapabilities(stored?.capabilities);
+      if (capabilities !== undefined) hit.capabilities = capabilities;
       return hit;
     }),
     totalMatches,

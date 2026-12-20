@@ -522,3 +522,17 @@ describe("useNowPlayingMetadata theme-aware palette", () => {
     unmount();
   });
 });
+
+describe("useNowPlayingMetadata Telegram metadata guard", () => {
+  it("never calls Drive metadata for a Telegram track even with a token", async () => {
+    mockedGetTrackMetadata.mockClear();
+    renderNowPlaying(
+      makeTrack({ id: "-1001:7", source: "telegram", streamUrl: "" }),
+      "token",
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    });
+    expect(mockedGetTrackMetadata).not.toHaveBeenCalled();
+  });
+});

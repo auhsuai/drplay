@@ -6,10 +6,15 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { metadataCache } from "../utils/metadata";
 import { stripAudioExtension } from "../utils/pathUtils";
 import { normalizeDriveResourceKey } from "../utils/driveTypes";
+// stripAudioExtension still used by Drive row mapping below.
 import { useActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
 import { rootSource } from "../utils/rootFolders";
 import { listTelegramTracks } from "../utils/telegramIndex";
+import {
+  mapTelegramTrackRow,
+  TELEGRAM_TRACK_CAPABILITIES,
+} from "../utils/telegramTrackMapping";
 import { SORT_COLLATOR } from "../utils/naturalSortCollator";
 import { EMPTY_PINNED_IDS, pinGroupRank } from "../utils/pinSort";
 import { usePinnedIds } from "./usePinnedIds";
@@ -22,44 +27,32 @@ const cachedTitle = (id: string): string | undefined =>
 
 const EMPTY_DRIVE_FILES: DriveFile[] = [];
 
-// Telegram rows carry no stream path yet (slice 3); metadata/file fields map
-// onto the same DriveItem + Track shape the list already renders.
+// Telegram rows map onto the same DriveItem + Track shape the list renders;
+// the shared mapper keeps listing and search result metadata identical.
 function telegramTrackToDriveItem(
   row: TelegramTrackRow,
-  peerId: string,
+  _peerId: string,
   parentId: string,
   parentName: string,
 ): DriveItem {
-  const id = `${peerId}:${String(row.messageId)}`;
-  const fileName = row.fileName.trim();
-  const metadataTitle = row.title.trim();
-  const title =
-    metadataTitle ||
-    (fileName !== "" ? stripAudioExtension(fileName) : "") ||
-    `#${String(row.messageId)}`;
-  const originalName = fileName || metadataTitle || title;
-  const size = row.fileSize > 0 ? row.fileSize : undefined;
+  const display = mapTelegramTrackRow(row);
   return {
-    id,
-    title,
+    id: display.id,
+    title: display.title,
     isFolder: false,
-    size,
+    ...(display.size !== undefined ? { size: display.size } : {}),
     parentId,
     sourceKind: "telegram",
-    capabilities: {
-      canDownload: false,
-      canEdit: false,
-      canAddChildren: false,
-      canDelete: false,
-    },
+    capabilities: { ...TELEGRAM_TRACK_CAPABILITIES },
     trackInfo: {
-      id,
-      title,
-      artist: row.performer.trim(),
+      id: display.id,
+      title: display.title,
+      artist: display.artist,
       streamUrl: "",
       source: "telegram",
-      size,
-      originalName,
+      ...(display.size !== undefined ? { size: display.size } : {}),
+      durationSecs: display.durationSecs,
+      originalName: display.originalName,
       parentId,
       parentName,
     },

@@ -1,6 +1,6 @@
 import type MiniSearch from "minisearch";
 import { db } from "../db/db";
-import type { DriveFile, MetadataCacheRow } from "../db/db";
+import type { DriveFile, MetadataCacheRow, TelegramTrackRow } from "../db/db";
 import type { CachedMetadata } from "../utils/metadata";
 import {
   assertNever,
@@ -63,10 +63,12 @@ export interface SearchWorkerDeps {
   db: {
     files: { toArray(): Promise<DriveFile[]> };
     metadataCache: { toArray(): Promise<MetadataCacheRow[]> };
+    telegramTracks?: { toArray(): Promise<TelegramTrackRow[]> };
   };
   build: (
     files: DriveFile[],
     meta: ReadonlyMap<string, CachedMetadata>,
+    telegramTracks?: readonly TelegramTrackRow[],
   ) => MiniSearch<SearchDoc>;
   /** The stats-returning query. `queryIndex` stays the hits-only wrapper for
    * every other caller; the worker needs the cap bookkeeping to answer with
@@ -290,9 +292,13 @@ function errorMessage(prefix: string, err: unknown): string {
 async function performRebuild(deps: SearchWorkerDeps): Promise<boolean> {
   const generation = rebuildGeneration;
   const owner = activeOwnerEmail;
-  const [files, metaRows] = await Promise.all([
+  const telegramRead = deps.db.telegramTracks
+    ? deps.db.telegramTracks.toArray()
+    : Promise.resolve<TelegramTrackRow[]>([]);
+  const [files, metaRows, telegramRows] = await Promise.all([
     deps.db.files.toArray(),
     deps.db.metadataCache.toArray(),
+    telegramRead,
   ]);
   const realMeta = loadRealMetadata(owner === null ? [] : metaRows, owner);
   if (generation !== rebuildGeneration || owner !== activeOwnerEmail) {
@@ -303,7 +309,9 @@ async function performRebuild(deps: SearchWorkerDeps): Promise<boolean> {
   }
   const ownerRows =
     owner === null ? files : files.filter((f) => f.userEmail === owner);
-  searchWorkerState.index = deps.build(ownerRows, realMeta);
+  const ownerTelegramRows =
+    owner === null ? [] : telegramRows.filter((row) => row.accountId === owner);
+  searchWorkerState.index = deps.build(ownerRows, realMeta, ownerTelegramRows);
   searchWorkerState.stale = false;
   searchWorkerState.indexOwnerEmail = owner;
   // The membership/adjacency cache describes the PREVIOUS index; a new index
@@ -495,7 +503,11 @@ export async function handleSearchWorkerMessage(
 // installs a stray window 'message' listener.
 if (typeof self !== "undefined" && typeof window === "undefined") {
   const workerDeps: SearchWorkerDeps = {
-    db,
+    db: {
+      files: db.files,
+      metadataCache: db.metadataCache,
+      telegramTracks: db.telegramTracks,
+    },
     build: buildSearchIndex,
     query: queryIndexWithStats,
     post: (r) => {

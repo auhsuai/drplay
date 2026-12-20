@@ -1,4 +1,5 @@
 import type { Track, PlayMode } from "../../types";
+import { trackIdentityKey } from "../../utils/trackIdentity";
 
 export function classifyPlayerError(err: unknown): {
   name: string;
@@ -42,7 +43,7 @@ export function seekRelative(audio: SeekableAudio, delta: number): void {
 
 export function sameTrack(a: Track, b: Track): boolean {
   if (a.queueItemId && b.queueItemId) return a.queueItemId === b.queueItemId;
-  return a.id === b.id;
+  return trackIdentityKey(a) === trackIdentityKey(b);
 }
 
 /**
@@ -54,7 +55,7 @@ export function sameTrack(a: Track, b: Track): boolean {
  * presence of queueItemId compares differently.
  */
 export function trackKey(track: Track): string {
-  return track.queueItemId ? track.queueItemId : track.id;
+  return track.queueItemId ? track.queueItemId : trackIdentityKey(track);
 }
 
 /**

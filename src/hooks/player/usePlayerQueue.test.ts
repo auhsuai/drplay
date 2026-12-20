@@ -968,3 +968,25 @@ describe("R3.1a user next/prev intent ownership", () => {
     expect(handlePlayTrack).toHaveBeenCalledWith(queue[1], undefined, true);
   });
 });
+
+describe("sameTrack source-aware identity", () => {
+  it("treats a Drive and Telegram track with the same raw id as distinct when no queueItemId exists", () => {
+    const drive: Track = {
+      id: "same",
+      title: "Drive",
+      artist: "",
+      streamUrl: "",
+      source: "google",
+    };
+    const tg: Track = {
+      id: "same",
+      title: "Telegram",
+      artist: "",
+      streamUrl: "",
+      source: "telegram",
+    };
+    expect(sameTrack(drive, tg)).toBe(false);
+    expect(sameTrack({ ...drive }, { ...drive })).toBe(true);
+    expect(sameTrack({ ...drive, source: undefined }, drive)).toBe(true);
+  });
+});

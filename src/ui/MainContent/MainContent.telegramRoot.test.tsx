@@ -154,7 +154,7 @@ function makeTelegramItems(): DriveItem[] {
       size: 2048,
       parentId: ROOT_ID,
       capabilities: {
-        canDownload: false,
+        canDownload: true,
         canEdit: false,
         canAddChildren: false,
         canDelete: false,
@@ -164,7 +164,9 @@ function makeTelegramItems(): DriveItem[] {
         title: "Telegram Song",
         artist: "Artist",
         streamUrl: "",
+        source: "telegram",
         size: 2048,
+        durationSecs: 180,
         originalName: "song.mp3",
         parentId: ROOT_ID,
         parentName: "Channel Music",
@@ -383,8 +385,8 @@ describe("MainContent Telegram root scan status", () => {
   });
 });
 
-describe("MainContent Telegram root read-only", () => {
-  it("hides New Folder, Upload, selection write actions, row menus, and blocks the shortcut", () => {
+describe("MainContent Telegram root actions", () => {
+  it("hides New Folder, Upload, and bulk write/download actions but keeps row menus playable", () => {
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeTelegramItems(), {
         isSelectionMode: true,
@@ -399,9 +401,10 @@ describe("MainContent Telegram root read-only", () => {
       screen.queryByRole("button", { name: en.drive.bulk_move }),
     ).toBeNull();
     expect(screen.queryByRole("button", { name: en.drive.delete })).toBeNull();
+    // Bulk selection download stays hidden: useBulkDownload only supports Drive.
     expect(screen.queryByRole("button", { name: en.menu.download })).toBeNull();
     expect(screen.getByTestId("song-card").getAttribute("data-hide-menu")).toBe(
-      "true",
+      "false",
     );
 
     act(() => {
@@ -410,14 +413,18 @@ describe("MainContent Telegram root read-only", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("never forwards a Telegram track to the player even if a row invokes onPlay", () => {
+  it("forwards a Telegram track to the player with the Telegram context queue", () => {
     const onPlay = vi.fn();
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeTelegramItems()),
     );
     render(<MainContent {...baseProps} onPlay={onPlay} />);
     fireEvent.click(screen.getByTestId("song-card"));
-    expect(onPlay).not.toHaveBeenCalled();
+    expect(onPlay).toHaveBeenCalledTimes(1);
+    expect(onPlay).toHaveBeenCalledWith(
+      expect.objectContaining({ id: `${PEER_ID}:10`, source: "telegram" }),
+      [expect.objectContaining({ id: `${PEER_ID}:10`, source: "telegram" })],
+    );
   });
 
   it("still plays Google root rows unchanged", () => {

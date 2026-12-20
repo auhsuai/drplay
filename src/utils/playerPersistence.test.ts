@@ -393,3 +393,36 @@ describe("playerPersistence account isolation (e)", () => {
     expect(captureErrorMock).not.toHaveBeenCalled();
   });
 });
+
+describe("playerPersistence mixed-source tracks", () => {
+  it("round-trips Drive/shared/Telegram tracks with source, resourceKey and durationSecs", async () => {
+    const drive: Track = {
+      ...makeTrack("same"),
+      source: "google",
+      resourceKey: "rk-1",
+    };
+    const shared: Track = {
+      ...makeTrack("shared-1"),
+      source: "shared",
+      resourceKey: "rk-shared",
+    };
+    const tg: Track = {
+      ...makeTrack("same"),
+      queueItemId: "q-tg",
+      source: "telegram",
+      streamUrl: "",
+      originalName: "tg.flac",
+      durationSecs: 180,
+    };
+    await writeQueue([drive, shared, tg]);
+    expect(await readQueue()).toEqual([drive, shared, tg]);
+  });
+
+  it("restores legacy tracks without source as-is (google behavior)", async () => {
+    const legacy = makeTrack("old");
+    await writeQueue([legacy]);
+    const restored = await readQueue();
+    expect(restored).toEqual([legacy]);
+    expect(restored?.[0]?.source).toBeUndefined();
+  });
+});

@@ -444,15 +444,28 @@ describe("VirtualizedSongList pin badges", () => {
   });
 });
 
-describe("VirtualizedSongList Telegram read-only rows", () => {
-  it("keyboard Enter/Space on a Telegram track never calls onPlay", () => {
+describe("VirtualizedSongList Telegram playable rows", () => {
+  it("keyboard Enter/Space on a Telegram track calls onPlay", () => {
     const telegramItem = makeItem(0, {
+      id: "-1001:10",
+      title: "TG Song",
       sourceKind: "telegram",
       capabilities: {
-        canDownload: false,
+        canDownload: true,
         canEdit: false,
         canAddChildren: false,
         canDelete: false,
+      },
+      trackInfo: {
+        id: "-1001:10",
+        title: "TG Song",
+        artist: "TG Artist",
+        streamUrl: "",
+        source: "telegram",
+        size: 1234,
+        originalName: "tg.mp3",
+        parentId: "telegram--1001",
+        parentName: "Channel",
       },
     });
     const { props } = renderList({ items: [telegramItem] });
@@ -460,6 +473,9 @@ describe("VirtualizedSongList Telegram read-only rows", () => {
     fireEvent.keyDown(grid, { key: "ArrowDown" });
     fireEvent.keyDown(grid, { key: "Enter" });
     fireEvent.keyDown(grid, { key: " " });
-    expect(props.onPlay).not.toHaveBeenCalled();
+    expect(props.onPlay).toHaveBeenCalledTimes(2);
+    expect(props.onPlay).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: "-1001:10", source: "telegram" }),
+    );
   });
 });

@@ -122,3 +122,39 @@ describe("PlaylistMenuItems", () => {
     }).not.toThrow();
   });
 });
+
+describe("PlaylistMenuItems Telegram-safe", () => {
+  it("shows Download/Select/Remove and hides Drive-only navigate/copy link", () => {
+    const tgTrack = {
+      ...makeTrack(),
+      id: "-1001:7",
+      title: "TG",
+      source: "telegram" as const,
+    };
+    const props = renderItems({
+      track: tgTrack,
+      handleDownloadClick: vi.fn(),
+    });
+    expect(
+      screen.getAllByRole("menuitem").map((b) => b.textContent?.trim()),
+    ).toEqual([
+      "menu.download_song",
+      "menu.select_multiple",
+      "remove_from_playlist",
+    ]);
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "menu.download_song" }),
+    );
+    expect(props.handleDownloadClick).toHaveBeenCalledWith(
+      expect.anything(),
+      tgTrack,
+      props.setIsOpen,
+    );
+    expect(
+      screen.queryByRole("menuitem", { name: "menu.copy_link" }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("menuitem", { name: "menu.navigate" }),
+    ).toBeNull();
+  });
+});

@@ -11,6 +11,7 @@ import type { Track } from "../../../types";
 import type { DriveItem } from "../../../types";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { canActOnSharedItem } from "../../../utils/rootPermissions";
+import { isTelegramDriveItem, isTelegramTrack } from "../../../utils/telegram";
 import { MENU_ITEM_BASE_CLASS, MENU_ITEM_DELETE_CLASS } from "./constants";
 import { CopyLinkMenuItem } from "./CopyLinkMenuItem";
 import { MoreMenuItem } from "./MoreMenuItem";
@@ -84,47 +85,50 @@ export function DefaultMenuItems({
     "canDownload",
     sharedContext,
   );
+  const isTelegram =
+    driveItem !== undefined
+      ? isTelegramDriveItem(driveItem)
+      : track !== undefined && isTelegramTrack(track);
+  const showRowActions = driveItem !== undefined && (!!token || isTelegram);
+  const addToQueueItem = (
+    <MoreMenuItem
+      icon={isAddingToQueue ? LoaderCircle : ListPlus}
+      label={t("menu.add_to_queue")}
+      onClick={(e) => {
+        handleAddToQueueClick(e, driveItem, track, token, setIsOpen, onClose);
+      }}
+      disabled={isAddingToQueue === true}
+      className={MENU_ITEM_BASE_CLASS}
+      iconClassName={
+        isAddingToQueue
+          ? "w-4 h-4 animate-spin"
+          : "w-4 h-4 text-gray-400 group-hover:text-brand-text"
+      }
+      truncateLabel={false}
+    />
+  );
 
   return (
     <>
-      {driveItem && token && (
+      {driveItem && showRowActions && (
         <>
-          <MoreMenuItem
-            icon={SquareCheckBig}
-            label={t("menu.select_multiple")}
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsOpen(false);
-              onClose?.();
-              onSelectMultiple?.();
-            }}
-            className={MENU_ITEM_BASE_CLASS}
-            iconClassName="w-4 h-4 text-gray-400 group-hover:text-brand-text"
-            truncateLabel={false}
-          />
-          <MoreMenuItem
-            icon={isAddingToQueue ? LoaderCircle : ListPlus}
-            label={t("menu.add_to_queue")}
-            onClick={(e) => {
-              handleAddToQueueClick(
-                e,
-                driveItem,
-                track,
-                token,
-                setIsOpen,
-                onClose,
-              );
-            }}
-            disabled={isAddingToQueue === true}
-            className={MENU_ITEM_BASE_CLASS}
-            iconClassName={
-              isAddingToQueue
-                ? "w-4 h-4 animate-spin"
-                : "w-4 h-4 text-gray-400 group-hover:text-brand-text"
-            }
-            truncateLabel={false}
-          />
-          {canMove && (
+          {!isTelegram && (
+            <MoreMenuItem
+              icon={SquareCheckBig}
+              label={t("menu.select_multiple")}
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsOpen(false);
+                onClose?.();
+                onSelectMultiple?.();
+              }}
+              className={MENU_ITEM_BASE_CLASS}
+              iconClassName="w-4 h-4 text-gray-400 group-hover:text-brand-text"
+              truncateLabel={false}
+            />
+          )}
+          {addToQueueItem}
+          {!isTelegram && canMove && (
             <MoreMenuItem
               icon={FolderOutput}
               label={t("drive.move_to")}
@@ -147,22 +151,24 @@ export function DefaultMenuItems({
               every file inside it inherits), a file row edits just that file.
               The dialog resolves the display name from the store, so only the
               ids travel on the bus. */}
-          <MoreMenuItem
-            icon={SkipForward}
-            label={t("skip_segments.menu_open")}
-            onClick={(e) => {
-              e.stopPropagation();
-              emitPlayerUi("skip-segments", {
-                scope: driveItem.isFolder
-                  ? { kind: "folder", folderId: driveItem.id }
-                  : { kind: "file", trackId: driveItem.id },
-              });
-              setIsOpen(false);
-              onClose?.();
-            }}
-            className={MENU_ITEM_BASE_CLASS}
-          />
-          {canDelete && (
+          {!isTelegram && (
+            <MoreMenuItem
+              icon={SkipForward}
+              label={t("skip_segments.menu_open")}
+              onClick={(e) => {
+                e.stopPropagation();
+                emitPlayerUi("skip-segments", {
+                  scope: driveItem.isFolder
+                    ? { kind: "folder", folderId: driveItem.id }
+                    : { kind: "file", trackId: driveItem.id },
+                });
+                setIsOpen(false);
+                onClose?.();
+              }}
+              className={MENU_ITEM_BASE_CLASS}
+            />
+          )}
+          {!isTelegram && canDelete && (
             <MoreMenuItem
               icon={Trash2}
               label={t("drive.delete")}
@@ -183,6 +189,10 @@ export function DefaultMenuItems({
           )}
         </>
       )}
+
+      {/* Track-only Telegram rows (e.g. Liked Songs / Recent) still get Add
+          to queue without needing a Google token or a DriveItem. */}
+      {driveItem === undefined && isTelegram && track && addToQueueItem}
 
       {track && canDownload && (
         <MoreMenuItem
@@ -208,7 +218,7 @@ export function DefaultMenuItems({
 
       {/* After Download, as specified. Gated on the row's own id, NOT on the
           token: copying a Drive web link needs no API call. */}
-      {copyLinkId !== undefined && (
+      {!isTelegram && copyLinkId !== undefined && (
         <CopyLinkMenuItem
           fileId={copyLinkId}
           isFolder={copyLinkIsFolder}
@@ -220,12 +230,14 @@ export function DefaultMenuItems({
 
       {/* Pin is local (plus sync), so it is gated on the row's own id, NOT the
           token — folder rows without trackInfo still pin/unpin their id. */}
-      <PinMenuItem
-        itemId={copyLinkId}
-        setIsOpen={setIsOpen}
-        onClose={onClose}
-        t={t}
-      />
+      {!isTelegram && (
+        <PinMenuItem
+          itemId={copyLinkId}
+          setIsOpen={setIsOpen}
+          onClose={onClose}
+          t={t}
+        />
+      )}
     </>
   );
 }
