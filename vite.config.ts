@@ -1,9 +1,100 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 declare const process: { env: { TAURI_DEV_HOST?: string } };
 
 const host = process.env.TAURI_DEV_HOST;
+
+const projectRoot = fileURLToPath(new URL(".", import.meta.url))
+  .replace(/\\/g, "/")
+  .replace(/\/+$/, "");
+
+// Static-import closures for the largest app features. Each closure is
+// self-contained (it includes every static dependency not already claimed by
+// an earlier chunk), so the resulting chunks form an acyclic graph and stay
+// under Vite's 500 kB warning threshold without changing loading semantics.
+const APP_CHUNK_ROOTS: Array<[string, string]> = [
+  ["app-now-playing", "src/ui/NowPlayingOverlay.tsx"],
+  ["app-player-bar", "src/ui/PlayerBar/PlayerBar.tsx"],
+  ["app-upload", "src/ui/components/UploadDropZone.tsx"],
+  ["app-shell", "src/ui/layouts/AppShell.tsx"],
+  ["app-pip", "src/ui/PipWindowView.tsx"],
+];
+
+function buildAppChunkMap(): Map<string, string> {
+  const srcRoot = path.join(projectRoot, "src");
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "locales") walk(full);
+      } else if (
+        /\.(ts|tsx)$/.test(entry.name) &&
+        !entry.name.endsWith(".test.ts") &&
+        !entry.name.endsWith(".test.tsx") &&
+        !entry.name.endsWith(".d.ts")
+      ) {
+        files.push(path.relative(projectRoot, full).replace(/\\/g, "/"));
+      }
+    }
+  };
+  walk(srcRoot);
+  const fileSet = new Set(files);
+  const importRe =
+    /(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g;
+  const graph = new Map<string, string[]>();
+  for (const file of files) {
+    const source = fs.readFileSync(path.join(projectRoot, file), "utf8");
+    const deps = new Set<string>();
+    let match: RegExpExecArray | null;
+    while ((match = importRe.exec(source)) !== null) {
+      const spec = match[1];
+      if (!spec || !spec.startsWith(".")) continue;
+      const base = path.posix.normalize(
+        path.posix.join(path.posix.dirname(file), spec),
+      );
+      for (const candidate of [
+        base,
+        `${base}.ts`,
+        `${base}.tsx`,
+        `${base}/index.ts`,
+        `${base}/index.tsx`,
+      ]) {
+        if (fileSet.has(candidate)) {
+          deps.add(candidate);
+          break;
+        }
+      }
+    }
+    graph.set(file, Array.from(deps));
+  }
+  const assigned = new Set<string>();
+  const chunkMap = new Map<string, string>();
+  for (const [chunk, root] of APP_CHUNK_ROOTS) {
+    if (!fileSet.has(root) || assigned.has(root)) continue;
+    const closure = new Set<string>();
+    const stack = [root];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (!current || closure.has(current) || assigned.has(current)) continue;
+      closure.add(current);
+      for (const dep of graph.get(current) ?? []) {
+        if (!assigned.has(dep) && !closure.has(dep)) stack.push(dep);
+      }
+    }
+    closure.forEach((file) => {
+      assigned.add(file);
+      chunkMap.set(file, chunk);
+    });
+  }
+  return chunkMap;
+}
+
+const appChunkMap = buildAppChunkMap();
 
 // https://vite.dev/config/
 export default defineConfig(({ command }) => ({
@@ -57,16 +148,28 @@ export default defineConfig(({ command }) => ({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          vendor: [
-            "react",
-            "react-dom",
-            "react-i18next",
-            "i18next",
-            "dexie",
-            "dexie-react-hooks",
-            "@tauri-apps/api",
-          ],
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, "/");
+          if (normalized.includes("node_modules")) {
+            if (
+              /\/(react|react-dom|react-i18next|i18next|scheduler|dexie|dexie-react-hooks|lucide-react|@tanstack|zustand|use-sync-external-store)\//.test(
+                normalized,
+              ) ||
+              normalized.includes("node_modules/@tauri-apps/")
+            ) {
+              return "vendor";
+            }
+            if (
+              /\/(music-metadata|file-type|strtok3|token-types|@tokenizer|@borewit|content-type|media-typer|debug|ms|uint8array-extras|peek-readable|ieee754|win-guid)\//.test(
+                normalized,
+              )
+            ) {
+              return "vendor-meta";
+            }
+            return "vendor-misc";
+          }
+          if (!normalized.startsWith(`${projectRoot}/`)) return undefined;
+          return appChunkMap.get(normalized.slice(projectRoot.length + 1));
         },
       },
     },

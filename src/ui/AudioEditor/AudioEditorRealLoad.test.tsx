@@ -329,6 +329,9 @@ describe("AudioEditorScreen real episode loading", () => {
         screen.getByTestId("editor-track-source-src-271"),
       ).toBeInTheDocument();
     });
+    await waitFor(() => {
+      expect(screen.queryByTestId("editor-loading-status")).toBeNull();
+    });
     expect(screen.getByTestId("editor-track-dub-dub-271")).toBeInTheDocument();
     // Source track renders first (top) and dub below.
     const top = screen.getByTestId("editor-track-source-src-271");
@@ -379,6 +382,12 @@ describe("AudioEditorScreen real episode loading", () => {
         ),
       ).toBe(true);
     });
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-workspace")).toHaveAttribute(
+        "data-playing",
+        "true",
+      );
+    });
     const playCall = invokeMock.mock.calls.find(
       ([cmd]) => cmd === "audio_editor_engine_play",
     );
@@ -386,6 +395,12 @@ describe("AudioEditorScreen real episode loading", () => {
 
     // Ctrl+Shift+P opens Pitch and Speed (phase 6 stub): must never play.
     fireEvent.keyDown(window, { key: " " }); // stop first
+    await waitFor(() => {
+      expect(screen.getByTestId("editor-workspace")).toHaveAttribute(
+        "data-playing",
+        "false",
+      );
+    });
     const playCallsBefore = invokeMock.mock.calls.filter(
       ([cmd]) => cmd === "audio_editor_engine_play",
     ).length;
