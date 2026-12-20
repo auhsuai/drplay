@@ -11,6 +11,7 @@ import type { DriveItem } from "../../../types";
 import type { SelectionClickModifiers } from "../../../utils/selectionRange";
 import { canActOnSharedItem } from "../../../utils/rootPermissions";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
+import type { SearchResultTreeInfo } from "../../../search/groupSearchResults";
 import { SongCard } from "./SongCard";
 
 // Estimated height of one virtualized row: SongCard (48px icon + p-3 24px = 72px)
@@ -19,6 +20,14 @@ import { SongCard } from "./SongCard";
 // Must match the real rendered height or the virtualizer miscalculates scroll
 // offsets and scrollToIndex jumps to the wrong position.
 const ROW_ESTIMATED_SIZE_PX = 84;
+
+// One indentation step per folder depth in search results, plus the rail inset
+// inside that step. Horizontal only, so the virtualizer's 84px row estimate and
+// scroll restore stay unchanged.
+const TREE_INDENT_STEP_PX = 24;
+const TREE_RAIL_OFFSET_PX = 7;
+const TREE_GUIDE_CLASS =
+  "absolute top-0 bottom-0 border-l-2 border-gray-200 dark:border-[#2f3036]";
 
 // PageUp/PageDown step. No viewport height is available here; 10 rows is a
 // screenful, same step QueueList uses.
@@ -75,6 +84,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   restorePosition,
   onPositionChange,
   watchProgressById,
+  treeMetaById,
   ref,
 }: {
   items: DriveItem[];
@@ -138,6 +148,11 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
    * "no bars" (same as a row without a percentage).
    */
   watchProgressById?: ReadonlyMap<string, number> | undefined;
+  /**
+   * Search-only folder tree metadata keyed by item id. Absent means a flat
+   * listing; files never carry depth here.
+   */
+  treeMetaById?: ReadonlyMap<string, SearchResultTreeInfo> | undefined;
   ref?: React.Ref<VirtualizedSongListHandle>;
 }) {
   const { t } = useTranslation();
@@ -399,14 +414,19 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
         // runtime guard stays even though the array type says non-null.
         const item = items[virtualRow.index];
         if (!item) return null;
+        const treeMeta = item.isFolder ? treeMetaById?.get(item.id) : undefined;
+        const treeDepth = treeMeta?.depth ?? 0;
+        const hasTreeParent = treeDepth > 0;
         return (
           <div
             key={virtualRow.key}
             ref={rowVirtualizer.measureElement}
             data-index={virtualRow.index}
+            data-tree-depth={hasTreeParent ? treeDepth : undefined}
             id={rowId(virtualRow.index)}
             role="row"
             aria-rowindex={virtualRow.index + 1}
+            aria-level={hasTreeParent ? treeDepth + 1 : undefined}
             aria-selected={
               isSelectionMode
                 ? selectedIds.has(item.id)
@@ -423,7 +443,33 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
               width: "100%",
             }}
           >
-            <div role="gridcell">
+            {hasTreeParent && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0"
+              >
+                {Array.from({ length: treeDepth }, (_, level) => (
+                  <span
+                    key={level}
+                    data-tree-guide=""
+                    className={TREE_GUIDE_CLASS}
+                    style={{
+                      left: `${String(level * TREE_INDENT_STEP_PX + TREE_RAIL_OFFSET_PX)}px`,
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+            <div
+              role="gridcell"
+              style={
+                hasTreeParent
+                  ? {
+                      paddingLeft: `${String(treeDepth * TREE_INDENT_STEP_PX)}px`,
+                    }
+                  : undefined
+              }
+            >
               <SongCard
                 item={item}
                 onPlay={onPlay}

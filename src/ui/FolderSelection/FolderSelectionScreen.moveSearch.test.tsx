@@ -259,6 +259,44 @@ describe("FolderSelectionScreen Move 3-mode search", () => {
     expect(screen.queryByText("Alpha Song")).toBeNull();
   });
 
+  it("nests child folders under their parent in unified search and keeps orphan top-level", async () => {
+    await db.files.bulkPut([
+      makeFile(ROOT_A, "Root A", { isFolder: true, parentId: "parent" }),
+      makeFile("alpha-parent", "Alpha Parent", {
+        isFolder: true,
+        parentId: ROOT_A,
+      }),
+      makeFile("alpha-child", "Alpha Child", {
+        isFolder: true,
+        parentId: "alpha-parent",
+      }),
+      makeFile("alpha-orphan", "Alpha Orphan", {
+        isFolder: true,
+        parentId: ROOT_A,
+      }),
+    ]);
+
+    renderMove();
+    fireEvent.change(searchInput(), { target: { value: "alpha" } });
+    await waitMs(300);
+
+    const parentText = screen.getByText("Alpha Parent");
+    const childText = screen.getByText("Alpha Child");
+    const orphanText = screen.getByText("Alpha Orphan");
+    const rowOf = (el: HTMLElement): HTMLElement | null =>
+      el.closest<HTMLElement>("[data-folder-tree-row]");
+    const childRow = rowOf(childText);
+    const orphanRow = rowOf(orphanText);
+    expect(childRow?.getAttribute("data-tree-depth")).toBe("1");
+    expect(childRow?.querySelectorAll("[data-tree-guide]")).toHaveLength(1);
+    expect(orphanRow?.getAttribute("data-tree-depth")).toBeNull();
+    expect(orphanRow?.querySelectorAll("[data-tree-guide]")).toHaveLength(0);
+    expect(
+      parentText.compareDocumentPosition(childText) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("recursive and folder modes scope results and folder mode returns direct folders only", async () => {
     await db.files.bulkPut([
       makeFile(ROOT_A, "Alpha Root", { isFolder: true, parentId: "parent" }),

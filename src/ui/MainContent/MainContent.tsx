@@ -57,6 +57,10 @@ import {
   searchSortFromString,
 } from "./utils/searchSortWire";
 import { searchLoadingIndicator } from "./utils/searchStatus";
+import {
+  groupSearchResults,
+  type SearchResultTreeInfo,
+} from "../../search/groupSearchResults";
 
 interface MainContentProps {
   activeTab: TabKey;
@@ -140,6 +144,13 @@ export const MainContent = React.memo(function MainContent({
     sortOption,
   );
   const isVirtualRoot = explorer.isVirtualRoot;
+  // S-04: the empty-state label must use the SAME trimmed condition the data
+  // selection uses — a whitespace-only query is not a search. The cast matches
+  // the `searchSort` precedent below: typed always-present, sometimes absent
+  // on mocked explorers, so the fallback keeps them on today's behavior.
+  const hasSearchQueryField = explorer.hasSearchQuery as boolean | undefined;
+  const hasSearchQuery =
+    hasSearchQueryField ?? explorer.searchQuery.trim() !== "";
 
   // Shared-root capability gating (non-shared roots stay unrestricted).
   const permissions = useCurrentFolderPermissions(
@@ -232,6 +243,35 @@ export const MainContent = React.memo(function MainContent({
     googleConnected,
     telegramConnected,
   ]);
+  // Search-only display structure: nest child folders under parents present
+  // in the same result set without changing the ranking of top-level groups.
+  // Files are always flat and keep their ranked top-level position.
+  const displayedSearchEntries = React.useMemo(
+    () => (hasSearchQuery ? groupSearchResults(displayedItems) : null),
+    [displayedItems, hasSearchQuery],
+  );
+  const listItems = React.useMemo(
+    () =>
+      displayedSearchEntries === null
+        ? displayedItems
+        : displayedSearchEntries.map((entry) => entry.item),
+    [displayedSearchEntries, displayedItems],
+  );
+  const treeMetaById = React.useMemo<
+    ReadonlyMap<string, SearchResultTreeInfo> | undefined
+  >(() => {
+    if (displayedSearchEntries === null) return undefined;
+    const meta = new Map<string, SearchResultTreeInfo>();
+    for (const entry of displayedSearchEntries) {
+      meta.set(entry.item.id, {
+        depth: entry.depth,
+        hasParent: entry.hasParent,
+        hasChildren: entry.hasChildren,
+        isLastChild: entry.isLastChild,
+      });
+    }
+    return meta;
+  }, [displayedSearchEntries]);
 
   // Watch bar for the listing: ONE bulk IDB read for the whole page (the hook
   // keys on the id set, so liveQuery churn does not re-read), gated by the My
@@ -623,14 +663,6 @@ export const MainContent = React.memo(function MainContent({
   // keeps mocked explorers that predate the field rendering as settled.
   const searchLoadingField = explorer.searchLoading as boolean | undefined;
   const isSearchLoading = searchLoadingField === true;
-  // S-04: the empty-state label must use the SAME trimmed condition the data
-  // selection uses — a whitespace-only query is not a search. The cast matches
-  // the `searchSort` precedent above: typed always-present, sometimes absent
-  // on mocked explorers, so the fallback keeps them on today's behavior.
-  const hasSearchQueryField = explorer.hasSearchQuery as boolean | undefined;
-  const hasSearchQuery =
-    hasSearchQueryField ?? explorer.searchQuery.trim() !== "";
-
   // Transition identity for the content area. Folder view keys on the folder;
   // the active search view keys on the visible result generation (trimmed
   // query + mode + sort + ordered ids) so results appearing/replacing replay
@@ -933,7 +965,8 @@ export const MainContent = React.memo(function MainContent({
                   <VirtualizedSongList
                     ref={virtualizedListRef}
                     scrollElementRef={mainRef}
-                    items={displayedItems}
+                    items={listItems}
+                    treeMetaById={treeMetaById}
                     onPlay={handlePlay}
                     onOpenFolder={onOpenFolder}
                     token={token}

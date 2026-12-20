@@ -16,6 +16,10 @@ import { useDriveStore } from "../store/driveStore";
 import { useMyDriveScope } from "./useMyDriveScope";
 import { useActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
+import {
+  groupSearchResults,
+  paginateGroupedResults,
+} from "../search/groupSearchResults";
 
 export const ITEMS_PER_PAGE = 50;
 
@@ -135,7 +139,21 @@ export function useDriveExplorer(
   // (S-04): exporting it keeps the view from re-deriving a RAW-truthy
   // whitespace query and claiming "no results" for a listing.
   const hasSearchQuery = searchQuery.trim() !== "";
-  const filteredItems = hasSearchQuery ? globalSearchItems : items;
+  const rawFilteredItems = hasSearchQuery ? globalSearchItems : items;
+  // Search results only: nest child folders under parents present in the SAME
+  // ranked result set. Grouping happens after ranking and never sorts; the
+  // same array order is used for display, pagination and selection ranges.
+  const groupedSearchEntries = useMemo(
+    () => (hasSearchQuery ? groupSearchResults(rawFilteredItems) : null),
+    [hasSearchQuery, rawFilteredItems],
+  );
+  const filteredItems = useMemo(
+    () =>
+      groupedSearchEntries === null
+        ? rawFilteredItems
+        : groupedSearchEntries.map((entry) => entry.item),
+    [groupedSearchEntries, rawFilteredItems],
+  );
   const validIds = useMemo(
     () => new Set(filteredItems.map((i) => i.id)),
     [filteredItems],
@@ -389,7 +407,17 @@ export function useDriveExplorer(
     setSelectionAnchorId(null);
   }
 
-  const totalPages = Math.ceil(filteredItems.length / ITEMS_PER_PAGE);
+  const searchPages = useMemo(
+    () =>
+      groupedSearchEntries === null
+        ? null
+        : paginateGroupedResults(groupedSearchEntries, ITEMS_PER_PAGE),
+    [groupedSearchEntries],
+  );
+  const totalPages =
+    searchPages === null
+      ? Math.ceil(rawFilteredItems.length / ITEMS_PER_PAGE)
+      : searchPages.length;
 
   // Clamp when the list shrinks below the current page (e.g. bulk delete
   // wiped the last page): currentPage > totalPages slices an empty window and
@@ -407,14 +435,16 @@ export function useDriveExplorer(
     setCurrentPage(safeCurrentPage);
   }
 
-  const currentItems = useMemo(
-    () =>
-      filteredItems.slice(
-        (safeCurrentPage - 1) * ITEMS_PER_PAGE,
-        safeCurrentPage * ITEMS_PER_PAGE,
-      ),
-    [filteredItems, safeCurrentPage],
-  );
+  const currentItems = useMemo(() => {
+    if (searchPages !== null) {
+      const pageEntries = searchPages[safeCurrentPage - 1] ?? [];
+      return pageEntries.map((entry) => entry.item);
+    }
+    return rawFilteredItems.slice(
+      (safeCurrentPage - 1) * ITEMS_PER_PAGE,
+      safeCurrentPage * ITEMS_PER_PAGE,
+    );
+  }, [searchPages, rawFilteredItems, safeCurrentPage]);
 
   // Mirror the committed page into the restore record — the only durable place
   // across the tab unmount — so page and offset can never disagree. Reaching

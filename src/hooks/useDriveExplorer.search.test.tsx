@@ -50,13 +50,17 @@ const FOLDER_MIME = "application/vnd.google-apps.folder";
 function makeFile(
   id: string,
   name: string,
-  opts: { isFolder?: boolean; mimeType?: string } = {},
+  opts: {
+    isFolder?: boolean;
+    mimeType?: string;
+    parentId?: string;
+  } = {},
 ): DriveFile {
   return {
     id,
     name,
     mimeType: opts.mimeType ?? "audio/mpeg",
-    parentId: ROOT_ID,
+    parentId: opts.parentId ?? ROOT_ID,
     trashed: false,
     isFolder: opts.isFolder ?? false,
     modifiedTime: "2024-01-01T00:00:00.000Z",
@@ -204,6 +208,40 @@ describe("useDriveExplorer global search", () => {
     const file = items.find((i) => i.id === "f1");
     expect(file?.title).toBe("Nhac vang");
     expect(file?.trackInfo?.parentName).toBe("drive.search_result");
+    view.unmount();
+  });
+
+  it("groups child folders under parent in filteredItems and uses that display order for shift range", async () => {
+    await db.files.bulkPut([
+      makeFile("alpha-parent", "Alpha Parent", {
+        isFolder: true,
+        mimeType: FOLDER_MIME,
+      }),
+      makeFile("alpha-child", "Alpha Child", {
+        isFolder: true,
+        mimeType: FOLDER_MIME,
+        parentId: "alpha-parent",
+      }),
+      makeFile("alpha-file", "Alpha Song.mp3"),
+    ]);
+    const view = await search("alpha");
+    const ids = view.result.current.filteredItems.map((i) => i.id);
+    expect(ids).toContain("alpha-parent");
+    expect(ids).toContain("alpha-child");
+    expect(ids.indexOf("alpha-child")).toBe(ids.indexOf("alpha-parent") + 1);
+
+    act(() => {
+      view.result.current.handleEnableSelectionMode("alpha-parent");
+    });
+    act(() => {
+      view.result.current.handleSelectionClick("alpha-child", {
+        shiftKey: true,
+      });
+    });
+    expect(Array.from(view.result.current.selectedIds).sort()).toEqual([
+      "alpha-child",
+      "alpha-parent",
+    ]);
     view.unmount();
   });
 

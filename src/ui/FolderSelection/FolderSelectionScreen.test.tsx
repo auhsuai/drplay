@@ -490,6 +490,57 @@ describe("FolderSelectionScreen API search gating", () => {
     expect(screen.queryByText("Searching subfolders…")).toBeNull();
   });
 
+  it("renders API folder hits as a parent/child tree inside the deeper section while local stays first", async () => {
+    renderScreen();
+    await waitFor(() => {
+      expect(deferredCalls).toHaveLength(1);
+    });
+    await act(async () => {
+      deferredCallAt(0).resolve([{ id: "local", name: "ABC Local" }]);
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("Search…"), {
+      target: { value: "abc" },
+    });
+    await waitFor(() => {
+      expect(searchDeferredCalls).toHaveLength(1);
+    });
+
+    const apiCall = searchDeferredCalls[0];
+    if (apiCall === undefined) {
+      throw new Error("expected deferred api search call");
+    }
+    await act(async () => {
+      apiCall.resolve([
+        { id: "api-parent", name: "ABC Parent", parents: ["folderB"] },
+        { id: "api-child", name: "ABC Child", parents: ["api-parent"] },
+        { id: "api-orphan", name: "ABC Orphan", parents: ["missing"] },
+      ]);
+      await Promise.resolve();
+    });
+
+    const rowOf = (text: string): HTMLElement | null =>
+      screen.getByText(text).closest<HTMLElement>("[data-folder-tree-row]");
+    const parentRow = rowOf("ABC Parent");
+    const childRow = rowOf("ABC Child");
+    const orphanRow = rowOf("ABC Orphan");
+    expect(childRow?.getAttribute("data-tree-depth")).toBe("1");
+    expect(childRow?.querySelectorAll("[data-tree-guide]")).toHaveLength(1);
+    expect(orphanRow?.getAttribute("data-tree-depth")).toBeNull();
+    expect(orphanRow?.querySelectorAll("[data-tree-guide]")).toHaveLength(0);
+    expect(parentRow?.getAttribute("data-tree-depth")).toBeNull();
+
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("ABC Local")).toBeLessThan(
+      text.indexOf("Include subfolders"),
+    );
+    expect(text.indexOf("Include subfolders")).toBeLessThan(
+      text.indexOf("ABC Parent"),
+    );
+    expect(text.indexOf("ABC Parent")).toBeLessThan(text.indexOf("ABC Child"));
+  });
+
   it("drops an API search hit whose id already renders in the local listing (no duplicate card)", async () => {
     renderScreen();
     await waitFor(() => {
