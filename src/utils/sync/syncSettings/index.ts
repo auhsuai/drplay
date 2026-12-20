@@ -17,17 +17,17 @@
  * the real source tree, file:line cited there).
  */
 
-import i18n from "../../i18n";
-import { LS_MINIMIZE_TO_TRAY } from "../../appUiState";
-import { SHORTCUT_OVERRIDES_KEY } from "../../player/commands/shortcuts/storage";
-import { SKIP_ACTIONS_STORAGE_KEY } from "../../store/skipSegmentsStore";
-import { DOWNLOAD_FAB_STORAGE_KEY } from "../downloadFabPosition";
-import { METADATA_LRU_KEY } from "../metadata/constants";
-import { LS_SIDEBAR_OPEN } from "../sidebarState";
-import { captureError } from "../errorLog";
-import { getActiveAccountId } from "../activeAccount";
-import { isTelegramAccountId } from "../accountIds";
-import { readScopedValue } from "../accountScopedStorage";
+import i18n from "../../../i18n";
+import { LS_MINIMIZE_TO_TRAY } from "../../../appUiState";
+import { SHORTCUT_OVERRIDES_KEY } from "../../../player/commands/shortcuts/storage";
+import { SKIP_ACTIONS_STORAGE_KEY } from "../../../store/skipSegmentsStore";
+import { DOWNLOAD_FAB_STORAGE_KEY } from "../../downloadFabPosition";
+import { METADATA_LRU_KEY } from "../../metadata/constants";
+import { LS_SIDEBAR_OPEN } from "../../sidebarState";
+import { captureError } from "../../errorLog";
+import { getActiveAccountId } from "../../activeAccount";
+import { isTelegramAccountId } from "../../accountIds";
+import { readScopedValue } from "../../accountScopedStorage";
 import {
   DEFAULT_USER_EMAIL,
   ROOT_FOLDER_KEY,
@@ -50,7 +50,7 @@ import {
   accountSortOptionKey,
   safeLocalStorageGet,
   safeLocalStorageSet,
-} from "../storageKeys";
+} from "../../storageKeys";
 import {
   RESUME_PLAYBACK_KEY,
   WATCH_BAR_LOCATION_KEYS,
@@ -60,20 +60,20 @@ import {
   setWatchBarMediaVisible,
   type WatchBarLocation,
   type WatchBarMedia,
-} from "../displaySettings";
+} from "../../displaySettings";
 import {
   METADATA_FETCH_STORAGE_KEY,
   setMetadataFetchEnabled,
-} from "../metadata/settings";
-import { THEME_CHANGED_EVENT, THEME_STORAGE_KEY } from "../themeKeys";
-import { SETTINGS_DOC_VERSION } from "./syncDocs";
-import type { SettingEntry, SettingsDoc } from "./syncDocs";
+} from "../../metadata/settings";
+import { THEME_CHANGED_EVENT, THEME_STORAGE_KEY } from "../../themeKeys";
+import { SETTINGS_DOC_VERSION } from "../syncDocs";
+import type { SettingEntry, SettingsDoc } from "../syncDocs";
 import {
   EPOCH_ISO,
   SYNC_STATE_KEYS,
   readSettingsMeta,
   readSettingsSnapshot,
-} from "./syncState";
+} from "../syncState";
 
 /** Error-log source; keeps every line of this feature greppable. */
 const LOG_SOURCE = "sync/settings";

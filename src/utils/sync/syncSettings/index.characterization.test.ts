@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../errorLog", () => ({ captureError: vi.fn() }));
 
 import {
   SYNC_ENABLED_KEY,
@@ -15,8 +15,8 @@ import {
   setSyncMode,
   subscribeSyncEnabled,
   subscribeSyncMode,
-} from "./syncSettings";
-import { captureError } from "../errorLog";
+} from "./index";
+import { captureError } from "../../errorLog";
 
 const NOW_ISO = "2026-12-13T00:00:00.000Z";
 const OLD_ISO = "2026-01-01T00:00:00.000Z";
