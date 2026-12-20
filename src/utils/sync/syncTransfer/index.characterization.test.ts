@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The transfer module must never write the error log to IndexedDB in a test;
 // the failure paths are asserted through this spy.
-vi.mock("../errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../errorLog", () => ({ captureError: vi.fn() }));
 
 // Both Tauri plugins are native IPC in production: the save dialog and the file
 // write are the two things a jsdom test cannot perform.
@@ -19,15 +19,15 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: mocks.saveMock }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeFile: mocks.writeFileMock }));
-vi.mock("./syncRows", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./syncRows")>();
+vi.mock("../syncRows", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../syncRows")>();
   mocks.actualCollectWatchDoc = actual.collectWatchDoc;
   return { ...actual, collectWatchDoc: mocks.collectWatchDocMock };
 });
 
-import { db } from "../../db/db";
-import { captureError } from "../errorLog";
-import { LANGUAGE_KEY } from "../storageKeys";
+import { db } from "../../../db/db";
+import { captureError } from "../../errorLog";
+import { LANGUAGE_KEY } from "../../storageKeys";
 import {
   SETTINGS_EXPORT_KIND,
   SYNC_EXPORT_KIND,
@@ -36,8 +36,8 @@ import {
   parseImportFile,
   planSyncImport,
   saveTextFile,
-} from "./syncTransfer";
-import type { ImportedFile, SyncImportPlan } from "./syncTransfer";
+} from "./index";
+import type { ImportedFile, SyncImportPlan } from "./index";
 
 const NOW_ISO = "2026-12-13T10:00:00.000Z";
 const EMAIL = "a@example.com";

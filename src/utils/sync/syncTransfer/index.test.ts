@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The transfer module must never write the error log to IndexedDB in a test;
 // the failure paths are asserted through this spy.
-vi.mock("../errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../errorLog", () => ({ captureError: vi.fn() }));
 
 // Both Tauri plugins are native IPC in production: the save dialog and the file
 // write are the two things a jsdom test cannot perform, so they are the ONLY
@@ -18,8 +18,8 @@ const { saveMock, writeFileMock } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: saveMock }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeFile: writeFileMock }));
 
-import type { Track } from "../../types";
-import { db } from "../../db/db";
+import type { Track } from "../../../types";
+import { db } from "../../../db/db";
 import {
   SETTINGS_EXPORT_KIND,
   SYNC_EXPORT_KIND,
@@ -28,9 +28,9 @@ import {
   parseImportFile,
   planSyncImport,
   saveTextFile,
-} from "./syncTransfer";
-import type { ImportParseResult, ImportedFile } from "./syncTransfer";
-import { SYNCABLE_SETTING_KEYS } from "./syncSettings";
+} from "./index";
+import type { ImportParseResult, ImportedFile } from "./index";
+import { SYNCABLE_SETTING_KEYS } from "../syncSettings";
 import {
   EPOCH_ISO,
   readDirtyFlags,
@@ -38,8 +38,8 @@ import {
   readSettingsSnapshot,
   writeSettingsMeta,
   writeSettingsSnapshot,
-} from "./syncState";
-import { captureError } from "../errorLog";
+} from "../syncState";
+import { captureError } from "../../errorLog";
 import {
   ACCESS_TOKEN_KEY,
   LANGUAGE_KEY,
@@ -49,9 +49,9 @@ import {
   UPLOAD_CONFLICT_MODE_KEY,
   UPLOAD_STREAMS_KEY,
   USER_EMAIL_KEY,
-} from "../storageKeys";
-import { LS_SIDEBAR_OPEN } from "../sidebarState";
-import { THEME_STORAGE_KEY } from "../themeKeys";
+} from "../../storageKeys";
+import { LS_SIDEBAR_OPEN } from "../../sidebarState";
+import { THEME_STORAGE_KEY } from "../../themeKeys";
 
 const NOW_ISO = "2026-12-13T10:00:00.000Z";
 const NOW_MS = Date.parse(NOW_ISO);

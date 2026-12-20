@@ -60,7 +60,7 @@
 import { save } from "@tauri-apps/plugin-dialog";
 import { writeFile } from "@tauri-apps/plugin-fs";
 
-import { captureError } from "../errorLog";
+import { captureError } from "../../errorLog";
 import {
   SETTINGS_DOC_VERSION,
   emptyCollectionsDoc,
@@ -72,27 +72,27 @@ import {
   parseCollectionsDoc,
   parseSettingsDoc,
   parseWatchDoc,
-} from "./syncDocs";
+} from "../syncDocs";
 import type {
   DocParseStats,
   HistoryCollectionsDoc,
   HistoryWatchDoc,
   SettingEntry,
   SettingsDoc,
-} from "./syncDocs";
+} from "../syncDocs";
 import {
   SYNCABLE_SETTING_KEYS,
   applySyncedSettings,
   buildLocalSettingsDoc,
   classifySettingValue,
-} from "./syncSettings";
+} from "../syncSettings";
 import {
   applyCollectionsMerge,
   applyWatchMerge,
   collectCollectionsDoc,
   collectWatchDoc,
-} from "./syncRows";
-import { markDirty } from "./syncState";
+} from "../syncRows";
+import { markDirty } from "../syncState";
 
 /** Error-log source; keeps every line of this feature greppable. */
 const LOG_SOURCE = "sync/transfer";
