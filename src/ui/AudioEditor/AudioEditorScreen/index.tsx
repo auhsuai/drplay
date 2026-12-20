@@ -7,7 +7,7 @@ import {
   setTrackVolumeCommand,
   type Edl,
   type EdlCommand,
-} from "../../audioEditor/edl";
+} from "../../../audioEditor/edl";
 import {
   applyPitchAndSpeed,
   applyTrackSetup,
@@ -36,18 +36,18 @@ import {
   type ClipPitchSpeedSettings,
   type EdlClipboard,
   type EditTransform,
-} from "../../audioEditor/editing";
-import { projectDurationFrames } from "../../audioEditor/project";
+} from "../../../audioEditor/editing";
+import { projectDurationFrames } from "../../../audioEditor/project";
 import {
   DEFAULT_PROJECT_SAMPLE_RATE,
   pixelsPerSecondToFramesPerPixel,
   secondsToFrames,
   type Frame,
   type FrameTimelineView,
-} from "../../audioEditor/timeline";
-import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
-import { linearPeakToDb } from "../../audioEditor/meterScale";
-import { matchEditorShortcut } from "../../audioEditor/shortcuts";
+} from "../../../audioEditor/timeline";
+import { AUDIO_EDITOR_COLORS } from "../../../audioEditor/theme";
+import { linearPeakToDb } from "../../../audioEditor/meterScale";
+import { matchEditorShortcut } from "../../../audioEditor/shortcuts";
 import {
   audioEditorWorkspaceId,
   formatEpisodeFileName,
@@ -58,16 +58,16 @@ import {
   saveEditorSettings,
   type DashboardSettings,
   type EditorSettings,
-} from "../../audioEditor/settings";
+} from "../../../audioEditor/settings";
 import {
   createSampleEdl,
   SAMPLE_PLAYHEAD_SECONDS,
-} from "../../audioEditor/sampleProject";
+} from "../../../audioEditor/sampleProject";
 import {
   AUDIO_DOWNLOAD_CHUNK_SIZE,
   SourceDownloadSession,
   type SourceMeta,
-} from "../../audioEditor/driveDownload";
+} from "../../../audioEditor/driveDownload";
 import {
   buildPeaksStep,
   chunkForFrame,
@@ -89,7 +89,7 @@ import {
   syncSourceRefs,
   type OpenSourceInfo,
   type SourceRefCount,
-} from "../../audioEditor/native";
+} from "../../../audioEditor/native";
 import {
   checkSourceOnDrive,
   createProjectDocument,
@@ -97,37 +97,40 @@ import {
   projectDocumentToState,
   ProjectStoreError,
   saveProjectDocument,
-} from "../../audioEditor/projectStore";
-import { PitchSpeedDialog } from "./PitchSpeedDialog";
-import { ResampleTrackDialog } from "./ResampleTrackDialog";
-import { buildEngineConfig, buildEpisodeEdl } from "../../audioEditor/project";
+} from "../../../audioEditor/projectStore";
+import { PitchSpeedDialog } from "../PitchSpeedDialog";
+import { ResampleTrackDialog } from "../ResampleTrackDialog";
+import {
+  buildEngineConfig,
+  buildEpisodeEdl,
+} from "../../../audioEditor/project";
 import {
   buildExportRenderRequest,
   proposeDashboardSettingsFromFormat,
-} from "../../audioEditor/exportOptions";
-import { exportArtifactToDrive } from "../../audioEditor/exportFlow";
+} from "../../../audioEditor/exportOptions";
+import { exportArtifactToDrive } from "../../../audioEditor/exportFlow";
 import {
   dispatchEpisodeStatus,
   getEpisodeStatus,
-} from "../../audioEditor/episodeStatus";
-import { UploadConflictDialog } from "../MainContent/components/upload/UploadConflictDialog";
+} from "../../../audioEditor/episodeStatus";
+import { UploadConflictDialog } from "../../MainContent/components/upload/UploadConflictDialog";
 import type {
   EpisodeDriveFile,
   EpisodeEntry,
-} from "../../audioEditor/episodeScan";
-import { getValidToken } from "../../utils/tokenRefresh";
-import { captureError } from "../../utils/errorLog";
+} from "../../../audioEditor/episodeScan";
+import { getValidToken } from "../../../utils/tokenRefresh";
+import { captureError } from "../../../utils/errorLog";
 import {
   showErrorToast,
   showInfoToast,
   showSuccessToast,
-} from "../../utils/simpleToast";
-import { AudioEditorWorkspace } from "./AudioEditorWorkspace";
-import { AudioEditorDashboard } from "./AudioEditorDashboard";
-import { EditorSettingsDialog } from "./EditorSettingsDialog";
-import { RetentionNoticeDialog } from "./RetentionNoticeDialog";
-import { WorkspaceReimportDialog } from "./WorkspaceReimportDialog";
-import type { WaveformSelection } from "./WaveformLanes";
+} from "../../../utils/simpleToast";
+import { AudioEditorWorkspace } from "../AudioEditorWorkspace";
+import { AudioEditorDashboard } from "../AudioEditorDashboard";
+import { EditorSettingsDialog } from "../EditorSettingsDialog";
+import { RetentionNoticeDialog } from "../RetentionNoticeDialog";
+import { WorkspaceReimportDialog } from "../WorkspaceReimportDialog";
+import type { WaveformSelection } from "../WaveformLanes";
 import {
   clampSeekFrame,
   editableContentSignature,
@@ -140,11 +143,8 @@ import {
   resolveRenameClipTarget,
   trackSetupFromSettings,
   zoomViewForShortcut,
-} from "./AudioEditorScreen/editorModel";
-import {
-  formatExportSuccessMessage,
-  resolveExportStart,
-} from "./AudioEditorScreen/exportModel";
+} from "./editorModel";
+import { formatExportSuccessMessage, resolveExportStart } from "./exportModel";
 import {
   buildRestoredSourceMetaMap,
   computeReimportPercent,
@@ -155,7 +155,7 @@ import {
   restoredWorkspaceName,
   withReimportPercent,
   type ReimportState,
-} from "./AudioEditorScreen/projectModel";
+} from "./projectModel";
 import {
   driveSourceCheckError,
   headerChunksFor,
@@ -163,7 +163,7 @@ import {
   sourceRefsForEdl,
   toSourceMeta,
   toSourceRuntime,
-} from "./AudioEditorScreen/sourceModel";
+} from "./sourceModel";
 
 const INITIAL_PIXELS_PER_SECOND = 80;
 const ENGINE_POLL_INTERVAL_MS = 200;

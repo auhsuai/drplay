@@ -10,23 +10,23 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../utils/errorLog", () => ({
+vi.mock("../../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
-import i18n from "../../i18n";
-import { AudioEditorScreen } from "./AudioEditorScreen";
-import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
+import i18n from "../../../i18n";
+import { AudioEditorScreen } from "./index";
+import { TRACK_COLOR_PALETTE } from "../../../audioEditor/trackColors";
 import {
   getTrackLevelStyle,
   type TrackVisualLevel,
-} from "../../audioEditor/theme";
+} from "../../../audioEditor/theme";
 import {
   DASHBOARD_SETTINGS_KEY,
   EDITOR_SETTINGS_KEY,
   loadDashboardSettings,
   loadEditorSettings,
-} from "../../audioEditor/settings";
+} from "../../../audioEditor/settings";
 
 function dispatchKey(key: string, mods: Partial<KeyboardEventInit> = {}): void {
   act(() => {
