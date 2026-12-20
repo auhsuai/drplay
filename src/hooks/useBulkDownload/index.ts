@@ -57,7 +57,6 @@ import type { TFunction } from "i18next";
 import type {
   BulkDownloadSummary,
   BulkFileState,
-  BulkFailedItem,
   BulkMessageKind,
 } from "./types";
 export type {
@@ -71,15 +70,16 @@ export type {
  * / 1% per file, ×4 files) would otherwise re-render MainContent ~20×/s. */
 const BULK_TOAST_THROTTLE_MS = 1000;
 
-function newJobId(): string {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
-  }
-  return `bd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
+import {
+  buildSummaryValue,
+  displayPath,
+  hasDriveItems as selectionHasDriveItems,
+  isTelegramOnlyWithoutTrack,
+  newJobId,
+  progressItems,
+  requiresTokenForPlan,
+  resolveOutcomeToast,
+} from "./bulkDownloadModel";
 
 export function useBulkDownload(t: TFunction) {
   const [isBulkDownloading, setIsBulkDownloading] = useState(false);
@@ -143,13 +143,7 @@ export function useBulkDownload(t: TFunction) {
   };
 
   const updateProgress = (force: boolean): void => {
-    const progress = computeFolderProgress(
-      fileStatesRef.current.map((s) => ({
-        downloaded: s.downloaded,
-        total: s.total,
-        done: s.status === "done",
-      })),
-    );
+    const progress = computeFolderProgress(progressItems(fileStatesRef.current));
     setBulkProgress(progress);
     const now = Date.now();
     if (force || now - lastToastAtRef.current >= BULK_TOAST_THROTTLE_MS) {
@@ -276,7 +270,7 @@ export function useBulkDownload(t: TFunction) {
       void captureError({
         level: "error",
         source: "useBulkDownload",
-        message: `Bulk file failed (${kind}): ${[...planned.rootSegments, ...file.destRelativePath].join("/")}`,
+        message: `Bulk file failed (${kind}): ${displayPath(planned)}`,
       });
       updateFileState(index, {
         status: "failed",
@@ -304,89 +298,29 @@ export function useBulkDownload(t: TFunction) {
   };
 
   const finishJob = (wasAborted: boolean, dir: string): void => {
-    const cancelled = wasAborted && fatalKindRef.current === null;
-    const states = fileStatesRef.current;
-    const failed: BulkFailedItem[] = states
-      .filter((s) => s.status === "failed")
-      .map((s) => ({
-        name: [
-          ...s.planned.rootSegments,
-          ...s.planned.file.destRelativePath,
-        ].join("/"),
-        reason: s.errorMessage ?? t("menu.download_failed"),
-      }));
-    // Files gone from Drive never reached the queue: they count as failed
-    // in the summary so the toast never claims a clean run.
-    const plan = planRef.current;
-    if (plan) {
-      for (const item of plan.unavailable) {
-        failed.push({
-          name: item.name,
-          reason:
-            downloadErrorMessage(item.kind, t) ?? t("menu.download_failed"),
-        });
-      }
-    }
-    const completed = states.filter((s) => s.status === "done").length;
-    const skipped = plan?.skipped.length ?? 0;
-    // `total` counts every file the job was asked for: queued files plus
-    // the unavailable ones that never queued.
-    const total = states.length + (plan?.unavailable.length ?? 0);
-    const summaryValue: BulkDownloadSummary = {
-      completed,
-      total,
-      failed,
-      skipped,
-      cancelled,
-      fatalKind: fatalKindRef.current ?? undefined,
-    };
+    const fatalKind = fatalKindRef.current;
+    const summaryValue: BulkDownloadSummary = buildSummaryValue({
+      wasAborted,
+      fatalKind,
+      states: fileStatesRef.current,
+      plan: planRef.current,
+      t,
+    });
     setSummary(summaryValue);
     setIsBulkDownloading(false);
     activeRef.current = false;
-    if (cancelled) {
-      setBulkMessageKind("info");
-      setBulkMessage(t("menu.bulk_download_cancelled"));
-    } else if (fatalKindRef.current) {
-      setBulkMessageKind("error");
-      setBulkMessage(
-        downloadErrorMessage(fatalKindRef.current, t) ??
-          t("menu.download_failed"),
-      );
-    } else if (failed.length > 0) {
-      setBulkMessageKind("error");
-      setBulkMessage(
-        t("menu.bulk_download_done_partial", {
-          completed,
-          total: summaryValue.total,
-          failed: failed.length,
-          skipped,
-          count: summaryValue.total,
-        }),
-      );
-    } else if (skipped > 0) {
-      // Everything downloadable finished; the skipped items (native Docs,
-      // no permission) were reported, not failed — still a success toast.
-      setBulkMessageKind("success");
-      setBulkMessage(
-        t("menu.bulk_download_done_partial", {
-          completed,
-          total: summaryValue.total,
-          failed: failed.length,
-          skipped,
-          count: summaryValue.total,
-        }),
-      );
-    } else {
-      setBulkMessageKind("success");
-      setBulkMessage(
-        t("menu.bulk_download_done", {
-          completed,
-          total: summaryValue.total,
-          dir,
-          count: summaryValue.total,
-        }),
-      );
-    }
+    const outcome = resolveOutcomeToast({
+      cancelled: summaryValue.cancelled,
+      fatalKind,
+      failedCount: summaryValue.failed.length,
+      skipped: summaryValue.skipped,
+      completed: summaryValue.completed,
+      total: summaryValue.total,
+      dir,
+      t,
+    });
+    setBulkMessageKind(outcome.kind);
+    setBulkMessage(outcome.message);
   };
 
   /**
@@ -552,13 +486,8 @@ export function useBulkDownload(t: TFunction) {
 
   const handleBulkDownload = async (items: DriveItem[]): Promise<void> => {
     if (items.length === 0) return;
-    const hasDriveItems = items.some((item) => !isTelegramDriveItem(item));
-    if (
-      !hasDriveItems &&
-      items.every(
-        (item) => isTelegramDriveItem(item) && item.trackInfo === undefined,
-      )
-    ) {
+    const hasDriveItems = selectionHasDriveItems(items);
+    if (isTelegramOnlyWithoutTrack(items)) {
       setBulkMessageKind("info");
       setBulkMessage(t("menu.bulk_download_empty"));
       return;
@@ -582,7 +511,7 @@ export function useBulkDownload(t: TFunction) {
       setPreviewError(null);
       return null;
     }
-    const hasDriveItems = items.some((item) => !isTelegramDriveItem(item));
+    const hasDriveItems = selectionHasDriveItems(items);
     previewAbortRef.current?.abort();
     const controller = new AbortController();
     previewAbortRef.current = controller;
@@ -637,9 +566,7 @@ export function useBulkDownload(t: TFunction) {
   const startPlannedDownload = async (
     plan: BulkDownloadPlan,
   ): Promise<void> => {
-    const requiresToken = plan.files.some(
-      (file) => file.file.telegram === undefined,
-    );
+    const requiresToken = requiresTokenForPlan(plan);
     await beginJob(() => Promise.resolve(plan), requiresToken);
   };
 
