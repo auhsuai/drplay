@@ -1240,6 +1240,69 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.queryByTestId("telegram-dialog-stub")).toBeNull();
     expect(sourceTypePicker()).toBeTruthy();
   });
+
+  it("(35) each root row shows its source icon in view mode, defaulting legacy roots to Google", () => {
+    renderFlow({
+      currentRoots: [
+        { id: "legacy-1", name: "Legacy Root" },
+        { id: "google-1", name: "Google Root", source: "google" },
+        { id: "telegram-1", name: "Telegram Root", source: "telegram" },
+        { id: "shared-1", name: "Shared Root", source: "shared" },
+      ],
+      onCancel,
+    });
+
+    const rows = screen.getAllByTestId("root-slot-row");
+    expect(rows).toHaveLength(4);
+    const expected = [
+      { name: "Legacy Root", source: "google" },
+      { name: "Google Root", source: "google" },
+      { name: "Telegram Root", source: "telegram" },
+      { name: "Shared Root", source: "shared" },
+    ];
+    rows.forEach((row, index) => {
+      const expectedRow = expected[index] as { name: string; source: string };
+      expect(within(row).getByText(expectedRow.name)).toBeTruthy();
+      const icons = row.querySelectorAll("[data-source]");
+      expect(icons).toHaveLength(1);
+      const icon = icons[0] as Element;
+      expect(icon.getAttribute("data-source")).toBe(expectedRow.source);
+      expect(icon.getAttribute("aria-hidden")).toBe("true");
+    });
+  });
+
+  it("(36) edit mode shows the source icon for staged roots and keeps the folder icon on the empty placeholder", () => {
+    useAuthStore.setState({ googleConnected: true, telegramConnected: true });
+    renderFlow({ onCancel });
+
+    const placeholder = screen.getByTestId("root-slot-row");
+    expect(placeholder.querySelector("[data-source]")).toBeNull();
+    expect(placeholder.querySelector(".lucide-folder")).not.toBeNull();
+
+    pickIntoSlot(1, "id-1");
+    const googleRow = screen.getAllByTestId("root-slot-row")[0] as HTMLElement;
+    expect(googleRow.querySelectorAll("[data-source]")).toHaveLength(1);
+    expect(googleRow.querySelector('[data-source="google"]')).not.toBeNull();
+    expect(googleRow.querySelector(".lucide-folder")).toBeNull();
+
+    fireEvent.click(addRootButton() as HTMLElement);
+    fireEvent.click(sourceCard("shared"));
+    fireEvent.click(screen.getByRole("button", { name: "shared-confirm" }));
+    const sharedRow = screen.getAllByTestId("root-slot-row")[1] as HTMLElement;
+    expect(within(sharedRow).getByText("Shared One")).toBeTruthy();
+    expect(sharedRow.querySelector('[data-source="shared"]')).not.toBeNull();
+
+    fireEvent.click(addRootButton() as HTMLElement);
+    fireEvent.click(sourceCard("telegram"));
+    fireEvent.click(screen.getByRole("button", { name: "telegram-confirm" }));
+    const telegramRow = screen.getAllByTestId(
+      "root-slot-row",
+    )[2] as HTMLElement;
+    expect(within(telegramRow).getByText("My Channel")).toBeTruthy();
+    expect(
+      telegramRow.querySelector('[data-source="telegram"]'),
+    ).not.toBeNull();
+  });
 });
 
 function removeDialogExists(): boolean {

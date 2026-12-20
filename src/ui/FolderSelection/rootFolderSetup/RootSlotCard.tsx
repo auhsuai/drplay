@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 import { Folder } from "lucide-react";
+import type { RootSource } from "../../../utils/rootFolders";
+import { SourceIcon } from "../../components/SourceIcon";
 
 export interface RootSlotCardProps {
   label: string;
   folderName: string | null;
   emptyLabel: string;
+  source?: RootSource;
   disabled?: boolean;
   isEditable?: boolean;
   onClick: () => void;
@@ -15,6 +18,7 @@ export function RootSlotCard({
   label,
   folderName,
   emptyLabel,
+  source,
   disabled = false,
   isEditable = false,
   onClick,
@@ -34,7 +38,11 @@ export function RootSlotCard({
   const content = (
     <>
       <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors bg-amber-100 dark:bg-amber-900/30 text-amber-500">
-        <Folder className="w-6 h-6" fill="currentColor" />
+        {source !== undefined ? (
+          <SourceIcon source={source} className="w-6 h-6" />
+        ) : (
+          <Folder className="w-6 h-6" fill="currentColor" />
+        )}
       </div>
       <div className="overflow-hidden flex-1">
         <p className="text-xs uppercase tracking-wider text-gray-500">

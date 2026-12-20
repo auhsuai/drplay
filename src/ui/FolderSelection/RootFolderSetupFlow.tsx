@@ -5,7 +5,7 @@ import { useAuthStore } from "../../store/authStore";
 import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { captureError } from "../../utils/errorLog";
 import { isTelegramAccountId } from "../../utils/accountIds";
-import { MAX_ROOT_FOLDERS } from "../../utils/rootFolders";
+import { MAX_ROOT_FOLDERS, rootSource } from "../../utils/rootFolders";
 import type { RootFolder, RootSource } from "../../utils/rootFolders";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import {
@@ -338,6 +338,7 @@ export function RootFolderSetupFlow({
             key={index}
             label={t("folder_selection.folder_slot", { index: index + 1 })}
             folderName={root.name}
+            source={rootSource(root)}
             emptyLabel={t("folder_selection.choose_root_folder")}
             isEditable={isEditing}
             onClick={() => {
