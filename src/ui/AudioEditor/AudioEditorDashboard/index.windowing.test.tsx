@@ -15,38 +15,40 @@ import {
   it,
   vi,
 } from "vitest";
-import type { CachedMetadata } from "../../utils/metadata";
+import type { CachedMetadata } from "../../../utils/metadata";
 
 const fetchWithAuthMock = vi.fn();
 const getTrackMetadataMock = vi.fn();
 
-vi.mock("../../utils/apiClient", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../utils/apiClient")>();
+vi.mock("../../../utils/apiClient", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/apiClient")>();
   return {
     ...actual,
     fetchWithAuth: (...args: unknown[]) =>
       fetchWithAuthMock(...args) as Promise<Response>,
   };
 });
-vi.mock("../../utils/metadata", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../utils/metadata")>();
+vi.mock("../../../utils/metadata", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/metadata")>();
   return {
     ...actual,
     getTrackMetadata: (...args: unknown[]) =>
       getTrackMetadataMock(...args) as Promise<CachedMetadata>,
   };
 });
-vi.mock("../../utils/errorLog", () => ({
+vi.mock("../../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { FOLDER_MIME } from "../../utils/driveApi";
+import { FOLDER_MIME } from "../../../utils/driveApi";
 import {
   DEFAULT_DASHBOARD_SETTINGS,
   type DashboardSettings,
-} from "../../audioEditor/settings";
-import { AudioEditorDashboard } from "./AudioEditorDashboard";
-import { clearEpisodeDurationCache } from "./useEpisodeDuration";
+} from "../../../audioEditor/settings";
+import { AudioEditorDashboard } from "./index";
+import { clearEpisodeDurationCache } from "../useEpisodeDuration";
 
 const EPISODE_COUNT = 60;
 const LIST_VIEWPORT_HEIGHT = 280;

@@ -12,28 +12,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fetchWithAuthMock = vi.fn();
 
-vi.mock("../../utils/apiClient", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../utils/apiClient")>();
+vi.mock("../../../utils/apiClient", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/apiClient")>();
   return {
     ...actual,
     fetchWithAuth: (...args: unknown[]) =>
       fetchWithAuthMock(...args) as Promise<Response>,
   };
 });
-vi.mock("../../utils/errorLog", () => ({
+vi.mock("../../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
-import i18n from "../../i18n";
-import { FOLDER_MIME } from "../../utils/driveApi";
+import i18n from "../../../i18n";
+import { FOLDER_MIME } from "../../../utils/driveApi";
 import {
   DEFAULT_DASHBOARD_SETTINGS,
   loadDashboardSettings,
   normalizeDashboardSettings,
   saveDashboardSettings,
   type DashboardSettings,
-} from "../../audioEditor/settings";
-import { AudioEditorDashboard } from "./AudioEditorDashboard";
+} from "../../../audioEditor/settings";
+import { AudioEditorDashboard } from "./index";
 
 const TOKEN = "test-token";
 const ID1 = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";

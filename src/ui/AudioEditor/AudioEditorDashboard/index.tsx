@@ -20,12 +20,12 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { OptionDropdown } from "../components/OptionDropdown";
+import { OptionDropdown } from "../../components/OptionDropdown";
 import {
   ACCENT_CARD_TINT,
   ACCENT_CARD_TINT_HOVER,
-} from "../MainContent/hooks/useHighlightFlash";
-import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
+} from "../../MainContent/hooks/useHighlightFlash";
+import { AUDIO_EDITOR_COLORS } from "../../../audioEditor/theme";
 import {
   FOLDER_ERROR_I18N_KEYS,
   folderErrorCode,
@@ -35,8 +35,8 @@ import {
   truncateWithEllipsis,
   type FolderErrorCode,
   type FolderFieldMeta,
-} from "../../audioEditor/folderInput";
-import { resolveFolderInput } from "../../audioEditor/folderResolver";
+} from "../../../audioEditor/folderInput";
+import { resolveFolderInput } from "../../../audioEditor/folderResolver";
 import {
   allowedChannelCounts,
   formatEpisodeFileName,
@@ -46,7 +46,7 @@ import {
   type DashboardSettings,
   type ExportFormat,
   type MismatchHandling,
-} from "../../audioEditor/settings";
+} from "../../../audioEditor/settings";
 import {
   BIT_DEPTH_OPTIONS,
   FLAC_LEVEL_OPTIONS,
@@ -55,15 +55,15 @@ import {
   minBitrateForFormat,
   mp3QualityOptions,
   sampleRateOptionsForFormat,
-} from "../../audioEditor/exportOptions";
-import { SAMPLE_EPISODES } from "../../audioEditor/sampleProject";
+} from "../../../audioEditor/exportOptions";
+import { SAMPLE_EPISODES } from "../../../audioEditor/sampleProject";
 import {
   episodeVisualStatus,
   getEpisodeStatusSnapshot,
   subscribeEpisodeStatus,
   type EpisodeStatusState,
   type EpisodeVisualStatus,
-} from "../../audioEditor/episodeStatus";
+} from "../../../audioEditor/episodeStatus";
 import {
   groupEpisodes,
   isSelectableEpisode,
@@ -72,12 +72,12 @@ import {
   type EpisodeDriveFile,
   type EpisodeEntry,
   type EpisodeIssue,
-} from "../../audioEditor/episodeScan";
-import { formatEpisodeDuration } from "./durationFormat";
+} from "../../../audioEditor/episodeScan";
+import { formatEpisodeDuration } from "../durationFormat";
 import {
   useEpisodeDuration,
   type EpisodeDurationState,
-} from "./useEpisodeDuration";
+} from "../useEpisodeDuration";
 
 interface AudioEditorDashboardProps {
   settings: DashboardSettings;
