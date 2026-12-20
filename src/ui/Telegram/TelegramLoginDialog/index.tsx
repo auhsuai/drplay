@@ -3,7 +3,6 @@ import type { SubmitEvent } from "react";
 import { Globe, LoaderCircle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import "flag-icons/css/flag-icons.min.css";
-import { allCountries } from "country-telephone-data";
 import {
   buildTelegramPhone,
   cancelTelegramLogin,
@@ -14,7 +13,6 @@ import {
   signInTelegram,
   TelegramCommandError,
   type TelegramCodeRequestResult,
-  type TelegramErrorCode,
   type TelegramProfile,
 } from "../../../utils/telegram";
 
@@ -27,102 +25,18 @@ import {
   PHONE_PATTERN,
   PRIMARY_BUTTON_CLASS,
 } from "./constants";
-import type {
-  Step,
-  TelegramErrorKey,
-  TelegramLoginDialogProps,
-} from "./types";
+import type { Step, TelegramLoginDialogProps } from "./types";
+import {
+  resolveCodeLength,
+  resolveErrorMessage,
+  resolveSentMessage,
+  resolveCountryIso2,
+  countdownSeconds,
+  digitsOnly,
+  sanitizeCountryCode,
+} from "./model";
 export type { TelegramLoginDialogProps } from "./types";
 
-
-function telegramErrorKey(code: TelegramErrorCode): TelegramErrorKey {
-  switch (code) {
-    case "invalid_phone":
-      return "telegram.errors.invalid_phone";
-    case "invalid_code":
-      return "telegram.errors.invalid_code";
-    case "code_expired":
-      return "telegram.errors.code_expired";
-    case "password_invalid":
-      return "telegram.errors.password_invalid";
-    case "flood_wait":
-      return "telegram.errors.flood_wait";
-    case "network":
-      return "telegram.errors.network";
-    case "sign_up_required":
-      return "telegram.errors.sign_up_required";
-    case "restart_required":
-      return "telegram.errors.restart_required";
-    case "server_error":
-      return "telegram.errors.server_error";
-    case "not_configured":
-      return "telegram.errors.not_configured";
-    case "io_error":
-      return "telegram.errors.io_error";
-    default:
-      return "telegram.errors.generic";
-  }
-}
-
-function countdownSeconds(value: number | null): number {
-  if (value === null || !Number.isFinite(value) || value <= 0) return 0;
-  return Math.floor(value);
-}
-
-function digitsOnly(value: string): string {
-  return value.replace(/\D/g, "");
-}
-
-function sanitizeCountryCode(value: string): string {
-  const cleaned = value.replace(/[^\d+]/g, "");
-  return cleaned.startsWith("+")
-    ? `+${cleaned.slice(1).replace(/\+/g, "")}`
-    : cleaned.replace(/\+/g, "");
-}
-
-// Calling code -> ISO alpha-2, from country-telephone-data (which carries the
-// NANP area-code entries such as +1242 Bahamas). Lower priority wins (+1 -> US
-// over CA); a format-bearing entry beats format-less shared-code territories
-// (+44 -> GB, +61 -> AU); remaining ties keep the later entry.
-const DIAL_CODE_COUNTRIES: ReadonlyMap<string, string> = (() => {
-  const best = new Map<
-    string,
-    { iso2: string; priority: number; hasFormat: boolean }
-  >();
-  for (const country of allCountries) {
-    const candidate = {
-      iso2: country.iso2.toUpperCase(),
-      priority: country.priority,
-      hasFormat: Boolean(country.format),
-    };
-    const current = best.get(country.dialCode);
-    const better =
-      current === undefined ||
-      candidate.priority < current.priority ||
-      (candidate.priority === current.priority &&
-        (candidate.hasFormat || !current.hasFormat));
-    if (better) best.set(country.dialCode, candidate);
-  }
-  return new Map(
-    Array.from(best, ([dialCode, entry]) => [dialCode, entry.iso2] as const),
-  );
-})();
-
-const DIAL_CODES_LONGEST_FIRST: readonly string[] = Array.from(
-  DIAL_CODE_COUNTRIES.keys(),
-).sort((a, b) => b.length - a.length);
-
-function resolveCountryIso2(countryCode: string): string | null {
-  if (!countryCode.startsWith("+")) return null;
-  const digits = countryCode.slice(1);
-  if (digits.length === 0) return null;
-  for (const dialCode of DIAL_CODES_LONGEST_FIRST) {
-    if (digits.startsWith(dialCode)) {
-      return DIAL_CODE_COUNTRIES.get(dialCode) ?? null;
-    }
-  }
-  return null;
-}
 
 export function TelegramLoginDialog({
   open,
@@ -358,46 +272,11 @@ export function TelegramLoginDialog({
     }
   };
 
-  let errorMessage: string | null = null;
-  if (error) {
-    errorMessage =
-      error.code === "flood_wait"
-        ? t("telegram.errors.flood_wait", { seconds: floodIn })
-        : t(telegramErrorKey(error.code));
-  }
+  const errorMessage = resolveErrorMessage(t, error, floodIn);
 
-  let sentMessage: string | null = null;
-  if (codeMeta) {
-    switch (codeMeta.codeType) {
-      case "app":
-        sentMessage = t("telegram.code_sent.app");
-        break;
-      case "sms":
-        sentMessage = t("telegram.code_sent.sms");
-        break;
-      case "call":
-        sentMessage = t("telegram.code_sent.call");
-        break;
-      case "email":
-        sentMessage = codeMeta.emailPattern
-          ? t("telegram.code_sent.email_pattern", {
-              pattern: codeMeta.emailPattern,
-            })
-          : t("telegram.code_sent.email");
-        break;
-      case "unknown":
-        sentMessage = t("telegram.code_sent.unknown");
-        break;
-    }
-  }
+  const sentMessage = resolveSentMessage(t, codeMeta);
 
-  const codeLength =
-    codeMeta?.codeLength !== null &&
-    codeMeta?.codeLength !== undefined &&
-    codeMeta.codeLength > 0
-      ? codeMeta.codeLength
-      : null;
-
+  const codeLength = resolveCodeLength(codeMeta);
   const countryIso2 = resolveCountryIso2(countryCode);
 
   return (
