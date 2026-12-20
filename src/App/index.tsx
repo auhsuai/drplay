@@ -1,70 +1,70 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { LoginGate } from "./ui/LoginGate";
-import { FolderSelectionGate } from "./ui/FolderSelectionGate";
-import { TrashGate } from "./ui/TrashGate";
-import { NowPlayingOverlay } from "./ui/NowPlayingOverlay";
-import { captureError } from "./utils/errorLog";
-import { clearAllMetadataCache } from "./utils/metadata";
-import { TABS } from "./utils/driveConstants";
+import { LoginGate } from "../ui/LoginGate";
+import { FolderSelectionGate } from "../ui/FolderSelectionGate";
+import { TrashGate } from "../ui/TrashGate";
+import { NowPlayingOverlay } from "../ui/NowPlayingOverlay";
+import { captureError } from "../utils/errorLog";
+import { clearAllMetadataCache } from "../utils/metadata";
+import { TABS } from "../utils/driveConstants";
 import { useShallow } from "zustand/react/shallow";
-import { TabContentRouter } from "./ui/layouts/TabContentRouter";
-import { AppShell, isShellLocked } from "./ui/layouts/AppShell";
-import { resolveMyDriveRelanding } from "./App/appTabNavigation";
-import { DEBUG_EVENTS, onDebugEvent } from "./ui/debug/debugEvents";
+import { TabContentRouter } from "../ui/layouts/TabContentRouter";
+import { AppShell, isShellLocked } from "../ui/layouts/AppShell";
+import { resolveMyDriveRelanding } from "./appTabNavigation";
+import { DEBUG_EVENTS, onDebugEvent } from "../ui/debug/debugEvents";
 
-import "./App.css";
+import "../App.css";
 
-import { db } from "./db/db";
-import { clearSessionState } from "./utils/sessionCleanup";
+import { db } from "../db/db";
+import { clearSessionState } from "../utils/sessionCleanup";
 import {
   deriveActiveUserProfile,
   isTelegramAccountId,
-} from "./utils/accountIds";
+} from "../utils/accountIds";
 import {
   loadSidebarOpenState,
   saveSidebarOpenState,
-} from "./utils/sidebarState";
+} from "../utils/sidebarState";
 
-import { useAuth } from "./hooks/useAuth";
-import { usePlayer } from "./hooks/usePlayer";
-import { useDrive } from "./hooks/useDrive";
-import { useTheme } from "./hooks/useTheme";
+import { useAuth } from "../hooks/useAuth";
+import { usePlayer } from "../hooks/usePlayer";
+import { useDrive } from "../hooks/useDrive";
+import { useTheme } from "../hooks/useTheme";
 
-import { useServiceWorker } from "./hooks/useServiceWorker";
-import { useAppGlobalEvents } from "./hooks/useAppGlobalEvents";
-import { useTelegramPremiumNotice } from "./hooks/useTelegramPremiumNotice";
-import { useSkipSegmentsSync } from "./hooks/useSkipSegmentsSync";
-import { useAccountSync } from "./hooks/useAccountSync";
-import { useDriveStore } from "./store/driveStore";
-import { usePlayerStore } from "./store/playerStore";
-import { useLocateFile } from "./hooks/useLocateFile";
-import { usePipController } from "./hooks/usePipController";
-import { useAppPlayerBindings } from "./hooks/useAppPlayerBindings";
-import { useNowPlayingShortcuts } from "./ui/NowPlaying/hooks/useNowPlayingShortcuts";
-import { usePlayerCommands } from "./player/usePlayerCommands";
-import { hydrateOverrides } from "./player/commands/shortcuts/activeOverrides";
-import { useFullscreenChrome } from "./player/useFullscreenChrome";
-import { useAutoHideCursor } from "./player/useAutoHideCursor";
+import { useServiceWorker } from "../hooks/useServiceWorker";
+import { useAppGlobalEvents } from "../hooks/useAppGlobalEvents";
+import { useTelegramPremiumNotice } from "../hooks/useTelegramPremiumNotice";
+import { useSkipSegmentsSync } from "../hooks/useSkipSegmentsSync";
+import { useAccountSync } from "../hooks/useAccountSync";
+import { useDriveStore } from "../store/driveStore";
+import { usePlayerStore } from "../store/playerStore";
+import { useLocateFile } from "../hooks/useLocateFile";
+import { usePipController } from "../hooks/usePipController";
+import { useAppPlayerBindings } from "../hooks/useAppPlayerBindings";
+import { useNowPlayingShortcuts } from "../ui/NowPlaying/hooks/useNowPlayingShortcuts";
+import { usePlayerCommands } from "../player/usePlayerCommands";
+import { hydrateOverrides } from "../player/commands/shortcuts/activeOverrides";
+import { useFullscreenChrome } from "../player/useFullscreenChrome";
+import { useAutoHideCursor } from "../player/useAutoHideCursor";
 import {
   applyWindowFullscreen,
   syncWindowFullscreenState,
-} from "./player/windowFullscreen";
-import { useVideoContextMenu } from "./player/useVideoContextMenu";
-import { useVideoMenu } from "./player/useVideoMenu";
-import { VideoMenu } from "./ui/components/MoreMenu/VideoMenu";
-import { onPlayerUi } from "./player/playerUiBus";
-import type { PlayerCommandContext } from "./player/commands";
-import { MediaInfoDialog } from "./ui/NowPlaying/components/MediaInfoDialog";
-import { SkipSegmentsDialog } from "./ui/components/SkipSegmentsDialog";
-import { UploadDropZone } from "./ui/components/UploadDropZone";
-import { SyncRestorePrompt } from "./ui/SyncRestorePrompt";
-import { AudioController } from "./lib/AudioController";
-import { ensureVideoHostAcquired } from "./lib/videoHost";
-import { classifyMediaKind, MEDIA_KIND_VIDEO } from "./utils/mediaKind";
-import { showErrorToast, showSuccessToast } from "./utils/simpleToast";
+} from "../player/windowFullscreen";
+import { useVideoContextMenu } from "../player/useVideoContextMenu";
+import { useVideoMenu } from "../player/useVideoMenu";
+import { VideoMenu } from "../ui/components/MoreMenu/VideoMenu";
+import { onPlayerUi } from "../player/playerUiBus";
+import type { PlayerCommandContext } from "../player/commands";
+import { MediaInfoDialog } from "../ui/NowPlaying/components/MediaInfoDialog";
+import { SkipSegmentsDialog } from "../ui/components/SkipSegmentsDialog";
+import { UploadDropZone } from "../ui/components/UploadDropZone";
+import { SyncRestorePrompt } from "../ui/SyncRestorePrompt";
+import { AudioController } from "../lib/AudioController";
+import { ensureVideoHostAcquired } from "../lib/videoHost";
+import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../utils/mediaKind";
+import { showErrorToast, showSuccessToast } from "../utils/simpleToast";
 
-import type { TabKey } from "./types";
+import type { TabKey } from "../types";
 
 import {
   DB_NAV_STATE_KEY,
@@ -74,12 +74,12 @@ import {
   LS_ROOT_FOLDER,
   loadMinimizeToTrayState,
   saveMinimizeToTrayState,
-} from "./appUiState";
+} from "../appUiState";
 import {
   ROOT_FOLDERS_KEY,
   ROOT_FOLDERS_UPDATED_KEY,
   safeLocalStorageRemove,
-} from "./utils/storageKeys";
+} from "../utils/storageKeys";
 
 export { loadMinimizeToTrayState };
 

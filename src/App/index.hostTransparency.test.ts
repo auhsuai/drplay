@@ -24,7 +24,7 @@ import { describe, expect, it } from "vitest";
 // the comment text would be swallowed into the "selector" chunk and every
 // assertion would depend on how the prose happens to be punctuated.
 const css = readFileSync(
-  fileURLToPath(new URL("./App.css", import.meta.url)),
+  fileURLToPath(new URL("../App.css", import.meta.url)),
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
 

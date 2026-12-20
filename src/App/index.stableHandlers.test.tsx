@@ -10,7 +10,7 @@
 // pattern in usePlayer.ts (handlePlayTrackRef + stableHandlePlayTrack).
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App from "./App";
+import App from "./index";
 
 // Shared state for App-level mocks: hoisted so vi.mock factories (hoisted
 // above imports) can reach it.
@@ -60,7 +60,7 @@ vi.mock("react-i18next", () => ({
     t: (key: string, fallback?: string) => fallback ?? key,
   }),
 }));
-vi.mock("./hooks/useAuth", () => ({
+vi.mock("../hooks/useAuth", () => ({
   useAuth: () => ({
     isLoggedIn: mocks.authState.isLoggedIn,
     accessToken: mocks.authState.isLoggedIn ? "tok" : null,
@@ -69,7 +69,7 @@ vi.mock("./hooks/useAuth", () => ({
     handleLogout: vi.fn(),
   }),
 }));
-vi.mock("./hooks/useDrive", () => ({
+vi.mock("../hooks/useDrive", () => ({
   useDrive: () => ({
     appRootFolder: "root",
     setAppRootFolder: vi.fn(),
@@ -87,7 +87,7 @@ vi.mock("./hooks/useDrive", () => ({
     handleSelectRootFolder: vi.fn(),
   }),
 }));
-vi.mock("./hooks/usePlayer", () => ({
+vi.mock("../hooks/usePlayer", () => ({
   usePlayer: () => ({
     currentTrack: null,
     isPlaying: false,
@@ -102,44 +102,44 @@ vi.mock("./hooks/usePlayer", () => ({
     loadNonce: 0,
   }),
 }));
-vi.mock("./hooks/useTheme", () => ({
+vi.mock("../hooks/useTheme", () => ({
   useTheme: () => ({ theme: "dark", setTheme: vi.fn() }),
 }));
-vi.mock("./hooks/useServiceWorker", () => ({ useServiceWorker: vi.fn() }));
-vi.mock("./hooks/useAppGlobalEvents", () => ({
+vi.mock("../hooks/useServiceWorker", () => ({ useServiceWorker: vi.fn() }));
+vi.mock("../hooks/useAppGlobalEvents", () => ({
   useAppGlobalEvents: vi.fn(),
 }));
-vi.mock("./hooks/useLocateFile", () => ({
+vi.mock("../hooks/useLocateFile", () => ({
   useLocateFile: () => ({ highlightedFileId: null }),
 }));
-vi.mock("./store/driveStore", () => ({
+vi.mock("../store/driveStore", () => ({
   useDriveStore: () => ({
     setIsLoadingTracks: vi.fn(),
     isLoadingTracks: false,
   }),
 }));
-vi.mock("./ui/Sidebar/Sidebar", () => ({
+vi.mock("../ui/Sidebar/Sidebar", () => ({
   Sidebar: (props: { onTabChange: (tab: unknown) => void }) => {
     mocks.sidebarProps.value = props;
     return <div data-testid="sidebar-stub" />;
   },
 }));
-vi.mock("./ui/NowPlaying/NowPlayingView", () => ({
+vi.mock("../ui/NowPlaying/NowPlayingView", () => ({
   NowPlayingView: () => null,
 }));
-vi.mock("./ui/NowPlayingOverlay", () => ({ NowPlayingOverlay: () => null }));
-vi.mock("./ui/FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../ui/NowPlayingOverlay", () => ({ NowPlayingOverlay: () => null }));
+vi.mock("../ui/FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => null,
 }));
-vi.mock("./ui/Settings/TrashScreen", () => ({ TrashScreen: () => null }));
-vi.mock("./ui/Login/LoginScreen", () => ({ LoginScreen: () => null }));
-vi.mock("./ui/MainContent/MainContent", () => ({
+vi.mock("../ui/Settings/TrashScreen", () => ({ TrashScreen: () => null }));
+vi.mock("../ui/Login/LoginScreen", () => ({ LoginScreen: () => null }));
+vi.mock("../ui/MainContent/MainContent", () => ({
   MainContent: () => null,
 }));
-vi.mock("./ui/LikedSongs/LikedSongs", () => ({ LikedSongs: () => null }));
-vi.mock("./ui/Playlist/PlaylistView", () => ({ PlaylistView: () => null }));
-vi.mock("./ui/Settings/SettingsTab", () => ({ SettingsTab: () => null }));
-vi.mock("./ui/HomeTab/HomeTab", () => ({
+vi.mock("../ui/LikedSongs/LikedSongs", () => ({ LikedSongs: () => null }));
+vi.mock("../ui/Playlist/PlaylistView", () => ({ PlaylistView: () => null }));
+vi.mock("../ui/Settings/SettingsTab", () => ({ SettingsTab: () => null }));
+vi.mock("../ui/HomeTab/HomeTab", () => ({
   HomeTab: () => <div data-testid="home-tab">HOME</div>,
 }));
 
@@ -147,7 +147,7 @@ vi.mock("./ui/HomeTab/HomeTab", () => ({
 // tests can assert wrapper identity across App re-renders. The memo
 // comparator lives in the real component and is deliberately out of scope —
 // this targets the App-level wrapper layer only.
-vi.mock("./ui/PlayerBar/PlayerBar", () => ({
+vi.mock("../ui/PlayerBar/PlayerBar", () => ({
   PlayerBar: (props: {
     onNextTrack?: (...args: unknown[]) => unknown;
     onPrevTrack?: (...args: unknown[]) => unknown;
@@ -164,7 +164,7 @@ vi.mock("./ui/PlayerBar/PlayerBar", () => ({
 // PlayerBar): the real QueuePanel drags MoreMenu → src/i18n, which calls
 // i18n.use(initReactI18next) on the stubbed react-i18next module. The drawer
 // itself is covered by QueuePanel.test.tsx + AppShell.test.tsx.
-vi.mock("./ui/PlayerBar/QueuePanel", () => ({ QueuePanel: () => null }));
+vi.mock("../ui/PlayerBar/QueuePanel", () => ({ QueuePanel: () => null }));
 
 describe("App stable transport wrappers (F1 — ref-delegate, stale handler guard)", () => {
   beforeEach(() => {

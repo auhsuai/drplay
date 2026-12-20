@@ -8,20 +8,20 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import App, { loadMinimizeToTrayState } from "./App";
-import type { TabKey } from "./types";
+import App, { loadMinimizeToTrayState } from "./index";
+import type { TabKey } from "../types";
 import {
   TABS,
   VIRTUAL_ROOT_ID,
   VIRTUAL_ROOT_NAME,
-} from "./utils/driveConstants";
-import { DEBUG_EVENTS } from "./ui/debug/debugEvents";
+} from "../utils/driveConstants";
+import { DEBUG_EVENTS } from "../ui/debug/debugEvents";
 import {
   LS_CURRENT_FOLDER_ID,
   LS_CURRENT_FOLDER_NAME,
   LS_FOLDER_HISTORY,
   LS_ROOT_FOLDER,
-} from "./appUiState";
+} from "../appUiState";
 import {
   ROOT_FOLDERS_KEY,
   ROOT_FOLDERS_UPDATED_KEY,
@@ -31,7 +31,7 @@ import {
   accountSortOptionKey,
   accountDbNavStateKey,
   SORT_OPTION_KEY,
-} from "./utils/storageKeys";
+} from "../utils/storageKeys";
 
 // Shared state for App-level mocks: hoisted so vi.mock factories (which are
 // hoisted above imports) can reach it. authState is MUTABLE so tests can flip
@@ -226,26 +226,26 @@ vi.mock("react-i18next", () => ({
   initReactI18next: { type: "3rdParty", init: () => undefined },
 }));
 
-vi.mock("./hooks/useAuth", () => ({ useAuth: mocks.useAuth }));
-vi.mock("./hooks/useDrive", () => ({ useDrive: mocks.useDrive }));
-vi.mock("./hooks/usePlayer", () => ({ usePlayer: mocks.usePlayer }));
-vi.mock("./hooks/useTheme", () => ({ useTheme: mocks.useTheme }));
-vi.mock("./hooks/useServiceWorker", () => ({
+vi.mock("../hooks/useAuth", () => ({ useAuth: mocks.useAuth }));
+vi.mock("../hooks/useDrive", () => ({ useDrive: mocks.useDrive }));
+vi.mock("../hooks/usePlayer", () => ({ usePlayer: mocks.usePlayer }));
+vi.mock("../hooks/useTheme", () => ({ useTheme: mocks.useTheme }));
+vi.mock("../hooks/useServiceWorker", () => ({
   useServiceWorker: mocks.useServiceWorker,
 }));
-vi.mock("./hooks/useAppGlobalEvents", () => ({
+vi.mock("../hooks/useAppGlobalEvents", () => ({
   useAppGlobalEvents: mocks.useAppGlobalEvents,
 }));
-vi.mock("./hooks/useLocateFile", () => ({
+vi.mock("../hooks/useLocateFile", () => ({
   useLocateFile: mocks.useLocateFile,
 }));
-vi.mock("./store/driveStore", () => ({ useDriveStore: mocks.useDriveStore }));
+vi.mock("../store/driveStore", () => ({ useDriveStore: mocks.useDriveStore }));
 
 // Sidebar stub captures the live props so tests can switch tabs like a real
 // click and renders the real bottom profile section for profile assertions.
-vi.mock("./ui/Sidebar/Sidebar", async () => {
+vi.mock("../ui/Sidebar/Sidebar", async () => {
   const { UserProfileSection } =
-    await import("./ui/Sidebar/UserProfileSection");
+    await import("../ui/Sidebar/UserProfileSection");
   return {
     Sidebar: (props: {
       onTabChange: (tab: unknown) => void;
@@ -271,35 +271,35 @@ vi.mock("./ui/Sidebar/Sidebar", async () => {
     },
   };
 });
-vi.mock("./ui/NowPlaying/NowPlayingView", () => ({
+vi.mock("../ui/NowPlaying/NowPlayingView", () => ({
   NowPlayingView: () => null,
 }));
-vi.mock("./ui/PlayerBar/PlayerBar", () => ({ PlayerBar: () => null }));
+vi.mock("../ui/PlayerBar/PlayerBar", () => ({ PlayerBar: () => null }));
 // AppShell renders the queue drawer directly now (it no longer rides inside
 // PlayerBar): the real QueuePanel drags MoreMenu → src/i18n, which calls
 // i18n.use(initReactI18next) on the stubbed react-i18next module. The drawer
 // itself is covered by QueuePanel.test.tsx + AppShell.test.tsx.
-vi.mock("./ui/PlayerBar/QueuePanel", () => ({ QueuePanel: () => null }));
-vi.mock("./ui/FolderSelection/FolderSelectionScreen", () => ({
+vi.mock("../ui/PlayerBar/QueuePanel", () => ({ QueuePanel: () => null }));
+vi.mock("../ui/FolderSelection/FolderSelectionScreen", () => ({
   FolderSelectionScreen: () => <div data-testid="folder-picker-stub" />,
 }));
-vi.mock("./ui/FolderSelection/RootFolderSetupFlow", () => ({
+vi.mock("../ui/FolderSelection/RootFolderSetupFlow", () => ({
   RootFolderSetupFlow: () => <div data-testid="root-setup-flow-stub" />,
 }));
-vi.mock("./ui/Settings/TrashScreen", () => ({ TrashScreen: () => null }));
-vi.mock("./ui/Login/LoginScreen", () => ({
+vi.mock("../ui/Settings/TrashScreen", () => ({ TrashScreen: () => null }));
+vi.mock("../ui/Login/LoginScreen", () => ({
   LoginScreen: () => <div data-testid="login-screen-stub" />,
 }));
-vi.mock("./ui/MainContent/MainContent", () => ({
+vi.mock("../ui/MainContent/MainContent", () => ({
   MainContent: () => <div data-testid="main-content" />,
 }));
-vi.mock("./ui/LikedSongs/LikedSongs", () => ({ LikedSongs: () => null }));
-vi.mock("./ui/Playlist/PlaylistView", () => ({ PlaylistView: () => null }));
-vi.mock("./ui/Settings/SettingsTab", () => ({ SettingsTab: () => null }));
+vi.mock("../ui/LikedSongs/LikedSongs", () => ({ LikedSongs: () => null }));
+vi.mock("../ui/Playlist/PlaylistView", () => ({ PlaylistView: () => null }));
+vi.mock("../ui/Settings/SettingsTab", () => ({ SettingsTab: () => null }));
 
 // HomeTab mock counts MOUNTS (not renders): useEffect with [] runs once per
 // mount, so tab switches that only re-render the parent cannot inflate it.
-vi.mock("./ui/HomeTab/HomeTab", async () => {
+vi.mock("../ui/HomeTab/HomeTab", async () => {
   const { useEffect } = await import("react");
   return {
     HomeTab: ({ token }: { token?: string | null }) => {
