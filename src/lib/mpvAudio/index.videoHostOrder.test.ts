@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Track } from "../types";
+import type { Track } from "../../types";
 
 /**
  * The `--wid` ordering contract (Slice 2): mpv reads `--wid` ONCE, at spawn, so
@@ -14,7 +14,7 @@ const tauriMocks = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: tauriMocks.listen }));
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 const HOST_HWND = 918992;
 
@@ -58,7 +58,7 @@ beforeEach(() => {
 
 describe("acquire-before-spawn ordering contract", () => {
   it("the first play awaits video_host_acquire BEFORE mpv_spawn", async () => {
-    const { MpvAudioController } = await import("./mpvAudio");
+    const { MpvAudioController } = await import("./index");
     await new MpvAudioController().playTrack(audioTrack);
 
     const names = commandNames();
@@ -69,7 +69,7 @@ describe("acquire-before-spawn ordering contract", () => {
   });
 
   it("a VIDEO track acquires first too — --wid is read at spawn, not at loadfile", async () => {
-    const { MpvAudioController } = await import("./mpvAudio");
+    const { MpvAudioController } = await import("./index");
     await new MpvAudioController().playTrack(videoTrack);
 
     const names = commandNames();
@@ -80,7 +80,7 @@ describe("acquire-before-spawn ordering contract", () => {
 
   it("a session that never plays video still acquires (app-startup path)", async () => {
     vi.resetModules();
-    const { ensureVideoHostAcquired } = await import("./videoHost");
+    const { ensureVideoHostAcquired } = await import("../videoHost");
 
     expect(await ensureVideoHostAcquired()).toBe(HOST_HWND);
     expect(commandNames()).toEqual(["video_host_acquire"]);
@@ -88,7 +88,7 @@ describe("acquire-before-spawn ordering contract", () => {
 
   it("a failed acquire degrades to mpv's own window instead of failing playback", async () => {
     mockInvoke(() => Promise.reject(new Error("no window")));
-    const { MpvAudioController } = await import("./mpvAudio");
+    const { MpvAudioController } = await import("./index");
 
     await expect(
       new MpvAudioController().playTrack(videoTrack),

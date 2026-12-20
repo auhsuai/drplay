@@ -5,7 +5,7 @@
  * tests pin the awaitable shutdown, its lock, and the unchanged release() path.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Track } from "../types";
+import type { Track } from "../../types";
 
 const tauriMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -16,11 +16,11 @@ const hubMocks = vi.hoisted(() => ({ detachThrows: false }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: tauriMocks.listen }));
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 // Fault injection for the teardown step (private, only reachable through the
 // reload path): the partial mock keeps the real EventHub and listener detach.
-vi.mock("./mpvAudio/eventHub", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("./mpvAudio/eventHub")>();
+vi.mock("./eventHub", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./eventHub")>();
   return {
     ...actual,
     detachListeners: (
@@ -32,8 +32,8 @@ vi.mock("./mpvAudio/eventHub", async (importOriginal) => {
   };
 });
 
-import { MpvAudioController } from "./mpvAudio";
-import { RELOAD_SHUTDOWN_TIMEOUT_MS } from "./mpvProtocol";
+import { MpvAudioController } from "./index";
+import { RELOAD_SHUTDOWN_TIMEOUT_MS } from "../mpvProtocol";
 
 const PROXY_PORT = 51234;
 

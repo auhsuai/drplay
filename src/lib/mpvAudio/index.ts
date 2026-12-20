@@ -1,13 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn } from "@tauri-apps/api/event";
-import type { Track } from "../types";
-import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../utils/mediaKind";
-import type { BufferedSource } from "../utils/bufferedRange";
+import type { Track } from "../../types";
+import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../../utils/mediaKind";
+import type { BufferedSource } from "../../utils/bufferedRange";
 import type {
   AudioEventIdentity,
   AudioEventMap,
   AudioEventHandler,
-} from "./audioNativeEvents";
+} from "../audioNativeEvents";
 import {
   asBoolean,
   buildProxyStreamUrl,
@@ -30,34 +30,34 @@ import {
   withStallQueryTimeout,
   type MpvEventCallbacks,
   type MpvRange,
-} from "./mpvProtocol";
+} from "../mpvProtocol";
 import {
   BufferingTracker,
   StallReconciler,
   type StallTruth,
   TimePosWatchdog,
-} from "./mpvPlaybackMachines";
+} from "../mpvPlaybackMachines";
 import {
   buildEventIdentity,
   parseStallTruth,
   proxyStatusForStream,
   tagPayload,
   videoOutputResumeTarget,
-} from "./mpvAudio/derive";
-import { detachListeners, EventHub } from "./mpvAudio/eventHub";
-import { EngineSession } from "./mpvAudio/engineSession";
-import { logError, logWarn } from "./mpvAudio/log";
-import { PlaybackTimers } from "./mpvAudio/playbackTimers";
-import { SeekAckController } from "./mpvAudio/seekAck";
-import type { ProxyErrorRecord } from "./mpvAudio/types";
-import { VolumeController } from "./mpvAudio/volume";
-import { TimeInterpolator } from "./timeInterpolator";
+} from "./derive";
+import { detachListeners, EventHub } from "./eventHub";
+import { EngineSession } from "./engineSession";
+import { logError, logWarn } from "./log";
+import { PlaybackTimers } from "./playbackTimers";
+import { SeekAckController } from "./seekAck";
+import type { ProxyErrorRecord } from "./types";
+import { VolumeController } from "./volume";
+import { TimeInterpolator } from "../timeInterpolator";
 import {
   finishPlaybackTimeline,
   isTimelineFinishedFor,
   markPlayback,
   startPlaybackTimeline,
-} from "./playbackTiming";
+} from "../playbackTiming";
 
 /** MpvEngine — mpv sidecar playback over Tauri JSON IPC; Rust contract + watchdog in mpvProtocol.ts. */
 

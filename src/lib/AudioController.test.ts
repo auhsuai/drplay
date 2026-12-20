@@ -7,7 +7,7 @@ import type { Track } from "../types";
 // Task 4 guard: the web audio path was deleted with the mpv cutover — these
 // sources must never reference DOM audio (or the removed factory) again.
 import audioControllerSource from "../lib/AudioController.ts?raw";
-import mpvAudioSource from "../lib/mpvAudio.ts?raw";
+import mpvAudioSource from "../lib/mpvAudio/index.ts?raw";
 import mpvAudioEngineSessionSource from "../lib/mpvAudio/engineSession.ts?raw";
 import mpvAudioEventHubSource from "../lib/mpvAudio/eventHub.ts?raw";
 import mpvAudioLogSource from "../lib/mpvAudio/log.ts?raw";

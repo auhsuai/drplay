@@ -5,7 +5,7 @@
  * mpv and resurrects track state after a silent release.
  */
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import type { Track } from "../types";
+import type { Track } from "../../types";
 
 const tauriMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -15,11 +15,11 @@ const tauriMocks = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: tauriMocks.listen }));
 
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { MpvAudioController } from "./mpvAudio";
-import { captureError } from "../utils/errorLog";
-import { WATCHDOG_INTERVAL_MS } from "./mpvProtocol";
+import { MpvAudioController } from "./index";
+import { captureError } from "../../utils/errorLog";
+import { WATCHDOG_INTERVAL_MS } from "../mpvProtocol";
 
 const PROXY_PORT = 51234;
 const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/test-capability/";

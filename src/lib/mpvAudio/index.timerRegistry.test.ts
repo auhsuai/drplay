@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Track } from "../types";
+import type { Track } from "../../types";
 
 const tauriMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -9,9 +9,9 @@ const tauriMocks = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: tauriMocks.listen }));
 
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { MpvAudioController } from "./mpvAudio";
+import { MpvAudioController } from "./index";
 
 const PROXY_PORT = 51234;
 

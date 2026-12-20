@@ -14,7 +14,7 @@
  * - (h) a user pause never triggers a reconcile query or a recovery.
  */
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import type { Track } from "../types";
+import type { Track } from "../../types";
 
 const tauriMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -24,10 +24,10 @@ const tauriMocks = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: tauriMocks.listen }));
 
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { MpvAudioController } from "./mpvAudio";
-import { captureError } from "../utils/errorLog";
+import { MpvAudioController } from "./index";
+import { captureError } from "../../utils/errorLog";
 import {
   resetWarnThrottleForTest,
   STALL_LOAD_GRACE_MS,
@@ -35,7 +35,7 @@ import {
   STALL_RECOVER_MS,
   STALL_RECOVERY_MAX_ATTEMPTS,
   WATCHDOG_INTERVAL_MS,
-} from "./mpvProtocol";
+} from "../mpvProtocol";
 
 const PROXY_PORT = 51234;
 const PROXY_URL_PREFIX = "http://127.0.0.1:51234/stream/test-capability/";
