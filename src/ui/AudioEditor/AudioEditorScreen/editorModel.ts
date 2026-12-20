@@ -19,6 +19,7 @@ import {
 } from "../../../audioEditor/timeline";
 import type { WaveformSelection } from "../WaveformLanes";
 
+export const INITIAL_PIXELS_PER_SECOND = 80;
 const ZOOM_IN_FACTOR = 1.25;
 const ZOOM_OUT_FACTOR = 0.8;
 const SAMPLE_PROJECT_CAP_SECONDS = 20;
