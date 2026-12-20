@@ -13,6 +13,7 @@ import { AccountConnectionsSection } from "./AccountConnectionsSection";
 import { useAuthStore } from "../../../store/authStore";
 import { telegramAccountId } from "../../../utils/accountIds";
 import en from "../../../locales/en/translation.json";
+import viLocale from "../../../locales/vi/translation.json";
 
 const testTelegramProfile = vi.hoisted(() => ({
   id: 42,
@@ -150,6 +151,16 @@ function expectNoStatusText(row: HTMLElement): void {
   expect(within(row).queryByText(/^(not )?connected$/i)).toBeNull();
 }
 
+function expectNotConnectedStatus(row: HTMLElement, title: string): void {
+  const titleNode = within(row).getByText(title);
+  const statusNode = within(row).getByText(
+    en.settings.account.status_not_connected,
+  );
+  expect(statusNode.textContent).toBe("Not connected");
+  expect(titleNode.parentElement).toBe(statusNode.parentElement);
+  expect(within(row).queryByText(/^Connected$/)).toBeNull();
+}
+
 describe("AccountConnectionsSection", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -206,7 +217,8 @@ describe("AccountConnectionsSection", () => {
     const props = renderSection();
 
     const row = googleRow();
-    expectNoStatusText(row);
+    expectNotConnectedStatus(row, en.settings.account.google);
+    expectNoStatusText(telegramRow());
     expect(
       within(telegramRow()).queryByRole("button", {
         name: en.settings.account.connect,
@@ -231,7 +243,7 @@ describe("AccountConnectionsSection", () => {
     const props = renderSection();
 
     const row = googleRow();
-    expectNoStatusText(row);
+    expectNotConnectedStatus(row, en.settings.account.google);
 
     fireEvent.click(
       within(row).getByRole("button", { name: en.settings.account.connect }),
@@ -360,7 +372,8 @@ describe("AccountConnectionsSection", () => {
 
     expect(screen.queryByTestId("telegram-login-dialog")).toBeNull();
     const row = telegramRow();
-    expectNoStatusText(row);
+    expectNotConnectedStatus(row, en.settings.account.telegram);
+    expectNoStatusText(googleRow());
     expect(
       within(googleRow()).queryByRole("button", {
         name: en.settings.account.connect,
@@ -855,21 +868,21 @@ describe("AccountConnectionsSection", () => {
     );
   });
 
-  it("omits connection status text under both rows while keeping profile details and actions", () => {
+  it("shows Not connected only under signed-out rows and keeps profile details and actions", () => {
+    expect(en.settings.account.status_not_connected).toBe("Not connected");
+    expect(viLocale.settings.account.status_not_connected).toBe("Chưa kết nối");
+    expect("status_connected" in en.settings.account).toBe(false);
+    expect("status_connected" in viLocale.settings.account).toBe(false);
+
     renderSection();
 
+    expectNotConnectedStatus(googleRow(), en.settings.account.google);
+    expectNotConnectedStatus(telegramRow(), en.settings.account.telegram);
     for (const row of [googleRow(), telegramRow()]) {
-      expectNoStatusText(row);
       expect(
         within(row).getByRole("button", { name: en.settings.account.connect }),
       ).toBeTruthy();
     }
-    expect(
-      within(googleRow()).getByText(en.settings.account.google),
-    ).toBeTruthy();
-    expect(
-      within(telegramRow()).getByText(en.settings.account.telegram),
-    ).toBeTruthy();
 
     cleanup();
     resetStore({
@@ -902,5 +915,61 @@ describe("AccountConnectionsSection", () => {
         name: en.settings.account.use_this_library,
       }),
     ).toBeTruthy();
+  });
+
+  it("shows service app icons for signed-out avatars and keeps signed-in avatars unchanged", () => {
+    renderSection();
+
+    expect(within(googleRow()).queryByText("G")).toBeNull();
+    expect(within(telegramRow()).queryByText("T")).toBeNull();
+
+    const googleSignedOutIcon = googleRow().querySelector(
+      '[data-source="google"]',
+    );
+    expect(googleSignedOutIcon).not.toBeNull();
+    expect(
+      within(googleRow()).getByRole("img", { name: en.common.profile_alt }),
+    ).toBe(googleSignedOutIcon);
+
+    const telegramSignedOutIcon = telegramRow().querySelector(
+      '[data-source="telegram"]',
+    );
+    expect(telegramSignedOutIcon).not.toBeNull();
+    expect(
+      within(telegramRow()).getByRole("img", { name: en.common.profile_alt }),
+    ).toBe(telegramSignedOutIcon);
+
+    cleanup();
+    resetStore({
+      googleConnected: true,
+      googleProfile: {
+        ...googleProfile,
+        picture: "https://example.com/avatar.png",
+      },
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: {
+        ...testTelegramProfile,
+        avatarDataUrl: "data:image/png;base64,avatar",
+      },
+      activeAccountId: "g@example.com",
+    });
+    renderSection();
+
+    const googlePhoto = within(googleRow()).getByAltText(en.common.profile_alt);
+    expect(googlePhoto.tagName).toBe("IMG");
+    expect(googlePhoto.getAttribute("src")).toBe(
+      "https://example.com/avatar.png",
+    );
+    expect(googleRow().querySelector("[data-source]")).toBeNull();
+
+    const telegramPhoto = within(telegramRow()).getByAltText(
+      en.common.profile_alt,
+    );
+    expect(telegramPhoto.tagName).toBe("IMG");
+    expect(telegramPhoto.getAttribute("src")).toBe(
+      "data:image/png;base64,avatar",
+    );
+    expect(telegramRow().querySelector("[data-source]")).toBeNull();
   });
 });

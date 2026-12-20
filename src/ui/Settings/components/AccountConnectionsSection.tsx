@@ -15,6 +15,7 @@ import {
   showSuccessToast,
 } from "../../../utils/simpleToast";
 import { TelegramLoginDialog } from "../../Telegram/TelegramLoginDialog";
+import { SourceIcon } from "../../components/SourceIcon";
 import { SETTINGS_ROW_CLASS, SettingsGroupHeader } from "./SettingsGroupHeader";
 
 const MODULE = "AccountConnectionsSection";
@@ -68,10 +69,12 @@ function ProfileAvatar({
   name,
   picture,
   alt,
+  service,
 }: {
   name: string;
   picture: string;
   alt: string;
+  service?: "google" | "telegram" | undefined;
 }) {
   const [failedPicture, setFailedPicture] = useState<string | null>(null);
   // Reset failure when the picture URL changes (partial cleanup also matters
@@ -94,7 +97,15 @@ function ProfileAvatar({
   }
   return (
     <div className="w-10 h-10 rounded-full bg-brand-primary/20 flex items-center justify-center shrink-0">
-      <span className="text-brand-text font-bold">{initialOf(name)}</span>
+      {service ? (
+        <SourceIcon
+          source={service}
+          className="w-6 h-6 text-brand-text"
+          label={alt}
+        />
+      ) : (
+        <span className="text-brand-text font-bold">{initialOf(name)}</span>
+      )}
     </div>
   );
 }
@@ -305,6 +316,7 @@ export function AccountConnectionsSection({
             name={googleTitle}
             picture={googleConnected ? (googleProfile?.picture ?? "") : ""}
             alt={t("common.profile_alt")}
+            service={googleConnected ? undefined : "google"}
           />
           <div className="min-w-0">
             <p className="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
@@ -313,6 +325,11 @@ export function AccountConnectionsSection({
             {googleDetails ? (
               <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
                 {googleDetails}
+              </p>
+            ) : null}
+            {!googleConnected ? (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {t("settings.account.status_not_connected")}
               </p>
             ) : null}
           </div>
@@ -390,6 +407,7 @@ export function AccountConnectionsSection({
               telegramConnected ? (telegramProfile?.avatarDataUrl ?? "") : ""
             }
             alt={t("common.profile_alt")}
+            service={telegramConnected ? undefined : "telegram"}
           />
           <div className="min-w-0">
             <p className="text-base font-semibold text-gray-900 dark:text-gray-100 truncate">
@@ -398,6 +416,11 @@ export function AccountConnectionsSection({
             {telegramDetails ? (
               <p className="text-sm text-gray-500 dark:text-gray-400 truncate">
                 {telegramDetails}
+              </p>
+            ) : null}
+            {!telegramConnected ? (
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {t("settings.account.status_not_connected")}
               </p>
             ) : null}
           </div>
