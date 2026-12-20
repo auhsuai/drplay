@@ -1861,3 +1861,76 @@ fn scheduler_requeues_file_reference_and_cdn_redirect_errors_without_penalty() {
         "CDN_REDIRECT_203"
     );
 }
+
+#[test]
+fn core_uncovered_state_methods_are_characterized() {
+    let mut sched = Scheduler::new(config(RuntimeLimits::default()), false, 0)
+        .with_jitter(|| JITTER_MS)
+        .with_media_only_supported(false);
+    assert_eq!(
+        sched.enqueue(bulk("", 4096, Priority::P2, MIB), 0),
+        Err(SchedulerError::InvalidRequest("empty file_key"))
+    );
+    sched.update_dc_options(&account_a_options());
+    let granted = sched
+        .enqueue(
+            request("u", 2, 0, 4096, Priority::P2, RequestKind::Bulk, 0, MIB),
+            0,
+        )
+        .unwrap();
+    let first = sched.next_grant(0).unwrap();
+    assert_eq!(first.id, granted);
+    assert_eq!(first.route.address, "10.0.0.2");
+    assert!(!first.route.media_only);
+    let large = sched
+        .enqueue(bulk("big", 4096, Priority::P2, 30 * MIB), 0)
+        .unwrap();
+    assert_eq!(sched.next_grant(0).unwrap().id, large);
+    assert_eq!(sched.queue_active_files(2), (1, 1));
+    sched.on_complete(granted, 100, 4096).unwrap();
+    assert_eq!(sched.measured_throughput_bps(2), Some(40_960));
+    assert_eq!(sched.global_budget(true), AccountBudget::global(true));
+    assert_eq!(sched.global_budget(false), AccountBudget::global(false));
+
+    let mut playback = scheduler(RuntimeLimits::default());
+    let p1 = playback
+        .enqueue(
+            request("f", 2, 0, 4096, Priority::P1, RequestKind::Stream, 1_000_000, MIB),
+            0,
+        )
+        .unwrap();
+    assert_eq!(playback.playback_dc(), None);
+    playback.cancel(p1, 0).unwrap();
+    playback
+        .enqueue(
+            request("f", 2, 0, 4096, Priority::P0, RequestKind::Stream, 1_000_000, MIB),
+            0,
+        )
+        .unwrap();
+    assert_eq!(playback.playback_dc(), Some(2));
+    playback.clear_playback();
+    assert_eq!(playback.playback_dc(), None);
+    assert!(!playback.downloads_frozen());
+
+    let mut floods = scheduler(RuntimeLimits::default());
+    let deadline = floods.on_flood_wait(2, 2, 1000).unwrap();
+    assert_eq!(deadline, 1000 + 2000 + JITTER_MS);
+    assert_eq!(floods.flood_until(2), Some(deadline));
+    assert_eq!(
+        floods.on_flood_wait(99, 1, 0),
+        Err(SchedulerError::UnknownDc(99))
+    );
+    assert_eq!(
+        floods.on_premium_flood_wait(99, 1, 0),
+        Err(SchedulerError::UnknownDc(99))
+    );
+    assert!(!floods.premium_restricted(2));
+    assert!(floods.on_premium_flood_wait(2, 1, 0).unwrap().applied);
+    assert!(floods.premium_restricted(2));
+    floods.clear_premium_restriction(2);
+    assert!(!floods.premium_restricted(2));
+
+    let mut pre = premium_scheduler(RuntimeLimits::default());
+    assert!(!pre.premium_restricted(2));
+    assert_eq!(pre.global_budget(true), AccountBudget::global(true));
+}
