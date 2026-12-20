@@ -16,7 +16,7 @@ import {
   type TelegramCodeRequestResult,
   type TelegramErrorCode,
   type TelegramProfile,
-} from "../../utils/telegram";
+} from "../../../utils/telegram";
 
 export interface TelegramLoginDialogProps {
   open: boolean;

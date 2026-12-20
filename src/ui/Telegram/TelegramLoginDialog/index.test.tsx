@@ -9,8 +9,8 @@ import {
   act,
   within,
 } from "@testing-library/react";
-import { TelegramLoginDialog } from "./TelegramLoginDialog";
-import { NewFolderModal } from "../MainContent/components/NewFolderModal";
+import { TelegramLoginDialog } from "./index";
+import { NewFolderModal } from "../../MainContent/components/NewFolderModal";
 import {
   cancelTelegramLogin,
   checkTelegramPassword,
@@ -20,11 +20,11 @@ import {
   TelegramCommandError,
   type TelegramCodeRequestResult,
   type TelegramProfile,
-} from "../../utils/telegram";
-import en from "../../locales/en/translation.json";
+} from "../../../utils/telegram";
+import en from "../../../locales/en/translation.json";
 
-vi.mock("../../utils/telegram", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../utils/telegram")>();
+vi.mock("../../../utils/telegram", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../utils/telegram")>();
   return {
     ...actual,
     requestTelegramCode: vi.fn(),
