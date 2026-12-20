@@ -10,6 +10,12 @@ import { captureError } from "../../utils/errorLog";
 import { getActiveAccountId } from "../../utils/activeAccount";
 import { pruneStaleRootRows } from "../../db/pruneRootRows";
 import { isAbortError } from "../../hooks/player/utils";
+import { useDriveStore } from "../../store/driveStore";
+import {
+  createDriveAncestryLookups,
+  folderBoundaryHistory,
+  resolveFolderAncestry,
+} from "../../utils/folderAncestry";
 import {
   FOLDER_MODULE,
   classifyFolderError,
@@ -52,6 +58,8 @@ export function useFolderNavigation({
   const isLoadingRef = useRef(false);
   const foldersAbortRef = useRef<AbortController | null>(null);
   const parentWalkAbortRef = useRef<AbortController | null>(null);
+  const ancestryAbortRef = useRef<AbortController | null>(null);
+  const navSeqRef = useRef(0);
 
   const cancelFolderFetch = useCallback(() => {
     foldersAbortRef.current?.abort();
@@ -142,19 +150,83 @@ export function useFolderNavigation({
     // cleanup would drop the parent name the walk is about to commit.
     return () => {
       parentWalkAbortRef.current?.abort();
+      ancestryAbortRef.current?.abort();
+      navSeqRef.current += 1;
     };
   }, []);
 
-  const handleOpenFolder = (folderId: string, folderName: string) => {
+  const handleOpenFolder = (
+    folderId: string,
+    folderName: string,
+    parentId?: string,
+  ) => {
     if (isLoadingRef.current) return;
+    if (folderId === currentFolderId) return;
     isLoadingRef.current = true;
     setIsLoading(true);
-    setFolderHistory((prev) => [
-      ...prev,
-      { id: currentFolderId, name: currentFolderName },
-    ]);
-    setCurrentFolderId(folderId);
-    setCurrentFolderName(folderName);
+    const seq = ++navSeqRef.current;
+    ancestryAbortRef.current?.abort();
+    ancestryAbortRef.current = null;
+    // Listing rows have no parentId (known direct children); a search result
+    // whose real parent equals the open folder is also a direct drill-down.
+    if (parentId === undefined || parentId === currentFolderId) {
+      setFolderHistory((prev) => [
+        ...prev,
+        { id: currentFolderId, name: currentFolderName },
+      ]);
+      setCurrentFolderId(folderId);
+      setCurrentFolderName(folderName);
+      return;
+    }
+    // Search result from another branch/root: rebuild its real ancestry
+    // asynchronously instead of stacking the open folder as a fake parent.
+    const controller = new AbortController();
+    ancestryAbortRef.current = controller;
+    void (async () => {
+      const legacyRootId = resolvedAppRoot || ROOT_FOLDER_ID;
+      const rootLabel = t("drive.my_drive");
+      try {
+        const resolved = await resolveFolderAncestry({
+          folderId,
+          parentId,
+          rootFolders: useDriveStore.getState().rootFolders,
+          legacyRootId,
+          singleRootLabel: rootLabel,
+          lookups: createDriveAncestryLookups(async () => {
+            const freshToken = await getValidToken();
+            return freshToken || token;
+          }),
+          signal: controller.signal,
+        });
+        if (seq !== navSeqRef.current) return;
+        if (!resolved.complete) {
+          void captureError({
+            level: "warn",
+            source: FOLDER_MODULE,
+            message: `cross-branch-rebuild-incomplete (folderId=${folderId} parentId=${parentId})`,
+          });
+        }
+        setFolderHistory(resolved.history);
+        setCurrentFolderId(folderId);
+        setCurrentFolderName(folderName);
+      } catch (e: unknown) {
+        if (isAbortError(e) || seq !== navSeqRef.current) return;
+        void captureError({
+          level: "warn",
+          source: FOLDER_MODULE,
+          message: `cross-branch-rebuild-failed (folderId=${folderId} parentId=${parentId}): ${classifyFolderError(e)}`,
+        });
+        setFolderHistory(
+          folderBoundaryHistory(
+            useDriveStore.getState().rootFolders,
+            legacyRootId,
+            rootLabel,
+          ),
+        );
+        setCurrentFolderId(folderId);
+        setCurrentFolderName(folderName);
+      }
+    })();
   };
 
   const popFolderHistory = (): boolean => {
@@ -168,6 +240,9 @@ export function useFolderNavigation({
       // follow-up fetch is triggered to reset isLoading.
       return true;
     }
+    navSeqRef.current += 1;
+    ancestryAbortRef.current?.abort();
+    ancestryAbortRef.current = null;
     cancelFolderFetch();
     // Same synchronous loading transition as handleOpenFolder (RC-B): the
     // first committed frame after the pop shows the skeleton instead of the
@@ -191,6 +266,9 @@ export function useFolderNavigation({
 
     cancelFolderFetch();
     parentWalkAbortRef.current?.abort();
+    ancestryAbortRef.current?.abort();
+    ancestryAbortRef.current = null;
+    navSeqRef.current += 1;
     const controller = new AbortController();
     parentWalkAbortRef.current = controller;
 
@@ -274,6 +352,9 @@ export function useFolderNavigation({
     if (index === -1) {
       const crumbRootId = resolvedAppRoot || ROOT_FOLDER_ID;
       if (crumbRootId === currentFolderId) return;
+      navSeqRef.current += 1;
+      ancestryAbortRef.current?.abort();
+      ancestryAbortRef.current = null;
       // Same synchronous loading transition as handleOpenFolder (RC-B).
       isLoadingRef.current = true;
       setIsLoading(true);
@@ -285,6 +366,9 @@ export function useFolderNavigation({
     const target = folderHistory[index];
     if (target === undefined) return;
     if (target.id === currentFolderId) return;
+    navSeqRef.current += 1;
+    ancestryAbortRef.current?.abort();
+    ancestryAbortRef.current = null;
     // Same synchronous loading transition as handleOpenFolder (RC-B): the
     // first committed frame after the click shows the skeleton instead of
     // the current folder's cards.

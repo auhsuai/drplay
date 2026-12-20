@@ -85,7 +85,7 @@ export async function searchFolders(
   return fetchAllFolderPages(
     token,
     query,
-    "nextPageToken,files(id,name)",
+    "nextPageToken,files(id,name,parents)",
     "search folders",
     signal,
   );

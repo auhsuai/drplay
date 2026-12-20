@@ -1,3 +1,5 @@
+import type { RootSource } from "../../utils/rootFolders";
+
 export const FOLDER_MODULE = "FolderSelection";
 export const SEARCH_DEBOUNCE_MS = 300;
 
@@ -20,4 +22,13 @@ export function isAborted(controller: AbortController): boolean {
 export interface FolderItem {
   id: string;
   name: string;
+  /**
+   * Real direct parent id. Absent ONLY on direct listing rows (known direct
+   * children of the current folder). Search results carry it (possibly "")
+   * so navigation can rebuild their true ancestry instead of blind-appending
+   * the currently open folder as parent.
+   */
+  parentId?: string | undefined;
+  /** Source attribution when the search hit carries one. */
+  sourceKind?: RootSource | undefined;
 }

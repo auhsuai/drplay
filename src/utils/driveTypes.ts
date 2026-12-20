@@ -44,6 +44,7 @@ export interface DriveFolderItem {
   id: string;
   name: string;
   mimeType: string;
+  parents?: string[];
 }
 export interface DriveFoldersListResponse {
   files?: DriveFolderItem[];

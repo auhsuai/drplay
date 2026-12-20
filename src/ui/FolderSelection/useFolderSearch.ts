@@ -116,7 +116,15 @@ export function useFolderSearch({
         const files = await searchFolders(freshToken, q, controller.signal);
         // Overlap filtering lives in visibleApiResults (single source of
         // truth, recomputed against the current local listing at render).
-        setApiSearchResults(files);
+        // Carry the real parent (possibly "") so clicking a search result can
+        // rebuild its true ancestry instead of assuming the open folder.
+        setApiSearchResults(
+          files.map((file) => ({
+            id: file.id,
+            name: file.name,
+            parentId: file.parents?.[0] ?? "",
+          })),
+        );
       } catch (e: unknown) {
         if (!isAbortError(e)) {
           setApiSearchResults([]);

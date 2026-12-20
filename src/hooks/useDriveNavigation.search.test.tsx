@@ -5,6 +5,7 @@ import { renderHook, act, waitFor } from "@testing-library/react";
 import { db } from "../db/db";
 import { useDriveStore } from "../store/driveStore";
 import { useDriveNavigation } from "./useDriveNavigation";
+import { useDriveListing } from "./useDriveListing";
 import {
   MY_DRIVE_TAB,
   ROOT_FOLDER_ID,
@@ -17,9 +18,42 @@ vi.mock("../utils/history", () => ({
   recordFolderVisit: vi.fn(),
 }));
 
+const apiMocks = vi.hoisted(() => ({
+  getValidToken: vi.fn(),
+  getFileParents: vi.fn(),
+  getFileName: vi.fn(),
+  captureError: vi.fn(() => Promise.resolve()),
+}));
+
+vi.mock("../utils/apiClient", () => ({
+  getValidToken: apiMocks.getValidToken,
+}));
+vi.mock("../utils/driveApi", () => ({
+  getFileParents: apiMocks.getFileParents,
+  getFileName: apiMocks.getFileName,
+}));
+vi.mock("../utils/errorLog", () => ({
+  captureError: apiMocks.captureError,
+}));
+
 const mockedRecordFolderVisit = vi.mocked(
   await import("../utils/history").then((m) => m.recordFolderVisit),
 );
+
+beforeEach(() => {
+  apiMocks.getValidToken.mockResolvedValue(null);
+  apiMocks.getFileParents.mockResolvedValue(null);
+  apiMocks.getFileName.mockResolvedValue(null);
+  apiMocks.captureError.mockClear();
+  act(() => {
+    useDriveStore.setState({
+      rootFolders: [],
+      currentFolderId: ROOT_FOLDER_ID,
+      currentFolderName: MY_DRIVE_TAB,
+      folderHistory: [],
+    });
+  });
+});
 
 // Hierarchy under the Drive root:
 //   root / Trữ Tình-Bolero (folder-C)
@@ -131,10 +165,11 @@ describe("useDriveNavigation cross-branch folder open from search", () => {
     expect(mockedRecordFolderVisit).toHaveBeenCalledWith(FOLDER_B, "Lệ Quyên");
   });
 
-  it("falls back to the legacy append (no crash) when the true path cannot be rebuilt", async () => {
+  it("does not fabricate the current folder as parent when the true path cannot be rebuilt", async () => {
     // Mirror only knows Ngọc Lan + Lệ Quyên; the real parent
-    // (Trữ Tình-Bolero) was never mirrored -> walk must throw internally and
-    // degrade to the old append instead of crashing or blanking the trail.
+    // (Trữ Tình-Bolero) was never mirrored and the Drive fallback is offline.
+    // The safe fallback is the root boundary ONLY — never the open folder as
+    // a fake parent link.
     await db.files.clear();
     await db.files.bulkPut([
       {
@@ -168,9 +203,73 @@ describe("useDriveNavigation cross-branch folder open from search", () => {
     });
     expect(useDriveStore.getState().folderHistory).toEqual([
       { id: ROOT_FOLDER_ID, name: MY_DRIVE_TAB },
-      { id: FOLDER_A, name: "Ngọc Lan" },
     ]);
     expect(mockedRecordFolderVisit).toHaveBeenCalledWith(FOLDER_B, "Lệ Quyên");
+    expect(apiMocks.captureError).toHaveBeenCalled();
+  });
+
+  it("remote-only hit (missing mirror row) resolves its real ancestry from the parentId hint", async () => {
+    // Folder hit came from Drive server-side search and was never mirrored.
+    // Its real parent is Trữ Tình-Bolero (mirrored), not the open folder.
+    openAt(FOLDER_A, "Ngọc Lan", [
+      { id: ROOT_FOLDER_ID, name: MY_DRIVE_TAB },
+      { id: FOLDER_C, name: "Trữ Tình-Bolero" },
+    ]);
+    const { result } = renderHook(() => useDriveNavigation());
+
+    act(() => {
+      result.current.handleOpenFolder(
+        "remote-only-folder",
+        "Remote Only",
+        FOLDER_C,
+      );
+    });
+
+    await waitFor(() => {
+      expect(useDriveStore.getState().currentFolderId).toBe(
+        "remote-only-folder",
+      );
+    });
+    expect(useDriveStore.getState().folderHistory).toEqual([
+      { id: ROOT_FOLDER_ID, name: MY_DRIVE_TAB },
+      { id: FOLDER_C, name: "Trữ Tình-Bolero" },
+    ]);
+  });
+
+  it("falls back to the Drive API for missing ancestor rows and names", async () => {
+    apiMocks.getValidToken.mockResolvedValue("tok");
+    apiMocks.getFileParents.mockImplementation((_token: string, id: string) => {
+      if (id === "remote-parent") return Promise.resolve(["remote-grand"]);
+      if (id === "remote-grand") return Promise.resolve([ROOT_FOLDER_ID]);
+      return Promise.resolve(null);
+    });
+    apiMocks.getFileName.mockImplementation((_token: string, id: string) => {
+      if (id === "remote-parent") return Promise.resolve("Remote Parent");
+      if (id === "remote-grand") return Promise.resolve("Remote Grand");
+      return Promise.resolve(null);
+    });
+    openAt(FOLDER_A, "Ngọc Lan", [
+      { id: ROOT_FOLDER_ID, name: MY_DRIVE_TAB },
+      { id: FOLDER_C, name: "Trữ Tình-Bolero" },
+    ]);
+    const { result } = renderHook(() => useDriveNavigation());
+
+    act(() => {
+      result.current.handleOpenFolder(
+        "remote-folder",
+        "Remote Folder",
+        "remote-parent",
+      );
+    });
+
+    await waitFor(() => {
+      expect(useDriveStore.getState().currentFolderId).toBe("remote-folder");
+    });
+    expect(useDriveStore.getState().folderHistory).toEqual([
+      { id: ROOT_FOLDER_ID, name: MY_DRIVE_TAB },
+      { id: "remote-grand", name: "Remote Grand" },
+      { id: "remote-parent", name: "Remote Parent" },
+    ]);
   });
   it("keeps the legacy append when no parent info is known (plain listing click)", () => {
     openAt(FOLDER_A, "Ngọc Lan", [
@@ -608,6 +707,117 @@ describe("useDriveNavigation single-root boundary (legacy behavior)", () => {
     });
     expect(useDriveStore.getState().folderHistory).toEqual([
       { id: ROOT_S, name: MY_DRIVE_TAB },
+    ]);
+  });
+});
+
+describe("useDriveNavigation search folder identity across roots/sources", () => {
+  const GOOGLE_ROOT = "root-movie-google";
+  const SHARED_ROOT = "root-movie-shared";
+  const FOLDER_GOOGLE = "folder-teresa-google";
+  const FOLDER_SHARED = "folder-teresa-shared";
+  const SONG_SHARED = "song-shared";
+
+  function folderRow(id: string, name: string, parentId: string) {
+    return {
+      id,
+      name,
+      mimeType: "application/vnd.google-apps.folder",
+      parentId,
+      trashed: false,
+      isFolder: true,
+      userEmail: "default",
+    };
+  }
+
+  beforeEach(async () => {
+    localStorage.clear();
+    await db.files.clear();
+    await db.files.bulkPut([
+      folderRow(GOOGLE_ROOT, "Movie", ROOT_FOLDER_ID),
+      folderRow(SHARED_ROOT, "Movie", "owner-parent"),
+      {
+        id: SONG_SHARED,
+        name: "Teresa song.mp3",
+        mimeType: "audio/mpeg",
+        parentId: FOLDER_SHARED,
+        trashed: false,
+        isFolder: false,
+        userEmail: "default",
+      },
+    ]);
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          { id: GOOGLE_ROOT, name: "Movie", source: "google" },
+          { id: SHARED_ROOT, name: "Movie", source: "shared" },
+        ],
+        currentFolderId: FOLDER_GOOGLE,
+        currentFolderName: "Teresa",
+        folderHistory: [
+          { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+          { id: GOOGLE_ROOT, name: "Movie" },
+        ],
+      });
+    });
+  });
+
+  afterEach(async () => {
+    await db.files.clear();
+  });
+
+  it("opens a same-name folder from another root at its real root (no fake current parent)", async () => {
+    // Remote-only shared folder (no mirror row for the folder itself) carrying
+    // its real parentId hint; the old path fell back to blind-appending the
+    // currently open Google folder, yielding the wrong root trail and source.
+    const { result } = renderHook(() => {
+      const currentFolderId = useDriveStore((state) => state.currentFolderId);
+      const currentFolderName = useDriveStore(
+        (state) => state.currentFolderName,
+      );
+      const nav = useDriveNavigation();
+      const listing = useDriveListing({
+        currentFolderId,
+        currentFolderName,
+        sortOption: "name",
+      });
+      return { nav, listing };
+    });
+
+    act(() => {
+      result.current.nav.handleOpenFolder(FOLDER_SHARED, "Teresa", SHARED_ROOT);
+    });
+
+    await waitFor(() => {
+      expect(useDriveStore.getState().currentFolderId).toBe(FOLDER_SHARED);
+    });
+    expect(useDriveStore.getState().folderHistory).toEqual([
+      { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+      { id: SHARED_ROOT, name: "Movie" },
+    ]);
+    await waitFor(() => {
+      const song = result.current.listing.items.find(
+        (item) => item.id === SONG_SHARED,
+      );
+      expect(song?.trackInfo?.source).toBe("shared");
+    });
+  });
+
+  it("opens the Google same-name folder under the Google root when clicked", async () => {
+    openAt(FOLDER_SHARED, "Teresa", [
+      { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+      { id: SHARED_ROOT, name: "Movie" },
+    ]);
+    const { result } = renderHook(() => useDriveNavigation());
+    act(() => {
+      result.current.handleOpenFolder(FOLDER_GOOGLE, "Teresa", GOOGLE_ROOT);
+    });
+    await waitFor(() => {
+      expect(useDriveStore.getState().currentFolderId).toBe(FOLDER_GOOGLE);
+    });
+    expect(useDriveStore.getState().folderHistory).toEqual([
+      { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+      { id: GOOGLE_ROOT, name: "Movie" },
     ]);
   });
 });

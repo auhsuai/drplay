@@ -59,7 +59,11 @@ interface FolderPickerView {
   currentFolderId: string;
   currentFolderName: string;
   folderHistory: { id: string; name: string }[];
-  handleOpenFolder: (folderId: string, folderName: string) => void;
+  handleOpenFolder: (
+    folderId: string,
+    folderName: string,
+    parentId?: string,
+  ) => void;
   handleBack: () => void | Promise<void>;
   handleBreadcrumbClick: (index: number) => void;
   searchInputRef: RefObject<HTMLInputElement | null>;

@@ -1,87 +1,20 @@
 import { useCallback, useRef } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { recordFolderVisit } from "../utils/history";
-import {
-  ROOT_FOLDER_ID,
-  MY_DRIVE_TAB,
-  VIRTUAL_ROOT_ID,
-  VIRTUAL_ROOT_NAME,
-} from "../utils/driveConstants";
+import { ROOT_FOLDER_ID, MY_DRIVE_TAB } from "../utils/driveConstants";
 import { useDriveStore } from "../store/driveStore";
-import { db } from "../db/db";
 import { captureError } from "../utils/errorLog";
 import { ROOT_FOLDER_KEY } from "../utils/storageKeys";
 import { getActiveAccountId } from "../utils/activeAccount";
+import { getValidToken } from "../utils/apiClient";
 import { readScopedValue } from "../utils/accountScopedStorage";
-import type { BreadcrumbItem } from "../types";
+import {
+  createDriveAncestryLookups,
+  folderBoundaryHistory,
+  resolveFolderAncestry,
+} from "../utils/folderAncestry";
 
 const NAVIGATION_MODULE = "useDriveNavigation";
-// Same ceiling as the locate-file history walk (useLocateFile.ts): a Drive
-// ancestry deeper than this stops instead of looping forever.
-const HISTORY_WALK_LIMIT = 20;
-
-// Walks the REAL ancestry of a folder through the local Dexie mirror (the
-// same source the search index is built from), returning the breadcrumb trail
-// WITHOUT the folder itself — the useLocateFile rebuildHistory contract.
-// Throws when any link is missing so the caller can fall back to the legacy
-// append instead of rendering a half-true trail.
-async function buildTrueHistory(
-  targetFolderId: string,
-): Promise<BreadcrumbItem[]> {
-  // Multi-root navigation is root-aware: every configured root is a boundary
-  // (not just the primary), and the trail starts at the synthetic virtual
-  // node. Read fresh from the store — the cross-branch rebuild awaits Dexie,
-  // and a root-list commit may land while it is in flight.
-  const { rootFolders } = useDriveStore.getState();
-  const isMultiRoot = rootFolders.length > 1;
-  const targetRoot = rootFolders.find((root) => root.id === targetFolderId);
-  if (targetRoot) {
-    return isMultiRoot
-      ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
-      : [];
-  }
-
-  const rootId =
-    readScopedValue(
-      ROOT_FOLDER_KEY,
-      getActiveAccountId(),
-      "locate-root-read",
-      NAVIGATION_MODULE,
-    ) || ROOT_FOLDER_ID;
-  const newHistory: BreadcrumbItem[] = [];
-  let current = targetFolderId;
-  let remaining = HISTORY_WALK_LIMIT;
-  while (current !== rootId && current !== ROOT_FOLDER_ID && remaining > 0) {
-    remaining -= 1;
-    const row = await db.files.get([getActiveAccountId(), current]);
-    const realParentId = row?.parentId;
-    if (!realParentId) {
-      throw new Error(`history-walk-missing-parent (folderId=${current})`);
-    }
-    if (isMultiRoot) {
-      // ANY configured root ends the walk with its REAL name; the virtual
-      // node sits above it. Checked before the legacy primary boundary so
-      // the primary is not mislabelled as "My Drive" in a multi-root trail.
-      const parentRoot = rootFolders.find((root) => root.id === realParentId);
-      if (parentRoot) {
-        newHistory.unshift({ id: parentRoot.id, name: parentRoot.name });
-        newHistory.unshift({ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME });
-        break;
-      }
-    }
-    if (realParentId === rootId || realParentId === ROOT_FOLDER_ID) {
-      newHistory.unshift({ id: realParentId, name: MY_DRIVE_TAB });
-      break;
-    }
-    const parent = await db.files.get([getActiveAccountId(), realParentId]);
-    if (!parent) {
-      throw new Error(`history-walk-missing-folder (folderId=${realParentId})`);
-    }
-    newHistory.unshift({ id: parent.id, name: parent.name });
-    current = realParentId;
-  }
-  return newHistory;
-}
 
 export const useDriveNavigation = () => {
   const navSeq = useRef(0);
@@ -126,17 +59,38 @@ export const useDriveNavigation = () => {
         return;
       }
       void (async () => {
+        const legacyRootId =
+          readScopedValue(
+            ROOT_FOLDER_KEY,
+            getActiveAccountId(),
+            "locate-root-read",
+            NAVIGATION_MODULE,
+          ) || ROOT_FOLDER_ID;
         try {
-          const trueHistory = await buildTrueHistory(folderId);
+          const resolved = await resolveFolderAncestry({
+            folderId,
+            parentId,
+            rootFolders: useDriveStore.getState().rootFolders,
+            legacyRootId,
+            singleRootLabel: MY_DRIVE_TAB,
+            lookups: createDriveAncestryLookups(() => getValidToken()),
+          });
           if (seq !== navSeq.current) return;
-          setFolderHistory(trueHistory);
+          if (!resolved.complete) {
+            void captureError({
+              level: "warn",
+              source: NAVIGATION_MODULE,
+              message: `cross-branch-rebuild-incomplete (folderId=${folderId} parentId=${parentId})`,
+            });
+          }
+          setFolderHistory(resolved.history);
           setCurrentFolderId(folderId);
           setCurrentFolderName(folderName);
           void recordFolderVisit(folderId, folderName);
         } catch (err: unknown) {
           if (seq !== navSeq.current) return;
-          // Degraded but usable: the mirror lacks a link of the true path
-          // (partial sync) — log with context and keep the legacy append.
+          // Never fabricate the open folder as parent: fall back to the root
+          // boundary only and still complete the navigation.
           const reason =
             err instanceof Error ? `${err.name}: ${err.message}` : String(err);
           void captureError({
@@ -144,10 +98,13 @@ export const useDriveNavigation = () => {
             source: NAVIGATION_MODULE,
             message: `cross-branch-rebuild-failed (folderId=${folderId} parentId=${parentId}): ${reason}`,
           });
-          setFolderHistory((prev) => [
-            ...prev,
-            { id: openFromId, name: openFromName },
-          ]);
+          setFolderHistory(
+            folderBoundaryHistory(
+              useDriveStore.getState().rootFolders,
+              legacyRootId,
+              MY_DRIVE_TAB,
+            ),
+          );
           setCurrentFolderId(folderId);
           setCurrentFolderName(folderName);
           void recordFolderVisit(folderId, folderName);

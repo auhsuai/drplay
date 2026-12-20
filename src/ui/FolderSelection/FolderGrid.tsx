@@ -37,11 +37,22 @@ export function FolderGrid({
   searchQuery: string;
   filteredFolders: FolderItem[];
   apiSearchResults: FolderItem[];
-  onOpenFolder: (folderId: string, folderName: string) => void;
+  onOpenFolder: (
+    folderId: string,
+    folderName: string,
+    parentId?: string,
+  ) => void;
   /** Move 3-mode search: results are already one merged folder-only list. */
   unifiedSearch?: boolean;
 }) {
   const { t } = useTranslation();
+  // Source-aware card key: a Drive and a non-Drive hit sharing a raw id must
+  // not collapse into one React key.
+  const folderKey = (folder: FolderItem): string =>
+    `${folder.sourceKind ?? "google"}:${folder.id}`;
+  const openFolder = (folder: FolderItem): void => {
+    onOpenFolder(folder.id, folder.name, folder.parentId);
+  };
   return (
     <div className="flex-1 overflow-y-auto p-6 bg-white dark:bg-[#121212]">
       <SkeletonTransition
@@ -73,10 +84,10 @@ export function FolderGrid({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 editor-stagger-rows">
                 {filteredFolders.map((folder) => (
                   <FolderCard
-                    key={folder.id}
+                    key={folderKey(folder)}
                     folder={folder}
                     onClick={() => {
-                      onOpenFolder(folder.id, folder.name);
+                      openFolder(folder);
                     }}
                   />
                 ))}
@@ -93,10 +104,10 @@ export function FolderGrid({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 editor-stagger-rows">
               {filteredFolders.map((folder) => (
                 <FolderCard
-                  key={folder.id}
+                  key={folderKey(folder)}
                   folder={folder}
                   onClick={() => {
-                    onOpenFolder(folder.id, folder.name);
+                    openFolder(folder);
                   }}
                 />
               ))}
@@ -117,10 +128,10 @@ export function FolderGrid({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 editor-stagger-rows">
             {filteredFolders.map((folder) => (
               <FolderCard
-                key={folder.id}
+                key={folderKey(folder)}
                 folder={folder}
                 onClick={() => {
-                  onOpenFolder(folder.id, folder.name);
+                  openFolder(folder);
                 }}
               />
             ))}
@@ -131,10 +142,10 @@ export function FolderGrid({
             )}
             {apiSearchResults.map((folder) => (
               <FolderCard
-                key={folder.id}
+                key={folderKey(folder)}
                 folder={folder}
                 onClick={() => {
-                  onOpenFolder(folder.id, folder.name);
+                  openFolder(folder);
                 }}
               />
             ))}
@@ -153,10 +164,10 @@ export function FolderGrid({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 editor-stagger-rows">
             {filteredFolders.map((folder) => (
               <FolderCard
-                key={folder.id}
+                key={folderKey(folder)}
                 folder={folder}
                 onClick={() => {
-                  onOpenFolder(folder.id, folder.name);
+                  openFolder(folder);
                 }}
               />
             ))}

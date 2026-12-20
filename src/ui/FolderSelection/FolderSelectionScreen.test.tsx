@@ -85,7 +85,9 @@ afterEach(async () => {
 });
 
 type DeferredCall = {
-  resolve: (value: Array<{ id: string; name: string }>) => void;
+  resolve: (
+    value: Array<{ id: string; name: string; parents?: string[] }>,
+  ) => void;
   reject: (err: unknown) => void;
   signal: AbortSignal | undefined;
 };
@@ -111,9 +113,11 @@ let searchDeferredCalls: DeferredCall[] = [];
 function installSearchFoldersMock() {
   mocks.driveApi.searchFolders.mockImplementation(
     (_token: string, _query: string, signal?: AbortSignal) =>
-      new Promise<Array<{ id: string; name: string }>>((resolve, reject) => {
-        searchDeferredCalls.push({ resolve, reject, signal });
-      }),
+      new Promise<Array<{ id: string; name: string; parents?: string[] }>>(
+        (resolve, reject) => {
+          searchDeferredCalls.push({ resolve, reject, signal });
+        },
+      ),
   );
 }
 
@@ -555,6 +559,65 @@ describe("FolderSelectionScreen API search gating", () => {
       expect.stringContaining("name contains 'abc'"),
       expect.anything(),
     );
+  });
+
+  it("clicking an API search result rebuilds the breadcrumb from its real parent (not the open folder)", async () => {
+    const email = "api-picker@example.com";
+    localStorage.setItem(USER_EMAIL_KEY, email);
+    await db.files.put({
+      id: "movie",
+      name: "Movie",
+      mimeType: mocks.driveApi.FOLDER_MIME,
+      parentId: ROOT_FOLDER_ID,
+      trashed: false,
+      isFolder: true,
+      userEmail: email,
+    });
+    const onSelectFolder = vi.fn();
+    render(
+      <FolderSelectionScreen
+        token="test-token"
+        onSelectFolder={onSelectFolder}
+        initialFolderId="folderB"
+        initialFolderHistory={[{ id: "root", name: "My Drive" }]}
+      />,
+    );
+    await waitFor(() => {
+      expect(deferredCalls).toHaveLength(1);
+    });
+    await act(async () => {
+      deferredCallAt(0).resolve([]);
+      await Promise.resolve();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText("Search…"), {
+      target: { value: "rem" },
+    });
+    await waitFor(() => {
+      expect(searchDeferredCalls).toHaveLength(1);
+    });
+    const apiCall = searchDeferredCalls[0];
+    if (apiCall === undefined) {
+      throw new Error("expected deferred api search call");
+    }
+    await act(async () => {
+      apiCall.resolve([
+        { id: "api-target", name: "Remote Folder", parents: ["movie"] },
+      ]);
+      await Promise.resolve();
+    });
+    expect(screen.getByText("Remote Folder")).not.toBeNull();
+
+    fireEvent.click(screen.getByText("Remote Folder"));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Movie" })).toBeTruthy();
+    });
+    // The open folder ("My Drive" root crumb) is not fabricated as a second
+    // parent for the search hit.
+    expect(screen.getAllByRole("button", { name: "My Drive" })).toHaveLength(1);
+    fireEvent.click(screen.getByText(en.folder_selection.choose_folder));
+    expect(onSelectFolder).toHaveBeenCalledWith("api-target");
+    localStorage.removeItem(USER_EMAIL_KEY);
   });
 
   it("matches local folders diacritics-insensitively ('doi' finds 'Đổi mới')", async () => {

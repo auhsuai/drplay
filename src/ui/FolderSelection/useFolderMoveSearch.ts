@@ -149,7 +149,15 @@ export function useFolderMoveSearch({
       SEARCH_SORT,
       FOLDER_SEARCH_LIMIT,
     );
-    return merged.hits.map((hit) => ({ id: hit.id, name: hit.name }));
+    return merged.hits.map((hit) => {
+      const sourceKind = hit.sourceKind ?? hit.source;
+      return {
+        id: hit.id,
+        name: hit.name,
+        parentId: hit.parentId,
+        ...(sourceKind !== undefined ? { sourceKind } : {}),
+      };
+    });
   }, [trimmedQuery, folders, localFolderHits, remoteFolderHits]);
 
   const isSearching =
