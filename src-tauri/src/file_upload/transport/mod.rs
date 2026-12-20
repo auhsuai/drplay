@@ -14,6 +14,7 @@ pub use resumable::HttpUploadTransport;
 pub use types::{UploadTokenSource, UploadTransport};
 #[cfg(test)]
 pub(crate) use types::initiate_method;
+#[allow(unused_imports)]
 pub(crate) use types::{
     initiate_url, refresh_token, replace_metadata_json, upload_metadata_json,
 };
