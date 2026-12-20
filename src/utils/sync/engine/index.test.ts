@@ -28,25 +28,25 @@ const { captureErrorMock } = vi.hoisted(() => ({
   ),
 }));
 
-vi.mock("../errorLog", () => ({ captureError: captureErrorMock }));
+vi.mock("../../errorLog", () => ({ captureError: captureErrorMock }));
 
-import type { Track } from "../../types";
-import { db } from "../../db/db";
-import { __setSyncWorkerUrlForTests } from "./syncClient";
-import { runSyncCycle } from "./engine";
-import type { SyncDirection, SyncRunOptions } from "./engine";
+import type { Track } from "../../../types";
+import { db } from "../../../db/db";
+import { __setSyncWorkerUrlForTests } from "../syncClient";
+import { runSyncCycle } from "./index";
+import type { SyncDirection, SyncRunOptions } from "./index";
 import {
   parseCollectionsDoc,
   parseSettingsDoc,
   parseWatchDoc,
   toSyncedTrack,
-} from "./syncDocs";
+} from "../syncDocs";
 import type {
   HistoryCollectionsDoc,
   HistoryWatchDoc,
   SettingEntry,
   SettingsDoc,
-} from "./syncDocs";
+} from "../syncDocs";
 import {
   EPOCH_ISO,
   markDirty,
@@ -56,7 +56,7 @@ import {
   readSyncStatus,
   writeSettingsMeta,
   writeSettingsSnapshot,
-} from "./syncState";
+} from "../syncState";
 
 const WORKER = "https://fake.workers.dev";
 const TOKEN = "test-access-token-value";

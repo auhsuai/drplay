@@ -52,9 +52,9 @@
  * account email, or a track/playlist title.
  */
 
-import { captureError } from "../errorLog";
-import { getDoc, isSyncWorkerConfigured, putDocWithCas } from "./syncClient";
-import type { SyncDocKind, SyncFailureReason } from "./syncClient";
+import { captureError } from "../../errorLog";
+import { getDoc, isSyncWorkerConfigured, putDocWithCas } from "../syncClient";
+import type { SyncDocKind, SyncFailureReason } from "../syncClient";
 import {
   mergeCollections,
   mergeSettings,
@@ -62,25 +62,25 @@ import {
   parseCollectionsDoc,
   parseSettingsDoc,
   parseWatchDoc,
-} from "./syncDocs";
+} from "../syncDocs";
 import type {
   HistoryCollectionsDoc,
   HistoryWatchDoc,
   SettingsDoc,
-} from "./syncDocs";
+} from "../syncDocs";
 import {
   applySyncedSettings,
   buildSettingsDoc,
   collectSyncableSettings,
   deriveSettingStamps,
-} from "./syncSettings";
+} from "../syncSettings";
 import {
   applyCollectionsMerge,
   applyWatchMerge,
   collectCollectionsDoc,
   collectWatchDoc,
   pruneLocalTombstones,
-} from "./syncRows";
+} from "../syncRows";
 import {
   clearDirty,
   readDirtyFlags,
@@ -90,8 +90,8 @@ import {
   writeEtag,
   writeSettingsMeta,
   writeSettingsSnapshot,
-} from "./syncState";
-import type { SyncPart, SyncResultKind } from "./syncState";
+} from "../syncState";
+import type { SyncPart, SyncResultKind } from "../syncState";
 
 const LOG_SOURCE = "sync/engine";
 
