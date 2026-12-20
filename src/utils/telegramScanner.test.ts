@@ -43,6 +43,7 @@ function track(
     fileName: `song-${String(messageId)}.mp3`,
     fileSize: 2048,
     topicId: null,
+    modifiedTime: "2025-01-01T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -344,6 +345,7 @@ describe("telegramScanner", () => {
       highestMessageId: 2,
       nextOffsetId: null,
       updatedAt: 100,
+      datesBackfilled: true,
     });
     const fetchCalls: PageCall[] = [];
     const fetchPage = vi.fn(
@@ -398,6 +400,7 @@ describe("telegramScanner", () => {
       highestMessageId: 2,
       nextOffsetId: null,
       updatedAt: 100,
+      datesBackfilled: true,
     };
     await saveTelegramScanState(oldState);
     const fetchPage = vi
@@ -609,6 +612,100 @@ describe("telegramScanner", () => {
     expect(result).toBe("aborted");
     expect(fetchPage).toHaveBeenCalledTimes(1);
     expect(chunkCount).toBe(2);
+  });
+
+  it("stores each fetched track's modifiedTime in the index", async () => {
+    const fetchPage = vi
+      .fn()
+      .mockResolvedValue(
+        page([track(1, { modifiedTime: "2025-05-06T07:08:09.000Z" })], null),
+      );
+
+    const result = await scanTelegramChannel({
+      accountId: ACCOUNT,
+      peerId: PEER,
+      fetchPage,
+      sleep: () => Promise.resolve(),
+      shouldPause: () => false,
+    });
+
+    expect(result).toBe("done");
+    const rows = await listTelegramTracks(ACCOUNT, PEER);
+    expect(rows[0]?.modifiedTime).toBe("2025-05-06T07:08:09.000Z");
+  });
+
+  it("backfills legacy indexed tracks missing dates with one full pass, then continues incremental", async () => {
+    await db.telegramTracks.put({
+      accountId: ACCOUNT,
+      peerId: PEER,
+      messageId: 1,
+      title: "Old",
+      performer: "Artist",
+      durationSecs: 180,
+      fileName: "old.mp3",
+      fileSize: 2048,
+      topicId: null,
+      indexedAt: 1,
+    });
+    await saveTelegramScanState({
+      accountId: ACCOUNT,
+      peerId: PEER,
+      initialComplete: true,
+      highestMessageId: 1,
+      nextOffsetId: null,
+      updatedAt: 1,
+    });
+    const calls: PageCall[] = [];
+    const fetchPage = vi.fn(
+      (
+        _peerId: string,
+        opts: { offsetId?: number | null; minId?: number | null },
+      ): Promise<TelegramAudioPage> => {
+        calls.push(opts);
+        if (calls.length === 1) {
+          return Promise.resolve(
+            page(
+              [track(1, { modifiedTime: "2025-06-01T00:00:00.000Z" })],
+              null,
+            ),
+          );
+        }
+        return Promise.resolve(page([], null));
+      },
+    );
+    const { events, onProgress } = recordProgress();
+
+    await scanTelegramChannel({
+      accountId: ACCOUNT,
+      peerId: PEER,
+      fetchPage,
+      sleep: () => Promise.resolve(),
+      shouldPause: () => false,
+      onProgress,
+    });
+
+    expect(calls).toEqual([{ offsetId: null, minId: null }]);
+    expect(events[0]?.mode).toBe("initial");
+    const rows = await listTelegramTracks(ACCOUNT, PEER);
+    expect(rows[0]?.modifiedTime).toBe("2025-06-01T00:00:00.000Z");
+    expect(await getTelegramScanState(ACCOUNT, PEER)).toMatchObject({
+      initialComplete: true,
+      highestMessageId: 1,
+      nextOffsetId: null,
+      datesBackfilled: true,
+    });
+
+    await scanTelegramChannel({
+      accountId: ACCOUNT,
+      peerId: PEER,
+      fetchPage,
+      sleep: () => Promise.resolve(),
+      shouldPause: () => false,
+    });
+    expect(calls).toEqual([
+      { offsetId: null, minId: null },
+      { offsetId: null, minId: 1 },
+    ]);
   });
 
   it("defaultShouldPauseScan reflects player, playback intent and drive loading signals", () => {

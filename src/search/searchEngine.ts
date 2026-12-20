@@ -270,6 +270,8 @@ export function buildSearchIndex(
     };
     if (display.artist !== "") doc.artist = display.artist;
     if (display.size !== undefined) doc.size = display.size;
+    if (display.modifiedTime !== undefined)
+      doc.modifiedTime = display.modifiedTime;
     docs.push(doc);
   }
 

@@ -92,6 +92,34 @@ describe("sortDriveItems", () => {
     expect(sorted.map((i) => i.id)).toEqual(["id-new", "id-old"]);
   });
 
+  it("sorts a mixed Drive + Telegram list by modifiedTime asc/desc", () => {
+    const items: DriveItem[] = [
+      makeItem("drive-old", "Drive Old.mp3", {
+        modifiedTime: "2024-01-01T00:00:00.000Z",
+      }),
+      {
+        ...makeItem("-1001:2", "Telegram New", {
+          modifiedTime: "2025-01-01T00:00:00.000Z",
+        }),
+        sourceKind: "telegram",
+      },
+      {
+        ...makeItem("-1001:1", "Telegram Mid", {
+          modifiedTime: "2024-06-01T00:00:00.000Z",
+        }),
+        sourceKind: "telegram",
+      },
+    ];
+    expect(
+      sortDriveItems(items, "modifiedTime", COLLATOR, noCache).map((i) => i.id),
+    ).toEqual(["drive-old", "-1001:1", "-1001:2"]);
+    expect(
+      sortDriveItems(items, "modifiedTime desc", COLLATOR, noCache).map(
+        (i) => i.id,
+      ),
+    ).toEqual(["-1001:2", "-1001:1", "drive-old"]);
+  });
+
   it("sorts by size ascending, raw-title tie-break (not cachedTitle)", () => {
     const cache: Record<string, string> = {
       "id-big": "Aaa",

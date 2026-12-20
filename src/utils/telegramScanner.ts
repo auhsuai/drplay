@@ -143,14 +143,24 @@ export async function scanTelegramChannel(
   const savedState = hasTopic
     ? await getTelegramTopicScanState(accountId, peerId, topicId)
     : await getTelegramScanState(accountId, peerId);
+  // Scan states written before modified-time extraction lack this marker; run
+  // one full pass from the newest message to backfill dates on existing rows.
+  const needsDateBackfill =
+    savedState !== null && savedState.datesBackfilled === undefined;
   const mode: "initial" | "incremental" =
-    savedState?.initialComplete === true ? "incremental" : "initial";
+    needsDateBackfill || savedState?.initialComplete !== true
+      ? "initial"
+      : "incremental";
   let indexedCount = hasTopic
     ? await countTelegramTopicTracks(accountId, peerId, topicId)
     : await countTelegramTracks(accountId, peerId);
   let highestMessageId = savedState?.highestMessageId ?? 0;
   let cursor: number | null =
-    mode === "initial" ? (savedState?.nextOffsetId ?? null) : null;
+    mode === "initial"
+      ? needsDateBackfill
+        ? null
+        : (savedState?.nextOffsetId ?? null)
+      : null;
   // Incremental passes always start from the persisted watermark. It is never
   // raised in the DB until the whole pass completes, so an interruption
   // re-fetches from the old watermark instead of skipping newer messages.
@@ -173,6 +183,7 @@ export async function scanTelegramChannel(
     highestMessageId: number;
     nextOffsetId: number | null;
     updatedAt: number;
+    datesBackfilled: boolean;
   }): Promise<void> => {
     if (hasTopic) {
       const state: TelegramTopicScanRow = {
@@ -285,6 +296,7 @@ export async function scanTelegramChannel(
         highestMessageId,
         nextOffsetId: isLast ? null : nextOffsetId,
         updatedAt: now,
+        datesBackfilled: isLast,
       });
     } else {
       maxSeenThisPass = Math.max(maxSeenThisPass, pageMax);
@@ -294,6 +306,7 @@ export async function scanTelegramChannel(
           highestMessageId: Math.max(highestMessageId, maxSeenThisPass),
           nextOffsetId: null,
           updatedAt: now,
+          datesBackfilled: true,
         });
       }
     }

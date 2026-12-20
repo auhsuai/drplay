@@ -1596,6 +1596,71 @@ describe("search.worker unified Drive + shared + Telegram", () => {
     expect(hit?.sourceKind).toBeUndefined();
   });
 
+  it("M6. Telegram track dates flow into hits and sort mixed-source results by modifiedTime", async () => {
+    const deps = makeDeps({
+      files: [
+        {
+          ...makeFile("drive-old", "Song drive.mp3", {
+            userEmail: "me@x",
+          }),
+          modifiedTime: "2024-01-01T00:00:00.000Z",
+        },
+      ],
+      telegramRows: [
+        makeTelegramRow("me@x", "-1001", 7, {
+          title: "Song telegram new",
+          modifiedTime: "2025-06-01T00:00:00.000Z",
+        }),
+        makeTelegramRow("me@x", "-1001", 8, {
+          title: "Song telegram mid",
+          modifiedTime: "2024-06-01T00:00:00.000Z",
+        }),
+      ],
+    });
+    const ctxBase = {
+      mode: "global" as const,
+      rootIds: ["root", "telegram--1001"],
+    };
+    await handleSearchWorkerMessage(
+      {
+        type: "query",
+        requestId: 911,
+        query: "song",
+        limit: 10,
+        userEmail: "me@x",
+        context: {
+          ...ctxBase,
+          sortField: "modifiedTime",
+          sortDir: "asc",
+        },
+      },
+      deps,
+    );
+    let hits = hitsOf(deps.posts);
+    expect(hits.map((h) => h.id)).toEqual(["drive-old", "-1001:8", "-1001:7"]);
+    expect(hits.find((h) => h.id === "-1001:7")?.modifiedTime).toBe(
+      "2025-06-01T00:00:00.000Z",
+    );
+
+    await handleSearchWorkerMessage(
+      {
+        type: "query",
+        requestId: 912,
+        query: "song",
+        limit: 10,
+        userEmail: "me@x",
+        context: {
+          ...ctxBase,
+          sortField: "modifiedTime",
+          sortDir: "desc",
+        },
+      },
+      deps,
+    );
+    hits = hitsOf(deps.posts);
+    expect(hits.map((h) => h.id)).toEqual(["-1001:7", "-1001:8", "drive-old"]);
+  });
+
   it("M5. a Drive hit and a Telegram track sharing the raw id both index and come back", async () => {
     const deps = makeDeps({
       files: [

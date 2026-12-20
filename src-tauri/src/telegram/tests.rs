@@ -1140,6 +1140,7 @@ async fn fetch_audio_page_forwards_cursor_and_returns_page() {
         file_name: "song.mp3".to_string(),
         file_size: 4_200_000,
         topic_id: None,
+        modified_time: 1_700_000_000,
     };
     server.lock().audio_page = TelegramAudioPage {
         tracks: vec![track.clone()],
@@ -1183,6 +1184,7 @@ fn test_track(
         file_name: format!("{message_id}.mp3"),
         file_size: 1_000,
         topic_id,
+        modified_time: 1_700_000_000,
     }
 }
 
@@ -1395,6 +1397,7 @@ fn channel_wire_types_serialize_camel_case_with_string_peer_id() {
             file_name: "song.mp3".to_string(),
             file_size: 4_200_000,
             topic_id: Some(7),
+            modified_time: 1_700_000_500,
         }],
         next_offset_id: Some(555),
     };
@@ -1410,12 +1413,14 @@ fn channel_wire_types_serialize_camel_case_with_string_peer_id() {
     assert_eq!(track["fileName"], "song.mp3");
     assert_eq!(track["fileSize"], 4_200_000);
     assert_eq!(track["topicId"], 7);
+    assert_eq!(track["modifiedTime"], 1_700_000_500);
     assert!(track.get("peer_id").is_none());
     assert!(track.get("message_id").is_none());
     assert!(track.get("duration_secs").is_none());
     assert!(track.get("file_name").is_none());
     assert!(track.get("file_size").is_none());
     assert!(track.get("topic_id").is_none());
+    assert!(track.get("modified_time").is_none());
 
     let empty = serde_json::to_string(&TelegramAudioPage {
         tracks: Vec::new(),

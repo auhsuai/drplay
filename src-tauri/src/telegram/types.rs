@@ -101,6 +101,8 @@ pub struct TelegramAudioTrack {
     pub file_size: u64,
     #[serde(default)]
     pub topic_id: Option<i32>,
+    /// Telegram message edit date when present, else the original date (Unix seconds).
+    pub modified_time: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -31,6 +31,7 @@ export interface TelegramTrackDisplay {
   rootId: string;
   telegramUsername?: string | undefined;
   topicId?: number | undefined;
+  modifiedTime?: string | undefined;
 }
 
 export function telegramRootId(peerId: string): string {
@@ -89,6 +90,10 @@ export function mapTelegramTrackRow(
     row.topicId > 0
       ? row.topicId
       : undefined;
+  const modifiedTime =
+    typeof row.modifiedTime === "string" && row.modifiedTime !== ""
+      ? row.modifiedTime
+      : undefined;
   return {
     id: `${row.peerId}:${String(row.messageId)}`,
     title,
@@ -101,5 +106,6 @@ export function mapTelegramTrackRow(
       ? { telegramUsername: username }
       : {}),
     ...(topicId !== undefined ? { topicId } : {}),
+    ...(modifiedTime !== undefined ? { modifiedTime } : {}),
   };
 }

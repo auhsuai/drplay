@@ -91,6 +91,9 @@ export async function saveTelegramTracks(
       fileSize: track.fileSize,
       topicId: track.topicId ?? null,
       indexedAt,
+      ...(typeof track.modifiedTime === "string" && track.modifiedTime !== ""
+        ? { modifiedTime: track.modifiedTime }
+        : {}),
     });
   }
   const rows = Array.from(byMessageId.values());

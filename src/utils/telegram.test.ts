@@ -344,6 +344,7 @@ describe("telegram service", () => {
           fileName: "song.mp3",
           fileSize: 2048,
           topicId: 77,
+          modifiedTime: 1700000500,
         },
         {
           peerId: "",
@@ -374,6 +375,7 @@ describe("telegram service", () => {
           fileName: null,
           fileSize: null,
           topicId: null,
+          modifiedTime: 0,
         },
       ],
       nextOffsetId: 42,
@@ -402,6 +404,7 @@ describe("telegram service", () => {
           fileName: "song.mp3",
           fileSize: 2048,
           topicId: 77,
+          modifiedTime: "2023-11-14T22:21:40.000Z",
         },
         {
           peerId: "-1001",
@@ -412,10 +415,55 @@ describe("telegram service", () => {
           fileName: "",
           fileSize: 0,
           topicId: null,
+          modifiedTime: null,
         },
       ],
       nextOffsetId: 42,
     });
+  });
+
+  it("fetchTelegramAudioPage maps missing or malformed modifiedTime to null", async () => {
+    invokeMock.mockResolvedValueOnce({
+      tracks: [
+        {
+          peerId: "-1001",
+          messageId: 1,
+          title: "No time",
+          performer: "",
+          durationSecs: 0,
+          fileName: "",
+          fileSize: 0,
+        },
+        {
+          peerId: "-1001",
+          messageId: 2,
+          title: "Bad time",
+          performer: "",
+          durationSecs: 0,
+          fileName: "",
+          fileSize: 0,
+          modifiedTime: "bad",
+        },
+        {
+          peerId: "-1001",
+          messageId: 3,
+          title: "Negative time",
+          performer: "",
+          durationSecs: 0,
+          fileName: "",
+          fileSize: 0,
+          modifiedTime: -10,
+        },
+      ],
+      nextOffsetId: null,
+    });
+
+    const page = await fetchTelegramAudioPage("-1001");
+    expect(page.tracks.map((track) => track.modifiedTime)).toEqual([
+      null,
+      null,
+      null,
+    ]);
   });
 
   it("fetchTelegramAudioPage normalizes malformed payloads defensively", async () => {

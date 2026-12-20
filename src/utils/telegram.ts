@@ -188,6 +188,11 @@ export interface TelegramAudioTrack {
   fileName: string;
   fileSize: number;
   topicId: number | null;
+  /**
+   * ISO-8601 modified time converted from the backend's Telegram
+   * `modifiedTime` (Unix seconds: edit_date if present, else date).
+   */
+  modifiedTime: string | null;
 }
 
 export interface TelegramAudioPage {
@@ -575,6 +580,13 @@ function normalizeForumTopics(value: unknown): TelegramForumTopic[] {
   return topics;
 }
 
+function normalizeModifiedTime(value: unknown): string | null {
+  const seconds = readNumber(value);
+  if (seconds === null || seconds <= 0) return null;
+  const date = new Date(seconds * 1000);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
 function normalizeAudioTrack(value: unknown): TelegramAudioTrack | null {
   if (!isRecord(value)) return null;
   const peerId = readString(value.peerId)?.trim() ?? "";
@@ -591,6 +603,7 @@ function normalizeAudioTrack(value: unknown): TelegramAudioTrack | null {
     fileName: readString(value.fileName) ?? "",
     fileSize: readNonNegativeNumber(value.fileSize),
     topicId: topicId !== null && topicId > 0 ? topicId : null,
+    modifiedTime: normalizeModifiedTime(value.modifiedTime),
   };
 }
 

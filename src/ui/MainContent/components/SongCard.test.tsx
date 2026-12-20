@@ -1281,6 +1281,66 @@ describe("SongCard date column", () => {
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(1);
   });
 
+  it("renders a Telegram track's modifiedTime in the Date column", () => {
+    const raw = "2025-04-05T10:20:30.000Z";
+    const expected = new Date(raw).toLocaleDateString(undefined, {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+    const { container } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          id: "-1001:42",
+          title: "TG Song",
+          modifiedTime: raw,
+          sourceKind: "telegram",
+          trackInfo: {
+            id: "-1001:42",
+            title: "TG Song",
+            artist: "Artist",
+            streamUrl: "",
+            source: "telegram",
+            originalName: "tg.mp3",
+            modifiedTime: raw,
+          },
+        })}
+      />,
+    );
+    const dateCells = Array.from(container.querySelectorAll("span")).filter(
+      (el) => el.className.includes(LIST_DATE_TRACK.split(" ")[1] ?? ""),
+    );
+    expect(dateCells).toHaveLength(1);
+    expect(dateCells[0]?.textContent).toBe(expected);
+  });
+
+  it('renders "—" for a Telegram track without modifiedTime', () => {
+    const { container } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          id: "-1001:43",
+          title: "TG Undated",
+          sourceKind: "telegram",
+          trackInfo: {
+            id: "-1001:43",
+            title: "TG Undated",
+            artist: "Artist",
+            streamUrl: "",
+            source: "telegram",
+            originalName: "tg2.mp3",
+          },
+        })}
+      />,
+    );
+    const dateCells = Array.from(container.querySelectorAll("span")).filter(
+      (el) => el.className.includes(LIST_DATE_TRACK.split(" ")[1] ?? ""),
+    );
+    expect(dateCells).toHaveLength(1);
+    expect(dateCells[0]?.textContent).toBe("—");
+  });
+
   it("memo: rerender with same id + changed modifiedTime updates the rendered date", () => {
     const old = "2026-01-01T00:00:00.000Z";
     const changed = "2026-06-15T00:00:00.000Z";

@@ -51,6 +51,9 @@ function telegramTrackToDriveItem(
     title: display.title,
     isFolder: false,
     ...(display.size !== undefined ? { size: display.size } : {}),
+    ...(display.modifiedTime !== undefined
+      ? { modifiedTime: display.modifiedTime }
+      : {}),
     parentId,
     sourceKind: "telegram",
     capabilities: { ...TELEGRAM_TRACK_CAPABILITIES },
@@ -67,6 +70,9 @@ function telegramTrackToDriveItem(
         ? { telegramUsername: display.telegramUsername }
         : {}),
       ...(display.topicId !== undefined ? { topicId: display.topicId } : {}),
+      ...(display.modifiedTime !== undefined
+        ? { modifiedTime: display.modifiedTime }
+        : {}),
       parentId,
       parentName,
     },

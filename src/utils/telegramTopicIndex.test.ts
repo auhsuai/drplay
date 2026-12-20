@@ -49,6 +49,7 @@ function track(
     fileName: `song-${String(messageId)}.mp3`,
     fileSize: 1024,
     topicId,
+    modifiedTime: "2025-01-01T00:00:00.000Z",
     ...overrides,
   };
 }

@@ -73,6 +73,7 @@ describe("useTelegramRootScan with the real scanner", () => {
       durationSecs: 120,
       fileName: "cached.mp3",
       fileSize: 1000,
+      modifiedTime: "2025-01-01T00:00:00.000Z",
       indexedAt: 1,
     });
     await db.telegramScans.put({
@@ -82,6 +83,7 @@ describe("useTelegramRootScan with the real scanner", () => {
       highestMessageId: 100,
       nextOffsetId: null,
       updatedAt: 1,
+      datesBackfilled: true,
     });
     fetched.fetchAudioPage.mockResolvedValue({
       tracks: [
@@ -121,6 +123,62 @@ describe("useTelegramRootScan with the real scanner", () => {
     view.unmount();
   });
 
+  it("auto-rescans legacy indexed tracks missing dates on mount and backfills them", async () => {
+    await db.telegramTracks.put({
+      accountId: ACCOUNT,
+      peerId: PEER_ID,
+      messageId: 5,
+      title: "Legacy",
+      performer: "Artist",
+      durationSecs: 120,
+      fileName: "legacy.mp3",
+      fileSize: 1000,
+      indexedAt: 1,
+    });
+    await db.telegramScans.put({
+      accountId: ACCOUNT,
+      peerId: PEER_ID,
+      initialComplete: true,
+      highestMessageId: 100,
+      nextOffsetId: null,
+      updatedAt: 1,
+    });
+    fetched.fetchAudioPage.mockResolvedValue({
+      tracks: [
+        {
+          peerId: PEER_ID,
+          messageId: 5,
+          title: "Legacy",
+          performer: "Artist",
+          durationSecs: 120,
+          fileName: "legacy.mp3",
+          fileSize: 1000,
+          modifiedTime: "2025-01-01T00:00:00.000Z",
+        },
+      ],
+      nextOffsetId: null,
+    });
+
+    const view = renderHook(() => useTelegramRootScan(ROOT_ID));
+
+    await waitFor(() => {
+      expect(view.result.current.phase).toBe("done");
+    });
+    expect(fetched.fetchAudioPage).toHaveBeenCalledWith(PEER_ID, {
+      offsetId: null,
+      minId: null,
+    });
+    const stored = await db.telegramTracks
+      .where("[accountId+peerId]")
+      .equals([ACCOUNT, PEER_ID])
+      .toArray();
+    expect(stored[0]?.modifiedTime).toBe("2025-01-01T00:00:00.000Z");
+    const scan = await db.telegramScans.get([ACCOUNT, PEER_ID]);
+    expect(scan?.datesBackfilled).toBe(true);
+    expect(view.result.current.mode).toBe("initial");
+    view.unmount();
+  });
+
   it("resumes an interrupted initial scan from the saved cursor", async () => {
     await db.telegramScans.put({
       accountId: ACCOUNT,
@@ -129,6 +187,7 @@ describe("useTelegramRootScan with the real scanner", () => {
       highestMessageId: 0,
       nextOffsetId: 50,
       updatedAt: 1,
+      datesBackfilled: false,
     });
     fetched.fetchAudioPage.mockResolvedValue({
       tracks: [],
@@ -184,6 +243,7 @@ describe("useTelegramRootScan with the real scanner", () => {
       highestMessageId: 0,
       nextOffsetId: 50,
       updatedAt: 1,
+      datesBackfilled: false,
     });
     const deferred: { resolve: ((page: unknown) => void) | null } = {
       resolve: null,

@@ -766,6 +766,7 @@ fn extract_audio_track(
         file_name,
         file_size: u64::try_from(document.size).unwrap_or(0),
         topic_id,
+        modified_time: i64::from(message.edit_date.unwrap_or(message.date)),
     })
 }
 
@@ -1326,6 +1327,7 @@ mod tests {
                 file_name: "song.mp3".to_string(),
                 file_size: 4_200_000,
                 topic_id: None,
+                modified_time: 0,
             }
         );
         assert_eq!(page.tracks[1].title, "track.flac");
@@ -1335,6 +1337,43 @@ mod tests {
         assert_eq!(page.tracks[1].file_size, 1234);
         assert_eq!(page.tracks[2].title, "empty.mp3");
         assert_eq!(page.next_offset_id, None);
+    }
+
+    #[test]
+    fn audio_track_modified_time_prefers_edit_date_else_date() {
+        let peer = "-1001234567890";
+        let audio = || {
+            Some(audio_media(
+                Some("Song"),
+                Some("Artist"),
+                10,
+                Some("s.mp3"),
+                10,
+            ))
+        };
+        let tl::enums::Message::Message(mut dated) = raw_message(601, audio()) else {
+            unreachable!("raw_message always returns a Message");
+        };
+        dated.date = 1_700_000_000;
+        let tl::enums::Message::Message(mut edited) = raw_message(602, audio()) else {
+            unreachable!("raw_message always returns a Message");
+        };
+        edited.date = 1_700_000_000;
+        edited.edit_date = Some(1_700_000_500);
+        let page = audio_page_from_messages(
+            &[
+                tl::enums::Message::Message(dated),
+                tl::enums::Message::Message(edited),
+            ],
+            peer,
+            None,
+            None,
+        );
+        assert_eq!(page.tracks.len(), 2);
+        let json = serde_json::to_value(&page).unwrap();
+        assert_eq!(json["tracks"][0]["modifiedTime"], 1_700_000_000_i64);
+        assert_eq!(json["tracks"][1]["modifiedTime"], 1_700_000_500_i64);
+        assert!(json["tracks"][0].get("modified_time").is_none());
     }
 
     #[test]

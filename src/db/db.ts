@@ -96,6 +96,12 @@ export interface TelegramTrackRow {
   indexedAt: number;
   /** Forum topic id; null/absent for non-forum channels. Added in schema v18. */
   topicId?: number | null | undefined;
+  /**
+   * ISO-8601 Telegram message modified time (edit_date if present, else date).
+   * Plain optional property with NO index, so old rows lacking it stay valid
+   * and render "—" until a rescan backfills them (no schema version bump).
+   */
+  modifiedTime?: string | undefined;
 }
 
 /** Account-scoped Telegram channel scan cursor/checkpoint (schema v17). */
@@ -106,6 +112,12 @@ export interface TelegramScanRow {
   highestMessageId: number;
   nextOffsetId: number | null;
   updatedAt: number;
+  /**
+   * True once a pass has run with modified-time extraction. Undefined on rows
+   * written before that feature, which triggers one full backfill rescan.
+   * Plain optional property with NO index (no schema version bump).
+   */
+  datesBackfilled?: boolean | undefined;
 }
 
 /** Account-scoped Telegram forum topic cache (schema v18). */
@@ -132,6 +144,8 @@ export interface TelegramTopicScanRow {
   highestMessageId: number;
   nextOffsetId: number | null;
   updatedAt: number;
+  /** Same optional backfill marker as TelegramScanRow (no schema bump). */
+  datesBackfilled?: boolean | undefined;
 }
 
 export interface PlaylistRow {

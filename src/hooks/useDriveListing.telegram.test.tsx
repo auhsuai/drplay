@@ -129,6 +129,47 @@ describe("useDriveListing telegram roots", () => {
     view.unmount();
   });
 
+  it("maps Telegram modifiedTime to the DriveItem/Track and sorts by it asc/desc", async () => {
+    await db.telegramTracks.bulkPut([
+      row(ACCOUNT_A, 1, {
+        title: "Old",
+        modifiedTime: "2024-01-01T00:00:00.000Z",
+      }),
+      row(ACCOUNT_A, 2, {
+        title: "New",
+        modifiedTime: "2025-06-01T00:00:00.000Z",
+      }),
+      row(ACCOUNT_A, 3, { title: "Undated" }),
+    ]);
+
+    const view = renderListing(ROOT_ID, "modifiedTime");
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    const asc = view.result.current.items;
+    expect(asc.map((item) => item.id)).toEqual([
+      `${PEER_ID}:3`,
+      `${PEER_ID}:1`,
+      `${PEER_ID}:2`,
+    ]);
+    const old = asc.find((item) => item.id === `${PEER_ID}:1`);
+    expect(old?.modifiedTime).toBe("2024-01-01T00:00:00.000Z");
+    expect(old?.trackInfo?.modifiedTime).toBe("2024-01-01T00:00:00.000Z");
+    expect(
+      asc.find((item) => item.id === `${PEER_ID}:3`)?.modifiedTime,
+    ).toBeUndefined();
+
+    view.rerender({ id: ROOT_ID, sort: "modifiedTime desc" });
+    await waitFor(() => {
+      expect(view.result.current.items.map((item) => item.id)).toEqual([
+        `${PEER_ID}:2`,
+        `${PEER_ID}:1`,
+        `${PEER_ID}:3`,
+      ]);
+    });
+    view.unmount();
+  });
+
   it("carries the Telegram root's public username onto each track", async () => {
     act(() => {
       useDriveStore.setState({

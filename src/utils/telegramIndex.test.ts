@@ -29,6 +29,7 @@ function track(
     fileName: `song-${String(messageId)}.mp3`,
     fileSize: 1024,
     topicId: null,
+    modifiedTime: "2025-01-01T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -115,5 +116,33 @@ describe("telegramIndex", () => {
     expect(await saveTelegramTracks(ACCOUNT_A, PEER, [])).toBe(0);
     expect(await listTelegramTracks(ACCOUNT_A, PEER)).toEqual([]);
     expect(db.telegramTracks).toBeDefined();
+  });
+
+  it("stores modifiedTime and backfills it on rescan for existing rows", async () => {
+    await saveTelegramTracks(ACCOUNT_A, PEER, [
+      track(1, { modifiedTime: null }),
+      track(2, { modifiedTime: "2024-01-01T00:00:00.000Z" }),
+    ]);
+    let rows = await listTelegramTracks(ACCOUNT_A, PEER);
+    expect(
+      rows.find((row) => row.messageId === 1)?.modifiedTime,
+    ).toBeUndefined();
+    expect(rows.find((row) => row.messageId === 2)?.modifiedTime).toBe(
+      "2024-01-01T00:00:00.000Z",
+    );
+
+    // Rescan returns the previously missing date and an edited date for row 2.
+    await saveTelegramTracks(ACCOUNT_A, PEER, [
+      track(1, { modifiedTime: "2025-02-03T04:05:06.000Z" }),
+      track(2, { modifiedTime: "2025-03-03T00:00:00.000Z" }),
+    ]);
+    rows = await listTelegramTracks(ACCOUNT_A, PEER);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.messageId === 1)?.modifiedTime).toBe(
+      "2025-02-03T04:05:06.000Z",
+    );
+    expect(rows.find((row) => row.messageId === 2)?.modifiedTime).toBe(
+      "2025-03-03T00:00:00.000Z",
+    );
   });
 });
