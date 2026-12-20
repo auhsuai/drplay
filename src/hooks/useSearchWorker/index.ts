@@ -14,13 +14,23 @@ import {
 import {
   DEBOUNCE_MS,
   ERROR_SOURCE,
-  IDENTITY_SEPARATOR,
   INVALIDATE_THROTTLE_MS,
   PRO_SYNC_COMPLETE_EVENT,
   PRO_SYNC_ERROR_EVENT,
   PRO_SYNC_PROGRESS_EVENT,
   WORKER_CRASHED_MESSAGE,
 } from "./constants";
+import {
+  buildDispatchFrame,
+  buildPostedRootIds,
+  buildRootsKey,
+  buildSearchIdentity,
+  readTruncation,
+  resolveExposedResult,
+  resolveSearchStatus,
+  resolveSearchTotalMatches,
+  resolveSearchTruncated,
+} from "./searchModel";
 import type {
   InFlightRequest,
   SearchExecutor,
@@ -31,29 +41,6 @@ import type {
 
 export type { SearchQueryContext } from "../../search/search.worker";
 export type { SearchExecutor, SearchStatus } from "./types";
-
-// Cap bookkeeping off the wire, validated here so a malformed frame can never
-// reach the view. Fail closed: an absent, wrong-typed, non-finite or negative
-// `totalMatches` is DROPPED (treated as "unknown"), and `truncated` is only
-// ever true when the frame explicitly said so for a usable count. Old frames
-// therefore read exactly like "not truncated" instead of throwing.
-function readTruncation(response: {
-  totalMatches?: unknown;
-  truncated?: unknown;
-}): { totalMatches: number | undefined; truncated: boolean } {
-  const raw = response.totalMatches;
-  const totalMatches =
-    typeof raw === "number" &&
-    Number.isFinite(raw) &&
-    raw >= 0 &&
-    Number.isInteger(raw)
-      ? raw
-      : undefined;
-  return {
-    totalMatches,
-    truncated: totalMatches !== undefined && response.truncated === true,
-  };
-}
 
 // `new Worker` can throw synchronously (WHATWG HTML: SyntaxError on a bad URL,
 // SecurityError on a blocked script) — log and let the caller fall back to the
@@ -280,20 +267,20 @@ export function useSearchWorker(
   const accountEmail = useActiveAccountId();
 
   const rootsKey = useMemo(
-    () => [...context.rootIds].sort().join(IDENTITY_SEPARATOR),
+    () => buildRootsKey(context.rootIds),
     [context.rootIds],
   );
   const identity = useMemo(
     () =>
-      [
+      buildSearchIdentity(
         query,
         accountEmail,
         rootsKey,
         context.mode,
-        context.currentFolderId ?? "",
+        context.currentFolderId,
         context.sortField,
         context.sortDir,
-      ].join(IDENTITY_SEPARATOR),
+      ),
     [
       query,
       accountEmail,
@@ -560,8 +547,7 @@ export function useSearchWorker(
   // caller that builds the array inline on every render must not make the
   // dispatch effect re-fire (that would bump the requestId per render forever).
   const postedRootIds = useMemo(
-    () =>
-      rootsKey === "" ? [] : rootsKey.split(IDENTITY_SEPARATOR).filter(Boolean),
+    () => buildPostedRootIds(rootsKey),
     [rootsKey],
   );
 
@@ -569,22 +555,17 @@ export function useSearchWorker(
   // dispatch effect depends on ONE stable object instead of reaching into
   // `context` (which callers re-create per render).
   const dispatchFrame = useMemo(
-    () => ({
-      query,
-      limit,
-      // Same value the identity above uses, so the index scope and the result
-      // identity can never disagree about the owner.
-      userEmail: accountEmail,
-      context: {
-        mode: context.mode,
-        rootIds: postedRootIds,
-        ...(context.currentFolderId !== undefined
-          ? { currentFolderId: context.currentFolderId }
-          : {}),
-        sortField: context.sortField,
-        sortDir: context.sortDir,
-      },
-    }),
+    () =>
+      buildDispatchFrame(
+        query,
+        limit,
+        accountEmail,
+        context.mode,
+        context.currentFolderId,
+        context.sortField,
+        context.sortDir,
+        postedRootIds,
+      ),
     [
       query,
       limit,
@@ -661,29 +642,22 @@ export function useSearchWorker(
   // visible only while it belongs to BOTH the identity and the epoch being
   // rendered, so a stale frame's counts are structurally unable to reach the
   // view.
-  const exposed =
-    result !== null &&
-    result.identity === identity &&
-    result.epoch === epochForRender
-      ? result
-      : null;
+  const exposed = resolveExposedResult(result, identity, epochForRender);
   const hits = exposed?.hits ?? [];
   // An empty query has no result set at all, so it reports no cap bookkeeping
   // either (the normal listing is not a search result).
-  const totalMatches = query.trim() === "" ? undefined : exposed?.totalMatches;
-  const truncated = query.trim() === "" ? false : exposed?.truncated === true;
+  const totalMatches = resolveSearchTotalMatches(query, exposed);
+  const truncated = resolveSearchTruncated(query, exposed);
   // Status uses the SAME identity+epoch exposure predicate as `hits`: a
   // settlement only counts for the lifecycle being rendered, so a response
   // that answers an older request can never end the current one's pending
   // state. A non-empty query with no matching settlement reads "pending".
-  const status: SearchStatus =
-    query.trim() === ""
-      ? "idle"
-      : settled !== null &&
-          settled.identity === identity &&
-          settled.epoch === epochForRender
-        ? settled.status
-        : "pending";
+  const status: SearchStatus = resolveSearchStatus(
+    query,
+    settled,
+    identity,
+    epochForRender,
+  );
   return {
     hits: query.trim() === "" ? [] : hits,
     status,
