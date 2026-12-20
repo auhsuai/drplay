@@ -1,15 +1,34 @@
 import { useAuthStore } from "../store/authStore";
 import { isGoogleAccountId, isTelegramAccountId } from "./accountIds";
-import { DEFAULT_USER_EMAIL, getCurrentUserEmail } from "./storageKeys";
+import {
+  ACTIVE_ACCOUNT_KEY,
+  DEFAULT_USER_EMAIL,
+  getCurrentUserEmail,
+  safeLocalStorageGet,
+} from "./storageKeys";
+
+function readStoredActiveAccountId(): string | null {
+  const raw = safeLocalStorageGet(
+    ACTIVE_ACCOUNT_KEY,
+    "active-account-read",
+    "activeAccount",
+  );
+  if (raw === null) return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
 
 /**
  * Active library account id: the auth store's activeAccountId (Google email
- * or `telegram:<id>`), falling back to the stored Google email for legacy
- * sessions/tests, then the "default" sentinel.
+ * or `telegram:<id>`), then the persisted active account for the pre-hydration
+ * window, then the stored Google email for legacy sessions/tests, then the
+ * "default" sentinel.
  */
 export function getActiveAccountId(): string {
   const active = useAuthStore.getState().activeAccountId;
   if (active !== null && active.trim().length > 0) return active;
+  const storedActive = readStoredActiveAccountId();
+  if (storedActive !== null) return storedActive;
   const email = getCurrentUserEmail();
   if (
     email !== DEFAULT_USER_EMAIL &&

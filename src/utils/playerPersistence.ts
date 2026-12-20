@@ -52,26 +52,29 @@ type Decoded<T> = { ok: true; value: T } | { ok: false; reason: string };
 // account's scoped keys would resolve unscoped at clear time and survive.
 let lastScopedEmail: string | null = null;
 
-function resolveAccountEmail(): string | null {
-  const accountId = getActiveAccountId();
+function resolveAccountEmail(accountIdOverride?: string): string | null {
+  const accountId =
+    accountIdOverride !== undefined
+      ? accountIdOverride.trim()
+      : getActiveAccountId();
   if (!accountId || accountId === DEFAULT_USER_EMAIL) return null;
   return accountId;
 }
 
-function scopedKey(base: string): string {
-  const accountId = resolveAccountEmail();
+function scopedKey(base: string, accountIdOverride?: string): string {
+  const accountId = resolveAccountEmail(accountIdOverride);
   if (!accountId) return base;
   lastScopedEmail = accountId;
   return `${base}::${accountId}`;
 }
 
-function scopedThenLegacy(base: string): string[] {
-  const scoped = scopedKey(base);
+function scopedThenLegacy(base: string, accountIdOverride?: string): string[] {
+  const scoped = scopedKey(base, accountIdOverride);
   // Pre-login the scoped key IS the legacy key — never read one slot twice.
   if (scoped === base) return [base];
   // Legacy unscoped data belongs to the Google/default upgrade path; a Telegram
   // account must never inherit it.
-  const accountId = resolveAccountEmail();
+  const accountId = resolveAccountEmail(accountIdOverride);
   return isTelegramAccountId(accountId) ? [scoped] : [scoped, base];
 }
 
@@ -182,14 +185,19 @@ function decodePlayMode(raw: unknown): Decoded<PlayMode> {
  * logged and skipped; storage access errors (localStorage SecurityError,
  * kv failure) propagate to the caller's own error handling.
  */
-export async function readSession(): Promise<StoredPlayerSession | undefined> {
-  const scoped = scopedKey(PLAYER_PERSISTENCE_KEYS.session);
+export async function readSession(
+  accountId?: string,
+): Promise<StoredPlayerSession | undefined> {
+  const scoped = scopedKey(PLAYER_PERSISTENCE_KEYS.session, accountId);
   const legacy = PLAYER_PERSISTENCE_KEYS.session;
   const steps: Array<{ storage: "localStorage" | "kv"; key: string }> = [
     { storage: "localStorage", key: scoped },
     { storage: "kv", key: scoped },
   ];
-  if (scoped !== legacy && !isTelegramAccountId(resolveAccountEmail())) {
+  if (
+    scoped !== legacy &&
+    !isTelegramAccountId(resolveAccountEmail(accountId))
+  ) {
     steps.push(
       { storage: "localStorage", key: legacy },
       { storage: "kv", key: legacy },
@@ -220,8 +228,13 @@ export async function readSession(): Promise<StoredPlayerSession | undefined> {
   return undefined;
 }
 
-export async function readQueue(): Promise<Track[] | undefined> {
-  for (const key of scopedThenLegacy(PLAYER_PERSISTENCE_KEYS.queue)) {
+export async function readQueue(
+  accountId?: string,
+): Promise<Track[] | undefined> {
+  for (const key of scopedThenLegacy(
+    PLAYER_PERSISTENCE_KEYS.queue,
+    accountId,
+  )) {
     const raw = await kvGet(key);
     if (raw === undefined || raw === null) continue;
     const decoded = decodeQueue(raw);
@@ -234,8 +247,13 @@ export async function readQueue(): Promise<Track[] | undefined> {
   return undefined;
 }
 
-export async function readPlayMode(): Promise<PlayMode | undefined> {
-  for (const key of scopedThenLegacy(PLAYER_PERSISTENCE_KEYS.playMode)) {
+export async function readPlayMode(
+  accountId?: string,
+): Promise<PlayMode | undefined> {
+  for (const key of scopedThenLegacy(
+    PLAYER_PERSISTENCE_KEYS.playMode,
+    accountId,
+  )) {
     const raw = await kvGet(key);
     if (raw === undefined || raw === null) continue;
     const decoded = decodePlayMode(raw);
@@ -249,24 +267,33 @@ export async function readPlayMode(): Promise<PlayMode | undefined> {
 }
 
 /** Throws on localStorage failure — the caller owns save-failure logging. */
-export function writeSession(session: StoredPlayerSession): void {
+export function writeSession(
+  session: StoredPlayerSession,
+  accountId?: string,
+): void {
   localStorage.setItem(
-    scopedKey(PLAYER_PERSISTENCE_KEYS.session),
+    scopedKey(PLAYER_PERSISTENCE_KEYS.session, accountId),
     JSON.stringify({ v: PAYLOAD_VERSION, ...session }),
   );
 }
 
 /** Rejects on kv failure — the caller owns save-failure logging. */
-export async function writeQueue(queue: Track[]): Promise<void> {
-  await kvSet(scopedKey(PLAYER_PERSISTENCE_KEYS.queue), {
+export async function writeQueue(
+  queue: Track[],
+  accountId?: string,
+): Promise<void> {
+  await kvSet(scopedKey(PLAYER_PERSISTENCE_KEYS.queue, accountId), {
     v: PAYLOAD_VERSION,
     tracks: queue,
   });
 }
 
 /** Rejects on kv failure — the caller owns save-failure logging. */
-export async function writePlayMode(mode: PlayMode): Promise<void> {
-  await kvSet(scopedKey(PLAYER_PERSISTENCE_KEYS.playMode), {
+export async function writePlayMode(
+  mode: PlayMode,
+  accountId?: string,
+): Promise<void> {
+  await kvSet(scopedKey(PLAYER_PERSISTENCE_KEYS.playMode, accountId), {
     v: PAYLOAD_VERSION,
     mode,
   });

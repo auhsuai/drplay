@@ -30,7 +30,7 @@ import {
   writeQueue,
   writeSession,
 } from "./playerPersistence";
-import { USER_EMAIL_KEY } from "./storageKeys";
+import { ACTIVE_ACCOUNT_KEY, USER_EMAIL_KEY } from "./storageKeys";
 import { useAuthStore } from "../store/authStore";
 import type { Track } from "../types";
 
@@ -146,6 +146,76 @@ describe("playerPersistence active account id scope (Telegram)", () => {
       tracks: [makeTrack("tg1")],
     });
     expect(localStorage.getItem(`${SESSION_KEY}::${ALICE}`)).toBeNull();
+  });
+});
+
+describe("playerPersistence persisted active account before auth hydration", () => {
+  it("reads the persisted active account's scope, not the stale Google email fallback", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    localStorage.setItem(ACTIVE_ACCOUNT_KEY, "telegram:42");
+    localStorage.setItem(
+      `${SESSION_KEY}::${ALICE}`,
+      JSON.stringify({
+        v: 2,
+        track: makeTrack("google-stale"),
+        time: 1,
+        duration: 10,
+      }),
+    );
+    kvStore.set(`${QUEUE_KEY}::${ALICE}`, {
+      v: 2,
+      tracks: [makeTrack("google-stale")],
+    });
+    kvStore.set(`${PLAY_MODE_KEY}::${ALICE}`, { v: 2, mode: "shuffle" });
+    localStorage.setItem(
+      `${SESSION_KEY}::telegram:42`,
+      JSON.stringify({
+        v: 2,
+        track: makeTrack("tg-latest"),
+        time: 33,
+        duration: 180,
+      }),
+    );
+    kvStore.set(`${QUEUE_KEY}::telegram:42`, {
+      v: 2,
+      tracks: [makeTrack("tg-latest")],
+    });
+    kvStore.set(`${PLAY_MODE_KEY}::telegram:42`, { v: 2, mode: "repeat-all" });
+
+    expect((await readSession())?.track?.id).toBe("tg-latest");
+    expect((await readQueue())?.map((t) => t.id)).toEqual(["tg-latest"]);
+    expect(await readPlayMode()).toBe("repeat-all");
+  });
+
+  it("a Telegram active account with no saved state never falls back to the stale Google/legacy session", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    localStorage.setItem(ACTIVE_ACCOUNT_KEY, "telegram:42");
+    localStorage.setItem(
+      `${SESSION_KEY}::${ALICE}`,
+      JSON.stringify({
+        v: 2,
+        track: makeTrack("google-stale"),
+        time: 1,
+        duration: 10,
+      }),
+    );
+    kvStore.set(`${QUEUE_KEY}::${ALICE}`, {
+      v: 2,
+      tracks: [makeTrack("google-stale")],
+    });
+    kvStore.set(`${PLAY_MODE_KEY}::${ALICE}`, { v: 2, mode: "shuffle" });
+    localStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({
+        track: makeTrack("legacy-stale"),
+        time: 2,
+        duration: 20,
+      }),
+    );
+
+    expect(await readSession()).toBeUndefined();
+    expect(await readQueue()).toBeUndefined();
+    expect(await readPlayMode()).toBeUndefined();
   });
 });
 
