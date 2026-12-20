@@ -5,3 +5,12 @@ export interface ProxyErrorRecord {
   fileId: string;
   status: number;
 }
+
+/** What the armed video-output watchdog belongs to: the track + load attempt
+ *  + session epoch it was armed for. Fire-time checks compare against these
+ *  so a superseded load can never retry/fail the track that replaced it. */
+export interface VideoOutputWatchdogArmed {
+  trackId: string;
+  attempt: number;
+  epoch: number;
+}
