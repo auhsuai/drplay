@@ -1,6 +1,6 @@
 import { parseBuffer, parseFromTokenizer } from "music-metadata";
 import type { IAudioMetadata } from "music-metadata";
-import { captureError } from "../errorLog";
+import { captureError } from "../../errorLog";
 import {
   BudgetExceededError,
   DriveRangeTokenizer,
@@ -11,21 +11,21 @@ import {
   RangeFetchNetworkError,
   RangeNotSupportedError,
   type RangeFetchPriority,
-} from "../driveRangeTokenizer";
+} from "../../driveRangeTokenizer";
 import {
   detectFormat,
   walkMp4TopBoxes,
   mpegCbrDurationFromSize,
   type AudioFormat,
-} from "../audioFormat";
-import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../mediaKind";
+} from "../../audioFormat";
+import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../../mediaKind";
 import {
   cacheTrackMetadata,
   classifyMetaError,
   getMemCacheEntry,
   mergeFullPicture,
   setMetadataCache,
-} from "./cache";
+} from "../cache";
 import {
   FALLBACK_AUDIO_FILENAME,
   HEAD_TAG_FETCH_BYTES,
@@ -36,34 +36,34 @@ import {
   REAL_METADATA_VERSION,
   TAG_BUDGET_MAX,
   UNKNOWN_ARTIST,
-} from "./constants";
-import { processCovers } from "./cover";
-import { refreshAccessTokenOnce, waitForSwTokenPush } from "./authRecovery";
+} from "../constants";
+import { processCovers } from "../cover";
+import { refreshAccessTokenOnce, waitForSwTokenPush } from "../authRecovery";
 import type {
   CachedMetadata,
   MetadataFetchPriority,
   MetadataOutcome,
-} from "./types";
+} from "../types";
 import {
   hasEmbeddedDurationTag,
   logMetaWarn,
   makePlaceholder,
   stripExtension,
-} from "./pipelineHelpers";
+} from "../pipelineHelpers";
 import {
   clearNetworkCooldownFor,
   networkCooldownUntil,
   setNetworkCooldown,
-} from "./cooldown";
-import { readCachedEntry } from "./parse";
-import { isMetadataFetchEnabled } from "./settings";
+} from "../cooldown";
+import { readCachedEntry } from "../parse";
+import { isMetadataFetchEnabled } from "../settings";
 import {
   prefetchAndScanM4aTail,
   prefetchFlacPictureRemainder,
   prefetchM4aTailRange,
   prepareMp3Tokenizer,
-} from "./prefetch";
-import { fetchWholeFileBytes, FULL_GET_MAX_BYTES } from "./wholeFileBytes";
+} from "../prefetch";
+import { fetchWholeFileBytes, FULL_GET_MAX_BYTES } from "../wholeFileBytes";
 
 /**
  * Maps a thrown pipeline error to the explicit lifecycle outcome.
