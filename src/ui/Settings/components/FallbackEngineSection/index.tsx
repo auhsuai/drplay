@@ -3,13 +3,13 @@ import { CheckCircle2, CircleAlert, Cpu, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
-import { captureError } from "../../../utils/errorLog";
+import { showErrorToast, showSuccessToast } from "../../../../utils/simpleToast";
+import { captureError } from "../../../../utils/errorLog";
 import {
   SETTINGS_GROUP_CLASS,
   SETTINGS_ROW_CLASS,
   SettingsGroupHeader,
-} from "./SettingsGroupHeader";
+} from "../SettingsGroupHeader";
 
 // Optional mpv.exe fallback engine (Slice 5). The engine is NEVER required:
 // libmpv is the primary engine and this section only manages the on-disk

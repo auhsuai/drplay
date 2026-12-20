@@ -25,10 +25,10 @@ import {
   cleanup,
   act,
 } from "@testing-library/react";
-import { FallbackEngineSection } from "./FallbackEngineSection";
-import { SettingsTab } from "../SettingsTab";
-import type { ThemeType } from "../../../hooks/useTheme";
-import en from "../../../locales/en/translation.json";
+import { FallbackEngineSection } from "./index";
+import { SettingsTab } from "../../SettingsTab";
+import type { ThemeType } from "../../../../hooks/useTheme";
+import en from "../../../../locales/en/translation.json";
 
 // react-i18next has no initialized instance in the node test env (i18n.ts
 // touches localStorage at import time), so stub useTranslation to resolve
@@ -96,24 +96,24 @@ const toastMocks = vi.hoisted(() => ({
   showErrorToast: vi.fn(),
   showSuccessToast: vi.fn(),
 }));
-vi.mock("../../../utils/simpleToast", () => ({
+vi.mock("../../../../utils/simpleToast", () => ({
   showErrorToast: toastMocks.showErrorToast,
   showSuccessToast: toastMocks.showSuccessToast,
 }));
 
 const errorMocks = vi.hoisted(() => ({ captureError: vi.fn() }));
-vi.mock("../../../utils/errorLog", () => ({
+vi.mock("../../../../utils/errorLog", () => ({
   captureError: errorMocks.captureError,
 }));
 
 // SettingsTab pulls these in; stub the heavy/irrelevant ones so the
 // integration test mounts the real FallbackEngineSection only.
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
-vi.mock("../../../utils/downloadPath", () => ({
+vi.mock("../../../../utils/downloadPath", () => ({
   getEffectiveDownloadPath: vi.fn().mockResolvedValue(""),
   setCustomDownloadPath: vi.fn(),
 }));
-vi.mock("../../../utils/cache", () => ({
+vi.mock("../../../../utils/cache", () => ({
   clearAppCache: vi.fn(),
   getCacheSizes: vi.fn().mockResolvedValue([]),
   getFallbackEngineSize: vi.fn().mockResolvedValue(null),
@@ -126,12 +126,12 @@ vi.mock("../../../utils/cache", () => ({
     prefetch: "Preloaded data",
   },
 }));
-vi.mock("../components/LanguageDropdown", () => ({
+vi.mock("../../components/LanguageDropdown", () => ({
   LanguageDropdown: () => null,
 }));
-vi.mock("../components/ThemeDropdown", () => ({ ThemeDropdown: () => null }));
-vi.mock("../components/CreditsSection", () => ({ CreditsSection: () => null }));
-vi.mock("../components/ErrorLogSection", () => ({
+vi.mock("../../components/ThemeDropdown", () => ({ ThemeDropdown: () => null }));
+vi.mock("../../components/CreditsSection", () => ({ CreditsSection: () => null }));
+vi.mock("../../components/ErrorLogSection", () => ({
   ErrorLogSection: () => null,
 }));
 
