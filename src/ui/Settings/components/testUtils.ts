@@ -1,8 +1,10 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import type { ComponentProps } from "react";
 import { expect, vi } from "vitest";
 import { AccountConnectionsSection } from "./AccountConnectionsSection";
+import { ShortcutsSection } from "./ShortcutsSection";
+import { PLAYER_COMMAND_IDS } from "../../../player/commands/ids";
 import { useAuthStore } from "../../../store/authStore";
 import en from "../../../locales/en/translation.json";
 
@@ -82,4 +84,54 @@ export function expectNotConnectedStatus(row: HTMLElement, title: string): void 
   expect(statusNode.textContent).toBe("Not connected");
   expect(titleNode.parentElement).toBe(statusNode.parentElement);
   expect(within(row).queryByText(/^Connected$/)).toBeNull();
+}
+
+export const {
+  PLAYER_PLAY_PAUSE,
+  PLAYER_NEXT,
+  PLAYER_QUEUE_TOGGLE,
+  PLAYER_PLAYMODE_CYCLE,
+  PLAYER_PIP_TOGGLE,
+  PLAYER_MUTE,
+  LIBRARY_NEW_FOLDER,
+  LIBRARY_PAGE_PREV,
+  LIBRARY_PAGE_NEXT,
+} = PLAYER_COMMAND_IDS;
+
+/** The row for one command, so per-row assertions never hit a neighbour. */
+export function rowOf(id: string): HTMLElement {
+  return screen.getByTestId(`shortcut-row-${id}`);
+}
+
+/**
+ * Renders the section fully expanded: the section panel AND every group.
+ *
+ * Two levels ship collapsed (the section toggle keeps the closed page at one
+ * row; the group toggles keep forty commands navigable once it is open), so a
+ * bare render shows nothing. Every pre-existing assertion here is about row
+ * behaviour, so they open everything first; the two disclosures have their own
+ * dedicated tests.
+ */
+export function renderShortcutsSection(): ReturnType<typeof render> {
+  const result = render(createElement(ShortcutsSection));
+  const sectionToggle = screen.getByTestId("shortcuts-section-toggle");
+  if (sectionToggle.getAttribute("aria-expanded") === "false") {
+    fireEvent.click(sectionToggle);
+  }
+  for (const groupToggle of screen.getAllByTestId(/^shortcut-group-toggle-/)) {
+    if (groupToggle.getAttribute("aria-expanded") === "false") {
+      fireEvent.click(groupToggle);
+    }
+  }
+  return result;
+}
+
+export function removeButtonsOf(id: string): HTMLElement[] {
+  return within(rowOf(id)).queryAllByRole("button", {
+    name: en.shortcuts.remove_slot,
+  });
+}
+
+export function recordingStatus(): string {
+  return screen.getByTestId("shortcut-recording-status").textContent ?? "";
 }
