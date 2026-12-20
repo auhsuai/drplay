@@ -12,6 +12,8 @@ import {
 import type { ThemeType } from "../../hooks/useTheme";
 import { SettingsTab } from "./SettingsTab";
 import en from "../../locales/en/translation.json";
+import viLocale from "../../locales/vi/translation.json";
+import { useAuthStore } from "../../store/authStore";
 import { clearAppCache, getCacheSizes } from "../../utils/cache";
 import { open } from "@tauri-apps/plugin-dialog";
 
@@ -880,5 +882,74 @@ describe("SettingsTab groups", () => {
     render(<SettingsTab {...baseProps} />);
 
     expect(screen.queryByText("Preferences")).toBeNull();
+  });
+});
+
+describe("SettingsTab root folder label and change-folder action", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    getEffectiveDownloadPath.mockReset();
+    getEffectiveDownloadPath.mockResolvedValue("");
+    captureErrorMocks.captureError.mockReset();
+    useAuthStore.setState({
+      activeAccountId: null,
+      googleConnected: false,
+      telegramConnected: false,
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+    useAuthStore.setState({
+      activeAccountId: null,
+      googleConnected: false,
+      telegramConnected: false,
+    });
+  });
+
+  it("shows the neutral Root folder label and Change folder button for both active libraries", () => {
+    const setShowFolderSelection = vi.fn();
+    for (const active of ["g@example.com", "telegram:42"]) {
+      useAuthStore.setState({ activeAccountId: active });
+      render(
+        <SettingsTab
+          {...baseProps}
+          setShowFolderSelection={setShowFolderSelection}
+        />,
+      );
+
+      const library = document.querySelector<HTMLElement>(
+        '[data-settings-group="library"]',
+      );
+      expect(library).toBeTruthy();
+      const libraryGroup = library as HTMLElement;
+      expect(within(libraryGroup).getByText("Root folder")).toBeTruthy();
+      expect(
+        within(libraryGroup).queryByText("Google Drive folder"),
+      ).toBeNull();
+      expect(within(libraryGroup).queryByText("Telegram channels")).toBeNull();
+      expect(within(libraryGroup).queryByText("Thư mục gốc")).toBeNull();
+
+      const changeButton = within(libraryGroup).getByRole("button", {
+        name: "Change folder",
+      });
+      expect(changeButton.className).toBe(
+        "px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-all transform active:scale-95 shadow-sm border border-transparent flex items-center gap-2",
+      );
+      fireEvent.click(changeButton);
+      expect(setShowFolderSelection).toHaveBeenLastCalledWith(true);
+      cleanup();
+    }
+    expect(setShowFolderSelection).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps en/vi parity for the neutral root-folder label and Change folder", () => {
+    expect(en.settings.root_folder).toBe("Root folder");
+    expect(viLocale.settings.root_folder).toBe("Thư mục gốc");
+    expect(en.settings.change_folder).toBe("Change folder");
+    expect(viLocale.settings.change_folder).toBe("Đổi thư mục");
+    expect("google_drive_folder" in en.settings).toBe(false);
+    expect("google_drive_folder" in viLocale.settings).toBe(false);
   });
 });

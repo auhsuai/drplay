@@ -155,7 +155,7 @@ export function SettingsTab({
                 </div>
                 <div>
                   <p className="text-base font-semibold text-gray-900 dark:text-gray-100">
-                    {t("settings.google_drive_folder")}
+                    {t("settings.root_folder")}
                   </p>
                 </div>
               </div>

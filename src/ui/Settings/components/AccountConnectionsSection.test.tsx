@@ -618,8 +618,9 @@ describe("AccountConnectionsSection", () => {
       expect(useButtonClasses).toContain(token);
     }
     expect(useButton.className).toBe(
-      "px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-all transform active:scale-95 shadow-sm border border-transparent flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed",
+      "px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-all transform active:scale-95 shadow-sm border border-transparent flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed w-full justify-center whitespace-nowrap",
     );
+    expect(useButtonClasses).toContain("w-full");
 
     const activeLabel = within(googleRow()).getByText(
       en.settings.account.active_library,
@@ -644,6 +645,148 @@ describe("AccountConnectionsSection", () => {
     await waitFor(() => {
       expect(props.onDisconnectGoogle).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("aligns both rows in one fixed-width right-aligned action column with a shared disconnect column and equal row height", () => {
+    resetStore({
+      googleConnected: true,
+      googleProfile,
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: testTelegramProfile,
+      activeAccountId: "g@example.com",
+    });
+    renderSection();
+
+    const rows = [googleRow(), telegramRow()];
+    const expectedRowClass =
+      "flex items-center justify-between gap-4 px-3 min-h-[60px]";
+    const expectedRowActionsClass = "flex items-center gap-2 shrink-0";
+    const expectedActionColumnClass =
+      "flex w-40 shrink-0 items-center justify-end";
+    const expectedDisconnectSlotClass =
+      "flex w-8 shrink-0 items-center justify-end";
+
+    for (const row of rows) {
+      expect(row.className).toBe(expectedRowClass);
+      expect(row.className.split(" ")).toContain("min-h-[60px]");
+
+      const rowActions = within(row).getByTestId("account-row-actions");
+      expect(row.lastElementChild).toBe(rowActions);
+      expect(rowActions.className).toBe(expectedRowActionsClass);
+
+      const actionColumn = within(rowActions).getByTestId(
+        "account-action-column",
+      );
+      const disconnectSlot = within(rowActions).getByTestId(
+        "account-disconnect-slot",
+      );
+      expect(rowActions.firstElementChild).toBe(actionColumn);
+      expect(rowActions.lastElementChild).toBe(disconnectSlot);
+      expect(actionColumn.className).toBe(expectedActionColumnClass);
+      expect(actionColumn.className.split(" ")).toContain("w-40");
+      expect(actionColumn.className.split(" ")).toContain("justify-end");
+      expect(disconnectSlot.className).toBe(expectedDisconnectSlotClass);
+      expect(
+        within(disconnectSlot).queryByRole("button", {
+          name: en.sidebar.log_out,
+        }),
+      ).not.toBeNull();
+    }
+
+    expect(googleRow().className).toBe(telegramRow().className);
+    const googleAction = within(
+      within(googleRow()).getByTestId("account-action-column"),
+    );
+    const telegramAction = within(
+      within(telegramRow()).getByTestId("account-action-column"),
+    );
+    const googleLabel = googleAction.getByText(
+      en.settings.account.active_library,
+    );
+    const useButton = telegramAction.getByRole("button", {
+      name: en.settings.account.use_this_library,
+    });
+    expect(googleLabel).toBeTruthy();
+    // The fixed-width action column and the Use this library button share
+    // the same explicit width contract (button fills the w-40 column).
+    const actionClass = within(googleRow())
+      .getByTestId("account-action-column")
+      .className.split(" ");
+    expect(actionClass).toContain("w-40");
+    expect(useButton.className.split(" ")).toContain("w-full");
+  });
+
+  it("keeps the same action and disconnect columns in place when switching the active library", () => {
+    resetStore({
+      googleConnected: true,
+      googleProfile,
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: testTelegramProfile,
+      activeAccountId: "g@example.com",
+    });
+    const onSwitchActiveAccount = vi.fn((accountId: string) => {
+      useAuthStore.setState({ activeAccountId: accountId });
+      return true;
+    });
+    renderSection({ onSwitchActiveAccount });
+
+    const snapshot = () =>
+      [googleRow(), telegramRow()].map((row) => {
+        const rowActions = within(row).getByTestId("account-row-actions");
+        const actionColumn = within(rowActions).getByTestId(
+          "account-action-column",
+        );
+        const disconnectSlot = within(rowActions).getByTestId(
+          "account-disconnect-slot",
+        );
+        return {
+          rowClass: row.className,
+          rowActionsClass: rowActions.className,
+          actionClass: actionColumn.className,
+          disconnectClass: disconnectSlot.className,
+          rowActionsChildren: Array.from(rowActions.children).map((child) =>
+            child.getAttribute("data-testid"),
+          ),
+          rowLastChildIsRowActions: row.lastElementChild === rowActions,
+          signOutInDisconnectSlot:
+            within(disconnectSlot).queryByRole("button", {
+              name: en.sidebar.log_out,
+            }) !== null,
+        };
+      });
+
+    const before = snapshot();
+    fireEvent.click(
+      within(telegramRow()).getByRole("button", {
+        name: en.settings.account.use_this_library,
+      }),
+    );
+    expect(onSwitchActiveAccount).toHaveBeenCalledWith("telegram:42");
+    const after = snapshot();
+
+    expect(after).toEqual(before);
+    for (const entry of after) {
+      expect(entry.rowActionsChildren).toEqual([
+        "account-action-column",
+        "account-disconnect-slot",
+      ]);
+      expect(entry.rowLastChildIsRowActions).toBe(true);
+      expect(entry.signOutInDisconnectSlot).toBe(true);
+    }
+    expect(
+      within(
+        within(telegramRow()).getByTestId("account-action-column"),
+      ).getByText(en.settings.account.active_library),
+    ).toBeTruthy();
+    expect(
+      within(
+        within(googleRow()).getByTestId("account-action-column"),
+      ).getByRole("button", {
+        name: en.settings.account.use_this_library,
+      }),
+    ).toBeTruthy();
   });
 
   it("reports a failed active-library switch", () => {

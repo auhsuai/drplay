@@ -1216,6 +1216,93 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(sourceTypePicker()).toBeTruthy();
   });
 
+  it("(33b) active Telegram changes the folder through the Telegram channel dialog and commits the Telegram root", async () => {
+    useAuthStore.setState({
+      googleConnected: true,
+      telegramConnected: true,
+      activeAccountId: "telegram:42",
+    });
+    renderFlow({
+      token: "tok",
+      currentRoots: [
+        {
+          id: "telegram--1001",
+          name: "Existing Channel",
+          source: "telegram",
+          telegramPeerId: "-1001",
+        },
+      ],
+      onCancel,
+    });
+    enterEditMode();
+
+    fireEvent.click(slotButton(1));
+    expect(sourceCard("google").getAttribute("aria-disabled")).toBe("true");
+    expect(sourceCard("shared").getAttribute("aria-disabled")).toBe("true");
+    expect(sourceCard("telegram").getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(sourceCard("telegram"));
+    expect(screen.queryByTestId("picker-stub")).toBeNull();
+    expect(screen.getByTestId("telegram-dialog-stub")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "telegram-confirm" }));
+    expect(screen.getByText("My Channel")).toBeTruthy();
+    fireEvent.click(flowConfirmButton() as HTMLElement);
+    const dialog = screen.getByRole("dialog", {
+      name: enText.confirm_root_title,
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: enText.confirm }),
+    );
+
+    await waitFor(() => {
+      expect(onCommit).toHaveBeenCalledTimes(1);
+    });
+    expect(onCommit).toHaveBeenCalledWith([
+      {
+        id: "telegram--1001",
+        name: "My Channel",
+        source: "telegram",
+        telegramPeerId: "-1001",
+      },
+    ]);
+  });
+
+  it("(33c) active Google changes the folder through the Drive picker and commits the Drive root", async () => {
+    useAuthStore.setState({
+      googleConnected: true,
+      telegramConnected: true,
+      activeAccountId: "g@example.com",
+    });
+    renderFlow({
+      token: "tok",
+      currentRoots: [
+        { id: "google-root-1", name: "Drive Root", source: "google" },
+      ],
+      onCancel,
+    });
+    enterEditMode();
+
+    fireEvent.click(slotButton(1));
+    expect(sourceCard("google").getAttribute("aria-disabled")).toBeNull();
+    fireEvent.click(sourceCard("google"));
+    expect(screen.getByTestId("picker-stub")).toBeTruthy();
+    expect(screen.queryByTestId("telegram-dialog-stub")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "pick-id-2" }));
+    expect(screen.getByText("Beta")).toBeTruthy();
+    fireEvent.click(flowConfirmButton() as HTMLElement);
+    const dialog = screen.getByRole("dialog", {
+      name: enText.confirm_root_title,
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: enText.confirm }),
+    );
+
+    await waitFor(() => {
+      expect(onCommit).toHaveBeenCalledTimes(1);
+    });
+    expect(onCommit).toHaveBeenCalledWith([{ id: "id-2", name: "Beta" }]);
+  });
+
   it("(34) Telegram card stays disabled when Telegram is not connected", () => {
     useAuthStore.setState({
       googleConnected: true,

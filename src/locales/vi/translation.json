@@ -555,7 +555,7 @@
     "vietnamese": "Tiếng Việt",
     "music_library": "Thư viện nhạc",
     "music_library_desc": "Nơi lưu nhạc và việc lấy thông tin bài hát.",
-    "google_drive_folder": "Thư mục trên Google Drive",
+    "root_folder": "Thư mục gốc",
     "change_folder": "Đổi thư mục",
     "config_sync_unsaved": "Đã lưu trên thiết bị này nhưng chưa đồng bộ lên Google Drive.",
     "config_sync_retry": "Đồng bộ lại",

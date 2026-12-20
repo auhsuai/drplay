@@ -27,6 +27,14 @@ const SIGN_OUT_BUTTON_CLASS =
   "p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors shrink-0";
 const ACTIVE_LIBRARY_LABEL_CLASS =
   "text-sm font-semibold text-brand-text whitespace-nowrap";
+const SWITCH_BUTTON_CLASS = `${PRIMARY_BUTTON_CLASS} w-full justify-center whitespace-nowrap`;
+const ACCOUNT_ROW_CLASS = `${SETTINGS_ROW_CLASS} min-h-[60px]`;
+const ROW_ACTIONS_CLASS = "flex items-center gap-2 shrink-0";
+// Fixed width shared by the column and the Use this library button (w-full):
+// Active library right-aligns to the same right edge, and the disconnect slot
+// stays a separate fixed column so the icons line up across both rows.
+const ACTION_COLUMN_CLASS = "flex w-40 shrink-0 items-center justify-end";
+const DISCONNECT_SLOT_CLASS = "flex w-8 shrink-0 items-center justify-end";
 
 type BusyAction =
   | "google-connect"
@@ -290,7 +298,7 @@ export function AccountConnectionsSection({
         description={t("settings.account.description")}
       />
 
-      <div className={SETTINGS_ROW_CLASS} data-testid="account-row-google">
+      <div className={ACCOUNT_ROW_CLASS} data-testid="account-row-google">
         <div className="flex items-center gap-4 min-w-0">
           <ProfileAvatar
             name={googleTitle}
@@ -314,61 +322,71 @@ export function AccountConnectionsSection({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {bothConnected && googleIsActive ? (
-            <span className={ACTIVE_LIBRARY_LABEL_CLASS}>
-              {t("settings.account.active_library")}
-            </span>
-          ) : bothConnected && googleAccountId !== null ? (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => {
-                switchActive(googleAccountId, "google");
-              }}
-              className={PRIMARY_BUTTON_CLASS}
-            >
-              {t("settings.account.use_this_library")}
-            </button>
-          ) : null}
+        <div className={ROW_ACTIONS_CLASS} data-testid="account-row-actions">
+          <div
+            className={ACTION_COLUMN_CLASS}
+            data-testid="account-action-column"
+          >
+            {bothConnected && googleIsActive ? (
+              <span className={ACTIVE_LIBRARY_LABEL_CLASS}>
+                {t("settings.account.active_library")}
+              </span>
+            ) : bothConnected && googleAccountId !== null ? (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  switchActive(googleAccountId, "google");
+                }}
+                className={SWITCH_BUTTON_CLASS}
+              >
+                {t("settings.account.use_this_library")}
+              </button>
+            ) : !googleConnected ? (
+              <button
+                type="button"
+                disabled={isBusy || !onConnectGoogle}
+                onClick={() => {
+                  void handleConnectGoogle();
+                }}
+                className={PRIMARY_BUTTON_CLASS}
+              >
+                {busy === "google-connect" && (
+                  <LoaderCircle className="w-4 h-4 animate-spin" />
+                )}
+                {busy === "google-connect"
+                  ? t("settings.account.connecting")
+                  : t("settings.account.connect")}
+              </button>
+            ) : null}
+          </div>
 
           {googleConnected ? (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => {
-                void handleDisconnectGoogle();
-              }}
-              className={SIGN_OUT_BUTTON_CLASS}
-              title={t("sidebar.log_out")}
+            <div
+              className={DISCONNECT_SLOT_CLASS}
+              data-testid="account-disconnect-slot"
             >
-              {busy === "google-disconnect" ? (
-                <LoaderCircle className="w-4 h-4 animate-spin" />
-              ) : (
-                <LogOut className="w-4 h-4" />
-              )}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={isBusy || !onConnectGoogle}
-              onClick={() => {
-                void handleConnectGoogle();
-              }}
-              className={PRIMARY_BUTTON_CLASS}
-            >
-              {busy === "google-connect" && (
-                <LoaderCircle className="w-4 h-4 animate-spin" />
-              )}
-              {busy === "google-connect"
-                ? t("settings.account.connecting")
-                : t("settings.account.connect")}
-            </button>
-          )}
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  void handleDisconnectGoogle();
+                }}
+                className={SIGN_OUT_BUTTON_CLASS}
+                title={t("sidebar.log_out")}
+              >
+                {busy === "google-disconnect" ? (
+                  <LoaderCircle className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogOut className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
 
-      <div className={SETTINGS_ROW_CLASS} data-testid="account-row-telegram">
+      <div className={ACCOUNT_ROW_CLASS} data-testid="account-row-telegram">
         <div className="flex items-center gap-4 min-w-0">
           <ProfileAvatar
             name={telegramTitle}
@@ -394,52 +412,62 @@ export function AccountConnectionsSection({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {bothConnected && telegramIsActive ? (
-            <span className={ACTIVE_LIBRARY_LABEL_CLASS}>
-              {t("settings.account.active_library")}
-            </span>
-          ) : bothConnected && telegramAccountIdValue !== null ? (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => {
-                switchActive(telegramAccountIdValue, "telegram");
-              }}
-              className={PRIMARY_BUTTON_CLASS}
-            >
-              {t("settings.account.use_this_library")}
-            </button>
-          ) : null}
+        <div className={ROW_ACTIONS_CLASS} data-testid="account-row-actions">
+          <div
+            className={ACTION_COLUMN_CLASS}
+            data-testid="account-action-column"
+          >
+            {bothConnected && telegramIsActive ? (
+              <span className={ACTIVE_LIBRARY_LABEL_CLASS}>
+                {t("settings.account.active_library")}
+              </span>
+            ) : bothConnected && telegramAccountIdValue !== null ? (
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  switchActive(telegramAccountIdValue, "telegram");
+                }}
+                className={SWITCH_BUTTON_CLASS}
+              >
+                {t("settings.account.use_this_library")}
+              </button>
+            ) : !telegramConnected ? (
+              <button
+                type="button"
+                disabled={isBusy || !onConnectTelegramSuccess}
+                onClick={() => {
+                  setTelegramDialogOpen(true);
+                }}
+                className={PRIMARY_BUTTON_CLASS}
+              >
+                {t("settings.account.connect")}
+              </button>
+            ) : null}
+          </div>
 
           {telegramConnected ? (
-            <button
-              type="button"
-              disabled={isBusy}
-              onClick={() => {
-                void handleDisconnectTelegram();
-              }}
-              className={SIGN_OUT_BUTTON_CLASS}
-              title={t("sidebar.log_out")}
+            <div
+              className={DISCONNECT_SLOT_CLASS}
+              data-testid="account-disconnect-slot"
             >
-              {busy === "telegram-disconnect" ? (
-                <LoaderCircle className="w-4 h-4 animate-spin" />
-              ) : (
-                <LogOut className="w-4 h-4" />
-              )}
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={isBusy || !onConnectTelegramSuccess}
-              onClick={() => {
-                setTelegramDialogOpen(true);
-              }}
-              className={PRIMARY_BUTTON_CLASS}
-            >
-              {t("settings.account.connect")}
-            </button>
-          )}
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  void handleDisconnectTelegram();
+                }}
+                className={SIGN_OUT_BUTTON_CLASS}
+                title={t("sidebar.log_out")}
+              >
+                {busy === "telegram-disconnect" ? (
+                  <LoaderCircle className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogOut className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
 

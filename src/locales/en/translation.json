@@ -555,7 +555,7 @@
     "vietnamese": "Tiếng Việt",
     "music_library": "Music library",
     "music_library_desc": "Where your music lives and whether song details are fetched.",
-    "google_drive_folder": "Google Drive folder",
+    "root_folder": "Root folder",
     "change_folder": "Change folder",
     "config_sync_unsaved": "Saved on this device, but not synced to Google Drive.",
     "config_sync_retry": "Sync again",
