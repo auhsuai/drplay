@@ -1,14 +1,14 @@
-import { getActiveAccountId } from "../utils/activeAccount";
+import { getActiveAccountId } from "../../utils/activeAccount";
 import {
   readScopedValue,
   writeScopedValue,
-} from "../utils/accountScopedStorage";
+} from "../../utils/accountScopedStorage";
 import {
   DEFAULT_USER_EMAIL,
   safeLocalStorageGet,
   safeLocalStorageSet,
-} from "../utils/storageKeys";
-import type { FolderFieldMeta } from "./folderInput";
+} from "../../utils/storageKeys";
+import type { FolderFieldMeta } from "../folderInput";
 
 // Persistence follows DrPlay's device-local preference convention
 // (localStorage + safe wrappers, like sidebarState/appUiState). Keys are

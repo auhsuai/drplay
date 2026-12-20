@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../utils/errorLog", () => ({
+vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn().mockResolvedValue(undefined),
 }));
 
@@ -19,8 +19,8 @@ import {
   resolveWorkspaceRetentionSeconds,
   sanitizeFileName,
   type WorkspaceRetentionMode,
-} from "./settings";
-import { ACTIVE_ACCOUNT_KEY } from "../utils/storageKeys";
+} from "./index";
+import { ACTIVE_ACCOUNT_KEY } from "../../utils/storageKeys";
 
 beforeEach(() => {
   localStorage.clear();
