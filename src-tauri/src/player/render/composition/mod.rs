@@ -60,14 +60,13 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
 
 mod geometry;
+mod layout;
 use geometry::{convert_physical_to_dip, visual_offset_dip};
-
-/// The DIP base DPI every DirectComposition conversion is relative to
-/// (`GetDpiForWindow` returns 96 for a 100% monitor).
-pub(crate) const DIP_BASE_DPI: f32 = 96.0;
+#[allow(unused_imports)]
+pub(crate) use layout::DIP_BASE_DPI;
+pub(crate) use layout::window_dpi_scale;
 
 /// Every failure path of the composition stack, with the exact step that
 /// failed. Nothing here falls back silently: an engine that cannot compose
@@ -94,19 +93,6 @@ impl std::fmt::Display for CompositionError {
 }
 
 impl std::error::Error for CompositionError {}
-
-/// The DPI scale of `hwnd` (`GetDpiForWindow / 96`). A failed query (invalid
-/// window, pre-1607 OS) logs and assumes 100% instead of producing a NaN.
-pub(crate) fn window_dpi_scale(hwnd: HWND) -> f32 {
-    // SAFETY: plain user32 query on any handle value; an invalid handle
-    // returns 0 instead of failing.
-    let dpi = unsafe { GetDpiForWindow(hwnd) };
-    if dpi == 0 {
-        log::warn!("[player] GetDpiForWindow failed; assuming {DIP_BASE_DPI} DPI");
-        return 1.0;
-    }
-    dpi as f32 / DIP_BASE_DPI
-}
 
 fn call<T>(
     step: &'static str,
