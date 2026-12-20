@@ -47,13 +47,11 @@ import {
   NOTE_CLASS,
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
-  STATUS_TEXT_KEYS,
   TILE_CLASS,
   WIPE_BUTTON_CLASS,
   WIPE_COUNTDOWN_SECONDS,
-  countPins,
-  errorKind,
 } from "./constants";
+import { countPins, errorKind, syncStatusText } from "./model";
 
 export function SyncSection() {
   const { t } = useTranslation();
@@ -129,14 +127,7 @@ export function SyncSection() {
   /** Every action needs the switch, an idle runner and a reachable server. */
   const actionsDisabled = !enabled || isSyncing || !isConfigured;
 
-  const statusText = (() => {
-    if (isSyncing) return t("settings.sync_status_running");
-    // An unconfigured Worker makes every request a no-op, so saying "never
-    // synced" (or a stale `ok`) would describe something that cannot happen.
-    if (!isConfigured) return t("settings.sync_status_not_configured");
-    if (status.result === null) return t("settings.sync_status_never");
-    return t(STATUS_TEXT_KEYS[status.result]);
-  })();
+  const statusText = syncStatusText(t, { isSyncing, isConfigured, status });
 
   const openWipe = () => {
     setWipeError(null);

@@ -60,19 +60,6 @@ export type SettingsCopyKey = {
 /** Error-log source; keeps every line of this section greppable. */
 export const LOG_SOURCE = "settings/sync-section";
 
-/** Error NAME only: a DOM/IndexedDB message can quote a path or a row payload. */
-export function errorKind(error: unknown): string {
-  return error instanceof Error ? error.name : "unknown";
-}
-
-/**
- * Count pins defensively: a collections document from before Pin to Top has no
- * `pins` key, so the runtime shape is checked instead of trusting the type.
- */
-export function countPins(collections: { pins?: unknown }): number {
-  return Array.isArray(collections.pins) ? collections.pins.length : 0;
-}
-
 export const TILE_CLASS =
   "w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0";
 export const ICON_CLASS = "w-6 h-6 text-brand-text";
