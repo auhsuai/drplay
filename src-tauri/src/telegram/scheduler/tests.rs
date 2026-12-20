@@ -1930,7 +1930,7 @@ fn core_uncovered_state_methods_are_characterized() {
     floods.clear_premium_restriction(2);
     assert!(!floods.premium_restricted(2));
 
-    let mut pre = premium_scheduler(RuntimeLimits::default());
+    let pre = premium_scheduler(RuntimeLimits::default());
     assert!(!pre.premium_restricted(2));
     assert_eq!(pre.global_budget(true), AccountBudget::global(true));
 }

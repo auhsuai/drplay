@@ -1,16 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fmt;
-
-use serde::{Deserialize, Serialize};
 
 use super::config::{
-    select_dc_routes, select_dc_routes_with, AccountBudget, DcOptionInfo, DcRoute, RuntimeLimits,
-    SchedulerConfig,
+    select_dc_routes_with, AccountBudget, DcOptionInfo, DcRoute, RuntimeLimits, SchedulerConfig,
 };
 use super::plan::{is_valid_file_request, LARGE_FILE_THRESHOLD_BYTES};
 use super::transport::{UploadError, UploadFileRequest};
 
-pub type RequestId = u64;
+mod playback;
+mod types;
+pub use types::{
+    ErrorAction, FarSeekOutcome, Grant, InFlightStats, PremFloodOutcome, PremiumLimitNotice,
+    Priority, RequestId, RequestKind, SchedulerError, TransferRequest,
+};
+use types::{
+    is_privileged, reservation_bytes_for, DcState, InFlightEntry, LcgJitter, PendingEntry,
+    PlaybackState,
+};
 
 /// Playback reservation floor: 512 KiB/s.
 pub const PLAYBACK_MIN_RESERVATION_BYTES_PER_SEC: u64 = 512 * 1024;
@@ -42,202 +47,6 @@ pub const CIRCUIT_BREAKER_COOLDOWN_MS: u64 = 30_000;
 pub const CIRCUIT_BREAKER_RECOVERY_SUCCESSES: u32 = 2;
 /// Total attempts per request before it is dropped.
 pub const MAX_REQUEST_ATTEMPTS: u32 = 5;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Priority {
-    P0,
-    P1,
-    P2,
-    P3,
-}
-
-impl Priority {
-    pub fn rank(self) -> u8 {
-        match self {
-            Self::P0 => 0,
-            Self::P1 => 1,
-            Self::P2 => 2,
-            Self::P3 => 3,
-        }
-    }
-
-    fn is_background(self) -> bool {
-        matches!(self, Self::P2 | Self::P3)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RequestKind {
-    Stream,
-    Bulk,
-    Scan,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TransferRequest {
-    pub file_key: String,
-    pub dc_id: i32,
-    pub offset: u64,
-    pub limit: u32,
-    pub priority: Priority,
-    pub kind: RequestKind,
-    pub file_bitrate_bps: u64,
-    pub file_size: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Grant {
-    pub id: RequestId,
-    pub request: TransferRequest,
-    pub route: DcRoute,
-    pub granted_at_ms: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SchedulerError {
-    InvalidRequest(&'static str),
-    UnknownRequest(RequestId),
-    UnknownDc(i32),
-}
-
-impl fmt::Display for SchedulerError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidRequest(reason) => write!(f, "invalid request: {reason}"),
-            Self::UnknownRequest(id) => write!(f, "unknown request id: {id}"),
-            Self::UnknownDc(dc) => write!(f, "unknown datacenter: {dc}"),
-        }
-    }
-}
-
-impl std::error::Error for SchedulerError {}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ErrorAction {
-    Requeued,
-    Dropped,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PremFloodOutcome {
-    pub applied: bool,
-    pub wait_until_ms: Option<u64>,
-    pub show_notice: bool,
-}
-
-/// Payload surfaced to the UI when a free account hits
-/// `FLOOD_PREMIUM_WAIT_X`, coalesced by the scheduler to at most once per
-/// `upload_premium_speedup_notify_period`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PremiumLimitNotice {
-    pub retry_after_secs: u64,
-    pub period_secs: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FarSeekOutcome {
-    pub is_far: bool,
-    pub cancelled: Vec<RequestId>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct InFlightStats {
-    pub connections: usize,
-    pub bytes: u64,
-}
-
-#[derive(Debug, Clone)]
-struct PendingEntry {
-    id: RequestId,
-    request: TransferRequest,
-    sequence: u64,
-    attempts: u32,
-}
-
-#[derive(Debug, Clone)]
-struct InFlightEntry {
-    request: TransferRequest,
-    granted_at_ms: u64,
-    attempts: u32,
-    sequence: u64,
-}
-
-#[derive(Debug, Clone)]
-struct PlaybackState {
-    file_key: String,
-    dc_id: i32,
-    bitrate_bps: u64,
-    position_bytes: u64,
-    buffer_ahead_secs: f64,
-    downloads_frozen: bool,
-}
-
-#[derive(Debug, Clone)]
-struct DcState {
-    aimd_connections: usize,
-    measured_throughput_bps: Option<u64>,
-    consecutive_errors: u32,
-    circuit_halved: bool,
-    circuit_halved_at_ms: u64,
-    recovery_successes: u32,
-    flood_until_ms: Option<u64>,
-    premium_wait_until_ms: Option<u64>,
-    premium_restricted: bool,
-}
-
-impl Default for DcState {
-    fn default() -> Self {
-        Self {
-            aimd_connections: AIMD_INITIAL_CONNECTIONS,
-            measured_throughput_bps: None,
-            consecutive_errors: 0,
-            circuit_halved: false,
-            circuit_halved_at_ms: 0,
-            recovery_successes: 0,
-            flood_until_ms: None,
-            premium_wait_until_ms: None,
-            premium_restricted: false,
-        }
-    }
-}
-
-struct LcgJitter {
-    state: u64,
-}
-
-impl LcgJitter {
-    fn seeded(seed: u64) -> Self {
-        Self {
-            state: seed ^ 0x9E37_79B9_7F4A_7C15,
-        }
-    }
-
-    fn next(&mut self) -> u64 {
-        self.state = self
-            .state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (self.state >> 33) % (FLOOD_JITTER_MAX_MS + 1)
-    }
-}
-
-fn is_privileged(request: &TransferRequest) -> bool {
-    request.kind == RequestKind::Stream && request.priority.rank() <= Priority::P1.rank()
-}
-
-fn range_contains(offset: u64, limit: u32, position: u64) -> bool {
-    position >= offset && position < offset.saturating_add(limit as u64)
-}
-
-fn reservation_bytes_for(bitrate_bps: u64, eff_byte_cap: u64) -> u64 {
-    let rate = bitrate_bps
-        .saturating_mul(PLAYBACK_BITRATE_MULTIPLIER)
-        .saturating_div(8)
-        .max(PLAYBACK_MIN_RESERVATION_BYTES_PER_SEC);
-    let bytes = rate.saturating_mul(PLAYBACK_RESERVATION_LEAD_MS) / 1000;
-    bytes.min(eff_byte_cap)
-}
 
 pub struct Scheduler {
     runtime_limits: RuntimeLimits,
@@ -306,10 +115,6 @@ impl Scheduler {
         self.pending_premium_notice.take()
     }
 
-    pub fn playback_dc(&self) -> Option<i32> {
-        self.playback.as_ref().map(|playback| playback.dc_id)
-    }
-
     fn next_jitter_ms(&mut self) -> u64 {
         ((self.jitter)()).min(FLOOD_JITTER_MAX_MS)
     }
@@ -347,90 +152,6 @@ impl Scheduler {
             routes.insert(route.dc_id, route);
         }
         self.routes = routes;
-    }
-
-    pub fn set_playback(&mut self, file_key: &str, dc_id: i32, bitrate_bps: u64) {
-        self.playback = Some(PlaybackState {
-            file_key: file_key.to_string(),
-            dc_id,
-            bitrate_bps,
-            position_bytes: 0,
-            buffer_ahead_secs: 0.0,
-            downloads_frozen: true,
-        });
-    }
-
-    pub fn clear_playback(&mut self) {
-        self.playback = None;
-        for state in self.dc_states.values_mut() {
-            state.premium_restricted = false;
-        }
-    }
-
-    /// Applies buffer hysteresis: `< 10s` freezes downloads, and once frozen
-    /// they stay frozen until the buffer is strictly `> 30s`.
-    pub fn note_buffer_ahead_secs(&mut self, secs: f64) {
-        if let Some(playback) = &mut self.playback {
-            playback.buffer_ahead_secs = secs;
-            if secs < PLAYBACK_LOW_BUFFER_SECS {
-                playback.downloads_frozen = true;
-            } else if playback.downloads_frozen && secs > PLAYBACK_RESUME_BUFFER_SECS {
-                playback.downloads_frozen = false;
-            }
-        }
-    }
-
-    pub fn note_playback_position(&mut self, offset: u64) {
-        if let Some(playback) = &mut self.playback {
-            playback.position_bytes = offset;
-        }
-    }
-
-    /// Far seek (distance >= [`FAR_SEEK_THRESHOLD_BYTES`]) cancels queued and
-    /// in-flight stream requests of this file that do not cover `new_offset`.
-    /// P2/P3 downloads are never cancelled; P1 seek requests are admitted
-    /// before P2 by normal priority ordering.
-    pub fn far_seek(&mut self, file_key: &str, new_offset: u64, _now_ms: u64) -> FarSeekOutcome {
-        let current_position = self
-            .playback
-            .as_ref()
-            .filter(|p| p.file_key == file_key)
-            .map(|p| p.position_bytes)
-            .unwrap_or(0);
-        let is_far = new_offset.abs_diff(current_position) >= FAR_SEEK_THRESHOLD_BYTES;
-        if let Some(playback) = &mut self.playback {
-            if playback.file_key == file_key {
-                playback.position_bytes = new_offset;
-            }
-        }
-        let mut cancelled = Vec::new();
-        if is_far {
-            self.queued.retain(|entry| {
-                let stale = entry.request.file_key == file_key
-                    && entry.request.kind == RequestKind::Stream
-                    && !range_contains(entry.request.offset, entry.request.limit, new_offset);
-                if stale {
-                    cancelled.push(entry.id);
-                }
-                !stale
-            });
-            let stale_in_flight: Vec<RequestId> = self
-                .in_flight
-                .iter()
-                .filter(|(_, entry)| {
-                    entry.request.file_key == file_key
-                        && entry.request.kind == RequestKind::Stream
-                        && !range_contains(entry.request.offset, entry.request.limit, new_offset)
-                })
-                .map(|(id, _)| *id)
-                .collect();
-            for id in stale_in_flight {
-                self.in_flight.remove(&id);
-                cancelled.push(id);
-            }
-            cancelled.sort_unstable();
-        }
-        FarSeekOutcome { is_far, cancelled }
     }
 
     fn effective_dc(&self, request: &TransferRequest) -> i32 {
@@ -982,23 +703,6 @@ impl Scheduler {
 
     pub fn global_budget(&self, premium: bool) -> AccountBudget {
         AccountBudget::global(premium)
-    }
-
-    pub fn downloads_frozen(&self) -> bool {
-        self.playback
-            .as_ref()
-            .map(|playback| playback.downloads_frozen)
-            .unwrap_or(false)
-    }
-
-    pub fn playback_reserved_bytes(&self) -> u64 {
-        let Some(playback) = &self.playback else {
-            return 0;
-        };
-        if playback.buffer_ahead_secs > PLAYBACK_SURPLUS_RELEASE_BUFFER_SECS {
-            return 0;
-        }
-        reservation_bytes_for(playback.bitrate_bps, self.effective_byte_cap(playback.dc_id))
     }
 
     pub fn premium_restricted(&self, dc_id: i32) -> bool {
