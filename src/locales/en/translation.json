@@ -208,7 +208,8 @@
     "source_google": "Google",
     "source_telegram": "Telegram",
     "source_shared": "Shared with me",
-    "service_unavailable": "This service is unavailable"
+    "service_unavailable": "This service is unavailable",
+    "needs_login": "Needs login"
   },
   "liked_songs": {
     "title": "Liked",

@@ -225,7 +225,10 @@ export const SongCard = React.memo(
       x: number;
       y: number;
     } | null>(null);
-    const titleClass = `font-semibold text-[15px] transition-colors truncate leading-tight mb-0.5 ${isFlashOn || isCurrent ? "text-brand-text!" : "text-gray-800 dark:text-gray-200"} group-hover:text-brand-text`;
+    const needsLogin = item.needsLogin === true;
+    const titleClass = needsLogin
+      ? "font-semibold text-[15px] transition-colors truncate leading-tight mb-0.5 text-gray-500 dark:text-gray-400"
+      : `font-semibold text-[15px] transition-colors truncate leading-tight mb-0.5 ${isFlashOn || isCurrent ? "text-brand-text!" : "text-gray-800 dark:text-gray-200"} group-hover:text-brand-text`;
 
     // Full Drive filename (extension included) for files; folders have no
     // trackInfo and keep the listing title. The ID3 title from the async
@@ -236,6 +239,7 @@ export const SongCard = React.memo(
       : (item.trackInfo?.originalName ?? item.title);
 
     const handleCardActivate = () => {
+      if (needsLogin) return;
       if (isSelectionMode) {
         onToggleSelection?.(item.id);
         return;
@@ -266,6 +270,7 @@ export const SongCard = React.memo(
     };
 
     const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (needsLogin) return;
       if (e.target !== e.currentTarget) return;
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault();
@@ -276,6 +281,7 @@ export const SongCard = React.memo(
     // (the ONE entry point is useDriveExplorer.handleSelectionClick, which owns
     // the anchor and the range math). A consumed click must never play/open.
     const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
+      if (needsLogin) return;
       const consumed = onSelectionClick?.(item.id, {
         ctrlKey: e.ctrlKey,
         metaKey: e.metaKey,
@@ -329,21 +335,26 @@ export const SongCard = React.memo(
         <div
           ref={cardRef}
           role="button"
-          tabIndex={0}
+          tabIndex={needsLogin ? -1 : 0}
+          aria-disabled={needsLogin ? "true" : undefined}
           data-folder-id={item.isFolder ? item.id : undefined}
           onClick={handleCardClick}
           onMouseDown={handleCardMouseDown}
           onKeyDown={handleCardKeyDown}
           onContextMenu={(e) => {
-            if (hideMenu) return;
+            if (hideMenu || needsLogin) return;
             e.preventDefault();
             setContextMenuPos({ x: e.clientX, y: e.clientY });
             setIsContextMenuOpen(true);
           }}
-          className={`group w-full rounded-xl cursor-pointer`}
+          className={`group w-full rounded-xl ${needsLogin ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
         >
           <div
-            className={`relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${cardStateClass(isFlashOn, isSelected, isCurrent)}`}
+            className={
+              needsLogin
+                ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} w-full bg-[#F8F9FA] dark:bg-[#202124]`
+                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${cardStateClass(isFlashOn, isSelected, isCurrent)}`
+            }
           >
             {/* Watch bar: "where the user last was in this file".
                 Reuses the PlayerBar seek rail's visual language (SeekRail.tsx):
@@ -400,7 +411,7 @@ export const SongCard = React.memo(
               </div>
             )}
             <div
-              className={`relative ${LIST_ICON_TRACK} h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors ${item.isFolder ? "bg-amber-100 dark:bg-amber-900/30 text-amber-500" : `bg-gray-200 dark:bg-[#121212] group-hover:bg-brand-primary/10 group-hover:text-brand-text ${isFlashOn || isCurrent ? "bg-brand-primary/10! text-brand-text!" : "text-gray-400"}`}`}
+              className={`relative ${LIST_ICON_TRACK} h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors ${item.isFolder ? `bg-amber-100 dark:bg-amber-900/30 ${needsLogin ? "text-gray-400 dark:text-gray-500" : "text-amber-500"}` : `bg-gray-200 dark:bg-[#121212] group-hover:bg-brand-primary/10 group-hover:text-brand-text ${isFlashOn || isCurrent ? "bg-brand-primary/10! text-brand-text!" : "text-gray-400"}`}`}
             >
               {coverUrl && !item.isFolder ? (
                 <img
@@ -467,7 +478,9 @@ export const SongCard = React.memo(
               </h3>
               {item.isFolder ? (
                 <div className={SUBTITLE_ROW_CLASS}>
-                  <span className="truncate">{t("drive.folders")}</span>
+                  <span className="truncate">
+                    {needsLogin ? t("drive.needs_login") : t("drive.folders")}
+                  </span>
                 </div>
               ) : subtitle !== "" ? (
                 // One line: "artist • duration" (or whichever half is known).
@@ -555,6 +568,7 @@ export const SongCard = React.memo(
       prev.item.title === next.item.title &&
       prev.item.isFolder === next.item.isFolder &&
       prev.item.sourceKind === next.item.sourceKind &&
+      prev.item.needsLogin === next.item.needsLogin &&
       prev.item.capabilities === next.item.capabilities &&
       prev.item.parentId === next.item.parentId &&
       prev.item.trackInfo?.id === next.item.trackInfo?.id &&

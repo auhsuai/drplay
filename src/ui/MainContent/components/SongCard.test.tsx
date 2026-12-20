@@ -15,6 +15,7 @@ import {
   waitFor,
   act,
   fireEvent,
+  within,
 } from "@testing-library/react";
 import { SongCard } from "./SongCard";
 import { LIST_DATE_TRACK, LIST_SIZE_TRACK } from "./listColumnLayout";
@@ -1995,6 +1996,75 @@ describe("SongCard root source icon and shared-context play gating", () => {
     );
     fireEvent.click(container.querySelector(".cursor-pointer") as Element);
     expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("SongCard signed-out root rows", () => {
+  beforeEach(() => {
+    mockedFetch.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("renders a dimmed, non-openable row with the login subtitle", () => {
+    const onOpenFolder = vi.fn();
+    const onPlay = vi.fn();
+    const { container } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          id: "root-google",
+          title: "Cộng đồng Hi-Res",
+          isFolder: true,
+          sourceKind: "google",
+          trackInfo: undefined,
+          needsLogin: true,
+        })}
+        onOpenFolder={onOpenFolder}
+        onPlay={onPlay}
+      />,
+    );
+
+    const view = within(container);
+    const card = view.getByRole("button", { name: /Cộng đồng Hi-Res/ });
+    expect(card.getAttribute("aria-disabled")).toBe("true");
+    expect(card.className).toContain("cursor-not-allowed");
+    expect(card.className).toContain("opacity-50");
+    expect(view.getByText("Cộng đồng Hi-Res")).not.toBeNull();
+    expect(view.getByText("drive.needs_login")).not.toBeNull();
+    expect(view.queryByText("drive.folders")).toBeNull();
+
+    fireEvent.click(card);
+    fireEvent.keyDown(card, { key: "Enter" });
+    fireEvent.keyDown(card, { key: " " });
+    expect(onOpenFolder).not.toHaveBeenCalled();
+    expect(onPlay).not.toHaveBeenCalled();
+  });
+
+  it("keeps normal folder rows openable and shows the folder label", () => {
+    const onOpenFolder = vi.fn();
+    const { container } = render(
+      <SongCard
+        {...baseProps}
+        item={makeItem({
+          id: "root-google",
+          title: "Root A",
+          isFolder: true,
+          sourceKind: "google",
+          trackInfo: undefined,
+        })}
+        onOpenFolder={onOpenFolder}
+      />,
+    );
+
+    const view = within(container);
+    const card = view.getByRole("button", { name: /Root A/ });
+    expect(card.getAttribute("aria-disabled")).toBeNull();
+    expect(view.getByText("drive.folders")).not.toBeNull();
+    fireEvent.click(card);
+    expect(onOpenFolder).toHaveBeenCalledWith("root-google", "Root A");
   });
 });
 

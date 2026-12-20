@@ -100,6 +100,8 @@ export type DriveItem = {
   // Multi-source root metadata (virtual root rows). Absent on normal Drive
   // folder listings.
   sourceKind?: RootSource | undefined;
+  // Virtual-root row whose service is signed out: dimmed, not openable.
+  needsLogin?: boolean | undefined;
   capabilities?: RootCapabilities | undefined;
   resourceKey?: string | undefined;
 };

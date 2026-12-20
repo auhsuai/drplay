@@ -10,25 +10,32 @@ const SOURCE_OPTIONS = [
 
 interface RootSourceFilterBarProps {
   selectedSources: readonly RootSource[];
+  availableSources: readonly RootSource[];
   onToggleSource: (source: RootSource, additive: boolean) => void;
 }
 
 /**
  * Header icon group of the virtual root view (left of the Search box): pure
  * display filter over the rendered root rows. Plain click selects only that
- * source; Ctrl/Cmd+click toggles membership in the selected set.
+ * source; Ctrl/Cmd+click toggles membership in the selected set. Sources with
+ * no configured roots are hidden.
  */
 export function RootSourceFilterBar({
   selectedSources,
+  availableSources,
   onToggleSource,
 }: RootSourceFilterBarProps) {
   const { t } = useTranslation();
+  const visibleOptions = SOURCE_OPTIONS.filter(({ source }) =>
+    availableSources.includes(source),
+  );
+  if (visibleOptions.length === 0) return null;
   return (
     <div
       data-testid="root-source-bar"
       className="flex items-center gap-1 shrink-0"
     >
-      {SOURCE_OPTIONS.map(({ source, labelKey }) => {
+      {visibleOptions.map(({ source, labelKey }) => {
         const active = selectedSources.includes(source);
         const label = t(labelKey);
         return (

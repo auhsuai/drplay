@@ -8,9 +8,11 @@ import {
   screen,
 } from "@testing-library/react";
 import en from "../../locales/en/translation.json";
+import viLocale from "../../locales/vi/translation.json";
 import { MainContent } from "./MainContent";
 import type { DriveItem } from "../../types";
 import { useDriveStore } from "../../store/driveStore";
+import { useAuthStore } from "../../store/authStore";
 import { VIRTUAL_ROOT_ID } from "../../utils/driveConstants";
 import {
   requestLibraryCommand,
@@ -91,6 +93,7 @@ vi.mock("./components/SongCard", () => ({
       data-testid="song-card"
       data-item-id={item.id}
       data-shared-context={String(sharedContext === true)}
+      data-needs-login={String(item.needsLogin === true)}
     />
   ),
 }));
@@ -206,8 +209,31 @@ afterEach(() => {
   useDriveStore.setState({ rootFolders: [] });
 });
 
+function makeStoredRoots(): {
+  id: string;
+  name: string;
+  source?: "google" | "telegram" | "shared";
+}[] {
+  return [
+    { id: "root-google", name: "Google root" },
+    { id: "root-telegram", name: "Telegram root", source: "telegram" },
+    { id: "root-shared", name: "Shared root", source: "shared" },
+  ];
+}
+
 describe("MainContent virtual-root source filter bar", () => {
-  it("always shows the 3 source icons in the virtual root, even with only a google root", () => {
+  beforeEach(() => {
+    useAuthStore.setState({ googleConnected: true, telegramConnected: true });
+  });
+
+  afterEach(() => {
+    useAuthStore.setState({ googleConnected: false, telegramConnected: false });
+  });
+
+  it("hides source icons for source types with no root folders", () => {
+    useDriveStore.setState({
+      rootFolders: [{ id: "root-google", name: "Google root" }],
+    });
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(
         [
@@ -231,10 +257,10 @@ describe("MainContent virtual-root source filter bar", () => {
     );
 
     const bar = screen.getByTestId("root-source-bar");
-    expect(bar.querySelectorAll("button")).toHaveLength(3);
+    expect(bar.querySelectorAll("button")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Google" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Telegram" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Shared with me" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Telegram" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Shared with me" })).toBeNull();
     // The bar lives in the header row, immediately left of the search box.
     const header = screen.getByTestId("main-header-chrome");
     expect(header.contains(bar)).toBe(true);
@@ -246,6 +272,21 @@ describe("MainContent virtual-root source filter bar", () => {
     ).toBeTruthy();
   });
 
+  it("hides the source filter bar when no roots exist", () => {
+    useDriveStore.setState({ rootFolders: [] });
+    useDriveExplorerMock.mockReturnValue(makeExplorerState([], true));
+
+    render(
+      <MainContent
+        {...baseProps}
+        currentFolderId={VIRTUAL_ROOT_ID}
+        currentFolderName="Root Folders"
+      />,
+    );
+
+    expect(screen.queryByTestId("root-source-bar")).toBeNull();
+  });
+
   it("is not rendered inside a real folder", () => {
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeFileItems(), false),
@@ -255,7 +296,7 @@ describe("MainContent virtual-root source filter bar", () => {
   });
 
   it("filters rendered root rows by source, toggles back to all, and never touches the store", () => {
-    const rootsBefore = [{ id: "root-google", name: "Google root" }];
+    const rootsBefore = makeStoredRoots();
     useDriveStore.setState({ rootFolders: rootsBefore });
     const rootFoldersRef = useDriveStore.getState().rootFolders;
     const items = makeRootItems();
@@ -302,19 +343,15 @@ describe("MainContent virtual-root source filter bar", () => {
     ]);
   });
 
-  it("handles a filter with zero matching roots without showing unrelated roots or crashing", () => {
+  it("drops a selected source that loses all its roots and falls back to showing remaining roots", () => {
+    useDriveStore.setState({
+      rootFolders: [
+        { id: "root-google", name: "Google root" },
+        { id: "root-telegram", name: "Telegram root", source: "telegram" },
+      ],
+    });
     useDriveExplorerMock.mockReturnValue(
-      makeExplorerState(
-        [
-          {
-            id: "root-google",
-            title: "Google root",
-            isFolder: true,
-            parentId: VIRTUAL_ROOT_ID,
-          },
-        ],
-        true,
-      ),
+      makeExplorerState(makeRootItems().slice(0, 2), true),
     );
 
     render(
@@ -326,13 +363,22 @@ describe("MainContent virtual-root source filter bar", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "Telegram" }));
-    expect(cardIds()).toEqual([]);
-    expect(
-      screen.getByTestId("root-source-bar").querySelectorAll("button"),
-    ).toHaveLength(3);
+    expect(cardIds()).toEqual(["root-telegram"]);
+
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState(makeRootItems().slice(0, 1), true),
+    );
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [{ id: "root-google", name: "Google root" }],
+      });
+    });
+    expect(screen.queryByRole("button", { name: "Telegram" })).toBeNull();
+    expect(cardIds()).toEqual(["root-google"]);
   });
 
   it("supports ctrl+click multi-select: plain click single, ctrl adds/removes sources", () => {
+    useDriveStore.setState({ rootFolders: makeStoredRoots() });
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeRootItems(), true),
     );
@@ -382,6 +428,7 @@ describe("MainContent virtual-root source filter bar", () => {
   });
 
   it("keeps the last selected source when ctrl+click would empty the selection", () => {
+    useDriveStore.setState({ rootFolders: makeStoredRoots() });
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeRootItems(), true),
     );
@@ -414,6 +461,7 @@ describe("MainContent virtual-root source filter bar", () => {
   });
 
   it("keeps the selected circle background but removes ring/border from source filter buttons", () => {
+    useDriveStore.setState({ rootFolders: makeStoredRoots() });
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeRootItems(), true),
     );
@@ -446,6 +494,73 @@ describe("MainContent virtual-root source filter bar", () => {
     expect(google.getAttribute("aria-pressed")).toBe("true");
     expect(restingClasses(telegram)).not.toContain("bg-brand-primary/10");
     expect(telegram.getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+describe("MainContent virtual-root signed-out root rows", () => {
+  afterEach(() => {
+    useAuthStore.setState({ googleConnected: false, telegramConnected: false });
+  });
+
+  function rootRowNeedsLogin(): Record<string, string | null> {
+    return Object.fromEntries(
+      screen
+        .getAllByTestId("song-card")
+        .map((card) => [
+          card.getAttribute("data-item-id") ?? "",
+          card.getAttribute("data-needs-login"),
+        ]),
+    );
+  }
+
+  function renderVirtualRoot(): void {
+    useDriveStore.setState({ rootFolders: makeStoredRoots() });
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState(makeRootItems(), true),
+    );
+    render(
+      <MainContent
+        {...baseProps}
+        currentFolderId={VIRTUAL_ROOT_ID}
+        currentFolderName="Root Folders"
+      />,
+    );
+  }
+
+  it("marks signed-out Google and Telegram roots for login and restores them live on sign-in", () => {
+    useAuthStore.setState({ googleConnected: false, telegramConnected: false });
+    renderVirtualRoot();
+
+    expect(rootRowNeedsLogin()).toEqual({
+      "root-google": "true",
+      "root-telegram": "true",
+      "root-shared": "false",
+    });
+
+    act(() => {
+      useAuthStore.setState({ googleConnected: true, telegramConnected: true });
+    });
+    expect(rootRowNeedsLogin()).toEqual({
+      "root-google": "false",
+      "root-telegram": "false",
+      "root-shared": "false",
+    });
+  });
+
+  it("only dims the service that is signed out", () => {
+    useAuthStore.setState({ googleConnected: true, telegramConnected: false });
+    renderVirtualRoot();
+
+    expect(rootRowNeedsLogin()).toEqual({
+      "root-google": "false",
+      "root-telegram": "true",
+      "root-shared": "false",
+    });
+  });
+
+  it("provides Needs login copy in en and vi", () => {
+    expect(en.drive.needs_login).toBe("Needs login");
+    expect(viLocale.drive.needs_login).toBe("Cần đăng nhập");
   });
 });
 

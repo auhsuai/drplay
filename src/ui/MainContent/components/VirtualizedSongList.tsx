@@ -269,7 +269,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   // track plays through the same onPlay handler the click path uses.
   const activate = (index: number) => {
     const item = items[index];
-    if (!item) return;
+    if (!item || item.needsLogin === true) return;
     if (isSelectionMode) {
       onToggleSelection(item.id);
       return;

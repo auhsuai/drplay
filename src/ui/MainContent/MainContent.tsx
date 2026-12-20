@@ -5,7 +5,7 @@ import type { VirtualItem } from "@tanstack/react-virtual";
 import { FolderSelectionScreen } from "../FolderSelection/FolderSelectionScreen";
 
 import { clearPrefetchedStreams } from "../../utils/streamPrefetcher";
-import { TABS, type TabKey } from "../../utils/driveConstants";
+import { TABS, VIRTUAL_ROOT_ID, type TabKey } from "../../utils/driveConstants";
 
 import {
   VirtualizedSongList,
@@ -34,7 +34,7 @@ import { useWatchBarProgress } from "./hooks/watchBarProgress";
 import { useCurrentFolderPermissions } from "../../hooks/useCurrentFolderPermissions";
 import { useTelegramRootScan } from "../../hooks/useTelegramRootScan";
 import { canApplySelectionAction } from "../../utils/rootPermissions";
-import type { RootSource } from "../../utils/rootFolders";
+import { rootSource, type RootSource } from "../../utils/rootFolders";
 import { useAuthStore } from "../../store/authStore";
 import { isTelegramTrack } from "../../utils/telegram";
 import { telegramCopyInputForTrack } from "../../utils/telegramLinks";
@@ -115,6 +115,7 @@ export const MainContent = React.memo(function MainContent({
   const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] =
     React.useState(false);
   const googleConnected = useAuthStore((state) => state.googleConnected);
+  const telegramConnected = useAuthStore((state) => state.telegramConnected);
   const googleAvailable = googleConnected && token !== null;
   // DEV-only override (Ctrl+Shift+D panel → "Pagination"): totalPages is
   // DERIVED from real data (Math.ceil(filteredItems.length / ITEMS_PER_PAGE)),
@@ -186,6 +187,13 @@ export const MainContent = React.memo(function MainContent({
     };
   });
 
+  const rootFolders = useDriveStore((state) => state.rootFolders);
+  const availableRootSources = React.useMemo(() => {
+    const present = new Set<RootSource>();
+    for (const root of rootFolders) present.add(rootSource(root));
+    return [...present];
+  }, [rootFolders]);
+
   // Display-only source filter for the virtual root (never persisted).
   // Empty array = no filter (all roots); otherwise a non-empty selected set.
   const [sourceFilter, setSourceFilter] = React.useState<RootSource[]>([]);
@@ -194,14 +202,35 @@ export const MainContent = React.memo(function MainContent({
       setSourceFilter((prev) => (prev.length === 0 ? prev : []));
     }
   }, [isVirtualRoot]);
+  const effectiveSourceFilter = React.useMemo(
+    () =>
+      sourceFilter.filter((source) => availableRootSources.includes(source)),
+    [sourceFilter, availableRootSources],
+  );
   const displayedItems = React.useMemo(() => {
-    if (!isVirtualRoot || sourceFilter.length === 0) {
-      return explorer.currentItems;
-    }
-    return explorer.currentItems.filter((item) =>
-      sourceFilter.includes(item.sourceKind ?? "google"),
-    );
-  }, [explorer.currentItems, isVirtualRoot, sourceFilter]);
+    const filtered =
+      !isVirtualRoot || effectiveSourceFilter.length === 0
+        ? explorer.currentItems
+        : explorer.currentItems.filter((item) =>
+            effectiveSourceFilter.includes(item.sourceKind ?? "google"),
+          );
+    if (!isVirtualRoot) return filtered;
+    return filtered.map((item) => {
+      if (!item.isFolder || item.parentId !== VIRTUAL_ROOT_ID) return item;
+      const source = item.sourceKind ?? "google";
+      const needsLogin =
+        (source === "google" && !googleConnected) ||
+        (source === "telegram" && !telegramConnected);
+      if (!needsLogin) return item;
+      return { ...item, needsLogin: true };
+    });
+  }, [
+    explorer.currentItems,
+    isVirtualRoot,
+    effectiveSourceFilter,
+    googleConnected,
+    telegramConnected,
+  ]);
 
   // Watch bar for the listing: ONE bulk IDB read for the whole page (the hook
   // keys on the id set, so liveQuery churn does not re-read), gated by the My
@@ -761,9 +790,11 @@ export const MainContent = React.memo(function MainContent({
           sourceFilterBar={
             isVirtualRoot ? (
               <RootSourceFilterBar
-                selectedSources={sourceFilter}
+                selectedSources={effectiveSourceFilter}
+                availableSources={availableRootSources}
                 onToggleSource={(source, additive) => {
-                  setSourceFilter((prev) => {
+                  setSourceFilter(() => {
+                    const prev = effectiveSourceFilter;
                     if (!additive) {
                       return prev.length === 1 && prev[0] === source
                         ? []

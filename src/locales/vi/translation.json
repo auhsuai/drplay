@@ -208,7 +208,8 @@
     "source_google": "Google",
     "source_telegram": "Telegram",
     "source_shared": "Được chia sẻ với tôi",
-    "service_unavailable": "Dịch vụ này không khả dụng"
+    "service_unavailable": "Dịch vụ này không khả dụng",
+    "needs_login": "Cần đăng nhập"
   },
   "liked_songs": {
     "title": "Đã thích",

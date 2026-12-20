@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MainContent } from "./MainContent";
 import type { DriveItem } from "../../types";
+import { useAuthStore } from "../../store/authStore";
 import { VIRTUAL_ROOT_ID, VIRTUAL_ROOT_NAME } from "../../utils/driveConstants";
 
 vi.mock("@tanstack/react-virtual", () => ({
@@ -68,7 +69,9 @@ vi.mock("./components/SongCard", () => ({
       data-item-id={item.id}
       data-hide-menu={String(hideMenu)}
       data-hide-columns={String(hideColumns)}
+      data-needs-login={String(item.needsLogin === true)}
       onClick={() => {
+        if (item.needsLogin === true) return;
         onOpenFolder(item.id, item.title, item.parentId);
       }}
     />
@@ -155,9 +158,11 @@ const baseProps = {
 describe("MainContent virtual root (multi-root)", () => {
   afterEach(() => {
     cleanup();
+    useAuthStore.setState({ googleConnected: false, telegramConnected: false });
   });
 
   it("hides New Folder + selection UI, row menus and the Date/Size columns, but keeps root rows clickable", () => {
+    useAuthStore.setState({ googleConnected: true, telegramConnected: true });
     useDriveExplorerMock.mockReturnValue(
       makeExplorerState(makeRootItems(), true),
     );
@@ -188,6 +193,30 @@ describe("MainContent virtual root (multi-root)", () => {
       "Root A",
       VIRTUAL_ROOT_ID,
     );
+  });
+
+  it("marks signed-out Google roots as needs-login and does not open them on click", () => {
+    baseProps.onOpenFolder.mockClear();
+    useAuthStore.setState({ googleConnected: false, telegramConnected: false });
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState(makeRootItems(), true),
+    );
+
+    render(
+      <MainContent
+        {...baseProps}
+        currentFolderId={VIRTUAL_ROOT_ID}
+        currentFolderName={VIRTUAL_ROOT_NAME}
+      />,
+    );
+
+    const cards = screen.getAllByTestId("song-card");
+    expect(cards).toHaveLength(2);
+    for (const card of cards) {
+      expect(card.getAttribute("data-needs-login")).toBe("true");
+      fireEvent.click(card);
+    }
+    expect(baseProps.onOpenFolder).not.toHaveBeenCalled();
   });
 });
 

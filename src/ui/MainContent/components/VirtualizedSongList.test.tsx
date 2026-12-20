@@ -11,13 +11,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps, RefObject } from "react";
 import type { DriveItem } from "../../../types";
 import en from "../../../locales/en/translation.json";
+import viLocale from "../../../locales/vi/translation.json";
 import { VirtualizedSongList } from "./VirtualizedSongList";
 
-// Resolve keys against the real en resources (same harness as QueuePanel.test):
-// assertions read the shipped copy instead of hard-coded fallbacks.
+// Resolve keys against the active locale resources (same harness as
+// QueuePanel.test): assertions read the shipped copy instead of hard-coded
+// fallbacks.
+let activeTranslation: Record<string, unknown> = en;
 vi.mock("react-i18next", () => {
   const resolveKey = (key: string): string | undefined => {
-    let acc: unknown = en;
+    let acc: unknown = activeTranslation;
     for (const part of key.split(".")) {
       if (typeof acc === "object" && acc !== null) {
         acc = (acc as Record<string, unknown>)[part];
@@ -172,6 +175,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  activeTranslation = en;
 });
 
 describe("VirtualizedSongList grid semantics (P2-03-2)", () => {
@@ -441,6 +445,75 @@ describe("VirtualizedSongList pin badges", () => {
     renderList({ items: [makeItem(0, { isFolder: true })] });
 
     expect(within(rowAt(0)).getByTestId("pin-badge")).toBeTruthy();
+  });
+});
+
+describe("VirtualizedSongList signed-out root rows", () => {
+  const rootNeedsLogin = (over: Partial<DriveItem> = {}): DriveItem =>
+    makeItem(0, {
+      id: "root-google",
+      title: "Cộng đồng Hi-Res",
+      isFolder: true,
+      sourceKind: "google",
+      trackInfo: undefined,
+      needsLogin: true,
+      ...over,
+    });
+
+  it("renders dimmed root rows with the Needs login label and blocks click + keyboard open", () => {
+    const { props } = renderList({
+      items: [rootNeedsLogin()],
+      hideRowMenus: true,
+      hideRowColumns: true,
+    });
+
+    expect(screen.getByText("Cộng đồng Hi-Res")).toBeTruthy();
+    expect(screen.getByText("Needs login")).toBeTruthy();
+    expect(screen.queryByText("Folders")).toBeNull();
+
+    const card = screen.getByRole("button", { name: /Cộng đồng Hi-Res/ });
+    expect(card.getAttribute("aria-disabled")).toBe("true");
+    expect(card.className).toContain("cursor-not-allowed");
+    expect(card.className).toContain("opacity-50");
+
+    fireEvent.click(card);
+    fireEvent.keyDown(card, { key: "Enter" });
+    fireEvent.keyDown(card, { key: " " });
+
+    const grid = screen.getByRole("grid");
+    fireEvent.focus(grid);
+    fireEvent.keyDown(grid, { key: "Enter" });
+    fireEvent.keyDown(grid, { key: " " });
+
+    expect(props.onOpenFolder).not.toHaveBeenCalled();
+    expect(props.onPlay).not.toHaveBeenCalled();
+  });
+
+  it("renders the Vietnamese Cần đăng nhập label", () => {
+    activeTranslation = viLocale;
+    renderList({ items: [rootNeedsLogin()] });
+
+    expect(screen.getByText("Cộng đồng Hi-Res")).toBeTruthy();
+    expect(screen.getByText("Cần đăng nhập")).toBeTruthy();
+    expect(screen.queryByText("Thư mục")).toBeNull();
+  });
+
+  it("keeps normal signed-in root rows labelled Folders and openable", () => {
+    const { props } = renderList({
+      items: [rootNeedsLogin({ needsLogin: false })],
+      hideRowMenus: true,
+      hideRowColumns: true,
+    });
+
+    expect(screen.getByText("Folders")).toBeTruthy();
+    expect(screen.queryByText("Needs login")).toBeNull();
+    const card = screen.getByRole("button", { name: /Cộng đồng Hi-Res/ });
+    expect(card.className).not.toContain("cursor-not-allowed");
+    fireEvent.click(card);
+    expect(props.onOpenFolder).toHaveBeenCalledWith(
+      "root-google",
+      "Cộng đồng Hi-Res",
+    );
   });
 });
 
