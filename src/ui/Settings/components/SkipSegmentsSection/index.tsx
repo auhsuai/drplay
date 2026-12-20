@@ -3,7 +3,6 @@ import {
   FolderSearch,
   ScanLine,
   SkipForward,
-  Tags,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { OptionDropdown } from "../../../components/OptionDropdown";
@@ -14,10 +13,6 @@ import {
   SECONDARY_BUTTON_CLASS,
 } from "../../../components/folderDialogButtonStyles";
 import { SETTINGS_GROUP_CLASS } from "../SettingsGroupHeader";
-import {
-  SKIP_CATEGORY_ORDER,
-  SKIP_CATEGORY_STYLE,
-} from "../../../../utils/skipSegments/types";
 import { useSkipSegmentsSection } from "./useSkipSegmentsSection";
 
 /**
@@ -72,18 +67,9 @@ import { useSkipSegmentsSection } from "./useSkipSegmentsSection";
 
 
 import {
-  CATEGORY_CELL_CLASS,
-  CATEGORY_DIVIDER_CLASS,
-  CATEGORY_DROPDOWN_MENU_CLASS,
-  CATEGORY_DROPDOWN_TRIGGER_CLASS,
-  CATEGORY_GUIDE_CLASS,
-  CATEGORY_GUIDE_TESTID,
-  CATEGORY_GRID_CLASS,
-  CATEGORY_GRID_TESTID,
   CHILD_ICON_CLASS,
   CHILD_ROW_CLASS,
   CHILD_TILE_CLASS,
-  DOT_CLASS,
   PROGRESS_FILL_CLASS,
   PROGRESS_TRACK_CLASS,
   SCOPE_CANCEL_TESTID,
@@ -104,7 +90,6 @@ import {
   SECTION_ROW_CLASS,
   SECTION_TILE_CLASS,
   SECTION_TOGGLE_TESTID,
-  SKIP_GRID_COLUMNS,
 } from "./constants";
 export {
   CATEGORY_CELL_CLASS,
@@ -114,18 +99,8 @@ export {
   GRID_COLUMNS,
 } from "./constants";
 
-import {
-  actionLabel,
-  categoryActionAriaLabel,
-  categoryActionTestId,
-  categoryLabel,
-  categoryNameTestId,
-  categoryTestId,
-  failureText,
-  isSkipAction,
-  progressPercent,
-  summaryText,
-} from "./model";
+import { failureText, progressPercent, summaryText } from "./model";
+import { CategoryGrid } from "./CategoryGrid";
 
 export function SkipSegmentsSection(): React.JSX.Element {
   const { t } = useTranslation();
@@ -193,75 +168,13 @@ export function SkipSegmentsSection(): React.JSX.Element {
       >
         {isSectionOpen ? (
           <div className="flex flex-col gap-2 pt-4">
-            <div className={CHILD_ROW_CLASS}>
-              <span className={CHILD_TILE_CLASS}>
-                <Tags aria-hidden="true" className={CHILD_ICON_CLASS} />
-              </span>
-              <p className={SECTION_CHILD_LABEL_CLASS}>
-                {t("skip_segments.settings.categories")}
-              </p>
-            </div>
+            <CategoryGrid
+              t={t}
+              categoryActions={categoryActions}
+              actionOptions={actionOptions}
+              setCategoryAction={setCategoryAction}
+            />
 
-            <div className="relative">
-              <div
-                aria-hidden="true"
-                data-testid={CATEGORY_GUIDE_TESTID}
-                className={CATEGORY_GUIDE_CLASS}
-              />
-              <div
-                data-testid={CATEGORY_GRID_TESTID}
-                className={CATEGORY_GRID_CLASS}
-              >
-                {SKIP_CATEGORY_ORDER.map((category, index) => {
-                  const label = categoryLabel(category);
-                  const action = categoryActions[category];
-                  const isLastColumn =
-                    index % SKIP_GRID_COLUMNS === SKIP_GRID_COLUMNS - 1;
-                  return (
-                    <div
-                      key={category}
-                      data-testid={categoryTestId(category)}
-                      className={`${CATEGORY_CELL_CLASS} ${
-                        isLastColumn ? "" : CATEGORY_DIVIDER_CLASS
-                      }`}
-                    >
-                      {/* The dot stays whatever the action: the setting decides
-                          what the player DOES, not whether the category exists. */}
-                      <span
-                        aria-hidden="true"
-                        className={`${SKIP_CATEGORY_STYLE[category].dot} ${DOT_CLASS}`}
-                      />
-                      <span
-                        data-testid={categoryNameTestId(category)}
-                        className={`${SECTION_CHILD_LABEL_CLASS} flex-1 min-w-0 truncate`}
-                      >
-                        {label}
-                      </span>
-                      <div
-                        data-testid={categoryActionTestId(category)}
-                        className="shrink-0"
-                      >
-                        <OptionDropdown
-                          ariaLabel={categoryActionAriaLabel(
-                            label,
-                            actionLabel(action),
-                          )}
-                          value={action}
-                          options={actionOptions}
-                          triggerClassName={CATEGORY_DROPDOWN_TRIGGER_CLASS}
-                          menuClassName={CATEGORY_DROPDOWN_MENU_CLASS}
-                          onChange={(value) => {
-                            if (isSkipAction(value)) {
-                              setCategoryAction(category, value);
-                            }
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
 
             {/* ---- Folder scope --------------------------------------------
                 Chapters are read per FILE, so a folder setting needs a folder
