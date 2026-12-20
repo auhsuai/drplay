@@ -117,6 +117,14 @@ describe("ConfirmDialog", () => {
 
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("keeps the brand-primary confirm button by default", () => {
+    renderDialog();
+
+    const confirm = screen.getByRole("button", { name: "Confirm" });
+    expect(confirm.className.split(" ")).toContain("bg-brand-primary");
+    expect(confirm.className).not.toContain("bg-red-500");
+  });
 });
 
 // The countdown is opt-in: it exists so a caller can stop a destructive-looking
@@ -222,5 +230,75 @@ describe("ConfirmDialog countdown", () => {
 
     rerender(<ConfirmDialog {...props} isOpen={true} />);
     expect(screen.getByRole("button", { name: "Confirm (5)" })).toBeDisabled();
+  });
+
+  it("with countdownOnlyBlocksConfirm, only Confirm is gated while Cancel and Close stay usable", () => {
+    const { onClose, onConfirm } = renderDialog({
+      countdownSeconds: 5,
+      countdownOnlyBlocksConfirm: true,
+    });
+
+    const confirm = screen.getByRole("button", { name: "Confirm (5)" });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const close = screen.getByRole("button", { name: "Close" });
+
+    expect(confirm).toBeDisabled();
+    expect(cancel).toBeEnabled();
+    expect(close).toBeEnabled();
+    expect(cancel.className).not.toContain("cursor-not-allowed");
+    expect(close.className).not.toContain("cursor-not-allowed");
+
+    fireEvent.click(confirm);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    fireEvent.click(cancel);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    fireEvent.click(backdropOf(screen.getByRole("dialog", { name: TITLE })));
+    expect(onClose).toHaveBeenCalledTimes(3);
+    fireEvent.click(close);
+    expect(onClose).toHaveBeenCalledTimes(4);
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    tickSeconds(5);
+    const ready = screen.getByRole("button", { name: "Confirm" });
+    expect(ready).toBeEnabled();
+    fireEvent.click(ready);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses destructive red for the confirm button only when asked", () => {
+    renderDialog({
+      confirmVariant: "destructive",
+      countdownSeconds: 5,
+      countdownOnlyBlocksConfirm: true,
+    });
+
+    const confirm = screen.getByRole("button", { name: "Confirm (5)" });
+    const classes = confirm.className.split(" ");
+    expect(classes).toContain("bg-red-500");
+    expect(classes).toContain("hover:bg-red-600");
+    expect(classes).toContain("text-white");
+    expect(classes).toContain("disabled:opacity-50");
+    expect(classes).toContain("disabled:cursor-not-allowed");
+    expect(confirm.className).not.toContain("bg-brand-primary");
+    expect(confirm.className).not.toContain("bg-brand-hover");
+
+    expect(
+      screen.getByRole("button", { name: "Cancel" }).className,
+    ).not.toContain("bg-red-500");
+    expect(
+      screen.getByRole("button", { name: "Close" }).className,
+    ).not.toContain("bg-red-500");
+  });
+
+  it("clears the pending countdown timer on unmount", () => {
+    const view = renderDialog({ countdownSeconds: 5 });
+    tickSeconds(2);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

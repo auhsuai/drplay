@@ -417,21 +417,186 @@ describe("SyncSection — unconfigured server", () => {
 });
 
 describe("SyncSection — deleting the cloud copy", () => {
-  it("10. asks first: Cancel never calls deleteCloud", () => {
-    localStorage.setItem(SYNC_ENABLED_KEY, "true");
-    const state = mount(makeState());
+  const TICK_MS = 1000;
 
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** One act per second: each tick reschedules the next timeout from an effect. */
+  function tickSeconds(count: number): void {
+    for (let index = 0; index < count; index++) {
+      act(() => {
+        vi.advanceTimersByTime(TICK_MS);
+      });
+    }
+  }
+
+  function openWipeDialog(): HTMLElement {
     fireEvent.click(
       screen.getByRole("button", { name: en.settings.sync_wipe_cloud }),
     );
-    expect(
-      screen.getByRole("dialog", { name: en.settings.sync_wipe_title }),
-    ).toBeTruthy();
+    return screen.getByRole("dialog", { name: en.settings.sync_wipe_title });
+  }
 
-    fireEvent.click(screen.getByRole("button", { name: en.common.cancel }));
+  function wipeConfirmLabel(remaining?: number): string {
+    return remaining === undefined
+      ? en.settings.sync_wipe_confirm
+      : `${en.settings.sync_wipe_confirm} (${String(remaining)})`;
+  }
+
+  async function flushAsync(): Promise<void> {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
+  it("10. asks first: Cancel still closes immediately during the countdown and never calls deleteCloud", () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "true");
+    const state = mount(makeState());
+
+    openWipeDialog();
+    const cancel = screen.getByRole("button", { name: en.common.cancel });
+    expect(cancel).toBeEnabled();
+    expect(cancel.className).not.toContain("cursor-not-allowed");
+
+    fireEvent.click(cancel);
 
     expect(state.deleteCloud).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("10b. counts down on the Delete button from 5 to 1 and blocks the delete until 0", async () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "true");
+    const state = mount(makeState());
+
+    openWipeDialog();
+    for (const remaining of [5, 4, 3, 2, 1]) {
+      const confirm = screen.getByRole("button", {
+        name: wipeConfirmLabel(remaining),
+      });
+      expect(confirm).toBeDisabled();
+      expect(confirm.className).toContain("disabled:opacity-50");
+      expect(confirm.className).toContain("disabled:cursor-not-allowed");
+      fireEvent.click(confirm);
+      expect(state.deleteCloud).not.toHaveBeenCalled();
+      if (remaining > 1) tickSeconds(1);
+    }
+
+    tickSeconds(1);
+    const ready = screen.getByRole("button", { name: wipeConfirmLabel() });
+    expect(ready).toBeEnabled();
+    expect(ready.textContent).toBe(en.settings.sync_wipe_confirm);
+
+    fireEvent.click(ready);
+    await flushAsync();
+
+    expect(state.deleteCloud).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("10c. X, Cancel, backdrop and Escape all close the dialog during the countdown", () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "true");
+    const state = mount(makeState());
+
+    const dismissals: readonly (() => void)[] = [
+      () => {
+        fireEvent.click(screen.getByRole("button", { name: en.common.close }));
+      },
+      () => {
+        fireEvent.click(screen.getByRole("button", { name: en.common.cancel }));
+      },
+      () => {
+        const dialog = screen.getByRole("dialog", {
+          name: en.settings.sync_wipe_title,
+        });
+        const backdrop = dialog.parentElement;
+        if (backdrop === null) throw new Error("dialog has no backdrop");
+        fireEvent.click(backdrop);
+      },
+      () => {
+        fireEvent.keyDown(window, { key: "Escape" });
+      },
+    ];
+
+    for (const dismiss of dismissals) {
+      openWipeDialog();
+      const close = screen.getByRole("button", { name: en.common.close });
+      const cancel = screen.getByRole("button", { name: en.common.cancel });
+      expect(close).toBeEnabled();
+      expect(cancel).toBeEnabled();
+      expect(close.className).not.toContain("cursor-not-allowed");
+      expect(cancel.className).not.toContain("cursor-not-allowed");
+      expect(
+        screen.getByRole("button", { name: wipeConfirmLabel(5) }),
+      ).toBeDisabled();
+
+      dismiss();
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(state.deleteCloud).not.toHaveBeenCalled();
+    }
+  });
+
+  it("10d. closing mid-countdown and reopening restarts at 5 with no timer leak", () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "true");
+    mount(makeState());
+
+    openWipeDialog();
+    tickSeconds(2);
+    expect(
+      screen.getByRole("button", { name: wipeConfirmLabel(3) }),
+    ).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("button", { name: en.common.cancel }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+
+    openWipeDialog();
+    expect(
+      screen.getByRole("button", { name: wipeConfirmLabel(5) }),
+    ).toBeDisabled();
+  });
+
+  it("10e. colours the confirm button destructive red and leaves Cancel/Close untouched", () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "true");
+    mount(makeState());
+
+    openWipeDialog();
+    const confirm = screen.getByRole("button", {
+      name: wipeConfirmLabel(5),
+    });
+    const classes = confirm.className.split(" ");
+    expect(classes).toContain("bg-red-500");
+    expect(classes).toContain("hover:bg-red-600");
+    expect(classes).toContain("text-white");
+    expect(classes).toContain("disabled:opacity-50");
+    expect(classes).toContain("disabled:cursor-not-allowed");
+    expect(confirm.className).not.toContain("bg-brand-primary");
+    expect(confirm.className).not.toContain("bg-brand-hover");
+
+    const cancel = screen.getByRole("button", { name: en.common.cancel });
+    const close = screen.getByRole("button", { name: en.common.close });
+    expect(cancel.className).not.toContain("bg-red-500");
+    expect(close.className).not.toContain("bg-red-500");
+  });
+
+  it("10f. clears the countdown timer when the section unmounts", () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "true");
+    hookState.current = makeState();
+    const view = render(<SyncSection />);
+
+    openWipeDialog();
+    tickSeconds(2);
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("11. a successful delete closes the dialog and turns the master switch off", async () => {
@@ -439,16 +604,12 @@ describe("SyncSection — deleting the cloud copy", () => {
     localStorage.setItem(SYNC_MODE_KEY, "auto");
     const state = mount(makeState());
 
-    fireEvent.click(
-      screen.getByRole("button", { name: en.settings.sync_wipe_cloud }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: en.settings.sync_wipe_confirm }),
-    );
+    openWipeDialog();
+    tickSeconds(5);
+    fireEvent.click(screen.getByRole("button", { name: wipeConfirmLabel() }));
+    await flushAsync();
 
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).toBeNull();
-    });
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(state.deleteCloud).toHaveBeenCalledTimes(1);
     // Chrome's "Reset sync" behaves the same way: with the cloud copy gone, a
     // still-enabled switch would simply upload everything again.
@@ -467,18 +628,14 @@ describe("SyncSection — deleting the cloud copy", () => {
       makeState({ deleteCloud: vi.fn(() => Promise.resolve(false)) }),
     );
 
-    fireEvent.click(
-      screen.getByRole("button", { name: en.settings.sync_wipe_cloud }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: en.settings.sync_wipe_confirm }),
-    );
+    openWipeDialog();
+    tickSeconds(5);
+    fireEvent.click(screen.getByRole("button", { name: wipeConfirmLabel() }));
+    await flushAsync();
 
-    await waitFor(() => {
-      expect(screen.getByRole("alert").textContent).toBe(
-        en.settings.sync_wipe_failed,
-      );
-    });
+    expect(screen.getByRole("alert").textContent).toBe(
+      en.settings.sync_wipe_failed,
+    );
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(state.deleteCloud).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(SYNC_ENABLED_KEY)).toBe("true");
@@ -820,9 +977,17 @@ describe("SyncSection — export / import to a file", () => {
     expect(await db.recentTracks.get([UI_EMAIL, "r1"])).toBeUndefined();
     expect(await db.favorites.get([UI_EMAIL, "f1"])).toBeUndefined();
 
-    fireEvent.click(
-      screen.getByRole("button", { name: en.settings.sync_import_confirm }),
-    );
+    // Other ConfirmDialog call sites keep their normal blue button with no
+    // countdown: Confirm is clickable immediately.
+    const importConfirm = screen.getByRole("button", {
+      name: en.settings.sync_import_confirm,
+    });
+    expect(importConfirm).toBeEnabled();
+    expect(importConfirm.textContent).toBe(en.settings.sync_import_confirm);
+    expect(importConfirm.className.split(" ")).toContain("bg-brand-primary");
+    expect(importConfirm.className).not.toContain("bg-red-500");
+
+    fireEvent.click(importConfirm);
 
     await waitFor(() => {
       expect(vi.mocked(showSuccessToast)).toHaveBeenCalledWith(

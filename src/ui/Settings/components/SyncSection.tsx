@@ -142,6 +142,9 @@ const SECONDARY_BUTTON_CLASS =
 const WIPE_BUTTON_CLASS =
   "px-5 py-2.5 rounded-xl text-sm font-medium text-red-500 dark:text-red-400 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0";
 
+/** Reading time before the irreversible cloud delete can be confirmed. */
+const WIPE_COUNTDOWN_SECONDS = 5;
+
 /** Row copy + write target for one synced category, in the order users see it. */
 const CATEGORY_ROWS: readonly {
   category: SyncCategory;
@@ -668,6 +671,9 @@ export function SyncSection() {
         confirmLabel={t("settings.sync_wipe_confirm")}
         cancelLabel={t("common.cancel")}
         isOperating={isWiping}
+        countdownSeconds={WIPE_COUNTDOWN_SECONDS}
+        countdownOnlyBlocksConfirm
+        confirmVariant="destructive"
         {...(wipeError === null ? {} : { errorMessage: wipeError })}
         onClose={() => {
           setIsWipeOpen(false);

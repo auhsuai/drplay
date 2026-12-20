@@ -5,6 +5,15 @@ import { useTranslation } from "react-i18next";
 /** One second per tick: the countdown is a "read this before you click" guard. */
 const COUNTDOWN_TICK_MS = 1000;
 
+/** Shared layout of the confirm button; the variant supplies the colour. */
+const CONFIRM_BUTTON_BASE_CLASS =
+  "px-5 py-2.5 text-sm font-medium text-white rounded-xl transition-colors shadow-sm active:scale-95 disabled:opacity-50 flex items-center gap-2";
+
+const CONFIRM_BUTTON_VARIANT_CLASS = {
+  primary: "bg-brand-primary hover:bg-brand-hover",
+  destructive: "bg-red-500 hover:bg-red-600 disabled:cursor-not-allowed",
+} as const;
+
 export interface ConfirmDialogProps {
   isOpen: boolean;
   title: string;
@@ -21,6 +30,17 @@ export interface ConfirmDialogProps {
    * Missing/0 keeps the original behaviour exactly (no number, no timer).
    */
   countdownSeconds?: number;
+  /**
+   * Narrows a running countdown to Confirm only: Close/Cancel/Escape/backdrop
+   * still dismiss the dialog. Default false keeps the "everything inert"
+   * countdown behaviour for existing callers.
+   */
+  countdownOnlyBlocksConfirm?: boolean;
+  /**
+   * Confirm button colour. "destructive" uses the app's red pair for
+   * irreversible actions; default "primary" keeps brand blue.
+   */
+  confirmVariant?: "primary" | "destructive";
 }
 
 export function ConfirmDialog({
@@ -34,6 +54,8 @@ export function ConfirmDialog({
   isOperating,
   errorMessage,
   countdownSeconds,
+  countdownOnlyBlocksConfirm = false,
+  confirmVariant = "primary",
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
   const titleId = useId();
@@ -58,6 +80,7 @@ export function ConfirmDialog({
   }
 
   const isCounting = remaining > 0;
+  const countdownGatesClose = isCounting && !countdownOnlyBlocksConfirm;
 
   // Chain one timeout per tick instead of a setInterval: the cleanup below then
   // covers closing AND unmounting, so no tick can outlive the dialog. A single
@@ -81,15 +104,15 @@ export function ConfirmDialog({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
-      // A running countdown is a deliberate "not yet": Escape must not become
-      // the shortcut that skips the reading the delay was added for.
-      if (!isOperating && !isCounting) onClose();
+      // A countdown that gates dismissal is a deliberate "not yet": Escape
+      // must not become the shortcut that skips the reading it was added for.
+      if (!isOperating && !countdownGatesClose) onClose();
     };
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [isOpen, isOperating, isCounting, onClose]);
+  }, [isOpen, isOperating, countdownGatesClose, onClose]);
 
   // APG dialog-modal focus return: remember the invoker while open, restore it
   // on close/unmount. Cleanup covers both the isOpen edge and a full unmount.
@@ -127,7 +150,11 @@ export function ConfirmDialog({
       role="presentation"
       onClick={(e) => {
         // Only close when the backdrop itself (not the dialog) is clicked.
-        if (e.target === e.currentTarget && !isOperating && !isCounting)
+        if (
+          e.target === e.currentTarget &&
+          !isOperating &&
+          !countdownGatesClose
+        )
           onClose();
       }}
     >
@@ -146,7 +173,7 @@ export function ConfirmDialog({
           </h3>
           <button
             onClick={onClose}
-            disabled={isOperating || isCounting}
+            disabled={isOperating || countdownGatesClose}
             aria-label={t("common.close")}
             className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors disabled:opacity-50"
           >
@@ -166,15 +193,17 @@ export function ConfirmDialog({
           <button
             ref={cancelRef}
             onClick={onClose}
-            disabled={isOperating || isCounting}
+            disabled={isOperating || countdownGatesClose}
             className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors disabled:opacity-50"
           >
             {cancelLabel}
           </button>
           <button
-            onClick={onConfirm}
+            onClick={() => {
+              if (!isOperating && !isCounting) onConfirm();
+            }}
             disabled={isOperating || isCounting}
-            className="px-5 py-2.5 text-sm font-medium text-white bg-brand-primary hover:bg-brand-hover rounded-xl transition-colors shadow-sm active:scale-95 disabled:opacity-50 flex items-center gap-2"
+            className={`${CONFIRM_BUTTON_BASE_CLASS} ${CONFIRM_BUTTON_VARIANT_CLASS[confirmVariant]}`}
           >
             {isOperating && <LoaderCircle className="w-4 h-4 animate-spin" />}
             {/* The number itself is the only visual the delay adds; at zero the
