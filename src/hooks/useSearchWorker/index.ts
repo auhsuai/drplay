@@ -2,15 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "../../db/db";
 import { captureError } from "../../utils/errorLog";
 import { useActiveAccountId } from "../../utils/activeAccount";
-import { buildSearchIndex, queryIndexWithStats } from "../../search/searchEngine";
 import type { SearchHit } from "../../search/searchEngine";
-import {
-  handleSearchWorkerMessage,
-  isSearchWorkerResponse,
-  type SearchQueryContext,
-  type SearchWorkerDeps,
-  type SearchWorkerResponse,
-} from "../../search/search.worker";
+import type { SearchQueryContext } from "../../search/search.worker";
 import {
   DEBOUNCE_MS,
   ERROR_SOURCE,
@@ -18,7 +11,6 @@ import {
   PRO_SYNC_COMPLETE_EVENT,
   PRO_SYNC_ERROR_EVENT,
   PRO_SYNC_PROGRESS_EVENT,
-  WORKER_CRASHED_MESSAGE,
 } from "./constants";
 import {
   buildDispatchFrame,
@@ -31,6 +23,11 @@ import {
   resolveSearchTotalMatches,
   resolveSearchTruncated,
 } from "./searchModel";
+import { createExecutor } from "./searchExecutor";
+export {
+  createSearchExecutor,
+  setSearchExecutorFactoryForTests,
+} from "./searchExecutor";
 import type {
   InFlightRequest,
   SearchExecutor,
@@ -41,152 +38,6 @@ import type {
 
 export type { SearchQueryContext } from "../../search/search.worker";
 export type { SearchExecutor, SearchStatus } from "./types";
-
-// `new Worker` can throw synchronously (WHATWG HTML: SyntaxError on a bad URL,
-// SecurityError on a blocked script) — log and let the caller fall back to the
-// inline executor instead of breaking the whole hook effect.
-function createWorkerInstance(): Worker | null {
-  try {
-    return new Worker(new URL("../../search/search.worker.ts", import.meta.url), {
-      type: "module",
-    });
-  } catch (e: unknown) {
-    void captureError({
-      level: "error",
-      source: "searchWorker",
-      message: `worker-create-failed: ${e instanceof Error ? e.message : String(e)}`,
-    });
-    return null;
-  }
-}
-
-function createWorkerExecutor(): SearchExecutor {
-  const listeners = new Set<(r: SearchWorkerResponse) => void>();
-  // A crashed/terminated worker has its port message queue emptied (WHATWG
-  // HTML "terminate a worker"), so every later postMessage would vanish
-  // silently — `dead` forces a recreate on the next post instead.
-  let dead = false;
-
-  const bind = (worker: Worker): void => {
-    worker.onmessage = (e: MessageEvent) => {
-      // typeof-narrow first: MessageEvent.data is `any`; the guard keeps the
-      // listener loop strict-typed.
-      if (typeof e.data !== "object" || e.data === null) return;
-      if (!isSearchWorkerResponse(e.data)) return;
-      for (const listener of listeners) listener(e.data);
-    };
-    worker.onerror = (e: ErrorEvent) => {
-      // A crashed worker must not crash the UI: mark it dead, log at error
-      // level and surface a synthetic error so the UI can react — without
-      // this the search would just hang forever on a dead worker.
-      dead = true;
-      void captureError({
-        level: "error",
-        source: "searchWorker",
-        message: `worker-error: ${e.message}`,
-      });
-      for (const listener of listeners)
-        listener({ type: "error", message: WORKER_CRASHED_MESSAGE });
-    };
-    worker.onmessageerror = () => {
-      void captureError({
-        level: "warn",
-        source: "searchWorker",
-        message: "worker-messageerror: malformed message from worker",
-      });
-    };
-  };
-
-  const initialWorker = createWorkerInstance();
-  if (initialWorker === null) return createInlineExecutor();
-  let worker: Worker = initialWorker;
-  bind(worker);
-
-  return {
-    post: (msg) => {
-      if (dead) {
-        // Recreate lazily on the next post: the fresh worker rebuilds its
-        // index on the first query. One attempt per post bounds the
-        // crash -> recreate -> crash cycle; a failing create is logged.
-        const recreated = createWorkerInstance();
-        if (recreated === null) {
-          // The post that triggered the recreate is lost with the old worker
-          // (its port queue was already emptied). A dropped QUERY would leave
-          // the hook waiting forever, so answer it with a correlated error the
-          // listeners can match against their in-flight requestId. `dead`
-          // stays true: the next post retries the create (no retry timer).
-          if (msg.type === "query") {
-            for (const listener of listeners)
-              listener({
-                type: "error",
-                requestId: msg.requestId,
-                message: "worker-recreate-failed",
-              });
-          }
-          return;
-        }
-        worker = recreated;
-        dead = false;
-        bind(worker);
-      }
-      worker.postMessage(msg);
-    },
-    onResponse: (listener) => {
-      listeners.add(listener);
-    },
-    terminate: () => {
-      worker.terminate();
-    },
-  };
-}
-
-function createInlineExecutor(): SearchExecutor {
-  const listeners = new Set<(r: SearchWorkerResponse) => void>();
-  // Scoping (schema v10): the owner email travels on every query frame and
-  // performRebuild filters there — ONE filter point shared with the real
-  // worker path (no separate main-thread filter).
-  const deps: SearchWorkerDeps = {
-    db: {
-      files: db.files,
-      metadataCache: db.metadataCache,
-      telegramTracks: db.telegramTracks,
-    },
-    build: buildSearchIndex,
-    query: queryIndexWithStats,
-    post: (r) => {
-      for (const listener of listeners) listener(r);
-    },
-  };
-  return {
-    // The exact handler the worker runs, on the same module-level state.
-    post: (msg) => {
-      void handleSearchWorkerMessage(msg, deps);
-    },
-    onResponse: (listener) => {
-      listeners.add(listener);
-    },
-    terminate: () => {
-      // Drop every listener so a late inline response after unmount can never
-      // reach React (mirrors worker.terminate()).
-      listeners.clear();
-    },
-  };
-}
-
-export function createSearchExecutor(): SearchExecutor {
-  if (typeof Worker !== "undefined") return createWorkerExecutor();
-  return createInlineExecutor();
-}
-
-// Test seam: vitest swaps in a fake executor for deterministic response
-// ordering; production always uses createSearchExecutor().
-let executorFactory: () => SearchExecutor = createSearchExecutor;
-
-export function setSearchExecutorFactoryForTests(
-  factory: () => SearchExecutor,
-): void {
-  executorFactory = factory;
-}
 
 export function useSearchWorker(
   query: string,
@@ -316,7 +167,7 @@ export function useSearchWorker(
   // deletes, so no separate wipe subscription is needed (verified:
   // node_modules/dexie/dist/dexie.mjs:4937-5060).
   useEffect(() => {
-    const executor = executorFactory();
+    const executor = createExecutor();
     executorRef.current = executor;
     executor.onResponse((response) => {
       // Accept a response ONLY when it answers the newest dispatched request.
