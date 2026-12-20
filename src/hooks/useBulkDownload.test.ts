@@ -614,4 +614,58 @@ describe("useBulkDownload", () => {
     });
     expect(hook.result.current.summary?.cancelled).toBe(true);
   });
+
+  it("does not touch Drive metadata/auth for Telegram-only selections", async () => {
+    const telegramItem: DriveItem = {
+      id: "-1001:42",
+      title: "TG Song",
+      isFolder: false,
+      sourceKind: "telegram",
+      trackInfo: {
+        id: "-1001:42",
+        source: "telegram",
+        title: "TG Song",
+        artist: "",
+        streamUrl: "",
+      },
+    };
+    const hook = renderHook(() => useBulkDownload(t));
+
+    await act(async () => {
+      await hook.result.current.handleBulkDownload([telegramItem]);
+    });
+    expect(mockedGetValidToken).not.toHaveBeenCalled();
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    expect(hook.result.current.bulkMessage).toBe(
+      "Nothing in the selection can be downloaded.",
+    );
+    expect(hook.result.current.bulkMessageKind).toBe("info");
+
+    const preview = await hook.result.current.previewBulkSelection([
+      telegramItem,
+    ]);
+    expect(preview).toBeNull();
+    expect(mockedGetValidToken).not.toHaveBeenCalled();
+  });
+
+  it("skips Telegram items in a mixed selection instead of sending them to Drive", async () => {
+    const telegramItem: DriveItem = {
+      id: "-1001:42",
+      title: "TG Song",
+      isFolder: false,
+      sourceKind: "telegram",
+    };
+    const hook = renderHook(() => useBulkDownload(t));
+
+    await act(async () => {
+      await hook.result.current.handleBulkDownload([telegramItem, looseItem]);
+    });
+
+    const starts = mockedInvoke.mock.calls.filter(
+      (c) => c[0] === "start_file_download",
+    );
+    expect(starts).toHaveLength(1);
+    const request = (starts[0]?.[1] as { request: { fileId: string } }).request;
+    expect(request.fileId).toBe("loose");
+  });
 });

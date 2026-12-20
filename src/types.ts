@@ -48,6 +48,11 @@ export type Track = {
    * older persisted sessions (no migration needed).
    */
   resourceKey?: string | undefined;
+  /**
+   * Which library source the track belongs to. Absent means "google" so
+   * persisted tracks created before multi-source keep the Drive behavior.
+   */
+  source?: RootSource | undefined;
   restoreTime?: number;
   restoreDuration?: number;
   parentId?: string;

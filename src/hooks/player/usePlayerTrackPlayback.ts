@@ -11,6 +11,18 @@ import {
 } from "../../utils/streamPrefetcher";
 import { showErrorToast } from "../../utils/simpleToast";
 import { prefetchTrackInServiceWorker } from "../../utils/swPrefetch";
+import {
+  bufferAheadSecs,
+  buildTelegramStreamMarker,
+  clearTelegramPlayback,
+  isTelegramTrack,
+  parseTelegramTrackId,
+  prefetchTelegramTrack,
+  prepareTelegramTransfer,
+  reportTelegramBuffer,
+  setTelegramPlayback,
+  type TelegramTransferMetadata,
+} from "../../utils/telegram";
 import { isAbortError, resolveNextTrack } from "./utils";
 import { onceAfterFirstAudio } from "./deferOnce";
 import { METADATA_DEFER_FALLBACK_MS } from "./metadataDefer";
@@ -95,7 +107,19 @@ export function usePlayerTrackPlayback(
   const isAborted = (signal: AbortSignal): boolean => signal.aborted;
 
   useEffect(() => {
+    const clearIfTelegram = () => {
+      const current = usePlayerStore.getState().currentTrack;
+      if (current !== null && isTelegramTrack(current)) {
+        void clearTelegramPlayback().catch((e: unknown) => {
+          void logUsePlayer(
+            "warn",
+            `telegram-clear-playback-fail: ${errMsg(e)}`,
+          );
+        });
+      }
+    };
     const handleStop = () => {
+      clearIfTelegram();
       // Abort the active attempt (whatever owns it now) AND this hook's own
       // last signal even if that intent already ended: the deferred
       // metadata/SW continuations hang off it and must drop on stop.
@@ -105,6 +129,7 @@ export function usePlayerTrackPlayback(
     window.addEventListener(PLAYER_STOP_EVENT, handleStop);
     return () => {
       window.removeEventListener(PLAYER_STOP_EVENT, handleStop);
+      clearIfTelegram();
       abortCurrentIntent();
       intentRef.current?.abort();
       // Retire the attempt this hook still owns: a pending token await must
@@ -116,6 +141,35 @@ export function usePlayerTrackPlayback(
     };
   }, [setIsDownloading]);
 
+  // Buffer-ahead telemetry for the Telegram scheduler: mpv reports cached
+  // seekable ranges via cacheState -> progress, and time-pos advances move the
+  // playhead relative to those ranges. Only the active Telegram track reports.
+  useEffect(() => {
+    const audio = AudioController.getInstance();
+    const report = () => {
+      const current = usePlayerStore.getState().currentTrack;
+      if (current === null || !isTelegramTrack(current)) return;
+      if (
+        typeof audio.getCurrentTrackId === "function" &&
+        audio.getCurrentTrackId() !== current.id
+      ) {
+        return;
+      }
+      if (typeof audio.getBuffered !== "function") return;
+      const ahead = bufferAheadSecs(audio.getBuffered());
+      if (ahead === null) return;
+      void reportTelegramBuffer(ahead).catch((e: unknown) => {
+        void logUsePlayer("warn", `telegram-report-buffer-fail: ${errMsg(e)}`);
+      });
+    };
+    const offTime = audio.on("timeupdate", report);
+    const offProgress = audio.on("progress", report);
+    return () => {
+      offTime();
+      offProgress();
+    };
+  }, []);
+
   const handlePlayTrack = useCallback(
     async (
       track: Track,
@@ -125,7 +179,13 @@ export function usePlayerTrackPlayback(
       activeTab?: TabKey,
       resumeFromWatch: boolean = false,
     ) => {
-      if (!accessToken) return;
+      const isTelegram = isTelegramTrack(track);
+      const telegramTarget = isTelegram ? parseTelegramTrackId(track.id) : null;
+      if (!accessToken && !isTelegram) return;
+      if (isTelegram && telegramTarget === null) {
+        showErrorToast(t("player.playback_failed"));
+        return;
+      }
 
       const { currentTrack } = usePlayerStore.getState();
 
@@ -215,39 +275,65 @@ export function usePlayerTrackPlayback(
       // Chromium HTTP cache (and re-enabling that cache is not safe — see the
       // sw.js comment on Chromium bug #1026867 / PIPELINE_ERROR_READ).
 
-      const prefetchedUrl = getPrefetchedStreamUrl(targetTrack.id);
+      const prefetchedUrl = isTelegram
+        ? undefined
+        : getPrefetchedStreamUrl(targetTrack.id);
 
       try {
-        const freshToken = await getValidToken(false, signal).catch(
-          (e: unknown) => {
-            if (isAbortError(e)) throw e;
-            void logUsePlayer("warn", `token-refresh-fail: ${errMsg(e)}`);
-            return null;
-          },
-        );
+        let freshToken: string | null = null;
+        let telegramMetadata: TelegramTransferMetadata | null = null;
+        if (isTelegram && telegramTarget !== null) {
+          telegramMetadata = await prepareTelegramTransfer(
+            telegramTarget.peerId,
+            telegramTarget.messageId,
+          );
+          if (signal.aborted) {
+            finishPlaybackTimeline("aborted");
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
+          await setTelegramPlayback(
+            telegramTarget.peerId,
+            telegramTarget.messageId,
+          );
+          if (isAborted(signal)) {
+            finishPlaybackTimeline("aborted");
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
+          markPlayback("token", { trackId: targetTrack.id });
+        } else {
+          freshToken = await getValidToken(false, signal).catch(
+            (e: unknown) => {
+              if (isAbortError(e)) throw e;
+              void logUsePlayer("warn", `token-refresh-fail: ${errMsg(e)}`);
+              return null;
+            },
+          );
 
-        // guard UTP-1: the LEAD token-refresh branch does not race the signal,
-        // so an aborted attempt resumes here — never commit it. Clear the
-        // spinner only while this attempt still owns it: on supersede the ref
-        // already points at the newer controller, whose spinner must survive.
-        if (signal.aborted) {
-          // Timing: an aborted attempt is terminal — report it (one entry)
-          // instead of leaving its marks to be mistaken for the next click.
-          finishPlaybackTimeline("aborted");
-          if (isCurrentAttempt(signal)) setIsDownloading(false);
-          return;
+          // guard UTP-1: the LEAD token-refresh branch does not race the signal,
+          // so an aborted attempt resumes here — never commit it. Clear the
+          // spinner only while this attempt still owns it: on supersede the ref
+          // already points at the newer controller, whose spinner must survive.
+          if (signal.aborted) {
+            // Timing: an aborted attempt is terminal — report it (one entry)
+            // instead of leaving its marks to be mistaken for the next click.
+            finishPlaybackTimeline("aborted");
+            if (isCurrentAttempt(signal)) setIsDownloading(false);
+            return;
+          }
+
+          if (!freshToken) {
+            setIsDownloading(false);
+            showErrorToast(t("player.playback_failed"));
+            finishPlaybackTimeline("no-token");
+            return;
+          }
+
+          // Timing: the access token is in hand, so the commit below is the next
+          // controllable step.
+          markPlayback("token", { trackId: targetTrack.id });
         }
-
-        if (!freshToken) {
-          setIsDownloading(false);
-          showErrorToast(t("player.playback_failed"));
-          finishPlaybackTimeline("no-token");
-          return;
-        }
-
-        // Timing: the access token is in hand, so the commit below is the next
-        // controllable step.
-        markPlayback("token", { trackId: targetTrack.id });
 
         // The stored-playhead read runs alongside the token fetch, so it is
         // awaited here — after the token's own abort guard, before the commit.
@@ -260,22 +346,44 @@ export function usePlayerTrackPlayback(
         }
 
         const streamUrl =
-          prefetchedUrl ||
-          (targetTrack.resourceKey !== undefined
-            ? buildStreamUrl(
-                targetTrack.id,
-                targetTrack.originalName,
-                targetTrack.resourceKey,
-              )
-            : buildStreamUrl(targetTrack.id, targetTrack.originalName));
+          isTelegram && telegramTarget !== null
+            ? (getPrefetchedStreamUrl(targetTrack.id) ??
+              buildTelegramStreamMarker(telegramTarget))
+            : prefetchedUrl ||
+              (targetTrack.resourceKey !== undefined
+                ? buildStreamUrl(
+                    targetTrack.id,
+                    targetTrack.originalName,
+                    targetTrack.resourceKey,
+                  )
+                : buildStreamUrl(targetTrack.id, targetTrack.originalName));
         // R3.1a: this is the play intent's commit point — a superseded attempt
         // (newer user intent) or an epoch-invalidated one (delete/logout) must
         // not touch store/engine/recordPlay even if its token resolves late.
         // R3.5: the engine command belongs HERE now, at commit (audit RC-1) —
         // the PlayerBar bridge no longer turns the store commit into a
         // `playTrack` call, so a stale attempt can never reach the engine.
-        const committedTrack = { ...targetTrack, streamUrl };
+        const committedTrack: Track = {
+          ...targetTrack,
+          ...(isTelegram ? { source: "telegram" as const } : {}),
+          ...(telegramMetadata !== null && telegramMetadata.durationSecs > 0
+            ? { restoreDuration: telegramMetadata.durationSecs }
+            : {}),
+          streamUrl,
+        };
         const committed = commitIfCurrent(intent.id, () => {
+          if (
+            !isTelegram &&
+            currentTrack !== null &&
+            isTelegramTrack(currentTrack)
+          ) {
+            void clearTelegramPlayback().catch((e: unknown) => {
+              void logUsePlayer(
+                "warn",
+                `telegram-clear-playback-fail: ${errMsg(e)}`,
+              );
+            });
+          }
           // Timing: the commit point of the play intent (store + engine
           // command), i.e. the last thing between the token and loadfile.
           markPlayback("commit", { trackId: committedTrack.id });
@@ -314,6 +422,7 @@ export function usePlayerTrackPlayback(
             // URL-set time, so the spinner/disabled play button actually cover
             // the window where the new track has produced no audio yet.
             setIsDownloading(false);
+            if (isTelegram || !freshToken) return;
             void (async () => {
               try {
                 const metadata = await getTrackMetadata(
@@ -379,7 +488,20 @@ export function usePlayerTrackPlayback(
               brokenTrackIds,
             );
             if (freshNext) {
-              if (freshNext.resourceKey !== undefined) {
+              if (isTelegramTrack(freshNext)) {
+                const nextTarget = parseTelegramTrackId(freshNext.id);
+                if (nextTarget !== null) {
+                  void prefetchTelegramTrack(
+                    nextTarget.peerId,
+                    nextTarget.messageId,
+                  ).catch((e: unknown) => {
+                    void logUsePlayer(
+                      "warn",
+                      `telegram-prefetch-fail: ${errMsg(e)}`,
+                    );
+                  });
+                }
+              } else if (freshNext.resourceKey !== undefined) {
                 prefetchTrackInServiceWorker(
                   freshNext.id,
                   freshNext.resourceKey,
@@ -403,10 +525,12 @@ export function usePlayerTrackPlayback(
         finishPlaybackTimeline("error");
         void logUsePlayer("error", `network-playback-error: ${errMsg(e)}`);
         showErrorToast(
-          t(
-            "player.exception_toast",
-            "An exception occurred! Open Developer Tools (Ctrl+Shift+I) for details.",
-          ),
+          isTelegram
+            ? t("player.playback_failed")
+            : t(
+                "player.exception_toast",
+                "An exception occurred! Open Developer Tools (Ctrl+Shift+I) for details.",
+              ),
         );
         setIsDownloading(false);
       } finally {

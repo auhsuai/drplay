@@ -16,7 +16,7 @@ import {
   type TelegramChat,
   type TelegramChatKind,
   type TelegramCommandError,
-  type TelegramErrorCode,
+  type TelegramLoginErrorCode,
 } from "../../utils/telegram";
 import {
   PRIMARY_BUTTON_CLASS,
@@ -42,7 +42,7 @@ const LIST_ERROR_I18N_KEYS = {
   restart_required: "telegram.errors.restart_required",
   server_error: "telegram.errors.server_error",
   io_error: "telegram.errors.io_error",
-} as const satisfies Record<TelegramErrorCode, string>;
+} as const satisfies Record<TelegramLoginErrorCode, string>;
 
 const KIND_I18N_KEYS = {
   channel: "telegram_channel.kind_channel",
@@ -167,7 +167,10 @@ export function TelegramChannelDialog({
           ? t("telegram.errors.generic")
           : t("telegram.errors.flood_wait", { seconds });
     } else {
-      errorText = t(LIST_ERROR_I18N_KEYS[error.code]);
+      errorText =
+        error.code in LIST_ERROR_I18N_KEYS
+          ? t(LIST_ERROR_I18N_KEYS[error.code as TelegramLoginErrorCode])
+          : t("telegram.errors.generic");
     }
   }
 

@@ -74,6 +74,8 @@ function telegramErrorKey(code: TelegramErrorCode): TelegramErrorKey {
       return "telegram.errors.not_configured";
     case "io_error":
       return "telegram.errors.io_error";
+    default:
+      return "telegram.errors.generic";
   }
 }
 

@@ -23,6 +23,7 @@ import {
 import { createSemaphore } from "../utils/asyncLimit";
 import { captureError } from "../utils/errorLog";
 import { normalizeDriveResourceKey } from "../utils/driveTypes";
+import { isTelegramDriveItem } from "../utils/telegram";
 import type { DriveItem } from "../types";
 import type { TFunction } from "i18next";
 
@@ -515,12 +516,20 @@ export function useBulkDownload(t: TFunction) {
   };
 
   const handleBulkDownload = async (items: DriveItem[]): Promise<void> => {
-    if (items.length === 0) return;
+    // Telegram bulk download is not wired in this slice; drop Telegram rows
+    // before any Drive metadata/start call can see them.
+    const driveItems = items.filter((item) => !isTelegramDriveItem(item));
+    if (driveItems.length === 0) {
+      if (items.length === 0) return;
+      setBulkMessageKind("info");
+      setBulkMessage(t("menu.bulk_download_empty"));
+      return;
+    }
     await beginJob(async (token, signal) => {
       // Expand the selection first: a folder's scan tells the user the
       // job's size before any byte moves, and a scan failure fails the
       // job instead of downloading half a folder.
-      return expandSelectionToPlan(items, token, { signal });
+      return expandSelectionToPlan(driveItems, token, { signal });
     });
   };
 
@@ -532,7 +541,13 @@ export function useBulkDownload(t: TFunction) {
   const previewBulkSelection = async (
     items: DriveItem[],
   ): Promise<BulkDownloadPlan | null> => {
-    if (items.length === 0) return null;
+    const driveItems = items.filter((item) => !isTelegramDriveItem(item));
+    if (driveItems.length === 0) {
+      previewAbortRef.current?.abort();
+      setPreviewPlan(null);
+      setPreviewError(null);
+      return null;
+    }
     previewAbortRef.current?.abort();
     const controller = new AbortController();
     previewAbortRef.current = controller;
@@ -541,7 +556,7 @@ export function useBulkDownload(t: TFunction) {
     try {
       const freshToken = await getValidToken(false);
       if (!freshToken) throw new Error("unauthorized: no valid token");
-      const plan = await expandSelectionToPlan(items, freshToken, {
+      const plan = await expandSelectionToPlan(driveItems, freshToken, {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return null;

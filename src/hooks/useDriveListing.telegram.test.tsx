@@ -116,6 +116,7 @@ describe("useDriveListing telegram roots", () => {
       title: "Alpha",
       artist: "Performer A",
       streamUrl: "",
+      source: "telegram",
       size: 2048,
       originalName: "song-2.mp3",
       parentId: ROOT_ID,

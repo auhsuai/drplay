@@ -57,6 +57,7 @@ function telegramTrackToDriveItem(
       title,
       artist: row.performer.trim(),
       streamUrl: "",
+      source: "telegram",
       size,
       originalName,
       parentId,
@@ -161,6 +162,8 @@ export function useDriveListing({
       ? currentRoot.telegramPeerId
       : undefined;
   const telegramParentName = currentRoot?.name ?? currentFolderName;
+  const driveTrackSource =
+    currentRoot !== undefined ? rootSource(currentRoot) : "google";
   // One live pins read per listing (never per row); the memoized empty set
   // keeps `pinnedIds` identity stable when nothing is pinned, so adding it to
   // the items memo cannot loop.
@@ -322,6 +325,7 @@ export function useDriveListing({
               title,
               artist: "",
               streamUrl: "",
+              source: driveTrackSource,
               size: file.size,
               // The row already carries the file VERSION, and the Drive listing
               // asked for it. Carrying it onto the Track is what lets the
@@ -355,6 +359,7 @@ export function useDriveListing({
     telegramRows,
     rootFolders,
     pinnedIds,
+    driveTrackSource,
   ]);
 
   return { items, dbFiles, isListingPending };

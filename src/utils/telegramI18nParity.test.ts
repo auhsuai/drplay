@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import en from "../locales/en/translation.json";
+import vi from "../locales/vi/translation.json";
+
+type Json = Record<string, unknown>;
+
+function readAt(locale: Json, path: string): unknown {
+  let cursor: unknown = locale;
+  for (const part of path.split(".")) {
+    if (typeof cursor !== "object" || cursor === null) return undefined;
+    cursor = (cursor as Json)[part];
+  }
+  return cursor;
+}
+
+const MENU_KEYS = [
+  "menu.download_folder_title",
+  "menu.download_failed_telegram_limited",
+  "menu.download_failed_telegram_not_found",
+  "menu.download_failed_telegram_unavailable",
+  "menu.download_failed_telegram_failed",
+] as const;
+
+describe("Telegram download locale parity (en vs vi)", () => {
+  it("declares every Telegram download key in both locales", () => {
+    for (const key of MENU_KEYS) {
+      for (const [name, locale] of [
+        ["en", en as Json],
+        ["vi", vi as Json],
+      ] as const) {
+        const value = readAt(locale, key);
+        expect(`${name}:${key}:${typeof value}`).toBe(`${name}:${key}:string`);
+        expect((value as string).trim().length).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("uses the same set of Telegram download keys in both locales", () => {
+    const pick = (locale: Json) =>
+      MENU_KEYS.filter((key) => readAt(locale, key) !== undefined).sort();
+    expect(pick(en)).toEqual(pick(vi));
+    expect(pick(en)).toEqual([...MENU_KEYS].sort());
+  });
+
+  it("keeps labels short and free of source names in unified dialog copy", () => {
+    const title = readAt(en, "menu.download_folder_title");
+    expect(title).toBe("Choose where to save");
+    expect(readAt(vi, "menu.download_folder_title")).toBe("Chọn nơi lưu");
+  });
+});

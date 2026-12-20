@@ -13,6 +13,12 @@
 
 import { captureError } from "../utils/errorLog";
 import { normalizeDriveResourceKey } from "../utils/driveTypes";
+import type { Track } from "../types";
+import {
+  isTelegramTrack,
+  parseTelegramTrackId,
+  telegramStreamExtension,
+} from "../utils/telegram";
 
 export const TAURI_COMMANDS = {
   mpvSpawn: "mpv_spawn",
@@ -228,6 +234,40 @@ export function buildProxyStreamUrl(
   return key === undefined
     ? base
     : `${base}?resourceKey=${encodeURIComponent(key)}`;
+}
+
+/** Telegram stream route: `/stream/{capability}/tg/{peerId}/{messageId}`. */
+export function buildTelegramProxyStreamUrl(
+  peerId: string,
+  messageId: number,
+  port: number,
+  capability: string,
+  originalName?: string,
+): string {
+  const base = `${PROXY_ORIGIN}:${String(port)}${STREAM_PATH}${capability}/tg/${peerId}/${String(messageId)}`;
+  const ext = telegramStreamExtension(originalName);
+  return ext === undefined ? base : `${base}?ext=${ext}`;
+}
+
+/** Source-aware local stream URL: Telegram uses the tg route, Drive keeps `/stream/{cap}/{id}`. */
+export function buildTrackProxyStreamUrl(
+  track: Pick<Track, "id" | "originalName" | "resourceKey" | "source">,
+  port: number,
+  capability: string,
+): string {
+  if (isTelegramTrack(track)) {
+    const target = parseTelegramTrackId(track.id);
+    if (target !== null) {
+      return buildTelegramProxyStreamUrl(
+        target.peerId,
+        target.messageId,
+        port,
+        capability,
+        track.originalName,
+      );
+    }
+  }
+  return buildProxyStreamUrl(track.id, port, capability, track.resourceKey);
 }
 
 /** Bound one promisified mpv IPC call to `timeoutMs` (default:

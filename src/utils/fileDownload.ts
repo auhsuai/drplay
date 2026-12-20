@@ -169,22 +169,34 @@ export type DownloadErrorKind =
   | "cancelled"
   | "already_in_progress"
   | "already_exists"
+  | "telegram_limited"
+  | "telegram_not_found"
+  | "telegram_unavailable"
+  | "telegram_failed"
   | "unknown";
 
-export function classifyDownloadError(message: unknown): DownloadErrorKind {
+/** Stable error code from either a Rust `<code>: detail` string or a
+ *  TelegramErrorPayload object `{ code, ... }`. */
+export function extractDownloadErrorCode(err: unknown): string {
+  if (typeof err === "object" && err !== null) {
+    const code = (err as { code?: unknown }).code;
+    if (typeof code === "string") return code.trim();
+  }
   const text =
-    message instanceof Error
-      ? message.message
-      : typeof message === "string"
-        ? message
-        : "";
-  const code = text.split(":")[0]?.trim() ?? "";
+    err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  return text.split(":")[0]?.trim() ?? "";
+}
+
+export function classifyDownloadError(err: unknown): DownloadErrorKind {
+  const code = extractDownloadErrorCode(err);
   switch (code) {
     case "network":
     case "http_status":
       return "network";
     case "io":
     case "publish_failed":
+    case "io_error":
+    case "invalid_path":
       // Local write/publish failure (incl. disk full mid-write): the bytes
       // arrived, the disk did not take them.
       return "save";
@@ -192,6 +204,29 @@ export function classifyDownloadError(message: unknown): DownloadErrorKind {
       return "timeout";
     case "file_missing":
       return "not_found";
+    case "file_not_found":
+      return "telegram_not_found";
+    case "flood_wait":
+    case "premium_flood_wait":
+    case "waiting":
+      return "telegram_limited";
+    case "not_configured":
+      return "telegram_unavailable";
+    case "invalid_peer":
+    case "invalid_request":
+    case "file_reference_error":
+    case "file_reference_expired":
+    case "file_reference_invalid":
+    case "file_migrate":
+    case "cdn_redirect":
+    case "cdn_verify_failed":
+    case "cdn_error":
+    case "transfer_failed":
+    case "cache_error":
+    case "scheduler_error":
+    case "unknown_download":
+    case "server_error":
+      return "telegram_failed";
     case "forbidden":
       return "forbidden";
     case "rate_limited":
@@ -247,6 +282,14 @@ export function downloadErrorMessage(
       return t("menu.download_failed");
     case "already_exists":
       return t("menu.download_failed_exists");
+    case "telegram_limited":
+      return t("menu.download_failed_telegram_limited");
+    case "telegram_not_found":
+      return t("menu.download_failed_telegram_not_found");
+    case "telegram_unavailable":
+      return t("menu.download_failed_telegram_unavailable");
+    case "telegram_failed":
+      return t("menu.download_failed_telegram_failed");
     case "cancelled":
       return null;
     case "unknown":

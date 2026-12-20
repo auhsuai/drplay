@@ -12,6 +12,8 @@ import {
   WATCHDOG_STALE_MS,
   classifyEndFileError,
   buildProxyStreamUrl,
+  buildTelegramProxyStreamUrl,
+  buildTrackProxyStreamUrl,
   dispatchMpvEvent,
   dispatchPropertyEvent,
   MPV_PROPERTIES,
@@ -49,6 +51,66 @@ describe("buildProxyStreamUrl resourceKey", () => {
     expect(buildProxyStreamUrl("file-1", 45678, "cap-1", "rk-1")).toBe(
       "http://127.0.0.1:45678/stream/cap-1/file-1?resourceKey=rk-1",
     );
+  });
+});
+
+describe("Telegram proxy stream URL", () => {
+  it("builds /stream/{capability}/tg/{peer}/{message} with a whitelisted ext", () => {
+    expect(
+      buildTelegramProxyStreamUrl("-100123", 42, 45678, "cap-1", "Song.FLAC"),
+    ).toBe("http://127.0.0.1:45678/stream/cap-1/tg/-100123/42?ext=flac");
+  });
+
+  it("omits ext when the original name has no whitelisted extension", () => {
+    expect(
+      buildTelegramProxyStreamUrl("-100123", 42, 45678, "cap-1", "Song.exe"),
+    ).toBe("http://127.0.0.1:45678/stream/cap-1/tg/-100123/42");
+  });
+
+  it("routes Telegram tracks to the tel route regardless of resourceKey", () => {
+    expect(
+      buildTrackProxyStreamUrl(
+        {
+          id: "-1001:7",
+          source: "telegram",
+          originalName: "clip.mp4",
+        },
+        45678,
+        "cap-1",
+      ),
+    ).toBe("http://127.0.0.1:45678/stream/cap-1/tg/-1001/7?ext=mp4");
+  });
+
+  it("routes legacy Telegram ids without source to the tg route", () => {
+    expect(
+      buildTrackProxyStreamUrl(
+        { id: "-1001:7", originalName: "song.MP3" },
+        45678,
+        "cap-1",
+      ),
+    ).toBe("http://127.0.0.1:45678/stream/cap-1/tg/-1001/7?ext=mp3");
+  });
+
+  it("keeps Drive google/shared tracks on the existing proxy URL with resourceKey", () => {
+    expect(
+      buildTrackProxyStreamUrl(
+        {
+          id: "file-1",
+          source: "google",
+          originalName: "Song.flac",
+          resourceKey: "rk-1",
+        },
+        45678,
+        "cap-1",
+      ),
+    ).toBe("http://127.0.0.1:45678/stream/cap-1/file-1?resourceKey=rk-1");
+    expect(
+      buildTrackProxyStreamUrl(
+        { id: "file-2", source: "shared" },
+        45678,
+        "cap-1",
+      ),
+    ).toBe("http://127.0.0.1:45678/stream/cap-1/file-2");
   });
 });
 

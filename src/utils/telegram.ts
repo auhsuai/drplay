@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { Channel } from "@tauri-apps/api/core";
+import type { FileDownloadProgressEvent } from "./fileDownload";
 
 export const TELEGRAM_COMMANDS = {
   status: "telegram_status",
@@ -11,11 +13,21 @@ export const TELEGRAM_COMMANDS = {
   logout: "telegram_logout",
   listChats: "telegram_list_joined_chats",
   fetchAudioPage: "telegram_fetch_audio_page",
+  transferPrepare: "telegram_transfer_prepare",
+  setPremium: "telegram_set_premium",
+  setPlayback: "telegram_set_playback",
+  clearPlayback: "telegram_clear_playback",
+  reportBuffer: "telegram_report_buffer",
+  prefetchTrack: "telegram_prefetch_track",
+  startDownload: "telegram_start_download",
+  pauseDownload: "telegram_pause_download",
+  resumeDownload: "telegram_resume_download",
+  cancelDownload: "telegram_cancel_download",
 } as const;
 
 export type TelegramCodeType = "app" | "sms" | "call" | "email" | "unknown";
 
-export type TelegramErrorCode =
+export type TelegramLoginErrorCode =
   | "not_configured"
   | "invalid_phone"
   | "invalid_code"
@@ -28,6 +40,43 @@ export type TelegramErrorCode =
   | "server_error"
   | "io_error";
 
+export type TelegramTransferErrorCode =
+  | "premium_flood_wait"
+  | "invalid_peer"
+  | "invalid_request"
+  | "file_not_found"
+  | "file_reference_error"
+  | "file_reference_expired"
+  | "file_reference_invalid"
+  | "file_migrate"
+  | "cdn_redirect"
+  | "cdn_verify_failed"
+  | "cdn_error"
+  | "transfer_failed"
+  | "cache_error"
+  | "scheduler_error"
+  | "cancelled"
+  | "already_in_progress"
+  | "unknown_download"
+  | "waiting"
+  | "file_missing"
+  | "forbidden"
+  | "rate_limited"
+  | "unauthorized"
+  | "auth_refresh"
+  | "idle_timeout"
+  | "invalid_path"
+  | "already_exists"
+  | "insufficient_space"
+  | "size_mismatch"
+  | "checksum_mismatch"
+  | "publish_failed"
+  | "io"
+  | "http_status";
+
+export type TelegramErrorCode =
+  TelegramLoginErrorCode | TelegramTransferErrorCode;
+
 const TELEGRAM_ERROR_CODES: readonly TelegramErrorCode[] = [
   "not_configured",
   "invalid_phone",
@@ -35,11 +84,43 @@ const TELEGRAM_ERROR_CODES: readonly TelegramErrorCode[] = [
   "code_expired",
   "password_invalid",
   "flood_wait",
+  "premium_flood_wait",
   "network",
   "sign_up_required",
   "restart_required",
   "server_error",
   "io_error",
+  "invalid_peer",
+  "invalid_request",
+  "file_not_found",
+  "file_reference_error",
+  "file_reference_expired",
+  "file_reference_invalid",
+  "file_migrate",
+  "cdn_redirect",
+  "cdn_verify_failed",
+  "cdn_error",
+  "transfer_failed",
+  "cache_error",
+  "scheduler_error",
+  "cancelled",
+  "already_in_progress",
+  "unknown_download",
+  "waiting",
+  "file_missing",
+  "forbidden",
+  "rate_limited",
+  "unauthorized",
+  "auth_refresh",
+  "idle_timeout",
+  "invalid_path",
+  "already_exists",
+  "insufficient_space",
+  "size_mismatch",
+  "checksum_mismatch",
+  "publish_failed",
+  "io",
+  "http_status",
 ];
 
 const CODE_TYPES: readonly TelegramCodeType[] = [
@@ -99,6 +180,168 @@ export interface TelegramAudioTrack {
 export interface TelegramAudioPage {
   tracks: TelegramAudioTrack[];
   nextOffsetId: number | null;
+}
+
+export interface TelegramTrackTarget {
+  peerId: string;
+  messageId: number;
+}
+
+export interface TelegramTransferMetadata {
+  peerId: string;
+  messageId: number;
+  size: number;
+  fileName: string;
+  durationSecs: number;
+  bitrateBps: number;
+  mimeType: string;
+}
+
+export interface TelegramDownloadRequest {
+  downloadId: string;
+  peerId: string;
+  messageId: number;
+  destPath: string;
+  expectedSize?: number;
+}
+
+export interface TelegramDownloadResult {
+  path: string;
+  size: number;
+  resumed: boolean;
+}
+
+const TELEGRAM_I64_MIN = -9223372036854775808n;
+const TELEGRAM_I64_MAX = 9223372036854775807n;
+const TELEGRAM_I32_MAX = 2147483647;
+const TELEGRAM_TRACK_ID_PATTERN = /^(-?(?:0|[1-9]\d*)):([1-9]\d*)$/;
+const TELEGRAM_STREAM_MARKER_PREFIX = "tg-stream://";
+
+/**
+ * Safe extension allowlist mirrored from the Rust stream proxy's
+ * `mime_for_extension` table (stream_proxy/telegram.rs). Anything outside it
+ * is omitted so the proxy falls back to metadata MIME / octet-stream.
+ */
+const TELEGRAM_STREAM_EXTENSIONS: readonly string[] = [
+  "mp3",
+  "m4a",
+  "mp4",
+  "m4v",
+  "aac",
+  "flac",
+  "ogg",
+  "oga",
+  "opus",
+  "wav",
+  "wave",
+  "webm",
+  "mkv",
+  "mka",
+];
+
+export function parseTelegramTrackId(
+  trackId: string,
+): TelegramTrackTarget | null {
+  const match = TELEGRAM_TRACK_ID_PATTERN.exec(trackId);
+  if (!match) return null;
+  const peerRaw = match[1];
+  const messageRaw = match[2];
+  if (peerRaw === undefined || messageRaw === undefined || peerRaw === "-0") {
+    return null;
+  }
+  const messageId = Number(messageRaw);
+  if (
+    !Number.isInteger(messageId) ||
+    messageId <= 0 ||
+    messageId > TELEGRAM_I32_MAX
+  ) {
+    return null;
+  }
+  const peer = BigInt(peerRaw);
+  if (peer < TELEGRAM_I64_MIN || peer > TELEGRAM_I64_MAX) return null;
+  if (peer.toString() !== peerRaw) return null;
+  return { peerId: peerRaw, messageId };
+}
+
+/** Explicit source wins; older persisted tracks without source fall back to id shape. */
+export function isTelegramTrack(track: {
+  id: string;
+  source?: string | null | undefined;
+}): boolean {
+  if (track.source !== undefined && track.source !== null) {
+    return track.source === "telegram";
+  }
+  return parseTelegramTrackId(track.id) !== null;
+}
+
+export function isTelegramDriveItem(item: {
+  id: string;
+  sourceKind?: string | null | undefined;
+  trackInfo?: { id: string; source?: string | null | undefined } | undefined;
+}): boolean {
+  if (item.sourceKind === "telegram") return true;
+  if (item.sourceKind !== undefined && item.sourceKind !== null) return false;
+  if (item.trackInfo !== undefined) return isTelegramTrack(item.trackInfo);
+  return parseTelegramTrackId(item.id) !== null;
+}
+
+export function buildTelegramStreamMarker(target: TelegramTrackTarget): string {
+  return `${TELEGRAM_STREAM_MARKER_PREFIX}${target.peerId}/${String(target.messageId)}`;
+}
+
+export function telegramStreamExtension(
+  name: string | undefined,
+): string | undefined {
+  if (!name) return undefined;
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return undefined;
+  const ext = name.slice(dot + 1).toLowerCase();
+  return TELEGRAM_STREAM_EXTENSIONS.includes(ext) ? ext : undefined;
+}
+
+export interface BufferedSnapshot {
+  duration?: number | undefined;
+  currentTime: number;
+  buffered: {
+    length: number;
+    start(index: number): number;
+    end(index: number): number;
+  };
+}
+
+/** Contiguous buffered seconds ahead of the playhead, clamped to duration when known. */
+export function bufferAheadSecs(snapshot: BufferedSnapshot): number | null {
+  const { currentTime, buffered } = snapshot;
+  if (!Number.isFinite(currentTime) || currentTime < 0) return null;
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < buffered.length; i++) {
+    const start = buffered.start(i);
+    const end = buffered.end(i);
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      ranges.push({ start, end });
+    }
+  }
+  let position = currentTime;
+  let progressed = true;
+  while (progressed) {
+    progressed = false;
+    for (const range of ranges) {
+      if (range.start <= position && range.end > position) {
+        position = range.end;
+        progressed = true;
+      }
+    }
+  }
+  let ahead = Math.max(0, position - currentTime);
+  const duration = snapshot.duration;
+  if (
+    typeof duration === "number" &&
+    Number.isFinite(duration) &&
+    duration > 0
+  ) {
+    ahead = Math.min(ahead, Math.max(0, duration - currentTime));
+  }
+  return ahead;
 }
 
 export interface TelegramAudioPageOptions {
@@ -292,6 +535,40 @@ function normalizeAudioPage(value: unknown): TelegramAudioPage {
   return { tracks, nextOffsetId: readNumber(value.nextOffsetId) };
 }
 
+function normalizeTransferMetadata(value: unknown): TelegramTransferMetadata {
+  if (!isRecord(value)) throw new TelegramCommandError("server_error");
+  const peerRaw = value.peerId;
+  const peerId =
+    typeof peerRaw === "number" && Number.isFinite(peerRaw)
+      ? String(peerRaw)
+      : readString(peerRaw);
+  const messageId = readNumber(value.messageId);
+  if (peerId === null || messageId === null) {
+    throw new TelegramCommandError("server_error");
+  }
+  return {
+    peerId,
+    messageId,
+    size: readNonNegativeNumber(value.size),
+    fileName: readString(value.fileName) ?? "",
+    durationSecs: readNonNegativeNumber(value.durationSecs),
+    bitrateBps: readNonNegativeNumber(value.bitrateBps),
+    mimeType: readString(value.mimeType) ?? "",
+  };
+}
+
+function normalizeDownloadResult(value: unknown): TelegramDownloadResult {
+  if (
+    !isRecord(value) ||
+    typeof value.path !== "string" ||
+    typeof value.size !== "number" ||
+    typeof value.resumed !== "boolean"
+  ) {
+    throw new TelegramCommandError("server_error");
+  }
+  return { path: value.path, size: value.size, resumed: value.resumed };
+}
+
 async function invokeCommand<T>(
   command: string,
   args: Record<string, unknown> | undefined,
@@ -402,6 +679,114 @@ export async function fetchTelegramAudioPage(
       minId: options.minId ?? null,
     },
     normalizeAudioPage,
+  );
+}
+
+/** Transfer metadata prepare for playback and downloads. */
+export async function prepareTelegramTransfer(
+  peerId: string,
+  messageId: number,
+): Promise<TelegramTransferMetadata> {
+  return invokeCommand(
+    TELEGRAM_COMMANDS.transferPrepare,
+    { peerId, messageId },
+    normalizeTransferMetadata,
+  );
+}
+
+export async function setTelegramPremium(premium: boolean): Promise<void> {
+  await invokeCommand(
+    TELEGRAM_COMMANDS.setPremium,
+    { premium },
+    () => undefined,
+  );
+}
+
+export async function setTelegramPlayback(
+  peerId: string,
+  messageId: number,
+): Promise<void> {
+  await invokeCommand(
+    TELEGRAM_COMMANDS.setPlayback,
+    { peerId, messageId },
+    () => undefined,
+  );
+}
+
+export async function clearTelegramPlayback(): Promise<void> {
+  await invokeCommand(
+    TELEGRAM_COMMANDS.clearPlayback,
+    undefined,
+    () => undefined,
+  );
+}
+
+export async function reportTelegramBuffer(
+  bufferAheadSecs: number,
+): Promise<void> {
+  await invokeCommand(
+    TELEGRAM_COMMANDS.reportBuffer,
+    { bufferAheadSecs },
+    () => undefined,
+  );
+}
+
+export async function prefetchTelegramTrack(
+  peerId: string,
+  messageId: number,
+): Promise<void> {
+  await invokeCommand(
+    TELEGRAM_COMMANDS.prefetchTrack,
+    { peerId, messageId },
+    () => undefined,
+  );
+}
+
+export async function startTelegramDownload(
+  request: TelegramDownloadRequest,
+  onProgress: Channel<FileDownloadProgressEvent>,
+): Promise<TelegramDownloadResult> {
+  return invokeCommand(
+    TELEGRAM_COMMANDS.startDownload,
+    {
+      request: {
+        downloadId: request.downloadId,
+        peerId: request.peerId,
+        messageId: request.messageId,
+        destPath: request.destPath,
+        expectedSize: request.expectedSize ?? null,
+      },
+      onProgress,
+    },
+    normalizeDownloadResult,
+  );
+}
+
+export async function pauseTelegramDownload(downloadId: string): Promise<void> {
+  await invokeCommand(
+    TELEGRAM_COMMANDS.pauseDownload,
+    { downloadId },
+    () => undefined,
+  );
+}
+
+export async function resumeTelegramDownload(
+  downloadId: string,
+): Promise<void> {
+  await invokeCommand(
+    TELEGRAM_COMMANDS.resumeDownload,
+    { downloadId },
+    () => undefined,
+  );
+}
+
+export async function cancelTelegramDownload(
+  downloadId: string,
+): Promise<void> {
+  await invokeCommand(
+    TELEGRAM_COMMANDS.cancelDownload,
+    { downloadId },
+    () => undefined,
   );
 }
 

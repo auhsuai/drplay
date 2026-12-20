@@ -16,6 +16,7 @@ import {
   usePlayerSkipSegments,
 } from "./usePlayerSkipSegments";
 import { resolveSegmentsForTrack } from "../../utils/skipSegments/repository";
+import { loadChaptersForTrack } from "../../utils/chapters/reader";
 import {
   applyChapterPrecedence,
   chapterCandidateId,
@@ -1605,5 +1606,31 @@ describe("usePlayerSkipSegments - chapter precedence toast (Part D)", () => {
     // Suppressed means not active: no jump, and the user's row is untouched.
     expect(audioMock.seek).not.toHaveBeenCalled();
     expect(store().chapterSuppressedSegments).toHaveLength(1);
+  });
+
+  it("does not resolve segments or read Drive chapters for Telegram tracks", async () => {
+    mockedResolve.mockClear();
+    vi.mocked(loadChaptersForTrack).mockClear();
+    renderHook(() => {
+      usePlayerSkipSegments();
+    });
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: makeTrack({
+          id: "-1001:42",
+          source: "telegram",
+          streamUrl: "tg-stream://-1001/42",
+        }),
+        isPlaying: true,
+      });
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(mockedResolve).not.toHaveBeenCalled();
+    expect(loadChaptersForTrack).not.toHaveBeenCalled();
+    expect(store().loadedTrackId).toBeNull();
   });
 });

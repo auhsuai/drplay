@@ -20,6 +20,11 @@ import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
 import { shuffleQueueWithCurrent } from "./usePlayerQueue";
 import { armRestoreResume } from "./restoreResume";
 import { recordWatchPosition } from "../../utils/history";
+import {
+  buildTelegramStreamMarker,
+  isTelegramTrack,
+  parseTelegramTrackId,
+} from "../../utils/telegram";
 
 const PLAYER_SESSION_MODULE = "usePlayerSession";
 const SAVE_THROTTLE_MS = 5000;
@@ -69,31 +74,43 @@ export function usePlayerSession(
             return;
           }
           let streamUrl = "";
-          const freshToken = await getValidToken(false, signal);
-          if (isAborted()) return;
+          const telegram = isTelegramTrack(lastSession.track);
+          const telegramTarget = telegram
+            ? parseTelegramTrackId(lastSession.track.id)
+            : null;
+          if (telegram) {
+            if (telegramTarget !== null) {
+              streamUrl =
+                getPrefetchedStreamUrl(lastSession.track.id) ||
+                buildTelegramStreamMarker(telegramTarget);
+            }
+          } else {
+            const freshToken = await getValidToken(false, signal);
+            if (isAborted()) return;
 
-          if (freshToken) {
-            try {
-              streamUrl = getPrefetchedStreamUrl(lastSession.track.id) || "";
-              if (!streamUrl) {
-                streamUrl =
-                  lastSession.track.resourceKey !== undefined
-                    ? buildStreamUrl(
-                        lastSession.track.id,
-                        lastSession.track.originalName,
-                        lastSession.track.resourceKey,
-                      )
-                    : buildStreamUrl(
-                        lastSession.track.id,
-                        lastSession.track.originalName,
-                      );
+            if (freshToken) {
+              try {
+                streamUrl = getPrefetchedStreamUrl(lastSession.track.id) || "";
+                if (!streamUrl) {
+                  streamUrl =
+                    lastSession.track.resourceKey !== undefined
+                      ? buildStreamUrl(
+                          lastSession.track.id,
+                          lastSession.track.originalName,
+                          lastSession.track.resourceKey,
+                        )
+                      : buildStreamUrl(
+                          lastSession.track.id,
+                          lastSession.track.originalName,
+                        );
+                }
+              } catch (e: unknown) {
+                void captureError({
+                  level: "warn",
+                  source: PLAYER_SESSION_MODULE,
+                  message: `session-restore-stream-fail: ${classifyPlayerError(e).message}`,
+                });
               }
-            } catch (e: unknown) {
-              void captureError({
-                level: "warn",
-                source: PLAYER_SESSION_MODULE,
-                message: `session-restore-stream-fail: ${classifyPlayerError(e).message}`,
-              });
             }
           }
           if (isAborted()) return;
@@ -109,6 +126,7 @@ export function usePlayerSession(
 
           const restoredTrack: Track = {
             ...lastSession.track,
+            ...(telegram ? { source: "telegram" as const } : {}),
             streamUrl,
             ...(lastSession.time !== undefined
               ? { restoreTime: lastSession.time }

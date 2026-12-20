@@ -41,6 +41,7 @@ import i18next from "i18next";
 import { AudioController } from "../../lib/AudioController";
 import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
 import { usePlayerStore } from "../../store/playerStore";
+import { isTelegramTrack } from "../../utils/telegram";
 import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
 import { emitPlayerUi } from "../../player/playerUiBus";
 import { captureError } from "../../utils/errorLog";
@@ -150,6 +151,9 @@ export function usePlayerSkipSegments(): void {
   // would fire on a streamUrl refresh or a resume-time write.
   const trackId = usePlayerStore((state) => state.currentTrack?.id ?? null);
   const parentId = usePlayerStore((state) => state.currentTrack?.parentId);
+  const isTelegram = usePlayerStore((state) =>
+    state.currentTrack !== null ? isTelegramTrack(state.currentTrack) : false,
+  );
 
   /**
    * Latest configuration for the `timeupdate` handler, which is created once.
@@ -246,7 +250,7 @@ export function usePlayerSkipSegments(): void {
     // A retry armed by the PREVIOUS load must never fire for this one.
     retryChapterReadRef.current = null;
 
-    if (trackId === null) {
+    if (trackId === null || isTelegram) {
       state.clear();
       return;
     }
@@ -321,7 +325,7 @@ export function usePlayerSkipSegments(): void {
         onSegmentsChanged,
       );
     };
-  }, [audio, trackId, parentId]);
+  }, [audio, trackId, parentId, isTelegram]);
 
   /**
    * The decision hook. One engine subscription per event for the lifetime of
@@ -527,7 +531,7 @@ export function usePlayerSkipSegments(): void {
    */
   useEffect(() => {
     retryChapterReadRef.current = null;
-    if (trackId === null) return;
+    if (trackId === null || isTelegram) return;
 
     let cancelled = false;
 
@@ -605,6 +609,7 @@ export function usePlayerSkipSegments(): void {
     const start = (): void => {
       const current = usePlayerStore.getState().currentTrack;
       if (current === null || current.id !== trackId) return;
+      if (isTelegramTrack(current)) return;
       const track: ChapterReadTrack = {
         id: current.id,
         title: current.title,
@@ -630,5 +635,5 @@ export function usePlayerSkipSegments(): void {
       cancelled = true;
       retryChapterReadRef.current = null;
     };
-  }, [audio, trackId]);
+  }, [audio, trackId, isTelegram]);
 }

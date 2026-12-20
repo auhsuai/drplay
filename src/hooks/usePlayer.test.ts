@@ -8,6 +8,7 @@ import { showErrorToast } from "../utils/simpleToast";
 import { metadataCache, getTrackMetadata } from "../utils/metadata";
 import type { CachedMetadata } from "../utils/metadata";
 import { getValidToken } from "../utils/apiClient";
+import { invoke } from "@tauri-apps/api/core";
 import {
   guardAllowsAutoAdvance,
   noteFormatError,
@@ -46,6 +47,10 @@ vi.mock("../utils/metadata", () => ({
 
 vi.mock("../utils/apiClient", () => ({
   getValidToken: vi.fn(() => Promise.resolve("test-token")),
+}));
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(() => Promise.resolve(undefined)),
 }));
 
 vi.mock("../utils/streamPrefetcher", () => ({
@@ -814,6 +819,105 @@ describe("usePlayer pausePlaybackIfPlaying (editor tab entry path)", () => {
     expect(state.currentTrack?.streamUrl).toBe("");
     expect(state.loadNonce).toBe(0);
     expect(state.isDownloading).toBe(false);
+    unmount();
+  });
+});
+
+describe("usePlayer Telegram resume", () => {
+  const invokeMock = vi.mocked(invoke);
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "telegram_transfer_prepare") {
+        return Promise.resolve({
+          peerId: "-1001",
+          messageId: 5,
+          size: 12345,
+          fileName: "song.flac",
+          durationSecs: 180,
+          bitrateBps: 320000,
+          mimeType: "audio/flac",
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+  });
+
+  function telegramCommands(name: string): Array<Record<string, unknown>> {
+    return (
+      invokeMock.mock.calls as unknown as Array<
+        [string, Record<string, unknown> | undefined]
+      >
+    )
+      .filter((call) => call[0] === name)
+      .map((call) => call[1] ?? {});
+  }
+
+  it("resumes a Telegram track with no streamUrl without a Google token", async () => {
+    const telegramTrack: Track = {
+      id: "-1001:5",
+      source: "telegram",
+      title: "TG Song",
+      artist: "TG Artist",
+      streamUrl: "",
+      originalName: "song.flac",
+    };
+    vi.mocked(getValidToken).mockResolvedValue(null);
+    usePlayerStore.setState({
+      currentTrack: telegramTrack,
+      isPlaying: false,
+    });
+    const { result, unmount } = renderHook(() => usePlayer(null));
+
+    await act(async () => {
+      await result.current.handleTogglePlay();
+    });
+
+    expect(getValidToken).not.toHaveBeenCalled();
+    expect(telegramCommands("telegram_transfer_prepare")).toEqual([
+      { peerId: "-1001", messageId: 5 },
+    ]);
+    expect(telegramCommands("telegram_set_playback")).toEqual([
+      { peerId: "-1001", messageId: 5 },
+    ]);
+    const state = usePlayerStore.getState();
+    expect(state.currentTrack?.streamUrl).toBe("tg-stream://-1001/5");
+    expect(state.isPlaying).toBe(true);
+    expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("resumes a restored Telegram track (marker streamUrl) without a Google token and sets playback", async () => {
+    const telegramTrack: Track = {
+      id: "-1001:5",
+      source: "telegram",
+      title: "TG Song",
+      artist: "TG Artist",
+      streamUrl: "tg-stream://-1001/5",
+      originalName: "song.flac",
+    };
+    vi.mocked(getValidToken).mockResolvedValue(null);
+    usePlayerStore.setState({
+      currentTrack: telegramTrack,
+      isPlaying: false,
+    });
+    const { result, unmount } = renderHook(() => usePlayer(null));
+
+    await act(async () => {
+      await result.current.handleTogglePlay();
+      await Promise.resolve();
+    });
+
+    expect(getValidToken).not.toHaveBeenCalled();
+    expect(telegramCommands("telegram_set_playback")).toEqual([
+      { peerId: "-1001", messageId: 5 },
+    ]);
+    expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
+    expect(audioMock.playTrack).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "-1001:5" }),
+      undefined,
+    );
     unmount();
   });
 });

@@ -1134,3 +1134,36 @@ describe("usePlayerSession watch-position fan-out (Recent Files bar)", () => {
     expect(mockedCaptureError).not.toHaveBeenCalled();
   });
 });
+
+describe("usePlayerSession Telegram restore", () => {
+  it("restores a Telegram track without a Google token or Drive stream URL", async () => {
+    const telegramTrack: Track = {
+      id: "-1001:7",
+      source: "telegram",
+      title: "TG Song",
+      artist: "TG Artist",
+      streamUrl: "",
+      originalName: "Song.flac",
+    };
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ track: telegramTrack, time: 12, duration: 240 }),
+    );
+    mockedGetValidToken.mockResolvedValue(null);
+
+    const { setCurrentTrack, triggerReload } = makeHook();
+    await flushMicrotasks();
+
+    expect(mockedGetValidToken).not.toHaveBeenCalled();
+    expect(mockedBuildStreamUrl).not.toHaveBeenCalled();
+    expect(setCurrentTrack).toHaveBeenCalledTimes(1);
+    expect(setCurrentTrack.mock.calls[0]?.[0]).toMatchObject({
+      id: "-1001:7",
+      source: "telegram",
+      streamUrl: "tg-stream://-1001/7",
+      restoreTime: 12,
+      restoreDuration: 240,
+    });
+    expect(triggerReload).toHaveBeenCalledTimes(1);
+  });
+});

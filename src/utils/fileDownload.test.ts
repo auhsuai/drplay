@@ -64,6 +64,34 @@ describe("classifyDownloadError", () => {
       "not_found",
     );
   });
+
+  it.each([
+    [{ code: "flood_wait" }, "telegram_limited"],
+    [{ code: "premium_flood_wait", retryAfterSecs: 10 }, "telegram_limited"],
+    [{ code: "waiting" }, "telegram_limited"],
+    [{ code: "not_configured" }, "telegram_unavailable"],
+    [{ code: "file_not_found" }, "telegram_not_found"],
+    [{ code: "invalid_peer" }, "telegram_failed"],
+    [{ code: "invalid_request" }, "telegram_failed"],
+    [{ code: "file_reference_error" }, "telegram_failed"],
+    [{ code: "file_reference_expired" }, "telegram_failed"],
+    [{ code: "cdn_redirect" }, "telegram_failed"],
+    [{ code: "cdn_verify_failed" }, "telegram_failed"],
+    [{ code: "transfer_failed" }, "telegram_failed"],
+    [{ code: "cache_error" }, "telegram_failed"],
+    [{ code: "scheduler_error" }, "telegram_failed"],
+    [{ code: "unknown_download" }, "telegram_failed"],
+    [{ code: "server_error" }, "telegram_failed"],
+    [{ code: "io_error" }, "save"],
+    [{ code: "invalid_path" }, "save"],
+    [{ code: "insufficient_space" }, "no_space"],
+    [{ code: "already_exists" }, "already_exists"],
+    [{ code: "size_mismatch" }, "size"],
+    [{ code: "checksum_mismatch" }, "checksum"],
+    [{ code: "cancelled" }, "cancelled"],
+  ] as const)("maps Telegram error payload %j to %j", (payload, expected) => {
+    expect(classifyDownloadError(payload)).toBe(expected);
+  });
 });
 
 describe("downloadErrorMessage", () => {
@@ -79,6 +107,10 @@ describe("downloadErrorMessage", () => {
     ["size", "menu.download_failed_size"],
     ["save", "menu.download_failed_save"],
     ["already_exists", "menu.download_failed_exists"],
+    ["telegram_limited", "menu.download_failed_telegram_limited"],
+    ["telegram_not_found", "menu.download_failed_telegram_not_found"],
+    ["telegram_unavailable", "menu.download_failed_telegram_unavailable"],
+    ["telegram_failed", "menu.download_failed_telegram_failed"],
     ["unknown", "menu.download_failed"],
   ] as const)("kind %j renders key %j", (kind, key) => {
     expect(downloadErrorMessage(kind, t)).toBe(key);

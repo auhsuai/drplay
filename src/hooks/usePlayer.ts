@@ -7,6 +7,13 @@ import {
   getPrefetchedStreamUrl,
   buildStreamUrl,
 } from "../utils/streamPrefetcher";
+import {
+  buildTelegramStreamMarker,
+  isTelegramTrack,
+  parseTelegramTrackId,
+  prepareTelegramTransfer,
+  setTelegramPlayback,
+} from "../utils/telegram";
 import { showErrorToast } from "../utils/simpleToast";
 import { isAbortError } from "./player/utils";
 import {
@@ -36,6 +43,22 @@ import {
 import { consumeRestoreResume } from "./player/restoreResume";
 
 export { PLAYER_STOP_EVENT } from "./player/usePlayerLifecycle";
+
+function isSignalAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
+}
+
+/** Best-effort scheduler priority sync for a resumed Telegram track. */
+function syncTelegramPlayback(track: Track | null): void {
+  if (track === null || !isTelegramTrack(track)) return;
+  const target = parseTelegramTrackId(track.id);
+  if (target === null) return;
+  void setTelegramPlayback(target.peerId, target.messageId).catch(
+    (e: unknown) => {
+      void logUsePlayer("warn", `telegram-set-playback-fail: ${errMsg(e)}`);
+    },
+  );
+}
 
 export const usePlayer = (accessToken: string | null) => {
   const { t } = useTranslation();
@@ -200,7 +223,17 @@ export const usePlayer = (accessToken: string | null) => {
         // by an epoch bump (delete/logout).
         const intent = beginIntent("resume");
         const signal = intent.abortSignal;
-        const prefetchedUrl = getPrefetchedStreamUrl(currentTrack.id);
+        const telegram = isTelegramTrack(currentTrack);
+        const telegramTarget = telegram
+          ? parseTelegramTrackId(currentTrack.id)
+          : null;
+        if (telegram && telegramTarget === null) {
+          showErrorToast(t("player.playback_failed"));
+          return;
+        }
+        const prefetchedUrl = telegram
+          ? undefined
+          : getPrefetchedStreamUrl(currentTrack.id);
 
         if (prefetchedUrl) {
           setCurrentTrack((prev) =>
@@ -222,29 +255,51 @@ export const usePlayer = (accessToken: string | null) => {
         setIsDownloading(true);
         resumeIntentRef.current = intent;
         try {
-          const freshToken = await getValidToken(false, signal);
+          if (telegram && telegramTarget !== null) {
+            await prepareTelegramTransfer(
+              telegramTarget.peerId,
+              telegramTarget.messageId,
+            );
+            if (signal.aborted) return;
+            await setTelegramPlayback(
+              telegramTarget.peerId,
+              telegramTarget.messageId,
+            );
+          } else {
+            const freshToken = await getValidToken(false, signal);
 
-          // guard (UTP-1 parity): the LEAD token-refresh branch does not race
-          // the signal, so an aborted attempt resumes here — never commit it.
-          if (signal.aborted) return;
+            // guard (UTP-1 parity): the LEAD token-refresh branch does not race
+            // the signal, so an aborted attempt resumes here — never commit it.
+            if (signal.aborted) return;
 
-          if (!freshToken) {
-            setIsDownloading(false);
-            return;
+            if (!freshToken) {
+              setIsDownloading(false);
+              return;
+            }
           }
+          if (isSignalAborted(signal)) return;
 
           const url =
-            currentTrack.resourceKey !== undefined
-              ? buildStreamUrl(
-                  currentTrack.id,
-                  currentTrack.originalName,
-                  currentTrack.resourceKey,
-                )
-              : buildStreamUrl(currentTrack.id, currentTrack.originalName);
+            telegram && telegramTarget !== null
+              ? (getPrefetchedStreamUrl(currentTrack.id) ??
+                buildTelegramStreamMarker(telegramTarget))
+              : currentTrack.resourceKey !== undefined
+                ? buildStreamUrl(
+                    currentTrack.id,
+                    currentTrack.originalName,
+                    currentTrack.resourceKey,
+                  )
+                : buildStreamUrl(currentTrack.id, currentTrack.originalName);
 
           commitIfCurrent(intent.id, () => {
             setCurrentTrack((prev) =>
-              prev ? { ...prev, streamUrl: url } : prev,
+              prev
+                ? {
+                    ...prev,
+                    ...(telegram ? { source: "telegram" as const } : {}),
+                    streamUrl: url,
+                  }
+                : prev,
             );
             triggerReload();
             commitIsPlaying("intent", true);
@@ -281,6 +336,7 @@ export const usePlayer = (accessToken: string | null) => {
           // restore hint exactly like the bridge did.
           const committedTrack = usePlayerStore.getState().currentTrack;
           if (committedTrack) {
+            syncTelegramPlayback(committedTrack);
             void audio.playTrack(
               committedTrack,
               consumeRestoreResume(committedTrack.id),

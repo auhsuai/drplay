@@ -93,6 +93,7 @@ export async function collectFolderTracks(
         title: stripAudioExtension(entry.name),
         artist: "",
         streamUrl: "",
+        source: "google",
         size: toSize(entry.size),
         // The row's `modifiedTime`, taken from the SAME listing response that
         // produced this entry — carrying it costs no extra Drive request. The

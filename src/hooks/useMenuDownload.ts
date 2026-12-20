@@ -1,12 +1,14 @@
 import { useState, useEffect, useRef } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
+import { open } from "@tauri-apps/plugin-dialog";
 import { getValidToken } from "../utils/apiClient";
 import { getEffectiveDownloadPath } from "../utils/downloadPath";
 import { sanitizeFilename } from "../utils/sanitizeFilename";
 import {
   classifyDownloadError,
   downloadErrorMessage,
+  extractDownloadErrorCode,
   fetchMetadataBestEffort,
   toDownloadProgressState,
   type DownloadProgressState,
@@ -14,6 +16,16 @@ import {
 } from "../utils/fileDownload";
 import { captureError } from "../utils/errorLog";
 import { normalizeDriveResourceKey } from "../utils/driveTypes";
+import {
+  cancelTelegramDownload,
+  isTelegramTrack,
+  parseTelegramTrackId,
+  pauseTelegramDownload,
+  prepareTelegramTransfer,
+  resumeTelegramDownload,
+  startTelegramDownload,
+  TelegramCommandError,
+} from "../utils/telegram";
 import type { Track } from "../types";
 import type { TFunction } from "i18next";
 
@@ -38,6 +50,21 @@ function newDownloadId(): string {
     return crypto.randomUUID();
   }
   return `dl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+async function assertEnoughFreeSpace(
+  dir: string,
+  expectedSize: number | undefined,
+): Promise<void> {
+  if (expectedSize === undefined) return;
+  const free = await invoke<number | null>("file_download_free_space", {
+    dir,
+  }).catch(() => null);
+  if (free !== null && free < expectedSize) {
+    throw new Error(
+      "insufficient_space: not enough free space on the destination drive",
+    );
+  }
 }
 
 export function useMenuDownload(t: TFunction) {
@@ -65,6 +92,7 @@ export function useMenuDownload(t: TFunction) {
   // re-render, so two clicks in the same tick both read isDownloadingFile
   // as false and would start two downloads for one file.
   const isDownloadingRef = useRef(false);
+  const isTelegramDownloadRef = useRef(false);
 
   // Cancel the in-flight download when the component unmounts: the Rust
   // worker keeps the `.part` file, so a later download resumes it instead
@@ -73,7 +101,13 @@ export function useMenuDownload(t: TFunction) {
     return () => {
       const id = downloadIdRef.current;
       if (id) {
-        void invoke("cancel_file_download", { downloadId: id }).catch(() => {});
+        if (isTelegramDownloadRef.current) {
+          void cancelTelegramDownload(id).catch(() => {});
+        } else {
+          void invoke("cancel_file_download", { downloadId: id }).catch(
+            () => {},
+          );
+        }
       }
     };
   }, []);
@@ -117,8 +151,13 @@ export function useMenuDownload(t: TFunction) {
   const cancelDownload = async () => {
     const id = downloadIdRef.current;
     if (!id) return;
+    const telegram = isTelegramDownloadRef.current;
     try {
-      await invoke("cancel_file_download", { downloadId: id });
+      if (telegram) {
+        await cancelTelegramDownload(id);
+      } else {
+        await invoke("cancel_file_download", { downloadId: id });
+      }
     } catch (err: unknown) {
       void captureError({
         level: "warn",
@@ -131,8 +170,13 @@ export function useMenuDownload(t: TFunction) {
   const pauseDownload = async () => {
     const id = downloadIdRef.current;
     if (!id) return;
+    const telegram = isTelegramDownloadRef.current;
     try {
-      await invoke("pause_file_download", { downloadId: id });
+      if (telegram) {
+        await pauseTelegramDownload(id);
+      } else {
+        await invoke("pause_file_download", { downloadId: id });
+      }
       setDownloadPaused(true);
     } catch (err: unknown) {
       void captureError({
@@ -146,8 +190,13 @@ export function useMenuDownload(t: TFunction) {
   const resumeDownload = async () => {
     const id = downloadIdRef.current;
     if (!id) return;
+    const telegram = isTelegramDownloadRef.current;
     try {
-      await invoke("resume_file_download", { downloadId: id });
+      if (telegram) {
+        await resumeTelegramDownload(id);
+      } else {
+        await invoke("resume_file_download", { downloadId: id });
+      }
       setDownloadPaused(false);
     } catch (err: unknown) {
       void captureError({
@@ -174,105 +223,142 @@ export function useMenuDownload(t: TFunction) {
     setDownloadPaused(false);
 
     const track = downloadTrack;
+    const telegram = isTelegramTrack(track);
+    isTelegramDownloadRef.current = telegram;
     const resourceKey = normalizeDriveResourceKey(track.resourceKey);
     const downloadId = newDownloadId();
     downloadIdRef.current = downloadId;
 
-    try {
-      const freshToken = await getValidToken(false);
-      if (!freshToken) throw new Error("unauthorized: no valid token");
-
-      const dir = await getEffectiveDownloadPath();
-      try {
-        // Register the destination on every download, not just for a custom
-        // folder: the Rust start command confines writes to the root this call
-        // records, so a stale root (default dir restored after a custom one)
-        // would reject a legitimate download. Also extends the fs scope for a
-        // custom dir (runtime scope extension, tauri_plugin_fs::FsExt). If this
-        // fails the start command itself rejects — do not block the main flow
-        // here, let it surface there.
-        await invoke("register_download_path", { path: dir });
-      } catch (scopeErr: unknown) {
-        void captureError({
-          level: "warn",
-          source: "useMenuDownload",
-          message: `Failed to extend fs scope for the download dir: ${scopeErr instanceof Error ? scopeErr.message : String(scopeErr)}`,
-        });
-      }
-
-      // Metadata for the Rust gates: the size feeds the pre-flight
-      // free-space check and the progress total, the MD5 feeds the
-      // verification gate. Best-effort: a transient metadata failure does
-      // not block the download (the command falls back to Content-Length),
-      // but a 404/410 means the file is gone and the download is refused
-      // here, before any byte moves.
-      const { metadata, fileGone } = await fetchMetadataBestEffort(
-        track.id,
-        undefined,
-        resourceKey,
-      );
-      if (fileGone)
-        throw new Error("file_missing: the file is no longer on Drive");
-      const expectedSize = metadata.size ?? track.size;
-
-      // Pre-flight free-space check: refuse a download that cannot fit
-      // instead of failing halfway through a multi-GB transfer. The Rust
-      // command re-checks the same value itself, so a race between this
-      // check and the start can only make the warning stale, never the
-      // download wrong.
-      if (expectedSize !== undefined) {
-        const free = await invoke<number | null>("file_download_free_space", {
-          dir,
-        }).catch(() => null);
-        if (free !== null && free < expectedSize) {
-          throw new Error(
-            "insufficient_space: not enough free space on the destination drive",
-          );
-        }
-      }
-
-      const base = downloadFileName.trim() || "audio";
-      const ext = track.originalName?.includes(".")
-        ? track.originalName.slice(track.originalName.lastIndexOf("."))
-        : ".mp3";
-      const finalFileName = sanitizeFilename(
-        `${base}${ext}`,
-        t("menu.untitled"),
-      );
-      // join() uses the platform-specific separator (Tauri v2 path API) so a
-      // POSIX build no longer writes a literal backslash into the file name.
-      const savePath = await join(dir, finalFileName);
-
-      // Progress arrives over a Tauri Channel: one invoke, many ordered
-      // events, no polling. The channel is created per download so a stale
-      // event from a previous download can never update this one.
-      const channel = new Channel<FileDownloadProgressEvent>((event) => {
+    // Progress arrives over a Tauri Channel: one invoke, many ordered events,
+    // no polling. Created per download so a stale event can never update this one.
+    const createProgressChannel = () =>
+      new Channel<FileDownloadProgressEvent>((event) => {
         const state = toDownloadProgressState(event);
         setDownloadProgress(state);
         setDownloadPaused(state.paused);
       });
+    const buildSaveFileName = (sourceName: string | undefined): string => {
+      const base = downloadFileName.trim() || "audio";
+      const ext = sourceName?.includes(".")
+        ? sourceName.slice(sourceName.lastIndexOf("."))
+        : ".mp3";
+      return sanitizeFilename(`${base}${ext}`, t("menu.untitled"));
+    };
 
-      const result = await invoke<FileDownloadResult>("start_file_download", {
-        request: {
-          downloadId,
-          fileId: track.id,
-          destPath: savePath,
-          token: freshToken,
-          expectedSize: expectedSize ?? null,
-          md5: metadata.md5Checksum ?? null,
-          ...(resourceKey !== undefined ? { resourceKey } : {}),
-        },
-        onProgress: channel,
-      });
+    try {
+      if (telegram) {
+        const target = parseTelegramTrackId(track.id);
+        if (target === null) throw new TelegramCommandError("invalid_peer");
+        // Telegram downloads always ask where to save; never fall back to the
+        // OS Downloads folder silently.
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: t("menu.download_folder_title"),
+        });
+        if (typeof selected !== "string" || selected.trim() === "") return;
 
-      setDownloadMessage(`${t("menu.saved_at")} ${result.path}`);
-      setDownloadMessageKind("success");
+        await invoke("register_download_path", { path: selected });
+        const prepared = await prepareTelegramTransfer(
+          target.peerId,
+          target.messageId,
+        );
+        const sourceName = track.originalName?.includes(".")
+          ? track.originalName
+          : prepared.fileName;
+        const finalFileName = buildSaveFileName(sourceName);
+        // join() uses the platform-specific separator (Tauri v2 path API).
+        const savePath = await join(selected, finalFileName);
+        await assertEnoughFreeSpace(selected, prepared.size);
+
+        const channel = createProgressChannel();
+        const result = await startTelegramDownload(
+          {
+            downloadId,
+            peerId: target.peerId,
+            messageId: target.messageId,
+            destPath: savePath,
+            expectedSize: prepared.size,
+          },
+          channel,
+        );
+
+        setDownloadMessage(`${t("menu.saved_at")} ${result.path}`);
+        setDownloadMessageKind("success");
+      } else {
+        const freshToken = await getValidToken(false);
+        if (!freshToken) throw new Error("unauthorized: no valid token");
+
+        const dir = await getEffectiveDownloadPath();
+        try {
+          // Register the destination on every download, not just for a custom
+          // folder: the Rust start command confines writes to the root this call
+          // records, so a stale root (default dir restored after a custom one)
+          // would reject a legitimate download. Also extends the fs scope for a
+          // custom dir (runtime scope extension, tauri_plugin_fs::FsExt). If this
+          // fails the start command itself rejects — do not block the main flow
+          // here, let it surface there.
+          await invoke("register_download_path", { path: dir });
+        } catch (scopeErr: unknown) {
+          void captureError({
+            level: "warn",
+            source: "useMenuDownload",
+            message: `Failed to extend fs scope for the download dir: ${scopeErr instanceof Error ? scopeErr.message : String(scopeErr)}`,
+          });
+        }
+
+        // Metadata for the Rust gates: the size feeds the pre-flight
+        // free-space check and the progress total, the MD5 feeds the
+        // verification gate. Best-effort: a transient metadata failure does
+        // not block the download (the command falls back to Content-Length),
+        // but a 404/410 means the file is gone and the download is refused
+        // here, before any byte moves.
+        const { metadata, fileGone } = await fetchMetadataBestEffort(
+          track.id,
+          undefined,
+          resourceKey,
+        );
+        if (fileGone)
+          throw new Error("file_missing: the file is no longer on Drive");
+        const expectedSize = metadata.size ?? track.size;
+
+        // Pre-flight free-space check: refuse a download that cannot fit
+        // instead of failing halfway through a multi-GB transfer. The Rust
+        // command re-checks the same value itself, so a race between this
+        // check and the start can only make the warning stale, never the
+        // download wrong.
+        await assertEnoughFreeSpace(dir, expectedSize);
+
+        const finalFileName = buildSaveFileName(track.originalName);
+        // join() uses the platform-specific separator (Tauri v2 path API) so a
+        // POSIX build no longer writes a literal backslash into the file name.
+        const savePath = await join(dir, finalFileName);
+        const channel = createProgressChannel();
+
+        const result = await invoke<FileDownloadResult>("start_file_download", {
+          request: {
+            downloadId,
+            fileId: track.id,
+            destPath: savePath,
+            token: freshToken,
+            expectedSize: expectedSize ?? null,
+            md5: metadata.md5Checksum ?? null,
+            ...(resourceKey !== undefined ? { resourceKey } : {}),
+          },
+          onProgress: channel,
+        });
+
+        setDownloadMessage(`${t("menu.saved_at")} ${result.path}`);
+        setDownloadMessageKind("success");
+      }
     } catch (err: unknown) {
       const kind = classifyDownloadError(err);
+      const detail =
+        err instanceof Error ? err.message : extractDownloadErrorCode(err);
       void captureError({
         level: "error",
         source: "useMenuDownload",
-        message: `Download failed (${kind}): ${String(err)}`,
+        message: `Download failed (${kind}): ${detail}`,
       });
       // A user-initiated cancel is silent by design; every other failure
       // gets a specific message instead of the old single generic toast.
@@ -284,6 +370,7 @@ export function useMenuDownload(t: TFunction) {
     } finally {
       downloadIdRef.current = null;
       isDownloadingRef.current = false;
+      isTelegramDownloadRef.current = false;
       setIsDownloadingFile(false);
       setDownloadProgress(null);
       setDownloadPaused(false);

@@ -11,6 +11,7 @@ import { usePlayerStore } from "../../store/playerStore";
 import { resetAdvanceGuard } from "../../utils/playerError";
 import { clearRestoreResume } from "./restoreResume";
 import { bumpSessionEpoch } from "./playbackIntent";
+import { clearTelegramPlayback, isTelegramTrack } from "../../utils/telegram";
 
 export const PLAYER_STOP_EVENT = "player-stop";
 
@@ -86,6 +87,15 @@ export function usePlayerLifecycle({
   // Cleanup on logout
   useEffect(() => {
     const handleStop = () => {
+      const stopTrack = usePlayerStore.getState().currentTrack;
+      if (stopTrack !== null && isTelegramTrack(stopTrack)) {
+        void clearTelegramPlayback().catch((e: unknown) => {
+          void logUsePlayer(
+            "warn",
+            `telegram-clear-playback-fail: ${errMsg(e)}`,
+          );
+        });
+      }
       // R3.1a (SC1-adjacent): logout/teardown invalidates EVERY in-flight
       // intent (play/resume token awaits included) before the store is
       // cleared — a stale continuation must not commit into the next session.
