@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import i18next from "i18next";
 import { Clock, Pencil, Plus } from "lucide-react";
 import { db } from "../../../db/db";
 import { AudioController } from "../../../lib/AudioController";
@@ -25,8 +24,6 @@ import {
   parseTimeInput,
 } from "../../../utils/skipSegments/timeInput";
 import {
-  SKIP_CATEGORIES,
-  SKIP_CATEGORY_LABEL_KEYS,
   SKIP_CATEGORY_ORDER,
   SKIP_CATEGORY_STYLE,
 } from "../../../utils/skipSegments/types";
@@ -70,26 +67,11 @@ import {
   REASON_MESSAGE_KEY,
   TITLE_ID,
 } from "./constants";
-import type { SaveFailureReason } from "./constants";
-
-function isSaveFailureReason(value: string): value is SaveFailureReason {
-  return Object.prototype.hasOwnProperty.call(REASON_MESSAGE_KEY, value);
-}
-
-/**
- * Category labels come from `SKIP_CATEGORY_LABEL_KEYS`, whose values are typed
- * as plain `string` (that module must not depend on this build's resources), so
- * the key cannot narrow to i18next's literal union through the hook. The
- * `defaultValue: key` overload is i18next's string-key signature and a missing
- * key then falls back to the key itself instead of becoming a type error — the
- * exact treatment `usePlayerSkipSegments` gives the identical map. The
- * component still re-renders on a language change because it calls
- * `useTranslation()`; only the label lookup takes this path.
- */
-function categoryLabel(category: SkipCategory): string {
-  const key = SKIP_CATEGORY_LABEL_KEYS[category];
-  return i18next.t(key, { defaultValue: key });
-}
+import {
+  categoryLabel,
+  isSaveFailureReason,
+  isSkipCategory,
+} from "./model";
 
 /** Category options for the picker, in the canonical order, with their dot. */
 function categoryOptions(): {
@@ -107,10 +89,6 @@ function categoryOptions(): {
       />
     ),
   }));
-}
-
-function isSkipCategory(value: string): value is SkipCategory {
-  return (SKIP_CATEGORIES as readonly string[]).includes(value);
 }
 
 export function SkipSegmentsDialog(): React.JSX.Element | null {
