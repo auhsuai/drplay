@@ -159,7 +159,7 @@ fn chunk_count(size_bytes: u64, chunk_size: u64) -> u32 {
     if size_bytes == 0 {
         0
     } else {
-        ((size_bytes + chunk_size - 1) / chunk_size) as u32
+        size_bytes.div_ceil(chunk_size) as u32
     }
 }
 
@@ -226,9 +226,7 @@ impl SourceCache {
             for entry in read_dir.flatten() {
                 let path = entry.path();
                 let name = entry.file_name().to_string_lossy().to_string();
-                if path.is_file() && name.contains(".tmp-") {
-                    let _ = fs::remove_file(&path);
-                } else if path.is_file() && name != "index.json" {
+                if path.is_file() && (name.contains(".tmp-") || name != "index.json") {
                     let _ = fs::remove_file(&path);
                 }
             }
@@ -730,7 +728,7 @@ fn jitter_ms(base: u64, attempt: u32) -> u64 {
     // Deterministic jitter source without pulling in another RNG dependency.
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let spread = (n.wrapping_mul(6364136223846793005).rotate_left(17) % (capped / 2 + 1)) as u64;
+    let spread = n.wrapping_mul(6364136223846793005).rotate_left(17) % (capped / 2 + 1);
     base.max(capped / 2 + spread)
 }
 
@@ -738,6 +736,7 @@ fn is_rate_limit_body(body: &str) -> bool {
     body.contains("rateLimitExceeded") || body.contains("userRateLimitExceeded")
 }
 
+#[allow(clippy::too_many_arguments)] // mirrors the repo's existing download helper pattern; registry/meta/cache stay explicit
 pub async fn download_chunk(
     registry: &Mutex<HashMap<String, Arc<Mutex<SourceRecord>>>>,
     meta: &SourceMeta,
@@ -951,7 +950,7 @@ async fn fetch_range_with_retry(
                 .map(|s| s.to_string());
             let parsed = content_range.as_deref().and_then(parse_content_range);
             let expected_ok = matches!(parsed, Some((s, e, total))
-                if s == start && e == end && total.map_or(true, |t| t == meta.size_bytes));
+                if s == start && e == end && total.is_none_or(|t| t == meta.size_bytes));
             if !expected_ok {
                 log::warn!(
                     "[audio_editor] rejecting mismatched Content-Range (chunk={start}-{end})"

@@ -80,7 +80,7 @@ fn clip(
     id: &str,
     track_id: &str,
     source_id: &str,
-    sr: u32,
+    _sr: u32,
     duration_frames: u64,
     source_sr: u32,
 ) -> EngineClip {
@@ -339,7 +339,7 @@ fn export_ignores_monitoring_volume_but_honors_mute_and_solo() {
             clip("c2", "dub", "dub", sr, 48000, sr),
         ],
     );
-    let mut opts = options("wav", "stereo", 2, sr, 32);
+    let opts = options("wav", "stereo", 2, sr, 32);
     let (artifact, path) = render(&provider, cfg.clone(), opts.clone());
     // Both audible at unity: 0.25 + 0.25 = 0.5 on both channels.
     assert!((artifact.peak - 0.5).abs() < 1e-4, "peak {}", artifact.peak);

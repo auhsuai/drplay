@@ -745,7 +745,7 @@ fn with_no_duration_at_all_the_last_chapter_end_degrades_to_its_start() {
         super::ebml::ID_CHAPTERS,
         &element(super::ebml::ID_EDITION_ENTRY, &edition_body),
     );
-    let seek = seek_head(&[(super::ebml::ID_CHAPTERS, 0)]);
+    let _seek = seek_head(&[(super::ebml::ID_CHAPTERS, 0)]);
     // Iterate to a fixpoint: the SeekHead's own length shifts its target.
     let mut seek_len = 0u64;
     let seek = loop {

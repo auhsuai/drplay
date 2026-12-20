@@ -479,6 +479,7 @@ mod tests {
         assert!(try_acquire_install_slot().is_some(), "dropping the guard must release the slot");
     }
 
+    #[allow(clippy::await_holding_lock)] // intentional: serializes against the other install tests (matches player/tests.rs)
     #[tokio::test]
     async fn second_install_while_one_is_running_reports_already_in_progress() {
         let _lock = SLOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -497,6 +498,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[allow(clippy::await_holding_lock)] // intentional: serializes against the other install tests (matches player/tests.rs)
     #[tokio::test]
     async fn a_failing_install_leaves_an_existing_version_untouched() {
         let _lock = SLOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -526,6 +528,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[allow(clippy::await_holding_lock)] // intentional: serializes against the other install tests (matches player/tests.rs)
     #[tokio::test]
     async fn staging_is_removed_after_a_forced_failure() {
         let _lock = SLOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -542,6 +545,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[allow(clippy::await_holding_lock)] // intentional: serializes against the other install tests (matches player/tests.rs)
     #[tokio::test]
     async fn staging_is_removed_after_a_checksum_failure() {
         let _lock = SLOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -566,6 +570,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[allow(clippy::await_holding_lock)] // intentional: serializes against the other install tests (matches player/tests.rs)
     #[tokio::test]
     async fn successful_install_publishes_a_validated_binary() {
         let _lock = SLOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -638,6 +643,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[allow(clippy::await_holding_lock)] // intentional: serializes against the other install tests (matches player/tests.rs)
     #[tokio::test]
     async fn install_is_idempotent_when_the_target_is_already_valid() {
         let _lock = SLOT_LOCK.lock().unwrap_or_else(|e| e.into_inner());

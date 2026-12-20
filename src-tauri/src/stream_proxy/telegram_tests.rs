@@ -116,10 +116,12 @@ impl TelegramStreamSource for StubSource {
     }
 }
 
+type RecordedEvents = Arc<Mutex<Vec<(String, u16)>>>;
+
 fn start_stub_proxy(
     source: Option<Arc<StubSource>>,
-) -> (u16, Arc<Mutex<Vec<(String, u16)>>>) {
-    let events: Arc<Mutex<Vec<(String, u16)>>> = Arc::new(Mutex::new(Vec::new()));
+) -> (u16, RecordedEvents) {
+    let events: RecordedEvents = Arc::new(Mutex::new(Vec::new()));
     let sink: ErrorSink = {
         let events = Arc::clone(&events);
         Arc::new(move |file_id, status| events.lock().unwrap().push((file_id, status)))

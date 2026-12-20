@@ -136,7 +136,7 @@ fn chunk_count_for(file_size: u64) -> Result<u64, SparseCacheError> {
     } else {
         (file_size - 1) / SPARSE_CHUNK_SIZE_BYTES + 1
     };
-    let bitmap_bytes = (chunk_count + 7) / 8;
+    let bitmap_bytes = chunk_count.div_ceil(8);
     if chunk_count > usize::MAX as u64 || bitmap_bytes > MAX_SPARSE_BITMAP_BYTES as u64 {
         return Err(SparseCacheError::FileTooLarge(file_size));
     }
@@ -188,7 +188,7 @@ fn load_bitmap(
             "chunk count {stored_chunks} != expected {chunk_count}"
         )));
     }
-    let expected_bitmap_len = (chunk_count as usize + 7) / 8;
+    let expected_bitmap_len = (chunk_count as usize).div_ceil(8);
     if raw.len() != BITMAP_HEADER_BYTES + expected_bitmap_len {
         return Err(SparseCacheError::BitmapCorrupt(format!(
             "bitmap length {} != expected {}",
@@ -223,7 +223,7 @@ fn persist_bitmap(
     if let Some(parent) = bitmap_path.parent() {
         fs::create_dir_all(parent).map_err(|err| io_error("create_cache_dir", key_hash, err))?;
     }
-    let bitmap_len = (chunk_count as usize + 7) / 8;
+    let bitmap_len = (chunk_count as usize).div_ceil(8);
     let mut raw = Vec::with_capacity(BITMAP_HEADER_BYTES + bitmap_len);
     raw.extend_from_slice(BITMAP_MAGIC);
     raw.extend_from_slice(&file_size.to_le_bytes());
@@ -417,6 +417,7 @@ impl CachedFile {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(false)
             .open(&self.inner.data_path)
             .map_err(|err| io_error("open_data_write", &self.inner.key_hash, err))?;
         file.seek(SeekFrom::Start(

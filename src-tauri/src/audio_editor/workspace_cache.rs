@@ -628,8 +628,7 @@ impl WorkspaceFileCache {
             })?;
         let write_result = (|| -> std::io::Result<()> {
             let guard = data.lock().map_err(|_| {
-                std::io::Error::new(
-                    std::io::ErrorKind::Other,
+                std::io::Error::other(
                     "workspace RAM buffer lock poisoned",
                 )
             })?;
@@ -1474,8 +1473,7 @@ impl Read for WorkspaceReader {
         match &mut self.inner {
             WorkspaceReaderInner::Ram { data, pos } => {
                 let guard = data.lock().map_err(|_| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::Other,
+                    std::io::Error::other(
                         format!("workspace RAM buffer lock poisoned for key={}", self.key),
                     )
                 })?;

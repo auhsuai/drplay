@@ -549,7 +549,7 @@ mod tests {
                 sevenz_rust2::EncoderMethod::COPY,
             );
             assert_solid(&archive);
-            corrupt_marker(&archive, &vec![marker_byte; 64]);
+            corrupt_marker(&archive, &[marker_byte; 64]);
 
             let err = extract_engine_exe(&archive, &case_dir.join("stage"), SMALL_LIMITS)
                 .expect_err("a corrupted solid block must not extract silently");

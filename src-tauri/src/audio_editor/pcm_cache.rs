@@ -184,7 +184,7 @@ pub struct PeaksStore {
 impl PeaksStore {
     pub fn new(sample_rate: u32, channels: usize, total_frames: u64) -> Self {
         let base_bucket_count =
-            ((total_frames + PEAK_BASE_FRAMES - 1) / PEAK_BASE_FRAMES) as usize;
+            total_frames.div_ceil(PEAK_BASE_FRAMES) as usize;
         Self {
             sample_rate,
             channels,
@@ -332,20 +332,20 @@ impl PeaksStore {
         }
         let ratio = (level_frames / PEAK_BASE_FRAMES as u32) as usize;
         let start_base = (start_frame / PEAK_BASE_FRAMES) as usize;
-        let end_base = ((end_frame + PEAK_BASE_FRAMES - 1) / PEAK_BASE_FRAMES) as usize;
+        let end_base = end_frame.div_ceil(PEAK_BASE_FRAMES) as usize;
         let start_base = start_base.min(self.base_bucket_count);
         let end_base = end_base.min(self.base_bucket_count);
         let start_out = start_base / ratio;
-        let end_out = (end_base + ratio - 1) / ratio;
+        let end_out = end_base.div_ceil(ratio);
         let out_count = end_out.saturating_sub(start_out);
         let mut channels_out: Vec<Vec<PeakBucket>> =
             vec![vec![PeakBucket { min: 0, max: 0, rms: 0 }; out_count]; self.channels];
-        let mut ready = Vec::with_capacity(out_count);
-        for out_idx in 0..out_count {
-            let base_start = (start_out + out_idx) * ratio;
-            let base_end = (base_start + ratio).min(self.base_bucket_count);
-            let mut all_ready = base_end > base_start;
-            for ch in 0..self.channels {
+        let mut ready = vec![true; out_count];
+        for (ch, channel_out) in channels_out.iter_mut().enumerate() {
+            for (out_idx, out_slot) in channel_out.iter_mut().enumerate() {
+                let base_start = (start_out + out_idx) * ratio;
+                let base_end = (base_start + ratio).min(self.base_bucket_count);
+                let mut all_ready = base_end > base_start;
                 let mut parts = Vec::new();
                 for b in base_start..base_end {
                     match self.base.get(ch).and_then(|c| c.get(b)).and_then(|x| *x) {
@@ -356,10 +356,12 @@ impl PeaksStore {
                     }
                 }
                 if !parts.is_empty() && parts.len() == base_end - base_start {
-                    channels_out[ch][out_idx] = merge_buckets(&parts);
+                    *out_slot = merge_buckets(&parts);
+                }
+                if !all_ready {
+                    ready[out_idx] = false;
                 }
             }
-            ready.push(all_ready);
         }
         let bytes = encode_peaks(self.sample_rate, level_frames, &channels_out);
         (bytes, ready)

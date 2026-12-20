@@ -248,7 +248,7 @@ pub fn decrypt_cdn_chunk(
     offset: u64,
     ciphertext: &[u8],
 ) -> Result<Vec<u8>, CdnError> {
-    if offset % CDN_AES_BLOCK_BYTES != 0 {
+    if !offset.is_multiple_of(CDN_AES_BLOCK_BYTES) {
         return Err(CdnError::UnalignedOffset(offset));
     }
     let counter = u32::try_from(offset / CDN_AES_BLOCK_BYTES)

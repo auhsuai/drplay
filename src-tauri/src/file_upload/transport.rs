@@ -174,6 +174,7 @@ pub(crate) fn replace_metadata_json(req: &UploadRequest) -> Result<Vec<u8>, Uplo
 }
 
 /// `PATCH` when replacing an existing file, `POST` when creating a new one.
+#[cfg(test)]
 pub(crate) fn initiate_method(req: &UploadRequest) -> &'static str {
     if req.replace_file_id.is_some() {
         "PATCH"

@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use symphonia::core::audio::{SampleBuffer, Signal};
+use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{
@@ -98,7 +98,6 @@ fn open_reader_from_workspace(source: &WorkspaceFile) -> Result<ProbeResult, AeE
         prebuild_seek_index: true,
         seek_index_fill_rate: 1,
         enable_gapless: true,
-        ..FormatOptions::default()
     };
     symphonia::default::get_probe()
         .format(&hint, mss, &options, &MetadataOptions::default())
@@ -173,7 +172,6 @@ pub fn open_source_details_from_workspace(
     let bit_depth = track
         .codec_params
         .bits_per_sample
-        .map(|b| b as u32)
         .or_else(|| parsed.as_ref().and_then(|p| p.bit_depth));
     let duration_frames = track
         .codec_params
@@ -270,15 +268,6 @@ fn read_u16_le(b: &[u8], o: usize) -> Option<u16> {
 fn read_u32_le(b: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(o..o + 4)?.try_into().ok()?))
 }
-fn read_u64_le(b: &[u8], o: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(b.get(o..o + 8)?.try_into().ok()?))
-}
-fn read_u16_be(b: &[u8], o: usize) -> Option<u16> {
-    Some(u16::from_be_bytes(b.get(o..o + 2)?.try_into().ok()?))
-}
-fn read_u32_be(b: &[u8], o: usize) -> Option<u32> {
-    Some(u32::from_be_bytes(b.get(o..o + 4)?.try_into().ok()?))
-}
 fn read_u64_be(b: &[u8], o: usize) -> Option<u64> {
     Some(u64::from_be_bytes(b.get(o..o + 8)?.try_into().ok()?))
 }
@@ -343,7 +332,7 @@ fn parse_wav(source: &WorkspaceFile) -> Option<ParsedContainer> {
 fn parse_flac(source: &WorkspaceFile) -> Option<ParsedContainer> {
     let file = source.open_reader().ok()?;
     let len = source.len();
-    use std::io::{Read, Seek, SeekFrom};
+    use std::io::Read;
     let mut file = file;
     let mut magic = [0u8; 4];
     file.read_exact(&mut magic).ok()?;
@@ -356,7 +345,6 @@ fn parse_flac(source: &WorkspaceFile) -> Option<ParsedContainer> {
     let mut bit_depth = None;
     let mut total_samples = None;
     let mut anchors: Vec<SeekAnchor> = Vec::new();
-    let mut first_audio = None;
     loop {
         let mut hdr = [0u8; 4];
         file.read_exact(&mut hdr).ok()?;
@@ -366,7 +354,7 @@ fn parse_flac(source: &WorkspaceFile) -> Option<ParsedContainer> {
         let block_len = ((hdr[1] as usize) << 16) | ((hdr[2] as usize) << 8) | hdr[3] as usize;
         let mut body = vec![0u8; block_len];
         file.read_exact(&mut body).ok()?;
-        let body_start = pos;
+        let _body_start = pos;
         pos += block_len as u64;
         if block_type == 0 && block_len >= 34 {
             // STREAMINFO: sample_rate 20 bits at byte 10, channels-1 3 bits, bps-1 5 bits
@@ -395,7 +383,6 @@ fn parse_flac(source: &WorkspaceFile) -> Option<ParsedContainer> {
             }
         }
         if is_last {
-            first_audio = Some(pos);
             break;
         }
     }
@@ -403,7 +390,7 @@ fn parse_flac(source: &WorkspaceFile) -> Option<ParsedContainer> {
     // only when total samples are known; real seeking still uses symphonia.
     if anchors.is_empty() {
         if let (Some(sr), Some(total)) = (sample_rate, total_samples) {
-            let audio_start = first_audio.unwrap_or(pos);
+            let audio_start = pos;
             let approx_bps = if len > audio_start {
                 (len - audio_start) as f64 / (total as f64 / sr as f64).max(0.001)
             } else {
@@ -515,7 +502,6 @@ fn parse_mp3_file(source: &WorkspaceFile) -> Option<ParsedContainer> {
     let mut found_first = false;
     let mut buf = vec![0u8; 64 * 1024];
     let mut file_pos = pos;
-    let mut consumed = 0usize;
     let mut available = 0usize;
     file.seek(SeekFrom::Start(pos)).ok()?;
     loop {
@@ -524,7 +510,7 @@ fn parse_mp3_file(source: &WorkspaceFile) -> Option<ParsedContainer> {
             break;
         }
         available += n;
-        consumed = 0;
+        let mut consumed = 0usize;
         while consumed + 4 <= available {
             if let Some((sr, ch, spf, _br, frame_len)) = mp3_header(&buf, consumed) {
                 let abs_off = file_pos + consumed as u64;
@@ -557,7 +543,6 @@ fn parse_mp3_file(source: &WorkspaceFile) -> Option<ParsedContainer> {
             buf.copy_within(consumed..available, 0);
             available = remaining;
             file_pos += consumed as u64;
-            consumed = 0;
         }
         if file_pos + available as u64 >= len {
             break;
@@ -694,7 +679,7 @@ fn parse_m4a(source: &WorkspaceFile) -> Option<ParsedContainer> {
         let trak_children = mp4_child_boxes(&mut file, trak.body_start, trak.end);
         let mut is_sound = false;
         let mut local_timescale = 0u32;
-        let mut local_duration_ts = 0u64;
+        let local_duration_ts = 0u64;
         let mut local_stbl: Option<(u64, u64)> = None;
         for mdia in trak_children.iter().filter(|b| &b.kind == b"mdia") {
             let mdia_children = mp4_child_boxes(&mut file, mdia.body_start, mdia.end);
@@ -911,9 +896,7 @@ fn parse_m4a(source: &WorkspaceFile) -> Option<ParsedContainer> {
                 next_anchor_frame = frame_cursor + u64::from(sr);
             }
             frame_cursor += u64::from(tts_delta);
-            if tts_remaining > 0 {
-                tts_remaining -= 1;
-            }
+            tts_remaining = tts_remaining.saturating_sub(1);
             byte_off += u64::from(sample_size);
             sample_index += 1;
         }
@@ -922,7 +905,7 @@ fn parse_m4a(source: &WorkspaceFile) -> Option<ParsedContainer> {
         }
     }
     let mdhd_frames = if timescale > 0 && mdhd_duration_ts > 0 {
-        (mdhd_duration_ts.saturating_mul(u64::from(sr)) / u64::from(timescale))
+        mdhd_duration_ts.saturating_mul(u64::from(sr)) / u64::from(timescale)
     } else {
         0
     };
@@ -989,7 +972,7 @@ fn decode_range_from_workspace(
     let total_secs = seek_target / u64::from(sample_rate);
     let frac = (seek_target % u64::from(sample_rate)) as f64 / f64::from(sample_rate);
     let seek_time = Time::new(total_secs, frac.min(0.999_999_999));
-    let mut start_cursor = seek_target;
+    let start_cursor: u64;
     let seek_result = format.seek(
         SeekMode::Accurate,
         SeekTo::Time {

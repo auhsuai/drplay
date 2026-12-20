@@ -68,7 +68,7 @@ impl TelegramState {
             });
         let transfer = TelegramTransferService::new_with_notice_sink(
             cache_root,
-            |config, session| GrammersTransferClient::connect(config, session),
+            GrammersTransferClient::connect,
             Arc::new(system_clock_ms),
             notice_sink,
         );

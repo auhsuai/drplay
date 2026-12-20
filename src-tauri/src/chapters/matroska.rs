@@ -631,7 +631,7 @@ fn read_duration_at<S: RangeSource>(
 /// strict — header AND declared body must both fit, and the declared size must
 /// respect the ceiling — because a half-covered element would otherwise be
 /// "parsed" from a truncated buffer.
-fn element_body_inside<'a>(head: &'a [u8], absolute: u64, id: u64) -> Option<&'a [u8]> {
+fn element_body_inside(head: &[u8], absolute: u64, id: u64) -> Option<&[u8]> {
     let offset = usize::try_from(absolute).ok()?;
     if offset >= head.len() {
         return None;

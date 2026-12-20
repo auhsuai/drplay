@@ -124,12 +124,14 @@ mod tests {
 
     #[test]
     fn assets_facts_are_consistent() {
-        assert_eq!(MPV_ASSET_NAME.contains(MPV_VERSION), false, "asset name encodes the date, not the tag");
+        assert!(!MPV_ASSET_NAME.contains(MPV_VERSION), "asset name encodes the date, not the tag");
         assert!(MPV_ASSET_NAME.contains("20261018"));
         assert_eq!(MPV_ASSET_SHA256.len(), 64);
         assert!(MPV_ASSET_SHA256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
-        assert!(MPV_EXE_BYTE_FLOOR < MPV_EXE_BYTE_CEILING);
-        assert!(MPV_EXE_BYTE_FLOOR >= 100 * 1024 * 1024);
-        assert!(MPV_ASSET_BYTES > 30_000_000);
+        const {
+            assert!(MPV_EXE_BYTE_FLOOR < MPV_EXE_BYTE_CEILING);
+            assert!(MPV_EXE_BYTE_FLOOR >= 100 * 1024 * 1024);
+            assert!(MPV_ASSET_BYTES > 30_000_000);
+        }
     }
 }

@@ -898,10 +898,10 @@ async fn load_resume_state(
     match stored {
         StoredSidecar::V1(sidecar) => {
             // The v1 validity rules are unchanged from the single-stream era.
-            let total_ok = sidecar.total.map_or(true, |t| sidecar.downloaded <= t);
+            let total_ok = sidecar.total.is_none_or(|t| sidecar.downloaded <= t);
             let size_ok = req
                 .expected_size
-                .map_or(true, |e| sidecar.total.map_or(true, |t| t == e));
+                .is_none_or(|e| sidecar.total.is_none_or(|t| t == e));
             let usable = sidecar.file_id == req.file_id
                 && sidecar.downloaded > 0
                 && sidecar.downloaded <= part_len
@@ -932,7 +932,7 @@ async fn load_resume_state(
             }
         }
         StoredSidecar::V2(sidecar) => {
-            let size_ok = req.expected_size.map_or(true, |e| e == sidecar.total);
+            let size_ok = req.expected_size.is_none_or(|e| e == sidecar.total);
             if sidecar.file_id != req.file_id
                 || !size_ok
                 || !ranges_are_sane(&sidecar.ranges, sidecar.total)
@@ -2890,6 +2890,7 @@ async fn prepare_segmented_part(part: &Path, total: u64) -> Result<(), FileDownl
     let file = tokio::fs::OpenOptions::new()
         .create(true)
         .write(true)
+        .truncate(false)
         .open(part)
         .await
         .map_err(|e| map_io_error("open the partial download file", e))?;
@@ -3516,7 +3517,7 @@ fn invalid_component_reason(name: &str) -> Option<String> {
         ));
     }
     let stem = name.split('.').next().unwrap_or(name);
-    let stem = stem.trim_end_matches(|c| c == ' ' || c == '.');
+    let stem = stem.trim_end_matches([' ', '.']);
     if RESERVED_DEVICE_NAMES
         .iter()
         .any(|reserved| stem.eq_ignore_ascii_case(reserved))

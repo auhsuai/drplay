@@ -97,7 +97,7 @@ enum OutputMode {
 }
 
 #[derive(Debug, Clone)]
-struct ValidatedOptions {
+pub(crate) struct ValidatedOptions {
     format: String,
     output_mode: OutputMode,
     output_channels: u32,
@@ -283,7 +283,7 @@ fn preflight_provider(
         let source_sr = if clip.source_sample_rate > 0 {
             clip.source_sample_rate
         } else {
-            let probe_index = (clip.offset_frames / u64::from(project_sr)).max(0);
+            let probe_index = clip.offset_frames / u64::from(project_sr);
             provider
                 .chunk(&clip.source_id, probe_index)
                 .or_else(|| provider.chunk(&clip.source_id, 0))
@@ -516,9 +516,7 @@ impl BusResampler {
             self.process_chunk(Some(partial), sink)?;
             self.in_frames = 0;
         }
-        for sample in &mut self.in_buf {
-            *sample = 0.0;
-        }
+        self.in_buf.fill(0.0);
         let mut guard = 0usize;
         while self.emitted < self.target_frames {
             self.process_chunk(Some(0), sink)?;
@@ -783,7 +781,7 @@ fn decode_media_stats(path: &Path) -> Result<DecodedStats, AeError> {
     })
 }
 
-pub fn verify_export_file(
+pub(crate) fn verify_export_file(
     path: &Path,
     validated: &ValidatedOptions,
     expected_frames: u64,

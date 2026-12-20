@@ -375,10 +375,12 @@ async fn resource_key_header_follows_credential_origin_policy_on_redirects() {
     ))
     .await;
     assert_eq!(response.status(), 200);
-    let same_recorded = same_recorded.lock().unwrap();
-    assert_eq!(same_recorded.len(), 2);
-    assert_eq!(same_recorded[0].resource_key.as_deref(), Some("abc/rk-1"));
-    assert_eq!(same_recorded[1].resource_key.as_deref(), Some("abc/rk-1"));
+    {
+        let same_recorded = same_recorded.lock().unwrap();
+        assert_eq!(same_recorded.len(), 2);
+        assert_eq!(same_recorded[0].resource_key.as_deref(), Some("abc/rk-1"));
+        assert_eq!(same_recorded[1].resource_key.as_deref(), Some("abc/rk-1"));
+    }
 
     let (foreign_port, foreign_recorded) = spawn_fixture(vec![respond(200, vec![], b"foreign")]);
     let location = format!("http://127.0.0.1:{foreign_port}/signed/file");

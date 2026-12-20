@@ -94,6 +94,7 @@ pub enum TransferError {
     UnknownDownload,
     Waiting { retry_after_secs: Option<u64> },
     Io { op: &'static str, message: String },
+    #[cfg_attr(not(test), allow(dead_code))] // constructed by stream_proxy tests to cover the 502 mapping
     Protocol(String),
 }
 
@@ -282,6 +283,7 @@ fn cancel_pending_request(st: &mut ServiceState, request_id: RequestId, now: u64
 }
 
 impl<T: TransferTransport> TransferService<T> {
+    #[cfg(test)]
     pub async fn start(
         transport: Arc<T>,
         cache_root: PathBuf,
@@ -438,44 +440,54 @@ impl<T: TransferTransport> TransferService<T> {
         self.inner.progress_notify.notify_waiters();
     }
 
+    #[cfg(test)]
     pub fn is_premium(&self) -> bool {
         lock(&self.inner.state).scheduler.is_premium()
     }
 
+    #[cfg(test)]
     pub fn runtime_limits(&self) -> RuntimeLimits {
         lock(&self.inner.state).scheduler.runtime_limits()
     }
 
+    #[cfg(test)]
     pub fn flood_until_ms(&self, dc_id: i32) -> Option<u64> {
         lock(&self.inner.state).scheduler.flood_until(dc_id)
     }
 
+    #[cfg(test)]
     pub fn premium_wait_until_ms(&self, dc_id: i32) -> Option<u64> {
         lock(&self.inner.state).scheduler.premium_wait_until(dc_id)
     }
 
+    #[cfg(test)]
     pub fn premium_restricted(&self, dc_id: i32) -> bool {
         lock(&self.inner.state).scheduler.premium_restricted(dc_id)
     }
 
+    #[cfg(test)]
     pub fn effective_connection_cap(&self, dc_id: i32) -> usize {
         lock(&self.inner.state)
             .scheduler
             .effective_connection_cap(dc_id)
     }
 
+    #[cfg(test)]
     pub fn effective_byte_cap(&self, dc_id: i32) -> u64 {
         lock(&self.inner.state).scheduler.effective_byte_cap(dc_id)
     }
 
+    #[cfg(test)]
     pub fn file_dc_override(&self, file_key: &str) -> Option<i32> {
         lock(&self.inner.state).scheduler.file_dc(file_key)
     }
 
+    #[cfg(test)]
     pub fn playback_dc(&self) -> Option<i32> {
         lock(&self.inner.state).scheduler.playback_dc()
     }
 
+    #[cfg(test)]
     pub fn chunk_cached(&self, file_key: &str, index: u64) -> bool {
         lock(&self.inner.state)
             .files
@@ -696,6 +708,7 @@ impl<T: TransferTransport> TransferService<T> {
         Ok(())
     }
 
+    #[cfg(test)]
     pub async fn stream_range(
         &self,
         peer_id: i64,
@@ -1209,14 +1222,14 @@ impl<T: TransferTransport> TransferService<T> {
     }
 
     fn apply_cdn_error(&self, work: &WorkItem, err: CdnError) {
-        let retry = match &err {
+        let retry = matches!(
+            &err,
             CdnError::Transport(
                 CdnTransportError::FileTokenInvalid
-                | CdnTransportError::RequestTokenInvalid
-                | CdnTransportError::Retryable,
-            ) => true,
-            _ => false,
-        };
+                    | CdnTransportError::RequestTokenInvalid
+                    | CdnTransportError::Retryable,
+            )
+        );
         if matches!(
             err,
             CdnError::Transport(
@@ -1338,7 +1351,7 @@ impl<T: TransferTransport> TransferService<T> {
             })?;
         let mut written_chunks: HashSet<u64> = HashSet::new();
 
-        let mut enqueued = 0usize;
+        let enqueued;
         {
             let mut st = lock(&self.inner.state);
             enqueued = self.enqueue_download_chunks(
@@ -1391,12 +1404,10 @@ impl<T: TransferTransport> TransferService<T> {
             )?;
             let downloaded = cached_bytes(&entry.cached);
             let elapsed = self.now().saturating_sub(started_at_ms);
-            let speed = if elapsed > 0 {
-                let new_bytes = downloaded.saturating_sub(start_downloaded);
-                Some(new_bytes.saturating_mul(MS_PER_SECOND) / elapsed)
-            } else {
-                None
-            };
+            let new_bytes = downloaded.saturating_sub(start_downloaded);
+            let speed = new_bytes
+                .saturating_mul(MS_PER_SECOND)
+                .checked_div(elapsed);
             on_progress(FileDownloadProgress::Downloading {
                 download_id: request.download_id.clone(),
                 downloaded,
@@ -1737,6 +1748,7 @@ pub struct TelegramTransferService<T: TransferTransport> {
 }
 
 impl<T: TransferTransport> TelegramTransferService<T> {
+    #[cfg(test)]
     pub fn new<F>(cache_root: PathBuf, factory: F, clock: ClockFn) -> Self
     where
         F: Fn(&TelegramConfig, Arc<FileSession>) -> Result<T, TelegramError> + Send + Sync + 'static,

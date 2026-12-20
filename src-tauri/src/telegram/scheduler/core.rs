@@ -286,11 +286,11 @@ impl Scheduler {
         }
     }
 
-    pub fn with_jitter<F>(mut self, mut jitter: F) -> Self
+    pub fn with_jitter<F>(mut self, jitter: F) -> Self
     where
         F: FnMut() -> u64 + Send + 'static,
     {
-        self.jitter = Box::new(move || jitter());
+        self.jitter = Box::new(jitter);
         self
     }
 
@@ -449,7 +449,7 @@ impl Scheduler {
             return Err(SchedulerError::InvalidRequest("empty file_key"));
         }
         if !is_valid_file_request(request.offset, request.limit) {
-            let reason = if request.offset % super::plan::FILE_OFFSET_ALIGNMENT_BYTES != 0 {
+            let reason = if !request.offset.is_multiple_of(super::plan::FILE_OFFSET_ALIGNMENT_BYTES) {
                 "unaligned offset"
             } else {
                 "invalid limit or 1 MiB straddle"
@@ -466,7 +466,7 @@ impl Scheduler {
             && self
                 .playback
                 .as_ref()
-                .map_or(true, |p| p.file_key != request.file_key)
+                .is_none_or(|p| p.file_key != request.file_key)
         {
             self.set_playback(&request.file_key, dc_id, request.file_bitrate_bps);
         }
@@ -721,9 +721,8 @@ impl Scheduler {
         let elapsed = now_ms.saturating_sub(entry.granted_at_ms);
         if let Some(state) = self.dc_states.get_mut(&dc_id) {
             state.consecutive_errors = 0;
-            if elapsed > 0 {
-                state.measured_throughput_bps = Some(bytes.saturating_mul(1000) / elapsed);
-            }
+            state.measured_throughput_bps =
+                bytes.saturating_mul(1000).checked_div(elapsed);
             if let Some(cap) = conn_cap {
                 state.aimd_connections = (state.aimd_connections + AIMD_ADDITIVE_INCREASE_STEP)
                     .min(cap);

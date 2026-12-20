@@ -89,7 +89,7 @@ fn plan_aligns_unaligned_inputs_and_clamps_to_file_size() {
     assert!(plan.iter().all(|c| is_valid_file_request(c.offset, c.limit)));
     assert!(plan.iter().all(|c| c.offset < file_size));
     let last = plan.last().unwrap();
-    assert!(last.offset as u64 + last.limit as u64 >= file_size);
+    assert!(last.offset + last.limit as u64 >= file_size);
 
     // Tail after unaligned start and beyond the requested end still stays valid.
     let straddle_target = plan_chunk_requests(
@@ -357,6 +357,7 @@ fn premium_scheduler(limits: RuntimeLimits) -> Scheduler {
     Scheduler::new(config(limits), true, 0).with_jitter(|| JITTER_MS)
 }
 
+#[allow(clippy::too_many_arguments)] // test helper mirrors TransferRequest's fields 1:1
 fn request(
     file_key: &str,
     dc_id: i32,
@@ -543,7 +544,7 @@ fn premium_budget_reaches_higher_caps_and_toggle_clamps_both_directions() {
                     request(
                         "p",
                         2,
-                        (i * 512 * KIB) as u64,
+                        i * 512 * KIB,
                         512 * KIB as u32,
                         Priority::P2,
                         RequestKind::Bulk,
@@ -878,7 +879,7 @@ fn far_seek_cancels_stale_streams_keeps_downloads_and_p1_wins() {
         downloads.push(
             sched
                 .enqueue(
-                    request("movie", 2, (i * 512 * KIB) as u64, 512 * KIB as u32, Priority::P2, RequestKind::Bulk, 0, 100 * MIB),
+                    request("movie", 2, i * 512 * KIB, 512 * KIB as u32, Priority::P2, RequestKind::Bulk, 0, 100 * MIB),
                     0,
                 )
                 .unwrap(),
@@ -1019,7 +1020,7 @@ fn premium_flood_wait_freezes_free_account_coalesces_notice_and_restricts_stream
     // After wait only the playback reservation is available to streams.
     let second_p0 = sched
         .enqueue(
-            request("track", 2, 512 * KIB as u64, 128 * KIB as u32, Priority::P0, RequestKind::Stream, 1_000_000, 100 * MIB),
+            request("track", 2, 512 * KIB, 128 * KIB as u32, Priority::P0, RequestKind::Stream, 1_000_000, 100 * MIB),
             until,
         )
         .unwrap();
@@ -1482,7 +1483,7 @@ async fn fake_client_budgets_free_vs_premium() {
                 request(
                     "p",
                     2,
-                    (i * 512 * KIB) as u64,
+                    i * 512 * KIB,
                     512 * KIB as u32,
                     Priority::P2,
                     RequestKind::Bulk,
@@ -1596,7 +1597,7 @@ async fn fake_client_seek_preemption_keeps_downloads() {
         downloads.push(
             h.scheduler
                 .enqueue(
-                    request("movie", 2, (i * 512 * KIB) as u64, 512 * KIB as u32, Priority::P2, RequestKind::Bulk, 0, 100 * MIB),
+                    request("movie", 2, i * 512 * KIB, 512 * KIB as u32, Priority::P2, RequestKind::Bulk, 0, 100 * MIB),
                     h.now_ms,
                 )
                 .unwrap(),

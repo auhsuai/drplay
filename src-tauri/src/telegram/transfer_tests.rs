@@ -618,7 +618,7 @@ async fn transfer_flood_and_premium_wait_drive_scheduler_accounting() {
     service.request_stream_range(PEER, MSG, 0, CHUNK).await.unwrap();
     service.pump().await.unwrap();
     let until = service.flood_until_ms(2).expect("flood deadline");
-    assert!(until >= 1_000 + 5_000 && until <= 1_000 + 5_000 + 250);
+    assert!((1_000 + 5_000..=1_000 + 5_000 + 250).contains(&until));
     assert!(!service.chunk_cached(&transfer_file_key(PEER, MSG), 0));
 
     // While blocked, another pump must not call the transport.
@@ -1076,7 +1076,7 @@ async fn transfer_download_reuses_streamed_cached_chunks_without_refetch() {
     .await
     .expect("download timed out")
     .unwrap();
-    assert_eq!(result.resumed, true);
+    assert!(result.resumed);
     assert_eq!(std::fs::read(&dest).unwrap(), data);
 
     let all = fake.upload_requests();
@@ -1747,8 +1747,10 @@ impl crate::stream_proxy::TelegramStreamSource for FakeProxySource {
     }
 }
 
-fn spawn_fake_proxy(source: Arc<FakeProxySource>) -> (u16, Arc<Mutex<Vec<(String, u16)>>>) {
-    let events: Arc<Mutex<Vec<(String, u16)>>> = Arc::new(Mutex::new(Vec::new()));
+type RecordedProxyEvents = Arc<Mutex<Vec<(String, u16)>>>;
+
+fn spawn_fake_proxy(source: Arc<FakeProxySource>) -> (u16, RecordedProxyEvents) {
+    let events: RecordedProxyEvents = Arc::new(Mutex::new(Vec::new()));
     let sink: crate::stream_proxy::server::ErrorSink = {
         let events = Arc::clone(&events);
         Arc::new(move |file_id, status| events.lock().unwrap().push((file_id, status)))

@@ -238,6 +238,7 @@ impl AudioEditorCore {
         )
     }
 
+    #[allow(clippy::too_many_arguments)] // mirrors the repo's existing builder pattern; 8 budget fields are kept flat
     fn with_budgets_and_workspace(
         root: PathBuf,
         cache_dir: PathBuf,
@@ -1795,8 +1796,8 @@ impl AudioEditorCore {
         for idx in first_chunk..=last_chunk {
             let _ = self.decode_chunk(source_id, idx);
         }
-        for ch in 0..channels {
-            for (i, slot) in data[ch].iter_mut().enumerate() {
+        for (ch, channel_data) in data.iter_mut().enumerate() {
+            for (i, slot) in channel_data.iter_mut().enumerate() {
                 let abs = start_frame + i as u64;
                 let chunk_idx = abs / sr;
                 if let Some(chunk) = self.decode_chunk(source_id, chunk_idx) {
@@ -1808,8 +1809,8 @@ impl AudioEditorCore {
             }
         }
         let mut bytes = Vec::with_capacity(channels * frames * 4);
-        for ch in 0..channels {
-            for v in &data[ch] {
+        for channel_data in &data {
+            for v in channel_data {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
         }
@@ -2996,38 +2997,35 @@ mod tests {
                 if stop_rx.try_recv().is_ok() {
                     break;
                 }
-                match server.recv_timeout(Duration::from_millis(20)) {
-                    Ok(Some(req)) => {
-                        let url = req.url().to_string();
-                        let body = if url.contains("-dub") { &mp3 } else { &flac };
-                        let range = req
-                            .headers()
-                            .iter()
-                            .find(|h| {
-                                h.field.as_str().as_str().eq_ignore_ascii_case("range")
-                            })
-                            .map(|h| h.value.as_str().to_string())
-                            .unwrap_or_default();
-                        let rest = range.trim_start_matches("bytes=");
-                        let (start, end) = rest.split_once('-').unwrap_or(("0", "0"));
-                        let start: usize = start.parse().unwrap_or(0);
-                        let end: usize = end
-                            .parse()
-                            .unwrap_or(body.len().saturating_sub(1))
-                            .min(body.len().saturating_sub(1));
-                        let slice = body[start..=end].to_vec();
-                        let resp = tiny_http::Response::from_data(slice)
-                            .with_status_code(206)
-                            .with_header(
-                                tiny_http::Header::from_bytes(
-                                    &b"Content-Range"[..],
-                                    format!("bytes {start}-{end}/{}", body.len()).as_bytes(),
-                                )
-                                .unwrap(),
-                            );
-                        let _ = req.respond(resp);
-                    }
-                    Ok(None) | Err(_) => {}
+                if let Ok(Some(req)) = server.recv_timeout(Duration::from_millis(20)) {
+                    let url = req.url().to_string();
+                    let body = if url.contains("-dub") { &mp3 } else { &flac };
+                    let range = req
+                        .headers()
+                        .iter()
+                        .find(|h| {
+                            h.field.as_str().as_str().eq_ignore_ascii_case("range")
+                        })
+                        .map(|h| h.value.as_str().to_string())
+                        .unwrap_or_default();
+                    let rest = range.trim_start_matches("bytes=");
+                    let (start, end) = rest.split_once('-').unwrap_or(("0", "0"));
+                    let start: usize = start.parse().unwrap_or(0);
+                    let end: usize = end
+                        .parse()
+                        .unwrap_or(body.len().saturating_sub(1))
+                        .min(body.len().saturating_sub(1));
+                    let slice = body[start..=end].to_vec();
+                    let resp = tiny_http::Response::from_data(slice)
+                        .with_status_code(206)
+                        .with_header(
+                            tiny_http::Header::from_bytes(
+                                &b"Content-Range"[..],
+                                format!("bytes {start}-{end}/{}", body.len()).as_bytes(),
+                            )
+                            .unwrap(),
+                        );
+                    let _ = req.respond(resp);
                 }
             }
         });
@@ -3083,7 +3081,7 @@ mod tests {
             let dub_info = core.open_source(&dub_id).unwrap();
             for info in [&src_info, &dub_info] {
                 let sr = info.sample_rate.max(1);
-                let chunks = ((info.duration_frames + u64::from(sr) - 1) / u64::from(sr)) as u64;
+                let chunks = (info.duration_frames + u64::from(sr) - 1) / u64::from(sr);
                 for idx in 0..chunks {
                     assert!(core.decode_chunk(&info.source_id, idx).is_some());
                 }
@@ -3587,7 +3585,7 @@ mod tests {
             .collect();
         let keys: Vec<String> = metas
             .iter()
-            .map(|meta| SourceCache::entry_key(meta))
+            .map(SourceCache::entry_key)
             .collect();
         let (baseline_ws, _) = process_memory_bytes();
         for (id, _meta) in ids.iter().zip(metas.iter()) {
@@ -4027,7 +4025,7 @@ mod tests {
         assert_eq!(expired.expired, vec!["episode-old".to_string()]);
         assert!(!old_dir.exists());
         assert!(new_dir.exists());
-        assert_eq!(load_manifest(&new_dir).unwrap().unwrap().active, true);
+        assert!(load_manifest(&new_dir).unwrap().unwrap().active);
         assert!(core2.workspace_files.contains(&new_key));
         assert!(core2.workspace_files.tier_of(&new_key).is_some());
         let _ = prior;

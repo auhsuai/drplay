@@ -381,8 +381,10 @@ impl PersistedSession {
     }
 
     fn into_data(self) -> SessionData {
-        let mut data = SessionData::default();
-        data.home_dc = self.home_dc;
+        let mut data = SessionData {
+            home_dc: self.home_dc,
+            ..Default::default()
+        };
         for (id, option) in self.dc_options {
             data.dc_options.insert(id, option);
         }

@@ -506,7 +506,7 @@ fn resolve_clip_source_rate(
     if clip.source_sample_rate > 0 {
         return Some(clip.source_sample_rate);
     }
-    let fallback_chunk = (clip.offset_frames / u64::from(project_sr.max(1))).max(0);
+    let fallback_chunk = clip.offset_frames / u64::from(project_sr.max(1));
     provider
         .chunk(&clip.source_id, fallback_chunk)
         .or_else(|| provider.chunk(&clip.source_id, 0))
@@ -795,7 +795,7 @@ fn load_clip_chunks(
         clip.source_sample_rate
     } else {
         let fallback_chunk =
-            (clip.offset_frames / u64::from(project_sr.max(1)).max(1)).max(0);
+            clip.offset_frames / u64::from(project_sr.max(1)).max(1);
         let probe = provider
             .chunk(&clip.source_id, fallback_chunk)
             .or_else(|| provider.chunk(&clip.source_id, 0))?;
@@ -882,6 +882,12 @@ impl EngineShared {
             track_peaks: Mutex::new(Vec::new()),
             track_peak_clock: Mutex::new(None),
         }
+    }
+}
+
+impl Default for EngineShared {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

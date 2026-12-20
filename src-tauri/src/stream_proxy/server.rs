@@ -40,6 +40,7 @@ const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(200);
 /// the SHAPE only and never echoes the capability value.
 const UNKNOWN_PATH: &str = "unknown path; expected /stream/{capability}/{fileId}";
 
+#[cfg(test)]
 pub(crate) fn spawn_proxy(
     sink: ErrorSink,
     drive_base_url: String,

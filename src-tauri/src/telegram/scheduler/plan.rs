@@ -45,8 +45,8 @@ impl std::error::Error for PlanError {}
 /// 4 KiB and evenly divides 1 MiB (so powers of two from 4 KiB to 1 MiB).
 pub fn validate_part_size(part_size: u64) -> Result<(), PlanError> {
     if part_size == 0
-        || part_size % FILE_OFFSET_ALIGNMENT_BYTES != 0
-        || FILE_CHUNK_BOUNDARY_BYTES % part_size != 0
+        || !part_size.is_multiple_of(FILE_OFFSET_ALIGNMENT_BYTES)
+        || !FILE_CHUNK_BOUNDARY_BYTES.is_multiple_of(part_size)
     {
         return Err(PlanError::InvalidPartSize(part_size));
     }
@@ -59,9 +59,9 @@ pub fn validate_part_size(part_size: u64) -> Result<(), PlanError> {
 pub fn is_valid_file_request(offset: u64, limit: u32) -> bool {
     let limit = limit as u64;
     limit > 0
-        && offset % FILE_OFFSET_ALIGNMENT_BYTES == 0
-        && limit % FILE_OFFSET_ALIGNMENT_BYTES == 0
-        && FILE_CHUNK_BOUNDARY_BYTES % limit == 0
+        && offset.is_multiple_of(FILE_OFFSET_ALIGNMENT_BYTES)
+        && limit.is_multiple_of(FILE_OFFSET_ALIGNMENT_BYTES)
+        && FILE_CHUNK_BOUNDARY_BYTES.is_multiple_of(limit)
         && (offset % FILE_CHUNK_BOUNDARY_BYTES) + limit <= FILE_CHUNK_BOUNDARY_BYTES
 }
 
