@@ -72,43 +72,13 @@ import {
 } from "../skipSegmentHelpers";
 
 const SOURCE = "skipSegments/player";
+import {
+  chapterReadOutcome,
+  isChapterReadStale,
+  toChapterReadTrack,
+} from "./chapterReadModel";
+export { dismissPrompt, skipPromptNow } from "./promptActions";
 import type { ChapterReadOutcome, ChapterReadTrack } from "./types";
-
-
-/**
- * Dismiss the offered prompt WITHOUT skipping (the pill's ✕).
- *
- * Records a suppression, exactly like a dismissal must: the user said "not this
- * one", so the range must not be offered again for this load. Distinct from
- * skipping, which also seeks and marks the segment consumed.
- */
-export function dismissPrompt(): void {
-  const state = useSkipSegmentsStore.getState();
-  const prompt = state.activePrompt;
-  if (prompt === null) return;
-  state.suppress(prompt.id);
-  state.setPrompt(null);
-}
-
-/**
- * Skip the segment the manual-mode prompt is offering (M2).
- *
- * Module-level so BOTH the Enter command and the pill's click handler can call
- * it without a React context. A no-op without a prompt: the caller cannot know
- * whether a prompt is open (Enter is a global chord), and a stray call must
- * never move the playhead.
- */
-export function skipPromptNow(): void {
-  const state = useSkipSegmentsStore.getState();
-  const prompt = state.activePrompt;
-  if (prompt === null) return;
-
-  AudioController.getInstance().seek(prompt.end);
-  // Marked as skipped for the same reason auto mode does: one jump per segment
-  // per load (A2), so returning into the range does not skip it again.
-  state.markSkipped(prompt.id);
-  state.setPrompt(null);
-}
 
 export function usePlayerSkipSegments(): void {
   const audio = AudioController.getInstance();
@@ -543,19 +513,19 @@ export function usePlayerSkipSegments(): void {
       // episode's chapters on the new one is exactly the bug these prevent.
       // Both are needed: the store's track covers a switch, the loaded id covers
       // a store reset that is still the same object.
-      if (cancelled) return "settled";
-      if (usePlayerStore.getState().currentTrack?.id !== track.id) {
-        return "settled";
-      }
-      if (useSkipSegmentsStore.getState().loadedTrackId !== track.id) {
+      if (
+        isChapterReadStale({
+          cancelled,
+          currentTrackId: usePlayerStore.getState().currentTrack?.id,
+          loadedTrackId: useSkipSegmentsStore.getState().loadedTrackId,
+          trackId: track.id,
+        })
+      ) {
         return "settled";
       }
 
       if (result.status !== "chapters") {
-        // `none` is a normal answer and `retryable`/`skipped` are already silent
-        // by design (the reader logs nothing for them either). Only the two that
-        // never got an ANSWER are worth one more attempt.
-        return result.status === "none" ? "settled" : "retry";
+        return chapterReadOutcome(result.status);
       }
 
       publishChapters(track.id, result.chapters);
@@ -578,16 +548,7 @@ export function usePlayerSkipSegments(): void {
       const current = usePlayerStore.getState().currentTrack;
       if (current === null || current.id !== trackId) return;
       if (isTelegramTrack(current)) return;
-      const track: ChapterReadTrack = {
-        id: current.id,
-        title: current.title,
-        originalName: current.originalName,
-        size: current.size,
-        // Copied explicitly: this re-creates the track to narrow it, and a
-        // spread-free copy is what silently dropped fields before. The version
-        // fields are the ones that matter — the cache key is built from them.
-        modifiedTime: current.modifiedTime,
-      };
+      const track: ChapterReadTrack = toChapterReadTrack(current);
       void read(track).then((outcome) => {
         // `cancelled` already dropped everything this read would have published;
         // arming a retry for a dead load would only fire a request for a track
