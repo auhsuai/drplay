@@ -4,18 +4,19 @@ import {
   ACTIVE_ACCOUNT_KEY,
   DEFAULT_USER_EMAIL,
   getCurrentUserEmail,
-  safeLocalStorageGet,
 } from "./storageKeys";
 
 function readStoredActiveAccountId(): string | null {
-  const raw = safeLocalStorageGet(
-    ACTIVE_ACCOUNT_KEY,
-    "active-account-read",
-    "activeAccount",
-  );
-  if (raw === null) return null;
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  try {
+    const raw = localStorage.getItem(ACTIVE_ACCOUNT_KEY);
+    if (raw === null) return null;
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    // Mirrors getCurrentUserEmail: pre-hydration scope reads must stay silent
+    // (unavailable localStorage must not add a log entry to callers' paths).
+    return null;
+  }
 }
 
 /**
