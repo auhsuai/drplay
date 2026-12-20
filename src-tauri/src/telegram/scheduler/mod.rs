@@ -12,10 +12,14 @@
 //! option.r#static`), and `grammers-session::DcOption` stores only one
 //! endpoint per DC id with no `media_only` flag. This crate therefore cannot
 //! select a media-only DC route through the existing sender pool. The
-//! scheduler keeps route selection as a pure layer ([`select_dc_routes`]) fed
-//! by this account's own `help.getConfig` `dc_options`, never hardcoded IPs.
-//! Slice B decides how to wire transport; until then media-only routes carry
-//! full tier caps and regular fallback routes carry lower caps.
+//! scheduler keeps route selection as a pure layer ([`select_dc_routes`] /
+//! [`select_dc_routes_with`]) fed by this account's own `help.getConfig`
+//! `dc_options`, never hardcoded IPs. Transports declare whether they can use
+//! media-only endpoints via [`UploadTransport::supports_media_only`]; the real
+//! grammers transport returns `false`, so the service selects regular
+//! fallback routes (`media_only = false`) and budgets them with the lower
+//! regular caps. Only transports that really dial media-only endpoints (and
+//! test fakes that opt in) get full media-only tier caps.
 //!
 //! Time is injected as monotonic milliseconds (`now_ms: u64`) so all logic is
 //! testable without sleeping.
@@ -57,18 +61,20 @@ mod plan;
 mod transport;
 
 pub use config::{
-    parse_dc_options_json, select_dc_routes, AccountBudget, DcOptionInfo, DcRoute, RuntimeLimits,
-    SchedulerConfig, DEFAULT_LARGE_QUEUE_MAX_ACTIVE, DEFAULT_PREMIUM_SPEEDUP_NOTIFY_PERIOD_SECS,
-    DEFAULT_SMALL_QUEUE_MAX_ACTIVE, FREE_MAX_CONNECTIONS_PER_DC, FREE_MAX_IN_FLIGHT_BYTES_PER_DC,
+    parse_dc_options_json, select_dc_routes, select_dc_routes_with, AccountBudget, DcOptionInfo,
+    DcRoute, RuntimeLimits, SchedulerConfig, DEFAULT_LARGE_QUEUE_MAX_ACTIVE,
+    DEFAULT_PREMIUM_SPEEDUP_NOTIFY_PERIOD_SECS, DEFAULT_SMALL_QUEUE_MAX_ACTIVE,
+    FREE_MAX_CONNECTIONS_PER_DC, FREE_MAX_IN_FLIGHT_BYTES_PER_DC,
     MULTI_DC_GLOBAL_BUDGET_MULTIPLIER, PREMIUM_MAX_CONNECTIONS_PER_DC,
     PREMIUM_MAX_IN_FLIGHT_BYTES_PER_DC,
 };
 pub use core::{
-    ErrorAction, FarSeekOutcome, Grant, InFlightStats, PremFloodOutcome, Priority,
-    RequestKind, RequestId, Scheduler, SchedulerError, TransferRequest, AIMD_ADDITIVE_INCREASE_STEP,
-    AIMD_INITIAL_CONNECTIONS, CIRCUIT_BREAKER_COOLDOWN_MS, CIRCUIT_BREAKER_ERROR_THRESHOLD,
-    CIRCUIT_BREAKER_RECOVERY_SUCCESSES, FAR_SEEK_THRESHOLD_BYTES, FLOOD_JITTER_MAX_MS,
-    MAX_REQUEST_ATTEMPTS, PLAYBACK_BITRATE_MULTIPLIER, PLAYBACK_LOW_BUFFER_SECS,
+    ErrorAction, FarSeekOutcome, Grant, InFlightStats, PremFloodOutcome, PremiumLimitNotice,
+    Priority, RequestKind, RequestId, Scheduler, SchedulerError, TransferRequest,
+    AIMD_ADDITIVE_INCREASE_STEP, AIMD_INITIAL_CONNECTIONS, CIRCUIT_BREAKER_COOLDOWN_MS,
+    CIRCUIT_BREAKER_ERROR_THRESHOLD, CIRCUIT_BREAKER_RECOVERY_SUCCESSES,
+    FAR_SEEK_THRESHOLD_BYTES, FLOOD_JITTER_MAX_MS, MAX_REQUEST_ATTEMPTS,
+    PLAYBACK_BITRATE_MULTIPLIER, PLAYBACK_LOW_BUFFER_SECS,
     PLAYBACK_MIN_RESERVATION_BYTES_PER_SEC, PLAYBACK_RESERVATION_LEAD_MS,
     PLAYBACK_RESERVED_CONNECTIONS, PLAYBACK_RESUME_BUFFER_SECS,
     PLAYBACK_SURPLUS_RELEASE_BUFFER_SECS,

@@ -1,8 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use super::config::{
-    select_dc_routes, AccountBudget, DcOptionInfo, DcRoute, RuntimeLimits, SchedulerConfig,
+    select_dc_routes, select_dc_routes_with, AccountBudget, DcOptionInfo, DcRoute, RuntimeLimits,
+    SchedulerConfig,
 };
 use super::plan::{is_valid_file_request, LARGE_FILE_THRESHOLD_BYTES};
 use super::transport::{UploadError, UploadFileRequest};
@@ -122,6 +125,16 @@ pub struct PremFloodOutcome {
     pub show_notice: bool,
 }
 
+/// Payload surfaced to the UI when a free account hits
+/// `FLOOD_PREMIUM_WAIT_X`, coalesced by the scheduler to at most once per
+/// `upload_premium_speedup_notify_period`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PremiumLimitNotice {
+    pub retry_after_secs: u64,
+    pub period_secs: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FarSeekOutcome {
     pub is_far: bool,
@@ -237,6 +250,8 @@ pub struct Scheduler {
     next_sequence: u64,
     playback: Option<PlaybackState>,
     last_premium_notice_ms: Option<u64>,
+    pending_premium_notice: Option<PremiumLimitNotice>,
+    allow_media_only_routes: bool,
     file_dc_overrides: HashMap<String, i32>,
     jitter: Box<dyn FnMut() -> u64 + Send>,
 }
@@ -264,6 +279,8 @@ impl Scheduler {
             next_sequence: 0,
             playback: None,
             last_premium_notice_ms: None,
+            pending_premium_notice: None,
+            allow_media_only_routes: true,
             file_dc_overrides: HashMap::new(),
             jitter: Box::new(move || lcg.next()),
         }
@@ -275,6 +292,22 @@ impl Scheduler {
     {
         self.jitter = Box::new(move || jitter());
         self
+    }
+
+    /// Real transports that cannot connect to media-only DC endpoints budget
+    /// every route with the conservative regular-route caps.
+    pub fn with_media_only_supported(mut self, supported: bool) -> Self {
+        self.allow_media_only_routes = supported;
+        self
+    }
+
+    /// Drains the premium-limit notice coalesced by the scheduler, if any.
+    pub fn take_premium_notice(&mut self) -> Option<PremiumLimitNotice> {
+        self.pending_premium_notice.take()
+    }
+
+    pub fn playback_dc(&self) -> Option<i32> {
+        self.playback.as_ref().map(|playback| playback.dc_id)
     }
 
     fn next_jitter_ms(&mut self) -> u64 {
@@ -307,7 +340,7 @@ impl Scheduler {
     }
 
     pub fn update_dc_options(&mut self, options: &[DcOptionInfo]) {
-        let selected = select_dc_routes(options);
+        let selected = select_dc_routes_with(options, self.allow_media_only_routes);
         let mut routes = BTreeMap::new();
         for route in selected {
             self.dc_states.entry(route.dc_id).or_default();
@@ -741,6 +774,11 @@ impl Scheduler {
                 }
                 self.file_dc_overrides
                     .insert(entry.request.file_key.clone(), target_dc);
+                if let Some(playback) = &mut self.playback {
+                    if playback.file_key == entry.request.file_key {
+                        playback.dc_id = target_dc;
+                    }
+                }
             }
             // Reference refresh / CDN redirect are routing signals, not DC
             // transport failures: requeue without AIMD or breaker penalty.
@@ -853,6 +891,10 @@ impl Scheduler {
         };
         if show_notice {
             self.last_premium_notice_ms = Some(now_ms);
+            self.pending_premium_notice = Some(PremiumLimitNotice {
+                retry_after_secs: seconds,
+                period_secs: self.runtime_limits.premium_speedup_notify_period_secs,
+            });
         }
         let state = self.dc_states.entry(dc_id).or_default();
         let until = state

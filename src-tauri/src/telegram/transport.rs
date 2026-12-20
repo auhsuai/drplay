@@ -7,13 +7,16 @@
 //!
 //! # `media_only` status
 //!
-//! The scheduler plans media-only routes from `help.getConfig` `dc_options`,
-//! but `grammers-mtsender` 0.12's `SenderPool::update_config` filters out
-//! `!option.media_only` options, so this transport still calls
-//! `Client::invoke_in_dc(dc_id, ..)` over the regular DC connection for that
-//! id. `media_only` is not actually wired end-to-end yet.
+//! `grammers-mtsender` 0.12's `SenderPool::update_config` filters out
+//! media-only DC options (`!option.media_only` entries), so this transport
+//! calls `Client::invoke_in_dc(dc_id, ..)` over the regular DC connection for
+//! that id. It therefore reports [`UploadTransport::supports_media_only`] as
+//! `false`; the transfer service selects regular fallback routes and budgets
+//! them with the documented lower regular caps instead of pretending to use
+//! media-only endpoints.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use grammers_client::media::Media;
 use grammers_client::sender::{ConnectionParams, NoRetries};
@@ -34,6 +37,9 @@ use super::storage::FileSession;
 const RPC_ERROR_RETRYABLE_MIN_CODE: i32 = 500;
 const CDN_REDIRECT_KEY_BYTES_LOG: usize = 32;
 const CDN_REDIRECT_IV_BYTES_LOG: usize = 16;
+/// Bounded outer timeout for each real grammers transfer RPC so a stuck
+/// connection cannot pin a scheduler slot forever.
+const TRANSFER_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferDocumentMetadata {
@@ -57,6 +63,10 @@ pub trait TransferTransport: UploadTransport + FileRefFetcher + CdnTransport + S
 }
 
 impl<T: TransferTransport> UploadTransport for Arc<T> {
+    fn supports_media_only(&self) -> bool {
+        (**self).supports_media_only()
+    }
+
     fn upload_get_file<'a>(
         &'a self,
         request: UploadFileRequest,
@@ -220,13 +230,21 @@ async fn fetch_document_raw(
             return Err(FileRefError::Transport);
         }
     };
-    let messages = client
-        .get_messages_by_id(peer_ref, &[key.message_id])
-        .await
-        .map_err(|err| {
+    let messages = match tokio::time::timeout(
+        TRANSFER_RPC_TIMEOUT,
+        client.get_messages_by_id(peer_ref, &[key.message_id]),
+    )
+    .await
+    {
+        Ok(result) => result.map_err(|err| {
             log::warn!("[telegram][transfer] message fetch failed: {err}");
             FileRefError::Transport
-        })?;
+        })?,
+        Err(_) => {
+            log::warn!("[telegram][transfer] message fetch timed out");
+            return Err(FileRefError::Transport);
+        }
+    };
     let message = messages
         .into_iter()
         .next()
@@ -309,14 +327,27 @@ async fn upload_once(
         limit,
     };
     let dc_id = request.dc_id;
-    match invoke_in_dc_with_auth_retry(client, dc_id, &get_file).await {
-        Ok(tl::enums::upload::File::File(file)) => Ok(file.bytes),
-        Ok(tl::enums::upload::File::CdnRedirect(redirect)) => {
+    match tokio::time::timeout(
+        TRANSFER_RPC_TIMEOUT,
+        invoke_in_dc_with_auth_retry(client, dc_id, &get_file),
+    )
+    .await
+    {
+        Ok(Ok(tl::enums::upload::File::File(file))) => Ok(file.bytes),
+        Ok(Ok(tl::enums::upload::File::CdnRedirect(redirect))) => {
             Err(UploadError::CdnRedirectWithMetadata(Box::new(
                 cdn_redirect_from_tl(redirect)?,
             )))
         }
-        Err(err) => Err(map_upload_invocation_error(err)),
+        Ok(Err(err)) => Err(map_upload_invocation_error(err)),
+        Err(_) => {
+            log::warn!(
+                "[telegram][transfer] upload.getFile timed out dc={dc_id} offset={} limit={}",
+                request.offset,
+                request.limit
+            );
+            Err(UploadError::Retryable)
+        }
     }
 }
 
@@ -330,6 +361,10 @@ fn upload_get_file_for_client(
 }
 
 impl UploadTransport for GrammersTransferClient {
+    fn supports_media_only(&self) -> bool {
+        false
+    }
+
     fn upload_get_file<'a>(
         &'a self,
         request: UploadFileRequest,
@@ -364,7 +399,18 @@ impl UploadTransport for GrammersTransferClient {
     fn fetch_runtime_limits(&self) -> BoxFut<'_, Result<RuntimeLimits, TransportError>> {
         Box::pin(async move {
             let request = tl::functions::help::GetAppConfig { hash: 0 };
-            let response = self.client.invoke(&request).await.map_err(map_transport_error)?;
+            let response = match tokio::time::timeout(
+                TRANSFER_RPC_TIMEOUT,
+                self.client.invoke(&request),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(map_transport_error)?,
+                Err(_) => {
+                    log::warn!("[telegram][transfer] help.getAppConfig timed out");
+                    return Err(TransportError::Timeout);
+                }
+            };
             match response {
                 tl::enums::help::AppConfig::Config(config) => {
                     match jsonvalue_to_json_string(&config.config) {
@@ -389,11 +435,18 @@ impl UploadTransport for GrammersTransferClient {
 
     fn fetch_dc_options(&self) -> BoxFut<'_, Result<Vec<DcOptionInfo>, TransportError>> {
         Box::pin(async move {
-            let response = self
-                .client
-                .invoke(&tl::functions::help::GetConfig {})
-                .await
-                .map_err(map_transport_error)?;
+            let response = match tokio::time::timeout(
+                TRANSFER_RPC_TIMEOUT,
+                self.client.invoke(&tl::functions::help::GetConfig {}),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(map_transport_error)?,
+                Err(_) => {
+                    log::warn!("[telegram][transfer] help.getConfig timed out");
+                    return Err(TransportError::Timeout);
+                }
+            };
             let tl::enums::Config::Config(config) = response;
             let json = dc_options_json_from_tl(&config.dc_options);
             Ok(parse_dc_options_json(&json))
@@ -468,14 +521,25 @@ impl CdnTransport for GrammersTransferClient {
                 offset,
                 limit,
             };
-            match invoke_in_dc_with_auth_retry(&client, dc_id, &request).await {
-                Ok(tl::enums::upload::CdnFile::File(file)) => Ok(CdnFileResult::Data(file.bytes)),
-                Ok(tl::enums::upload::CdnFile::ReuploadNeeded(needed)) => {
+            match tokio::time::timeout(
+                TRANSFER_RPC_TIMEOUT,
+                invoke_in_dc_with_auth_retry(&client, dc_id, &request),
+            )
+            .await
+            {
+                Ok(Ok(tl::enums::upload::CdnFile::File(file))) => {
+                    Ok(CdnFileResult::Data(file.bytes))
+                }
+                Ok(Ok(tl::enums::upload::CdnFile::ReuploadNeeded(needed))) => {
                     Ok(CdnFileResult::ReuploadNeeded {
                         request_token: needed.request_token,
                     })
                 }
-                Err(err) => Err(map_cdn_invocation_error(err)),
+                Ok(Err(err)) => Err(map_cdn_invocation_error(err)),
+                Err(_) => {
+                    log::warn!("[telegram][cdn] upload.getCdnFile timed out dc={dc_id}");
+                    Err(CdnTransportError::Retryable)
+                }
             }
         })
     }
@@ -490,10 +554,18 @@ impl CdnTransport for GrammersTransferClient {
         Box::pin(async move {
             let offset = i64::try_from(offset).map_err(|_| CdnTransportError::Fatal)?;
             let request = tl::functions::upload::GetCdnFileHashes { file_token, offset };
-            let hashes = client
-                .invoke(&request)
-                .await
-                .map_err(map_cdn_invocation_error)?;
+            let hashes = match tokio::time::timeout(
+                TRANSFER_RPC_TIMEOUT,
+                client.invoke(&request),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(map_cdn_invocation_error)?,
+                Err(_) => {
+                    log::warn!("[telegram][cdn] upload.getCdnFileHashes timed out");
+                    return Err(CdnTransportError::Retryable);
+                }
+            };
             map_tl_file_hashes(hashes)
         })
     }
@@ -511,10 +583,18 @@ impl CdnTransport for GrammersTransferClient {
                 file_token,
                 request_token,
             };
-            let hashes = client
-                .invoke(&request)
-                .await
-                .map_err(map_cdn_invocation_error)?;
+            let hashes = match tokio::time::timeout(
+                TRANSFER_RPC_TIMEOUT,
+                client.invoke(&request),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(map_cdn_invocation_error)?,
+                Err(_) => {
+                    log::warn!("[telegram][cdn] upload.reuploadCdnFile timed out");
+                    return Err(CdnTransportError::Retryable);
+                }
+            };
             map_tl_file_hashes(hashes)
         })
     }
@@ -533,9 +613,20 @@ impl CdnTransport for GrammersTransferClient {
         Box::pin(async move {
             let offset = i64::try_from(offset).map_err(|_| CdnTransportError::Fatal)?;
             let request = tl::functions::upload::GetCdnFileHashes { file_token, offset };
-            let hashes = invoke_in_dc_with_auth_retry(&client, master_dc_id, &request)
-                .await
-                .map_err(map_cdn_invocation_error)?;
+            let hashes = match tokio::time::timeout(
+                TRANSFER_RPC_TIMEOUT,
+                invoke_in_dc_with_auth_retry(&client, master_dc_id, &request),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(map_cdn_invocation_error)?,
+                Err(_) => {
+                    log::warn!(
+                        "[telegram][cdn] upload.getCdnFileHashes timed out dc={master_dc_id}"
+                    );
+                    return Err(CdnTransportError::Retryable);
+                }
+            };
             map_tl_file_hashes(hashes)
         })
     }
@@ -557,9 +648,20 @@ impl CdnTransport for GrammersTransferClient {
                 file_token,
                 request_token,
             };
-            let hashes = invoke_in_dc_with_auth_retry(&client, master_dc_id, &request)
-                .await
-                .map_err(map_cdn_invocation_error)?;
+            let hashes = match tokio::time::timeout(
+                TRANSFER_RPC_TIMEOUT,
+                invoke_in_dc_with_auth_retry(&client, master_dc_id, &request),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(map_cdn_invocation_error)?,
+                Err(_) => {
+                    log::warn!(
+                        "[telegram][cdn] upload.reuploadCdnFile timed out dc={master_dc_id}"
+                    );
+                    return Err(CdnTransportError::Retryable);
+                }
+            };
             map_tl_file_hashes(hashes)
         })
     }
@@ -571,7 +673,18 @@ impl TransferTransport for GrammersTransferClient {
             let request = tl::functions::users::GetUsers {
                 id: vec![tl::enums::InputUser::UserSelf],
             };
-            let users = self.client.invoke(&request).await.map_err(map_transport_error)?;
+            let users = match tokio::time::timeout(
+                TRANSFER_RPC_TIMEOUT,
+                self.client.invoke(&request),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(map_transport_error)?,
+                Err(_) => {
+                    log::warn!("[telegram][transfer] users.getUsers timed out");
+                    return Err(TransportError::Timeout);
+                }
+            };
             let premium = users
                 .into_iter()
                 .next()

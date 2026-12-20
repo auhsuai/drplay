@@ -12,11 +12,11 @@ use uuid::Uuid;
 
 use super::super::config::TelegramConfig;
 use super::super::scheduler::{
-    BoxFut, CdnError, CdnFileHash, CdnFileResult, CdnRedirect, CdnTransport, CdnTransportError,
-    DcOptionInfo, FarSeekOutcome, FileRefError, FileRefFetcher, FileRefKey, FileReference,
-    Priority, RequestKind, RuntimeLimits, TransferRequest, TransportError, UploadError,
-    UploadFileRequest, UploadTransport, BULK_PART_SIZE_BYTES, SPARSE_CHUNK_SIZE_BYTES,
-    STREAM_PART_SIZE_BYTES,
+    is_valid_file_request, BoxFut, CdnError, CdnFileHash, CdnFileResult, CdnRedirect, CdnTransport,
+    CdnTransportError, DcOptionInfo, FarSeekOutcome, FileRefError, FileRefFetcher, FileRefKey,
+    FileReference, PremiumLimitNotice, Priority, RequestKind, RuntimeLimits, TransferRequest,
+    TransportError, UploadError, UploadFileRequest, UploadTransport, BULK_PART_SIZE_BYTES,
+    SPARSE_CHUNK_SIZE_BYTES, STREAM_PART_SIZE_BYTES,
 };
 use crate::file_download::{FileDownloadProgress, FileDownloadResult};
 use super::super::storage::FileSession;
@@ -117,6 +117,7 @@ struct FakeState {
     required_reference: Option<Vec<u8>>,
     premium: bool,
     premium_calls: usize,
+    supports_media_only: bool,
     app_config_json: String,
     dc_config_json: String,
     cdn: Option<FakeCdn>,
@@ -155,6 +156,7 @@ impl FakeTransferTransport {
             required_reference: None,
             premium: false,
             premium_calls: 0,
+            supports_media_only: true,
             app_config_json: "{}".to_string(),
             dc_config_json: dc_config_json(),
             cdn: None,
@@ -181,6 +183,10 @@ impl FakeTransferTransport {
 
     fn set_premium(&self, premium: bool) {
         self.lock().premium = premium;
+    }
+
+    fn set_supports_media_only(&self, supported: bool) {
+        self.lock().supports_media_only = supported;
     }
 
     fn set_references(&self, references: Vec<FileReference>) {
@@ -285,6 +291,10 @@ fn cdn_hashes(plaintext: &[u8]) -> Vec<CdnFileHash> {
 }
 
 impl UploadTransport for FakeTransferTransport {
+    fn supports_media_only(&self) -> bool {
+        self.lock().supports_media_only
+    }
+
     fn upload_get_file<'a>(
         &'a self,
         request: UploadFileRequest,
@@ -871,9 +881,11 @@ async fn transfer_download_writes_verified_file_and_emits_progress() {
 
 #[tokio::test]
 async fn transfer_download_resumes_from_persisted_cache_after_restart() {
-    let data = pattern_bytes(300_000, 23);
+    // 8 full chunks (2 x 512 KiB bulk groups) + one short tail group.
+    let size = MB + 300_000;
+    let data = pattern_bytes(size as usize, 23);
     let fake1 = FakeTransferTransport::new(data.clone());
-    fake1.push_failure(2 * CHUNK, FakeFailure::Fatal);
+    fake1.push_failure(MB, FakeFailure::Fatal);
     let (_clock_slot, clock) = manual_clock(1_000);
     let cache_root = temp_dir("resume_cache");
     let service1 = TransferService::start(Arc::new(fake1.clone()), cache_root.clone(), clock.clone())
@@ -886,15 +898,15 @@ async fn transfer_download_resumes_from_persisted_cache_after_restart() {
         peer_id: PEER.to_string(),
         message_id: MSG,
         dest_path: dest.to_string_lossy().into_owned(),
-        expected_size: Some(300_000),
+        expected_size: Some(size),
     };
     let err = service1.run_download(request.clone(), |_| {}).await.unwrap_err();
     assert_eq!(err.code(), "transfer_failed");
     assert!(!dest.exists());
     let key = transfer_file_key(PEER, MSG);
     assert!(service1.chunk_cached(&key, 0));
-    assert!(service1.chunk_cached(&key, 1));
-    assert!(!service1.chunk_cached(&key, 2));
+    assert!(service1.chunk_cached(&key, 7));
+    assert!(!service1.chunk_cached(&key, 8));
     assert_eq!(fake1.upload_requests().len(), 3);
     drop(service1);
 
@@ -906,8 +918,9 @@ async fn transfer_download_resumes_from_persisted_cache_after_restart() {
     assert!(result.resumed);
     assert_eq!(std::fs::read(&dest).unwrap(), data);
     let requests = fake2.upload_requests();
-    assert_eq!(requests.len(), 1, "only the missing chunk is fetched");
-    assert_eq!(requests[0].offset, 2 * CHUNK);
+    assert_eq!(requests.len(), 1, "only the missing 512 KiB group is fetched");
+    assert_eq!(requests[0].offset, MB);
+    assert_eq!(requests[0].limit as u64, BULK_PART_SIZE_BYTES);
     let _ = root;
 }
 
@@ -954,7 +967,9 @@ async fn transfer_download_pause_resume_and_cancel_are_controlled_by_id() {
     let result = run.await.unwrap().unwrap();
     assert_eq!(result.size, MB);
     assert_eq!(std::fs::read(&dest).unwrap(), data);
-    assert_eq!(fake.upload_requests().len(), 8, "all chunks fetched once");
+    let requests = fake.upload_requests();
+    assert_eq!(requests.len(), 4, "2 cancelled initial groups + 2 on resume");
+    assert!(requests.iter().all(|r| r.limit as u64 == BULK_PART_SIZE_BYTES));
 
     // Cancel while the first batch is in flight: no final file is published.
     let fake_cancel = FakeTransferTransport::new(pattern_bytes(MB as usize, 31));
@@ -980,6 +995,7 @@ async fn transfer_download_pause_resume_and_cancel_are_controlled_by_id() {
     let err = run.await.unwrap().unwrap_err();
     assert_eq!(err.code(), "cancelled");
     assert!(!cancel_dest.exists());
+    assert_eq!(fake_cancel.upload_requests().len(), 2);
     assert_eq!(
         cancel_service
             .pause_download("missing")
@@ -987,6 +1003,372 @@ async fn transfer_download_pause_resume_and_cancel_are_controlled_by_id() {
             .code(),
         "unknown_download"
     );
+}
+
+#[tokio::test]
+async fn transfer_bulk_download_requests_512k_parts_aligned_and_assembles_bytes() {
+    let size = 1_400_000u64;
+    let data = pattern_bytes(size as usize, 27);
+    let fake = FakeTransferTransport::new(data.clone());
+    let (_clock_slot, clock) = manual_clock(1_000);
+    let (service, _cache) = make_service(&fake, clock).await;
+    let root = temp_dir("bulk512");
+    let dest = root.join("bulk.mp3");
+    let request = TelegramDownloadRequest {
+        download_id: "dl-bulk".to_string(),
+        peer_id: PEER.to_string(),
+        message_id: MSG,
+        dest_path: dest.to_string_lossy().into_owned(),
+        expected_size: Some(size),
+    };
+    let result = service.run_download(request, |_| {}).await.unwrap();
+    assert_eq!(result.size, size);
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+
+    let requests = fake.upload_requests();
+    assert_eq!(requests.len(), 3, "11 cache chunks -> 3 bulk groups");
+    let offsets: Vec<u64> = requests.iter().map(|r| r.offset).collect();
+    assert_eq!(offsets, vec![0, BULK_PART_SIZE_BYTES, 2 * BULK_PART_SIZE_BYTES]);
+    for req in &requests {
+        assert_eq!(req.kind, RequestKind::Bulk);
+        assert_eq!(req.limit as u64, BULK_PART_SIZE_BYTES);
+        assert_eq!(req.offset % BULK_PART_SIZE_BYTES, 0);
+        assert!(
+            is_valid_file_request(req.offset, req.limit),
+            "bulk request must satisfy 4 KiB grid, divide 1 MiB, no straddle: {req:?}"
+        );
+    }
+    let key = transfer_file_key(PEER, MSG);
+    for index in 0..11 {
+        assert!(service.chunk_cached(&key, index), "chunk {index} cached");
+    }
+}
+
+#[tokio::test]
+async fn transfer_download_reuses_streamed_cached_chunks_without_refetch() {
+    let size = 1_400_000u64;
+    let data = pattern_bytes(size as usize, 28);
+    let fake = FakeTransferTransport::new(data.clone());
+    let (_clock_slot, clock) = manual_clock(1_000);
+    let (service, _cache) = make_service(&fake, clock).await;
+    let first = service.stream_range(PEER, MSG, 0, CHUNK).await.unwrap();
+    assert_eq!(first, data[..CHUNK as usize]);
+    let streamed = fake.upload_requests();
+    assert_eq!(streamed.len(), 1);
+    assert_eq!(streamed[0].kind, RequestKind::Stream);
+    assert_eq!(streamed[0].offset, 0);
+    assert_eq!(streamed[0].limit as u64, STREAM_PART_SIZE_BYTES);
+    service.report_buffer_ahead_secs(45.0);
+
+    let root = temp_dir("reuse_streamed");
+    let dest = root.join("reuse.mp3");
+    let request = TelegramDownloadRequest {
+        download_id: "dl-reuse".to_string(),
+        peer_id: PEER.to_string(),
+        message_id: MSG,
+        dest_path: dest.to_string_lossy().into_owned(),
+        expected_size: Some(size),
+    };
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        service.run_download(request, |_| {}),
+    )
+    .await
+    .expect("download timed out")
+    .unwrap();
+    assert_eq!(result.resumed, true);
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+
+    let all = fake.upload_requests();
+    let after_stream = &all[1..];
+    assert_eq!(
+        after_stream.iter().filter(|r| r.offset == 0).count(),
+        0,
+        "streamed chunk must not be fetched again by the download"
+    );
+    assert!(
+        after_stream
+            .iter()
+            .all(|r| r.kind == RequestKind::Bulk && r.offset >= CHUNK),
+        "only missing cache chunks after the streamed chunk are requested"
+    );
+    assert!(
+        after_stream
+            .iter()
+            .filter(|r| r.offset >= BULK_PART_SIZE_BYTES)
+            .all(|r| r.limit as u64 == BULK_PART_SIZE_BYTES),
+        "full missing 512 KiB groups still use 512 KiB parts"
+    );
+    let key = transfer_file_key(PEER, MSG);
+    for index in 0..11 {
+        assert!(service.chunk_cached(&key, index), "chunk {index} cached");
+    }
+}
+
+#[tokio::test]
+async fn transfer_worker_pause_and_cancel_stop_bulk_fetches_and_resume_continues() {
+    let size = 2 * MB;
+    let data = pattern_bytes(size as usize, 37);
+    let fake = FakeTransferTransport::new(data.clone());
+    fake.close_gate();
+    let (_clock_slot, clock) = manual_clock(1_000);
+    let (service, _cache) = make_service(&fake, clock).await;
+    let service = Arc::new(service);
+    service.start_worker();
+    let root = temp_dir("worker_pause");
+    let dest = root.join("worker-paused.mp3");
+    let progress = Arc::new(Mutex::new(Vec::<FileDownloadProgress>::new()));
+    let sink = Arc::clone(&progress);
+    let request = TelegramDownloadRequest {
+        download_id: "dl-worker-pause".to_string(),
+        peer_id: PEER.to_string(),
+        message_id: MSG,
+        dest_path: dest.to_string_lossy().into_owned(),
+        expected_size: Some(size),
+    };
+    let run = {
+        let svc = Arc::clone(&service);
+        tokio::spawn(async move {
+            svc.run_download(request, move |item| lock(&sink).push(item))
+                .await
+        })
+    };
+    wait_until(|| fake.upload_requests().len() == 2).await;
+    service.pause_download("dl-worker-pause").unwrap();
+    fake.open_gate();
+    wait_until(|| {
+        lock(&progress)
+            .iter()
+            .any(|p| matches!(p, FileDownloadProgress::Downloading { paused: true, .. }))
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(
+        fake.upload_requests().len(),
+        2,
+        "worker must not drain queued bulk groups while paused"
+    );
+    service.resume_download("dl-worker-pause").unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("paused download resumed in time")
+        .expect("download task")
+        .expect("download result");
+    assert_eq!(result.size, size);
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+    let paused_requests = fake.upload_requests();
+    assert_eq!(
+        paused_requests.len(),
+        6,
+        "2 cancelled initial groups + 4 resumed groups"
+    );
+    assert!(paused_requests
+        .iter()
+        .all(|r| r.limit as u64 == BULK_PART_SIZE_BYTES && r.kind == RequestKind::Bulk));
+
+    // Cancel via the production worker path: queued groups must not drain.
+    let fake_cancel = FakeTransferTransport::new(pattern_bytes(size as usize, 39));
+    fake_cancel.close_gate();
+    let (_clock2, clock2) = manual_clock(1_000);
+    let (cancel_service, _cache2) = make_service(&fake_cancel, clock2).await;
+    let cancel_service = Arc::new(cancel_service);
+    cancel_service.start_worker();
+    let cancel_dest = root.join("worker-cancelled.mp3");
+    let request = TelegramDownloadRequest {
+        download_id: "dl-worker-cancel".to_string(),
+        peer_id: PEER.to_string(),
+        message_id: MSG,
+        dest_path: cancel_dest.to_string_lossy().into_owned(),
+        expected_size: Some(size),
+    };
+    let run = {
+        let svc = Arc::clone(&cancel_service);
+        tokio::spawn(async move { svc.run_download(request, |_| {}).await })
+    };
+    wait_until(|| fake_cancel.upload_requests().len() == 2).await;
+    cancel_service.cancel_download("dl-worker-cancel").unwrap();
+    fake_cancel.open_gate();
+    let err = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("cancelled download returned in time")
+        .expect("download task")
+        .unwrap_err();
+    assert_eq!(err.code(), "cancelled");
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert_eq!(
+        fake_cancel.upload_requests().len(),
+        2,
+        "worker must not drain queued bulk groups after cancel"
+    );
+    assert!(!cancel_dest.exists());
+}
+
+#[tokio::test]
+async fn transfer_premium_notice_sink_emits_once_per_period_on_free_account() {
+    let data = pattern_bytes(300_000, 51);
+    let fake = FakeTransferTransport::new(data.clone());
+    fake.set_app_config(r#"{"appConfig":{"upload_premium_speedup_notify_period":60}}"#);
+    let (clock_slot, clock) = manual_clock(1_000);
+    let notices = Arc::new(Mutex::new(Vec::<PremiumLimitNotice>::new()));
+    let sink_notices = Arc::clone(&notices);
+    let cache_root = temp_dir("notice_cache");
+    let service = TransferService::start_with_notice_sink(
+        Arc::new(fake.clone()),
+        cache_root,
+        clock,
+        Arc::new(move |notice| lock(&sink_notices).push(notice)),
+    )
+    .await
+    .unwrap();
+
+    fake.push_failure(0, FakeFailure::PremiumFloodWait(30));
+    service.request_stream_range(PEER, MSG, 0, CHUNK).await.unwrap();
+    service.pump().await.unwrap();
+    assert_eq!(
+        lock(&notices).as_slice(),
+        &[PremiumLimitNotice {
+            retry_after_secs: 30,
+            period_secs: 60,
+        }]
+    );
+    let until1 = service.premium_wait_until_ms(2).expect("premium wait deadline");
+
+    // Another premium flood inside the notify period is suppressed.
+    clock_slot.store(until1, Ordering::SeqCst);
+    fake.push_failure(0, FakeFailure::PremiumFloodWait(5));
+    service.pump().await.unwrap();
+    assert_eq!(lock(&notices).len(), 1, "suppressed within period");
+    let until2 = service.premium_wait_until_ms(2).expect("second deadline");
+
+    // After periodSecs the notice is emitted again.
+    let after_period = 1_000 + 60_000;
+    clock_slot.store(until2.max(after_period), Ordering::SeqCst);
+    fake.push_failure(0, FakeFailure::PremiumFloodWait(5));
+    service.pump().await.unwrap();
+    assert_eq!(
+        lock(&notices).as_slice(),
+        &[
+            PremiumLimitNotice {
+                retry_after_secs: 30,
+                period_secs: 60,
+            },
+            PremiumLimitNotice {
+                retry_after_secs: 5,
+                period_secs: 60,
+            },
+        ]
+    );
+    let until3 = service.premium_wait_until_ms(2).expect("third deadline");
+    clock_slot.store(until3, Ordering::SeqCst);
+    let read = service.stream_range(PEER, MSG, 0, CHUNK).await.unwrap();
+    assert_eq!(read, data[..CHUNK as usize]);
+    assert_eq!(lock(&notices).len(), 2);
+
+    // Premium accounts never emit the free-account notice.
+    let premium_fake = FakeTransferTransport::new(pattern_bytes(CHUNK as usize, 52));
+    premium_fake.set_premium(true);
+    premium_fake.push_failure(0, FakeFailure::PremiumFloodWait(30));
+    let premium_notices = Arc::new(Mutex::new(Vec::<PremiumLimitNotice>::new()));
+    let premium_sink = Arc::clone(&premium_notices);
+    let premium_service = TransferService::start_with_notice_sink(
+        Arc::new(premium_fake.clone()),
+        temp_dir("notice_premium_cache"),
+        Arc::new(move || 1_000),
+        Arc::new(move |notice| lock(&premium_sink).push(notice)),
+    )
+    .await
+    .unwrap();
+    premium_service
+        .request_stream_range(PEER, MSG, 0, CHUNK)
+        .await
+        .unwrap();
+    premium_service.pump().await.unwrap();
+    assert!(lock(&premium_notices).is_empty());
+    assert_eq!(
+        serde_json::to_value(PremiumLimitNotice {
+            retry_after_secs: 30,
+            period_secs: 60,
+        })
+        .unwrap(),
+        serde_json::json!({"retryAfterSecs": 30, "periodSecs": 60})
+    );
+}
+
+#[tokio::test]
+async fn transfer_without_media_only_capability_uses_regular_lower_caps() {
+    let data = pattern_bytes(CHUNK as usize, 53);
+    let fake = FakeTransferTransport::new(data.clone());
+    fake.set_supports_media_only(false);
+    let (_clock_slot, clock) = manual_clock(1_000);
+    let (service, _cache) = make_service(&fake, clock).await;
+    assert!(!service.is_premium());
+    assert_eq!(service.effective_byte_cap(2), MB);
+    assert_eq!(service.effective_connection_cap(2), 2);
+    let read = service.stream_range(PEER, MSG, 0, CHUNK).await.unwrap();
+    assert_eq!(read, data);
+    let requests = fake.upload_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].dc_id, 2);
+    assert!(!requests[0].media_only, "regular fallback route");
+    assert_eq!(requests[0].address, "10.0.0.2");
+}
+
+#[tokio::test]
+async fn transfer_file_migrate_updates_playback_dc_and_set_playback_uses_override() {
+    let data = pattern_bytes(CHUNK as usize, 54);
+    let fake = FakeTransferTransport::new(data.clone());
+    let (_clock_slot, clock) = manual_clock(1_000);
+    let (service, _cache) = make_service(&fake, clock).await;
+    service.prepare_transfer(PEER, MSG).await.unwrap();
+    service.set_playback(PEER, MSG).await.unwrap();
+    assert_eq!(service.playback_dc(), Some(2));
+    fake.push_failure(0, FakeFailure::FileMigrate(4));
+    let read = service.stream_range(PEER, MSG, 0, CHUNK).await.unwrap();
+    assert_eq!(read, data);
+    assert_eq!(
+        service.file_dc_override(&transfer_file_key(PEER, MSG)),
+        Some(4)
+    );
+    assert_eq!(
+        service.playback_dc(),
+        Some(4),
+        "active playback follows FILE_MIGRATE"
+    );
+    service.set_playback(PEER, MSG).await.unwrap();
+    assert_eq!(
+        service.playback_dc(),
+        Some(4),
+        "set_playback uses the scheduler file DC override"
+    );
+}
+
+#[tokio::test]
+async fn transfer_download_failure_cancels_remaining_owned_bulk_requests() {
+    let size = 2 * MB;
+    let fake = FakeTransferTransport::new(pattern_bytes(size as usize, 40));
+    fake.push_failure(0, FakeFailure::Fatal);
+    let (_clock_slot, clock) = manual_clock(1_000);
+    let (service, _cache) = make_service(&fake, clock).await;
+    let root = temp_dir("failure_cleanup");
+    let dest = root.join("failed.mp3");
+    let request = TelegramDownloadRequest {
+        download_id: "dl-fail".to_string(),
+        peer_id: PEER.to_string(),
+        message_id: MSG,
+        dest_path: dest.to_string_lossy().into_owned(),
+        expected_size: Some(size),
+    };
+    let err = service.run_download(request, |_| {}).await.unwrap_err();
+    assert_eq!(err.code(), "transfer_failed");
+    assert!(!dest.exists());
+    let requests = fake.upload_requests();
+    assert_eq!(
+        requests.len(),
+        2,
+        "failure must cancel queued bulk groups instead of draining them"
+    );
+    let offsets: Vec<u64> = requests.iter().map(|r| r.offset).collect();
+    assert_eq!(offsets, vec![0, BULK_PART_SIZE_BYTES]);
 }
 
 #[tokio::test]

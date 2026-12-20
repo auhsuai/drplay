@@ -21,20 +21,24 @@ use crate::file_download::{
 use super::config::TelegramConfig;
 use super::error::{TelegramError, TelegramErrorPayload};
 use super::scheduler::{
-    select_dc_routes, CachedFile, CdnDownloader, CdnError, CdnRedirect, CdnTransportError,
+    select_dc_routes_with, CachedFile, CdnDownloader, CdnError, CdnRedirect, CdnTransportError,
     ErrorAction, FarSeekOutcome, FileRefError, FileRefKey, FileRefResolver, FileReference, Grant,
-    Priority, RequestId, RequestKind, RuntimeLimits, Scheduler, SchedulerConfig, SchedulerError,
-    SparseCacheError, SparseChunkCache, TransferRequest, TransportError, UploadError,
-    UploadFileRequest,
+    PremiumLimitNotice, Priority, RequestId, RequestKind, RuntimeLimits, Scheduler,
+    SchedulerConfig, SchedulerError, SparseCacheError, SparseChunkCache, TransferRequest,
+    TransportError, UploadError, UploadFileRequest, BULK_PART_SIZE_BYTES, SPARSE_CHUNK_SIZE_BYTES,
+    STREAM_PART_SIZE_BYTES,
 };
 use super::storage::FileSession;
 use super::transport::TransferTransport;
 
 pub type ClockFn = Arc<dyn Fn() -> u64 + Send + Sync>;
+pub type PremiumNoticeSink = Arc<dyn Fn(PremiumLimitNotice) + Send + Sync>;
 
 const MS_PER_SECOND: u64 = 1_000;
 const IDLE_WAIT_HINT_MS: u64 = 100;
 const PERCENT_MAX: u64 = 100;
+/// A 512 KiB bulk request covers this many 128 KiB sparse cache chunks.
+const CHUNKS_PER_BULK_REQUEST: u64 = BULK_PART_SIZE_BYTES / SPARSE_CHUNK_SIZE_BYTES;
 
 pub fn system_clock_ms() -> u64 {
     SystemTime::now()
@@ -174,10 +178,15 @@ struct ChunkKey {
     index: u64,
 }
 
-struct PendingChunk {
+#[derive(Clone)]
+struct PendingRequest {
     request_id: RequestId,
+    file_key: String,
+    start_index: u64,
+    chunk_count: u64,
     priority: Priority,
     kind: RequestKind,
+    download_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -201,8 +210,9 @@ struct DownloadControl {
 struct ServiceState {
     scheduler: Scheduler,
     files: HashMap<String, FileEntry>,
-    chunk_requests: HashMap<ChunkKey, PendingChunk>,
-    grant_chunks: HashMap<RequestId, ChunkKey>,
+    /// Maps each covered cache chunk to the active scheduler request owning it.
+    chunk_requests: HashMap<ChunkKey, RequestId>,
+    pending_requests: HashMap<RequestId, PendingRequest>,
     failed_chunks: HashMap<ChunkKey, TransferError>,
     cdn_redirects: HashMap<String, CdnContext>,
     downloads: HashMap<String, Arc<DownloadControl>>,
@@ -215,6 +225,7 @@ struct Inner<T: TransferTransport> {
     resolver: FileRefResolver<Arc<T>>,
     cache: SparseChunkCache,
     clock: ClockFn,
+    notice_sink: PremiumNoticeSink,
     state: Mutex<ServiceState>,
     pump_lock: tokio::sync::Mutex<()>,
     work_notify: Notify,
@@ -228,10 +239,10 @@ pub struct TransferService<T: TransferTransport> {
 
 struct WorkItem {
     grant_id: RequestId,
-    chunk_key: ChunkKey,
     file_key: String,
     file_ref_key: FileRefKey,
-    index: u64,
+    start_index: u64,
+    chunk_count: u64,
     cached: CachedFile,
     reference_generation: u64,
     cdn: Option<CdnContext>,
@@ -240,10 +251,34 @@ struct WorkItem {
 
 enum WorkOutcome {
     Bytes(Vec<u8>),
-    CdnCached(Vec<u8>),
+    CdnCached(u64),
     Redirect(CdnRedirect),
     UploadError(UploadError),
     CdnError(CdnError),
+}
+
+fn remove_pending_request(st: &mut ServiceState, request_id: RequestId) -> Option<PendingRequest> {
+    let pending = st.pending_requests.remove(&request_id)?;
+    for index in pending.start_index..pending.start_index.saturating_add(pending.chunk_count) {
+        let key = ChunkKey {
+            file_key: pending.file_key.clone(),
+            index,
+        };
+        if st.chunk_requests.get(&key) == Some(&request_id) {
+            st.chunk_requests.remove(&key);
+        }
+    }
+    Some(pending)
+}
+
+fn cancel_pending_request(st: &mut ServiceState, request_id: RequestId, now: u64) {
+    match st.scheduler.cancel(request_id, now) {
+        Ok(()) | Err(SchedulerError::UnknownRequest(_)) => {}
+        Err(err) => log::warn!(
+            "[telegram][transfer] scheduler cancel rejected request {request_id}: {err}"
+        ),
+    }
+    remove_pending_request(st, request_id);
 }
 
 impl<T: TransferTransport> TransferService<T> {
@@ -251,6 +286,15 @@ impl<T: TransferTransport> TransferService<T> {
         transport: Arc<T>,
         cache_root: PathBuf,
         clock: ClockFn,
+    ) -> Result<Self, TransferError> {
+        Self::start_with_notice_sink(transport, cache_root, clock, Arc::new(|_| {})).await
+    }
+
+    pub async fn start_with_notice_sink(
+        transport: Arc<T>,
+        cache_root: PathBuf,
+        clock: ClockFn,
+        notice_sink: PremiumNoticeSink,
     ) -> Result<Self, TransferError> {
         let limits = match transport.fetch_runtime_limits().await {
             Ok(limits) => limits,
@@ -277,12 +321,14 @@ impl<T: TransferTransport> TransferService<T> {
         if dc_options.is_empty() {
             log::warn!("[telegram][transfer] no usable DC options from help.getConfig");
         }
+        let media_only_supported = transport.supports_media_only();
         let config = SchedulerConfig {
             runtime_limits: limits,
-            dc_routes: select_dc_routes(&dc_options),
+            dc_routes: select_dc_routes_with(&dc_options, media_only_supported),
         };
         let dc_ids: Vec<i32> = config.dc_routes.iter().map(|r| r.dc_id).collect();
-        let scheduler = Scheduler::new(config, premium, (clock)());
+        let scheduler = Scheduler::new(config, premium, (clock)())
+            .with_media_only_supported(media_only_supported);
         let resolver = FileRefResolver::new(Arc::clone(&transport));
         Ok(Self {
             inner: Arc::new(Inner {
@@ -290,11 +336,12 @@ impl<T: TransferTransport> TransferService<T> {
                 resolver,
                 cache: SparseChunkCache::new(cache_root),
                 clock,
+                notice_sink,
                 state: Mutex::new(ServiceState {
                     scheduler,
                     files: HashMap::new(),
                     chunk_requests: HashMap::new(),
-                    grant_chunks: HashMap::new(),
+                    pending_requests: HashMap::new(),
                     failed_chunks: HashMap::new(),
                     cdn_redirects: HashMap::new(),
                     downloads: HashMap::new(),
@@ -425,6 +472,10 @@ impl<T: TransferTransport> TransferService<T> {
         lock(&self.inner.state).scheduler.file_dc(file_key)
     }
 
+    pub fn playback_dc(&self) -> Option<i32> {
+        lock(&self.inner.state).scheduler.playback_dc()
+    }
+
     pub fn chunk_cached(&self, file_key: &str, index: u64) -> bool {
         lock(&self.inner.state)
             .files
@@ -491,45 +542,74 @@ impl<T: TransferTransport> TransferService<T> {
         index: u64,
         priority: Priority,
         kind: RequestKind,
-    ) -> Result<bool, TransferError> {
+        download_id: Option<&str>,
+    ) -> Result<usize, TransferError> {
         let chunk_key = ChunkKey {
             file_key: file_key.to_string(),
             index,
         };
-        let Some(entry) = st.files.get(file_key) else {
+        let Some(entry) = st.files.get(file_key).cloned() else {
             return Err(TransferError::InvalidRequest("unknown file"));
         };
-        if index >= entry.cached.chunk_count() || entry.cached.is_chunk_cached(index) {
-            return Ok(false);
+        let chunk_count = entry.cached.chunk_count();
+        if index >= chunk_count || entry.cached.is_chunk_cached(index) {
+            return Ok(0);
         }
-        if let Some(existing) = st.chunk_requests.get(&chunk_key) {
-            // A seek chunk already requested as P1 stream stays P1: replacing
-            // it with a fresh P0 stream request would cancel an in-flight
-            // fetch that is already ahead of downloads and can upload it twice.
-            let keep_seek_stream = existing.kind == RequestKind::Stream
-                && kind == RequestKind::Stream
-                && existing.priority.rank() <= Priority::P1.rank();
-            let better_priority =
-                !keep_seek_stream && priority.rank() < existing.priority.rank();
-            let stream_upgrade =
-                kind == RequestKind::Stream && existing.kind != RequestKind::Stream;
-            if !(better_priority || stream_upgrade) {
-                return Ok(false);
+        let mut preempted: Option<PendingRequest> = None;
+        if let Some(existing_id) = st.chunk_requests.get(&chunk_key).copied() {
+            if let Some(existing) = st.pending_requests.get(&existing_id).cloned() {
+                // A seek chunk already requested as P1 stream stays P1: replacing
+                // it with a fresh P0 stream request would cancel an in-flight
+                // fetch that is already ahead of downloads and can upload it twice.
+                let keep_seek_stream = existing.kind == RequestKind::Stream
+                    && kind == RequestKind::Stream
+                    && existing.priority.rank() <= Priority::P1.rank();
+                let better_priority =
+                    !keep_seek_stream && priority.rank() < existing.priority.rank();
+                let stream_upgrade =
+                    kind == RequestKind::Stream && existing.kind != RequestKind::Stream;
+                if !(better_priority || stream_upgrade) {
+                    return Ok(0);
+                }
+                let now = self.now();
+                cancel_pending_request(st, existing.request_id, now);
+                preempted = Some(existing);
+            } else {
+                st.chunk_requests.remove(&chunk_key);
             }
-            let old_id = existing.request_id;
-            st.chunk_requests.remove(&chunk_key);
-            let now = self.now();
-            let _ = st.scheduler.cancel(old_id, now);
-            st.grant_chunks.remove(&old_id);
-        } else {
-            st.failed_chunks.remove(&chunk_key);
         }
-        let entry = st.files.get(file_key).expect("entry checked");
+        let (start_index, covered, limit) = if kind == RequestKind::Bulk {
+            let group_start = (index / CHUNKS_PER_BULK_REQUEST) * CHUNKS_PER_BULK_REQUEST;
+            let group_end = (group_start + CHUNKS_PER_BULK_REQUEST).min(chunk_count);
+            let all_available = group_end > group_start
+                && (group_start..group_end).all(|candidate| {
+                    let key = ChunkKey {
+                        file_key: file_key.to_string(),
+                        index: candidate,
+                    };
+                    !entry.cached.is_chunk_cached(candidate)
+                        && !st.chunk_requests.contains_key(&key)
+                });
+            if all_available {
+                (
+                    group_start,
+                    group_end - group_start,
+                    BULK_PART_SIZE_BYTES as u32,
+                )
+            } else {
+                // Partially cached/streamed group: keep the 4 KiB-aligned
+                // 128 KiB part for the missing chunk so already cached chunks
+                // are never refetched.
+                (index, 1u64, STREAM_PART_SIZE_BYTES as u32)
+            }
+        } else {
+            (index, 1u64, STREAM_PART_SIZE_BYTES as u32)
+        };
         let request = TransferRequest {
             file_key: file_key.to_string(),
             dc_id: entry.dc_id,
-            offset: index.saturating_mul(super::scheduler::SPARSE_CHUNK_SIZE_BYTES),
-            limit: super::scheduler::STREAM_PART_SIZE_BYTES as u32,
+            offset: start_index.saturating_mul(SPARSE_CHUNK_SIZE_BYTES),
+            limit,
             priority,
             kind,
             file_bitrate_bps: entry.metadata.bitrate_bps,
@@ -540,15 +620,45 @@ impl<T: TransferTransport> TransferService<T> {
             .scheduler
             .enqueue(request, now)
             .map_err(TransferError::Scheduler)?;
-        st.chunk_requests.insert(
-            chunk_key,
-            PendingChunk {
+        st.pending_requests.insert(
+            request_id,
+            PendingRequest {
                 request_id,
+                file_key: file_key.to_string(),
+                start_index,
+                chunk_count: covered,
                 priority,
                 kind,
+                download_id: download_id.map(str::to_string),
             },
         );
-        Ok(true)
+        for offset in 0..covered {
+            let idx = start_index + offset;
+            let key = ChunkKey {
+                file_key: file_key.to_string(),
+                index: idx,
+            };
+            st.chunk_requests.insert(key.clone(), request_id);
+            st.failed_chunks.remove(&key);
+        }
+        let mut newly_scheduled = covered as usize;
+        if let Some(old) = preempted {
+            for offset in 0..old.chunk_count {
+                let idx = old.start_index + offset;
+                if idx == index || entry.cached.is_chunk_cached(idx) {
+                    continue;
+                }
+                newly_scheduled += self.enqueue_chunk(
+                    st,
+                    file_key,
+                    idx,
+                    old.priority,
+                    old.kind,
+                    old.download_id.as_deref(),
+                )?;
+            }
+        }
+        Ok(newly_scheduled)
     }
 
     pub async fn request_stream_range(
@@ -570,15 +680,14 @@ impl<T: TransferTransport> TransferService<T> {
         {
             let mut st = lock(&self.inner.state);
             for index in first..=last {
-                if self.enqueue_chunk(
+                enqueued += self.enqueue_chunk(
                     &mut st,
                     &file_key,
                     index,
                     Priority::P0,
                     RequestKind::Stream,
-                )? {
-                    enqueued += 1;
-                }
+                    None,
+                )?;
             }
         }
         if enqueued > 0 {
@@ -725,9 +834,9 @@ impl<T: TransferTransport> TransferService<T> {
         {
             let mut st = lock(&self.inner.state);
             let dc_id = st
-                .files
-                .get(&file_key)
-                .map(|entry| entry.dc_id)
+                .scheduler
+                .file_dc(&file_key)
+                .or_else(|| st.files.get(&file_key).map(|entry| entry.dc_id))
                 .unwrap_or(2);
             st.scheduler
                 .set_playback(&file_key, dc_id, metadata.bitrate_bps);
@@ -762,9 +871,14 @@ impl<T: TransferTransport> TransferService<T> {
         {
             let mut st = lock(&self.inner.state);
             for index in 0..chunk_count {
-                if self.enqueue_chunk(&mut st, &file_key, index, Priority::P2, RequestKind::Bulk)? {
-                    enqueued += 1;
-                }
+                enqueued += self.enqueue_chunk(
+                    &mut st,
+                    &file_key,
+                    index,
+                    Priority::P2,
+                    RequestKind::Bulk,
+                    None,
+                )?;
             }
         }
         if enqueued > 0 {
@@ -786,20 +900,12 @@ impl<T: TransferTransport> TransferService<T> {
             let mut st = lock(&self.inner.state);
             let outcome = st.scheduler.far_seek(&file_key, new_offset, now);
             for id in &outcome.cancelled {
-                if let Some(chunk_key) = st.grant_chunks.remove(id) {
-                    if st
-                        .chunk_requests
-                        .get(&chunk_key)
-                        .is_some_and(|pending| pending.request_id == *id)
-                    {
-                        st.chunk_requests.remove(&chunk_key);
-                    }
-                }
+                remove_pending_request(&mut st, *id);
             }
             outcome
         };
         if outcome.is_far && new_offset < metadata.size {
-            let index = new_offset / super::scheduler::SPARSE_CHUNK_SIZE_BYTES;
+            let index = new_offset / SPARSE_CHUNK_SIZE_BYTES;
             let mut st = lock(&self.inner.state);
             self.enqueue_chunk(
                 &mut st,
@@ -807,6 +913,7 @@ impl<T: TransferTransport> TransferService<T> {
                 index,
                 Priority::P1,
                 RequestKind::Stream,
+                None,
             )?;
             outcome = FarSeekOutcome {
                 is_far: outcome.is_far,
@@ -841,26 +948,29 @@ impl<T: TransferTransport> TransferService<T> {
             let mut items = Vec::with_capacity(grants.len());
             for grant in grants {
                 let file_key = grant.request.file_key.clone();
-                let index =
-                    grant.request.offset / super::scheduler::SPARSE_CHUNK_SIZE_BYTES;
-                let chunk_key = ChunkKey {
-                    file_key: file_key.clone(),
-                    index,
-                };
+                let pending = st.pending_requests.get(&grant.id).cloned();
+                let start_index = pending
+                    .as_ref()
+                    .map(|pending| pending.start_index)
+                    .unwrap_or(grant.request.offset / SPARSE_CHUNK_SIZE_BYTES);
+                let chunk_count = pending
+                    .as_ref()
+                    .map(|pending| pending.chunk_count)
+                    .unwrap_or(((grant.request.limit as u64) / SPARSE_CHUNK_SIZE_BYTES).max(1));
                 let Some(entry) = st.files.get(&file_key).cloned() else {
                     let _ = st.scheduler.on_error(grant.id, now, UploadError::Fatal);
+                    remove_pending_request(&mut st, grant.id);
                     continue;
                 };
-                st.grant_chunks.insert(grant.id, chunk_key.clone());
                 let mut request = st.scheduler.to_upload_request(&grant);
                 request.file_reference = Some(entry.current_reference.clone());
                 let cdn = st.cdn_redirects.get(&file_key).cloned();
                 items.push(WorkItem {
                     grant_id: grant.id,
-                    chunk_key,
                     file_key,
                     file_ref_key: entry.key,
-                    index,
+                    start_index,
+                    chunk_count,
                     cached: entry.cached,
                     reference_generation: entry.reference_generation,
                     cdn,
@@ -877,11 +987,14 @@ impl<T: TransferTransport> TransferService<T> {
             let transport = Arc::clone(&self.inner.transport);
             async move {
                 let outcome = if let Some(cdn) = work.cdn.clone() {
-                    let downloader =
-                        CdnDownloader::with_master_dc(Arc::clone(&transport), cdn.master_dc_id);
-                    match downloader
-                        .download_chunk(&cdn.redirect, &work.cached, work.index)
-                        .await
+                    match download_cdn_range(
+                        Arc::clone(&transport),
+                        &cdn,
+                        &work.cached,
+                        work.start_index,
+                        work.chunk_count,
+                    )
+                    .await
                     {
                         Ok(bytes) => WorkOutcome::CdnCached(bytes),
                         Err(err) => WorkOutcome::CdnError(err),
@@ -906,45 +1019,75 @@ impl<T: TransferTransport> TransferService<T> {
     }
 
     async fn handle_outcome(&self, work: WorkItem, outcome: WorkOutcome) {
+        let still_active = {
+            let st = lock(&self.inner.state);
+            st.pending_requests.contains_key(&work.grant_id)
+        };
+        if !still_active {
+            log::debug!(
+                "[telegram][transfer] ignored late result for cancelled request {}",
+                work.grant_id
+            );
+            return;
+        }
         match outcome {
             WorkOutcome::Bytes(mut bytes) => {
-                let Some(expected) = work.cached.chunk_len(work.index) else {
-                    self.fail_chunk(
-                        &work,
-                        TransferError::Cache(SparseCacheError::InvalidChunkIndex {
-                            index: work.index,
-                            chunk_count: work.cached.chunk_count(),
-                        }),
-                    );
-                    return;
-                };
-                if bytes.len() < expected {
+                let mut expected_total = 0u64;
+                for offset in 0..work.chunk_count {
+                    let index = work.start_index + offset;
+                    let Some(expected) = work.cached.chunk_len(index) else {
+                        self.fail_request(
+                            &work,
+                            TransferError::Cache(SparseCacheError::InvalidChunkIndex {
+                                index,
+                                chunk_count: work.cached.chunk_count(),
+                            }),
+                        );
+                        return;
+                    };
+                    expected_total = expected_total.saturating_add(expected as u64);
+                }
+                if (bytes.len() as u64) < expected_total {
                     log::warn!(
-                        "[telegram][transfer] short upload.getFile response chunk={} got={} expected={expected}",
-                        work.index,
+                        "[telegram][transfer] short upload.getFile response offset={} chunks={} got={} expected={expected_total}",
+                        work.request.offset,
+                        work.chunk_count,
                         bytes.len()
                     );
                     self.apply_upload_error(&work, UploadError::Retryable).await;
                     return;
                 }
-                if bytes.len() > expected {
-                    bytes.truncate(expected);
+                if (bytes.len() as u64) > expected_total {
+                    bytes.truncate(expected_total as usize);
                 }
-                match work.cached.write_chunk(work.index, &bytes) {
-                    Ok(()) => self.finish_chunk(&work, expected as u64),
-                    Err(err) => {
-                        let _ = lock(&self.inner.state).scheduler.on_error(
-                            work.grant_id,
-                            self.now(),
-                            UploadError::Fatal,
-                        );
-                        self.fail_chunk(&work, TransferError::Cache(err));
+                let mut cursor = 0usize;
+                for offset in 0..work.chunk_count {
+                    let index = work.start_index + offset;
+                    let Some(expected) = work.cached.chunk_len(index) else {
+                        break;
+                    };
+                    let end = cursor + expected;
+                    if end > bytes.len() {
+                        self.apply_upload_error(&work, UploadError::Retryable).await;
+                        return;
                     }
+                    if !work.cached.is_chunk_cached(index) {
+                        if let Err(err) = work.cached.write_chunk(index, &bytes[cursor..end]) {
+                            let _ = lock(&self.inner.state).scheduler.on_error(
+                                work.grant_id,
+                                self.now(),
+                                UploadError::Fatal,
+                            );
+                            self.fail_request(&work, TransferError::Cache(err));
+                            return;
+                        }
+                    }
+                    cursor = end;
                 }
+                self.finish_request(&work, expected_total);
             }
             WorkOutcome::CdnCached(bytes) => {
-                let len = bytes.len() as u64;
-                self.finish_chunk(&work, len);
+                self.finish_request(&work, bytes);
             }
             WorkOutcome::Redirect(redirect) => {
                 let context = CdnContext {
@@ -954,15 +1097,16 @@ impl<T: TransferTransport> TransferService<T> {
                 lock(&self.inner.state)
                     .cdn_redirects
                     .insert(work.file_key.clone(), context.clone());
-                let downloader = CdnDownloader::with_master_dc(
+                match download_cdn_range(
                     Arc::clone(&self.inner.transport),
-                    context.master_dc_id,
-                );
-                match downloader
-                    .download_chunk(&context.redirect, &work.cached, work.index)
-                    .await
+                    &context,
+                    &work.cached,
+                    work.start_index,
+                    work.chunk_count,
+                )
+                .await
                 {
-                    Ok(bytes) => self.finish_chunk(&work, bytes.len() as u64),
+                    Ok(bytes) => self.finish_request(&work, bytes),
                     Err(err) => self.apply_cdn_error(&work, err),
                 }
             }
@@ -971,36 +1115,40 @@ impl<T: TransferTransport> TransferService<T> {
         }
     }
 
-    fn finish_chunk(&self, work: &WorkItem, bytes: u64) {
+    fn finish_request(&self, work: &WorkItem, bytes: u64) {
         let now = self.now();
         let mut st = lock(&self.inner.state);
         let _ = st.scheduler.on_complete(work.grant_id, now, bytes);
-        if st
-            .chunk_requests
-            .get(&work.chunk_key)
-            .is_some_and(|pending| pending.request_id == work.grant_id)
-        {
-            st.chunk_requests.remove(&work.chunk_key);
+        remove_pending_request(&mut st, work.grant_id);
+        for offset in 0..work.chunk_count {
+            let key = ChunkKey {
+                file_key: work.file_key.clone(),
+                index: work.start_index + offset,
+            };
+            st.failed_chunks.remove(&key);
         }
-        st.grant_chunks.remove(&work.grant_id);
-        st.failed_chunks.remove(&work.chunk_key);
         drop(st);
         self.inner.progress_notify.notify_waiters();
     }
 
-    fn fail_chunk(&self, work: &WorkItem, err: TransferError) {
+    fn fail_request(&self, work: &WorkItem, err: TransferError) {
         let now = self.now();
         let mut st = lock(&self.inner.state);
         let _ = st.scheduler.cancel(work.grant_id, now);
-        if st
-            .chunk_requests
-            .get(&work.chunk_key)
-            .is_some_and(|pending| pending.request_id == work.grant_id)
-        {
-            st.chunk_requests.remove(&work.chunk_key);
+        remove_pending_request(&mut st, work.grant_id);
+        for offset in 0..work.chunk_count {
+            let index = work.start_index + offset;
+            if work.cached.is_chunk_cached(index) {
+                continue;
+            }
+            st.failed_chunks.insert(
+                ChunkKey {
+                    file_key: work.file_key.clone(),
+                    index,
+                },
+                err.clone(),
+            );
         }
-        st.grant_chunks.remove(&work.grant_id);
-        st.failed_chunks.insert(work.chunk_key.clone(), err);
         drop(st);
         self.inner.progress_notify.notify_waiters();
     }
@@ -1013,19 +1161,24 @@ impl<T: TransferTransport> TransferService<T> {
             self.maybe_refresh_reference(work).await;
         }
         let now = self.now();
-        let action = {
+        let (action, notice) = {
             let mut st = lock(&self.inner.state);
-            st.scheduler.on_error(work.grant_id, now, err.clone())
+            let action = st.scheduler.on_error(work.grant_id, now, err.clone());
+            let notice = st.scheduler.take_premium_notice();
+            (action, notice)
         };
+        if let Some(notice) = notice {
+            (self.inner.notice_sink)(notice);
+        }
         match action {
             Ok(ErrorAction::Requeued) => {}
-            Ok(ErrorAction::Dropped) => self.fail_chunk(work, TransferError::Upload(err)),
+            Ok(ErrorAction::Dropped) => self.fail_request(work, TransferError::Upload(err)),
             Err(SchedulerError::UnknownRequest(_)) => {
                 log::debug!("[telegram][transfer] ignored result for cancelled request");
             }
             Err(err) => {
                 log::warn!("[telegram][transfer] scheduler rejected error handling: {err}");
-                self.fail_chunk(work, TransferError::Scheduler(err));
+                self.fail_request(work, TransferError::Scheduler(err));
             }
         }
         self.inner.work_notify.notify_waiters();
@@ -1083,9 +1236,9 @@ impl<T: TransferTransport> TransferService<T> {
             };
             match action {
                 Ok(ErrorAction::Requeued) => {}
-                Ok(ErrorAction::Dropped) => self.fail_chunk(work, TransferError::Cdn(err)),
+                Ok(ErrorAction::Dropped) => self.fail_request(work, TransferError::Cdn(err)),
                 Err(SchedulerError::UnknownRequest(_)) => {}
-                Err(err) => self.fail_chunk(work, TransferError::Scheduler(err)),
+                Err(err) => self.fail_request(work, TransferError::Scheduler(err)),
             }
             self.inner.work_notify.notify_waiters();
         } else {
@@ -1095,10 +1248,9 @@ impl<T: TransferTransport> TransferService<T> {
                 now,
                 UploadError::Fatal,
             );
-            self.fail_chunk(work, TransferError::Cdn(err));
+            self.fail_request(work, TransferError::Cdn(err));
         }
     }
-
     pub async fn run_download<F>(
         &self,
         request: TelegramDownloadRequest,
@@ -1127,6 +1279,7 @@ impl<T: TransferTransport> TransferService<T> {
         let result = self
             .run_download_inner(&request, peer_id, &control, on_progress)
             .await;
+        self.cancel_download_requests(&request.download_id);
         lock(&self.inner.state).downloads.remove(&request.download_id);
         result
     }
@@ -1188,17 +1341,13 @@ impl<T: TransferTransport> TransferService<T> {
         let mut enqueued = 0usize;
         {
             let mut st = lock(&self.inner.state);
-            for index in 0..chunk_count {
-                if self.enqueue_chunk(
-                    &mut st,
-                    &file_key,
-                    index,
-                    Priority::P2,
-                    RequestKind::Bulk,
-                )? {
-                    enqueued += 1;
-                }
-            }
+            enqueued = self.enqueue_download_chunks(
+                &mut st,
+                &file_key,
+                control,
+                &request.download_id,
+                chunk_count,
+            )?;
         }
         if enqueued > 0 {
             self.inner.work_notify.notify_waiters();
@@ -1258,6 +1407,29 @@ impl<T: TransferTransport> TransferService<T> {
             });
             if downloaded == metadata.size {
                 break;
+            }
+
+            {
+                let mut st = lock(&self.inner.state);
+                let has_owned_requests = st.pending_requests.values().any(|pending| {
+                    pending.download_id.as_deref() == Some(request.download_id.as_str())
+                        && pending.kind == RequestKind::Bulk
+                });
+                let added = if has_owned_requests {
+                    0
+                } else {
+                    self.enqueue_download_chunks(
+                        &mut st,
+                        &file_key,
+                        control,
+                        &request.download_id,
+                        chunk_count,
+                    )?
+                };
+                drop(st);
+                if added > 0 {
+                    self.inner.work_notify.notify_waiters();
+                }
             }
 
             let processed = self.pump_once().await?;
@@ -1379,6 +1551,48 @@ impl<T: TransferTransport> TransferService<T> {
         *lock(&control.state)
     }
 
+    fn enqueue_download_chunks(
+        &self,
+        st: &mut ServiceState,
+        file_key: &str,
+        control: &DownloadControl,
+        download_id: &str,
+        chunk_count: u64,
+    ) -> Result<usize, TransferError> {
+        let mut enqueued = 0usize;
+        for index in 0..chunk_count {
+            if self.download_state(control) != DownloadState::Running {
+                break;
+            }
+            enqueued += self.enqueue_chunk(
+                st,
+                file_key,
+                index,
+                Priority::P2,
+                RequestKind::Bulk,
+                Some(download_id),
+            )?;
+        }
+        Ok(enqueued)
+    }
+
+    fn cancel_download_requests(&self, download_id: &str) {
+        let now = self.now();
+        let mut st = lock(&self.inner.state);
+        let ids: Vec<RequestId> = st
+            .pending_requests
+            .values()
+            .filter(|pending| {
+                pending.download_id.as_deref() == Some(download_id)
+                    && pending.kind == RequestKind::Bulk
+            })
+            .map(|pending| pending.request_id)
+            .collect();
+        for id in ids {
+            cancel_pending_request(&mut st, id, now);
+        }
+    }
+
     fn failed_download_chunk(
         &self,
         entry: &FileEntry,
@@ -1414,6 +1628,9 @@ impl<T: TransferTransport> TransferService<T> {
         };
         *lock(&control.state) = next;
         control.notify.notify_waiters();
+        if matches!(next, DownloadState::Paused | DownloadState::Cancelled) {
+            self.cancel_download_requests(download_id);
+        }
         Ok(())
     }
 
@@ -1490,12 +1707,31 @@ fn write_cached_chunks(
     Ok(())
 }
 
+async fn download_cdn_range<T: TransferTransport>(
+    transport: Arc<T>,
+    context: &CdnContext,
+    cached: &CachedFile,
+    start_index: u64,
+    chunk_count: u64,
+) -> Result<u64, CdnError> {
+    let downloader = CdnDownloader::with_master_dc(transport, context.master_dc_id);
+    let mut total = 0u64;
+    for index in start_index..start_index.saturating_add(chunk_count) {
+        let bytes = downloader
+            .download_chunk(&context.redirect, cached, index)
+            .await?;
+        total = total.saturating_add(bytes.len() as u64);
+    }
+    Ok(total)
+}
+
 type TransferFactory<T> =
     Box<dyn Fn(&TelegramConfig, Arc<FileSession>) -> Result<T, TelegramError> + Send + Sync>;
 
 pub struct TelegramTransferService<T: TransferTransport> {
     cache_root: PathBuf,
     clock: ClockFn,
+    notice_sink: PremiumNoticeSink,
     factory: TransferFactory<T>,
     inner: tokio::sync::Mutex<Option<Arc<TransferService<T>>>>,
 }
@@ -1505,9 +1741,22 @@ impl<T: TransferTransport> TelegramTransferService<T> {
     where
         F: Fn(&TelegramConfig, Arc<FileSession>) -> Result<T, TelegramError> + Send + Sync + 'static,
     {
+        Self::new_with_notice_sink(cache_root, factory, clock, Arc::new(|_| {}))
+    }
+
+    pub fn new_with_notice_sink<F>(
+        cache_root: PathBuf,
+        factory: F,
+        clock: ClockFn,
+        notice_sink: PremiumNoticeSink,
+    ) -> Self
+    where
+        F: Fn(&TelegramConfig, Arc<FileSession>) -> Result<T, TelegramError> + Send + Sync + 'static,
+    {
         Self {
             cache_root,
             clock,
+            notice_sink,
             factory: Box::new(factory),
             inner: tokio::sync::Mutex::new(None),
         }
@@ -1528,10 +1777,11 @@ impl<T: TransferTransport> TelegramTransferService<T> {
             _ => TransferError::Transport(TransportError::Unavailable),
         })?;
         let service = Arc::new(
-            TransferService::start(
+            TransferService::start_with_notice_sink(
                 Arc::new(transport),
                 self.cache_root.clone(),
                 Arc::clone(&self.clock),
+                Arc::clone(&self.notice_sink),
             )
             .await?,
         );

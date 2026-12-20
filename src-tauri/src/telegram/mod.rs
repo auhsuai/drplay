@@ -5,13 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::ipc::Channel;
-use tauri::Manager as _;
+use tauri::{Emitter, Manager as _};
 
 use crate::file_download::{FileDownloadProgress, FileDownloadResult};
 use crate::telegram::client::GrammersFactory;
 use crate::telegram::config::TelegramConfig;
 use crate::telegram::error::{TelegramError, TelegramErrorPayload};
-use crate::telegram::scheduler::{FarSeekOutcome, TransportError, UploadError};
+use crate::telegram::scheduler::{
+    FarSeekOutcome, PremiumLimitNotice, TransportError, UploadError,
+};
 use crate::telegram::service::TelegramService;
 use crate::telegram::transfer::{
     parse_transfer_peer_id, system_clock_ms, TelegramDownloadRequest, TelegramTransferMetadata,
@@ -37,6 +39,11 @@ mod types;
 mod tests;
 
 const TELEGRAM_CACHE_DIR_NAME: &str = "cache";
+/// Global Tauri event emitted at most once per
+/// `upload_premium_speedup_notify_period` when a free account hits a
+/// premium-only flood wait. Payload: [`PremiumLimitNotice`] serialized as
+/// `{ "retryAfterSecs": <u64>, "periodSecs": <u64> }`.
+pub const TELEGRAM_PREMIUM_LIMIT_NOTICE_EVENT: &str = "telegram_premium_limit_notice";
 
 pub struct TelegramState {
     inner: Option<Arc<TelegramService<GrammersFactory>>>,
@@ -44,14 +51,26 @@ pub struct TelegramState {
 }
 
 impl TelegramState {
-    pub fn init(telegram_root: PathBuf) -> Self {
+    pub fn init(app: tauri::AppHandle, telegram_root: PathBuf) -> Self {
         let config = TelegramConfig::from_build();
         let cache_root = telegram_root.join(TELEGRAM_CACHE_DIR_NAME);
         let service = TelegramService::new(config, telegram_root, GrammersFactory);
-        let transfer = TelegramTransferService::new(
+        let notice_app = app.clone();
+        let notice_sink: crate::telegram::transfer::PremiumNoticeSink =
+            Arc::new(move |notice: PremiumLimitNotice| {
+                if let Err(err) =
+                    notice_app.emit(TELEGRAM_PREMIUM_LIMIT_NOTICE_EVENT, notice)
+                {
+                    log::warn!(
+                        "[telegram][transfer] premium limit notice event emit failed: {err}"
+                    );
+                }
+            });
+        let transfer = TelegramTransferService::new_with_notice_sink(
             cache_root,
             |config, session| GrammersTransferClient::connect(config, session),
             Arc::new(system_clock_ms),
+            notice_sink,
         );
         Self {
             inner: Some(Arc::new(service)),

@@ -171,6 +171,14 @@ impl DcRoute {
 /// prefer a media-only option when present, otherwise fall back to a regular
 /// option (with lower caps). Pure function; no shared/global route table.
 pub fn select_dc_routes(options: &[DcOptionInfo]) -> Vec<DcRoute> {
+    select_dc_routes_with(options, true)
+}
+
+/// Capability-aware route selection. When `media_only_supported` is false
+/// (e.g. grammers 0.12 drops media-only DC endpoints and dials the regular
+/// connection), prefer the regular option and never mark the route/media
+/// budget as media-only so traffic is budgeted at regular fallback caps.
+pub fn select_dc_routes_with(options: &[DcOptionInfo], media_only_supported: bool) -> Vec<DcRoute> {
     let mut by_dc: BTreeMap<i32, (Option<&DcOptionInfo>, Option<&DcOptionInfo>)> = BTreeMap::new();
     for option in options {
         if option.id <= 0 || option.address.is_empty() || option.port == 0 {
@@ -188,11 +196,16 @@ pub fn select_dc_routes(options: &[DcOptionInfo]) -> Vec<DcRoute> {
     by_dc
         .into_iter()
         .filter_map(|(dc_id, (media_only, regular))| {
-            media_only.or(regular).map(|chosen| DcRoute {
+            let chosen = if media_only_supported {
+                media_only.or(regular)
+            } else {
+                regular.or(media_only)
+            }?;
+            Some(DcRoute {
                 dc_id,
                 address: chosen.address.clone(),
                 port: chosen.port,
-                media_only: chosen.media_only,
+                media_only: media_only_supported && chosen.media_only,
                 is_static: chosen.is_static,
             })
         })

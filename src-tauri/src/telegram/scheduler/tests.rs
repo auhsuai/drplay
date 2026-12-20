@@ -2,11 +2,11 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::config::{
-    parse_dc_options_json, select_dc_routes, AccountBudget, DcOptionInfo, RuntimeLimits,
-    SchedulerConfig, DEFAULT_LARGE_QUEUE_MAX_ACTIVE, DEFAULT_PREMIUM_SPEEDUP_NOTIFY_PERIOD_SECS,
-    DEFAULT_SMALL_QUEUE_MAX_ACTIVE, FREE_MAX_CONNECTIONS_PER_DC,
-    FREE_MAX_IN_FLIGHT_BYTES_PER_DC, PREMIUM_MAX_CONNECTIONS_PER_DC,
-    PREMIUM_MAX_IN_FLIGHT_BYTES_PER_DC,
+    parse_dc_options_json, select_dc_routes, select_dc_routes_with, AccountBudget, DcOptionInfo,
+    RuntimeLimits, SchedulerConfig, DEFAULT_LARGE_QUEUE_MAX_ACTIVE,
+    DEFAULT_PREMIUM_SPEEDUP_NOTIFY_PERIOD_SECS, DEFAULT_SMALL_QUEUE_MAX_ACTIVE,
+    FREE_MAX_CONNECTIONS_PER_DC, FREE_MAX_IN_FLIGHT_BYTES_PER_DC,
+    PREMIUM_MAX_CONNECTIONS_PER_DC, PREMIUM_MAX_IN_FLIGHT_BYTES_PER_DC,
 };
 use super::core::{
     ErrorAction, Priority, RequestId, RequestKind, Scheduler, SchedulerError, TransferRequest,
@@ -263,6 +263,42 @@ fn dc_routes_prefer_media_only_else_regular_with_lower_caps() {
         AccountBudget {
             max_connections: 2 * PREMIUM_MAX_CONNECTIONS_PER_DC,
             max_in_flight_bytes: 2 * PREMIUM_MAX_IN_FLIGHT_BYTES_PER_DC,
+        }
+    );
+}
+
+#[test]
+fn dc_routes_without_media_only_capability_use_regular_fallback_caps() {
+    let routes = select_dc_routes_with(&account_a_options(), false);
+    assert_eq!(routes.len(), 2);
+    assert!(!routes[0].media_only);
+    assert_eq!(routes[0].address, "10.0.0.2");
+    assert!(!routes[1].media_only);
+    assert_eq!(routes[1].address, "10.0.0.4");
+    for route in &routes {
+        assert_eq!(
+            route.budget(false),
+            AccountBudget {
+                max_connections: FREE_MAX_CONNECTIONS_PER_DC / 2,
+                max_in_flight_bytes: FREE_MAX_IN_FLIGHT_BYTES_PER_DC / 2,
+            }
+        );
+    }
+    let only_media = vec![DcOptionInfo {
+        id: 2,
+        address: "10.0.0.12".into(),
+        port: 443,
+        media_only: true,
+        is_static: false,
+    }];
+    let fallback = select_dc_routes_with(&only_media, false);
+    assert_eq!(fallback.len(), 1);
+    assert!(!fallback[0].media_only);
+    assert_eq!(
+        fallback[0].budget(false),
+        AccountBudget {
+            max_connections: FREE_MAX_CONNECTIONS_PER_DC / 2,
+            max_in_flight_bytes: FREE_MAX_IN_FLIGHT_BYTES_PER_DC / 2,
         }
     );
 }
@@ -1140,6 +1176,55 @@ fn file_migrate_requeues_on_target_dc_route() {
     assert_eq!(grants[0].request.dc_id, 4);
     assert_eq!(grants[0].route.address, "10.0.0.4");
     assert!(!grants[0].route.media_only);
+}
+
+#[test]
+fn file_migrate_updates_active_playback_dc_for_the_migrated_file() {
+    let mut sched = scheduler(RuntimeLimits::default());
+    sched.set_playback("track", 2, 1_000_000);
+    sched.note_buffer_ahead_secs(45.0);
+    assert_eq!(sched.playback_dc(), Some(2));
+
+    let id = sched.enqueue(bulk("other", 4096, Priority::P2, MIB), 0).unwrap();
+    assert!(sched.poll(0).iter().any(|grant| grant.id == id));
+    assert_eq!(
+        sched.on_error(id, 100, UploadError::FileMigrate { dc_id: 4 }),
+        Ok(ErrorAction::Requeued)
+    );
+    assert_eq!(sched.playback_dc(), Some(2), "unrelated file leaves playback DC");
+
+    let track = sched
+        .enqueue(bulk("track", 4096, Priority::P2, MIB), 0)
+        .unwrap();
+    assert!(sched.poll(0).iter().any(|grant| grant.id == track));
+    assert_eq!(
+        sched.on_error(track, 100, UploadError::FileMigrate { dc_id: 4 }),
+        Ok(ErrorAction::Requeued)
+    );
+    assert_eq!(sched.file_dc("track"), Some(4));
+    assert_eq!(sched.playback_dc(), Some(4));
+}
+
+#[test]
+fn premium_notice_is_drained_once_by_scheduler() {
+    let limits = RuntimeLimits {
+        premium_speedup_notify_period_secs: 60,
+        ..RuntimeLimits::default()
+    };
+    let mut sched = scheduler(limits);
+    let first = sched.on_premium_flood_wait(2, 30, 1_000).unwrap();
+    assert!(first.show_notice);
+    assert_eq!(
+        sched.take_premium_notice(),
+        Some(super::core::PremiumLimitNotice {
+            retry_after_secs: 30,
+            period_secs: 60,
+        })
+    );
+    assert_eq!(sched.take_premium_notice(), None);
+    let second = sched.on_premium_flood_wait(2, 1, 2_000).unwrap();
+    assert!(!second.show_notice);
+    assert_eq!(sched.take_premium_notice(), None);
 }
 
 #[test]

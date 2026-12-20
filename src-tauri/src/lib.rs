@@ -294,7 +294,10 @@ pub fn run() {
             // Telegram MTProto login state (session/profile/avatar under app data).
             match app.path().app_data_dir() {
                 Ok(data_dir) => {
-                    app.manage(telegram::TelegramState::init(data_dir.join("telegram")));
+                    app.manage(telegram::TelegramState::init(
+                        app.handle().clone(),
+                        data_dir.join("telegram"),
+                    ));
                 }
                 Err(err) => {
                     log::warn!(

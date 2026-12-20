@@ -91,6 +91,13 @@ impl std::fmt::Display for TransportError {
 /// Minimal transport seam. Slice B wires the real grammers implementation;
 /// tests use a scripted fake.
 pub trait UploadTransport: Send + Sync + 'static {
+    /// Whether this transport can actually dial media-only DC endpoints and
+    /// therefore honor the higher media-only route caps. Transports that dial
+    /// the regular DC connection (grammers 0.12) must return `false`.
+    fn supports_media_only(&self) -> bool {
+        true
+    }
+
     fn upload_get_file<'a>(
         &'a self,
         request: UploadFileRequest,
