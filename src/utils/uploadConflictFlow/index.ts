@@ -1,35 +1,35 @@
-import { captureError } from "./errorLog";
+import { captureError } from "../errorLog";
 import {
   findFileConflict,
   isFolderEntry,
   isIdenticalFile,
   nextKeepBothFileName,
   type UploadConflictEntry,
-} from "./uploadConflictRules";
+} from "../uploadConflictRules";
 import {
   submitUploadConflictBatch,
   withdrawUploadConflicts,
   type UploadConflictChoice,
   type UploadConflictPromptItem,
-} from "./uploadConflictCoordinator";
+} from "../uploadConflictCoordinator";
 import {
   listDriveChildEntries,
   type DriveLookupEntry,
-} from "./uploadDriveLookup";
-import { hashUploadFile } from "./uploadHash";
-import { failJob, markSkipped } from "./uploadJobState";
+} from "../uploadDriveLookup";
+import { hashUploadFile } from "../uploadHash";
+import { failJob, markSkipped } from "../uploadJobState";
 import {
   isTerminalStatus,
   toUploadJobError,
   type UploadJob,
   type UploadJobError,
-} from "./uploadJobTypes";
-import { notifyUploadsNow, subscribeUploads } from "./uploadEvents";
-import { ensurePathRegistered, resolveToken } from "./uploadPathGate";
+} from "../uploadJobTypes";
+import { notifyUploadsNow, subscribeUploads } from "../uploadEvents";
+import { ensurePathRegistered, resolveToken } from "../uploadPathGate";
 import {
   getUploadConflictMode,
   type UploadConflictMode,
-} from "./uploadSettings";
+} from "../uploadSettings";
 
 // Upload duplicate-name preflight (Slice 4b).
 //
