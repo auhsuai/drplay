@@ -5,7 +5,13 @@ import type { VirtualItem } from "@tanstack/react-virtual";
 import { FolderSelectionScreen } from "../FolderSelection/FolderSelectionScreen";
 
 import { clearPrefetchedStreams } from "../../utils/streamPrefetcher";
-import { TABS, VIRTUAL_ROOT_ID, type TabKey } from "../../utils/driveConstants";
+import { VIRTUAL_ROOT_ID, type TabKey } from "../../utils/driveConstants";
+import {
+  buildWatchEntries,
+  resetSourceFilter,
+  resolveMainBodyView,
+  shouldHideListChrome,
+} from "./utils/mainContentSelection";
 
 import {
   VirtualizedSongList,
@@ -212,7 +218,7 @@ export const MainContent = React.memo(function MainContent({
   const [sourceFilter, setSourceFilter] = React.useState<RootSource[]>([]);
   useEffect(() => {
     if (!isVirtualRoot) {
-      setSourceFilter((prev) => (prev.length === 0 ? prev : []));
+      setSourceFilter((prev) => resetSourceFilter(prev));
     }
   }, [isVirtualRoot]);
   const effectiveSourceFilter = React.useMemo(
@@ -285,13 +291,7 @@ export const MainContent = React.memo(function MainContent({
   // keys on the id set, so liveQuery churn does not re-read), gated by the My
   // Drive / media toggles. Folders have no watch position and are skipped.
   const watchEntries = React.useMemo(
-    () =>
-      explorer.currentItems
-        .filter((item) => !item.isFolder)
-        .map((item) => ({
-          id: item.id,
-          name: item.trackInfo?.originalName ?? item.title,
-        })),
+    () => buildWatchEntries(explorer.currentItems),
     [explorer.currentItems],
   );
   const watchProgressById = useWatchBarProgress("myDrive", watchEntries);
@@ -772,6 +772,22 @@ export const MainContent = React.memo(function MainContent({
   const isListingPending =
     listingPendingField === true && !hasSearchQuery && !listingError;
 
+  const bodyView = resolveMainBodyView({
+    activeTab,
+    isSearchLoading,
+    filteredItemCount: explorer.filteredItems.length,
+    hasSearchQuery,
+    listingError,
+    isTelegramRoot: telegramScan.isTelegramRoot,
+    telegramPeerId: telegramScan.peerId,
+    telegramPhase: telegramScan.phase,
+  });
+  const hideListChrome = shouldHideListChrome(
+    isVirtualRoot,
+    isTelegramForumListing,
+    hasSearchQuery,
+  );
+
   return (
     // Non-scrolling column around the list. The floating surfaces are
     // `absolute`, so they anchor to this `relative` box: inside <main> they
@@ -888,7 +904,7 @@ export const MainContent = React.memo(function MainContent({
           }}
         >
           {!hasSearchQuery && <TelegramScanStatus scan={telegramScan} />}
-          {activeTab === TABS.settings ? (
+          {bodyView.kind === "settings" ? (
             <div className="text-gray-500">{t("settings.coming_soon")}</div>
           ) : (
             // Deterministic skeleton: SkeletonRowList keeps its natural row
@@ -909,18 +925,18 @@ export const MainContent = React.memo(function MainContent({
                 </div>
               }
             >
-              {explorer.filteredItems.length === 0 ? (
+              {bodyView.kind === "empty" ? (
                 // A search half still in flight owns this frame: the result set
                 // is unknown, so neither "no results" nor "no audio" is truthful
                 // (S-03) — one spinner instead (same markup as the one the
                 // populated branch renders, and the branches exclude each other).
-                isSearchLoading ? (
+                bodyView.reason === "search-loading" ? (
                   searchLoadingIndicator(t, "py-10")
                 ) : (
                   <div className="text-gray-500 py-10 text-center">
-                    {hasSearchQuery ? (
+                    {bodyView.reason === "search-empty" ? (
                       t("drive.no_search_results")
-                    ) : listingError ? (
+                    ) : bodyView.reason === "listing-error" ? (
                       <div className="flex flex-col items-center gap-3">
                         <p className="flex items-center gap-2 text-red-500">
                           <CircleAlert
@@ -937,12 +953,9 @@ export const MainContent = React.memo(function MainContent({
                           {t("common.retry")}
                         </button>
                       </div>
-                    ) : telegramScan.isTelegramRoot ? (
-                      telegramScan.peerId === null ||
-                      telegramScan.phase === "done" ? (
-                        t("telegram_root.empty")
-                      ) : null
-                    ) : (
+                    ) : bodyView.reason === "telegram-empty" ? (
+                      t("telegram_root.empty")
+                    ) : bodyView.reason === "telegram-scanning" ? null : (
                       t("drive.no_audio")
                     )}
                   </div>
@@ -1001,14 +1014,8 @@ export const MainContent = React.memo(function MainContent({
                     onBulkAddToQueueClick={handleBulkAddToQueue}
                     onBulkAddToPlaylist={handleBulkAddToPlaylist}
                     onBulkCopyClick={handleBulkCopyClick}
-                    hideRowMenus={
-                      isVirtualRoot ||
-                      (isTelegramForumListing && !hasSearchQuery)
-                    }
-                    hideRowColumns={
-                      isVirtualRoot ||
-                      (isTelegramForumListing && !hasSearchQuery)
-                    }
+                    hideRowMenus={hideListChrome}
+                    hideRowColumns={hideListChrome}
                     sharedContext={permissions.isSharedContext}
                   />
 
