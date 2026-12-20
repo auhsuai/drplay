@@ -4,12 +4,14 @@
 //! `server` -> {`upstream`, `response`, `types`}, `upstream` -> `types`,
 //! `response` -> `types`.
 
-use std::{io, sync::Arc, time::Duration};
+use std::{collections::HashMap, future::Future, io, pin::Pin, sync::Arc, time::Duration};
 
 use bytes::Bytes;
 use http_body_util::combinators::UnsyncBoxBody;
 
 use super::TokenSource;
+use crate::telegram::scheduler::FarSeekOutcome;
+use crate::telegram::transfer::{TelegramTransferMetadata, TransferError};
 
 /// Notified exactly once per failed file request with the fileId and a status:
 /// a synthesized 502/504, the real upstream status for a non-2xx pass-through,
@@ -18,6 +20,33 @@ use super::TokenSource;
 /// stalls and the response is aborted. Never fired for 405/404-path/400 (not
 /// file failures).
 pub(crate) type ErrorSink = Arc<dyn Fn(String, u16) + Send + Sync>;
+
+/// Telegram transfer seam injected into the proxy. Production wires it to
+/// `TelegramState` (lazy `ensure` on the real Grammers client); tests inject
+/// an adapter over a fake `TransferService`.
+pub(crate) trait TelegramStreamSource: Send + Sync + 'static {
+    fn prepare<'a>(
+        &'a self,
+        peer_id: i64,
+        message_id: i32,
+    ) -> Pin<Box<dyn Future<Output = Result<TelegramTransferMetadata, TransferError>> + Send + 'a>>;
+
+    fn next_slice<'a>(
+        &'a self,
+        peer_id: i64,
+        message_id: i32,
+        offset: u64,
+        end: u64,
+        wait_timeout: Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, TransferError>> + Send + 'a>>;
+
+    fn far_seek<'a>(
+        &'a self,
+        peer_id: i64,
+        message_id: i32,
+        new_offset: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<FarSeekOutcome, TransferError>> + Send + 'a>>;
+}
 
 /// Status reported to the error sink when the upstream body errors mid-stream
 /// (connection reset / early EOF after 200/206 already went on the wire): the
@@ -43,6 +72,10 @@ pub(crate) struct ProxyContext {
     pub(super) headers_timeout: Duration,
     pub(super) body_idle_timeout: Duration,
     pub(super) sink: ErrorSink,
+    pub(super) telegram: Option<Arc<dyn TelegramStreamSource>>,
+    /// Last Range start requested per `(peer_id, message_id)`; a new request
+    /// at least `FAR_SEEK_THRESHOLD_BYTES` away triggers `far_seek`.
+    pub(super) telegram_offsets: std::sync::Mutex<HashMap<(i64, i32), u64>>,
 }
 
 /// Fixed-message or streamed upstream body. Un-sync because reqwest's byte

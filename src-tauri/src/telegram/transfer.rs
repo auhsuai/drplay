@@ -503,7 +503,14 @@ impl<T: TransferTransport> TransferService<T> {
             return Ok(false);
         }
         if let Some(existing) = st.chunk_requests.get(&chunk_key) {
-            let better_priority = priority.rank() < existing.priority.rank();
+            // A seek chunk already requested as P1 stream stays P1: replacing
+            // it with a fresh P0 stream request would cancel an in-flight
+            // fetch that is already ahead of downloads and can upload it twice.
+            let keep_seek_stream = existing.kind == RequestKind::Stream
+                && kind == RequestKind::Stream
+                && existing.priority.rank() <= Priority::P1.rank();
+            let better_priority =
+                !keep_seek_stream && priority.rank() < existing.priority.rank();
             let stream_upgrade =
                 kind == RequestKind::Stream && existing.kind != RequestKind::Stream;
             if !(better_priority || stream_upgrade) {
@@ -595,6 +602,49 @@ impl<T: TransferTransport> TransferService<T> {
             .await?;
         self.pump().await?;
         self.read_cached_range(peer_id, message_id, offset, length)
+    }
+
+    /// Reads the next cached slice of `[offset, end)`, bounded to one sparse
+    /// chunk, requesting it as P0 stream traffic and waiting on
+    /// `progress_notify` (no polling) until it lands or `wait_timeout` expires.
+    /// Requires the scheduler worker started via `start_worker()`. On timeout
+    /// returns `Waiting`; the caller decides how to abort (the HTTP proxy maps
+    /// it to a mid-body timeout error).
+    pub async fn next_stream_slice_wait(
+        &self,
+        peer_id: i64,
+        message_id: i32,
+        offset: u64,
+        end: u64,
+        wait_timeout: Duration,
+    ) -> Result<Vec<u8>, TransferError> {
+        let metadata = self.prepare_transfer(peer_id, message_id).await?;
+        let end = end.min(metadata.size);
+        if offset >= end {
+            return Ok(Vec::new());
+        }
+        let chunk_size = super::scheduler::SPARSE_CHUNK_SIZE_BYTES;
+        let slice_end = end.min((offset / chunk_size + 1).saturating_mul(chunk_size));
+        let length = slice_end - offset;
+        let deadline = tokio::time::Instant::now() + wait_timeout;
+        loop {
+            let notified = self.inner.progress_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            self.request_stream_range(peer_id, message_id, offset, length)
+                .await?;
+            match self.read_cached_range(peer_id, message_id, offset, length) {
+                Ok(bytes) => return Ok(bytes),
+                Err(TransferError::Waiting { .. }) => {}
+                Err(err) => return Err(err),
+            }
+            tokio::select! {
+                _ = &mut notified => {}
+                _ = tokio::time::sleep_until(deadline) => {
+                    return Err(TransferError::Waiting { retry_after_secs: None });
+                }
+            }
+        }
     }
 
     fn read_cached_range(

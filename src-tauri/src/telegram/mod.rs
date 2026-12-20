@@ -1,5 +1,8 @@
+use std::future::Future;
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tauri::ipc::Channel;
 use tauri::Manager as _;
@@ -7,7 +10,8 @@ use tauri::Manager as _;
 use crate::file_download::{FileDownloadProgress, FileDownloadResult};
 use crate::telegram::client::GrammersFactory;
 use crate::telegram::config::TelegramConfig;
-use crate::telegram::error::TelegramErrorPayload;
+use crate::telegram::error::{TelegramError, TelegramErrorPayload};
+use crate::telegram::scheduler::{FarSeekOutcome, TransportError, UploadError};
 use crate::telegram::service::TelegramService;
 use crate::telegram::transfer::{
     parse_transfer_peer_id, system_clock_ms, TelegramDownloadRequest, TelegramTransferMetadata,
@@ -25,7 +29,7 @@ mod error;
 pub(crate) mod scheduler;
 mod service;
 mod storage;
-mod transfer;
+pub(crate) mod transfer;
 mod transport;
 mod types;
 
@@ -36,7 +40,7 @@ const TELEGRAM_CACHE_DIR_NAME: &str = "cache";
 
 pub struct TelegramState {
     inner: Option<Arc<TelegramService<GrammersFactory>>>,
-    transfer: Option<TelegramTransferService<GrammersTransferClient>>,
+    transfer: Option<Arc<TelegramTransferService<GrammersTransferClient>>>,
 }
 
 impl TelegramState {
@@ -51,8 +55,23 @@ impl TelegramState {
         );
         Self {
             inner: Some(Arc::new(service)),
-            transfer: Some(transfer),
+            transfer: Some(Arc::new(transfer)),
         }
+    }
+
+    /// Adapter handed to the localhost stream proxy. `None` when Telegram is
+    /// unavailable in this build; the proxy route then answers 503. The source
+    /// resolves (lazily `ensure`s) the real transfer service per call, so the
+    /// proxy does not connect until a Telegram stream is actually requested.
+    pub(crate) fn stream_proxy_source(
+        &self,
+    ) -> Option<Arc<dyn crate::stream_proxy::TelegramStreamSource>> {
+        let service = self.inner.as_ref()?;
+        let transfer = self.transfer.as_ref()?;
+        Some(Arc::new(TelegramStreamAdapter {
+            service: Arc::clone(service),
+            transfer: Arc::clone(transfer),
+        }))
     }
 
     pub fn unavailable() -> Self {
@@ -115,6 +134,89 @@ impl TelegramState {
                 profile: None,
             },
         }
+    }
+}
+
+struct TelegramStreamAdapter {
+    service: Arc<TelegramService<GrammersFactory>>,
+    transfer: Arc<TelegramTransferService<GrammersTransferClient>>,
+}
+
+impl TelegramStreamAdapter {
+    async fn resolved_service(
+        &self,
+    ) -> Result<Arc<TransferService<GrammersTransferClient>>, TransferError> {
+        let (config, session) = self
+            .service
+            .transfer_session()
+            .await
+            .map_err(map_transfer_session_error)?;
+        self.transfer.ensure(&config, session).await
+    }
+}
+
+fn map_transfer_session_error(error: TelegramError) -> TransferError {
+    match error {
+        TelegramError::NotConfigured | TelegramError::RestartRequired => {
+            TransferError::NotConfigured
+        }
+        TelegramError::Network => TransferError::Transport(TransportError::Network),
+        TelegramError::FloodWait { retry_after_secs } => {
+            TransferError::Upload(UploadError::FloodWait {
+                seconds: retry_after_secs,
+            })
+        }
+        TelegramError::PremiumFloodWait { retry_after_secs } => {
+            TransferError::Upload(UploadError::PremiumFloodWait {
+                seconds: retry_after_secs,
+            })
+        }
+        _ => TransferError::Transport(TransportError::Unavailable),
+    }
+}
+
+impl crate::stream_proxy::TelegramStreamSource for TelegramStreamAdapter {
+    fn prepare<'a>(
+        &'a self,
+        peer_id: i64,
+        message_id: i32,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<TelegramTransferMetadata, TransferError>> + Send + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            let transfer = self.resolved_service().await?;
+            transfer.prepare_transfer(peer_id, message_id).await
+        })
+    }
+
+    fn next_slice<'a>(
+        &'a self,
+        peer_id: i64,
+        message_id: i32,
+        offset: u64,
+        end: u64,
+        wait_timeout: Duration,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, TransferError>> + Send + 'a>> {
+        Box::pin(async move {
+            let transfer = self.resolved_service().await?;
+            transfer
+                .next_stream_slice_wait(peer_id, message_id, offset, end, wait_timeout)
+                .await
+        })
+    }
+
+    fn far_seek<'a>(
+        &'a self,
+        peer_id: i64,
+        message_id: i32,
+        new_offset: u64,
+    ) -> Pin<Box<dyn Future<Output = Result<FarSeekOutcome, TransferError>> + Send + 'a>> {
+        Box::pin(async move {
+            let transfer = self.resolved_service().await?;
+            transfer.far_seek(peer_id, message_id, new_offset).await
+        })
     }
 }
 

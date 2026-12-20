@@ -21,12 +21,14 @@ pub(crate) mod server;
 mod types;
 mod upstream;
 mod response;
+mod telegram;
 mod timing;
 
 // The credential policy for one upstream hop is shared with the download
 // transport (src/file_download.rs): both follow redirects manually, and both
 // must send the Bearer token only to the origin the URL was configured with.
 pub(crate) use upstream::{plan_redirect_hop, HopPlan};
+pub(crate) use types::TelegramStreamSource;
 
 use std::future::Future;
 use std::pin::Pin;
@@ -337,7 +339,10 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
     let sink: server::ErrorSink = Arc::new(move |file_id, status| {
         let _ = event_app.emit("stream-proxy-error", json!({ "fileId": file_id, "status": status }));
     });
-    let port = server::spawn_proxy(
+    let telegram = app
+        .try_state::<crate::telegram::TelegramState>()
+        .and_then(|state| state.stream_proxy_source());
+    let port = server::spawn_proxy_with_telegram(
         sink,
         DRIVE_BASE_URL.to_string(),
         // Hand the server one clone as the trait object while keeping the
@@ -347,6 +352,7 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         UPSTREAM_HEADERS_TIMEOUT,
         UPSTREAM_BODY_IDLE_TIMEOUT,
         capability.clone(),
+        telegram,
     )?;
     *guard = Some(StartedProxy {
         port,
@@ -373,3 +379,6 @@ pub fn stream_proxy_clear_token(app: tauri::AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod telegram_tests;

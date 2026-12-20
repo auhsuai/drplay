@@ -217,12 +217,25 @@ where
 }
 
 pub(super) fn message_response(status: StatusCode, message: &str) -> Response<ProxyBody> {
+    text_response(status, message, &[])
+}
+
+/// Fixed text body with caller-supplied extra headers (all values are
+/// constants or server-built numbers, never echoed client input).
+pub(super) fn text_response(
+    status: StatusCode,
+    message: &str,
+    extra_headers: &[(header::HeaderName, String)],
+) -> Response<ProxyBody> {
     let body = Full::new(Bytes::from(message.to_string()))
         .map_err(|never: Infallible| -> io::Error { match never {} })
         .boxed_unsync();
     let mut builder = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8");
+    for (name, value) in extra_headers {
+        builder = builder.header(name, value);
+    }
     if status == StatusCode::METHOD_NOT_ALLOWED {
         // RFC 9110 §15.5.6: a 405 response MUST carry the allowed methods.
         builder = builder.header(header::ALLOW, "GET");

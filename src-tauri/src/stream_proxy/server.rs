@@ -20,7 +20,7 @@ use hyper_util::rt::TokioIo;
 
 use super::response::{message_response, stream_response};
 use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
-use super::types::{ProxyBody, ProxyContext};
+use super::types::{ProxyBody, ProxyContext, TelegramStreamSource};
 use super::upstream::{build_upstream_url, fetch_upstream, is_valid_file_id};
 use super::TokenSource;
 use crate::drive_resource_key::{
@@ -48,6 +48,27 @@ pub(crate) fn spawn_proxy(
     upstream_body_idle_timeout: Duration,
     capability: String,
 ) -> Result<u16, String> {
+    spawn_proxy_with_telegram(
+        sink,
+        drive_base_url,
+        tokens,
+        upstream_headers_timeout,
+        upstream_body_idle_timeout,
+        capability,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn spawn_proxy_with_telegram(
+    sink: ErrorSink,
+    drive_base_url: String,
+    tokens: Arc<dyn TokenSource>,
+    upstream_headers_timeout: Duration,
+    upstream_body_idle_timeout: Duration,
+    capability: String,
+    telegram: Option<Arc<dyn TelegramStreamSource>>,
+) -> Result<u16, String> {
     // Bind synchronously so the port is live the moment spawn_proxy returns.
     let listener = TcpListener::bind("127.0.0.1:0")
         .map_err(|e| format!("stream proxy: failed to bind 127.0.0.1:0: {e}"))?;
@@ -64,6 +85,8 @@ pub(crate) fn spawn_proxy(
     let context = Arc::new(ProxyContext {
         client, base_url: drive_base_url, capability, tokens, sink,
         headers_timeout: upstream_headers_timeout, body_idle_timeout: upstream_body_idle_timeout,
+        telegram,
+        telegram_offsets: std::sync::Mutex::new(std::collections::HashMap::new()),
     });
     // Ambient runtime: callers (the Tauri command, tests) are always inside
     // one, and it keeps hyper's I/O driver alive for the process lifetime.
@@ -116,6 +139,12 @@ async fn handle_request(request: Request<Incoming>, context: Arc<ProxyContext>) 
     // test is its only use.
     if capability != context.capability {
         return message_response(StatusCode::NOT_FOUND, UNKNOWN_PATH);
+    }
+    if let Some(tail) = file_id.strip_prefix("tg/") {
+        let range = request.headers().get(header::RANGE).cloned();
+        let query = request.uri().query().map(str::to_string);
+        return super::telegram::handle_telegram_request(&context, tail, range, query.as_deref())
+            .await;
     }
     if !is_valid_file_id(file_id) {
         return message_response(StatusCode::BAD_REQUEST, "invalid file id");
