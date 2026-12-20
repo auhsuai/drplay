@@ -5,7 +5,7 @@ import { resetEpisodeStatusStoreForTests } from "../../audioEditor/episodeStatus
 import { loadDashboardSettings, saveDashboardSettings } from "../../audioEditor/settings";
 import { saveEpisodeCache } from "../../audioEditor/episodeScan";
 import { AudioEditorScreen } from "./AudioEditorScreen";
-import { setupRealLoadEnvironment } from "./testUtils";
+import { setupRealLoadEnvironment } from "./AudioEditorRealLoad.testUtils";
 
 const invokeMock = vi.fn();
 const exportArtifactToDriveMock = vi.fn();

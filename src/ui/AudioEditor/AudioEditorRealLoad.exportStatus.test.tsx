@@ -9,7 +9,7 @@ import { AudioEditorScreen } from "./AudioEditorScreen";
 import {
   openCachedEpisode,
   setupRealLoadEnvironment,
-} from "./testUtils";
+} from "./AudioEditorRealLoad.testUtils";
 
 const invokeMock = vi.fn();
 const exportArtifactToDriveMock = vi.fn();
