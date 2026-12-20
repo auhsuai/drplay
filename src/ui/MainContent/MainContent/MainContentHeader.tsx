@@ -1,0 +1,155 @@
+import type { Dispatch, RefObject, SetStateAction } from "react";
+import type { useDriveExplorer } from "../../../hooks/useDriveExplorer";
+import type { useBulkDownload } from "../../../hooks/useBulkDownload";
+import type { SearchSort } from "../../../hooks/useDriveSearch";
+import type { RootSource } from "../../../utils/rootFolders";
+import { MainHeaderChrome } from "../components/MainHeaderChrome";
+import { RootSourceFilterBar } from "../components/RootSourceFilterBar";
+import {
+  searchSortToString,
+  searchSortFromString,
+} from "../utils/searchSortWire";
+
+interface MainContentHeaderProps {
+  explorer: ReturnType<typeof useDriveExplorer>;
+  bulkDownload: ReturnType<typeof useBulkDownload>;
+  onBack: () => void;
+  hasHistory: boolean;
+  folderHistory: { id: string; name: string }[];
+  currentFolderName: string;
+  onBreadcrumbClick: (id: string, name: string, index: number) => void;
+  sortOption: string;
+  onSortChange: ((option: string) => void) | undefined;
+  token: string | null;
+  canAddChildren: boolean;
+  onNewFolderClick: () => void;
+  isInitialMount: RefObject<boolean>;
+  searchInputRef: RefObject<HTMLInputElement | null>;
+  onBulkMoveClick: () => void;
+  onBulkDeleteClick: () => void;
+  onBulkDownloadClick: () => void;
+  onBulkAddToQueueClick: () => void;
+  onBulkCopyClick: () => void;
+  canBulkMove: boolean;
+  canBulkDelete: boolean;
+  canBulkDownload: boolean;
+  showBulkAddToQueue: boolean;
+  showBulkCopyToGoogle: boolean;
+  isVirtualRoot: boolean;
+  effectiveSourceFilter: RootSource[];
+  availableRootSources: RootSource[];
+  setSourceFilter: Dispatch<SetStateAction<RootSource[]>>;
+}
+
+export function MainContentHeader({
+  explorer,
+  bulkDownload,
+  onBack,
+  hasHistory,
+  folderHistory,
+  currentFolderName,
+  onBreadcrumbClick,
+  sortOption,
+  onSortChange,
+  token,
+  canAddChildren,
+  onNewFolderClick,
+  isInitialMount,
+  searchInputRef,
+  onBulkMoveClick,
+  onBulkDeleteClick,
+  onBulkDownloadClick,
+  onBulkAddToQueueClick,
+  onBulkCopyClick,
+  canBulkMove,
+  canBulkDelete,
+  canBulkDownload,
+  showBulkAddToQueue,
+  showBulkCopyToGoogle,
+  isVirtualRoot,
+  effectiveSourceFilter,
+  availableRootSources,
+  setSourceFilter,
+}: MainContentHeaderProps) {
+  // Search sort wiring (Phase B2): while a search is active the header's
+  // sortOption/onSortChange route through the SEARCH sort model, never the
+  // listing sortOption (B2-3 isolation). FileListHeader's native toggle
+  // semantics carry over unchanged (Name→asc, Date/Size→desc, active column
+  // flips the " desc" suffix). Default stays relevance (Phase A default),
+  // which the header tolerates as an unknown base (all aria-sort "none").
+  // The runtime searchSort guard exists for mocked explorers in tests that
+  // predate the Phase A members (typed always-present, sometimes absent at
+  // runtime — defensive, same spirit as the onSortChange guard).
+  const searchSort = explorer.searchSort as SearchSort | undefined;
+  const isSearchActive =
+    explorer.searchQuery.trim() !== "" && searchSort !== undefined;
+  const headerSortOption = isSearchActive
+    ? searchSortToString(searchSort)
+    : sortOption;
+  const headerOnSortChange = isSearchActive
+    ? (option: string) => {
+        explorer.setSearchSort(searchSortFromString(option));
+      }
+    : onSortChange;
+
+  return (
+    <MainHeaderChrome
+      explorer={explorer}
+      bulkDownload={bulkDownload}
+      onBack={onBack}
+      hasHistory={hasHistory}
+      folderHistory={folderHistory}
+      currentFolderName={currentFolderName}
+      onBreadcrumbClick={onBreadcrumbClick}
+      onSelectSearchMode={explorer.setSearchMode}
+      sortOption={sortOption}
+      onSortChange={onSortChange}
+      token={token}
+      onNewFolderClick={() => {
+        if (!canAddChildren) return;
+        onNewFolderClick();
+      }}
+      isInitialMount={isInitialMount}
+      searchInputRef={searchInputRef}
+      onBulkMoveClick={onBulkMoveClick}
+      onBulkDeleteClick={onBulkDeleteClick}
+      onBulkDownloadClick={onBulkDownloadClick}
+      onBulkAddToQueueClick={onBulkAddToQueueClick}
+      onBulkCopyClick={onBulkCopyClick}
+      canAddChildren={canAddChildren}
+      canBulkMove={canBulkMove}
+      canBulkDelete={canBulkDelete}
+      canBulkDownload={canBulkDownload}
+      showBulkAddToQueue={showBulkAddToQueue}
+      showBulkCopyToGoogle={showBulkCopyToGoogle}
+      headerSortOption={headerSortOption}
+      headerOnSortChange={headerOnSortChange}
+      isSearchActive={isSearchActive}
+      sourceFilterBar={
+        isVirtualRoot ? (
+          <RootSourceFilterBar
+            selectedSources={effectiveSourceFilter}
+            availableSources={availableRootSources}
+            onToggleSource={(source, additive) => {
+              setSourceFilter(() => {
+                const prev = effectiveSourceFilter;
+                if (!additive) {
+                  return prev.length === 1 && prev[0] === source
+                    ? []
+                    : [source];
+                }
+                if (prev.includes(source)) {
+                  // Last-one guard: keep the last selected source instead
+                  // of allowing an empty selection.
+                  if (prev.length === 1) return prev;
+                  return prev.filter((item) => item !== source);
+                }
+                return [...prev, source];
+              });
+            }}
+          />
+        ) : null
+      }
+    />
+  );
+}
