@@ -20,7 +20,7 @@ use md5::{Digest, Md5};
 
 use super::dither::{quantize_dithered, TpdfDither};
 use super::m4a_mux;
-use super::AeError;
+use super::super::source::AeError;
 
 pub(crate) trait ExportEncoder {
     fn write_frames(&mut self, interleaved_clamped: &[f32], frames: usize)
