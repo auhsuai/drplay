@@ -22,6 +22,7 @@ import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
 } from "../components/folderDialogButtonStyles";
+import { FolderSearchInput } from "./FolderSearchInput";
 
 const TELEGRAM_DIALOG_SOURCE = "TelegramChannelDialog";
 const TITLE_ID = "telegram-channel-title";
@@ -86,11 +87,13 @@ export function TelegramChannelDialog({
 }: TelegramChannelDialogProps) {
   const { t } = useTranslation();
   const aliasId = useId();
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<LoadStatus>("loading");
   const [chats, setChats] = useState<TelegramChat[]>([]);
   const [error, setError] = useState<TelegramCommandError | null>(null);
   const [selectedChat, setSelectedChat] = useState<TelegramChat | null>(null);
   const [alias, setAlias] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const requestSeqRef = useRef(0);
 
@@ -147,6 +150,11 @@ export function TelegramChannelDialog({
 
   const trimmedAlias = alias.trim();
   const canConfirm = selectedChat !== null && trimmedAlias !== "";
+  const trimmedQuery = searchQuery.trim().toLowerCase();
+  const visibleChats =
+    trimmedQuery === ""
+      ? chats
+      : chats.filter((chat) => chat.title.toLowerCase().includes(trimmedQuery));
 
   const handleConfirm = () => {
     if (selectedChat === null || trimmedAlias === "") return;
@@ -250,41 +258,53 @@ export function TelegramChannelDialog({
 
           {status === "loaded" && chats.length > 0 && (
             <>
-              <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
-                {chats.map((chat) => {
-                  const selected = selectedChat?.peerId === chat.peerId;
-                  const KindIcon = KIND_ICONS[chat.kind];
-                  return (
-                    <button
-                      key={chat.peerId}
-                      type="button"
-                      aria-pressed={selected}
-                      data-testid={`telegram-chat-${chat.peerId}`}
-                      onClick={() => {
-                        selectChat(chat);
-                      }}
-                      className={`flex items-center gap-3 p-3 rounded-xl text-left transition-colors ${
-                        selected
-                          ? "bg-brand-primary/10 text-brand-text"
-                          : "bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] text-gray-800 dark:text-gray-200"
-                      }`}
-                    >
-                      <KindIcon
-                        className="w-5 h-5 shrink-0 text-sky-500"
-                        aria-hidden="true"
-                      />
-                      <span className="min-w-0 flex-1 flex flex-col">
-                        <span className="truncate text-sm font-medium">
-                          {chat.title}
+              <FolderSearchInput
+                value={searchQuery}
+                onChange={setSearchQuery}
+                inputRef={searchInputRef}
+              />
+
+              {visibleChats.length === 0 ? (
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {t("telegram_channel.no_results")}
+                </p>
+              ) : (
+                <div className="flex flex-col gap-2 max-h-64 overflow-y-auto">
+                  {visibleChats.map((chat) => {
+                    const selected = selectedChat?.peerId === chat.peerId;
+                    const KindIcon = KIND_ICONS[chat.kind];
+                    return (
+                      <button
+                        key={chat.peerId}
+                        type="button"
+                        aria-pressed={selected}
+                        data-testid={`telegram-chat-${chat.peerId}`}
+                        onClick={() => {
+                          selectChat(chat);
+                        }}
+                        className={`flex items-center gap-3 p-3 rounded-xl text-left transition-colors ${
+                          selected
+                            ? "bg-brand-primary/10 text-brand-text"
+                            : "bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] text-gray-800 dark:text-gray-200"
+                        }`}
+                      >
+                        <KindIcon
+                          className="w-5 h-5 shrink-0 text-sky-500"
+                          aria-hidden="true"
+                        />
+                        <span className="min-w-0 flex-1 flex flex-col">
+                          <span className="truncate text-sm font-medium">
+                            {chat.title}
+                          </span>
+                          <span className="text-xs opacity-70">
+                            {t(KIND_I18N_KEYS[chat.kind])}
+                          </span>
                         </span>
-                        <span className="text-xs opacity-70">
-                          {t(KIND_I18N_KEYS[chat.kind])}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {selectedChat !== null && (
                 <div className="flex flex-col gap-1.5">

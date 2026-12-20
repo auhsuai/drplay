@@ -137,6 +137,7 @@
     "alias_placeholder": "Enter a name",
     "loading": "Loading channels…",
     "empty": "No joined channels or groups",
+    "no_results": "No matching channels or groups.",
     "kind_channel": "Channel",
     "kind_group": "Group",
     "kind_unknown": "Chat"

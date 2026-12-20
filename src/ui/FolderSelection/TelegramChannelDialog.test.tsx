@@ -16,6 +16,7 @@ import {
 } from "../../utils/telegram";
 import { captureError } from "../../utils/errorLog";
 import en from "../../locales/en/translation.json";
+import viLocale from "../../locales/vi/translation.json";
 
 vi.mock("react-i18next", () => {
   const resolveKey = (key: string): string | undefined => {
@@ -104,6 +105,10 @@ function aliasInput(): HTMLInputElement {
   });
 }
 
+function searchInput(): HTMLInputElement {
+  return screen.getByPlaceholderText<HTMLInputElement>(en.search_placeholder);
+}
+
 async function renderLoadedChats() {
   vi.mocked(listTelegramChats).mockResolvedValue(CHATS);
   const result = renderDialog();
@@ -144,7 +149,8 @@ describe("TelegramChannelDialog", () => {
     );
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByLabelText(en.telegram_channel.alias_label)).toBeNull();
-    expect(screen.queryAllByRole("textbox")).toHaveLength(0);
+    expect(screen.queryAllByRole("textbox")).toHaveLength(1);
+    expect(searchInput()).toBeTruthy();
     expect(confirmButton()).toBeDisabled();
     expect(listTelegramChats).toHaveBeenCalledTimes(1);
   });
@@ -160,7 +166,7 @@ describe("TelegramChannelDialog", () => {
       "false",
     );
     expect(aliasInput().value).toBe("Music Channel");
-    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    expect(screen.getAllByRole("textbox")).toHaveLength(2);
     expect(confirmButton()).toBeEnabled();
 
     fireEvent.change(aliasInput(), { target: { value: "  My Music  " } });
@@ -224,7 +230,78 @@ describe("TelegramChannelDialog", () => {
     });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByLabelText(en.telegram_channel.alias_label)).toBeNull();
+    expect(screen.queryByPlaceholderText(en.search_placeholder)).toBeNull();
     expect(confirmButton()).toBeDisabled();
+  });
+
+  it("filters joined chats by name case-insensitively as the user types and clearing restores the full list", async () => {
+    await renderLoadedChats();
+    const input = searchInput();
+    expect(input.getAttribute("aria-label")).toBe(en.search_placeholder);
+
+    fireEvent.change(input, { target: { value: "mUsIc" } });
+    expect(screen.getByText("Music Channel")).toBeTruthy();
+    expect(screen.queryByText("Friends Group")).toBeNull();
+    expect(screen.queryByText("Mystery Chat")).toBeNull();
+
+    fireEvent.change(input, { target: { value: "  GROUP  " } });
+    expect(screen.getByText("Friends Group")).toBeTruthy();
+    expect(screen.queryByText("Music Channel")).toBeNull();
+    expect(screen.queryByText("Mystery Chat")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: en.common.clear_search }),
+    );
+    expect(searchInput().value).toBe("");
+    expect(screen.getByText("Music Channel")).toBeTruthy();
+    expect(screen.getByText("Friends Group")).toBeTruthy();
+    expect(screen.getByText("Mystery Chat")).toBeTruthy();
+  });
+
+  it("keeps selection and confirm behavior while filtering", async () => {
+    await renderLoadedChats();
+    expect(confirmButton()).toBeDisabled();
+    fireEvent.change(searchInput(), { target: { value: "music" } });
+    expect(confirmButton()).toBeDisabled();
+
+    fireEvent.click(chatButton("Music Channel"));
+    expect(aliasInput().value).toBe("Music Channel");
+    expect(confirmButton()).toBeEnabled();
+
+    fireEvent.change(searchInput(), { target: { value: "friends" } });
+    expect(screen.queryByText("Music Channel")).toBeNull();
+    expect(screen.getByText("Friends Group")).toBeTruthy();
+    expect(aliasInput().value).toBe("Music Channel");
+    expect(confirmButton()).toBeEnabled();
+
+    fireEvent.change(searchInput(), { target: { value: "zzz" } });
+    expect(screen.getByText(en.telegram_channel.no_results)).toBeTruthy();
+    expect(aliasInput().value).toBe("Music Channel");
+    expect(confirmButton()).toBeEnabled();
+
+    fireEvent.click(confirmButton());
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm).toHaveBeenCalledWith({
+      id: "telegram--1001",
+      name: "Music Channel",
+      source: "telegram",
+      telegramPeerId: "-1001",
+    });
+  });
+
+  it("shows a short empty-result label when no chats match, distinct from the no-joined state", async () => {
+    await renderLoadedChats();
+    fireEvent.change(searchInput(), { target: { value: "does-not-exist" } });
+    expect(screen.getByText(en.telegram_channel.no_results)).toBeTruthy();
+    expect(screen.queryByText(en.telegram_channel.empty)).toBeNull();
+    expect(screen.queryByText("Music Channel")).toBeNull();
+    expect(confirmButton()).toBeDisabled();
+
+    fireEvent.change(searchInput(), { target: { value: "   " } });
+    expect(screen.queryByText(en.telegram_channel.no_results)).toBeNull();
+    expect(screen.getByText("Music Channel")).toBeTruthy();
+    expect(screen.getByText("Friends Group")).toBeTruthy();
+    expect(screen.getByText("Mystery Chat")).toBeTruthy();
   });
 
   it.each([
@@ -352,5 +429,19 @@ describe("TelegramChannelDialog", () => {
     });
     expect(onConfirm).not.toHaveBeenCalled();
     expect(onCancel).not.toHaveBeenCalled();
+  });
+});
+
+describe("TelegramChannelDialog search locale parity", () => {
+  it("declares a short empty-result label in both en and vi", () => {
+    expect(en.telegram_channel.no_results.trim().length).toBeGreaterThan(0);
+    expect(viLocale.telegram_channel.no_results.trim().length).toBeGreaterThan(
+      0,
+    );
+    expect(en.telegram_channel.empty.trim().length).toBeGreaterThan(0);
+    expect(viLocale.telegram_channel.empty.trim().length).toBeGreaterThan(0);
+    expect(viLocale.telegram_channel.no_results).not.toBe(
+      en.telegram_channel.no_results,
+    );
   });
 });

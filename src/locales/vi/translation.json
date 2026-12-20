@@ -137,6 +137,7 @@
     "alias_placeholder": "Nhập tên",
     "loading": "Đang tải kênh…",
     "empty": "Chưa tham gia kênh hoặc nhóm nào",
+    "no_results": "Không tìm thấy kênh hoặc nhóm phù hợp.",
     "kind_channel": "Kênh",
     "kind_group": "Nhóm",
     "kind_unknown": "Trò chuyện"
