@@ -6,16 +6,11 @@ import { TrashGate } from "./ui/TrashGate";
 import { NowPlayingOverlay } from "./ui/NowPlayingOverlay";
 import { captureError } from "./utils/errorLog";
 import { clearAllMetadataCache } from "./utils/metadata";
-import {
-  ROOT_FOLDER_ID,
-  MY_DRIVE_TAB,
-  TABS,
-  VIRTUAL_ROOT_ID,
-  VIRTUAL_ROOT_NAME,
-} from "./utils/driveConstants";
+import { TABS } from "./utils/driveConstants";
 import { useShallow } from "zustand/react/shallow";
 import { TabContentRouter } from "./ui/layouts/TabContentRouter";
 import { AppShell, isShellLocked } from "./ui/layouts/AppShell";
+import { resolveMyDriveRelanding } from "./App/appTabNavigation";
 import { DEBUG_EVENTS, onDebugEvent } from "./ui/debug/debugEvents";
 
 import "./App.css";
@@ -584,15 +579,15 @@ function App() {
 
   const handleTabChange = useCallback(
     (tab: TabKey) => {
-      // Re-clicking the active My Drive tab lands on the configured root view
-      // (multi-root -> virtual list; single-root -> app root, legacy). A tab
-      // SWITCH keeps the currently open folder, like before.
-      if (activeTab === tab && tab === TABS.myDrive) {
-        const isMultiRoot = rootFolders.length > 1;
-        setCurrentFolderId(
-          isMultiRoot ? VIRTUAL_ROOT_ID : appRootFolder || ROOT_FOLDER_ID,
-        );
-        setCurrentFolderName(isMultiRoot ? VIRTUAL_ROOT_NAME : MY_DRIVE_TAB);
+      const landing = resolveMyDriveRelanding({
+        activeTab,
+        nextTab: tab,
+        rootFolders,
+        appRootFolder,
+      });
+      if (landing) {
+        setCurrentFolderId(landing.folderId);
+        setCurrentFolderName(landing.folderName);
         setFolderHistory([]);
       }
       setActiveTab(tab);
