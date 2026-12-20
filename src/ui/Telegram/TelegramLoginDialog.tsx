@@ -43,12 +43,14 @@ const PHONE_PATTERN = /^\+\d+$/;
 
 const LABEL_CLASS =
   "block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5";
+// Verbatim from NewFolderModal (Create-a-folder dialog) so both dialogs match.
 const INPUT_CLASS =
-  "w-full px-3 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-[#2a2b2f] text-gray-900 dark:text-white text-sm focus:outline-none focus:ring-4 focus:ring-brand-primary/30";
+  "w-full bg-gray-100 dark:bg-[#25262a] hover:bg-gray-200/70 dark:hover:bg-[#2c2d32] focus:bg-gray-200 dark:focus:bg-[#2c2d32] text-gray-900 dark:text-white text-sm rounded-xl px-4 py-3 outline-none transition-all duration-300 placeholder:text-gray-400 dark:placeholder:text-gray-500";
 const PRIMARY_BUTTON_CLASS =
-  "w-full flex items-center justify-center gap-2 bg-brand-primary hover:bg-brand-hover text-white font-medium py-2.5 px-4 rounded-lg transition-colors disabled:opacity-60 disabled:cursor-not-allowed";
+  "px-5 py-2.5 text-sm font-medium text-white bg-brand-primary hover:bg-blue-600 rounded-xl shadow-md transition-all flex items-center gap-2 disabled:opacity-50";
 const CANCEL_BUTTON_CLASS =
-  "px-4 py-2.5 text-sm font-medium text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-lg transition-colors";
+  "px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors disabled:opacity-50";
+const FOOTER_CLASS = "flex items-center justify-end gap-3 mt-2";
 
 function telegramErrorKey(code: TelegramErrorCode): TelegramErrorKey {
   switch (code) {
@@ -383,7 +385,7 @@ export function TelegramLoginDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-md p-6 bg-white dark:bg-[#1a1b1e] rounded-2xl shadow-2xl flex flex-col gap-4"
+        className="bg-white dark:bg-[#1a1b1e] rounded-2xl p-6 w-full max-w-md shadow-2xl flex flex-col gap-5 animate-in zoom-in-95 duration-200"
       >
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -410,7 +412,7 @@ export function TelegramLoginDialog({
             type="button"
             onClick={handleClose}
             aria-label={t("common.close")}
-            className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors"
+            className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors disabled:opacity-50"
           >
             <X className="w-5 h-5" />
           </button>
@@ -469,7 +471,7 @@ export function TelegramLoginDialog({
               </p>
             )}
 
-            <div className="flex items-center justify-end gap-3">
+            <div className={FOOTER_CLASS}>
               <button
                 type="button"
                 onClick={handleClose}
@@ -536,7 +538,26 @@ export function TelegramLoginDialog({
               </p>
             )}
 
-            <div className="flex flex-col gap-2">
+            <div className={FOOTER_CLASS}>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleResendCode();
+                }}
+                disabled={busy || resendIn > 0 || floodIn > 0}
+                className="mr-auto px-2 py-2 text-sm font-medium text-brand-text hover:underline disabled:opacity-60 disabled:cursor-not-allowed disabled:no-underline transition-colors"
+              >
+                {resendIn > 0
+                  ? t("telegram.resend_in", { seconds: resendIn })
+                  : t("telegram.resend")}
+              </button>
+              <button
+                type="button"
+                onClick={handleClose}
+                className={CANCEL_BUTTON_CLASS}
+              >
+                {t("telegram.cancel")}
+              </button>
               <button
                 type="submit"
                 disabled={busy || floodIn > 0 || code.trim().length === 0}
@@ -545,27 +566,6 @@ export function TelegramLoginDialog({
                 {busy && <LoaderCircle className="w-4 h-4 animate-spin" />}
                 {t("telegram.verify")}
               </button>
-              <div className="flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    void handleResendCode();
-                  }}
-                  disabled={busy || resendIn > 0 || floodIn > 0}
-                  className="px-2 py-2 text-sm font-medium text-brand-text hover:underline disabled:opacity-60 disabled:cursor-not-allowed disabled:no-underline transition-colors"
-                >
-                  {resendIn > 0
-                    ? t("telegram.resend_in", { seconds: resendIn })
-                    : t("telegram.resend")}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  className={CANCEL_BUTTON_CLASS}
-                >
-                  {t("telegram.cancel")}
-                </button>
-              </div>
             </div>
           </form>
         )}
@@ -614,7 +614,7 @@ export function TelegramLoginDialog({
               </p>
             )}
 
-            <div className="flex items-center justify-end gap-3">
+            <div className={FOOTER_CLASS}>
               <button
                 type="button"
                 onClick={handleClose}

@@ -7,8 +7,10 @@ import {
   fireEvent,
   waitFor,
   act,
+  within,
 } from "@testing-library/react";
 import { TelegramLoginDialog } from "./TelegramLoginDialog";
+import { NewFolderModal } from "../MainContent/components/NewFolderModal";
 import {
   cancelTelegramLogin,
   checkTelegramPassword,
@@ -109,6 +111,56 @@ async function submitPhone(phone = "912345678") {
   await waitFor(() => {
     expect(screen.getByLabelText("Login code")).toBeInTheDocument();
   });
+}
+
+interface DialogShellClasses {
+  overlay: string;
+  panel: string;
+  input: string;
+  primary: string;
+  cancel: string;
+}
+
+function captureCreateFolderDialogClasses(): DialogShellClasses {
+  render(
+    <NewFolderModal
+      isOpen
+      onClose={vi.fn()}
+      onCreate={vi.fn()}
+      isCreating={false}
+    />,
+  );
+  const panel = screen.getByRole("dialog");
+  const dialog = within(panel);
+  const classes: DialogShellClasses = {
+    overlay: panel.parentElement?.className ?? "",
+    panel: panel.className,
+    input: panel.querySelector("input")?.className ?? "",
+    cancel: dialog.getByRole("button", { name: "Cancel" }).className,
+    primary: dialog.getByRole("button", { name: "Create" }).className,
+  };
+  cleanup();
+  return classes;
+}
+
+function expectMatchCreateFolderDialog(
+  ref: DialogShellClasses,
+  primaryName: string,
+) {
+  const panel = screen.getByRole("dialog");
+  expect(panel.className).toBe(ref.panel);
+  expect(panel.parentElement?.className).toBe(ref.overlay);
+  const dialog = within(panel);
+  const cancel = dialog.getByRole("button", { name: "Cancel" });
+  expect(cancel.className).toBe(ref.cancel);
+  const primary = dialog.getByRole("button", { name: primaryName });
+  expect(primary.className).toBe(ref.primary);
+  expect(primary.className).not.toContain("w-full");
+  const inputs = Array.from(panel.querySelectorAll("input"));
+  expect(inputs.length).toBeGreaterThan(0);
+  for (const input of inputs) {
+    expect(input.className).toBe(ref.input);
+  }
 }
 
 describe("TelegramLoginDialog", () => {
@@ -469,5 +521,37 @@ describe("TelegramLoginDialog", () => {
     expect(alert).toHaveTextContent(
       "Couldn't reach Telegram. Check your connection and try again.",
     );
+  });
+
+  it("matches the Create-a-folder dialog shell on the phone step", () => {
+    const ref = captureCreateFolderDialogClasses();
+    renderDialog();
+    expectMatchCreateFolderDialog(ref, "Send code");
+  });
+
+  it("matches the Create-a-folder dialog shell on the code step", async () => {
+    const ref = captureCreateFolderDialogClasses();
+    requestCodeMock.mockResolvedValueOnce(meta());
+    renderDialog();
+    await submitPhone();
+    expectMatchCreateFolderDialog(ref, "Verify");
+  });
+
+  it("matches the Create-a-folder dialog shell on the 2FA password step", async () => {
+    const ref = captureCreateFolderDialogClasses();
+    requestCodeMock.mockResolvedValueOnce(meta());
+    signInMock.mockResolvedValueOnce({
+      status: "password_required",
+      hint: "pet name",
+    });
+    renderDialog();
+    await submitPhone();
+
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByLabelText("Password");
+    expectMatchCreateFolderDialog(ref, "Verify");
   });
 });
