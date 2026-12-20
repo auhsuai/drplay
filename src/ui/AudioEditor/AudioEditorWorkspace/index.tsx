@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus } from "lucide-react";
-import type { Edl, Track } from "../../audioEditor/edl";
+import type { Edl, Track } from "../../../audioEditor/edl";
 import {
   framesPerPixelToPixelsPerSecond,
   frameToPixelInView,
@@ -8,30 +8,30 @@ import {
   secondsToFrames,
   type Frame,
   type FrameTimelineView,
-} from "../../audioEditor/timeline";
+} from "../../../audioEditor/timeline";
 import {
   AUDIO_EDITOR_COLORS,
   TRACK_SELECTED_BORDER,
   getTrackLevelStyle,
   getTrackVisualLevel,
-} from "../../audioEditor/theme";
+} from "../../../audioEditor/theme";
 import {
   formatRulerLabel,
   rulerStepSeconds,
   rulerTickFrames,
-} from "../../audioEditor/waveform";
-import { projectDurationFrames } from "../../audioEditor/project";
-import type { EditTransform } from "../../audioEditor/editing";
-import { WaveformLanes, type WaveformSelection } from "./WaveformLanes";
+} from "../../../audioEditor/waveform";
+import { projectDurationFrames } from "../../../audioEditor/project";
+import type { EditTransform } from "../../../audioEditor/editing";
+import { WaveformLanes, type WaveformSelection } from "../WaveformLanes";
 import {
   drawPlayheadHandleLayer,
   hitTestPlayheadHandle,
   selectionPixelSpan,
   type SourceRuntimeInfo,
-} from "./waveformDrawing";
-import { TrackMenu, type TrackFormatBitDepth } from "./TrackMenu";
-import { TrackMeter } from "./TrackMeter";
-import { METER_SILENCE_DB } from "../../audioEditor/meterScale";
+} from "../waveformDrawing";
+import { TrackMenu, type TrackFormatBitDepth } from "../TrackMenu";
+import { TrackMeter } from "../TrackMeter";
+import { METER_SILENCE_DB } from "../../../audioEditor/meterScale";
 import {
   SCROLLBAR_KEY_STEP_RATIO,
   SCROLLBAR_PAGE_STEP_RATIO,
@@ -39,7 +39,7 @@ import {
   computeEditorScrollMetrics,
   scrollViewToRatio,
   scrollViewToScrollX,
-} from "./scrollMetrics";
+} from "../scrollMetrics";
 
 const TRACK_HEIGHT_REMEMBERED = 96;
 const TRACK_HEIGHT_FIT = 64;
