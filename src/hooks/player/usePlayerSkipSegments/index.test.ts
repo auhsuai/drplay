@@ -1,27 +1,27 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Track } from "../../types";
-import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
-import { SKIP_CATEGORY_ORDER } from "../../utils/skipSegments/types";
-import type { TrackSkipResolution } from "../../utils/skipSegments/repository";
-import { usePlayerStore } from "../../store/playerStore";
+import type { Track } from "../../../types";
+import type { ActiveSkipSegment } from "../../../utils/skipSegments/types";
+import { SKIP_CATEGORY_ORDER } from "../../../utils/skipSegments/types";
+import type { TrackSkipResolution } from "../../../utils/skipSegments/repository";
+import { usePlayerStore } from "../../../store/playerStore";
 import {
   __resetSkipSegmentsStoreForTest,
   useSkipSegmentsStore,
-} from "../../store/skipSegmentsStore";
+} from "../../../store/skipSegmentsStore";
 import {
   dismissPrompt,
   skipPromptNow,
   usePlayerSkipSegments,
-} from "./usePlayerSkipSegments";
-import { resolveSegmentsForTrack } from "../../utils/skipSegments/repository";
-import { loadChaptersForTrack } from "../../utils/chapters/reader";
+} from "./index";
+import { resolveSegmentsForTrack } from "../../../utils/skipSegments/repository";
+import { loadChaptersForTrack } from "../../../utils/chapters/reader";
 import {
   applyChapterPrecedence,
   chapterCandidateId,
   END_GUARD_SECONDS,
-} from "../../utils/skipSegments/logic";
+} from "../../../utils/skipSegments/logic";
 
 // The engine is a facade singleton; the hook only uses `on`/`seek`/
 // `getDuration`, so a recording fake is enough to observe every decision.
@@ -46,13 +46,13 @@ const { audioMock, toastMock } = vi.hoisted(() => {
   return { audioMock, toastMock };
 });
 
-vi.mock("../../lib/AudioController", () => ({
+vi.mock("../../../lib/AudioController", () => ({
   AudioController: { getInstance: () => audioMock },
 }));
 
 // The repository is the only async boundary here; its behaviour is covered by
 // repository.test.ts, so this file observes ORDER and STALENESS instead.
-vi.mock("../../utils/skipSegments/repository", () => ({
+vi.mock("../../../utils/skipSegments/repository", () => ({
   SKIP_SEGMENTS_CHANGED_EVENT: "skip-segments-changed",
   resolveSegmentsForTrack: vi.fn(),
 }));
@@ -61,12 +61,12 @@ vi.mock("i18next", () => ({
   default: { t: (key: string) => `t:${key}` },
 }));
 
-vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 // Chapters are decoration: this file observes the skip DECISION, not the read.
 // The read's own cache/language behaviour is covered by
 // `utils/chapters/reader.test.ts`.
-vi.mock("../../utils/chapters/reader", () => ({
+vi.mock("../../../utils/chapters/reader", () => ({
   containerHintForTrack: () => undefined,
   // `mockResolvedValue` rather than an `async` factory: the factory must produce
   // a promise the TEST can re-point per case, and eslint rightly refuses an
@@ -76,7 +76,7 @@ vi.mock("../../utils/chapters/reader", () => ({
   ),
 }));
 
-vi.mock("../../player/playerUiBus", () => ({
+vi.mock("../../../player/playerUiBus", () => ({
   emitPlayerUi: (kind: string, payload?: unknown) => {
     toastMock({ kind, payload });
   },
@@ -1023,7 +1023,7 @@ describe("usePlayerSkipSegments - lifecycle", () => {
 describe("usePlayerSkipSegments - chapter read timing (Part A)", () => {
   /** The mocked reader, so the ORDER of the read against first-audio is visible. */
   async function readerMock() {
-    const module = await import("../../utils/chapters/reader");
+    const module = await import("../../../utils/chapters/reader");
     return vi.mocked(module.loadChaptersForTrack);
   }
 
@@ -1406,7 +1406,7 @@ describe("usePlayerSkipSegments - the prompt gate is NOT the chapter gate", () =
   };
 
   it("offers NO skip before first-audio even though the chapters are loaded", async () => {
-    const module = await import("../../utils/chapters/reader");
+    const module = await import("../../../utils/chapters/reader");
     const read = vi.mocked(module.loadChaptersForTrack);
     read.mockClear();
     read.mockResolvedValue({ status: "chapters", chapters: [INTRO_CHAPTER] });
@@ -1441,7 +1441,7 @@ describe("usePlayerSkipSegments - the prompt gate is NOT the chapter gate", () =
 
   it("does not AUTO-skip before first-audio even though the chapters are loaded", async () => {
     setEveryCategory("auto");
-    const module = await import("../../utils/chapters/reader");
+    const module = await import("../../../utils/chapters/reader");
     const read = vi.mocked(module.loadChaptersForTrack);
     read.mockClear();
     read.mockResolvedValue({ status: "chapters", chapters: [INTRO_CHAPTER] });

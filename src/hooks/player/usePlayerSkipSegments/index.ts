@@ -38,30 +38,30 @@
 
 import { useEffect, useRef } from "react";
 import i18next from "i18next";
-import { AudioController } from "../../lib/AudioController";
-import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
-import { usePlayerStore } from "../../store/playerStore";
-import { isTelegramTrack } from "../../utils/telegram";
-import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
-import { emitPlayerUi } from "../../player/playerUiBus";
-import { captureError } from "../../utils/errorLog";
+import { AudioController } from "../../../lib/AudioController";
+import { isForeignTrackEvent } from "../../../lib/audioNativeEvents";
+import { usePlayerStore } from "../../../store/playerStore";
+import { isTelegramTrack } from "../../../utils/telegram";
+import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
+import { emitPlayerUi } from "../../../player/playerUiBus";
+import { captureError } from "../../../utils/errorLog";
 import {
   containerHintForTrack,
   loadChaptersForTrack,
-} from "../../utils/chapters/reader";
-import type { ClassifiedChapter } from "../../utils/chapters/types";
+} from "../../../utils/chapters/reader";
+import type { ClassifiedChapter } from "../../../utils/chapters/types";
 import {
   decideAutoSkip,
   resolvePromptSegment,
-} from "../../utils/skipSegments/logic";
+} from "../../../utils/skipSegments/logic";
 import {
   SKIP_SEGMENTS_CHANGED_EVENT,
   resolveSegmentsForTrack,
-} from "../../utils/skipSegments/repository";
+} from "../../../utils/skipSegments/repository";
 import type {
   ActiveSkipSegment,
   SkipCategoryActions,
-} from "../../utils/skipSegments/types";
+} from "../../../utils/skipSegments/types";
 import {
   SKIP_TOAST_VARIANT,
   categoryLabel,
@@ -69,7 +69,7 @@ import {
   pickAutoSegment,
   prepareSegments,
   usableDuration,
-} from "./skipSegmentHelpers";
+} from "../skipSegmentHelpers";
 
 const SOURCE = "skipSegments/player";
 
