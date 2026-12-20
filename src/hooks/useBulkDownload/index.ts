@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
-import { getValidToken } from "../utils/apiClient";
-import { getEffectiveDownloadPath } from "../utils/downloadPath";
+import { getValidToken } from "../../utils/apiClient";
+import { getEffectiveDownloadPath } from "../../utils/downloadPath";
 import {
   classifyDownloadError,
   downloadErrorMessage,
   toDownloadProgressState,
   type DownloadErrorKind,
   type FileDownloadProgressEvent,
-} from "../utils/fileDownload";
+} from "../../utils/fileDownload";
 import {
   FOLDER_DOWNLOAD_CONCURRENCY,
   computeFolderProgress,
@@ -20,16 +20,16 @@ import {
   type FolderDownloadFile,
   type FolderProgress,
   type PlannedBulkFile,
-} from "../utils/folderDownload";
-import { createSemaphore } from "../utils/asyncLimit";
-import { captureError } from "../utils/errorLog";
-import { normalizeDriveResourceKey } from "../utils/driveTypes";
+} from "../../utils/folderDownload";
+import { createSemaphore } from "../../utils/asyncLimit";
+import { captureError } from "../../utils/errorLog";
+import { normalizeDriveResourceKey } from "../../utils/driveTypes";
 import {
   cancelTelegramDownload,
   isTelegramDriveItem,
   startTelegramDownload,
-} from "../utils/telegram";
-import type { DriveItem } from "../types";
+} from "../../utils/telegram";
+import type { DriveItem } from "../../types";
 import type { TFunction } from "i18next";
 
 // Selection-driven bulk download: "download exactly what is selected".

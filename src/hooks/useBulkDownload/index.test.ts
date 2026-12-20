@@ -2,18 +2,18 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
-import type { DriveItem } from "../types";
+import type { DriveItem } from "../../types";
 import { invoke } from "@tauri-apps/api/core";
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { join } from "@tauri-apps/api/path";
-import { getValidToken } from "../utils/apiClient";
+import { getValidToken } from "../../utils/apiClient";
 import {
   getEffectiveDownloadPath,
   getCustomDownloadPath,
-} from "../utils/downloadPath";
-import { useBulkDownload } from "./useBulkDownload";
-import type { FileDownloadProgressEvent } from "../utils/fileDownload";
-import en from "../locales/en/translation.json";
+} from "../../utils/downloadPath";
+import { useBulkDownload } from "./index";
+import type { FileDownloadProgressEvent } from "../../utils/fileDownload";
+import en from "../../locales/en/translation.json";
 
 const { MockChannel, startBehavior, listStub, metadataStub, metadataState } =
   vi.hoisted(() => {
@@ -62,20 +62,20 @@ vi.mock("@tauri-apps/api/path", () => ({
   join: vi.fn(),
 }));
 
-vi.mock("../utils/apiClient", () => ({
+vi.mock("../../utils/apiClient", () => ({
   getValidToken: vi.fn(),
   fetchWithAuth: vi.fn(),
 }));
 
-vi.mock("../utils/downloadPath", () => ({
+vi.mock("../../utils/downloadPath", () => ({
   getEffectiveDownloadPath: vi.fn(),
   getCustomDownloadPath: vi.fn(),
   setCustomDownloadPath: vi.fn(),
 }));
 
-vi.mock("../utils/drivePagination", async (importOriginal) => {
+vi.mock("../../utils/drivePagination", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("../utils/drivePagination")>();
+    await importOriginal<typeof import("../../utils/drivePagination")>();
   return {
     ...actual,
     listFolderAllEntries: vi.fn(
@@ -100,8 +100,8 @@ vi.mock("../utils/drivePagination", async (importOriginal) => {
   };
 });
 
-vi.mock("../utils/fileDownload", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../utils/fileDownload")>();
+vi.mock("../../utils/fileDownload", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../utils/fileDownload")>();
   return {
     ...actual,
     fetchMetadataBestEffort: vi.fn((fileId: string, signal?: AbortSignal) => {
@@ -109,7 +109,7 @@ vi.mock("../utils/fileDownload", async (importOriginal) => {
         // Same shape as the real best-effort read: an aborted GET resolves
         // with empty metadata instead of rejecting.
         return new Promise<{
-          metadata: import("../utils/fileDownload").DriveFileMetadata;
+          metadata: import("../../utils/fileDownload").DriveFileMetadata;
           fileGone: boolean;
         }>((resolve) => {
           signal?.addEventListener(
