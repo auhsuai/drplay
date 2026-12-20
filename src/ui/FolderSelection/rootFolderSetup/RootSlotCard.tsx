@@ -25,14 +25,12 @@ export function RootSlotCard({
   trailingAction,
 }: RootSlotCardProps) {
   // The outer container owns the background and the hover lift so the trailing
-  // action travels with the row as one unit. View mode is inert: no lift, no
-  // cursor, no click target.
-  const rowClass = `flex items-center rounded-xl bg-[#F8F9FA] dark:bg-[#202124] transition-all duration-300 ${
+  // action travels with the row as one unit. All variants lift like song cards;
+  // only dimming, cursor and click behavior differ (view mode stays inert).
+  const rowClass = `flex items-center rounded-xl bg-[#F8F9FA] dark:bg-[#202124] transition-all duration-300 active:scale-[0.98] hover:shadow-md hover:-translate-y-1 group ${
     disabled ? "opacity-50" : ""
   } ${
-    isEditable && !disabled
-      ? "hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:shadow-md hover:-translate-y-1 group"
-      : ""
+    isEditable && !disabled ? "hover:bg-gray-100 dark:hover:bg-[#2a2b2f]" : ""
   }`;
 
   const content = (

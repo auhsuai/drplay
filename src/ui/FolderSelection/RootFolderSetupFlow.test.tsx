@@ -377,7 +377,14 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(screen.queryByRole("button", { name: enText.cancel })).toBeNull();
 
     const row = screen.getAllByTestId("root-slot-row")[0] as HTMLElement;
-    expect(row.className).not.toContain("hover:-translate-y-1");
+    // View mode stays inert (no click/cursor/actions) but still lifts like a
+    // song card on hover.
+    expect(row.className).toContain("transition-all");
+    expect(row.className).toContain("duration-300");
+    expect(row.className).toContain("hover:shadow-md");
+    expect(row.className).toContain("hover:-translate-y-1");
+    expect(row.className).toContain("active:scale-[0.98]");
+    expect(row.className).toContain("group");
 
     fireEvent.click(screen.getByText("Root A"));
     expect(screen.queryByTestId("picker-stub")).toBeNull();
@@ -929,8 +936,11 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     enterEditMode();
 
     const row = rowContainer(1);
+    expect(row.className).toContain("transition-all");
+    expect(row.className).toContain("duration-300");
     expect(row.className).toContain("hover:-translate-y-1");
     expect(row.className).toContain("hover:shadow-md");
+    expect(row.className).toContain("active:scale-[0.98]");
     expect(row.className).toContain("group");
 
     const minus = removeButtons()[0] as HTMLElement;
@@ -997,7 +1007,7 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it("(26) unavailable sources are dimmed, labelled, have hover lift and ignore clicks/keys", () => {
+  it("(26) unavailable sources are dimmed, labelled, keep song-card hover lift and ignore clicks/keys", () => {
     useAuthStore.setState({ googleConnected: false, telegramConnected: false });
     renderFlow({ currentRoots: [{ id: "root-a", name: "Root A" }], onCancel });
     enterEditMode();
@@ -1008,7 +1018,12 @@ describe("RootFolderSetupFlow merged mode screen", () => {
       expect(card.getAttribute("aria-disabled")).toBe("true");
       expect(card.className).toContain("cursor-not-allowed");
       expect(card.className).toContain("opacity-50");
+      expect(card.className).toContain("transition-all");
+      expect(card.className).toContain("duration-300");
+      expect(card.className).toContain("hover:shadow-md");
       expect(card.className).toContain("group-hover:-translate-y-1");
+      expect(card.className).toContain("active:scale-[0.98]");
+      expect(card.parentElement?.className).toContain("group");
       expect(card.textContent).toContain(enSource.service_unavailable);
     }
 
@@ -1033,6 +1048,12 @@ describe("RootFolderSetupFlow merged mode screen", () => {
       const card = sourceCard(source);
       expect(card.getAttribute("aria-disabled")).toBeNull();
       expect(card.className).not.toContain("cursor-not-allowed");
+      expect(card.className).toContain("transition-all");
+      expect(card.className).toContain("duration-300");
+      expect(card.className).toContain("hover:shadow-md");
+      expect(card.className).toContain("group-hover:-translate-y-1");
+      expect(card.className).toContain("active:scale-[0.98]");
+      expect(card.parentElement?.className).toContain("group");
       expect(card.textContent).not.toContain(enSource.service_unavailable);
     }
 

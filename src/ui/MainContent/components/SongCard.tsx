@@ -352,7 +352,7 @@ export const SongCard = React.memo(
           <div
             className={
               needsLogin
-                ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} w-full bg-[#F8F9FA] dark:bg-[#202124]`
+                ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 bg-[#F8F9FA] dark:bg-[#202124]`
                 : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${cardStateClass(isFlashOn, isSelected, isCurrent)}`
             }
           >

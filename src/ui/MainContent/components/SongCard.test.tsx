@@ -2032,6 +2032,14 @@ describe("SongCard signed-out root rows", () => {
     expect(card.getAttribute("aria-disabled")).toBe("true");
     expect(card.className).toContain("cursor-not-allowed");
     expect(card.className).toContain("opacity-50");
+    expect(card.className).toContain("group");
+    // Dimming/cursor differ, but the hover lift is the same as any song card.
+    const inner = card.firstElementChild as HTMLElement;
+    expect(inner.className).toContain("transition-all");
+    expect(inner.className).toContain("duration-300");
+    expect(inner.className).toContain("hover:shadow-md");
+    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).toContain("active:scale-[0.98]");
     expect(view.getByText("Cộng đồng Hi-Res")).not.toBeNull();
     expect(view.getByText("drive.needs_login")).not.toBeNull();
     expect(view.queryByText("drive.folders")).toBeNull();
@@ -2062,6 +2070,13 @@ describe("SongCard signed-out root rows", () => {
     const view = within(container);
     const card = view.getByRole("button", { name: /Root A/ });
     expect(card.getAttribute("aria-disabled")).toBeNull();
+    expect(card.className).toContain("group");
+    const inner = card.firstElementChild as HTMLElement;
+    expect(inner.className).toContain("transition-all");
+    expect(inner.className).toContain("duration-300");
+    expect(inner.className).toContain("hover:shadow-md");
+    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).toContain("active:scale-[0.98]");
     expect(view.getByText("drive.folders")).not.toBeNull();
     fireEvent.click(card);
     expect(onOpenFolder).toHaveBeenCalledWith("root-google", "Root A");
