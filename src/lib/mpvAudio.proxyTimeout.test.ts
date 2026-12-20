@@ -171,6 +171,16 @@ describe("MpvAudioController — stream_proxy_start timeout (D8)", () => {
    * a wasted IPC round trip and a second lock contention against the startup the
    * reader was trying to join. This test is the guard against that returning.
    */
+  it("getProxyCapability returns the capability of the same memoized proxy start (characterization)", async () => {
+    await expect(ctrl.getProxyCapability()).resolves.toBe("test-capability");
+    await expect(ctrl.getProxyPort()).resolves.toBe(PROXY_PORT);
+
+    const starts = tauriMocks.invoke.mock.calls.filter(
+      (call) => (call as unknown as [string])[0] === "stream_proxy_start",
+    );
+    expect(starts).toHaveLength(1);
+  });
+
   it("concurrent port requests share ONE stream_proxy_start (the chapter read joins the player)", async () => {
     let resolveStart!: (info: { port: number; capability: string }) => void;
     tauriMocks.invoke.mockImplementation((command: string) => {

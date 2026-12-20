@@ -249,6 +249,58 @@ describe("MpvAudioController — stall reconciler (pinned-playhead self-heal)", 
     expect(errors).toEqual([]);
   });
 
+  it("(j) a rejected recovery reload is logged and the stalled track still exhausts to the bounded error (characterization)", async () => {
+    await ctrl.playTrack(trackA);
+    fireMpvEvent("file-loaded"); // the load completed — only the playhead is pinned
+    fireProperty("pause", false);
+    freezeTruth(true);
+    tauriMocks.invoke.mockImplementation(
+      (command: string, args?: { prop?: string; cmd?: string[] }) => {
+        if (command === "stream_proxy_start") {
+          return Promise.resolve({
+            port: PROXY_PORT,
+            capability: "test-capability",
+          });
+        }
+        if (command === "mpv_get_property") {
+          if (args?.prop === "time-pos")
+            return Promise.resolve(PINNED_TIME_POS);
+          if (args?.prop === "paused-for-cache") return Promise.resolve(true);
+          if (args?.prop === "demuxer-cache-state")
+            return Promise.resolve({
+              "seekable-ranges": [{ start: 0, end: 100 }],
+            });
+        }
+        if (command === "mpv_command") {
+          const cmd = args?.cmd ?? [];
+          if (cmd[0] === "loadfile") {
+            return Promise.reject(new Error("reload refused"));
+          }
+        }
+        return Promise.resolve(undefined);
+      },
+    );
+    vi.mocked(captureError).mockClear();
+
+    await vi.advanceTimersByTimeAsync(STALL_RECOVER_MS);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(vi.mocked(captureError)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        source: "MpvAudioController",
+        message: expect.stringContaining(
+          "stall-recovery-reload-failed: reload refused",
+        ) as unknown as string,
+      }),
+    );
+
+    await vi.advanceTimersByTimeAsync(2 * STALL_RECOVER_MS);
+    expect(errors).toEqual([
+      expect.objectContaining({ code: "network_interrupted" }),
+    ]);
+  });
+
   it("(i) playhead never started (time-pos 0) while cache downloads: grace -> recovery reloads -> bounded error, no silent download", async () => {
     await ctrl.playTrack(trackA);
     fireMpvEvent("file-loaded");

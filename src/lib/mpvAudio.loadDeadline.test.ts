@@ -560,4 +560,51 @@ describe("MpvAudioController — load-deadline supersede + resume (F8-1/F3-9)", 
     expect(mpvCommands()).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+  it("(F8-1) a newer track request supersedes a deadline restart's in-flight reload reply (characterization)", async () => {
+    await ctrl.playTrack(trackA);
+    tauriMocks.invoke.mockClear();
+    let releaseStaleLoad!: () => void;
+    let staleLoadHeld = false;
+    tauriMocks.invoke.mockImplementation(
+      (command: string, payload?: Record<string, unknown>) => {
+        if (command === "stream_proxy_start") {
+          return Promise.resolve({
+            port: PROXY_PORT,
+            capability: "test-capability",
+          });
+        }
+        if (command === "mpv_command") {
+          const cmd = (payload?.["cmd"] as string[] | undefined) ?? [];
+          if (
+            !staleLoadHeld &&
+            cmd[0] === "loadfile" &&
+            cmd[1] === `${PROXY_URL_PREFIX}A`
+          ) {
+            staleLoadHeld = true;
+            return new Promise<void>((resolve) => {
+              releaseStaleLoad = resolve;
+            });
+          }
+        }
+        return Promise.resolve(undefined);
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(LOADFILE_DEADLINE_MS);
+    await flushMicrotasks();
+    expect(staleLoadHeld).toBe(true);
+    tauriMocks.invoke.mockClear();
+
+    const switched = ctrl.playTrack(trackB);
+    await switched;
+    expect(ctrl.getCurrentTrackId()).toBe("B");
+
+    releaseStaleLoad();
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(ctrl.getCurrentTrackId()).toBe("B");
+    expect(errors).toEqual([]);
+  });
 });

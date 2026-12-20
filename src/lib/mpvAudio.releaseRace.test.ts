@@ -443,4 +443,79 @@ describe("MpvAudioController — release() vs in-flight start (lifecycle epoch)"
       expect.objectContaining({ level: "error" }),
     );
   });
+
+  it("C7: release() right after playTrack on a started engine aborts at the post-ensureStarted stale check (characterization)", async () => {
+    await bootEngine();
+    tauriMocks.invoke.mockClear();
+
+    const next = ctrl.playTrack(trackB);
+    ctrl.release();
+    await expect(next).resolves.toBeUndefined();
+
+    expect(commandNames()).toEqual(["mpv_shutdown"]);
+    expect(mpvCommands()).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  it("C8: release() while the proxy start reply is pending aborts before video/loadfile (characterization)", async () => {
+    const proxyGate = deferred<{ port: number; capability: string }>();
+    let proxyStarted = false;
+    const { play } = await startUntilSpawnPending();
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === "stream_proxy_start") {
+        proxyStarted = true;
+        return proxyGate.promise;
+      }
+      return Promise.resolve(undefined);
+    });
+    resolveNextSpawn();
+    await flushMicrotasks();
+    expect(proxyStarted).toBe(true);
+
+    ctrl.release();
+    proxyGate.resolve({ port: PROXY_PORT, capability: "test-capability" });
+    await expect(play).resolves.toBeUndefined();
+    await flushMicrotasks();
+
+    expect(
+      mpvCommands().some(
+        (cmd) =>
+          cmd[0] === "loadfile" ||
+          (cmd[0] === "set_property" && cmd[1] === "video"),
+      ),
+    ).toBe(false);
+    expect(errors).toEqual([]);
+  });
+
+  it("C9: release() while the per-load video property is in flight aborts before loadfile (characterization)", async () => {
+    await bootEngine();
+    const videoGate = signalGate();
+    let videoStarted = false;
+    tauriMocks.invoke.mockImplementation(
+      (command: string, args?: { cmd?: string[] }) => {
+        if (
+          command === "mpv_command" &&
+          args?.cmd?.[0] === "set_property" &&
+          args.cmd[1] === "video"
+        ) {
+          videoStarted = true;
+          return videoGate.promise;
+        }
+        return Promise.resolve(undefined);
+      },
+    );
+    tauriMocks.invoke.mockClear();
+
+    const next = ctrl.playTrack(trackB);
+    await flushMicrotasks();
+    expect(videoStarted).toBe(true);
+
+    ctrl.release();
+    videoGate.resolve();
+    await expect(next).resolves.toBeUndefined();
+    await flushMicrotasks();
+
+    expect(mpvCommands().some((cmd) => cmd[0] === "loadfile")).toBe(false);
+    expect(errors).toEqual([]);
+  });
 });

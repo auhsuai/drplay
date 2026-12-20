@@ -325,4 +325,25 @@ describe("MpvAudioController — awaitable shutdown for a UI reload", () => {
     expect(ctrl.activeTimerCount()).toBe(0);
     expect(ctrl.getCurrentTrackId()).toBeNull();
   });
+
+  it("release() during a pending reload shutdown does not issue a second mpv_shutdown (characterization)", async () => {
+    await ctrl.playTrack(trackA);
+    const gate = deferred<undefined>();
+    tauriMocks.invoke.mockClear();
+    tauriMocks.invoke.mockImplementation((command: string) =>
+      command === "mpv_shutdown" ? gate.promise : Promise.resolve(undefined),
+    );
+
+    const shutdown = ctrl.shutdownForReload();
+    await Promise.resolve();
+    expect(commandNames()).toEqual(["mpv_shutdown"]);
+
+    ctrl.release();
+    expect(commandNames()).toEqual(["mpv_shutdown"]);
+
+    gate.resolve(undefined);
+    await shutdown;
+    expect(liveListeners("mpv-property")).toBe(0);
+    expect(ctrl.getCurrentTrackId()).toBeNull();
+  });
 });
