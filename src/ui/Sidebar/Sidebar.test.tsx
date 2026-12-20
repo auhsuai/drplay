@@ -733,6 +733,62 @@ describe("Sidebar avatar fallback", () => {
   });
 });
 
+describe("Sidebar profile follows active account profile props", () => {
+  const googleProfile = {
+    name: "An Ng",
+    email: "an@example.com",
+    picture: "https://example.com/g.jpg",
+  };
+  const telegramProfile = {
+    name: "Nguyen Tan An",
+    email: "@nguyen_tan_an",
+    picture: "data:image/jpeg;base64,TG",
+  };
+
+  beforeEach(() => {
+    mocks.getPlaylists.mockResolvedValue([]);
+    mocks.getDriveStorageQuota.mockResolvedValue(makeQuota());
+    mocks.captureError.mockReset();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("renders the Google avatar/name/email and fires sign-out for the Google profile", () => {
+    const onLogout = vi.fn();
+    render(
+      <Sidebar {...baseProps({ userProfile: googleProfile, onLogout })} />,
+    );
+
+    const img = screen.getByAltText("Profile");
+    expect(img.getAttribute("src")).toBe(googleProfile.picture);
+    expect(screen.getByText("An Ng")).toBeTruthy();
+    expect(screen.getByText("an@example.com")).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle("Sign out"));
+    expect(onLogout).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the Telegram avatar/name/username and updates immediately when the profile prop switches", () => {
+    const { rerender } = render(
+      <Sidebar {...baseProps({ userProfile: googleProfile })} />,
+    );
+    expect(screen.getByAltText("Profile").getAttribute("src")).toBe(
+      googleProfile.picture,
+    );
+
+    rerender(<Sidebar {...baseProps({ userProfile: telegramProfile })} />);
+    expect(screen.getByAltText("Profile").getAttribute("src")).toBe(
+      telegramProfile.picture,
+    );
+    expect(screen.getByText("Nguyen Tan An")).toBeTruthy();
+    expect(screen.getByText("@nguyen_tan_an")).toBeTruthy();
+    expect(screen.queryByText("An Ng")).toBeNull();
+  });
+});
+
 describe("Sidebar playlist row + button alignment", () => {
   afterEach(() => {
     cleanup();

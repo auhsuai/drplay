@@ -38,3 +38,32 @@ export function telegramProfileToUserProfile(
     picture: profile.avatarDataUrl ?? "",
   };
 }
+
+/**
+ * Display profile for the active library account (Google email or
+ * `telegram:<id>`). Falls back to the primary display profile while the active
+ * source's profile is not loaded yet (or when there is no active account).
+ */
+export function deriveActiveUserProfile({
+  activeAccountId,
+  googleConnected,
+  googleProfile,
+  telegramConnected,
+  telegramProfile,
+  fallbackProfile,
+}: {
+  activeAccountId: string | null;
+  googleConnected: boolean;
+  googleProfile: UserProfile | null;
+  telegramConnected: boolean;
+  telegramProfile: TelegramProfile | null;
+  fallbackProfile: UserProfile | null;
+}): UserProfile | null {
+  if (isTelegramAccountId(activeAccountId)) {
+    return telegramConnected && telegramProfile
+      ? telegramProfileToUserProfile(telegramProfile)
+      : fallbackProfile;
+  }
+  if (googleConnected && googleProfile) return googleProfile;
+  return fallbackProfile;
+}

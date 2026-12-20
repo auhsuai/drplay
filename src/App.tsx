@@ -22,7 +22,10 @@ import "./App.css";
 
 import { db } from "./db/db";
 import { clearSessionState } from "./utils/sessionCleanup";
-import { isTelegramAccountId } from "./utils/accountIds";
+import {
+  deriveActiveUserProfile,
+  isTelegramAccountId,
+} from "./utils/accountIds";
 import {
   loadSidebarOpenState,
   saveSidebarOpenState,
@@ -106,6 +109,10 @@ function App() {
     isAuthHydrated,
     accessToken,
     userProfile,
+    googleConnected,
+    googleProfile,
+    telegramConnected,
+    telegramProfile,
     activeAccountId,
     connectGoogleAccount,
     connectTelegramSuccess,
@@ -147,6 +154,43 @@ function App() {
   // without opening the Drive folder picker).
   const googleDriveEnabled =
     accessToken !== null && !isTelegramAccountId(activeAccountId);
+
+  // Sidebar bottom profile follows the active library account, not the
+  // primary (first-connected) display profile.
+  const activeUserProfile = deriveActiveUserProfile({
+    activeAccountId,
+    googleConnected,
+    googleProfile,
+    telegramConnected,
+    telegramProfile,
+    fallbackProfile: userProfile,
+  });
+
+  // Sidebar sign-out acts on the active account only, reusing the per-source
+  // disconnect handlers from Settings (single-source Google falls back to full
+  // logout inside disconnectGoogle).
+  const handleSignOutActiveAccount = useCallback(() => {
+    if (isTelegramAccountId(activeAccountId)) {
+      void disconnectTelegram();
+      return;
+    }
+    if (googleConnected) {
+      void disconnectGoogle();
+      return;
+    }
+    if (telegramConnected) {
+      void disconnectTelegram();
+      return;
+    }
+    void handleLogout();
+  }, [
+    activeAccountId,
+    googleConnected,
+    telegramConnected,
+    disconnectGoogle,
+    disconnectTelegram,
+    handleLogout,
+  ]);
 
   // In-memory metadata caches are keyed by bare fileId; drop them on active
   // account switch so another account cannot read the previous account's mem
@@ -621,11 +665,8 @@ function App() {
         showFolderSelection={showFolderSelection}
         activeTab={activeTab}
         onTabChange={handleTabChange}
-        userProfile={userProfile}
-        onLogout={() => {
-          // Fire-and-forget: useAuth's handleLogout handles its own errors.
-          void handleLogout();
-        }}
+        userProfile={activeUserProfile}
+        onLogout={handleSignOutActiveAccount}
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => {
           const nextOpen = !isSidebarOpen;

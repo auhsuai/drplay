@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { loadMinimizeToTrayState } from "./App";
+import type { TabKey } from "./types";
 import {
   TABS,
   VIRTUAL_ROOT_ID,
@@ -41,13 +49,30 @@ const mocks = vi.hoisted(() => {
     accessTokenOverride: undefined as string | null | undefined,
     primaryProvider: null as "google" | "telegram" | null,
     activeAccountId: null as string | null,
+    googleConnected: true,
+    googleProfile: null as {
+      name: string;
+      email: string;
+      picture: string;
+    } | null,
     telegramConnected: false,
+    telegramProfile: null as {
+      id: number;
+      firstName: string | null;
+      lastName: string | null;
+      fullName: string;
+      username: string | null;
+      avatarDataUrl: string | null;
+    } | null,
     userProfile: {
       name: "Test User",
       email: "test@example.com",
       picture: "",
     } as { name: string; email: string; picture: string } | null,
   };
+  const disconnectGoogle = vi.fn(() => Promise.resolve());
+  const disconnectTelegram = vi.fn(() => Promise.resolve());
+  const handleLogout = vi.fn(() => Promise.resolve());
   // Mutable drive values so the gate-hydration tests can flip them between
   // renders (defaults keep every pre-existing test on the old happy path).
   const driveState = {
@@ -87,6 +112,7 @@ const mocks = vi.hoisted(() => {
     sidebarProps: {
       value: null as null | {
         onTabChange: (tab: unknown) => void;
+        onLogout?: () => void;
         userProfile?: {
           name: string;
           email: string;
@@ -95,6 +121,9 @@ const mocks = vi.hoisted(() => {
       },
     },
     setRootFolders,
+    disconnectGoogle,
+    disconnectTelegram,
+    handleLogout,
     invoke: vi.fn(() => Promise.resolve(undefined)),
     useAuth: vi.fn((onLogoutExt?: () => void) => {
       lastLogoutExt.value = onLogoutExt ?? null;
@@ -110,18 +139,18 @@ const mocks = vi.hoisted(() => {
         // Mirrors real useAuth: logout clears the access token, login restores it.
         accessToken,
         userProfile: authState.userProfile,
-        googleConnected: accessToken !== null,
-        googleProfile: null,
+        googleConnected: accessToken !== null && authState.googleConnected,
+        googleProfile: authState.googleProfile,
         telegramAvailable: false,
         telegramConnected: authState.telegramConnected,
-        telegramProfile: null,
+        telegramProfile: authState.telegramProfile,
         primaryProvider: authState.primaryProvider,
         activeAccountId: authState.activeAccountId,
         handleLoginSuccess: vi.fn(),
-        handleLogout: vi.fn(),
+        handleLogout,
         connectTelegramSuccess: vi.fn(),
-        disconnectGoogle: vi.fn(() => Promise.resolve()),
-        disconnectTelegram: vi.fn(() => Promise.resolve()),
+        disconnectGoogle,
+        disconnectTelegram,
         switchActiveAccount: vi.fn(() => true),
         connectGoogleAccount: vi.fn(() => Promise.resolve(null)),
       };
@@ -212,17 +241,36 @@ vi.mock("./hooks/useLocateFile", () => ({
 }));
 vi.mock("./store/driveStore", () => ({ useDriveStore: mocks.useDriveStore }));
 
-// Sidebar stub captures the live onTabChange prop so tests can switch tabs
-// exactly like a real click.
-vi.mock("./ui/Sidebar/Sidebar", () => ({
-  Sidebar: (props: {
-    onTabChange: (tab: unknown) => void;
-    userProfile?: { name: string; email: string; picture: string } | null;
-  }) => {
-    mocks.sidebarProps.value = props;
-    return <div data-testid="sidebar-stub" />;
-  },
-}));
+// Sidebar stub captures the live props so tests can switch tabs like a real
+// click and renders the real bottom profile section for profile assertions.
+vi.mock("./ui/Sidebar/Sidebar", async () => {
+  const { UserProfileSection } =
+    await import("./ui/Sidebar/UserProfileSection");
+  return {
+    Sidebar: (props: {
+      onTabChange: (tab: unknown) => void;
+      activeTab: TabKey;
+      isSidebarOpen: boolean;
+      userProfile?: { name: string; email: string; picture: string } | null;
+      onLogout?: () => void;
+    }) => {
+      mocks.sidebarProps.value = props;
+      return (
+        <div data-testid="sidebar-stub">
+          <UserProfileSection
+            userProfile={props.userProfile}
+            onLogout={props.onLogout}
+            isSidebarOpen={props.isSidebarOpen}
+            activeTab={props.activeTab}
+            onTabChange={(tab) => {
+              props.onTabChange(tab);
+            }}
+          />
+        </div>
+      );
+    },
+  };
+});
 vi.mock("./ui/NowPlaying/NowPlayingView", () => ({
   NowPlayingView: () => null,
 }));
@@ -615,7 +663,10 @@ describe("Telegram-only session shell (Slice 3A, slice 2 QA B1)", () => {
     mocks.authState.accessTokenOverride = undefined;
     mocks.authState.primaryProvider = null;
     mocks.authState.activeAccountId = null;
+    mocks.authState.googleConnected = true;
+    mocks.authState.googleProfile = null;
     mocks.authState.telegramConnected = false;
+    mocks.authState.telegramProfile = null;
     mocks.authState.userProfile = {
       name: defaultUserProfile.name,
       email: defaultUserProfile.email,
@@ -679,6 +730,133 @@ describe("Telegram-only session shell (Slice 3A, slice 2 QA B1)", () => {
       email: "@an",
       picture: "",
     });
+  });
+});
+
+describe("Sidebar profile follows the active library account", () => {
+  const googleProfile = {
+    name: "An Ng",
+    email: "an@example.com",
+    picture: "https://example.com/g.jpg",
+  };
+  const telegramProfile = {
+    id: 42,
+    firstName: "Nguyen Tan",
+    lastName: "An",
+    fullName: "Nguyen Tan An",
+    username: "nguyen_tan_an",
+    avatarDataUrl: "data:image/jpeg;base64,TG",
+  };
+  const telegramUserProfile = {
+    name: "Nguyen Tan An",
+    email: "@nguyen_tan_an",
+    picture: "data:image/jpeg;base64,TG",
+  };
+
+  function setBothSourcesActive(activeAccountId: string): void {
+    mocks.authState.isLoggedIn = true;
+    mocks.authState.isAuthHydrated = true;
+    mocks.authState.accessTokenOverride = "tok";
+    mocks.authState.primaryProvider = "google";
+    mocks.authState.activeAccountId = activeAccountId;
+    mocks.authState.googleConnected = true;
+    mocks.authState.googleProfile = googleProfile;
+    mocks.authState.telegramConnected = true;
+    mocks.authState.telegramProfile = telegramProfile;
+    // Primary display profile stays Google even when Telegram is active.
+    mocks.authState.userProfile = googleProfile;
+  }
+
+  beforeEach(() => {
+    mocks.disconnectGoogle.mockClear();
+    mocks.disconnectTelegram.mockClear();
+    mocks.handleLogout.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    mocks.authState.isLoggedIn = true;
+    mocks.authState.isAuthHydrated = true;
+    mocks.authState.accessTokenOverride = undefined;
+    mocks.authState.primaryProvider = null;
+    mocks.authState.activeAccountId = null;
+    mocks.authState.googleConnected = true;
+    mocks.authState.googleProfile = null;
+    mocks.authState.telegramConnected = false;
+    mocks.authState.telegramProfile = null;
+    mocks.authState.userProfile = {
+      name: defaultUserProfile.name,
+      email: defaultUserProfile.email,
+      picture: defaultUserProfile.picture,
+    };
+  });
+
+  it("shows the Google profile and signs out only Google when Google is active", () => {
+    setBothSourcesActive("an@example.com");
+    render(<App />);
+
+    expect(mocks.sidebarProps.value?.userProfile).toEqual(googleProfile);
+    expect(screen.getByAltText("common.profile_alt").getAttribute("src")).toBe(
+      googleProfile.picture,
+    );
+    expect(screen.getByText("An Ng")).toBeTruthy();
+    expect(screen.getByText("an@example.com")).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle("sidebar.log_out"));
+    expect(mocks.disconnectGoogle).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectTelegram).not.toHaveBeenCalled();
+    expect(mocks.handleLogout).not.toHaveBeenCalled();
+  });
+
+  it("shows the Telegram profile and signs out only Telegram when Telegram is active", () => {
+    setBothSourcesActive("telegram:42");
+    render(<App />);
+
+    expect(mocks.sidebarProps.value?.userProfile).toEqual(telegramUserProfile);
+    expect(screen.getByAltText("common.profile_alt").getAttribute("src")).toBe(
+      telegramUserProfile.picture,
+    );
+    expect(screen.getByText("Nguyen Tan An")).toBeTruthy();
+    expect(screen.getByText("@nguyen_tan_an")).toBeTruthy();
+    expect(screen.queryByText("An Ng")).toBeNull();
+
+    fireEvent.click(screen.getByTitle("sidebar.log_out"));
+    expect(mocks.disconnectTelegram).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectGoogle).not.toHaveBeenCalled();
+    expect(mocks.handleLogout).not.toHaveBeenCalled();
+  });
+
+  it("updates the profile and sign-out target immediately when the active library switches", () => {
+    setBothSourcesActive("an@example.com");
+    const { rerender } = render(<App />);
+    expect(mocks.sidebarProps.value?.userProfile).toEqual(googleProfile);
+    const profileText = screen.getByText("An Ng");
+    expect(profileText).toBeTruthy();
+
+    mocks.authState.activeAccountId = "telegram:42";
+    act(() => {
+      rerender(<App />);
+    });
+    expect(mocks.sidebarProps.value?.userProfile).toEqual(telegramUserProfile);
+    // Same mounted sidebar node updated in place — no reload/remount.
+    expect(screen.getByText("Nguyen Tan An")).toBe(profileText);
+    expect(screen.getByText("@nguyen_tan_an")).toBeTruthy();
+    expect(screen.queryByText("An Ng")).toBeNull();
+    expect(screen.getByAltText("common.profile_alt").getAttribute("src")).toBe(
+      telegramUserProfile.picture,
+    );
+
+    fireEvent.click(screen.getByTitle("sidebar.log_out"));
+    expect(mocks.disconnectTelegram).toHaveBeenCalledTimes(1);
+    expect(mocks.disconnectGoogle).not.toHaveBeenCalled();
+
+    mocks.authState.activeAccountId = "an@example.com";
+    act(() => {
+      rerender(<App />);
+    });
+    expect(mocks.sidebarProps.value?.userProfile).toEqual(googleProfile);
+    expect(screen.getByText("An Ng")).toBe(profileText);
+    expect(screen.getByText("an@example.com")).toBeTruthy();
   });
 });
 
