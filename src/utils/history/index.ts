@@ -9,14 +9,23 @@ import { isRealCacheEntry } from "../metadata/pipelineHelpers";
 import { getActiveAccountId } from "../activeAccount";
 import { trackIdentityKey } from "../trackIdentity";
 import type { RootSource } from "../rootFolders";
+import {
+  FOLDER_VISIT_CAP,
+  HEAVY_ROTATION_LIMIT,
+  HISTORY_MODULE,
+  MOST_VISITED_FOLDERS_LIMIT,
+  PLAY_COUNT_CAP,
+  RANDOM_DISCOVERIES_LIMIT,
+  RECENT_CAP,
+} from "./constants";
+import type { FolderVisitEntry, RecentPlayedEntry, WatchPosition } from "./types";
 
-const RECENT_CAP = 1000;
-const PLAY_COUNT_CAP = 1000;
-const FOLDER_VISIT_CAP = 1000;
-const HEAVY_ROTATION_LIMIT = 10;
-const RANDOM_DISCOVERIES_LIMIT = 12;
-const MOST_VISITED_FOLDERS_LIMIT = 4;
-const HISTORY_MODULE = "history";
+export type {
+  FolderVisitEntry,
+  PlayCountEntry,
+  RecentPlayedEntry,
+  WatchPosition,
+} from "./types";
 
 function classifyHistoryError(err: unknown): string {
   const name = err instanceof Error ? err.name : "unknown";
@@ -32,38 +41,6 @@ async function logHistoryError(label: string, err: unknown): Promise<void> {
     source: HISTORY_MODULE,
     message: `${label}: ${classifyHistoryError(err)}`,
   });
-}
-
-export interface PlayCountEntry {
-  track: Track;
-  count: number;
-}
-
-export interface FolderVisitEntry {
-  id: string;
-  name: string;
-  count: number;
-  lastVisited: number;
-}
-
-/**
- * A recently-played track plus the timestamp of its last play (epoch ms).
- * `viewDate` feeds FullRecentView's real-date sorting/display; it is the
- * RecentTrackRow.createdAt that getRecentlyPlayed() discards when mapping
- * rows down to bare Tracks.
- */
-export interface RecentPlayedEntry {
-  track: Track;
-  createdAt: number;
-  /**
-   * Last flushed playhead (seconds) for this file, and the duration at that
-   * same flush — the Recent Files card draws its top watch bar from the ratio.
-   * Absent until the tracker has written one (or for rows older than the
-   * feature). View-only: `recentView.toPlaybackTrack` strips both before a
-   * track reaches the queue.
-   */
-  watchPosition?: number | undefined;
-  watchDuration?: number | undefined;
 }
 
 /**
@@ -217,16 +194,6 @@ export async function recordWatchPosition(
     // A failed write must never break playback — log with context and move on.
     await logHistoryError("recordWatchPosition-failed", e);
   }
-}
-
-/**
- * The stored playhead of one file, as the library views feed into the card's
- * top watch bar: the position (seconds) at the last flush and the duration at
- * that same flush.
- */
-export interface WatchPosition {
-  watchPosition: number;
-  watchDuration: number;
 }
 
 /**
