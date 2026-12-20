@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::download::{receive_asset, AssetTransport, ExpectedAsset};
+use super::download::{receive_asset, AssetTransport};
 use super::error::FallbackError;
 use super::extract::{extract_engine_exe, ExtractLimits};
 use super::metadata;
@@ -70,24 +70,9 @@ impl Drop for StagingDirGuard {
     }
 }
 
-/// Install options: the expected asset digest/size and the size window.
-///
-/// Production MUST use [`InstallOptions::pinned`]. The fields exist so tests can
-/// drive the whole pipeline with a small synthetic archive; they are NOT a
-/// policy seam and must never be exposed to the frontend. Loosening `expected`
-/// would bypass the integrity check, and loosening `limits` would accept a stub
-/// binary.
-#[derive(Debug, Clone, Copy)]
-pub struct InstallOptions {
-    pub expected: ExpectedAsset,
-    pub limits: ExtractLimits,
-}
+mod types;
 
-impl InstallOptions {
-    pub const fn pinned() -> Self {
-        Self { expected: ExpectedAsset::pinned(), limits: ExtractLimits::pinned() }
-    }
-}
+pub use types::InstallOptions;
 
 /// Installs the fallback engine for `app`, reporting progress through
 /// `on_progress`.
@@ -460,6 +445,7 @@ fn describe_io(action: &str, err: &std::io::Error) -> String {
 mod tests {
     use super::*;
     use crate::playback_runtime::test_support::{temp_scope_dir, StubTransport, SLOT_LOCK};
+    use crate::playback_runtime::download::ExpectedAsset;
 
     fn no_progress(_: FallbackProgress) {}
 
