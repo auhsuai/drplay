@@ -48,7 +48,7 @@
       "sign_up_required": "Số này cần được đăng ký trong ứng dụng Telegram chính thức trước.",
       "restart_required": "Phiên đăng nhập đã hết hạn. Nhập lại số điện thoại.",
       "server_error": "Telegram trả về lỗi không mong muốn. Vui lòng thử lại.",
-      "not_configured": "Bản dựng này không hỗ trợ đăng nhập bằng Telegram.",
+      "not_configured": "Thông tin đăng nhập Telegram chưa được cấu hình trong bản dựng này.",
       "io_error": "Không thể lưu dữ liệu Telegram trên thiết bị. Vui lòng thử lại.",
       "generic": "Đã xảy ra lỗi. Vui lòng thử lại."
     }

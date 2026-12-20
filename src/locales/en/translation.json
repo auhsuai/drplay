@@ -48,7 +48,7 @@
       "sign_up_required": "This number needs to be signed up in the official Telegram app first.",
       "restart_required": "The sign-in session expired. Enter your phone number again.",
       "server_error": "Telegram returned an unexpected error. Please try again.",
-      "not_configured": "Telegram sign-in isn't available in this build.",
+      "not_configured": "Telegram credentials are not configured in this build.",
       "io_error": "Couldn't save Telegram data on this device. Please try again.",
       "generic": "Something went wrong. Please try again."
     }
