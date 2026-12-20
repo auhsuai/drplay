@@ -1,25 +1,28 @@
 import { useEffect, useRef, useState } from "react";
-import type { Clip, Edl } from "../../audioEditor/edl";
+import type { Clip, Edl } from "../../../audioEditor/edl";
 import {
   pixelToFrameInView,
   zoomFramesPerPixelByFactor,
   type Frame,
   type FrameTimelineView,
-} from "../../audioEditor/timeline";
+} from "../../../audioEditor/timeline";
 import {
   choosePeakLevel,
   sourceFrameForTimelineFrame,
-} from "../../audioEditor/waveform";
-import { AUDIO_EDITOR_COLORS } from "../../audioEditor/theme";
-import { decodePeaks } from "../../audioEditor/peaks";
+} from "../../../audioEditor/waveform";
+import { AUDIO_EDITOR_COLORS } from "../../../audioEditor/theme";
+import { decodePeaks } from "../../../audioEditor/peaks";
 import {
   base64ToBytes,
   bytesToFloat32,
   pcmWindow,
   peaksRange,
   setViewPins,
-} from "../../audioEditor/native";
-import { collectSnapCandidates, snapFrameInView } from "../../audioEditor/snap";
+} from "../../../audioEditor/native";
+import {
+  collectSnapCandidates,
+  snapFrameInView,
+} from "../../../audioEditor/snap";
 import {
   clipSpeedPercent,
   formatSpeedPercentValue,
@@ -31,8 +34,8 @@ import {
   toggleClipSelection,
   trimClipEdge,
   type EditTransform,
-} from "../../audioEditor/editing";
-import { captureError } from "../../utils/errorLog";
+} from "../../../audioEditor/editing";
+import { captureError } from "../../../utils/errorLog";
 import {
   drawClipLayer,
   drawPlayheadLayer,
@@ -45,7 +48,7 @@ import {
   type SourceRuntimeInfo,
   type StretchBadgeBounds,
   type WaveformCaches,
-} from "./waveformDrawing";
+} from "../waveformDrawing";
 
 export interface WaveformSelection {
   startFrame: Frame;
