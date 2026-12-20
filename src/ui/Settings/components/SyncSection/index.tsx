@@ -11,20 +11,20 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { ConfirmDialog } from "../../components/ConfirmDialog";
-import { OptionDropdown } from "../../components/OptionDropdown";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
+import { OptionDropdown } from "../../../components/OptionDropdown";
 import {
   SETTINGS_GROUP_CLASS,
   SETTINGS_GROUP_DESCRIPTION_CLASS,
   SETTINGS_ROW_CLASS,
   SWITCH_TRACK_CLASS,
   SettingsGroupHeader,
-} from "./SettingsGroupHeader";
-import { useAccountSyncState } from "../../../hooks/useAccountSyncState";
-import type enTranslation from "../../../locales/en/translation.json";
-import { captureError } from "../../../utils/errorLog";
-import { getActiveAccountId } from "../../../utils/activeAccount";
-import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
+} from "../SettingsGroupHeader";
+import { useAccountSyncState } from "../../../../hooks/useAccountSyncState";
+import type enTranslation from "../../../../locales/en/translation.json";
+import { captureError } from "../../../../utils/errorLog";
+import { getActiveAccountId } from "../../../../utils/activeAccount";
+import { showErrorToast, showSuccessToast } from "../../../../utils/simpleToast";
 import {
   getSyncMode,
   isSyncCategoryEnabled,
@@ -33,17 +33,17 @@ import {
   setSyncEnabled,
   setSyncMode,
   subscribeSyncEnabled,
-} from "../../../utils/sync/syncSettings";
-import type { SyncCategory } from "../../../utils/sync/syncSettings";
-import type { SyncResultKind } from "../../../utils/sync/syncState";
+} from "../../../../utils/sync/syncSettings";
+import type { SyncCategory } from "../../../../utils/sync/syncSettings";
+import type { SyncResultKind } from "../../../../utils/sync/syncState";
 import {
   applySyncImport,
   buildSyncExport,
   parseImportFile,
   planSyncImport,
   saveTextFile,
-} from "../../../utils/sync/syncTransfer";
-import type { SyncImportPlan } from "../../../utils/sync/syncTransfer";
+} from "../../../../utils/sync/syncTransfer";
+import type { SyncImportPlan } from "../../../../utils/sync/syncTransfer";
 
 /**
  * A `settings.*` copy key derived from the shipped `en` resources.

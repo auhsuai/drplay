@@ -13,7 +13,7 @@ import {
 
 // The panel reports export/import through the app toast; asserting the toast is
 // the user-visible contract, and a real DOM toast would outlive the test.
-vi.mock("../../../utils/simpleToast", () => ({
+vi.mock("../../../../utils/simpleToast", () => ({
   showSuccessToast: vi.fn(),
   showErrorToast: vi.fn(),
 }));
@@ -30,17 +30,17 @@ const { saveMock, writeFileMock } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: saveMock }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeFile: writeFileMock }));
 
-import en from "../../../locales/en/translation.json";
+import en from "../../../../locales/en/translation.json";
 // Aliased: the bare name `vi` is vitest's own export in this file.
-import viTranslation from "../../../locales/vi/translation.json";
-import { db } from "../../../db/db";
-import type { AccountSyncState } from "../../../hooks/useAccountSyncState";
-import type { SyncResultKind } from "../../../utils/sync/syncState";
-import { readDirtyFlags } from "../../../utils/sync/syncState";
-import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
-import { ACCESS_TOKEN_KEY, USER_EMAIL_KEY } from "../../../utils/storageKeys";
-import { THEME_STORAGE_KEY } from "../../../utils/themeKeys";
-import { SyncSection } from "./SyncSection";
+import viTranslation from "../../../../locales/vi/translation.json";
+import { db } from "../../../../db/db";
+import type { AccountSyncState } from "../../../../hooks/useAccountSyncState";
+import type { SyncResultKind } from "../../../../utils/sync/syncState";
+import { readDirtyFlags } from "../../../../utils/sync/syncState";
+import { showErrorToast, showSuccessToast } from "../../../../utils/simpleToast";
+import { ACCESS_TOKEN_KEY, USER_EMAIL_KEY } from "../../../../utils/storageKeys";
+import { THEME_STORAGE_KEY } from "../../../../utils/themeKeys";
+import { SyncSection } from "./index";
 
 // react-i18next has no initialized instance in the node test env, so the hook is
 // stubbed: every key resolves against the SHIPPED en resources, which is what
@@ -85,7 +85,7 @@ const hookState = vi.hoisted(() => ({
   current: null as AccountSyncState | null,
 }));
 
-vi.mock("../../../hooks/useAccountSyncState", () => ({
+vi.mock("../../../../hooks/useAccountSyncState", () => ({
   useAccountSyncState: () => hookState.current,
 }));
 
