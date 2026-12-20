@@ -235,19 +235,6 @@ export function TelegramLoginDialog({
     };
   }, [open, resendIn, floodIn]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      handleClose();
-    };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown, true);
-    };
-  }, [open, handleClose]);
-
   if (!open) return null;
 
   const beginOp = () => {
@@ -436,9 +423,6 @@ export function TelegramLoginDialog({
     <div
       className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
       role="presentation"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) handleClose();
-      }}
     >
       <div
         role="dialog"

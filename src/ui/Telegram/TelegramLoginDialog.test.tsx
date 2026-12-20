@@ -594,16 +594,134 @@ describe("TelegramLoginDialog", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("Escape closes and cancels the active flow", async () => {
+  it("backdrop click does not close or reset the dialog on any step", async () => {
     requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 0 }));
+    signInMock.mockResolvedValueOnce({
+      status: "password_required",
+      hint: null,
+    });
     const { onClose } = renderDialog();
-    await submitPhone();
+    const backdrop = () => {
+      const dialog = screen.getByRole("dialog");
+      return dialog.parentElement as HTMLElement;
+    };
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    fireEvent.click(backdrop());
+    fireEvent.click(screen.getByRole("dialog"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Phone number")).toHaveValue("912345678");
 
-    expect(cancelMock).toHaveBeenCalledWith("flow-1");
-    expect(onClose).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Login code");
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(backdrop());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(cancelMock).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Login code")).toHaveValue("12345");
+
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByLabelText("Password");
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "sec ret" },
+    });
+    fireEvent.click(backdrop());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(cancelMock).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Password")).toHaveValue("sec ret");
   });
+
+  it("Escape does not close or cancel the dialog on any step", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 0 }));
+    signInMock.mockResolvedValueOnce({
+      status: "password_required",
+      hint: null,
+    });
+    const { onClose } = renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Phone number")).toHaveValue("912345678");
+
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Login code");
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(cancelMock).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Login code")).toHaveValue("12345");
+
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByLabelText("Password");
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "secret" },
+    });
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(cancelMock).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Password")).toHaveValue("secret");
+  });
+
+  async function renderAtStep(step: "phone" | "code" | "password") {
+    requestCodeMock.mockResolvedValueOnce(meta({ timeoutSecs: 0 }));
+    if (step !== "phone") {
+      signInMock.mockResolvedValueOnce({
+        status: "password_required",
+        hint: null,
+      });
+    }
+    const { onClose } = renderDialog();
+    if (step === "phone") return { onClose };
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Login code");
+    if (step === "code") return { onClose };
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await screen.findByLabelText("Password");
+    return { onClose };
+  }
+
+  it.each(["phone", "code", "password"] as const)(
+    "X button closes the dialog on the %s step",
+    async (step) => {
+      const { onClose } = await renderAtStep(step);
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      if (step === "phone") {
+        expect(cancelMock).not.toHaveBeenCalled();
+      } else {
+        expect(cancelMock).toHaveBeenCalledWith("flow-1");
+      }
+    },
+  );
+
+  it.each(["phone", "code", "password"] as const)(
+    "Cancel closes the dialog on the %s step",
+    async (step) => {
+      const { onClose } = await renderAtStep(step);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(onClose).toHaveBeenCalledTimes(1);
+      if (step === "phone") {
+        expect(cancelMock).not.toHaveBeenCalled();
+      } else {
+        expect(cancelMock).toHaveBeenCalledWith("flow-1");
+      }
+    },
+  );
 
   it("shows a clear message on network errors", async () => {
     requestCodeMock.mockRejectedValueOnce(
