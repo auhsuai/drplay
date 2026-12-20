@@ -517,8 +517,8 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
     ).toBe(true);
   });
 
-  it("verifies all 5 roots and preserves their order", async () => {
-    const ids = ["r1", "r2", "r3", "r4", "r5"];
+  it("verifies all 20 roots and preserves their order", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `r${String(i + 1)}`);
     mockedGetAppConfig.mockResolvedValue(
       foundConfig({
         rootFolderId: "r1",
@@ -532,18 +532,40 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
     renderHook(() => useDrive(true, "tok1"));
 
     await waitFor(() => {
-      expect(useDriveStore.getState().rootFolders).toHaveLength(5);
+      expect(useDriveStore.getState().rootFolders).toHaveLength(20);
     });
     expect(useDriveStore.getState().rootFolders).toEqual(
       ids.map((id) => ({ id, name: `New ${id}` })),
     );
-    expect(mockedFetchWithAuth).toHaveBeenCalledTimes(5);
+    expect(mockedFetchWithAuth).toHaveBeenCalledTimes(20);
+  });
+
+  it("verifies all 20 local roots when the remote config is absent", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `r${String(i + 1)}`);
+    seedLocalRoots(
+      ids.map((id) => ({ id, name: `Old ${id}` })),
+      "r1",
+    );
+    mockedGetAppConfig.mockResolvedValue(missingConfig());
+    mockVerifyByRootId(
+      Object.fromEntries(ids.map((id) => [id, okFolderResponse(`New ${id}`)])),
+    );
+
+    renderHook(() => useDrive(true, "tok1"));
+
+    await waitFor(() => {
+      expect(useDriveStore.getState().rootFolders).toHaveLength(20);
+    });
+    expect(useDriveStore.getState().rootFolders).toEqual(
+      ids.map((id) => ({ id, name: `New ${id}` })),
+    );
+    expect(mockedFetchWithAuth).toHaveBeenCalledTimes(20);
   });
 
   it.each([
     [
-      "6 entries",
-      Array.from({ length: 6 }, (_, i) => ({
+      "21 entries",
+      Array.from({ length: 21 }, (_, i) => ({
         id: `r${String(i)}`,
         name: `R${String(i)}`,
       })),
@@ -595,6 +617,35 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
       );
     },
   );
+
+  it("falls back to the single local root when the local root list has 21 roots", async () => {
+    seedLocalRoots(
+      Array.from({ length: 21 }, (_, i) => ({
+        id: `r${String(i)}`,
+        name: `R${String(i)}`,
+      })),
+      "r0",
+    );
+    mockedGetAppConfig.mockResolvedValue(missingConfig());
+    mockVerifyByRootId({ r0: okFolderResponse("Real R0") });
+
+    renderHook(() => useDrive(true, "tok1"));
+
+    await waitFor(() => {
+      expect(useDriveStore.getState().rootFolders).toEqual([
+        { id: "r0", name: "Real R0" },
+      ]);
+    });
+    expect(mockedFetchWithAuth).toHaveBeenCalledTimes(1);
+    expect(mockedCaptureError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        message: expect.stringContaining(
+          "root-folders-parse",
+        ) as unknown as string,
+      }),
+    );
+  });
 
   it("falls back to the single local root when the local root list JSON is corrupt", async () => {
     localStorage.setItem(ROOT_FOLDERS_KEY, "{not-json");

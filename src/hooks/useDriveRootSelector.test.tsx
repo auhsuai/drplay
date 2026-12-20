@@ -220,9 +220,11 @@ describe("commitRootFolders - multiple roots", () => {
     );
   });
 
-  it("accepts exactly 5 roots", async () => {
+  it("accepts exactly 20 roots", async () => {
     const { result } = renderHook(() => useDriveRootSelector());
-    const roots = makeRoots(["r1", "r2", "r3", "r4", "r5"]);
+    const roots = makeRoots(
+      Array.from({ length: 20 }, (_, i) => `r${String(i + 1)}`),
+    );
 
     let committed: boolean | undefined;
     await act(async () => {
@@ -232,6 +234,140 @@ describe("commitRootFolders - multiple roots", () => {
     expect(committed).toBe(true);
     expect(useDriveStore.getState().rootFolders).toEqual(roots);
     expect(mockedSaveAppConfig).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("commitRootFolders - 20-root total cap across accounts", () => {
+  const GOOGLE_A = "a@example.com";
+  const TELEGRAM = "telegram:42";
+  const rootsWithPrefix = (prefix: string, count: number): RootFolder[] =>
+    makeRoots(
+      Array.from({ length: count }, (_, i) => `${prefix}${String(i + 1)}`),
+    );
+
+  afterEach(() => {
+    useAuthStore.setState({ activeAccountId: null });
+  });
+
+  it("rejects a commit that would make the cross-account total exceed 20, leaving both accounts untouched", async () => {
+    useAuthStore.setState({ activeAccountId: GOOGLE_A });
+    const googleRoots = rootsWithPrefix("g", 12);
+    const telegramRoots = rootsWithPrefix("t", 8);
+    localStorage.setItem(
+      accountRootFoldersKey(GOOGLE_A),
+      JSON.stringify(googleRoots),
+    );
+    localStorage.setItem(
+      accountRootFoldersKey(TELEGRAM),
+      JSON.stringify(telegramRoots),
+    );
+    useDriveStore.setState({
+      appRootFolder: "g1",
+      rootFolders: googleRoots,
+      currentFolderId: VIRTUAL_ROOT_ID,
+      currentFolderName: VIRTUAL_ROOT_NAME,
+      folderHistory: [],
+    });
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    let committed: boolean | undefined;
+    await act(async () => {
+      committed = await result.current.commitRootFolders(
+        rootsWithPrefix("g", 13),
+      );
+    });
+
+    expect(committed).toBe(false);
+    expect(
+      JSON.parse(
+        localStorage.getItem(accountRootFoldersKey(GOOGLE_A)) ?? "null",
+      ),
+    ).toEqual(googleRoots);
+    expect(
+      JSON.parse(
+        localStorage.getItem(accountRootFoldersKey(TELEGRAM)) ?? "null",
+      ),
+    ).toEqual(telegramRoots);
+    expect(useDriveStore.getState().rootFolders).toEqual(googleRoots);
+    expect(useDriveStore.getState().appRootFolder).toBe("g1");
+    expect(mockedSaveAppConfig).not.toHaveBeenCalled();
+    expect(mockedCaptureError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "error",
+        source: "useDrive",
+        message: expect.stringContaining(
+          "commit-roots-over-cap",
+        ) as unknown as string,
+      }),
+    );
+  });
+
+  it("allows a commit that brings the cross-account total to exactly 20", async () => {
+    useAuthStore.setState({ activeAccountId: GOOGLE_A });
+    const googleRoots = rootsWithPrefix("g", 12);
+    const telegramRoots = rootsWithPrefix("t", 7);
+    localStorage.setItem(
+      accountRootFoldersKey(GOOGLE_A),
+      JSON.stringify(googleRoots),
+    );
+    localStorage.setItem(
+      accountRootFoldersKey(TELEGRAM),
+      JSON.stringify(telegramRoots),
+    );
+    const next = rootsWithPrefix("g", 13);
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    let committed: boolean | undefined;
+    await act(async () => {
+      committed = await result.current.commitRootFolders(next);
+    });
+
+    expect(committed).toBe(true);
+    expect(
+      JSON.parse(
+        localStorage.getItem(accountRootFoldersKey(GOOGLE_A)) ?? "null",
+      ),
+    ).toEqual(next);
+    expect(
+      JSON.parse(
+        localStorage.getItem(accountRootFoldersKey(TELEGRAM)) ?? "null",
+      ),
+    ).toEqual(telegramRoots);
+    expect(useDriveStore.getState().rootFolders).toEqual(next);
+    expect(mockedSaveAppConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it("counts only the new list for the active account (shrinking stays allowed when another account is full)", async () => {
+    useAuthStore.setState({ activeAccountId: GOOGLE_A });
+    const googleRoots = rootsWithPrefix("g", 12);
+    const telegramRoots = rootsWithPrefix("t", 8);
+    localStorage.setItem(
+      accountRootFoldersKey(GOOGLE_A),
+      JSON.stringify(googleRoots),
+    );
+    localStorage.setItem(
+      accountRootFoldersKey(TELEGRAM),
+      JSON.stringify(telegramRoots),
+    );
+    const next = [{ id: "g1", name: "Root g1" }];
+    const { result } = renderHook(() => useDriveRootSelector());
+
+    let committed: boolean | undefined;
+    await act(async () => {
+      committed = await result.current.commitRootFolders(next);
+    });
+
+    expect(committed).toBe(true);
+    expect(
+      JSON.parse(
+        localStorage.getItem(accountRootFoldersKey(GOOGLE_A)) ?? "null",
+      ),
+    ).toEqual(next);
+    expect(
+      JSON.parse(
+        localStorage.getItem(accountRootFoldersKey(TELEGRAM)) ?? "null",
+      ),
+    ).toEqual(telegramRoots);
   });
 });
 
@@ -296,7 +432,10 @@ describe("commitRootFolders - invalid input", () => {
   });
 
   it.each([
-    ["6 roots", makeRoots(["r1", "r2", "r3", "r4", "r5", "r6"])],
+    [
+      "21 roots",
+      makeRoots(Array.from({ length: 21 }, (_, i) => `r${String(i + 1)}`)),
+    ],
     [
       "duplicate ids",
       [

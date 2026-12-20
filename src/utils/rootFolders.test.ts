@@ -34,6 +34,17 @@ describe("parseRootFolders — valid input", () => {
     expect(parseRootFolders(input)).toEqual(input);
   });
 
+  it("pins the cap at 20: accepts 20 roots and rejects 21", () => {
+    expect(MAX_ROOT_FOLDERS).toBe(20);
+    const make = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `id-${String(i)}`,
+        name: `Root ${String(i)}`,
+      }));
+    expect(parseRootFolders(make(20))).toEqual(make(20));
+    expect(parseRootFolders(make(21))).toBeNull();
+  });
+
   it("strips extra properties, keeping only {id, name}", () => {
     const parsed = parseRootFolders([{ id: "a", name: "A", size: 1 }]);
     expect(parsed).toEqual([{ id: "a", name: "A" }]);

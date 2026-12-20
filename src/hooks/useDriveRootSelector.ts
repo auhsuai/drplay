@@ -15,10 +15,12 @@ import {
   VIRTUAL_ROOT_NAME,
 } from "../utils/driveConstants";
 import {
+  MAX_ROOT_FOLDERS,
   parseRootFolders,
   rootSource,
   type RootFolder,
 } from "../utils/rootFolders";
+import { countOtherAccountsRootFolders } from "../utils/rootFolderQuota";
 import { useDriveStore } from "../store/driveStore";
 import { captureError } from "../utils/errorLog";
 import { showErrorToast } from "../utils/simpleToast";
@@ -130,6 +132,16 @@ export const useDriveRootSelector = () => {
       }
       const isMulti = rest.length > 0;
       const accountId = getActiveAccountId();
+      const totalRootCount =
+        parsed.length + countOtherAccountsRootFolders(accountId);
+      if (totalRootCount > MAX_ROOT_FOLDERS) {
+        void captureError({
+          level: "error",
+          source: "useDrive",
+          message: `commit-roots-over-cap: ${String(totalRootCount)} roots across accounts exceeds ${String(MAX_ROOT_FOLDERS)}`,
+        });
+        return false;
+      }
       const isTelegramActive = isTelegramAccountId(accountId);
       // Copy so later store consumers cannot mutate the committed snapshot.
       const committedRoots = parsed.map((root) => ({ ...root }));

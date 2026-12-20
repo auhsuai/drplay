@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RootFolderSetupFlow } from "./RootFolderSetupFlow";
 import type { RootFolder } from "../../utils/rootFolders";
 import { useAuthStore } from "../../store/authStore";
+import { accountRootFoldersKey } from "../../utils/storageKeys";
 import en from "../../locales/en/translation.json";
 
 vi.mock("react-i18next", () => {
@@ -153,6 +154,7 @@ beforeEach(() => {
   onCommit.mockResolvedValue(true);
   onDone.mockReset();
   onCancel.mockReset();
+  localStorage.clear();
   useAuthStore.setState({
     googleConnected: true,
     telegramConnected: false,
@@ -806,17 +808,45 @@ describe("RootFolderSetupFlow merged mode screen", () => {
     ]);
   });
 
-  it("(17) the add tile is visible only in edit mode and is hidden at five roots", () => {
-    renderFlow({ currentRoots: multiRoots(4), onCancel });
+  it("(17) the add tile is visible only in edit mode and is hidden at twenty roots", () => {
+    renderFlow({ currentRoots: multiRoots(19), onCancel });
     expect(addRootButton()).toBeNull();
     enterEditMode();
     expect(addRootButton()).toBeTruthy();
     cleanup();
 
-    renderFlow({ currentRoots: multiRoots(5), onCancel });
+    renderFlow({ currentRoots: multiRoots(20), onCancel });
     enterEditMode();
     expect(addRootButton()).toBeNull();
-    expect(slotButtons()).toHaveLength(5);
+    expect(slotButtons()).toHaveLength(20);
+  });
+
+  it("(17b) cross-account total cap: 12 + 8 hides the add tile, 11 + 8 allows adding the 20th", () => {
+    localStorage.setItem(
+      accountRootFoldersKey("telegram:42"),
+      JSON.stringify(multiRoots(8)),
+    );
+    const current = (count: number): RootFolder[] =>
+      multiRoots(count).map((root, index) => ({
+        ...root,
+        id: `existing-${String(index + 1)}`,
+      }));
+
+    renderFlow({ currentRoots: current(11), onCancel });
+    enterEditMode();
+    expect(addRootButton()).toBeTruthy();
+
+    fireEvent.click(addRootButton() as HTMLElement);
+    chooseGoogleType();
+    fireEvent.click(screen.getByRole("button", { name: "pick-id-5" }));
+    expect(slotButtons()).toHaveLength(12);
+    expect(addRootButton()).toBeNull();
+    cleanup();
+
+    renderFlow({ currentRoots: current(12), onCancel });
+    enterEditMode();
+    expect(addRootButton()).toBeNull();
+    expect(slotButtons()).toHaveLength(12);
   });
 
   it("(18) canceling the remove dialog keeps the root", () => {

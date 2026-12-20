@@ -5,7 +5,9 @@ import { useAuthStore } from "../../store/authStore";
 import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
 import { captureError } from "../../utils/errorLog";
 import { isTelegramAccountId } from "../../utils/accountIds";
+import { getActiveAccountId } from "../../utils/activeAccount";
 import { MAX_ROOT_FOLDERS, rootSource } from "../../utils/rootFolders";
+import { countOtherAccountsRootFolders } from "../../utils/rootFolderQuota";
 import type { RootFolder, RootSource } from "../../utils/rootFolders";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import {
@@ -56,6 +58,8 @@ export function RootFolderSetupFlow({
   const googleConnected = useAuthStore((state) => state.googleConnected);
   const telegramConnected = useAuthStore((state) => state.telegramConnected);
   const activeAccountId = useAuthStore((state) => state.activeAccountId);
+  const otherAccountRootCount =
+    countOtherAccountsRootFolders(getActiveAccountId());
   // Drive roots can't be browsed under an active Telegram account, and the
   // Drive pickers need a real Google token.
   const googleAvailable =
@@ -328,7 +332,8 @@ export function RootFolderSetupFlow({
 
   const visibleRoots = multiMode ? draftRoots : draftRoots.slice(0, 1);
   const showPlaceholder = !multiMode && draftRoots.length === 0;
-  const canAddRoot = draftRoots.length < MAX_ROOT_FOLDERS;
+  const canAddRoot =
+    draftRoots.length + otherAccountRootCount < MAX_ROOT_FOLDERS;
 
   const modeContent = (
     <>

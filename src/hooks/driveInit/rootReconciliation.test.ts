@@ -109,6 +109,38 @@ describe("selectAuthoritativeRoots (pure)", () => {
     expect(result.proposed).toEqual([{ id: "root-R", name: "Remote" }]);
   });
 
+  it("accepts a remote list of 20 roots (raised cap)", () => {
+    const remoteRoots = Array.from({ length: 20 }, (_, i) => ({
+      id: `root-${String(i + 1)}`,
+      name: `Root ${String(i + 1)}`,
+    }));
+    const result = selectAuthoritativeRoots({
+      remoteConfig: { rootFolderId: "root-1", rootFolders: remoteRoots },
+      localRoots: local,
+      localUpdatedAt: 0,
+    });
+
+    expect(result.proposed).toEqual(remoteRoots);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("rejects a remote list of 21 roots and falls back to the legacy root id", () => {
+    const remoteRoots = Array.from({ length: 21 }, (_, i) => ({
+      id: `root-${String(i + 1)}`,
+      name: `Root ${String(i + 1)}`,
+    }));
+    const result = selectAuthoritativeRoots({
+      remoteConfig: { rootFolderId: "legacy-1", rootFolders: remoteRoots },
+      localRoots: local,
+      localUpdatedAt: 0,
+    });
+
+    expect(result.proposed).toEqual([{ id: "legacy-1", name: "My Drive" }]);
+    expect(result.warnings.map((w) => w.code)).toEqual([
+      "config-root-folders-invalid",
+    ]);
+  });
+
   it("falls back to the legacy root id when the remote list is invalid", () => {
     const result = selectAuthoritativeRoots({
       remoteConfig: { rootFolderId: "legacy-1", rootFolders: [] },

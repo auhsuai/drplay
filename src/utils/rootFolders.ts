@@ -27,7 +27,10 @@ export type RootFolder = {
   capabilities?: RootCapabilities;
 };
 
-export const MAX_ROOT_FOLDERS = 5;
+// Per-list bound for parseRootFolders. The add-tile and commit path also
+// enforce this cap across ALL accounts' stored root lists combined (see
+// rootFolderQuota.ts).
+export const MAX_ROOT_FOLDERS = 20;
 
 const ROOT_SOURCES: readonly RootSource[] = ["google", "telegram", "shared"];
 
