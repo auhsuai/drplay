@@ -538,8 +538,6 @@
       "description": "Các nguồn đăng nhập đã kết nối trên thiết bị này và thư viện đang dùng.",
       "google": "Google",
       "telegram": "Telegram",
-      "status_connected": "Đã kết nối",
-      "status_not_connected": "Chưa kết nối",
       "connect": "Kết nối",
       "connecting": "Đang kết nối…",
       "active_library": "Thư viện đang dùng",

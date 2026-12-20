@@ -146,6 +146,10 @@ function telegramRow(): HTMLElement {
   return screen.getByTestId("account-row-telegram");
 }
 
+function expectNoStatusText(row: HTMLElement): void {
+  expect(within(row).queryByText(/^(not )?connected$/i)).toBeNull();
+}
+
 describe("AccountConnectionsSection", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -176,9 +180,7 @@ describe("AccountConnectionsSection", () => {
     const row = googleRow();
     expect(within(row).getByText("Google User")).toBeTruthy();
     expect(within(row).getByText("g@example.com")).toBeTruthy();
-    expect(
-      within(row).getByText(en.settings.account.status_connected),
-    ).toBeTruthy();
+    expectNoStatusText(row);
     expect(within(row).getByText("G")).toBeTruthy();
 
     fireEvent.click(
@@ -204,9 +206,7 @@ describe("AccountConnectionsSection", () => {
     const props = renderSection();
 
     const row = googleRow();
-    expect(
-      within(row).getByText(en.settings.account.status_not_connected),
-    ).toBeTruthy();
+    expectNoStatusText(row);
     expect(
       within(telegramRow()).queryByRole("button", {
         name: en.settings.account.connect,
@@ -231,9 +231,7 @@ describe("AccountConnectionsSection", () => {
     const props = renderSection();
 
     const row = googleRow();
-    expect(
-      within(row).getByText(en.settings.account.status_not_connected),
-    ).toBeTruthy();
+    expectNoStatusText(row);
 
     fireEvent.click(
       within(row).getByRole("button", { name: en.settings.account.connect }),
@@ -362,9 +360,7 @@ describe("AccountConnectionsSection", () => {
 
     expect(screen.queryByTestId("telegram-login-dialog")).toBeNull();
     const row = telegramRow();
-    expect(
-      within(row).getByText(en.settings.account.status_not_connected),
-    ).toBeTruthy();
+    expectNoStatusText(row);
     expect(
       within(googleRow()).queryByRole("button", {
         name: en.settings.account.connect,
@@ -587,9 +583,7 @@ describe("AccountConnectionsSection", () => {
         name: en.settings.account.use_this_library,
       }),
     ).toBeNull();
-    expect(
-      within(googleRow()).getByText(en.settings.account.status_connected),
-    ).toBeTruthy();
+    expectNoStatusText(googleRow());
     expect(
       within(telegramRow()).getByText(en.settings.account.active_library),
     ).toBeTruthy();
@@ -859,5 +853,54 @@ describe("AccountConnectionsSection", () => {
     expect(captureErrorMock).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "switch-account-failed" }),
     );
+  });
+
+  it("omits connection status text under both rows while keeping profile details and actions", () => {
+    renderSection();
+
+    for (const row of [googleRow(), telegramRow()]) {
+      expectNoStatusText(row);
+      expect(
+        within(row).getByRole("button", { name: en.settings.account.connect }),
+      ).toBeTruthy();
+    }
+    expect(
+      within(googleRow()).getByText(en.settings.account.google),
+    ).toBeTruthy();
+    expect(
+      within(telegramRow()).getByText(en.settings.account.telegram),
+    ).toBeTruthy();
+
+    cleanup();
+    resetStore({
+      googleConnected: true,
+      googleProfile,
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: testTelegramProfile,
+      activeAccountId: "g@example.com",
+    });
+    renderSection();
+
+    expect(within(googleRow()).getByText("Google User")).toBeTruthy();
+    expect(within(googleRow()).getByText("g@example.com")).toBeTruthy();
+    expect(within(googleRow()).getByText("G")).toBeTruthy();
+    expect(within(telegramRow()).getByText("An Nguyen")).toBeTruthy();
+    expect(within(telegramRow()).getByText("@an")).toBeTruthy();
+    expect(within(telegramRow()).getByText("A")).toBeTruthy();
+    for (const row of [googleRow(), telegramRow()]) {
+      expectNoStatusText(row);
+      expect(
+        within(row).getByRole("button", { name: en.sidebar.log_out }),
+      ).toBeTruthy();
+    }
+    expect(
+      within(googleRow()).getByText(en.settings.account.active_library),
+    ).toBeTruthy();
+    expect(
+      within(telegramRow()).getByRole("button", {
+        name: en.settings.account.use_this_library,
+      }),
+    ).toBeTruthy();
   });
 });

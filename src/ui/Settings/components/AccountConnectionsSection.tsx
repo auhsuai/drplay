@@ -315,11 +315,6 @@ export function AccountConnectionsSection({
                 {googleDetails}
               </p>
             ) : null}
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {googleConnected
-                ? t("settings.account.status_connected")
-                : t("settings.account.status_not_connected")}
-            </p>
           </div>
         </div>
 
@@ -405,11 +400,6 @@ export function AccountConnectionsSection({
                 {telegramDetails}
               </p>
             ) : null}
-            <p className="text-xs text-gray-500 dark:text-gray-400">
-              {telegramConnected
-                ? t("settings.account.status_connected")
-                : t("settings.account.status_not_connected")}
-            </p>
           </div>
         </div>
 

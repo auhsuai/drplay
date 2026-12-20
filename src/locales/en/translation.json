@@ -538,8 +538,6 @@
       "description": "Sign-in sources connected to this device and which library is active.",
       "google": "Google",
       "telegram": "Telegram",
-      "status_connected": "Connected",
-      "status_not_connected": "Not connected",
       "connect": "Connect",
       "connecting": "Connecting…",
       "active_library": "Active library",
