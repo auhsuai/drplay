@@ -1338,25 +1338,25 @@ mod tests {
     fn decodes_real_flac_mp3_m4a_fixtures_with_seek_index() {
         verify_real_fixture(
             "tone.flac",
-            include_bytes!("fixtures/tone.flac"),
+            include_bytes!("../fixtures/tone.flac"),
             "flac",
             true,
         );
         verify_real_fixture(
             "tone.mp3",
-            include_bytes!("fixtures/tone.mp3"),
+            include_bytes!("../fixtures/tone.mp3"),
             "mp3",
             false,
         );
         verify_real_fixture(
             "tone.m4a",
-            include_bytes!("fixtures/tone.m4a"),
+            include_bytes!("../fixtures/tone.m4a"),
             "m4a",
             false,
         );
         verify_real_fixture(
             "tone_tail.m4a",
-            include_bytes!("fixtures/tone_tail.m4a"),
+            include_bytes!("../fixtures/tone_tail.m4a"),
             "m4a",
             false,
         );
@@ -1364,9 +1364,9 @@ mod tests {
 
     #[test]
     fn container_dispatch_handles_aliases_and_magic_sniff_fallbacks() {
-        let wav = include_bytes!("fixtures/mismatch_source_44100_stereo.wav");
-        let flac = include_bytes!("fixtures/tone.flac");
-        let m4a = include_bytes!("fixtures/tone.m4a");
+        let wav = include_bytes!("../fixtures/mismatch_source_44100_stereo.wav");
+        let flac = include_bytes!("../fixtures/tone.flac");
+        let m4a = include_bytes!("../fixtures/tone.m4a");
 
         let seek = |name: &str, bytes: &[u8]| {
             let path = temp_file(name);
