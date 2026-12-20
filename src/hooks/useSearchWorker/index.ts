@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { db } from "../db/db";
-import { captureError } from "../utils/errorLog";
-import { SYNC_EVENT_NAMES } from "../utils/proSyncManager";
-import { useActiveAccountId } from "../utils/activeAccount";
-import { buildSearchIndex, queryIndexWithStats } from "../search/searchEngine";
-import type { SearchHit } from "../search/searchEngine";
+import { db } from "../../db/db";
+import { captureError } from "../../utils/errorLog";
+import { SYNC_EVENT_NAMES } from "../../utils/proSyncManager";
+import { useActiveAccountId } from "../../utils/activeAccount";
+import { buildSearchIndex, queryIndexWithStats } from "../../search/searchEngine";
+import type { SearchHit } from "../../search/searchEngine";
 import {
   handleSearchWorkerMessage,
   isSearchWorkerResponse,
@@ -12,9 +12,9 @@ import {
   type SearchWorkerDeps,
   type SearchWorkerRequest,
   type SearchWorkerResponse,
-} from "../search/search.worker";
+} from "../../search/search.worker";
 
-export type { SearchQueryContext } from "../search/search.worker";
+export type { SearchQueryContext } from "../../search/search.worker";
 
 const DEBOUNCE_MS = 150;
 // Trailing window for index invalidation AND for re-running the active query:
@@ -108,7 +108,7 @@ function readTruncation(response: {
 // inline executor instead of breaking the whole hook effect.
 function createWorkerInstance(): Worker | null {
   try {
-    return new Worker(new URL("../search/search.worker.ts", import.meta.url), {
+    return new Worker(new URL("../../search/search.worker.ts", import.meta.url), {
       type: "module",
     });
   } catch (e: unknown) {

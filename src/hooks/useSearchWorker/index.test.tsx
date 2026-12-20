@@ -2,25 +2,25 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
-import { db, type DriveFile } from "../db/db";
-import { useAuthStore } from "../store/authStore";
-import { captureError } from "../utils/errorLog";
-import { metadataRowKey } from "../utils/metadata/cacheKeys";
-import { SYNC_EVENT_NAMES } from "../utils/proSyncManager";
-import { resetSearchWorkerState } from "../search/search.worker";
+import { db, type DriveFile } from "../../db/db";
+import { useAuthStore } from "../../store/authStore";
+import { captureError } from "../../utils/errorLog";
+import { metadataRowKey } from "../../utils/metadata/cacheKeys";
+import { SYNC_EVENT_NAMES } from "../../utils/proSyncManager";
+import { resetSearchWorkerState } from "../../search/search.worker";
 import type {
   SearchWorkerRequest,
   SearchWorkerResponse,
-} from "../search/search.worker";
-import type { SearchHit } from "../search/searchEngine";
+} from "../../search/search.worker";
+import type { SearchHit } from "../../search/searchEngine";
 import {
   createSearchExecutor,
   setSearchExecutorFactoryForTests,
   useSearchWorker,
   type SearchExecutor,
-} from "./useSearchWorker";
+} from "./index";
 
-vi.mock("../utils/errorLog", () => ({
+vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn(),
 }));
 
