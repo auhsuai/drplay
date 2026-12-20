@@ -216,6 +216,23 @@ describe("ErrorLogSection", () => {
     expect(chevron?.getAttribute("aria-hidden")).toBe("true");
   });
 
+  it("renders each day row card without a border or outline", async () => {
+    useLiveQueryMock.mockReturnValue(makeEntries());
+    render(<ErrorLogSection />);
+    await screen.findByText(KEY_A);
+
+    for (const key of [KEY_A, KEY_B]) {
+      const row = screen.getByText(key).closest("button");
+      if (row === null) throw new Error("expected the day row to be a button");
+      const classes = row.className.split(/\s+/);
+      expect(classes).not.toContain("border");
+      expect(classes).not.toContain("outline");
+      expect(classes).not.toContain("ring");
+      expect(row.className).not.toContain("border-gray-200");
+      expect(row.className).not.toContain("dark:border-");
+    }
+  });
+
   it("renders date groups when the live query resolves to 2 entries on 2 days", async () => {
     useLiveQueryMock.mockReturnValue(makeEntries());
     render(<ErrorLogSection />);

@@ -633,24 +633,23 @@ export function SyncSection() {
       </div>
 
       {/* Status: announced, because a cycle finishes while the user is looking
-          somewhere else. */}
+          somewhere else. The destructive wipe action shares this row (cloud
+          copy only, and it turns sync off). */}
       <div
         data-testid="sync-status"
         aria-live="polite"
-        className="flex flex-col gap-1 px-3"
+        className="flex items-center justify-between gap-4 px-3"
       >
-        <p className={NOTE_CLASS}>{statusText}</p>
-        {status.at === null ? null : (
-          <p className={NOTE_CLASS}>
-            {t("settings.sync_status_last", {
-              time: new Date(status.at).toLocaleString(),
-            })}
-          </p>
-        )}
-      </div>
-
-      {/* The one destructive row: cloud copy only, and it turns sync off. */}
-      <div className="flex items-center px-3">
+        <div className="min-w-0 flex flex-col gap-1">
+          <p className={NOTE_CLASS}>{statusText}</p>
+          {status.at === null ? null : (
+            <p className={NOTE_CLASS}>
+              {t("settings.sync_status_last", {
+                time: new Date(status.at).toLocaleString(),
+              })}
+            </p>
+          )}
+        </div>
         <button
           type="button"
           onClick={openWipe}

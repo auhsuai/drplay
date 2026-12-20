@@ -41,7 +41,7 @@ export const SWITCH_TRACK_CLASS =
  * One row: label block on the left, control on the right, one horizontal inset.
  *
  * `px-3` is the page's ONLY horizontal inset for row content, and it exists so
- * the 48px tiles, the text of a card and the borders of the error-log card all
+ * the 48px tiles, the text of a card and the edges of the error-log card all
  * start on the same axis. Vertical rhythm is the group's `gap-3` — a row that
  * carried its own `pt-4 pb-6` would fight that gap and make two adjacent rows
  * look like two sections.

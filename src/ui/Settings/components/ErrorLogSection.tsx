@@ -293,10 +293,10 @@ export function ErrorLogSection() {
                     // the count is the visual, `aria-expanded` is the fact.
                     aria-expanded={isOpen}
                     // The shared row inset lives in SETTINGS_ROW_CLASS; this card
-                    // therefore does NOT repeat `px-3`, so its border sits on the
-                    // column edge while its text joins the same 12px axis as
+                    // therefore does NOT repeat `px-3`, so its background sits on
+                    // the column edge while its text joins the same 12px axis as
                     // every other Settings row.
-                    className={`${SETTINGS_ROW_CLASS} w-full text-left py-2.5 rounded-lg bg-white dark:bg-[#1a1b1e] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] border border-gray-200 dark:border-[#2a2b2f] transition-all`}
+                    className={`${SETTINGS_ROW_CLASS} w-full text-left py-2.5 rounded-lg bg-white dark:bg-[#1a1b1e] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-all`}
                   >
                     <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
                       {group.dateKey}

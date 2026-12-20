@@ -367,6 +367,22 @@ describe("SyncSection — status line", () => {
       ),
     ).toBeTruthy();
   });
+
+  it("8b. places the delete-cloud action on the right of the status row", () => {
+    localStorage.setItem(SYNC_ENABLED_KEY, "true");
+    mount(makeState({ status: { at: 1, result: "ok" } }));
+
+    const status = screen.getByTestId("sync-status");
+    const wipe = screen.getByRole("button", {
+      name: en.settings.sync_wipe_cloud,
+    });
+    expect(status.contains(wipe)).toBe(true);
+    expect(
+      screen.getAllByRole("button", { name: en.settings.sync_wipe_cloud }),
+    ).toHaveLength(1);
+    expect(status.className).toContain("justify-between");
+    expect(status.className).toContain("items-center");
+  });
 });
 
 describe("SyncSection — unconfigured server", () => {
