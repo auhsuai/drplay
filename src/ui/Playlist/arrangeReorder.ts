@@ -1,4 +1,5 @@
 import type { Track } from "../../types";
+import { trackIdentityKey } from "../../utils/trackIdentity";
 
 /**
  * Fixed row height used by PlaylistView's virtualizer (estimateSize + row
@@ -46,7 +47,7 @@ function partitionArrange(
   for (let index = 0; index < tracks.length; index += 1) {
     const track = tracks[index];
     if (track === undefined) continue;
-    if (selectedIds.has(track.id)) {
+    if (selectedIds.has(trackIdentityKey(track))) {
       group.push(track);
     } else {
       remaining.push(track);
@@ -57,7 +58,13 @@ function partitionArrange(
 }
 
 const sameOrder = (a: readonly Track[], b: readonly Track[]): boolean =>
-  a.length === b.length && a.every((track, index) => track.id === b[index]?.id);
+  a.length === b.length &&
+  a.every((track, index) => {
+    const other = b[index];
+    return (
+      other !== undefined && trackIdentityKey(track) === trackIdentityKey(other)
+    );
+  });
 
 /**
  * Resolves the live insertion position from a pointer position expressed in

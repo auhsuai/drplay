@@ -37,6 +37,7 @@
     "password_label": "Password",
     "hint_label": "Hint",
     "cancel": "Cancel",
+    "premium_limit_notice": "Telegram is limiting download speed for free accounts. Playback continues; downloads resume after {{seconds}}s (limit period {{period}}s).",
     "errors": {
       "invalid_phone": "Enter a valid phone number with country code.",
       "invalid_code": "That code is incorrect. Check it and try again.",

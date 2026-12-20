@@ -10,6 +10,7 @@ import {
   STORM_COOLDOWN_MS,
 } from "../../utils/playerError";
 import { beginIntent } from "./playbackIntent";
+import { clearTelegramPlaybackIfTrack } from "./usePlayerLifecycle";
 
 export interface PlayerPlaybackPolicyOptions {
   /**
@@ -135,6 +136,7 @@ export function usePlayerPlaybackPolicy({
       // guard — the counter only grows from the error subscription.
       if (!guardAllowsAutoAdvance(Date.now())) {
         commitIsPlaying("policy", false);
+        clearTelegramPlaybackIfTrack(usePlayerStore.getState().currentTrack);
         return;
       }
       // Repeat-one parity: the mpv engine has no loop property and

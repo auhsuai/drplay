@@ -188,13 +188,15 @@ export async function recordWatchPosition(
       // it a position flushed minutes ago would look as fresh as the play.
       watchUpdatedAt: Date.now(),
     };
-    const key =
-      source === "telegram"
-        ? `telegram:${trackId}`
-        : source === "shared"
-          ? `shared:${trackId}`
-          : trackId;
+    const key = source === "telegram" ? `telegram:${trackId}` : trackId;
     let updated = await db.recentTracks.update([email, key], patch);
+    if (updated === 0 && source === "shared") {
+      // Legacy row written while shared tracks used the `shared:` prefix.
+      updated = await db.recentTracks.update(
+        [email, `shared:${trackId}`],
+        patch,
+      );
+    }
     if (
       updated === 0 &&
       source === undefined &&

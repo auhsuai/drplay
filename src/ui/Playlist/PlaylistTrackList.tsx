@@ -5,6 +5,7 @@ import { Music, Play, GripVertical } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Track } from "../../types";
 import type { SelectionClickModifiers } from "../../utils/selectionRange";
+import { trackIdentityKey } from "../../utils/trackIdentity";
 import { MoreMenu } from "../components/MoreMenu";
 import { QueueRowCheckbox } from "../PlayerBar/QueueRow";
 import type { ArrangeDragPreview } from "./usePlaylistArrange";
@@ -89,13 +90,18 @@ export function PlaylistTrackList({
       {virtualItems.map((virtualRow) => {
         const track = tracks[virtualRow.index];
         if (track === undefined) return null;
+        const identity = trackIdentityKey(track);
+        const isCurrent =
+          currentTrack !== undefined &&
+          currentTrack !== null &&
+          trackIdentityKey(currentTrack) === identity;
         const isContextTarget =
           contextMenu !== null && contextMenu.index === virtualRow.index;
-        const isSelected = selected.has(track.id);
+        const isSelected = selected.has(identity);
         const isDragGhost = dragPreview.active && isSelected;
         return (
           <div
-            key={virtualRow.key}
+            key={`${identity}:${String(virtualRow.key)}`}
             style={{
               position: "absolute",
               left: 0,
@@ -116,7 +122,7 @@ export function PlaylistTrackList({
                 // Ctrl/Shift are a multi-select gesture resolved by the
                 // selection hook (the ONE entry point); a consumed click must
                 // never play the row.
-                const consumed = onSelectionClick(track.id, {
+                const consumed = onSelectionClick(identity, {
                   ctrlKey: e.ctrlKey,
                   metaKey: e.metaKey,
                   shiftKey: e.shiftKey,
@@ -132,14 +138,14 @@ export function PlaylistTrackList({
                 if (e.shiftKey) e.preventDefault();
               }}
               onPointerDown={(e) => {
-                handleRowPointerDown(e, track.id);
+                handleRowPointerDown(e, identity);
               }}
               onKeyDown={(e) => {
                 if (e.key !== "Enter" && e.key !== " ") return;
                 // Nested controls (checkbox, ⋯ trigger) own their keys.
                 if (e.target !== e.currentTarget) return;
                 e.preventDefault();
-                if (selectionMode) toggleSelected(track.id);
+                if (selectionMode) toggleSelected(identity);
                 else onPlay(track, tracks);
               }}
               onContextMenu={(e) => {
@@ -159,28 +165,28 @@ export function PlaylistTrackList({
               } ${isDragGhost ? "opacity-50" : ""}`}
             >
               <div
-                className={`w-8 text-center text-sm ${selectionMode ? "flex items-center justify-center" : currentTrack?.id === track.id ? "text-brand-text hidden group-hover:block" : "text-gray-400 group-hover:hidden"}`}
+                className={`w-8 text-center text-sm ${selectionMode ? "flex items-center justify-center" : isCurrent ? "text-brand-text hidden group-hover:block" : "text-gray-400 group-hover:hidden"}`}
               >
                 {selectionMode ? (
                   <QueueRowCheckbox
-                    checked={selected.has(track.id)}
+                    checked={isSelected}
                     label={track.title}
                     onToggle={() => {
-                      toggleSelected(track.id);
+                      toggleSelected(identity);
                     }}
                   />
-                ) : currentTrack?.id === track.id ? (
+                ) : isCurrent ? (
                   <Music className="w-4 h-4 mx-auto" />
                 ) : (
                   virtualRow.index + 1
                 )}
               </div>
               <div
-                className={`w-8 text-center items-center justify-center ${selectionMode ? "flex" : currentTrack?.id === track.id ? "flex group-hover:hidden" : "hidden group-hover:flex"}`}
+                className={`w-8 text-center items-center justify-center ${selectionMode ? "flex" : isCurrent ? "flex group-hover:hidden" : "hidden group-hover:flex"}`}
               >
                 {!selectionMode && (
                   <Play
-                    className={`w-4 h-4 ${currentTrack?.id === track.id ? "text-brand-text" : "text-gray-900 dark:text-white"}`}
+                    className={`w-4 h-4 ${isCurrent ? "text-brand-text" : "text-gray-900 dark:text-white"}`}
                     fill="currentColor"
                   />
                 )}
@@ -196,16 +202,16 @@ export function PlaylistTrackList({
               </div>
 
               <div
-                className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${currentTrack?.id === track.id ? "bg-brand-primary/10 text-brand-text" : "bg-gray-200 dark:bg-gray-800"}`}
+                className={`w-10 h-10 rounded-md flex items-center justify-center shrink-0 overflow-hidden ${isCurrent ? "bg-brand-primary/10 text-brand-text" : "bg-gray-200 dark:bg-gray-800"}`}
               >
                 <Music
-                  className={`w-5 h-5 ${currentTrack?.id === track.id ? "text-brand-text" : "text-gray-400"}`}
+                  className={`w-5 h-5 ${isCurrent ? "text-brand-text" : "text-gray-400"}`}
                 />
               </div>
 
               <div className="flex-1 min-w-0 flex flex-col justify-center">
                 <h4
-                  className={`text-[15px] font-semibold truncate transition-colors leading-tight mb-0.5 ${currentTrack?.id === track.id ? "text-brand-text" : "text-gray-900 dark:text-white group-hover:text-brand-text"}`}
+                  className={`text-[15px] font-semibold truncate transition-colors leading-tight mb-0.5 ${isCurrent ? "text-brand-text" : "text-gray-900 dark:text-white group-hover:text-brand-text"}`}
                   title={track.title}
                 >
                   {track.title}
@@ -230,10 +236,10 @@ export function PlaylistTrackList({
                       setContextMenu(null);
                     }}
                     onRemoveFromPlaylist={() => {
-                      void removeTrackById(track.id);
+                      void removeTrackById(identity);
                     }}
                     onSelectMultiple={() => {
-                      enterSelection(track.id);
+                      enterSelection(identity);
                     }}
                   />
                 </div>

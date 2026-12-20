@@ -144,6 +144,7 @@ export function useDriveListing({
   // Drive folder, so it must never reach Dexie (the sentinel is not a real
   // file id). The store's live root list is the single source of that data.
   const rootFolders = useDriveStore((state) => state.rootFolders);
+  const folderHistory = useDriveStore((state) => state.folderHistory);
   const isVirtualRoot = currentFolderId === VIRTUAL_ROOT_ID;
   const currentRoot = rootFolders.find((root) => root.id === currentFolderId);
   const isTelegramRoot =
@@ -155,8 +156,15 @@ export function useDriveListing({
       ? currentRoot.telegramPeerId
       : undefined;
   const telegramParentName = currentRoot?.name ?? currentFolderName;
+  // Nested folders have no currentRoot; the breadcrumb still carries the
+  // branch boundary root, so shared folders keep their source attribution.
+  const branchRoot =
+    currentRoot ??
+    folderHistory
+      .map((entry) => rootFolders.find((root) => root.id === entry.id))
+      .find((root) => root !== undefined);
   const driveTrackSource =
-    currentRoot !== undefined ? rootSource(currentRoot) : "google";
+    branchRoot !== undefined ? rootSource(branchRoot) : "google";
   // One live pins read per listing (never per row); the memoized empty set
   // keeps `pinnedIds` identity stable when nothing is pinned, so adding it to
   // the items memo cannot loop.

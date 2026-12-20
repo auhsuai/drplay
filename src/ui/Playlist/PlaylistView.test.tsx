@@ -69,6 +69,8 @@ vi.mock("lucide-react", () => {
     "Info",
     // Arrange mode drag handle
     "GripVertical",
+    // Telegram track menu download action
+    "Download",
   ];
   const Stub = () => null;
   return Object.fromEntries(icons.map((n) => [n, Stub]));
@@ -1723,5 +1725,120 @@ describe("PlaylistView Ctrl+A select all (Slice 3)", () => {
 
     unmount();
     expect(pressCtrlA(document.body)).toBe(true);
+  });
+});
+
+describe("PlaylistView source-aware selection and removal (D6)", () => {
+  const RAW_ID = "-1001:7";
+  const MIXED_COLLISION_PLAYLIST: Playlist = {
+    ...FULL_PLAYLIST,
+    tracks: [
+      {
+        id: RAW_ID,
+        title: "Drive Collision",
+        artist: "Drive Artist",
+        streamUrl: "https://example.com/drive.mp3",
+        source: "google",
+        parentId: "parent-drive",
+        parentName: "Drive Folder",
+      },
+      {
+        id: RAW_ID,
+        title: "Telegram Collision",
+        artist: "Telegram Artist",
+        streamUrl: "",
+        source: "telegram",
+        parentId: "parent-tg",
+        parentName: "Telegram Channel",
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    mocks.getPlaylists.mockResolvedValue([]);
+    mocks.removeTracksFromPlaylist.mockResolvedValue(true);
+    mocks.removeTrackFromPlaylist.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it("mixed Drive + Telegram rows sharing a raw id toggle selection independently and bulk-remove only the selected row", async () => {
+    mocks.getPlaylistById.mockResolvedValue(MIXED_COLLISION_PLAYLIST);
+    renderView();
+    await screen.findByText("Telegram Collision");
+
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    const driveCheckbox = screen.getByRole("checkbox", {
+      name: "Drive Collision",
+    });
+    const telegramCheckbox = screen.getByRole("checkbox", {
+      name: "Telegram Collision",
+    });
+
+    fireEvent.click(telegramCheckbox);
+    expect(telegramCheckbox).toBeChecked();
+    expect(driveCheckbox).not.toBeChecked();
+
+    fireEvent.click(driveCheckbox);
+    expect(driveCheckbox).toBeChecked();
+    expect(telegramCheckbox).toBeChecked();
+
+    fireEvent.click(driveCheckbox);
+    expect(driveCheckbox).not.toBeChecked();
+    expect(telegramCheckbox).toBeChecked();
+
+    fireEvent.click(screen.getByTestId("queue-remove-selected"));
+    await waitFor(() => {
+      expect(mocks.removeTracksFromPlaylist).toHaveBeenCalledWith("pl-1", [
+        "telegram:-1001:7",
+      ]);
+    });
+  });
+
+  it("row menu Remove on a Telegram row passes its source-aware identity key", async () => {
+    mocks.getPlaylistById.mockResolvedValue(MIXED_COLLISION_PLAYLIST);
+    renderView();
+    await screen.findByText("Telegram Collision");
+
+    fireEvent.contextMenu(screen.getByText("Telegram Collision"), {
+      clientX: 12,
+      clientY: 34,
+    });
+    const menu = screen.getByRole("menu");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Remove from playlist" }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.removeTrackFromPlaylist).toHaveBeenCalledWith(
+        "pl-1",
+        "telegram:-1001:7",
+      );
+    });
+  });
+
+  it("row menu Select multiple items anchors on the source-aware identity key", async () => {
+    mocks.getPlaylistById.mockResolvedValue(MIXED_COLLISION_PLAYLIST);
+    renderView();
+    await screen.findByText("Telegram Collision");
+
+    fireEvent.contextMenu(screen.getByText("Telegram Collision"), {
+      clientX: 12,
+      clientY: 34,
+    });
+    const menu = screen.getByRole("menu");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Select multiple items" }),
+    );
+
+    expect(
+      screen.getByRole("checkbox", { name: "Telegram Collision" }),
+    ).toBeChecked();
+    expect(
+      screen.getByRole("checkbox", { name: "Drive Collision" }),
+    ).not.toBeChecked();
   });
 });

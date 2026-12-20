@@ -247,10 +247,12 @@ export async function addTrackToPlaylist(
 
 type TrackRemovalTarget = string | Pick<Track, "id" | "source">;
 
+const LEGACY_SHARED_KEY_PREFIX = "shared:";
+
 // Resolve removal targets source-aware: exact identity keys remove only that
 // source; a legacy bare id that matches no exact identity falls back to raw
 // id (so removing a Telegram-only row by its raw id still works, while a
-// Drive raw id never removes a colliding Telegram/shared row).
+// Drive raw id never removes a colliding Telegram row).
 function removalKeys(
   tracks: readonly Track[],
   targets: readonly TrackRemovalTarget[],
@@ -262,6 +264,13 @@ function removalKeys(
     if (identities.has(key)) {
       drop.add(key);
       continue;
+    }
+    if (key.startsWith(LEGACY_SHARED_KEY_PREFIX)) {
+      const rawKey = key.slice(LEGACY_SHARED_KEY_PREFIX.length);
+      if (identities.has(rawKey)) {
+        drop.add(rawKey);
+        continue;
+      }
     }
     for (const track of tracks) {
       if (track.id === key) drop.add(trackIdentityKey(track));

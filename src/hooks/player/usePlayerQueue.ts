@@ -7,6 +7,7 @@ import { usePlayerStore } from "../../store/playerStore";
 import { commitIsPlaying } from "../../store/playbackCommit";
 import { persistQueue } from "../../store/queueOps";
 import { beginIntent } from "./playbackIntent";
+import { clearTelegramPlaybackIfTrack } from "./usePlayerLifecycle";
 
 export interface QueueDriveItem {
   isFolder?: boolean;
@@ -109,6 +110,7 @@ export function usePlayerQueue(
         // isPlaying=false instead of leaving it stuck true. Repeat-one never
         // reaches this branch: usePlayerPlaybackPolicy replays the track
         // directly on `ended` (engine-direct, unchanged by R3.5).
+        clearTelegramPlaybackIfTrack(currentTrack);
         commitIsPlaying("policy", false);
       }
     } finally {

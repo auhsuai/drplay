@@ -23,6 +23,16 @@ export const logUsePlayer = (
   message: string,
 ): Promise<void> => captureError({ level, source: "usePlayer", message });
 
+/** Release the Telegram scheduler reservation when playback of that track stops. */
+export function clearTelegramPlaybackIfTrack(
+  track: Track | null | undefined,
+): void {
+  if (track === null || track === undefined || !isTelegramTrack(track)) return;
+  void clearTelegramPlayback().catch((e: unknown) => {
+    void logUsePlayer("warn", `telegram-clear-playback-fail: ${errMsg(e)}`);
+  });
+}
+
 export interface PlayerLifecycleDeps {
   isPlaying: boolean;
   playMode: PlayMode;
@@ -87,15 +97,7 @@ export function usePlayerLifecycle({
   // Cleanup on logout
   useEffect(() => {
     const handleStop = () => {
-      const stopTrack = usePlayerStore.getState().currentTrack;
-      if (stopTrack !== null && isTelegramTrack(stopTrack)) {
-        void clearTelegramPlayback().catch((e: unknown) => {
-          void logUsePlayer(
-            "warn",
-            `telegram-clear-playback-fail: ${errMsg(e)}`,
-          );
-        });
-      }
+      clearTelegramPlaybackIfTrack(usePlayerStore.getState().currentTrack);
       // R3.1a (SC1-adjacent): logout/teardown invalidates EVERY in-flight
       // intent (play/resume token awaits included) before the store is
       // cleared — a stale continuation must not commit into the next session.

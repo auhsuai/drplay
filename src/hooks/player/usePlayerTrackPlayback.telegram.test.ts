@@ -15,6 +15,7 @@ import { getWatchResumeStart } from "../../utils/watchResume";
 import { __resetPlaybackIntentForTests } from "./playbackIntent";
 import { clearRestoreResume } from "./restoreResume";
 import { __resetPlaybackTimingForTests } from "../../lib/playbackTiming";
+import type { BufferedSnapshot } from "../../utils/telegram";
 
 type Handler = (payload: unknown) => void;
 
@@ -36,7 +37,7 @@ const audioMock = vi.hoisted(() => {
     release: vi.fn(),
     playTrack: vi.fn(),
     getCurrentTrackId: vi.fn<() => string | null>(() => null),
-    getBuffered: vi.fn(() => ({
+    getBuffered: vi.fn<() => BufferedSnapshot>(() => ({
       duration: 100,
       currentTime: 10,
       buffered: {
@@ -340,6 +341,34 @@ describe("usePlayerTrackPlayback — Telegram tracks", () => {
       window.dispatchEvent(new Event(PLAYER_STOP_EVENT));
     });
     expect(invokeCalls("telegram_clear_playback")).toHaveLength(2);
+  });
+
+  it("does not report terminal near-EOF buffer or buffer while playback is stopped", async () => {
+    const { result } = renderPlayback(null);
+    const tg = makeTelegramTrack(10);
+    await act(async () => {
+      await result.current.handlePlayTrack(tg, [tg]);
+    });
+    audioMock.getCurrentTrackId.mockReturnValue(tg.id);
+    invokeMock.mockClear();
+
+    audioMock.getBuffered.mockReturnValueOnce({
+      duration: 100,
+      currentTime: 100,
+      buffered: { length: 1, start: () => 0, end: () => 100 },
+    });
+    await act(async () => {
+      emitAudio("timeupdate", { currentTime: 100, duration: 100 });
+      await Promise.resolve();
+    });
+    expect(invokeCalls("telegram_report_buffer")).toEqual([]);
+
+    usePlayerStore.setState({ isPlaying: false });
+    await act(async () => {
+      emitAudio("timeupdate", { currentTime: 10, duration: 100 });
+      await Promise.resolve();
+    });
+    expect(invokeCalls("telegram_report_buffer")).toEqual([]);
   });
 
   it("reports buffer ahead for the current Telegram track only", async () => {

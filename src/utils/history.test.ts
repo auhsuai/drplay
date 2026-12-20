@@ -1268,6 +1268,41 @@ describe("history mixed sources + stable identity", () => {
     });
   });
 
+  it("shared tracks use the raw Drive identity key and legacy shared: rows stay readable", async () => {
+    const shared: Track = {
+      ...driveTrack("shared-same"),
+      source: "shared",
+      title: "Shared Song",
+    };
+    await recordPlay(shared);
+    await recordPlay(driveTrack("shared-same"));
+    expect(await db.recentTracks.count()).toBe(1);
+    expect(await db.recentTracks.get(["default", "shared-same"])).toBeDefined();
+
+    await recordWatchPosition("shared-same", 40, 120, "shared");
+    expect(await db.recentTracks.get(["default", "shared-same"])).toMatchObject(
+      { watchPosition: 40, watchDuration: 120 },
+    );
+
+    // A row written before the shared->raw migration must remain readable and
+    // writable by a shared-source caller.
+    await db.recentTracks.put({
+      id: "shared:legacy-shared",
+      userEmail: "default",
+      createdAt: Date.now(),
+      track: { ...shared, id: "legacy-shared" },
+      watchPosition: 10,
+      watchDuration: 100,
+    });
+    expect(
+      (await getWatchPositions(["legacy-shared"])).get("legacy-shared"),
+    ).toEqual({ watchPosition: 10, watchDuration: 100 });
+    await recordWatchPosition("legacy-shared", 55, 200, "shared");
+    expect(
+      await db.recentTracks.get(["default", "shared:legacy-shared"]),
+    ).toMatchObject({ watchPosition: 55, watchDuration: 200 });
+  });
+
   it("keeps old tracks without source on the legacy google identity", async () => {
     const legacy: Track = {
       id: "old-1",

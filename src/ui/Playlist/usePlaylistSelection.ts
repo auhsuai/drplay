@@ -9,6 +9,7 @@ import { captureError } from "../../utils/errorLog";
 import { showErrorToast } from "../../utils/simpleToast";
 import { applySelectionClick } from "../../utils/selectionRange";
 import type { SelectionClickModifiers } from "../../utils/selectionRange";
+import { trackIdentityKey } from "../../utils/trackIdentity";
 import { PLAYLIST_VIEW_MODULE } from "./usePlaylistData";
 
 interface UsePlaylistSelectionOptions {
@@ -56,7 +57,10 @@ export function usePlaylistSelection({
   // Display order for every Shift range: the rows as the list renders them
   // (the playlist order). Ranges span the whole list, not only the visible
   // window, so a range keeps working with the virtualized rows.
-  const orderedIds = useMemo(() => tracks.map((track) => track.id), [tracks]);
+  const orderedIds = useMemo(
+    () => tracks.map((track) => trackIdentityKey(track)),
+    [tracks],
+  );
 
   // Latest-value mirror for the click handler. The handler stays identity
   // stable (callback props of the memo-friendly list) and still reads the
@@ -173,7 +177,8 @@ export function usePlaylistSelection({
   }, []);
 
   const allSelected =
-    tracks.length > 0 && tracks.every((track) => selected.has(track.id));
+    tracks.length > 0 &&
+    tracks.every((track) => selected.has(trackIdentityKey(track)));
 
   const toggleSelectAll = () => {
     const snapshot = selectionSnapshotRef.current;
@@ -184,7 +189,7 @@ export function usePlaylistSelection({
     }
     setSelected((prev) => {
       const next = new Set(prev);
-      for (const track of tracks) next.add(track.id);
+      for (const track of tracks) next.add(trackIdentityKey(track));
       return next;
     });
     // Select-all anchors the first displayed row so a following Shift+click
@@ -225,7 +230,9 @@ export function usePlaylistSelection({
     const ids = [...selected];
     // Snapshot before the await: the playlist may reload while the write is
     // in flight, and the exit decision belongs to the click's own list.
-    const removedAll = tracks.every((track) => selected.has(track.id));
+    const removedAll = tracks.every((track) =>
+      selected.has(trackIdentityKey(track)),
+    );
     const ok = await runRemoval(
       () => removeTracksFromPlaylist(playlistId, ids),
       "remove-tracks-failed",

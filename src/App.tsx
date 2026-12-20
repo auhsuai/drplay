@@ -35,6 +35,7 @@ import { useTheme } from "./hooks/useTheme";
 
 import { useServiceWorker } from "./hooks/useServiceWorker";
 import { useAppGlobalEvents } from "./hooks/useAppGlobalEvents";
+import { useTelegramPremiumNotice } from "./hooks/useTelegramPremiumNotice";
 import { useSkipSegmentsSync } from "./hooks/useSkipSegmentsSync";
 import { useAccountSync } from "./hooks/useAccountSync";
 import { useDriveStore } from "./store/driveStore";
@@ -177,6 +178,7 @@ function App() {
     void handleLogout();
   }, [handleLogout]);
   useAppGlobalEvents(onGlobalLogout);
+  useTelegramPremiumNotice();
 
   const {
     appRootFolder,

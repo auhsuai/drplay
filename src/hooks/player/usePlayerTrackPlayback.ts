@@ -14,7 +14,6 @@ import { prefetchTrackInServiceWorker } from "../../utils/swPrefetch";
 import {
   bufferAheadSecs,
   buildTelegramStreamMarker,
-  clearTelegramPlayback,
   isTelegramTrack,
   parseTelegramTrackId,
   prefetchTelegramTrack,
@@ -26,7 +25,12 @@ import {
 import { isAbortError, resolveNextTrack } from "./utils";
 import { onceAfterFirstAudio } from "./deferOnce";
 import { METADATA_DEFER_FALLBACK_MS } from "./metadataDefer";
-import { errMsg, logUsePlayer, PLAYER_STOP_EVENT } from "./usePlayerLifecycle";
+import {
+  clearTelegramPlaybackIfTrack,
+  errMsg,
+  logUsePlayer,
+  PLAYER_STOP_EVENT,
+} from "./usePlayerLifecycle";
 import type { QueueDriveItem } from "./usePlayerQueue";
 import type { TabKey } from "../../utils/driveConstants";
 import { usePlayerStore } from "../../store/playerStore";
@@ -108,15 +112,7 @@ export function usePlayerTrackPlayback(
 
   useEffect(() => {
     const clearIfTelegram = () => {
-      const current = usePlayerStore.getState().currentTrack;
-      if (current !== null && isTelegramTrack(current)) {
-        void clearTelegramPlayback().catch((e: unknown) => {
-          void logUsePlayer(
-            "warn",
-            `telegram-clear-playback-fail: ${errMsg(e)}`,
-          );
-        });
-      }
+      clearTelegramPlaybackIfTrack(usePlayerStore.getState().currentTrack);
     };
     const handleStop = () => {
       clearIfTelegram();
@@ -147,8 +143,9 @@ export function usePlayerTrackPlayback(
   useEffect(() => {
     const audio = AudioController.getInstance();
     const report = () => {
-      const current = usePlayerStore.getState().currentTrack;
+      const { currentTrack: current, isPlaying } = usePlayerStore.getState();
       if (current === null || !isTelegramTrack(current)) return;
+      if (!isPlaying) return;
       if (
         typeof audio.getCurrentTrackId === "function" &&
         audio.getCurrentTrackId() !== current.id
@@ -156,8 +153,19 @@ export function usePlayerTrackPlayback(
         return;
       }
       if (typeof audio.getBuffered !== "function") return;
-      const ahead = bufferAheadSecs(audio.getBuffered());
+      const snapshot = audio.getBuffered();
+      const ahead = bufferAheadSecs(snapshot);
       if (ahead === null) return;
+      // At EOF there is nothing left to buffer; reporting 0 ahead would keep
+      // the scheduler treating the finished track as starved.
+      if (
+        typeof snapshot.duration === "number" &&
+        Number.isFinite(snapshot.duration) &&
+        snapshot.duration > 0 &&
+        snapshot.currentTime >= snapshot.duration
+      ) {
+        return;
+      }
       void reportTelegramBuffer(ahead).catch((e: unknown) => {
         void logUsePlayer("warn", `telegram-report-buffer-fail: ${errMsg(e)}`);
       });
@@ -372,17 +380,8 @@ export function usePlayerTrackPlayback(
           streamUrl,
         };
         const committed = commitIfCurrent(intent.id, () => {
-          if (
-            !isTelegram &&
-            currentTrack !== null &&
-            isTelegramTrack(currentTrack)
-          ) {
-            void clearTelegramPlayback().catch((e: unknown) => {
-              void logUsePlayer(
-                "warn",
-                `telegram-clear-playback-fail: ${errMsg(e)}`,
-              );
-            });
+          if (!isTelegram) {
+            clearTelegramPlaybackIfTrack(currentTrack);
           }
           // Timing: the commit point of the play intent (store + engine
           // command), i.e. the last thing between the token and loadfile.

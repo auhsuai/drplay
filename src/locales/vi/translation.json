@@ -37,6 +37,7 @@
     "password_label": "Mật khẩu",
     "hint_label": "Gợi ý",
     "cancel": "Hủy",
+    "premium_limit_notice": "Telegram đang giới hạn tốc độ tải xuống cho tài khoản miễn phí. Phát nhạc vẫn tiếp tục; tải xuống sẽ tiếp tục sau {{seconds}} giây (chu kỳ giới hạn {{period}} giây).",
     "errors": {
       "invalid_phone": "Nhập số điện thoại hợp lệ kèm mã quốc gia.",
       "invalid_code": "Mã không đúng. Kiểm tra lại và thử lại.",

@@ -72,3 +72,20 @@ describe("Telegram-safe unified menu locale parity (en vs vi)", () => {
     }
   });
 });
+
+describe("Telegram premium limit notice locale parity (en vs vi)", () => {
+  const KEY = "telegram.premium_limit_notice";
+
+  it("declares the notice in both locales with retry and period placeholders", () => {
+    for (const [name, locale] of [
+      ["en", en as Json],
+      ["vi", vi as Json],
+    ] as const) {
+      const value = readAt(locale, KEY);
+      expect(`${name}:${KEY}:${typeof value}`).toBe(`${name}:${KEY}:string`);
+      expect((value as string).trim().length).toBeGreaterThan(0);
+      expect(value as string).toContain("{{seconds}}");
+      expect(value as string).toContain("{{period}}");
+    }
+  });
+});
