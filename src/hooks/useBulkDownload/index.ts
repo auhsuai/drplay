@@ -13,8 +13,6 @@ import {
 import {
   FOLDER_DOWNLOAD_CONCURRENCY,
   computeFolderProgress,
-  expandSelectionToPlan,
-  expandTelegramSelectionToPlan,
   isFolderDownloadFatalKind,
   type BulkDownloadPlan,
   type FolderDownloadFile,
@@ -26,7 +24,6 @@ import { captureError } from "../../utils/errorLog";
 import { normalizeDriveResourceKey } from "../../utils/driveTypes";
 import {
   cancelTelegramDownload,
-  isTelegramDriveItem,
   startTelegramDownload,
 } from "../../utils/telegram";
 import type { DriveItem } from "../../types";
@@ -70,6 +67,7 @@ export type {
  * / 1% per file, ×4 files) would otherwise re-render MainContent ~20×/s. */
 const BULK_TOAST_THROTTLE_MS = 1000;
 
+import { buildSelectionPlan } from "./selectionPlan";
 import {
   buildSummaryValue,
   displayPath,
@@ -458,31 +456,6 @@ export function useBulkDownload(t: TFunction) {
     finishJob(controller.signal.aborted, destDirRef.current);
   };
 
-  const buildSelectionPlan = async (
-    items: DriveItem[],
-    token: string,
-    signal: AbortSignal,
-  ): Promise<BulkDownloadPlan> => {
-    const telegramItems = items.filter(isTelegramDriveItem);
-    const driveItems = items.filter((item) => !isTelegramDriveItem(item));
-    const telegramPlan = expandTelegramSelectionToPlan(telegramItems);
-    if (driveItems.length === 0) return telegramPlan;
-    // Expand the selection first: a folder's scan tells the user the
-    // job's size before any byte moves, and a scan failure fails the
-    // job instead of downloading half a folder.
-    const drivePlan = await expandSelectionToPlan(driveItems, token, {
-      signal,
-    });
-    return {
-      files: [...telegramPlan.files, ...drivePlan.files],
-      skipped: [...telegramPlan.skipped, ...drivePlan.skipped],
-      unavailable: [...telegramPlan.unavailable, ...drivePlan.unavailable],
-      roots: [...telegramPlan.roots, ...drivePlan.roots],
-      truncated: telegramPlan.truncated || drivePlan.truncated,
-      totalBytes: telegramPlan.totalBytes + drivePlan.totalBytes,
-      totalFiles: telegramPlan.totalFiles + drivePlan.totalFiles,
-    };
-  };
 
   const handleBulkDownload = async (items: DriveItem[]): Promise<void> => {
     if (items.length === 0) return;
