@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { AudioFormatInfo, Clip, Edl, Track } from "./edl";
-import { UndoStack } from "./edl";
-import { TRACK_COLOR_PALETTE } from "./trackColors";
-import { sourceFrameForTimelineFrame } from "./waveform";
+import type { AudioFormatInfo, Clip, Edl, Track } from "../edl";
+import { UndoStack } from "../edl";
+import { TRACK_COLOR_PALETTE } from "../trackColors";
+import { sourceFrameForTimelineFrame } from "../waveform";
 import {
   applyPitchAndSpeed,
   applyTrackSetup,
@@ -35,7 +35,7 @@ import {
   trimToSelection,
   validateEdl,
   type TimeSelection,
-} from "./editing";
+} from "./index";
 
 function must<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) {

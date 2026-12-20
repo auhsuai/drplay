@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { AudioFormatInfo, Clip, Edl, Track } from "./edl";
-import { TRACK_COLOR_PALETTE } from "./trackColors";
+import type { AudioFormatInfo, Clip, Edl, Track } from "../edl";
+import { TRACK_COLOR_PALETTE } from "../trackColors";
 import {
   applyPitchAndSpeed,
   applyTrackSetup,
@@ -39,7 +39,7 @@ import {
   validateEdl,
   type ClipboardItem,
   type TimeSelection,
-} from "./editing";
+} from "./index";
 
 const SR = 48000;
 const S = (seconds: number): bigint => BigInt(Math.round(seconds * SR));

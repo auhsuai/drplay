@@ -1,10 +1,10 @@
-import type { AudioFormatInfo, Clip, Edl, EdlCommand, Track } from "./edl";
-import { pickTrackColor } from "./trackColors";
-import type { Frame } from "./timeline";
+import type { AudioFormatInfo, Clip, Edl, EdlCommand, Track } from "../edl";
+import { pickTrackColor } from "../trackColors";
+import type { Frame } from "../timeline";
 import {
   sourceFrameForTimelineFrame,
   timelineFramesForSourceSpan,
-} from "./waveform";
+} from "../waveform";
 
 export type EditTransform = (edl: Edl) => Edl;
 
