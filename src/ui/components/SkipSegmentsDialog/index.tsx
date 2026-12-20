@@ -2,50 +2,50 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import i18next from "i18next";
 import { Clock, Pencil, Plus } from "lucide-react";
-import { db } from "../../db/db";
-import { AudioController } from "../../lib/AudioController";
-import { onPlayerUi } from "../../player/playerUiBus";
-import { usePlayerStore } from "../../store/playerStore";
-import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
-import { captureError } from "../../utils/errorLog";
-import { showErrorToast, showSuccessToast } from "../../utils/simpleToast";
-import { getActiveAccountId } from "../../utils/activeAccount";
+import { db } from "../../../db/db";
+import { AudioController } from "../../../lib/AudioController";
+import { onPlayerUi } from "../../../player/playerUiBus";
+import { usePlayerStore } from "../../../store/playerStore";
+import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
+import { captureError } from "../../../utils/errorLog";
+import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
+import { getActiveAccountId } from "../../../utils/activeAccount";
 import {
   sortSegments,
   validateSegmentCandidate,
-} from "../../utils/skipSegments/logic";
-import type { SegmentValidationReason } from "../../utils/skipSegments/logic";
+} from "../../../utils/skipSegments/logic";
+import type { SegmentValidationReason } from "../../../utils/skipSegments/logic";
 import {
   listSegmentsForScope,
   saveSegment,
   setSegmentEnabled,
   softDeleteSegment,
-} from "../../utils/skipSegments/repository";
+} from "../../../utils/skipSegments/repository";
 import {
   formatTimeInput,
   parseTimeInput,
-} from "../../utils/skipSegments/timeInput";
+} from "../../../utils/skipSegments/timeInput";
 import {
   SKIP_CATEGORIES,
   SKIP_CATEGORY_LABEL_KEYS,
   SKIP_CATEGORY_ORDER,
   SKIP_CATEGORY_STYLE,
-} from "../../utils/skipSegments/types";
+} from "../../../utils/skipSegments/types";
 import type {
   SkipCategory,
   SkipSegment,
   SkipSegmentScope,
-} from "../../utils/skipSegments/types";
-import { ConfirmDialog } from "./ConfirmDialog";
-import { FolderDialogHeader } from "./FolderDialogHeader";
-import { OptionDropdown } from "./OptionDropdown";
-import { DOT_CLASS, SegmentRow } from "./SegmentRow";
-import { Skeleton } from "./Skeleton";
-import { SkeletonTransition } from "./SkeletonTransition";
+} from "../../../utils/skipSegments/types";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { FolderDialogHeader } from "../FolderDialogHeader";
+import { OptionDropdown } from "../OptionDropdown";
+import { DOT_CLASS, SegmentRow } from "../SegmentRow";
+import { Skeleton } from "../Skeleton";
+import { SkeletonTransition } from "../SkeletonTransition";
 import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
-} from "./folderDialogButtonStyles";
+} from "../folderDialogButtonStyles";
 
 /**
  * The segment editor: the ONE surface allowed to create, edit, enable, disable

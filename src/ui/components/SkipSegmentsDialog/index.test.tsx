@@ -18,7 +18,7 @@ import {
   vi,
 } from "vitest";
 import i18next from "i18next";
-import en from "../../locales/en/translation.json";
+import en from "../../../locales/en/translation.json";
 
 /**
  * The dialog is driven ONLY through the player-UI bus, so the test exercises
@@ -32,13 +32,13 @@ const repo = vi.hoisted(() => ({
   setSegmentEnabled: vi.fn(),
   softDeleteSegment: vi.fn(),
 }));
-vi.mock("../../utils/skipSegments/repository", () => repo);
+vi.mock("../../../utils/skipSegments/repository", () => repo);
 
 const toast = vi.hoisted(() => ({
   showErrorToast: vi.fn(),
   showSuccessToast: vi.fn(),
 }));
-vi.mock("../../utils/simpleToast", () => toast);
+vi.mock("../../../utils/simpleToast", () => toast);
 
 /** Playhead/duration are mocks: the editor must never read the real engine. */
 const audio = vi.hoisted(() => ({
@@ -46,16 +46,16 @@ const audio = vi.hoisted(() => ({
   getDuration: vi.fn(() => 600),
   on: vi.fn(() => () => undefined),
 }));
-vi.mock("../../lib/AudioController", () => ({
+vi.mock("../../../lib/AudioController", () => ({
   AudioController: { getInstance: () => audio },
 }));
 
 /** Only the scope-title lookup reads Dexie (the name the header shows). */
 const filesTable = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock("../../db/db", () => ({ db: { files: { get: filesTable.get } } }));
+vi.mock("../../../db/db", () => ({ db: { files: { get: filesTable.get } } }));
 
 const errorLog = vi.hoisted(() => ({ captureError: vi.fn() }));
-vi.mock("../../utils/errorLog", () => errorLog);
+vi.mock("../../../utils/errorLog", () => errorLog);
 
 vi.mock("react-i18next", () => {
   // Resolve against the shipped en resources so the assertions read real copy.
@@ -89,11 +89,11 @@ vi.mock("react-i18next", () => {
   };
 });
 
-import { emitPlayerUi } from "../../player/playerUiBus";
-import { usePlayerStore } from "../../store/playerStore";
-import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
-import type { SkipSegment } from "../../utils/skipSegments/types";
-import { SkipSegmentsDialog } from "./SkipSegmentsDialog";
+import { emitPlayerUi } from "../../../player/playerUiBus";
+import { usePlayerStore } from "../../../store/playerStore";
+import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
+import type { SkipSegment } from "../../../utils/skipSegments/types";
+import { SkipSegmentsDialog } from "./index";
 
 const FILE_SCOPE = { kind: "file", trackId: "track-1" } as const;
 const FOLDER_SCOPE = { kind: "folder", folderId: "folder-1" } as const;
