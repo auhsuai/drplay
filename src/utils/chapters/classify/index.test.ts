@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { SKIP_CATEGORIES } from "../skipSegments/types";
-import type { ChapterInput, ChapterKind } from "./types";
+import { SKIP_CATEGORIES } from "../../skipSegments/types";
+import type { ChapterInput, ChapterKind } from "../types";
 import {
   CLASSIFICATION_THRESHOLD,
   EXACT_TITLE_WEIGHT,
@@ -8,7 +8,7 @@ import {
   TOKEN_WEIGHT,
   classifyChapter,
   normalizeChapterTitle,
-} from "./classify";
+} from "./index";
 
 /**
  * The duration of the file the user actually reported. Every position-sensitive

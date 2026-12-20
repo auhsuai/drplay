@@ -30,12 +30,12 @@
  * chapters long before a player exists) and the tests use the same function.
  */
 
-import type { ChapterClassification, ChapterInput, ChapterKind } from "./types";
-import { KEYWORDS } from "./keywords";
-import type { ChapterLanguage, LanguageGroup } from "./keywords";
-import { WHITELIST } from "./whitelist";
+import type { ChapterClassification, ChapterInput, ChapterKind } from "../types";
+import { KEYWORDS } from "../keywords";
+import type { ChapterLanguage, LanguageGroup } from "../keywords";
+import { WHITELIST } from "../whitelist";
 
-export type { ChapterLanguage } from "./keywords";
+export type { ChapterLanguage } from "../keywords";
 
 /**
  * Kinds this classifier can emit, in the SAME order `SKIP_CATEGORIES` declares
