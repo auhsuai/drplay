@@ -131,36 +131,11 @@ export function HomeTab({
     [onPlay],
   );
 
-  if (showFullRecent) {
-    return (
-      <FullRecentView
-        recent={recent ?? []}
-        onBack={() => {
-          setShowFullRecent(false);
-        }}
-        onPlay={onPlay}
-        token={token}
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-      />
-    );
-  }
-
-  if (showFullRecentlyAdded) {
-    return (
-      <FullRecentView
-        recent={recentlyAdded ?? []}
-        title={t("home.recently_added")}
-        onBack={() => {
-          setShowFullRecentlyAdded(false);
-        }}
-        onPlay={onPlay}
-        token={token}
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-      />
-    );
-  }
+  const homeViewKey = showFullRecent
+    ? "recent-files"
+    : showFullRecentlyAdded
+      ? "recently-added"
+      : "home";
 
   const quickAccess = (recent ?? []).slice(0, visibleCount);
   const discoverItems =
@@ -173,203 +148,241 @@ export function HomeTab({
       : [];
 
   return (
-    <main className="flex-1 bg-white dark:bg-[#0A0A0A] overflow-y-auto custom-scrollbar transition-colors duration-300">
-      <div className="max-w-6xl mx-auto p-8 pb-32">
-        <SkeletonTransition
-          loading={recent === null}
-          data-testid="home-greeting-transition"
-          skeleton={
-            <div
-              data-testid="home-greeting-skeleton"
-              className="mb-10 mt-4 flex flex-col gap-1"
+    <SkeletonTransition
+      loading={false}
+      contentKey={homeViewKey}
+      className="flex-1 min-h-0 flex flex-col"
+      contentClassName="flex-1 min-h-0 flex flex-col"
+      data-testid="home-view-transition"
+      skeleton={null}
+    >
+      {showFullRecent ? (
+        <FullRecentView
+          recent={recent ?? []}
+          onBack={() => {
+            setShowFullRecent(false);
+          }}
+          onPlay={onPlay}
+          token={token}
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+        />
+      ) : showFullRecentlyAdded ? (
+        <FullRecentView
+          recent={recentlyAdded ?? []}
+          title={t("home.recently_added")}
+          onBack={() => {
+            setShowFullRecentlyAdded(false);
+          }}
+          onPlay={onPlay}
+          token={token}
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+        />
+      ) : (
+        <main className="flex-1 bg-white dark:bg-[#0A0A0A] overflow-y-auto custom-scrollbar transition-colors duration-300">
+          <div className="max-w-6xl mx-auto p-8 pb-32">
+            <SkeletonTransition
+              loading={recent === null}
+              data-testid="home-greeting-transition"
+              skeleton={
+                <div
+                  data-testid="home-greeting-skeleton"
+                  className="mb-10 mt-4 flex flex-col gap-1"
+                >
+                  <Skeleton className="h-9 w-64" />
+                  <Skeleton className="h-5 w-40" />
+                </div>
+              }
             >
-              <Skeleton className="h-9 w-64" />
-              <Skeleton className="h-5 w-40" />
-            </div>
-          }
-        >
-          <header className="mb-10 mt-4 flex flex-col gap-1">
-            <h2 className="text-3xl font-bold tracking-tight text-gray-900 dark:text-white">
-              {greeting}
-              {userProfile?.name
-                ? `, ${userProfile.name.split(" ")[0] ?? ""}`
-                : ""}
-            </h2>
-            <p className="text-sm font-medium text-gray-500 dark:text-gray-400">
-              {subtitle}
-            </p>
-          </header>
-        </SkeletonTransition>
+              <header className="mb-10 mt-4 flex flex-col gap-1">
+                <h2 className="text-3xl font-bold tracking-tight text-gray-900 dark:text-white">
+                  {greeting}
+                  {userProfile?.name
+                    ? `, ${userProfile.name.split(" ")[0] ?? ""}`
+                    : ""}
+                </h2>
+                <p className="text-sm font-medium text-gray-500 dark:text-gray-400">
+                  {subtitle}
+                </p>
+              </header>
+            </SkeletonTransition>
 
-        {/* QUICK ACCESS: Sleek List View */}
-        <SkeletonTransition
-          loading={recent === null}
-          data-testid="home-recent-transition"
-          skeleton={
-            <SectionSkeleton>
-              <Skeleton className="h-5 w-32 mb-4" />
-              <SkeletonCardGrid rows={1} cols={visibleCount} />
-            </SectionSkeleton>
-          }
-        >
-          {quickAccess.length > 0 ? (
-            <HomeSection
-              icon={Clock}
-              title={t("home.recent_files")}
-              justifyBetween
+            {/* QUICK ACCESS: Sleek List View */}
+            <SkeletonTransition
+              loading={recent === null}
+              data-testid="home-recent-transition"
+              skeleton={
+                <SectionSkeleton>
+                  <Skeleton className="h-5 w-32 mb-4" />
+                  <SkeletonCardGrid rows={1} cols={visibleCount} />
+                </SectionSkeleton>
+              }
             >
-              <PremiumGrid
-                items={quickAccess}
-                onPlay={handleHomeSectionPlay}
-                token={token}
-                isOverlay={(_track, index) =>
-                  index === visibleCount - 1 &&
-                  (recent?.length ?? 0) > visibleCount
-                }
-                onOverlayClick={() => {
-                  setShowFullRecent(true);
-                }}
-              />
-            </HomeSection>
-          ) : null}
-        </SkeletonTransition>
+              {quickAccess.length > 0 ? (
+                <HomeSection
+                  icon={Clock}
+                  title={t("home.recent_files")}
+                  justifyBetween
+                >
+                  <PremiumGrid
+                    items={quickAccess}
+                    onPlay={handleHomeSectionPlay}
+                    token={token}
+                    isOverlay={(_track, index) =>
+                      index === visibleCount - 1 &&
+                      (recent?.length ?? 0) > visibleCount
+                    }
+                    onOverlayClick={() => {
+                      setShowFullRecent(true);
+                    }}
+                  />
+                </HomeSection>
+              ) : null}
+            </SkeletonTransition>
 
-        {/* RECENTLY ADDED TO DRIVE */}
-        <SkeletonTransition
-          loading={recentlyAdded === null}
-          data-testid="home-recently-added-transition"
-          skeleton={
-            <SectionSkeleton>
-              <Skeleton className="h-5 w-32 mb-4" />
-              <SkeletonCardGrid rows={1} cols={visibleCount} />
-            </SectionSkeleton>
-          }
-        >
-          {recentlyAdded !== null && recentlyAdded.length > 0 ? (
-            <HomeSection
-              icon={PlusCircle}
-              title={t("home.recently_added")}
-              justifyBetween
+            {/* RECENTLY ADDED TO DRIVE */}
+            <SkeletonTransition
+              loading={recentlyAdded === null}
+              data-testid="home-recently-added-transition"
+              skeleton={
+                <SectionSkeleton>
+                  <Skeleton className="h-5 w-32 mb-4" />
+                  <SkeletonCardGrid rows={1} cols={visibleCount} />
+                </SectionSkeleton>
+              }
             >
-              {/* Mirror of the Recent Files overlay contract, with one
+              {recentlyAdded !== null && recentlyAdded.length > 0 ? (
+                <HomeSection
+                  icon={PlusCircle}
+                  title={t("home.recently_added")}
+                  justifyBetween
+                >
+                  {/* Mirror of the Recent Files overlay contract, with one
                   deliberate difference: `>=` instead of `>`. The list is
                   capped at the mirror query's limit (100), so a list exactly
                   as long as the grid (e.g. 5 == visibleCount on desktop)
                   means more files may exist behind it, and the last card must
                   open the full view. Recent Files keeps `>`: its data is an
                   unbounded local history slice. */}
-              <PremiumGrid
-                items={recentlyAddedItems}
-                onPlay={handleHomeSectionPlay}
-                token={token}
-                isOverlay={(_track, index) =>
-                  index === visibleCount - 1 &&
-                  recentlyAdded.length >= visibleCount
-                }
-                onOverlayClick={() => {
-                  setShowFullRecentlyAdded(true);
-                }}
-              />
-            </HomeSection>
-          ) : null}
-        </SkeletonTransition>
-
-        {/* JUMP BACK IN: Most Visited Folders */}
-        <SkeletonTransition
-          loading={mostVisitedFolders === null}
-          data-testid="home-folders-transition"
-          skeleton={
-            <SectionSkeleton>
-              <Skeleton className="h-5 w-32 mb-4" />
-              <SkeletonRowList
-                rows={4}
-                variant="recent"
-                containerClassName="grid grid-cols-2 md:grid-cols-4 gap-4"
-              />
-            </SectionSkeleton>
-          }
-        >
-          {mostVisitedFolders !== null && mostVisitedFolders.length > 0 ? (
-            <HomeSection icon={Folder} title={t("home.jump_back_in")}>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-4 editor-stagger-rows">
-                {mostVisitedFolders.map((folder) => (
-                  <RecentFolderCard
-                    key={folder.id}
-                    folder={folder}
-                    onOpenFolder={onOpenFolder}
-                    isPinned={pinnedIds.has(folder.id)}
+                  <PremiumGrid
+                    items={recentlyAddedItems}
+                    onPlay={handleHomeSectionPlay}
+                    token={token}
+                    isOverlay={(_track, index) =>
+                      index === visibleCount - 1 &&
+                      recentlyAdded.length >= visibleCount
+                    }
+                    onOverlayClick={() => {
+                      setShowFullRecentlyAdded(true);
+                    }}
                   />
-                ))}
-              </div>
-            </HomeSection>
-          ) : null}
-        </SkeletonTransition>
+                </HomeSection>
+              ) : null}
+            </SkeletonTransition>
 
-        {/* HEAVY ROTATION */}
-        <SkeletonTransition
-          loading={heavy === null}
-          data-testid="home-heavy-transition"
-          skeleton={
-            <SectionSkeleton>
-              <Skeleton className="h-5 w-32 mb-4" />
-              <SkeletonCardGrid rows={1} cols={visibleCount} />
-            </SectionSkeleton>
-          }
-        >
-          {heavyItems.length > 0 ? (
-            <HomeSection icon={Repeat} title={t("home.heavy_rotation")}>
-              <PremiumGrid items={heavyItems} onPlay={onPlay} token={token} />
-            </HomeSection>
-          ) : null}
-        </SkeletonTransition>
-
-        {/* DISCOVER: Premium Cards */}
-        <SkeletonTransition
-          loading={discover === null}
-          data-testid="home-discover-transition"
-          skeleton={
-            <SectionSkeleton>
-              <Skeleton className="h-5 w-32 mb-4" />
-              <SkeletonCardGrid rows={1} cols={visibleCount} />
-            </SectionSkeleton>
-          }
-        >
-          {discoverItems.length > 0 ? (
-            <HomeSection icon={Sparkles} title={t("home.discover")}>
-              <PremiumGrid
-                items={discoverItems}
-                onPlay={onPlay}
-                token={token}
-              />
-            </HomeSection>
-          ) : null}
-        </SkeletonTransition>
-
-        {/* Fully-empty Home: greeting alone gives a new user nothing to do. */}
-        {allSectionsEmpty && (
-          <div className="flex flex-col items-center gap-3 py-16 text-center">
-            <p className="font-medium text-gray-700 dark:text-gray-300">
-              {t("home.empty_title")}
-            </p>
-            <p className="text-sm text-gray-500 dark:text-gray-400">
-              {t("home.empty_subtitle")}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                const firstRoot = rootFolders[0];
-                onOpenFolder(
-                  firstRoot?.id ?? ROOT_FOLDER_ID,
-                  firstRoot?.name ?? t("sidebar.my_drive"),
-                );
-              }}
-              className="mt-2 px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+            {/* JUMP BACK IN: Most Visited Folders */}
+            <SkeletonTransition
+              loading={mostVisitedFolders === null}
+              data-testid="home-folders-transition"
+              skeleton={
+                <SectionSkeleton>
+                  <Skeleton className="h-5 w-32 mb-4" />
+                  <SkeletonRowList
+                    rows={4}
+                    variant="recent"
+                    containerClassName="grid grid-cols-2 md:grid-cols-4 gap-4"
+                  />
+                </SectionSkeleton>
+              }
             >
-              {t("home.empty_cta")}
-            </button>
+              {mostVisitedFolders !== null && mostVisitedFolders.length > 0 ? (
+                <HomeSection icon={Folder} title={t("home.jump_back_in")}>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 editor-stagger-rows">
+                    {mostVisitedFolders.map((folder) => (
+                      <RecentFolderCard
+                        key={folder.id}
+                        folder={folder}
+                        onOpenFolder={onOpenFolder}
+                        isPinned={pinnedIds.has(folder.id)}
+                      />
+                    ))}
+                  </div>
+                </HomeSection>
+              ) : null}
+            </SkeletonTransition>
+
+            {/* HEAVY ROTATION */}
+            <SkeletonTransition
+              loading={heavy === null}
+              data-testid="home-heavy-transition"
+              skeleton={
+                <SectionSkeleton>
+                  <Skeleton className="h-5 w-32 mb-4" />
+                  <SkeletonCardGrid rows={1} cols={visibleCount} />
+                </SectionSkeleton>
+              }
+            >
+              {heavyItems.length > 0 ? (
+                <HomeSection icon={Repeat} title={t("home.heavy_rotation")}>
+                  <PremiumGrid
+                    items={heavyItems}
+                    onPlay={onPlay}
+                    token={token}
+                  />
+                </HomeSection>
+              ) : null}
+            </SkeletonTransition>
+
+            {/* DISCOVER: Premium Cards */}
+            <SkeletonTransition
+              loading={discover === null}
+              data-testid="home-discover-transition"
+              skeleton={
+                <SectionSkeleton>
+                  <Skeleton className="h-5 w-32 mb-4" />
+                  <SkeletonCardGrid rows={1} cols={visibleCount} />
+                </SectionSkeleton>
+              }
+            >
+              {discoverItems.length > 0 ? (
+                <HomeSection icon={Sparkles} title={t("home.discover")}>
+                  <PremiumGrid
+                    items={discoverItems}
+                    onPlay={onPlay}
+                    token={token}
+                  />
+                </HomeSection>
+              ) : null}
+            </SkeletonTransition>
+
+            {/* Fully-empty Home: greeting alone gives a new user nothing to do. */}
+            {allSectionsEmpty && (
+              <div className="flex flex-col items-center gap-3 py-16 text-center">
+                <p className="font-medium text-gray-700 dark:text-gray-300">
+                  {t("home.empty_title")}
+                </p>
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {t("home.empty_subtitle")}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const firstRoot = rootFolders[0];
+                    onOpenFolder(
+                      firstRoot?.id ?? ROOT_FOLDER_ID,
+                      firstRoot?.name ?? t("sidebar.my_drive"),
+                    );
+                  }}
+                  className="mt-2 px-5 py-2.5 bg-brand-primary hover:bg-brand-hover text-white rounded-xl text-sm font-medium transition-colors"
+                >
+                  {t("home.empty_cta")}
+                </button>
+              </div>
+            )}
           </div>
-        )}
-      </div>
-    </main>
+        </main>
+      )}
+    </SkeletonTransition>
   );
 }
