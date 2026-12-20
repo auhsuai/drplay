@@ -15,6 +15,7 @@ use crate::telegram::types::{
 mod client;
 mod config;
 mod error;
+pub(crate) mod scheduler;
 mod service;
 mod storage;
 mod types;
