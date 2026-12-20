@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import type { DriveFileItem } from "./driveTypes";
-import type { DriveItem, Track } from "../types";
-import type { DriveFileMetadata } from "./fileDownload";
+import type { DriveFileItem } from "../driveTypes";
+import type { DriveItem, Track } from "../../types";
+import type { DriveFileMetadata } from "../fileDownload";
 import {
   assignDestNames,
   computeFolderProgress,
@@ -12,7 +12,7 @@ import {
   type FolderDownloadFileInput,
   type FolderDownloadScan,
   type PlannedBulkFile,
-} from "./folderDownload";
+} from ".";
 
 const FOLDER = "application/vnd.google-apps.folder";
 const SHORTCUT = "application/vnd.google-apps.shortcut";
@@ -383,10 +383,10 @@ describe("expandSelectionToPlan", () => {
   ): DriveItem => ({ isFolder: false, ...overrides });
 
   const meta = (
-    metadata: import("./fileDownload").DriveFileMetadata,
+    metadata: import("../fileDownload").DriveFileMetadata,
     fileGone = false,
   ): ((fileId: string) => Promise<{
-    metadata: import("./fileDownload").DriveFileMetadata;
+    metadata: import("../fileDownload").DriveFileMetadata;
     fileGone: boolean;
   }>) => {
     return () => Promise.resolve({ metadata, fileGone });

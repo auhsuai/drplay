@@ -2,18 +2,18 @@ import {
   FOLDER_MIME,
   normalizeDriveResourceKey,
   type DriveFileItem,
-} from "./driveTypes";
-import { isPlayableMediaFile } from "./mediaKind";
-import { sanitizeFilename } from "./sanitizeFilename";
-import { fetchDriveFileById, listFolderAllEntries } from "./drivePagination";
-import { createSemaphore } from "./asyncLimit";
-import type { DriveItem } from "../types";
+} from "../driveTypes";
+import { isPlayableMediaFile } from "../mediaKind";
+import { sanitizeFilename } from "../sanitizeFilename";
+import { fetchDriveFileById, listFolderAllEntries } from "../drivePagination";
+import { createSemaphore } from "../asyncLimit";
+import type { DriveItem } from "../../types";
 import {
   fetchMetadataBestEffort,
   type DownloadErrorKind,
   type DriveFileMetadata,
-} from "./fileDownload";
-import { isTelegramDriveItem, parseTelegramTrackId } from "./telegram";
+} from "../fileDownload";
+import { isTelegramDriveItem, parseTelegramTrackId } from "../telegram";
 
 // Folder download (Step 2): walk a Drive folder tree and download every
 // file in it with the Step 1 Rust streamer, preserving the tree structure
