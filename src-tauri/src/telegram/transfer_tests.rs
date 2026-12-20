@@ -2040,15 +2040,11 @@ fn parse_file_key_and_remaining_transport_error_variants_are_characterized() {
         assert_eq!(parse_file_key(bad), None, "{bad}");
     }
     assert_eq!(
-        map_upload_invocation_error(InvocationError::Io(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            "io"
-        ))),
+        map_upload_invocation_error(InvocationError::Io(std::io::Error::other("io"))),
         UploadError::Retryable
     );
     assert_eq!(
-        map_upload_invocation_error(InvocationError::Session(Box::new(std::io::Error::new(
-            std::io::ErrorKind::Other,
+        map_upload_invocation_error(InvocationError::Session(Box::new(std::io::Error::other(
             "session"
         )))),
         UploadError::Retryable
@@ -2058,10 +2054,7 @@ fn parse_file_key_and_remaining_transport_error_variants_are_characterized() {
         UploadError::Fatal
     );
     assert_eq!(
-        map_cdn_invocation_error(InvocationError::Io(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            "io"
-        ))),
+        map_cdn_invocation_error(InvocationError::Io(std::io::Error::other("io"))),
         CdnTransportError::Retryable
     );
     assert_eq!(
