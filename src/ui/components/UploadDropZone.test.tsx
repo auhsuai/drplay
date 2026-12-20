@@ -674,6 +674,40 @@ describe("UploadDropZone", () => {
     expect(showInfoToast).toHaveBeenCalledWith("Added 2 files from the folder");
   });
 
+  it("accepts dropped files of any type, not only playable media", async () => {
+    const paths = [
+      "C:\\downloads\\archive.zip",
+      "C:\\downloads\\setup.exe",
+      "C:\\downloads\\README",
+      "C:\\downloads\\disc.nrg",
+    ];
+    const arbitraryInput = (filePath: string) => ({
+      filePath,
+      fileName: filePath.split("\\").pop() ?? filePath,
+      mimeType: "application/octet-stream",
+      totalSize: 1024,
+    });
+    vi.mocked(toUploadFileInputs).mockImplementation((picked) =>
+      Promise.resolve({ files: picked.map(arbitraryInput), rejection: null }),
+    );
+    render(<UploadDropZone token="T" />);
+    await waitFor(() => {
+      expect(tauri.handler).not.toBeNull();
+    });
+
+    act(() => {
+      tauri.handler?.(dragEvent("drop", paths));
+    });
+    await flush();
+
+    expect(toUploadFileInputs).toHaveBeenCalledWith(paths);
+    expect(enqueueUploads).toHaveBeenCalledWith(
+      paths.map(arbitraryInput),
+      "FOLDER-1",
+    );
+    expect(showErrorToast).not.toHaveBeenCalled();
+  });
+
   it("still sends a dropped file down the file path, with no folder work", async () => {
     render(<UploadDropZone token="T" />);
     await waitFor(() => {

@@ -1,5 +1,3 @@
-import { hasAudioExtension, hasVideoExtension } from "./audioQuery";
-
 // Folder upload plan (P12b): the pure translation from "what the OS tree looks
 // like" to "what Drive has to be told".
 //
@@ -17,10 +15,9 @@ import { hasAudioExtension, hasVideoExtension } from "./audioQuery";
 //    directory parent-before-child (empty ones included), and that order is what
 //    lets the create step resolve a parent id it has just been handed. Sorting
 //    or filtering here would silently break it.
-// 2. Only files the app can actually open are uploaded (audio/video extensions
-//    from `audioQuery.ts`, the single source of truth the library and the file
-//    picker already share). Everything else is COUNTED, not dropped silently,
-//    so the UI can say how many files were left out.
+// 2. Every regular file the scan reports is uploaded, whatever its extension:
+//    the upload feature does not restrict file types (display-side playability
+//    filters are separate and unchanged).
 
 /** Mirrors `file_upload::tree::UploadTree` (Rust, `camelCase` on the wire). */
 export interface UploadTree {
@@ -52,7 +49,7 @@ export interface UploadFolderPlan {
   /** Directory list for the create step, in the scan's parent-first order. */
   dirs: string[];
   files: UploadFolderPlanEntry[];
-  /** Files left out because their extension is not playable (reported to user). */
+  /** Always 0 now that every regular file is planned; kept for the outcome shape. */
   skippedFiles: number;
 }
 
@@ -73,11 +70,6 @@ export function fileNameOf(relativePath: string): string {
   return index < 0 ? relativePath : relativePath.slice(index + 1);
 }
 
-/** True for a name this app can play, hence a file worth uploading. */
-export function isUploadableName(fileName: string): boolean {
-  return hasAudioExtension(fileName) || hasVideoExtension(fileName);
-}
-
 /**
  * Splits a scanned tree into "directories to create" and "files to upload".
  *
@@ -86,22 +78,13 @@ export function isUploadableName(fileName: string): boolean {
  * ancestor rather than the file being dropped or filed at the batch root.
  */
 export function planFolderUpload(tree: UploadTree): UploadFolderPlan {
-  const files: UploadFolderPlanEntry[] = [];
-  let skippedFiles = 0;
-
-  for (const file of tree.files) {
-    // Classify on the NAME, not the whole path: a directory called
-    // "Collection.mp3" must not make its .txt files look playable.
-    if (!isUploadableName(fileNameOf(file.relativePath))) {
-      skippedFiles += 1;
-      continue;
-    }
-    files.push({
+  const files = tree.files.map(
+    (file): UploadFolderPlanEntry => ({
       relativePath: file.relativePath,
       size: file.size,
       relativeDir: parentDirOf(file.relativePath),
-    });
-  }
+    }),
+  );
 
-  return { dirs: [...tree.dirs], files, skippedFiles };
+  return { dirs: [...tree.dirs], files, skippedFiles: 0 };
 }

@@ -158,7 +158,7 @@ describe("UploadButton — picker half", () => {
     expect(button.getAttribute("title")).toBe("Add files");
   });
 
-  it("opens the picker with multiple selection and file-only extensions", async () => {
+  it("opens the picker with multiple selection and no file-type filter", async () => {
     vi.mocked(open).mockResolvedValue(null);
     render(<UploadButton />);
 
@@ -167,13 +167,11 @@ describe("UploadButton — picker half", () => {
     await waitFor(() => {
       expect(vi.mocked(open)).toHaveBeenCalledTimes(1);
     });
-    expect(vi.mocked(open)).toHaveBeenCalledWith(
-      expect.objectContaining({
-        multiple: true,
-        directory: false,
-        filters: expect.any(Array) as unknown,
-      }),
-    );
+    expect(vi.mocked(open)).toHaveBeenCalledWith({
+      multiple: true,
+      directory: false,
+    });
+    expect(vi.mocked(open).mock.calls[0]?.[0]).not.toHaveProperty("filters");
     expect(enqueueUploads).not.toHaveBeenCalled();
     expect(showErrorToast).not.toHaveBeenCalled();
     // One click on the picker must never open the menu as a side effect.
@@ -202,6 +200,55 @@ describe("UploadButton — picker half", () => {
           fileName: "b.flac",
           mimeType: "audio/flac",
           totalSize: 2048,
+        },
+      ],
+      "FOLDER-1",
+    );
+    expect(showErrorToast).not.toHaveBeenCalled();
+  });
+
+  it("accepts picked files of any type and falls back to octet-stream for unknown extensions", async () => {
+    const zip = "C:\\downloads\\archive.zip";
+    const exe = "C:\\downloads\\setup.exe";
+    const extensionless = "C:\\downloads\\README";
+    const nrg = "C:\\downloads\\disc.nrg";
+    statSizes.set(zip, 111);
+    statSizes.set(exe, 222);
+    statSizes.set(extensionless, 333);
+    statSizes.set(nrg, 444);
+    vi.mocked(open).mockResolvedValue([zip, exe, extensionless, nrg]);
+    render(<UploadButton />);
+
+    fireEvent.click(pickerButton());
+
+    await waitFor(() => {
+      expect(enqueueUploads).toHaveBeenCalledTimes(1);
+    });
+    expect(enqueueUploads).toHaveBeenCalledWith(
+      [
+        {
+          filePath: zip,
+          fileName: "archive.zip",
+          mimeType: "application/octet-stream",
+          totalSize: 111,
+        },
+        {
+          filePath: exe,
+          fileName: "setup.exe",
+          mimeType: "application/octet-stream",
+          totalSize: 222,
+        },
+        {
+          filePath: extensionless,
+          fileName: "README",
+          mimeType: "application/octet-stream",
+          totalSize: 333,
+        },
+        {
+          filePath: nrg,
+          fileName: "disc.nrg",
+          mimeType: "application/octet-stream",
+          totalSize: 444,
         },
       ],
       "FOLDER-1",

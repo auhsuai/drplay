@@ -292,12 +292,12 @@ describe("startFolderUpload — the happy path", () => {
 });
 
 describe("startFolderUpload — nothing to upload", () => {
-  it("creates no Drive folders and enqueues nothing for a folder with no playable file", async () => {
+  it("creates no Drive folders and enqueues nothing for a folder with no files", async () => {
     vi.mocked(invoke).mockImplementation((command: string) =>
       command === "scan_upload_tree"
         ? Promise.resolve({
             dirs: ["Notes"],
-            files: [{ relativePath: "Notes/readme.txt", size: 10 }],
+            files: [],
             truncated: false,
             skipped: 1,
           })
@@ -314,11 +314,89 @@ describe("startFolderUpload — nothing to upload", () => {
     expect(getValidToken).not.toHaveBeenCalled();
     expect(outcome).toEqual({
       enqueued: 0,
-      skippedFiles: 1,
+      skippedFiles: 0,
       skippedEntries: 1,
       truncated: false,
       createdFolders: 0,
     });
+  });
+
+  it("uploads a folder that contains only non-media files instead of skipping it", async () => {
+    vi.mocked(invoke).mockImplementation((command: string) =>
+      command === "scan_upload_tree"
+        ? Promise.resolve({
+            dirs: ["Notes"],
+            files: [{ relativePath: "Notes/readme.txt", size: 10 }],
+            truncated: false,
+            skipped: 1,
+          })
+        : Promise.resolve(undefined),
+    );
+    createTreeMock.mockResolvedValue({
+      [FOLDER_KEY]: FOLDER_ID,
+      [`${FOLDER_KEY}/Notes`]: "id-notes",
+    });
+
+    const outcome = await startFolderUpload(FOLDER, ROOT_ID);
+
+    expect(dirsPassedToCreate()).toEqual([FOLDER_KEY, `${FOLDER_KEY}/Notes`]);
+    const inputs = enqueuedInputs();
+    expect(inputs).toEqual([
+      {
+        filePath: "C:\\Music\\Live 2024\\Notes\\readme.txt",
+        fileName: "readme.txt",
+        mimeType: "application/octet-stream",
+        totalSize: 10,
+        parentId: "id-notes",
+        relativePath: "Notes/readme.txt",
+        folderName: "Live 2024",
+        batchId: createTreeMock.mock.calls[0]?.[3],
+      },
+    ]);
+    expect(outcome).toEqual({
+      enqueued: 1,
+      skippedFiles: 0,
+      skippedEntries: 1,
+      truncated: false,
+      createdFolders: 2,
+    });
+  });
+
+  it("enqueues arbitrary file types: .zip, .exe, extensionless, .nrg", async () => {
+    vi.mocked(invoke).mockImplementation((command: string) =>
+      command === "scan_upload_tree"
+        ? Promise.resolve({
+            dirs: [],
+            files: [
+              { relativePath: "archive.zip", size: 1 },
+              { relativePath: "setup.exe", size: 2 },
+              { relativePath: "README", size: 3 },
+              { relativePath: "disc.nrg", size: 4 },
+            ],
+            truncated: false,
+            skipped: 0,
+          })
+        : Promise.resolve(undefined),
+    );
+    createTreeMock.mockResolvedValue({ [FOLDER_KEY]: FOLDER_ID });
+
+    const outcome = await startFolderUpload(FOLDER, ROOT_ID);
+
+    const inputs = enqueuedInputs();
+    expect(inputs.map((file) => file.relativePath)).toEqual([
+      "archive.zip",
+      "setup.exe",
+      "README",
+      "disc.nrg",
+    ]);
+    expect(inputs.map((file) => file.mimeType)).toEqual([
+      "application/octet-stream",
+      "application/octet-stream",
+      "application/octet-stream",
+      "application/octet-stream",
+    ]);
+    expect(outcome.enqueued).toBe(4);
+    expect(outcome.skippedFiles).toBe(0);
   });
 });
 

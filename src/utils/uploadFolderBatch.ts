@@ -30,8 +30,8 @@ import { getValidToken } from "./tokenRefresh";
 // The order is the contract, so it is spelled out rather than implied:
 //
 //   1. scan      - register the root, walk it in Rust. One call, no bytes move.
-//   2. plan      - pure: dirs to create, files to upload, files skipped because
-//                  their extension is not playable.
+//   2. plan      - pure: dirs to create and every regular file to upload (no
+//                  extension filter).
 //   3. empty     - STOP. A tree of empty shell folders on the user's Drive for a
 //                  folder with nothing to put in it is worse than no upload.
 //   4. token     - read AFTER the cheap steps, so an empty folder answers
@@ -84,9 +84,9 @@ export class FolderUploadError extends Error {
 
 /** What one folder upload did, for the caller's single toast. */
 export interface FolderUploadOutcome {
-  /** Files handed to the queue. `0` means "nothing in there we can upload". */
+  /** Files handed to the queue. `0` means the folder had no files to upload. */
   enqueued: number;
-  /** Files left out because the app cannot play their extension. */
+  /** Always 0 now that every regular file is uploaded; kept for the outcome shape. */
   skippedFiles: number;
   /** Entries the Rust scan could not read (symlinks, specials, permissions). */
   skippedEntries: number;
@@ -153,7 +153,7 @@ async function runFolderUpload(
   // 2. plan (pure).
   const plan = planFolderUpload(scanned.tree);
 
-  // 3. Nothing playable: do NOT create a tree of empty folders for it.
+  // 3. No files at all: do NOT create a tree of empty folders for it.
   if (plan.files.length === 0) {
     return {
       enqueued: 0,

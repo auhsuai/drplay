@@ -7,10 +7,7 @@ import { useUploadCounts } from "../../hooks/useUploadCounts";
 import { useDriveStore } from "../../store/driveStore";
 import { captureError } from "../../utils/errorLog";
 import { showErrorToast, showInfoToast } from "../../utils/simpleToast";
-import {
-  UPLOAD_DIALOG_FILTERS,
-  toUploadFileInputs,
-} from "../../utils/uploadPicker";
+import { toUploadFileInputs } from "../../utils/uploadPicker";
 import { enqueueUploads } from "../../utils/uploadQueue";
 import { requestUploadPanel } from "../../utils/uploadPanelRequest";
 import { uploadErrorKey } from "../../utils/uploadErrors";
@@ -41,8 +38,8 @@ import { UploadMenu } from "./upload/UploadMenu";
  * compact. A thin border-left is the divider; each half keeps its own rounded
  * corner so the pair reads as one pill.
  *
- * The dialog is `multiple: true, directory: false` and filtered to the
- * extensions the library can play. The folder is read from the store AT CLICK
+ * The dialog is `multiple: true, directory: false` with no file-type filter:
+ * any file can be uploaded. The folder is read from the store AT CLICK
  * TIME, not from a prop (the toolbar is memoised). Every picked path is probed
  * on disk first (see `uploadPicker`): a file that cannot be read is skipped with
  * a toast instead of becoming a failed row.
@@ -78,7 +75,6 @@ export function UploadButton() {
       const picked = await open({
         multiple: true,
         directory: false,
-        filters: [...UPLOAD_DIALOG_FILTERS],
       });
       const paths = typeof picked === "string" ? [picked] : (picked ?? []);
       if (paths.length === 0) return;

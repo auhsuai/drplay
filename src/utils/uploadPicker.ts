@@ -1,9 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import {
-  PLAYABLE_AUDIO_EXTENSIONS,
-  PLAYABLE_VIDEO_EXTENSIONS,
-} from "./audioQuery";
 import { captureError } from "./errorLog";
 import {
   MAX_UPLOAD_FILE_BYTES,
@@ -94,21 +90,6 @@ export const VIDEO_MIME_BY_EXT: Readonly<Record<string, string>> = {
  *  streams bytes: a wrong-but-inert type is better than refusing a file whose
  *  extension this build has never heard of. */
 export const FALLBACK_UPLOAD_MIME = "application/octet-stream";
-
-/** The single picker filter, built from the SAME lists the library uses, so a
- *  file the app can play is a file the user can upload. */
-export const UPLOAD_DIALOG_FILTERS: readonly {
-  name: string;
-  extensions: string[];
-}[] = [
-  {
-    name: "Media",
-    extensions: [
-      ...PLAYABLE_AUDIO_EXTENSIONS,
-      ...PLAYABLE_VIDEO_EXTENSIONS,
-    ].map((extension) => extension.replace(/^\./, "")),
-  },
-];
 
 /** The last path segment, for both Windows (`\`) and POSIX (`/`) separators —
  *  a path arrives from the OS dialog or a Tauri drop event, not from us. */

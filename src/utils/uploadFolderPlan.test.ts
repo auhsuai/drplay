@@ -35,7 +35,7 @@ describe("parentDirOf / fileNameOf", () => {
 });
 
 describe("planFolderUpload", () => {
-  it("keeps audio + video files and counts the rest as skipped", () => {
+  it("keeps every regular file, whatever its extension, and skips none", () => {
     const plan = planFolderUpload(
       tree({
         dirs: ["Album", "Album/A", "Album/B"],
@@ -50,8 +50,9 @@ describe("planFolderUpload", () => {
     expect(plan.files).toEqual([
       { relativePath: "Album/A/x.mp3", size: 10, relativeDir: "Album/A" },
       { relativePath: "Album/B/y.flac", size: 20, relativeDir: "Album/B" },
+      { relativePath: "Album/z.txt", size: 30, relativeDir: "Album" },
     ]);
-    expect(plan.skippedFiles).toBe(1);
+    expect(plan.skippedFiles).toBe(0);
   });
 
   it("reports a root file with an empty relativeDir", () => {
@@ -72,7 +73,7 @@ describe("planFolderUpload", () => {
     expect(plan.dirs).toEqual(dirs);
   });
 
-  it("accepts upper-case extensions and video containers", () => {
+  it("accepts upper-case extensions, video containers, covers and dotfiles alike", () => {
     const plan = planFolderUpload(
       tree({
         files: [
@@ -87,8 +88,31 @@ describe("planFolderUpload", () => {
     expect(plan.files.map((file) => file.relativePath)).toEqual([
       "A/UP.MP3",
       "A/clip.mkv",
+      "A/cover.jpg",
+      "A/.nomedia",
     ]);
-    expect(plan.skippedFiles).toBe(2);
+    expect(plan.skippedFiles).toBe(0);
+  });
+
+  it("includes previously unsupported types: .zip, .exe, extensionless, .nrg", () => {
+    const plan = planFolderUpload(
+      tree({
+        files: [
+          { relativePath: "A/archive.zip", size: 5 },
+          { relativePath: "A/setup.exe", size: 6 },
+          { relativePath: "A/README", size: 7 },
+          { relativePath: "A/disc.nrg", size: 8 },
+        ],
+      }),
+    );
+
+    expect(plan.files.map((file) => file.relativePath)).toEqual([
+      "A/archive.zip",
+      "A/setup.exe",
+      "A/README",
+      "A/disc.nrg",
+    ]);
+    expect(plan.skippedFiles).toBe(0);
   });
 
   it("keeps a file whose directory the scan did not list", () => {
