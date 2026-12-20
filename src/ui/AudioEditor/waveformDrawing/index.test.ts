@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { Edl } from "../../audioEditor/edl";
+import type { Edl } from "../../../audioEditor/edl";
 import {
   GRIDLINE_STYLE,
   getTrackLevelStyle,
   type TrackLevelStyle,
   type TrackVisualLevel,
-} from "../../audioEditor/theme";
-import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
-import { frameToPixelInView } from "../../audioEditor/timeline";
+} from "../../../audioEditor/theme";
+import { TRACK_COLOR_PALETTE } from "../../../audioEditor/trackColors";
+import { frameToPixelInView } from "../../../audioEditor/timeline";
 import {
   PLAYHEAD_HANDLE_HEIGHT,
   PLAYHEAD_HANDLE_WIDTH,
@@ -19,7 +19,7 @@ import {
   hitTestPlayheadHandle,
   playheadHandleGeometry,
   selectionPixelSpan,
-} from "./waveformDrawing";
+} from "./index";
 
 const edl: Edl = {
   sampleRate: 48000,

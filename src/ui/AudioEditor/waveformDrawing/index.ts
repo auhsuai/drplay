@@ -1,17 +1,17 @@
-import type { Clip, Edl } from "../../audioEditor/edl";
+import type { Clip, Edl } from "../../../audioEditor/edl";
 import {
   AUDIO_EDITOR_COLORS,
   GRIDLINE_STYLE,
   TIME_SELECTION_STYLE,
   getTrackLevelStyle,
   getTrackVisualLevel,
-} from "../../audioEditor/theme";
+} from "../../../audioEditor/theme";
 import {
   frameToPixelInView,
   pixelToFrameInView,
   type Frame,
   type FrameTimelineView,
-} from "../../audioEditor/timeline";
+} from "../../../audioEditor/timeline";
 import {
   bucketsForPixel,
   choosePeakLevel,
@@ -21,13 +21,13 @@ import {
   sourceFrameForTimelineFrame,
   timelineGridTicks,
   type PeakBucketView,
-} from "../../audioEditor/waveform";
-import type { PeakBucket } from "../../audioEditor/peaks";
+} from "../../../audioEditor/waveform";
+import type { PeakBucket } from "../../../audioEditor/peaks";
 import {
   clipSpeedPercent,
   clipStretch,
   isStretchOutOfQualityRange,
-} from "../../audioEditor/editing";
+} from "../../../audioEditor/editing";
 
 export interface SourceRuntimeInfo {
   sampleRate: number;

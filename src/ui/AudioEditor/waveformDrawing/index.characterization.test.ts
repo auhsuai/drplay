@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Clip, Edl, Track } from "../../audioEditor/edl";
-import type { PeakBucket } from "../../audioEditor/peaks";
+import type { Clip, Edl, Track } from "../../../audioEditor/edl";
+import type { PeakBucket } from "../../../audioEditor/peaks";
 import {
   AUDIO_EDITOR_COLORS,
   getTrackLevelStyle,
-} from "../../audioEditor/theme";
-import { TRACK_COLOR_PALETTE } from "../../audioEditor/trackColors";
+} from "../../../audioEditor/theme";
+import { TRACK_COLOR_PALETTE } from "../../../audioEditor/trackColors";
 import {
   drawClipLayer,
   drawPlayheadHandleLayer,
@@ -16,7 +16,7 @@ import {
   stretchBadgeBoundsForClip,
   type CachedPeaks,
   type WaveformCaches,
-} from "./waveformDrawing";
+} from "./index";
 
 interface PathPoint {
   cmd: "M" | "L" | "Q" | "Z";
