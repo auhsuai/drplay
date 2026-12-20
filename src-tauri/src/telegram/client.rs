@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -15,11 +16,13 @@ use super::error::TelegramError;
 use super::storage::FileSession;
 use super::types::{
     build_full_name, BasicProfile, DialogEntry, DialogPeerKind, FetchedProfile, SentCodeInfo,
-    TelegramAudioPage, TelegramAudioTrack,
+    TelegramAudioPage, TelegramAudioTrack, TelegramForumTopic,
 };
 
 const MAX_AVATAR_BYTES: usize = 5 * 1024 * 1024;
 const AUDIO_PAGE_LIMIT: i32 = 100;
+const FORUM_TOPICS_PAGE_LIMIT: i32 = 100;
+const FORUM_TOPICS_MAX_PAGES: usize = 100;
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -70,11 +73,17 @@ pub trait LoginClient: Send + Sync + 'static {
 
     fn list_dialogs(&self) -> BoxFut<'_, Result<Vec<DialogEntry>, TelegramError>>;
 
+    fn list_forum_topics<'a>(
+        &'a self,
+        peer_id: &'a str,
+    ) -> BoxFut<'a, Result<Vec<TelegramForumTopic>, TelegramError>>;
+
     fn fetch_audio_page<'a>(
         &'a self,
         peer_id: &'a str,
         offset_id: Option<i32>,
         min_id: Option<i32>,
+        topic_id: Option<i32>,
     ) -> BoxFut<'a, Result<TelegramAudioPage, TelegramError>>;
 }
 
@@ -154,6 +163,29 @@ impl GrammersClient {
             Ok(None)
         } else {
             Ok(Some(bytes))
+        }
+    }
+
+    async fn resolve_input_peer(
+        &self,
+        peer_id: &str,
+        operation: &str,
+    ) -> Result<tl::enums::InputPeer, TelegramError> {
+        let peer = parse_peer_id(peer_id).ok_or_else(|| {
+            log::warn!("[telegram] {operation} requested with invalid peer id");
+            TelegramError::ServerError
+        })?;
+        match self.session.peer_ref(peer).await {
+            Ok(Some(peer_ref)) => Ok(tl::enums::InputPeer::from(&peer_ref)),
+            Ok(None) => {
+                // Access hashes are cached in session.json when dialogs are listed.
+                log::warn!("[telegram] {operation} requested for uncached peer");
+                Err(TelegramError::ServerError)
+            }
+            Err(err) => {
+                log::warn!("[telegram] session peer lookup failed: {err}");
+                Err(TelegramError::IoError)
+            }
         }
     }
 }
@@ -368,9 +400,33 @@ impl LoginClient for GrammersClient {
                         .map(str::trim)
                         .filter(|name| !name.is_empty())
                         .map(str::to_string),
+                    forum: peer_is_forum(dialog.peer()),
                 });
             }
             Ok(entries)
+        })
+    }
+
+    fn list_forum_topics<'a>(
+        &'a self,
+        peer_id: &'a str,
+    ) -> BoxFut<'a, Result<Vec<TelegramForumTopic>, TelegramError>> {
+        let peer_id = peer_id.to_string();
+        Box::pin(async move {
+            let input_peer = self.resolve_input_peer(&peer_id, "forum topics").await?;
+            let client = &self.client;
+            collect_forum_topics(move |offset| {
+                let peer = input_peer.clone();
+                async move {
+                    let request = build_forum_topics_request(peer, offset, FORUM_TOPICS_PAGE_LIMIT);
+                    let response = client
+                        .invoke(&request)
+                        .await
+                        .map_err(map_invocation_error)?;
+                    Ok(forum_topics_page_from_response(response))
+                }
+            })
+            .await
         })
     }
 
@@ -379,36 +435,20 @@ impl LoginClient for GrammersClient {
         peer_id: &'a str,
         offset_id: Option<i32>,
         min_id: Option<i32>,
+        topic_id: Option<i32>,
     ) -> BoxFut<'a, Result<TelegramAudioPage, TelegramError>> {
         let peer_id = peer_id.to_string();
         Box::pin(async move {
-            let peer = parse_peer_id(&peer_id).ok_or_else(|| {
-                log::warn!("[telegram] audio page requested with invalid peer id");
-                TelegramError::ServerError
-            })?;
-            let peer_ref = match self.session.peer_ref(peer).await {
-                Ok(Some(peer_ref)) => peer_ref,
-                Ok(None) => {
-                    // Access hashes are cached in session.json when dialogs are listed.
-                    log::warn!("[telegram] audio page requested for uncached peer");
-                    return Err(TelegramError::ServerError);
-                }
-                Err(err) => {
-                    log::warn!("[telegram] session peer lookup failed: {err}");
-                    return Err(TelegramError::IoError);
-                }
-            };
-            let request = build_audio_search_request(
-                tl::enums::InputPeer::from(&peer_ref),
-                offset_id,
-                min_id,
-            );
+            let input_peer = self.resolve_input_peer(&peer_id, "audio page").await?;
+            let request = build_audio_search_request(input_peer, offset_id, min_id, topic_id);
             let response = self
                 .client
                 .invoke(&request)
                 .await
                 .map_err(map_invocation_error)?;
-            Ok(audio_page_from_response(response, &peer_id, min_id))
+            Ok(audio_page_from_response(
+                response, &peer_id, min_id, topic_id,
+            ))
         })
     }
 }
@@ -480,10 +520,145 @@ pub(crate) fn parse_peer_id(raw: &str) -> Option<PeerId> {
         .and_then(PeerId::from_bot_api_dialog_id)
 }
 
+fn peer_is_forum(peer: &Peer) -> bool {
+    match peer {
+        Peer::Group(group) => chat_is_forum(&group.raw),
+        Peer::Channel(channel) => channel.raw.forum,
+        Peer::User(_) | Peer::Community(_) => false,
+    }
+}
+
+fn chat_is_forum(chat: &tl::enums::Chat) -> bool {
+    match chat {
+        tl::enums::Chat::Channel(channel) => channel.forum,
+        _ => false,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct ForumTopicsOffset {
+    pub date: i32,
+    pub id: i32,
+    pub topic: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ForumTopicsPage {
+    pub topics: Vec<TelegramForumTopic>,
+    pub raw_topic_count: usize,
+    pub total_count: i32,
+    pub next_offset: Option<ForumTopicsOffset>,
+}
+
+pub(crate) fn build_forum_topics_request(
+    peer: tl::enums::InputPeer,
+    offset: ForumTopicsOffset,
+    limit: i32,
+) -> tl::functions::messages::GetForumTopics {
+    tl::functions::messages::GetForumTopics {
+        peer,
+        q: None,
+        offset_date: offset.date,
+        offset_id: offset.id,
+        offset_topic: offset.topic,
+        limit,
+    }
+}
+
+pub(crate) fn forum_topics_page_from_response(
+    response: tl::enums::messages::ForumTopics,
+) -> ForumTopicsPage {
+    let tl::enums::messages::ForumTopics::Topics(data) = response;
+    let mut topics = Vec::with_capacity(data.topics.len());
+    let mut last_topic: Option<&tl::types::ForumTopic> = None;
+    for raw in &data.topics {
+        let tl::enums::ForumTopic::Topic(topic) = raw else {
+            continue;
+        };
+        last_topic = Some(topic);
+        topics.push(TelegramForumTopic {
+            id: topic.id,
+            title: topic.title.clone(),
+            icon_color: topic.icon_color,
+            icon_emoji_id: topic.icon_emoji_id.map(|id| id.to_string()),
+            closed: topic.closed,
+            hidden: topic.hidden,
+        });
+    }
+    let next_offset = last_topic.map(|topic| {
+        let date = if data.order_by_create_date {
+            topic.date
+        } else {
+            let top_message_date = data
+                .messages
+                .iter()
+                .find(|message| message.id() == topic.top_message)
+                .map(|message| match message {
+                    tl::enums::Message::Message(message) => message.date,
+                    tl::enums::Message::Service(message) => message.date,
+                    tl::enums::Message::Empty(_) => 0,
+                })
+                .unwrap_or(topic.date);
+            topic.date.max(top_message_date)
+        };
+        ForumTopicsOffset {
+            date,
+            id: topic.top_message,
+            topic: topic.id,
+        }
+    });
+    ForumTopicsPage {
+        topics,
+        raw_topic_count: data.topics.len(),
+        total_count: data.count,
+        next_offset,
+    }
+}
+
+async fn collect_forum_topics<F, Fut>(
+    mut fetch_page: F,
+) -> Result<Vec<TelegramForumTopic>, TelegramError>
+where
+    F: FnMut(ForumTopicsOffset) -> Fut,
+    Fut: Future<Output = Result<ForumTopicsPage, TelegramError>>,
+{
+    let mut offset = ForumTopicsOffset::default();
+    let mut collected = Vec::new();
+    let mut seen = HashSet::new();
+    let mut fetched_raw_topics = 0usize;
+    for page_index in 0..FORUM_TOPICS_MAX_PAGES {
+        let page = fetch_page(offset).await?;
+        fetched_raw_topics += page.raw_topic_count;
+        for topic in page.topics {
+            if seen.insert(topic.id) {
+                collected.push(topic);
+            }
+        }
+        let Some(next_offset) = page.next_offset else {
+            break;
+        };
+        if next_offset == offset || page.raw_topic_count == 0 {
+            break;
+        }
+        if page.total_count > 0 && fetched_raw_topics >= page.total_count as usize {
+            break;
+        }
+        if page_index + 1 == FORUM_TOPICS_MAX_PAGES {
+            log::warn!(
+                "[telegram] forum topic pagination reached page cap; returning partial list"
+            );
+            break;
+        }
+        offset = next_offset;
+    }
+    Ok(collected)
+}
+
 pub(crate) fn build_audio_search_request(
     peer: tl::enums::InputPeer,
     offset_id: Option<i32>,
     min_id: Option<i32>,
+    topic_id: Option<i32>,
 ) -> tl::functions::messages::Search {
     tl::functions::messages::Search {
         peer,
@@ -491,7 +666,7 @@ pub(crate) fn build_audio_search_request(
         from_id: None,
         saved_peer_id: None,
         saved_reaction: None,
-        top_msg_id: None,
+        top_msg_id: topic_id,
         filter: tl::enums::MessagesFilter::InputMessagesFilterMusic,
         min_date: 0,
         max_date: 0,
@@ -508,6 +683,7 @@ pub(crate) fn audio_page_from_response(
     response: tl::enums::messages::Messages,
     peer_id: &str,
     min_id: Option<i32>,
+    topic_id: Option<i32>,
 ) -> TelegramAudioPage {
     let raw = match response {
         tl::enums::messages::Messages::Messages(m) => m.messages,
@@ -515,17 +691,18 @@ pub(crate) fn audio_page_from_response(
         tl::enums::messages::Messages::ChannelMessages(m) => m.messages,
         tl::enums::messages::Messages::NotModified(_) => Vec::new(),
     };
-    audio_page_from_messages(&raw, peer_id, min_id)
+    audio_page_from_messages(&raw, peer_id, min_id, topic_id)
 }
 
 pub(crate) fn audio_page_from_messages(
     raw: &[tl::enums::Message],
     peer_id: &str,
     min_id: Option<i32>,
+    topic_id: Option<i32>,
 ) -> TelegramAudioPage {
     let tracks = raw
         .iter()
-        .filter_map(|message| extract_audio_track(message, peer_id, min_id))
+        .filter_map(|message| extract_audio_track(message, peer_id, min_id, topic_id))
         .collect();
     // Next cursor is based on every raw message returned, not just audio ones.
     let next_offset_id = if raw.len() == AUDIO_PAGE_LIMIT as usize {
@@ -548,6 +725,7 @@ fn extract_audio_track(
     message: &tl::enums::Message,
     peer_id: &str,
     min_id: Option<i32>,
+    topic_id: Option<i32>,
 ) -> Option<TelegramAudioTrack> {
     let tl::enums::Message::Message(message) = message else {
         return None;
@@ -587,6 +765,7 @@ fn extract_audio_track(
         duration_secs: u32::try_from(audio.duration).unwrap_or(0),
         file_name,
         file_size: u64::try_from(document.size).unwrap_or(0),
+        topic_id,
     })
 }
 
@@ -922,6 +1101,139 @@ mod tests {
         })
     }
 
+    fn raw_message_at(id: i32, date: i32) -> tl::enums::Message {
+        let tl::enums::Message::Message(mut message) = raw_message(id, None) else {
+            unreachable!("raw_message always returns a Message");
+        };
+        message.date = date;
+        tl::enums::Message::Message(message)
+    }
+
+    fn raw_channel(forum: bool) -> tl::types::Channel {
+        tl::types::Channel {
+            creator: false,
+            left: false,
+            broadcast: false,
+            verified: false,
+            megagroup: true,
+            restricted: false,
+            signatures: false,
+            min: false,
+            scam: false,
+            has_link: false,
+            has_geo: false,
+            slowmode_enabled: false,
+            call_active: false,
+            call_not_empty: false,
+            fake: false,
+            gigagroup: false,
+            noforwards: false,
+            join_to_send: false,
+            join_request: false,
+            forum,
+            stories_hidden: false,
+            stories_hidden_min: false,
+            stories_unavailable: false,
+            signature_profiles: false,
+            autotranslation: false,
+            broadcast_messages_allowed: false,
+            monoforum: false,
+            forum_tabs: false,
+            in_news: false,
+            forum_sidebar: false,
+            id: 1111111111,
+            access_hash: Some(123),
+            title: "Tiệm Nhạc Nhỏ DSD".to_string(),
+            username: None,
+            photo: tl::enums::ChatPhoto::Empty,
+            date: 0,
+            restriction_reason: None,
+            admin_rights: None,
+            banned_rights: None,
+            default_banned_rights: None,
+            participants_count: None,
+            usernames: None,
+            stories_max_id: None,
+            color: None,
+            profile_color: None,
+            emoji_status: None,
+            level: None,
+            subscription_until_date: None,
+            bot_verification_icon: None,
+            send_paid_messages_stars: None,
+            linked_monoforum_id: None,
+            linked_community_id: None,
+            pinned_msg_id: None,
+        }
+    }
+
+    fn raw_forum_topic(
+        id: i32,
+        title: &str,
+        date: i32,
+        top_message: i32,
+        icon: (i32, Option<i64>),
+        closed: bool,
+        hidden: bool,
+    ) -> tl::enums::ForumTopic {
+        let (icon_color, icon_emoji_id) = icon;
+        tl::enums::ForumTopic::Topic(tl::types::ForumTopic {
+            my: false,
+            closed,
+            pinned: false,
+            short: false,
+            hidden,
+            title_missing: false,
+            id,
+            date,
+            peer: tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 42 }),
+            title: title.to_string(),
+            icon_color,
+            icon_emoji_id,
+            top_message,
+            read_inbox_max_id: 0,
+            read_outbox_max_id: 0,
+            unread_count: 0,
+            unread_mentions_count: 0,
+            unread_reactions_count: 0,
+            unread_poll_votes_count: 0,
+            from_id: tl::enums::Peer::Channel(tl::types::PeerChannel { channel_id: 42 }),
+            notify_settings: tl::enums::PeerNotifySettings::Settings(
+                tl::types::PeerNotifySettings {
+                    show_previews: None,
+                    silent: None,
+                    mute_until: None,
+                    ios_sound: None,
+                    android_sound: None,
+                    other_sound: None,
+                    stories_muted: None,
+                    stories_hide_sender: None,
+                    stories_ios_sound: None,
+                    stories_android_sound: None,
+                    stories_other_sound: None,
+                },
+            ),
+            draft: None,
+        })
+    }
+
+    fn forum_topics_response(
+        order_by_create_date: bool,
+        count: i32,
+        topics: Vec<tl::enums::ForumTopic>,
+        messages: Vec<tl::enums::Message>,
+    ) -> tl::enums::messages::ForumTopics {
+        tl::enums::messages::ForumTopics::Topics(tl::types::messages::ForumTopics {
+            order_by_create_date,
+            count,
+            topics,
+            messages,
+            chats: Vec::new(),
+            users: Vec::new(),
+            pts: 0,
+        })
+    }
+
     fn messages_response(messages: Vec<tl::enums::Message>) -> tl::enums::messages::Messages {
         tl::enums::messages::Messages::Messages(tl::types::messages::Messages {
             messages,
@@ -934,7 +1246,7 @@ mod tests {
     #[test]
     fn audio_search_request_uses_music_filter_and_forwarded_cursors() {
         let peer = tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 42 });
-        let request = build_audio_search_request(peer.clone(), Some(900), Some(500));
+        let request = build_audio_search_request(peer.clone(), Some(900), Some(500), None);
         assert_eq!(request.peer, peer);
         assert!(request.q.is_empty());
         assert_eq!(
@@ -949,7 +1261,7 @@ mod tests {
         assert_eq!(request.hash, 0);
         assert!(request.from_id.is_none());
 
-        let defaults = build_audio_search_request(peer, None, None);
+        let defaults = build_audio_search_request(peer, None, None, None);
         assert_eq!(defaults.offset_id, 0);
         assert_eq!(defaults.min_id, 0);
     }
@@ -1000,6 +1312,7 @@ mod tests {
             ]),
             peer,
             None,
+            None,
         );
         assert_eq!(page.tracks.len(), 3);
         assert_eq!(
@@ -1012,6 +1325,7 @@ mod tests {
                 duration_secs: 215,
                 file_name: "song.mp3".to_string(),
                 file_size: 4_200_000,
+                topic_id: None,
             }
         );
         assert_eq!(page.tracks[1].title, "track.flac");
@@ -1030,19 +1344,19 @@ mod tests {
         // Last raw message is non-audio but still drives the cursor.
         raw.push(raw_message(901, None));
         assert_eq!(raw.len(), 100);
-        let page = audio_page_from_messages(&raw, peer, None);
+        let page = audio_page_from_messages(&raw, peer, None, None);
         assert!(page.tracks.is_empty());
         assert_eq!(page.next_offset_id, Some(901));
 
         let short: Vec<_> = (0..99).map(|i| raw_message(1000 - i, None)).collect();
         assert_eq!(
-            audio_page_from_messages(&short, peer, None).next_offset_id,
+            audio_page_from_messages(&short, peer, None, None).next_offset_id,
             None
         );
 
         // Never return a cursor that could fetch messages older than min_id.
         assert_eq!(
-            audio_page_from_messages(&raw, peer, Some(1500)).next_offset_id,
+            audio_page_from_messages(&raw, peer, Some(1500), None).next_offset_id,
             None
         );
 
@@ -1054,7 +1368,7 @@ mod tests {
             Some(audio_media(Some("Last"), Some("A"), 5, Some("last.mp3"), 1)),
         ));
         assert_eq!(with_last_audio.len(), 100);
-        let page = audio_page_from_messages(&with_last_audio, peer, None);
+        let page = audio_page_from_messages(&with_last_audio, peer, None, None);
         assert_eq!(page.tracks.len(), 1);
         assert_eq!(page.tracks[0].message_id, 100);
         assert_eq!(page.next_offset_id, Some(100));
@@ -1073,7 +1387,7 @@ mod tests {
                 Some(audio_media(Some("Old"), None, 10, Some("old.mp3"), 10)),
             ),
         ];
-        let page = audio_page_from_messages(&raw, peer, Some(550));
+        let page = audio_page_from_messages(&raw, peer, Some(550), None);
         assert_eq!(page.tracks.len(), 1);
         assert_eq!(page.tracks[0].message_id, 600);
     }
@@ -1112,11 +1426,11 @@ mod tests {
                 count: 1,
             });
         for response in [slice, channel_messages] {
-            let page = audio_page_from_response(response, peer, None);
+            let page = audio_page_from_response(response, peer, None, None);
             assert_eq!(page.tracks.len(), 1);
             assert_eq!(page.tracks[0].message_id, 10);
         }
-        let page = audio_page_from_response(not_modified, peer, None);
+        let page = audio_page_from_response(not_modified, peer, None, None);
         assert!(page.tracks.is_empty());
         assert_eq!(page.next_offset_id, None);
     }
@@ -1133,5 +1447,266 @@ mod tests {
         assert_eq!(parse_peer_id("not-a-number"), None);
         assert_eq!(parse_peer_id("0"), None);
         assert_eq!(parse_peer_id("99999999999999999999999"), None);
+    }
+
+    #[test]
+    fn forum_flag_is_collected_from_channel_chat() {
+        let forum_channel = tl::enums::Chat::Channel(raw_channel(true));
+        assert!(chat_is_forum(&forum_channel));
+        let plain_channel = tl::enums::Chat::Channel(raw_channel(false));
+        assert!(!chat_is_forum(&plain_channel));
+    }
+
+    #[test]
+    fn audio_search_request_threads_topic_id_with_general_topic_as_one() {
+        let peer = tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 42 });
+        let general = build_audio_search_request(peer.clone(), None, None, Some(1));
+        assert_eq!(general.top_msg_id, Some(1));
+        let tet = build_audio_search_request(peer.clone(), None, None, Some(77));
+        assert_eq!(tet.top_msg_id, Some(77));
+        let flat = build_audio_search_request(peer, None, None, None);
+        assert_eq!(flat.top_msg_id, None);
+    }
+
+    #[test]
+    fn audio_page_attaches_requested_topic_id_and_keeps_raw_message_cursor() {
+        let peer = "-1001111111111";
+        let raw = vec![raw_message(
+            501,
+            Some(audio_media(Some("T"), Some("A"), 10, Some("t.mp3"), 10)),
+        )];
+        let page = audio_page_from_messages(&raw, peer, None, Some(1));
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.tracks[0].topic_id, Some(1));
+
+        let mut many: Vec<_> = (0..99).map(|i| raw_message(1000 - i, None)).collect();
+        many.push(raw_message(901, None));
+        let page = audio_page_from_messages(&many, peer, None, Some(2));
+        assert!(page.tracks.is_empty());
+        assert_eq!(page.next_offset_id, Some(901));
+    }
+
+    #[test]
+    fn forum_topics_request_uses_offset_cursor_and_limit() {
+        let peer = tl::enums::InputPeer::Chat(tl::types::InputPeerChat { chat_id: 42 });
+        let offset = ForumTopicsOffset {
+            date: 1_700_000_000,
+            id: 900,
+            topic: 77,
+        };
+        let request = build_forum_topics_request(peer.clone(), offset, FORUM_TOPICS_PAGE_LIMIT);
+        assert_eq!(request.peer, peer);
+        assert!(request.q.is_none());
+        assert_eq!(request.offset_date, 1_700_000_000);
+        assert_eq!(request.offset_id, 900);
+        assert_eq!(request.offset_topic, 77);
+        assert_eq!(request.limit, 100);
+
+        let initial =
+            build_forum_topics_request(peer, ForumTopicsOffset::default(), FORUM_TOPICS_PAGE_LIMIT);
+        assert_eq!(initial.offset_date, 0);
+        assert_eq!(initial.offset_id, 0);
+        assert_eq!(initial.offset_topic, 0);
+    }
+
+    #[test]
+    fn forum_topics_page_maps_fields_skips_deleted_and_computes_next_offset() {
+        let topics = vec![
+            raw_forum_topic(1, "General", 1000, 100, (7322096, None), false, false),
+            tl::enums::ForumTopic::Deleted(tl::types::ForumTopicDeleted { id: 9 }),
+            raw_forum_topic(
+                2,
+                "NHẠC TẾT",
+                1200,
+                200,
+                (16766590, Some(5_343_456_789_012_345_678)),
+                true,
+                true,
+            ),
+        ];
+        let messages = vec![raw_message_at(200, 1500)];
+        let page =
+            forum_topics_page_from_response(forum_topics_response(false, 5, topics, messages));
+        assert_eq!(page.raw_topic_count, 3);
+        assert_eq!(page.total_count, 5);
+        assert_eq!(
+            page.topics,
+            vec![
+                TelegramForumTopic {
+                    id: 1,
+                    title: "General".to_string(),
+                    icon_color: 7322096,
+                    icon_emoji_id: None,
+                    closed: false,
+                    hidden: false,
+                },
+                TelegramForumTopic {
+                    id: 2,
+                    title: "NHẠC TẾT".to_string(),
+                    icon_color: 16766590,
+                    icon_emoji_id: Some("5343456789012345678".to_string()),
+                    closed: true,
+                    hidden: true,
+                },
+            ]
+        );
+        // Ordered by last message date: max(topic.date, top_message.date).
+        assert_eq!(
+            page.next_offset,
+            Some(ForumTopicsOffset {
+                date: 1500,
+                id: 200,
+                topic: 2,
+            })
+        );
+
+        let topics = vec![raw_forum_topic(
+            2,
+            "NHẠC TẾT",
+            1200,
+            200,
+            (1, None),
+            false,
+            false,
+        )];
+        let messages = vec![raw_message_at(200, 1500)];
+        let page =
+            forum_topics_page_from_response(forum_topics_response(true, 1, topics, messages));
+        assert_eq!(
+            page.next_offset,
+            Some(ForumTopicsOffset {
+                date: 1200,
+                id: 200,
+                topic: 2,
+            })
+        );
+
+        let page = forum_topics_page_from_response(forum_topics_response(
+            false,
+            0,
+            Vec::new(),
+            Vec::new(),
+        ));
+        assert!(page.topics.is_empty());
+        assert_eq!(page.next_offset, None);
+    }
+
+    fn test_forum_topic(id: i32) -> TelegramForumTopic {
+        TelegramForumTopic {
+            id,
+            title: format!("Topic {id}"),
+            icon_color: 0,
+            icon_emoji_id: None,
+            closed: false,
+            hidden: false,
+        }
+    }
+
+    fn test_forum_topics_page(
+        ids: &[i32],
+        next_offset: Option<ForumTopicsOffset>,
+        total_count: i32,
+    ) -> ForumTopicsPage {
+        ForumTopicsPage {
+            topics: ids.iter().copied().map(test_forum_topic).collect(),
+            raw_topic_count: ids.len(),
+            total_count,
+            next_offset,
+        }
+    }
+
+    #[tokio::test]
+    async fn collect_forum_topics_paginates_multiple_pages_and_dedupes() {
+        let page1_offset = ForumTopicsOffset {
+            date: 100,
+            id: 20,
+            topic: 2,
+        };
+        let page2_offset = ForumTopicsOffset {
+            date: 200,
+            id: 30,
+            topic: 3,
+        };
+        let mut calls = Vec::new();
+        let result = collect_forum_topics(|offset| {
+            calls.push(offset);
+            async move {
+                if offset == ForumTopicsOffset::default() {
+                    Ok(test_forum_topics_page(&[1, 2], Some(page1_offset), 3))
+                } else if offset == page1_offset {
+                    Ok(test_forum_topics_page(&[3, 3], Some(page2_offset), 3))
+                } else {
+                    Err(TelegramError::ServerError)
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, vec![ForumTopicsOffset::default(), page1_offset]);
+        assert_eq!(
+            result.iter().map(|topic| topic.id).collect::<Vec<_>>(),
+            vec![1, 2, 3]
+        );
+    }
+
+    #[tokio::test]
+    async fn collect_forum_topics_stops_on_error_and_no_progress() {
+        let mut flood_calls = 0;
+        let err = collect_forum_topics(|_| {
+            flood_calls += 1;
+            async {
+                Err(TelegramError::FloodWait {
+                    retry_after_secs: 17,
+                })
+            }
+        })
+        .await
+        .unwrap_err();
+        assert_eq!(
+            err,
+            TelegramError::FloodWait {
+                retry_after_secs: 17
+            }
+        );
+        assert_eq!(flood_calls, 1);
+
+        let repeated = ForumTopicsOffset {
+            date: 1,
+            id: 5,
+            topic: 5,
+        };
+        let mut repeated_calls = 0;
+        let result = collect_forum_topics(|_| {
+            repeated_calls += 1;
+            async move { Ok(test_forum_topics_page(&[5], Some(repeated), 10)) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(repeated_calls, 2);
+        assert_eq!(
+            result.iter().map(|topic| topic.id).collect::<Vec<_>>(),
+            vec![5]
+        );
+    }
+
+    #[tokio::test]
+    async fn collect_forum_topics_is_bounded_by_page_cap() {
+        let mut calls: usize = 0;
+        let result = collect_forum_topics(|_offset| {
+            calls += 1;
+            let id = calls as i32;
+            async move {
+                let next = ForumTopicsOffset {
+                    date: 1,
+                    id: id + 1,
+                    topic: id + 1,
+                };
+                Ok(test_forum_topics_page(&[id], Some(next), 100_000))
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, FORUM_TOPICS_MAX_PAGES);
+        assert_eq!(result.len(), FORUM_TOPICS_MAX_PAGES);
     }
 }

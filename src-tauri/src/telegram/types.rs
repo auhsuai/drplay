@@ -72,6 +72,21 @@ pub struct TelegramChat {
     pub kind: String,
     #[serde(default)]
     pub username: Option<String>,
+    #[serde(default)]
+    pub forum: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TelegramForumTopic {
+    pub id: i32,
+    pub title: String,
+    pub icon_color: i32,
+    /// Telegram emoji ids are 64-bit; string keeps JS clients from losing precision.
+    #[serde(default)]
+    pub icon_emoji_id: Option<String>,
+    pub closed: bool,
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -84,6 +99,8 @@ pub struct TelegramAudioTrack {
     pub duration_secs: u32,
     pub file_name: String,
     pub file_size: u64,
+    #[serde(default)]
+    pub topic_id: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -106,6 +123,7 @@ pub(crate) struct DialogEntry {
     pub title: String,
     pub kind: DialogPeerKind,
     pub username: Option<String>,
+    pub forum: bool,
 }
 
 pub(crate) fn joined_chats_from_dialogs(entries: Vec<DialogEntry>) -> Vec<TelegramChat> {
@@ -132,6 +150,7 @@ pub(crate) fn joined_chats_from_dialogs(entries: Vec<DialogEntry>) -> Vec<Telegr
                 title,
                 kind: kind.to_string(),
                 username,
+                forum: entry.forum,
             })
         })
         .collect()

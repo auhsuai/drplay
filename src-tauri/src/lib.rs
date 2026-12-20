@@ -456,6 +456,7 @@ pub fn run() {
             telegram::telegram_refresh_profile,
             telegram::telegram_logout,
             telegram::telegram_list_joined_chats,
+            telegram::telegram_list_forum_topics,
             telegram::telegram_fetch_audio_page,
             telegram::telegram_transfer_prepare,
             telegram::telegram_set_premium,

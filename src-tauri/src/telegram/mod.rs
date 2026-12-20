@@ -21,8 +21,8 @@ use crate::telegram::transfer::{
 };
 use crate::telegram::transport::GrammersTransferClient;
 use crate::telegram::types::{
-    TelegramAudioPage, TelegramChat, TelegramCodeRequestResult, TelegramSignInResult,
-    TelegramStatus,
+    TelegramAudioPage, TelegramChat, TelegramCodeRequestResult, TelegramForumTopic,
+    TelegramSignInResult, TelegramStatus,
 };
 
 mod client;
@@ -341,15 +341,28 @@ pub async fn telegram_list_joined_chats(
 }
 
 #[tauri::command]
+pub async fn telegram_list_forum_topics(
+    state: tauri::State<'_, TelegramState>,
+    peer_id: String,
+) -> Result<Vec<TelegramForumTopic>, TelegramErrorPayload> {
+    let service = state.require_service()?;
+    service
+        .list_forum_topics(&peer_id)
+        .await
+        .map_err(TelegramErrorPayload::from)
+}
+
+#[tauri::command]
 pub async fn telegram_fetch_audio_page(
     state: tauri::State<'_, TelegramState>,
     peer_id: String,
     offset_id: Option<i32>,
     min_id: Option<i32>,
+    topic_id: Option<i32>,
 ) -> Result<TelegramAudioPage, TelegramErrorPayload> {
     let service = state.require_service()?;
     service
-        .fetch_audio_page(&peer_id, offset_id, min_id)
+        .fetch_audio_page(&peer_id, offset_id, min_id, topic_id)
         .await
         .map_err(TelegramErrorPayload::from)
 }

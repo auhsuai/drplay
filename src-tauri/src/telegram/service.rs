@@ -10,8 +10,8 @@ use super::error::TelegramError;
 use super::storage::{FileSession, TelegramPaths};
 use super::types::{
     build_profile, joined_chats_from_dialogs, BasicProfile, FetchedProfile, SentCodeInfo,
-    TelegramAudioPage, TelegramChat, TelegramCodeRequestResult, TelegramProfile,
-    TelegramSignInResult, TelegramStatus,
+    TelegramAudioPage, TelegramChat, TelegramCodeRequestResult, TelegramForumTopic,
+    TelegramProfile, TelegramSignInResult, TelegramStatus,
 };
 
 const MIN_PHONE_DIGITS: usize = 7;
@@ -325,16 +325,34 @@ impl<F: ClientFactory> TelegramService<F> {
         Ok(joined_chats_from_dialogs(dialogs))
     }
 
+    pub async fn list_forum_topics(
+        &self,
+        peer_id: &str,
+    ) -> Result<Vec<TelegramForumTopic>, TelegramError> {
+        let op = self.ops.lock().await;
+        self.ensure_connected(&op)?;
+        let client = self.factory.create(&self.config, Arc::clone(&op.session))?;
+        let topics = client.list_forum_topics(peer_id).await?;
+        drop(client);
+        if let Err(err) = op.session.save_now() {
+            log::warn!("[telegram] session save after listing forum topics failed: {err}");
+        }
+        Ok(topics)
+    }
+
     pub async fn fetch_audio_page(
         &self,
         peer_id: &str,
         offset_id: Option<i32>,
         min_id: Option<i32>,
+        topic_id: Option<i32>,
     ) -> Result<TelegramAudioPage, TelegramError> {
         let op = self.ops.lock().await;
         self.ensure_connected(&op)?;
         let client = self.factory.create(&self.config, Arc::clone(&op.session))?;
-        client.fetch_audio_page(peer_id, offset_id, min_id).await
+        client
+            .fetch_audio_page(peer_id, offset_id, min_id, topic_id)
+            .await
     }
 
     /// Returns the config + shared session for the long-lived transfer client
