@@ -7,7 +7,8 @@ import {
   prefersReducedMotion,
 } from "../layouts/editorTabTransition";
 
-export type SkeletonTransitionPhase = "loading" | "transitioning" | "ready";
+export type SkeletonTransitionPhase =
+  "loading" | "transitioning" | "entering" | "ready";
 
 function formatNumber(value: number): string {
   const rounded = Math.round(value * 1000) / 1000;
@@ -34,6 +35,13 @@ export interface SkeletonTransitionProps {
   loading: boolean;
   skeleton: ReactNode;
   children: ReactNode;
+  /**
+   * Optional identity of the rendered content (e.g. the open folder id). When
+   * it changes while no loading transition is running, the already-mounted
+   * content replays the same fade/slide without remounting children (cached /
+   * virtual-root navigation has no skeleton to crossfade from).
+   */
+  contentKey?: string | number | undefined;
   className?: string;
   contentClassName?: string;
   skeletonClassName?: string;
@@ -51,6 +59,7 @@ export function SkeletonTransition({
   loading,
   skeleton,
   children,
+  contentKey,
   className = "",
   contentClassName = "",
   skeletonClassName = "",
@@ -60,15 +69,18 @@ export function SkeletonTransition({
     loading ? "loading" : "ready",
   );
   const [prevLoading, setPrevLoading] = useState(loading);
+  const [prevContentKey, setPrevContentKey] = useState(contentKey);
   const rafRef = useRef<number | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const skeletonRef = useRef<HTMLDivElement>(null);
 
-  // Adjust transition state while rendering when `loading` flips (React's
-  // "adjust state when a prop changes" pattern). The next render commits the
-  // right layer state before paint; the effect below only runs rAF.
+  // Adjust transition state while rendering when `loading` flips or the
+  // content identity changes without a loading phase (React's "adjust state
+  // when a prop changes" pattern). The next render commits the right layer
+  // state before paint; the effect below only runs rAF.
   if (prevLoading !== loading) {
     setPrevLoading(loading);
+    setPrevContentKey(contentKey);
     if (loading) {
       setPhase("loading");
     } else if (prefersReducedMotion()) {
@@ -76,17 +88,25 @@ export function SkeletonTransition({
     } else {
       setPhase("transitioning");
     }
+  } else if (contentKey !== prevContentKey) {
+    setPrevContentKey(contentKey);
+    if (!loading && (phase === "ready" || phase === "entering")) {
+      setPhase(prefersReducedMotion() ? "ready" : "entering");
+    }
   }
 
   // Derived so a loading=true render immediately switches to the skeleton
   // without waiting for a second commit (no content flash on re-load).
   const resolvedPhase: SkeletonTransitionPhase = loading ? "loading" : phase;
   const isTransitioning = resolvedPhase === "transitioning";
-  const showSkeleton = resolvedPhase !== "ready";
+  const contentAnimating =
+    resolvedPhase === "transitioning" || resolvedPhase === "entering";
+  const showSkeleton =
+    resolvedPhase === "loading" || resolvedPhase === "transitioning";
   const showContent = resolvedPhase !== "loading";
 
   useLayoutEffect(() => {
-    if (resolvedPhase !== "transitioning") return;
+    if (!contentAnimating) return;
     applyProgress(contentRef.current, skeletonRef.current, 0);
     let start: number | null = null;
     const tick = (timestamp: number) => {
@@ -112,7 +132,7 @@ export function SkeletonTransition({
         rafRef.current = null;
       }
     };
-  }, [resolvedPhase]);
+  }, [contentAnimating, resolvedPhase, contentKey]);
 
   return (
     <div
@@ -126,7 +146,7 @@ export function SkeletonTransition({
           data-transition-content="true"
           className={contentClassName}
           style={
-            isTransitioning
+            contentAnimating
               ? {
                   opacity: 0,
                   transform: `translate3d(0, ${String(-EDITOR_HIDDEN_TRANSLATE_Y_PX)}px, 0)`,

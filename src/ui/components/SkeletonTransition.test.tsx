@@ -173,4 +173,137 @@ describe("SkeletonTransition (shared audio-editor fade/slide timing)", () => {
     expect(screen.queryByTestId("sk")).toBeNull();
     expect(raf.raf).not.toHaveBeenCalled();
   });
+
+  it("replays content fade/slide when contentKey changes with no loading state, without remounting children or showing a skeleton", () => {
+    stubMatchMedia(false);
+    const raf = createFakeRaf();
+    const { container, rerender } = render(
+      <SkeletonTransition
+        loading={false}
+        contentKey="sub"
+        skeleton={<div data-testid="sk" />}
+      >
+        <div data-testid="real">content</div>
+      </SkeletonTransition>,
+    );
+    const originalChild = screen.getByTestId("real");
+    const root = container.firstElementChild as HTMLElement;
+
+    rerender(
+      <SkeletonTransition
+        loading={false}
+        contentKey="root"
+        skeleton={<div data-testid="sk" />}
+      >
+        <div data-testid="real">content</div>
+      </SkeletonTransition>,
+    );
+
+    expect(root.dataset.transitionPhase).toBe("entering");
+    expect(screen.queryByTestId("sk")).toBeNull();
+    expect(screen.getByTestId("real")).toBe(originalChild);
+    const content = originalChild.parentElement as HTMLElement;
+    expect(content.style.opacity).toBe("0");
+    expect(content.style.transform).toBe(
+      `translate3d(0, ${String(-EDITOR_HIDDEN_TRANSLATE_Y_PX)}px, 0)`,
+    );
+    act(() => {
+      raf.step(0);
+      raf.step(150);
+    });
+    expect(Number(content.style.opacity)).toBeCloseTo(0.5, 2);
+    act(() => {
+      raf.step(EDITOR_TAB_TRANSITION_MS);
+    });
+    expect(root.dataset.transitionPhase).toBe("ready");
+    expect(screen.getByTestId("real")).toBe(originalChild);
+
+    // Same key rerender (e.g. data refresh) does not replay.
+    rerender(
+      <SkeletonTransition
+        loading={false}
+        contentKey="root"
+        skeleton={<div data-testid="sk" />}
+      >
+        <div data-testid="real">content</div>
+      </SkeletonTransition>,
+    );
+    expect(root.dataset.transitionPhase).toBe("ready");
+    expect(raf.pending()).toBe(0);
+  });
+
+  it("a loading transition takes precedence over a simultaneous contentKey change, and rapid key changes restart cleanly", () => {
+    stubMatchMedia(false);
+    const raf = createFakeRaf();
+    const { container, rerender } = render(
+      <SkeletonTransition
+        loading={true}
+        contentKey="root"
+        skeleton={<div data-testid="sk" />}
+      >
+        <div data-testid="real">content</div>
+      </SkeletonTransition>,
+    );
+    const root = container.firstElementChild as HTMLElement;
+
+    rerender(
+      <SkeletonTransition
+        loading={false}
+        contentKey="sub"
+        skeleton={<div data-testid="sk" />}
+      >
+        <div data-testid="real">content</div>
+      </SkeletonTransition>,
+    );
+    expect(root.dataset.transitionPhase).toBe("transitioning");
+    expect(screen.getByTestId("sk")).toBeTruthy();
+
+    rerender(
+      <SkeletonTransition
+        loading={false}
+        contentKey="sub-2"
+        skeleton={<div data-testid="sk" />}
+      >
+        <div data-testid="real">content</div>
+      </SkeletonTransition>,
+    );
+    act(() => {
+      raf.step(0);
+      raf.step(300);
+    });
+    expect(root.dataset.transitionPhase).toBe("ready");
+    expect(screen.queryByTestId("sk")).toBeNull();
+
+    rerender(
+      <SkeletonTransition
+        loading={false}
+        contentKey="grandchild"
+        skeleton={<div data-testid="sk" />}
+      >
+        <div data-testid="real">content</div>
+      </SkeletonTransition>,
+    );
+    expect(root.dataset.transitionPhase).toBe("entering");
+    act(() => {
+      raf.step(0);
+      raf.step(100);
+    });
+    rerender(
+      <SkeletonTransition
+        loading={false}
+        contentKey="grandchild-2"
+        skeleton={<div data-testid="sk" />}
+      >
+        <div data-testid="real">content</div>
+      </SkeletonTransition>,
+    );
+    const content = screen.getByTestId("real").parentElement as HTMLElement;
+    expect(content.style.opacity).toBe("0");
+    act(() => {
+      raf.step(0);
+      raf.step(300);
+    });
+    expect(root.dataset.transitionPhase).toBe("ready");
+    expect(raf.pending()).toBe(0);
+  });
 });

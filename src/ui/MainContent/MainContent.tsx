@@ -836,6 +836,7 @@ export const MainContent = React.memo(function MainContent({
             // crossfades to the list without remounting the scroll container.
             <SkeletonTransition
               loading={isLoading || isListingPending}
+              contentKey={currentFolderId}
               data-testid="main-content-transition"
               skeleton={
                 <div role="status" aria-label={t("loading")}>
