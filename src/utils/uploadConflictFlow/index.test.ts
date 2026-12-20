@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { db } from "../db/db";
-import type { DriveLookupEntry } from "./uploadDriveLookup";
+import { db } from "../../db/db";
+import type { DriveLookupEntry } from "../uploadDriveLookup";
 import {
   applyChoiceToAllRemaining,
   dismissActiveBatch,
   getPendingConflictCount,
   getUploadConflictSnapshot,
   resolveUploadConflict,
-} from "./uploadConflictCoordinator";
+} from "../uploadConflictCoordinator";
 import {
   cancelJob,
   clearFinishedJobs,
@@ -21,9 +21,9 @@ import {
   resetUploadsForTests,
   resumeJob,
   type UploadFileInput,
-} from "./uploadQueue";
-import { resetUploadSessionPersistForTests } from "./uploadSessionPersist";
-import { setUploadConflictMode, setUploadStreams } from "./uploadSettings";
+} from "../uploadQueue";
+import { resetUploadSessionPersistForTests } from "../uploadSessionPersist";
+import { setUploadConflictMode, setUploadStreams } from "../uploadSettings";
 
 // Slice 4b: duplicate detection wired into the queue preflight.
 
@@ -71,9 +71,9 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
   Channel: MockChannel,
 }));
-vi.mock("./tokenRefresh", () => ({ getValidToken: getValidTokenMock }));
-vi.mock("./errorLog", () => ({ captureError: captureErrorMock }));
-vi.mock("./uploadDriveLookup", () => ({
+vi.mock("../tokenRefresh", () => ({ getValidToken: getValidTokenMock }));
+vi.mock("../errorLog", () => ({ captureError: captureErrorMock }));
+vi.mock("../uploadDriveLookup", () => ({
   listDriveChildEntries: listChildrenMock,
 }));
 

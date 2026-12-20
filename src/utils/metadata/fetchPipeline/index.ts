@@ -1,172 +1,64 @@
 import { parseBuffer, parseFromTokenizer } from "music-metadata";
 import type { IAudioMetadata } from "music-metadata";
-import { captureError } from "../errorLog";
+import { captureError } from "../../errorLog";
 import {
   BudgetExceededError,
   DriveRangeTokenizer,
   HEAD_BYTES,
-  RANGE_PRIORITY_BACKGROUND,
-  RANGE_PRIORITY_PLAYBACK,
-  RANGE_PRIORITY_VIEWPORT,
-  RangeFetchNetworkError,
-  RangeNotSupportedError,
-  type RangeFetchPriority,
-} from "../driveRangeTokenizer";
+} from "../../driveRangeTokenizer";
 import {
   detectFormat,
   walkMp4TopBoxes,
   mpegCbrDurationFromSize,
   type AudioFormat,
-} from "../audioFormat";
-import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../mediaKind";
+} from "../../audioFormat";
+import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../../mediaKind";
 import {
   cacheTrackMetadata,
   classifyMetaError,
   getMemCacheEntry,
   mergeFullPicture,
   setMetadataCache,
-} from "./cache";
+} from "../cache";
 import {
   FALLBACK_AUDIO_FILENAME,
   HEAD_TAG_FETCH_BYTES,
   LARGE_FILE_THRESHOLD,
-  METADATA_AUTH_COOLDOWN_MS,
   METADATA_NETWORK_COOLDOWN_MS,
   META_MODULE,
   REAL_METADATA_VERSION,
   TAG_BUDGET_MAX,
   UNKNOWN_ARTIST,
-} from "./constants";
-import { processCovers } from "./cover";
-import { refreshAccessTokenOnce, waitForSwTokenPush } from "./authRecovery";
-import type {
-  CachedMetadata,
-  MetadataFetchPriority,
-  MetadataOutcome,
-} from "./types";
+} from "../constants";
+import { processCovers } from "../cover";
+import type { CachedMetadata, MetadataFetchPriority } from "../types";
+import { createAuthRefresh } from "./authRefresh";
+import {
+  cooldownMsFor,
+  isRangeIgnored,
+  outcomeForError,
+  toRangePriority,
+} from "./errorPolicy";
 import {
   hasEmbeddedDurationTag,
   logMetaWarn,
   makePlaceholder,
   stripExtension,
-} from "./pipelineHelpers";
+} from "../pipelineHelpers";
 import {
   clearNetworkCooldownFor,
   networkCooldownUntil,
   setNetworkCooldown,
-} from "./cooldown";
-import { readCachedEntry } from "./parse";
-import { isMetadataFetchEnabled } from "./settings";
+} from "../cooldown";
+import { readCachedEntry } from "../parse";
+import { isMetadataFetchEnabled } from "../settings";
 import {
   prefetchAndScanM4aTail,
   prefetchFlacPictureRemainder,
   prefetchM4aTailRange,
   prepareMp3Tokenizer,
-} from "./prefetch";
-import { fetchWholeFileBytes, FULL_GET_MAX_BYTES } from "./wholeFileBytes";
-
-/**
- * Maps a thrown pipeline error to the explicit lifecycle outcome.
- * - A breaker rejection is GLOBAL: provisional, and NEVER a per-file cooldown.
- * - A cancellation is not a failure: provisional, retry immediately.
- * - Transient network/throttle failures are provisional + cooldown-gated.
- * - A 401 is an AUTH blip (the service worker's token went stale), not a
- *   deterministic failure: provisional + short auth cooldown.
- * - Everything else deterministic (unsupported/http_error/parse_error — a
- *   parse failure or budget exhaustion) is final/pinned.
- * Exception to "final" for `unsupported`: a Range request answered with 200
- * (server/proxy dropped the Range header) still LABELS the outcome
- * "unsupported", but it is the SERVER's behavior, not this file's — the catch in
- * getTrackMetadataImpl gives it a cooldown instead of a pin.
- */
-function outcomeForError(err: unknown): MetadataOutcome {
-  // A budget-exceeded read is a DETERMINISTIC parse failure for THIS file (the
-  // tag/box region cannot be read within the per-file range budget), so it is
-  // labelled explicitly instead of falling into "unsupported" — same pin
-  // policy either way, but the label no longer claims the format is unparseable.
-  if (err instanceof BudgetExceededError) {
-    return "parse_error";
-  }
-  if (err instanceof RangeFetchNetworkError) {
-    switch (err.kind) {
-      case "circuit_open":
-        return "circuit_open";
-      case "aborted":
-        return "cancelled";
-      case "timeout":
-      case "network":
-      case "rate_limited":
-        return "transient_failure";
-      default:
-        return "transient_failure";
-    }
-  }
-  // 401: the SW's access token was stale while Drive itself is healthy (the SW
-  // already waited up to 10s for a refresh and retried once). Classifying it as
-  // "unsupported" used to PIN a v:9 placeholder for the whole session, so one
-  // token blip stripped a track's title/cover until a cache clear/restart.
-  if (isAuthError(err)) {
-    return "transient_failure";
-  }
-  return "unsupported";
-}
-
-/**
- * True only for the 401 auth-blip case: the proxy refused the request because
- * the service worker's token was stale, not because this file is unfetchable
- * (403/404/416 stay deterministic).
- */
-function isAuthError(err: unknown): boolean {
-  return err instanceof RangeNotSupportedError && err.status === 401;
-}
-
-/**
- * True when the server/proxy answered a Range request with 200, i.e. it DROPPED
- * the Range header and started sending the whole file. That is a statement about
- * the SERVER, not about this file: for a small file the bytes are still there
- * (see wholeFileBytes), and even above the buffer cap the result must not be
- * pinned forever — the server/proxy config can change under a stable fileId.
- */
-function isRangeIgnored(err: unknown): boolean {
-  return err instanceof RangeNotSupportedError && err.status === 200;
-}
-
-/**
- * Per-file cooldown window for a failure, or null when the error must be PINNED
- * instead (deterministic) or punished globally only (circuit_open).
- * - 401 → short METADATA_AUTH_COOLDOWN_MS (covers the SW's own 10s refresh
- *   wait + UPDATE_TOKEN push; never a session-long pin).
- * - timeout / network / rate_limited → METADATA_NETWORK_COOLDOWN_MS (unchanged).
- * - everything else (circuit_open, aborted, deterministic 4xx, parse) → null.
- */
-function cooldownMsFor(err: unknown): number | null {
-  if (isAuthError(err)) return METADATA_AUTH_COOLDOWN_MS;
-  if (
-    err instanceof RangeFetchNetworkError &&
-    (err.kind === "timeout" ||
-      err.kind === "network" ||
-      err.kind === "rate_limited")
-  ) {
-    return METADATA_NETWORK_COOLDOWN_MS;
-  }
-  return null;
-}
-
-/**
- * Maps the caller-facing metadata priority (B5) onto the range-fetch queue
- * priority. Kept here — the only module that builds tokenizers — so neither
- * types.ts nor the range layer has to know about the other's vocabulary.
- */
-function toRangePriority(priority: MetadataFetchPriority): RangeFetchPriority {
-  switch (priority) {
-    case "playback":
-      return RANGE_PRIORITY_PLAYBACK;
-    case "background":
-      return RANGE_PRIORITY_BACKGROUND;
-    case "viewport":
-      return RANGE_PRIORITY_VIEWPORT;
-  }
-}
+} from "../prefetch";
+import { fetchWholeFileBytes, FULL_GET_MAX_BYTES } from "../wholeFileBytes";
 
 async function getTrackMetadataImpl(
   fileId: string,
@@ -274,20 +166,7 @@ async function getTrackMetadataImpl(
   // upstream GETs. The settle wait covers useServiceWorker's UPDATE_TOKEN
   // postMessage, which runs on the 'token-updated' event AFTER getValidToken
   // resolves — once a truly fresh token exists, retrying is worth it.
-  const authRefresh = async (): Promise<boolean> => {
-    const refreshed = await refreshAccessTokenOnce(signal);
-    if (!refreshed || refreshed.length === 0 || refreshed === (token ?? null)) {
-      return false;
-    }
-    try {
-      await waitForSwTokenPush(signal);
-    } catch {
-      // Only the caller signal can reject this sleep: a deliberate
-      // cancellation, not a failure — skip the retry (and the failure log).
-      return false;
-    }
-    return true;
-  };
+  const authRefresh = createAuthRefresh(token, signal);
 
   const isLargeFile = size > LARGE_FILE_THRESHOLD;
   // Fix E: for LARGE files the tokenizer's declared size is clamped to the

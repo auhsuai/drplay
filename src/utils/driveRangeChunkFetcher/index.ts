@@ -1,4 +1,4 @@
-﻿// HTTP fetch machinery for the DriveRangeTokenizer (refactor: extracted
+// HTTP fetch machinery for the DriveRangeTokenizer (refactor: extracted
 // verbatim from driveRangeTokenizer.ts — the app-wide CONCURRENCY semaphore,
 // the per-tokenizer in-flight chunk dedup, and the retry/circuit-breaker
 // state machine over the SW /drive-stream/ proxy). The log source stays
@@ -7,7 +7,7 @@
 // consumer imports keep resolving the exact same names as before.
 //
 // Phase A contract (pinned by driveRangeChunkFetcher.test.ts):
-// - ONE logical range operation ⇒ exactly ONE breaker outcome. The retry loop
+// - ONE logical range operation ? exactly ONE breaker outcome. The retry loop
 //   below is internal: attempts are not charged, only the final outcome is.
 // - Errors are classified through the discriminated taxonomy in
 //   driveRangeErrors (timeout / network / rate_limited / http_error /
@@ -31,181 +31,66 @@
 //
 // Metadata purpose marker: every request carries `X-DrPlay-Purpose: metadata`
 // so the service worker can bypass its audio byte cache (`drplay-bytes`).
-import { createSemaphore } from "./asyncLimit";
+import { createSemaphore } from "../asyncLimit";
 import {
-  extractGoogleApiReason,
   isRateLimitReason,
   RangeFetchNetworkError,
   RangeNotSupportedError,
-} from "./driveRangeErrors";
-import type { DriveFailureSignal } from "./driveRangeCircuitBreaker";
+} from "../driveRangeErrors";
+import type { DriveFailureSignal } from "../driveRangeCircuitBreaker";
 import {
   admitDriveCircuitOperation,
   recordDriveFailure,
   recordDriveSuccess,
   releaseDriveCircuitProbe,
-} from "./driveRangeCircuitBreaker";
-import { captureError } from "./errorLog";
+} from "../driveRangeCircuitBreaker";
+import { captureError } from "../errorLog";
 import {
   backoffDelay,
   mergeAbortSignals,
   mergeWithTimeoutSignal,
   sleep,
-} from "./retryDelay";
-import { DRIVE_STREAM_PREFIX } from "./streamPrefetcher";
+} from "../retryDelay";
+import { DRIVE_STREAM_PREFIX } from "../streamPrefetcher";
+import {
+  driveRangeStats,
+  errorMessage,
+  failureDetail,
+  isTimeoutLike,
+  nowMs,
+  readRateLimitReason,
+} from "./stats";
+import {
+  CONCURRENCY,
+  MAX_RETRIES,
+  METADATA_PURPOSE_HEADER,
+  METADATA_PURPOSE_VALUE,
+  OP_DEADLINE_MESSAGE,
+  OP_DEADLINE_MS,
+  OP_DEADLINE_QUEUE_MESSAGE,
+  RANGE_PRIORITY_VIEWPORT,
+  REQUEST_TIMEOUT_MS,
+  TIMEOUT_RETRIES,
+  TOKENIZER_MODULE,
+  type RangeFetchPriority,
+} from "./types";
 
-export const CONCURRENCY = 3; // max app-wide concurrent range fetches
-// Per-request timeout. Google Drive media endpoints show a known 30±5s
-// first-byte delay under load (rclone forum threads 22681/8320) — the old
-// 30s timeout aborted requests exactly AT that boundary, failing when Drive
-// was about to deliver. 45s clears the delay range with margin: a slow
-// success beats a fast timeout + placeholder (metadata fetch storm fix).
-// Scope: ONE attempt, request + body (see the header comment).
-export const REQUEST_TIMEOUT_MS = 45_000;
-// Total budget for ONE logical range operation — queue wait + request + body,
-// retries and backoff sleeps included. REQUEST_TIMEOUT_MS stays the bound of a
-// single attempt; this is the bound of the whole op, so a queued op can never
-// wait for a slot longer than this (the metadata layer reports it as a
-// transient timeout instead of parking a card for minutes).
-export const OP_DEADLINE_MS = 60_000;
-export const MAX_RETRIES = 2; // extra attempts for 5xx/429 (total 3 tries)
-const TIMEOUT_RETRIES = 1; // extra attempt for timeouts (total 2 tries)
-const TOKENIZER_MODULE = "driveRangeTokenizer";
-/** Op deadline hit AFTER dispatch (request/body/backoff). */
-const OP_DEADLINE_MESSAGE = "metadata range op deadline exceeded";
-/** Op deadline hit while the op never got a semaphore slot (A4 queue wait). */
-const OP_DEADLINE_QUEUE_MESSAGE =
-  "metadata range op deadline exceeded while waiting for a slot";
-/** Marks metadata ranges for the service worker (bypasses drplay-bytes). */
-export const METADATA_PURPOSE_HEADER = "X-DrPlay-Purpose";
-export const METADATA_PURPOSE_VALUE = "metadata";
-
-// ---- Phase B5: queue priority. Higher wins; equal priorities stay FIFO.
-// A background op (stale-while-revalidate) must never overtake a playback read;
-// a viewport (grid/rail) read must never overtake the track being played.
-export const RANGE_PRIORITY_BACKGROUND = 0;
-export const RANGE_PRIORITY_VIEWPORT = 1;
-export const RANGE_PRIORITY_PLAYBACK = 2;
-export type RangeFetchPriority = 0 | 1 | 2;
+export { driveRangeStats, resetDriveRangeStatsForTests } from "./stats";
+export {
+  CONCURRENCY,
+  MAX_RETRIES,
+  METADATA_PURPOSE_HEADER,
+  METADATA_PURPOSE_VALUE,
+  OP_DEADLINE_MS,
+  RANGE_PRIORITY_BACKGROUND,
+  RANGE_PRIORITY_PLAYBACK,
+  RANGE_PRIORITY_VIEWPORT,
+  REQUEST_TIMEOUT_MS,
+} from "./types";
+export type { DriveRangeStats, RangeFetchPriority } from "./types";
 
 // ---- App-wide fetch throttle: at most CONCURRENCY range fetches in flight.
 const rangeFetchSemaphore = createSemaphore(CONCURRENCY);
-
-// ---- Phase C diagnostics: aggregate counters only (no per-request logging).
-// Holds no ids, no tokens and no metadata content, so it is safe to surface
-// in an error report. Includes timing TOTALS (queue wait / TTFB / transfer) so
-// a report can show WHERE the time went without a log line per request.
-export interface DriveRangeStats {
-  /** Logical range operations started (one outcome each). */
-  operations: number;
-  /** Upstream HTTP requests actually issued (attempts, retries included). */
-  requests: number;
-  /** Retries performed (requests - operations). */
-  retries: number;
-  /** Bytes successfully delivered. */
-  bytes: number;
-  timeouts: number;
-  networkErrors: number;
-  rateLimited: number;
-  httpErrors: number;
-  aborted: number;
-  /** Operations rejected by the breaker without touching the network. */
-  breakerRejected: number;
-  /** Cumulative ms spent waiting for a semaphore slot. */
-  queueWaitMs: number;
-  /** Cumulative ms from request dispatch to response headers. */
-  ttfbMs: number;
-  /** Cumulative ms from response headers to the body being fully read. */
-  transferMs: number;
-}
-
-export const driveRangeStats: DriveRangeStats = {
-  operations: 0,
-  requests: 0,
-  retries: 0,
-  bytes: 0,
-  timeouts: 0,
-  networkErrors: 0,
-  rateLimited: 0,
-  httpErrors: 0,
-  aborted: 0,
-  breakerRejected: 0,
-  queueWaitMs: 0,
-  ttfbMs: 0,
-  transferMs: 0,
-};
-
-/** Test-only: zeroes the aggregate counters (module-level, like the breaker). */
-export function resetDriveRangeStatsForTests(): void {
-  for (const key of Object.keys(driveRangeStats) as Array<
-    keyof DriveRangeStats
-  >) {
-    driveRangeStats[key] = 0;
-  }
-}
-
-function nowMs(): number {
-  return typeof performance !== "undefined" &&
-    typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
-}
-
-/**
- * Structured, one-line failure detail composed from the aggregate counters
- * (Phase C): kind, status, range, retries, bytes and timings. Never includes
- * a token, auth header or metadata content.
- */
-function failureDetail(parts: {
-  kind: string;
-  status?: number;
-  attempt: number;
-  queueWaitMs: number;
-  ttfbMs: number;
-  transferMs: number;
-  aborted: boolean;
-}): string {
-  const total = parts.queueWaitMs + parts.ttfbMs + parts.transferMs;
-  return [
-    `kind=${parts.kind}`,
-    parts.status !== undefined ? `status=${String(parts.status)}` : null,
-    `attempts=${String(parts.attempt + 1)}`,
-    `queueWaitMs=${String(Math.round(parts.queueWaitMs))}`,
-    `ttfbMs=${String(Math.round(parts.ttfbMs))}`,
-    `transferMs=${String(Math.round(parts.transferMs))}`,
-    `totalMs=${String(Math.round(total))}`,
-    `aborted=${String(parts.aborted)}`,
-  ]
-    .filter((p): p is string => p !== null)
-    .join(", ");
-}
-
-function isTimeoutLike(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    (err.name === "TimeoutError" || err.name === "AbortError")
-  );
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-/**
- * Reads a Drive 403 body's `error.errors[].reason` via a clone so the
- * response handed back to the caller keeps its body intact. Any clone/parse
- * failure returns null — an unreadable body is NEVER guessed into a throttle
- * classification (it stays a deterministic http_error, as before).
- */
-async function readRateLimitReason(response: Response): Promise<string | null> {
-  try {
-    const cloned = response.clone();
-    const body: unknown = await cloned.json();
-    return extractGoogleApiReason(body);
-  } catch {
-    return null;
-  }
-}
 
 /**
  * Owns one tokenizer's fetch plumbing: in-flight chunk fetches keyed by

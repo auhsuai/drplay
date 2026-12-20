@@ -8,17 +8,16 @@ import {
   SquareCheckBig,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { Track } from "../../../types";
-import type { DriveItem } from "../../../types";
-import type { SelectionClickModifiers } from "../../../utils/selectionRange";
-import { formatBytes } from "../../../utils/formatBytes";
-import { isVideoFile } from "../../../utils/audioQuery";
-import { MoreMenu } from "../../components/MoreMenu";
-import type { MoreMenuVariant } from "../../components/MoreMenu";
-import { PinBadge } from "../../components/PinBadge";
-import { SourceIcon } from "../../components/SourceIcon";
-import { canActOnSharedItem } from "../../../utils/rootPermissions";
-import { formatDuration } from "../utils/formatDuration";
+import type { Track } from "../../../../types";
+import type { DriveItem } from "../../../../types";
+import type { SelectionClickModifiers } from "../../../../utils/selectionRange";
+import { isVideoFile } from "../../../../utils/audioQuery";
+import { MoreMenu } from "../../../components/MoreMenu";
+import type { MoreMenuVariant } from "../../../components/MoreMenu";
+import { PinBadge } from "../../../components/PinBadge";
+import { SourceIcon } from "../../../components/SourceIcon";
+import { canActOnSharedItem } from "../../../../utils/rootPermissions";
+import { formatDuration } from "../../utils/formatDuration";
 import {
   LIST_ACTIONS_TRACK,
   LIST_DATE_TRACK,
@@ -26,13 +25,14 @@ import {
   LIST_ICON_TRACK,
   LIST_ROW_PADDING,
   LIST_SIZE_TRACK,
-} from "./listColumnLayout";
+} from "../listColumnLayout";
+import { useHighlightFlash } from "../../hooks/useHighlightFlash";
+import { useSongCardMetadata } from "../../hooks/useSongCardMetadata";
 import {
-  useHighlightFlash,
-  ACCENT_CARD_TINT,
-  ACCENT_CARD_TINT_HOVER,
-} from "../hooks/useHighlightFlash";
-import { useSongCardMetadata } from "../hooks/useSongCardMetadata";
+  cardStateClass,
+  formatModifiedDate,
+  formatSize,
+} from "./songCardModel";
 
 interface SongCardProps {
   item: DriveItem;
@@ -98,54 +98,10 @@ interface SongCardProps {
   filePath?: string | undefined;
 }
 
-// Card state precedence mirrors the old nested ternary: flash overrides
-// everything (transient 400ms cue), then bulk-selection accent, then
-// now-playing, then the idle hover palette.
-const CARD_STATE_CLASSES = {
-  flash: "bg-white dark:bg-[#383a40] shadow-lg shadow-black/5",
-  selected: `${ACCENT_CARD_TINT} ${ACCENT_CARD_TINT_HOVER}`,
-  playing: "bg-gray-100 dark:bg-[#2a2b2f] shadow-sm",
-  idle: "bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f]",
-} as const;
-
 // The subtitle row under the filename (folder label, or a file's
 // "artist • duration"): one shared slot so the two branches cannot drift.
 const SUBTITLE_ROW_CLASS =
   "flex items-center gap-2 text-[13px] text-gray-500 dark:text-gray-400 mt-0.5 min-w-0";
-
-function cardStateClass(
-  isFlashOn: boolean,
-  isSelected: boolean | undefined,
-  isCurrent: boolean | undefined,
-): string {
-  if (isFlashOn) return CARD_STATE_CLASSES.flash;
-  if (isSelected) return CARD_STATE_CLASSES.selected;
-  if (isCurrent) return CARD_STATE_CLASSES.playing;
-  return CARD_STATE_CLASSES.idle;
-}
-
-// DriveItem.size is the listing's parsed byte count (number | undefined);
-// folders and missing values have none. Malformed values fall back to "—"
-// instead of formatBytes' "0 B" (same policy as TrashItemRow.formatSize).
-function formatSize(size?: number): string {
-  if (size === undefined || !Number.isFinite(size)) return "—";
-  return formatBytes(size);
-}
-
-// Real modifiedTime in the Date column: locale date for every row (folders
-// included), "—" for missing/malformed — never a fabricated date (same
-// policy as TrashItemRow.formatDeletedDate). Zero-padded day/month
-// (01/01/2025, not 1/1/2025); the locale still owns the field order.
-function formatModifiedDate(raw?: string): string {
-  if (raw === undefined || raw === "") return "—";
-  const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString(undefined, {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-}
 
 // Inline film icon for files the shared isVideoFile allowlist classifies as
 // video. Exact lucide `film` artwork (lucide.dev/icons/film, ISC license) —
