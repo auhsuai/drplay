@@ -1,14 +1,14 @@
 import Dexie from "dexie";
-import { db } from "../db/db";
-import type { RecentTrackRow } from "../db/db";
-import type { Track } from "../types";
-import { ROOT_FOLDER_ID } from "./driveConstants";
-import { captureError } from "./errorLog";
-import { metadataRowPrefix } from "./metadata/cacheKeys";
-import { isRealCacheEntry } from "./metadata/pipelineHelpers";
-import { getActiveAccountId } from "./activeAccount";
-import { trackIdentityKey } from "./trackIdentity";
-import type { RootSource } from "./rootFolders";
+import { db } from "../../db/db";
+import type { RecentTrackRow } from "../../db/db";
+import type { Track } from "../../types";
+import { ROOT_FOLDER_ID } from "../driveConstants";
+import { captureError } from "../errorLog";
+import { metadataRowPrefix } from "../metadata/cacheKeys";
+import { isRealCacheEntry } from "../metadata/pipelineHelpers";
+import { getActiveAccountId } from "../activeAccount";
+import { trackIdentityKey } from "../trackIdentity";
+import type { RootSource } from "../rootFolders";
 
 const RECENT_CAP = 1000;
 const PLAY_COUNT_CAP = 1000;
