@@ -18,41 +18,22 @@ import {
   type TelegramProfile,
 } from "../../../utils/telegram";
 
-export interface TelegramLoginDialogProps {
-  open: boolean;
-  onClose: () => void;
-  onConnected: (profile: TelegramProfile) => void;
-}
+import {
+  CANCEL_BUTTON_CLASS,
+  DEFAULT_COUNTRY_CODE,
+  FOOTER_CLASS,
+  INPUT_CLASS,
+  LABEL_CLASS,
+  PHONE_PATTERN,
+  PRIMARY_BUTTON_CLASS,
+} from "./constants";
+import type {
+  Step,
+  TelegramErrorKey,
+  TelegramLoginDialogProps,
+} from "./types";
+export type { TelegramLoginDialogProps } from "./types";
 
-type Step = "phone" | "code" | "password";
-
-type TelegramErrorKey =
-  | "telegram.errors.invalid_phone"
-  | "telegram.errors.invalid_code"
-  | "telegram.errors.code_expired"
-  | "telegram.errors.password_invalid"
-  | "telegram.errors.flood_wait"
-  | "telegram.errors.network"
-  | "telegram.errors.sign_up_required"
-  | "telegram.errors.restart_required"
-  | "telegram.errors.server_error"
-  | "telegram.errors.not_configured"
-  | "telegram.errors.io_error"
-  | "telegram.errors.generic";
-
-const DEFAULT_COUNTRY_CODE = "+84";
-const PHONE_PATTERN = /^\+\d+$/;
-
-const LABEL_CLASS =
-  "block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5";
-// Verbatim from NewFolderModal (Create-a-folder dialog) so both dialogs match.
-const INPUT_CLASS =
-  "w-full bg-gray-100 dark:bg-[#25262a] hover:bg-gray-200/70 dark:hover:bg-[#2c2d32] focus:bg-gray-200 dark:focus:bg-[#2c2d32] text-gray-900 dark:text-white text-sm rounded-xl px-4 py-3 outline-none transition-all duration-300 placeholder:text-gray-400 dark:placeholder:text-gray-500";
-const PRIMARY_BUTTON_CLASS =
-  "px-5 py-2.5 text-sm font-medium text-white bg-brand-primary hover:bg-blue-600 rounded-xl shadow-md transition-all flex items-center gap-2 disabled:opacity-50";
-const CANCEL_BUTTON_CLASS =
-  "px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors disabled:opacity-50";
-const FOOTER_CLASS = "flex items-center justify-end gap-3 mt-2";
 
 function telegramErrorKey(code: TelegramErrorCode): TelegramErrorKey {
   switch (code) {
