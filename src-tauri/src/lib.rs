@@ -454,6 +454,16 @@ pub fn run() {
             telegram::telegram_logout,
             telegram::telegram_list_joined_chats,
             telegram::telegram_fetch_audio_page,
+            telegram::telegram_transfer_prepare,
+            telegram::telegram_set_premium,
+            telegram::telegram_set_playback,
+            telegram::telegram_clear_playback,
+            telegram::telegram_report_buffer,
+            telegram::telegram_prefetch_track,
+            telegram::telegram_start_download,
+            telegram::telegram_pause_download,
+            telegram::telegram_resume_download,
+            telegram::telegram_cancel_download,
         ])
         .build(tauri::generate_context!());
 

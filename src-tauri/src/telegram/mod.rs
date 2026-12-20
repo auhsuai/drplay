@@ -1,12 +1,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tauri::ipc::Channel;
 use tauri::Manager as _;
 
+use crate::file_download::{FileDownloadProgress, FileDownloadResult};
 use crate::telegram::client::GrammersFactory;
 use crate::telegram::config::TelegramConfig;
 use crate::telegram::error::TelegramErrorPayload;
 use crate::telegram::service::TelegramService;
+use crate::telegram::transfer::{
+    parse_transfer_peer_id, system_clock_ms, TelegramDownloadRequest, TelegramTransferMetadata,
+    TelegramTransferService, TransferError, TransferService,
+};
+use crate::telegram::transport::GrammersTransferClient;
 use crate::telegram::types::{
     TelegramAudioPage, TelegramChat, TelegramCodeRequestResult, TelegramSignInResult,
     TelegramStatus,
@@ -18,26 +25,74 @@ mod error;
 pub(crate) mod scheduler;
 mod service;
 mod storage;
+mod transfer;
+mod transport;
 mod types;
 
 #[cfg(test)]
 mod tests;
 
+const TELEGRAM_CACHE_DIR_NAME: &str = "cache";
+
 pub struct TelegramState {
     inner: Option<Arc<TelegramService<GrammersFactory>>>,
+    transfer: Option<TelegramTransferService<GrammersTransferClient>>,
 }
 
 impl TelegramState {
     pub fn init(telegram_root: PathBuf) -> Self {
         let config = TelegramConfig::from_build();
+        let cache_root = telegram_root.join(TELEGRAM_CACHE_DIR_NAME);
         let service = TelegramService::new(config, telegram_root, GrammersFactory);
+        let transfer = TelegramTransferService::new(
+            cache_root,
+            |config, session| GrammersTransferClient::connect(config, session),
+            Arc::new(system_clock_ms),
+        );
         Self {
             inner: Some(Arc::new(service)),
+            transfer: Some(transfer),
         }
     }
 
     pub fn unavailable() -> Self {
-        Self { inner: None }
+        Self {
+            inner: None,
+            transfer: None,
+        }
+    }
+
+    async fn require_transfer_service(
+        &self,
+    ) -> Result<Arc<TransferService<GrammersTransferClient>>, TelegramErrorPayload> {
+        let service = self.require_service()?;
+        let (config, session) = service
+            .transfer_session()
+            .await
+            .map_err(TelegramErrorPayload::from)?;
+        let transfer = self
+            .transfer
+            .as_ref()
+            .ok_or_else(|| TelegramErrorPayload::from(error::TelegramError::NotConfigured))?;
+        transfer
+            .ensure(&config, session)
+            .await
+            .map_err(|err| err.to_payload())
+    }
+
+    async fn current_transfer_service(
+        &self,
+    ) -> Option<Arc<TransferService<GrammersTransferClient>>> {
+        match &self.transfer {
+            Some(transfer) => transfer.current().await,
+            None => None,
+        }
+    }
+
+    async fn reset_transfer(&self) {
+        if let Some(transfer) = &self.transfer {
+            transfer.reset().await;
+        }
     }
 
     fn service(&self) -> Option<Arc<TelegramService<GrammersFactory>>> {
@@ -164,10 +219,149 @@ pub async fn telegram_fetch_audio_page(
 }
 
 #[tauri::command]
-pub async fn telegram_logout(app: tauri::AppHandle) -> TelegramStatus {
-    let service = app.state::<TelegramState>().service();
-    match service {
-        Some(service) => service.logout().await,
-        None => app.state::<TelegramState>().status(),
+pub async fn telegram_transfer_prepare(
+    state: tauri::State<'_, TelegramState>,
+    peer_id: String,
+    message_id: i32,
+) -> Result<TelegramTransferMetadata, TelegramErrorPayload> {
+    let peer = parse_transfer_peer_id(&peer_id)
+        .ok_or_else(|| TransferError::InvalidPeer.to_payload())?;
+    let transfer = state.require_transfer_service().await?;
+    transfer
+        .prepare_transfer(peer, message_id)
+        .await
+        .map_err(|err| err.to_payload())
+}
+
+#[tauri::command]
+pub async fn telegram_set_premium(
+    state: tauri::State<'_, TelegramState>,
+    premium: bool,
+) -> Result<(), TelegramErrorPayload> {
+    let transfer = state.require_transfer_service().await?;
+    transfer.set_premium(premium);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn telegram_set_playback(
+    state: tauri::State<'_, TelegramState>,
+    peer_id: String,
+    message_id: i32,
+) -> Result<(), TelegramErrorPayload> {
+    let peer = parse_transfer_peer_id(&peer_id)
+        .ok_or_else(|| TransferError::InvalidPeer.to_payload())?;
+    let transfer = state.require_transfer_service().await?;
+    transfer
+        .set_playback(peer, message_id)
+        .await
+        .map_err(|err| err.to_payload())
+}
+
+#[tauri::command]
+pub async fn telegram_clear_playback(
+    state: tauri::State<'_, TelegramState>,
+) -> Result<(), TelegramErrorPayload> {
+    if let Some(transfer) = state.current_transfer_service().await {
+        transfer.clear_playback();
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn telegram_report_buffer(
+    state: tauri::State<'_, TelegramState>,
+    buffer_ahead_secs: f64,
+) -> Result<(), TelegramErrorPayload> {
+    if let Some(transfer) = state.current_transfer_service().await {
+        transfer.report_buffer_ahead_secs(buffer_ahead_secs);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn telegram_prefetch_track(
+    state: tauri::State<'_, TelegramState>,
+    peer_id: String,
+    message_id: i32,
+) -> Result<(), TelegramErrorPayload> {
+    let peer = parse_transfer_peer_id(&peer_id)
+        .ok_or_else(|| TransferError::InvalidPeer.to_payload())?;
+    let transfer = state.require_transfer_service().await?;
+    transfer
+        .prefetch_track(peer, message_id)
+        .await
+        .map_err(|err| err.to_payload())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn telegram_start_download(
+    state: tauri::State<'_, TelegramState>,
+    request: TelegramDownloadRequest,
+    on_progress: Channel<FileDownloadProgress>,
+) -> Result<FileDownloadResult, TelegramErrorPayload> {
+    let transfer = state.require_transfer_service().await?;
+    transfer
+        .run_download(request, move |progress| {
+            if let Err(err) = on_progress.send(progress) {
+                log::warn!("[telegram][transfer] download progress send failed: {err}");
+            }
+        })
+        .await
+        .map_err(|err| err.to_payload())
+}
+
+#[tauri::command]
+pub async fn telegram_pause_download(
+    state: tauri::State<'_, TelegramState>,
+    download_id: String,
+) -> Result<(), TelegramErrorPayload> {
+    let transfer = state
+        .current_transfer_service()
+        .await
+        .ok_or_else(|| TransferError::UnknownDownload.to_payload())?;
+    transfer
+        .pause_download(&download_id)
+        .map_err(|err| err.to_payload())
+}
+
+#[tauri::command]
+pub async fn telegram_resume_download(
+    state: tauri::State<'_, TelegramState>,
+    download_id: String,
+) -> Result<(), TelegramErrorPayload> {
+    let transfer = state
+        .current_transfer_service()
+        .await
+        .ok_or_else(|| TransferError::UnknownDownload.to_payload())?;
+    transfer
+        .resume_download(&download_id)
+        .map_err(|err| err.to_payload())
+}
+
+#[tauri::command]
+pub async fn telegram_cancel_download(
+    state: tauri::State<'_, TelegramState>,
+    download_id: String,
+) -> Result<(), TelegramErrorPayload> {
+    let transfer = state
+        .current_transfer_service()
+        .await
+        .ok_or_else(|| TransferError::UnknownDownload.to_payload())?;
+    transfer
+        .cancel_download(&download_id)
+        .map_err(|err| err.to_payload())
+}
+
+#[tauri::command]
+pub async fn telegram_logout(app: tauri::AppHandle) -> TelegramStatus {
+    let state = app.state::<TelegramState>();
+    let service = state.service();
+    let status = match service {
+        Some(service) => service.logout().await,
+        None => state.status(),
+    };
+    state.reset_transfer().await;
+    status
 }

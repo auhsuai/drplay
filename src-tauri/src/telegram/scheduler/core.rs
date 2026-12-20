@@ -285,6 +285,10 @@ impl Scheduler {
         self.runtime_limits
     }
 
+    pub fn is_premium(&self) -> bool {
+        self.premium
+    }
+
     /// Live account tier change. Budgets are recomputed from the tier on every
     /// admission; in-flight requests are never cancelled, new grants are
     /// clamped until in-flight usage falls back within the lower caps.
@@ -662,6 +666,7 @@ impl Scheduler {
             offset: grant.request.offset,
             limit: grant.request.limit,
             kind: grant.request.kind,
+            file_reference: None,
         }
     }
 
@@ -741,7 +746,8 @@ impl Scheduler {
             // transport failures: requeue without AIMD or breaker penalty.
             UploadError::FileReferenceExpired
             | UploadError::FileReferenceInvalid
-            | UploadError::CdnRedirect { .. } => {}
+            | UploadError::CdnRedirect { .. }
+            | UploadError::CdnRedirectWithMetadata(_) => {}
             UploadError::Retryable => {
                 if let Some(state) = self.dc_states.get_mut(&dc_id) {
                     state.aimd_connections = (state.aimd_connections

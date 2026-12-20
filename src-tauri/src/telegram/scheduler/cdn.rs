@@ -131,6 +131,28 @@ pub trait CdnTransport: Send + Sync + 'static {
         file_token: &'a [u8],
         request_token: &'a [u8],
     ) -> BoxFut<'a, Result<Vec<CdnFileHash>, CdnTransportError>>;
+
+    /// Master-DC variant of [`CdnTransport::get_cdn_file_hashes`]: per
+    /// core.telegram.org/cdn the hash lookup belongs to the master DC that
+    /// returned the redirect, not the CDN DC. Defaults to the legacy method.
+    fn get_cdn_file_hashes_at<'a>(
+        &'a self,
+        _master_dc_id: Option<i32>,
+        file_token: &'a [u8],
+        offset: u64,
+    ) -> BoxFut<'a, Result<Vec<CdnFileHash>, CdnTransportError>> {
+        self.get_cdn_file_hashes(file_token, offset)
+    }
+
+    /// Master-DC variant of [`CdnTransport::reupload_cdn_file`].
+    fn reupload_cdn_file_at<'a>(
+        &'a self,
+        _master_dc_id: Option<i32>,
+        file_token: &'a [u8],
+        request_token: &'a [u8],
+    ) -> BoxFut<'a, Result<Vec<CdnFileHash>, CdnTransportError>> {
+        self.reupload_cdn_file(file_token, request_token)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -267,11 +289,22 @@ fn verify_cdn_hash(plaintext: &[u8], expected: &CdnFileHash, offset: u64) -> Res
 
 pub struct CdnDownloader<T: CdnTransport> {
     transport: T,
+    master_dc_id: Option<i32>,
 }
 
 impl<T: CdnTransport> CdnDownloader<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport }
+        Self {
+            transport,
+            master_dc_id: None,
+        }
+    }
+
+    pub fn with_master_dc(transport: T, master_dc_id: i32) -> Self {
+        Self {
+            transport,
+            master_dc_id: Some(master_dc_id),
+        }
     }
 
     pub fn transport(&self) -> &T {
@@ -303,7 +336,11 @@ impl<T: CdnTransport> CdnDownloader<T> {
                     log::warn!("[telegram][cdn] reupload needed at offset {offset}; retrying once");
                     let hashes = self
                         .transport
-                        .reupload_cdn_file(&redirect.file_token, &request_token)
+                        .reupload_cdn_file_at(
+                            self.master_dc_id,
+                            &redirect.file_token,
+                            &request_token,
+                        )
                         .await
                         .map_err(CdnError::Transport)?;
                     extra_hashes.extend(hashes);
@@ -327,7 +364,7 @@ impl<T: CdnTransport> CdnDownloader<T> {
         }
         let fetched = self
             .transport
-            .get_cdn_file_hashes(&redirect.file_token, offset)
+            .get_cdn_file_hashes_at(self.master_dc_id, &redirect.file_token, offset)
             .await
             .map_err(CdnError::Transport)?;
         select_hash(&fetched, offset, expected_len)

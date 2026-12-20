@@ -395,6 +395,9 @@ impl PersistedSession {
 pub struct FileSession {
     path: PathBuf,
     data: Mutex<SessionData>,
+    /// Serializes concurrent snapshot+write cycles from multiple clients
+    /// (login client + long-lived transfer client) sharing this session.
+    save_lock: Mutex<()>,
 }
 
 impl FileSession {
@@ -402,6 +405,7 @@ impl FileSession {
         Self {
             path,
             data: Mutex::new(SessionData::default()),
+            save_lock: Mutex::new(()),
         }
     }
 
@@ -416,6 +420,7 @@ impl FileSession {
         Ok(Some(Self {
             path,
             data: Mutex::new(persisted.into_data()),
+            save_lock: Mutex::new(()),
         }))
     }
 
@@ -434,6 +439,10 @@ impl FileSession {
     }
 
     pub fn save_now(&self) -> Result<(), FileSessionError> {
+        let _save_guard = self
+            .save_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let snapshot = self.snapshot()?;
         let persisted = PersistedSession::from_data(&snapshot);
         let bytes = serde_json::to_vec(&persisted)

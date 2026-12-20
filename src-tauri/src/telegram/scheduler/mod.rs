@@ -109,3 +109,6 @@ mod tests_cdn;
 #[cfg(test)]
 #[path = "tests_file_ref.rs"]
 mod tests_file_ref;
+
+// Transfer service integration hooks exposed crate-wide (Slice B1).
+pub use transport::UploadError as SchedulerUploadError;

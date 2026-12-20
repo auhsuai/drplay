@@ -10,6 +10,10 @@ pub enum TelegramError {
     CodeExpired,
     PasswordInvalid { hint: Option<String> },
     FloodWait { retry_after_secs: u64 },
+    PremiumFloodWait { retry_after_secs: u64 },
+    FileMigrate { dc_id: i32 },
+    FileReferenceExpired,
+    FileReferenceInvalid,
     Network,
     SignUpRequired,
     RestartRequired,
@@ -26,6 +30,10 @@ impl TelegramError {
             Self::CodeExpired => "code_expired",
             Self::PasswordInvalid { .. } => "password_invalid",
             Self::FloodWait { .. } => "flood_wait",
+            Self::PremiumFloodWait { .. } => "premium_flood_wait",
+            Self::FileMigrate { .. } => "file_migrate",
+            Self::FileReferenceExpired => "file_reference_expired",
+            Self::FileReferenceInvalid => "file_reference_invalid",
             Self::Network => "network",
             Self::SignUpRequired => "sign_up_required",
             Self::RestartRequired => "restart_required",
@@ -46,6 +54,15 @@ impl fmt::Display for TelegramError {
             Self::FloodWait { retry_after_secs } => {
                 write!(f, "Telegram asked to wait {retry_after_secs} seconds")
             }
+            Self::PremiumFloodWait { retry_after_secs } => write!(
+                f,
+                "Telegram premium flood limit asked to wait {retry_after_secs} seconds"
+            ),
+            Self::FileMigrate { dc_id } => {
+                write!(f, "the file must be fetched from datacenter {dc_id}")
+            }
+            Self::FileReferenceExpired => write!(f, "the Telegram file reference expired"),
+            Self::FileReferenceInvalid => write!(f, "the Telegram file reference is invalid"),
             Self::Network => write!(f, "could not reach Telegram"),
             Self::SignUpRequired => write!(f, "this phone number needs an official Telegram client to sign up"),
             Self::RestartRequired => write!(f, "login flow must be restarted"),
@@ -73,7 +90,10 @@ impl From<TelegramError> for TelegramErrorPayload {
     fn from(err: TelegramError) -> Self {
         let code = err.code().to_string();
         let (retry_after_secs, hint) = match err {
-            TelegramError::FloodWait { retry_after_secs } => (Some(retry_after_secs), None),
+            TelegramError::FloodWait { retry_after_secs }
+            | TelegramError::PremiumFloodWait { retry_after_secs } => {
+                (Some(retry_after_secs), None)
+            }
             TelegramError::PasswordInvalid { hint } => (None, hint),
             _ => (None, None),
         };
@@ -98,6 +118,10 @@ mod tests {
             TelegramError::CodeExpired,
             TelegramError::PasswordInvalid { hint: None },
             TelegramError::FloodWait { retry_after_secs: 1 },
+            TelegramError::PremiumFloodWait { retry_after_secs: 1 },
+            TelegramError::FileMigrate { dc_id: 4 },
+            TelegramError::FileReferenceExpired,
+            TelegramError::FileReferenceInvalid,
             TelegramError::Network,
             TelegramError::SignUpRequired,
             TelegramError::RestartRequired,

@@ -587,7 +587,7 @@ struct PartSidecar {
     downloaded: u64,
 }
 
-fn part_path_for(dest: &Path) -> PathBuf {
+pub(crate) fn part_path_for(dest: &Path) -> PathBuf {
     let mut s = dest.as_os_str().to_owned();
     s.push(".part");
     PathBuf::from(s)

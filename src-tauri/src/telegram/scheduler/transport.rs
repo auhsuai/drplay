@@ -1,8 +1,10 @@
 use std::future::Future;
 use std::pin::Pin;
 
+use super::cdn::CdnRedirect;
 use super::config::{DcOptionInfo, RuntimeLimits};
 use super::core::RequestKind;
+use super::file_ref::FileReference;
 
 /// Boxed future seam matching the existing `telegram::client::BoxFut` style.
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -18,6 +20,9 @@ pub struct UploadFileRequest {
     pub offset: u64,
     pub limit: u32,
     pub kind: RequestKind,
+    /// Fresh document reference attached by the transfer service. `None` when
+    /// the caller asks the transport to resolve it itself.
+    pub file_reference: Option<FileReference>,
 }
 
 /// RPC/transport failure mapped from Telegram's `upload.getFile` response.
@@ -35,6 +40,9 @@ pub enum UploadError {
     FileReferenceInvalid,
     /// `upload.getFile` answered `upload.fileCdnRedirect` to CDN DC `dc_id`.
     CdnRedirect { dc_id: i32 },
+    /// `upload.getFile` answered `upload.fileCdnRedirect` with the token,
+    /// AES key/IV and file hashes needed to run the CDN downloader.
+    CdnRedirectWithMetadata(Box<CdnRedirect>),
     /// Transient network/server failure (counts toward AIMD and breaker).
     Retryable,
     /// Permanent failure for this request (invalid offset, etc.).
@@ -50,6 +58,9 @@ impl std::fmt::Display for UploadError {
             Self::FileReferenceExpired => write!(f, "FILE_REFERENCE_EXPIRED"),
             Self::FileReferenceInvalid => write!(f, "FILE_REFERENCE_INVALID"),
             Self::CdnRedirect { dc_id } => write!(f, "CDN_REDIRECT_{dc_id}"),
+            Self::CdnRedirectWithMetadata(redirect) => {
+                write!(f, "CDN_REDIRECT_{}", redirect.dc_id)
+            }
             Self::Retryable => write!(f, "retryable transport error"),
             Self::Fatal => write!(f, "fatal request error"),
         }

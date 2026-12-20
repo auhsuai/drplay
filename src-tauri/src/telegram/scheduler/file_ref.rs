@@ -212,6 +212,13 @@ impl<F: FileRefFetcher> FileRefResolver<F> {
         FlightJoin::Wait(rx)
     }
 
+    /// Seeds the cache with a reference already fetched alongside metadata so
+    /// the first upload does not re-fetch the message.
+    pub fn seed(&self, key: FileRefKey, reference: FileReference) {
+        let mut state = lock(&self.inner.state);
+        state.cached.insert(key, reference);
+    }
+
     /// Returns the cached reference or starts (or joins) a single fetch.
     pub async fn resolve(&self, key: FileRefKey) -> Result<FileReference, FileRefError> {
         match self.resolve_inner(key, false) {

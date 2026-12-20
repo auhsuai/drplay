@@ -607,6 +607,14 @@ fn map_invocation_error(err: InvocationError) -> TelegramError {
             "FLOOD_WAIT" => TelegramError::FloodWait {
                 retry_after_secs: rpc.value.unwrap_or(0) as u64,
             },
+            "FLOOD_PREMIUM_WAIT" => TelegramError::PremiumFloodWait {
+                retry_after_secs: rpc.value.unwrap_or(0) as u64,
+            },
+            "FILE_MIGRATE" => TelegramError::FileMigrate {
+                dc_id: rpc.value.unwrap_or(0) as i32,
+            },
+            "FILE_REFERENCE_EXPIRED" => TelegramError::FileReferenceExpired,
+            "FILE_REFERENCE_INVALID" => TelegramError::FileReferenceInvalid,
             _ => {
                 log::warn!(
                     "[telegram] unexpected rpc error code={} name={}",
@@ -774,6 +782,22 @@ mod tests {
         assert_eq!(
             map_invocation_error(rpc("FLOOD_WAIT", Some(17))),
             TelegramError::FloodWait { retry_after_secs: 17 }
+        );
+        assert_eq!(
+            map_invocation_error(rpc("FLOOD_PREMIUM_WAIT", Some(30))),
+            TelegramError::PremiumFloodWait { retry_after_secs: 30 }
+        );
+        assert_eq!(
+            map_invocation_error(rpc("FILE_MIGRATE", Some(4))),
+            TelegramError::FileMigrate { dc_id: 4 }
+        );
+        assert_eq!(
+            map_invocation_error(rpc("FILE_REFERENCE_EXPIRED", None)),
+            TelegramError::FileReferenceExpired
+        );
+        assert_eq!(
+            map_invocation_error(rpc("FILE_REFERENCE_INVALID", None)),
+            TelegramError::FileReferenceInvalid
         );
         assert_eq!(
             map_invocation_error(InvocationError::Dropped("x")),

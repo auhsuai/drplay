@@ -337,6 +337,16 @@ impl<F: ClientFactory> TelegramService<F> {
         client.fetch_audio_page(peer_id, offset_id, min_id).await
     }
 
+    /// Returns the config + shared session for the long-lived transfer client
+    /// only while logged in and no login flow is pending.
+    pub(crate) async fn transfer_session(
+        &self,
+    ) -> Result<(TelegramConfig, Arc<FileSession>), TelegramError> {
+        let op = self.ops.lock().await;
+        self.ensure_connected(&op)?;
+        Ok((self.config.clone(), Arc::clone(&op.session)))
+    }
+
     fn ensure_connected(&self, op: &OpState<F::Client>) -> Result<(), TelegramError> {
         if !self.config.is_configured() {
             return Err(TelegramError::NotConfigured);
