@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Channel } from "@tauri-apps/api/core";
-import type { FileDownloadProgressEvent } from "./fileDownload";
+import type { FileDownloadProgressEvent } from "../fileDownload";
 
 export const TELEGRAM_COMMANDS = {
   status: "telegram_status",

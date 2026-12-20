@@ -12,7 +12,7 @@ import {
   requestTelegramCode,
   signInTelegram,
   TelegramCommandError,
-} from "./telegram";
+} from "./index";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
