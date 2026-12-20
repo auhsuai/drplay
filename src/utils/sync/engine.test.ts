@@ -941,3 +941,131 @@ describe("keepalive (the app is closing)", () => {
     expect(readDirtyFlags().settings).toBe(false);
   });
 });
+
+describe("outcome branches (characterization)", () => {
+  it("reports conflict when a settings push loses two CAS attempts", async () => {
+    localStorage.setItem("drplay_theme", "dark");
+    writeSettingsSnapshot({ drplay_theme: "light" });
+    worker.forcedPutStatuses.push(412, 412, 412);
+
+    const outcome = await runSyncCycle(options("both", SETTINGS_ONLY));
+
+    expect(outcome).toEqual({
+      status: "conflict",
+      parts: { settings: "failed", history: "skipped", collections: "skipped" },
+    });
+    const messages = captureErrorMock.mock.calls.map((call) => call[0].message);
+    expect(
+      messages.some((message) =>
+        message.includes("sync-push-conflict: kind=settings"),
+      ),
+    ).toBe(true);
+  });
+
+  it("reports conflict when a history push loses two CAS attempts", async () => {
+    await db.recentTracks.put({
+      id: "t1",
+      userEmail: EMAIL,
+      track: TRACK,
+      createdAt: 1000,
+      watchUpdatedAt: 2000,
+      watchPosition: 42,
+    });
+    worker.seed("history-watch", {
+      v: 1,
+      updatedAt: "2026-12-12T00:00:00.000Z",
+      recentTracks: [],
+      playCounts: [],
+      folderVisits: [],
+    });
+    worker.forcedPutStatuses.push(412, 412, 412);
+
+    const outcome = await runSyncCycle(options("both", HISTORY_ONLY));
+
+    expect(outcome).toEqual({
+      status: "conflict",
+      parts: { settings: "skipped", history: "failed", collections: "skipped" },
+    });
+    const messages = captureErrorMock.mock.calls.map((call) => call[0].message);
+    expect(
+      messages.some((message) =>
+        message.includes("sync-push-conflict: kind=history-watch"),
+      ),
+    ).toBe(true);
+  });
+
+  it("reports unchanged when a pushed settings document equals remote", async () => {
+    localStorage.setItem("drplay_theme", "dark");
+    writeSettingsSnapshot({ drplay_theme: "dark" });
+    markDirty("settings");
+    const remoteStamp = "2026-12-12T00:00:00.000Z";
+    worker.seed("settings", {
+      v: 1,
+      updatedAt: remoteStamp,
+      settings: { drplay_theme: { value: "dark", updatedAt: remoteStamp } },
+    });
+
+    const outcome = await runSyncCycle(options("push", SETTINGS_ONLY));
+
+    expect(outcome).toEqual({
+      status: "ok",
+      parts: {
+        settings: "unchanged",
+        history: "skipped",
+        collections: "skipped",
+      },
+    });
+    expect(worker.putCalls).toBe(0);
+    expect(readDirtyFlags().settings).toBe(true);
+  });
+
+  it("reports synced when a settings cycle both adopts and publishes", async () => {
+    localStorage.setItem("drplay_theme", "dark");
+    writeSettingsSnapshot({ drplay_theme: "light" });
+    worker.seed("settings", {
+      v: 1,
+      updatedAt: "2026-12-12T00:00:00.000Z",
+      settings: {
+        drplay_language: {
+          value: "vi",
+          updatedAt: "2026-12-12T00:00:00.000Z",
+        },
+      },
+    });
+
+    const outcome = await runSyncCycle(options("both", SETTINGS_ONLY));
+
+    expect(outcome).toEqual({
+      status: "ok",
+      parts: { settings: "synced", history: "skipped", collections: "skipped" },
+    });
+    expect(localStorage.getItem("drplay_language")).toBe("vi");
+    expect(requireEntry(requireSettingsDoc(worker), "drplay_theme").value).toBe(
+      "dark",
+    );
+  });
+
+  it("maps a too-large response to the error status", async () => {
+    worker.forcedStatus = 413;
+
+    const outcome = await runSyncCycle(options("both", SETTINGS_ONLY));
+
+    expect(outcome).toEqual({
+      status: "error",
+      parts: { settings: "failed", history: "skipped", collections: "skipped" },
+    });
+  });
+
+  it("publishes nothing over an unreadable remote on a push", async () => {
+    localStorage.setItem("drplay_theme", "dark");
+    writeSettingsSnapshot({ drplay_theme: "light" });
+    markDirty("settings");
+    worker.seed("settings", { v: 2, updatedAt: "2026-12-12T00:00:00.000Z" });
+
+    const outcome = await runSyncCycle(options("push", SETTINGS_ONLY));
+
+    expect(outcome.parts.settings).toBe("unchanged");
+    expect(worker.putCalls).toBe(0);
+    expect(worker.doc("settings")).toMatchObject({ v: 2 });
+  });
+});
