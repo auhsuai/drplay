@@ -8,17 +8,17 @@ import {
   SquareCheckBig,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { Track } from "../../../types";
-import type { DriveItem } from "../../../types";
-import type { SelectionClickModifiers } from "../../../utils/selectionRange";
-import { formatBytes } from "../../../utils/formatBytes";
-import { isVideoFile } from "../../../utils/audioQuery";
-import { MoreMenu } from "../../components/MoreMenu";
-import type { MoreMenuVariant } from "../../components/MoreMenu";
-import { PinBadge } from "../../components/PinBadge";
-import { SourceIcon } from "../../components/SourceIcon";
-import { canActOnSharedItem } from "../../../utils/rootPermissions";
-import { formatDuration } from "../utils/formatDuration";
+import type { Track } from "../../../../types";
+import type { DriveItem } from "../../../../types";
+import type { SelectionClickModifiers } from "../../../../utils/selectionRange";
+import { formatBytes } from "../../../../utils/formatBytes";
+import { isVideoFile } from "../../../../utils/audioQuery";
+import { MoreMenu } from "../../../components/MoreMenu";
+import type { MoreMenuVariant } from "../../../components/MoreMenu";
+import { PinBadge } from "../../../components/PinBadge";
+import { SourceIcon } from "../../../components/SourceIcon";
+import { canActOnSharedItem } from "../../../../utils/rootPermissions";
+import { formatDuration } from "../../utils/formatDuration";
 import {
   LIST_ACTIONS_TRACK,
   LIST_DATE_TRACK,
@@ -26,13 +26,13 @@ import {
   LIST_ICON_TRACK,
   LIST_ROW_PADDING,
   LIST_SIZE_TRACK,
-} from "./listColumnLayout";
+} from "../listColumnLayout";
 import {
   useHighlightFlash,
   ACCENT_CARD_TINT,
   ACCENT_CARD_TINT_HOVER,
-} from "../hooks/useHighlightFlash";
-import { useSongCardMetadata } from "../hooks/useSongCardMetadata";
+} from "../../hooks/useHighlightFlash";
+import { useSongCardMetadata } from "../../hooks/useSongCardMetadata";
 
 interface SongCardProps {
   item: DriveItem;

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, act } from "@testing-library/react";
-import { SongCard } from "./SongCard";
-import { getTrackMetadata } from "../../../utils/metadata";
-import type { DriveItem } from "../../../types";
+import { SongCard } from "./index";
+import { getTrackMetadata } from "../../../../utils/metadata";
+import type { DriveItem } from "../../../../types";
 
-vi.mock("../../../utils/metadata", () => ({
+vi.mock("../../../../utils/metadata", () => ({
   getTrackMetadata: vi.fn(),
 }));
 
