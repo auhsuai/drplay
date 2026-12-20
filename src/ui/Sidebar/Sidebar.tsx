@@ -1,6 +1,8 @@
 import { Home, HardDrive, Heart, AudioLines } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { TABS, type TabKey } from "../../utils/driveConstants";
+import { isTelegramAccountId } from "../../utils/accountIds";
+import { useAuthStore } from "../../store/authStore";
 import { NavItem } from "./NavItem";
 import { SidebarHeader } from "./SidebarHeader";
 import { PlaylistSection } from "./PlaylistSection";
@@ -29,6 +31,8 @@ export function Sidebar({
   token,
 }: SidebarProps) {
   const { t } = useTranslation();
+  const activeAccountId = useAuthStore((state) => state.activeAccountId);
+  const isTelegramLibrary = isTelegramAccountId(activeAccountId);
 
   return (
     <aside
@@ -82,7 +86,9 @@ export function Sidebar({
         onToggleSidebar={onToggleSidebar}
         activeTab={activeTab}
       />
-      <StorageQuotaCard token={token} isSidebarOpen={isSidebarOpen} />
+      {isTelegramLibrary ? null : (
+        <StorageQuotaCard token={token} isSidebarOpen={isSidebarOpen} />
+      )}
       <UserProfileSection
         userProfile={userProfile}
         onLogout={onLogout}

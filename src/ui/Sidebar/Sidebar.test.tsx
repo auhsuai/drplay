@@ -14,6 +14,7 @@ import { Sidebar, type SidebarProps } from "./Sidebar";
 import en from "../../locales/en/translation.json";
 import type { DriveStorageQuota } from "../../utils/driveApi";
 import { DEBUG_EVENTS } from "../debug/debugEvents";
+import { useAuthStore } from "../../store/authStore";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the
@@ -629,6 +630,68 @@ describe("Sidebar storage quota", () => {
     await waitFor(() => {
       expect(onTabChange).toHaveBeenCalledWith("playlist_pl-new");
     });
+  });
+});
+
+describe("Sidebar storage quota visibility by active library", () => {
+  const TELEGRAM_ID = "telegram:123";
+  const GOOGLE_ID = "an@example.com";
+
+  beforeEach(() => {
+    mocks.getPlaylists.mockResolvedValue([]);
+    mocks.getDriveStorageQuota.mockReset();
+    mocks.getDriveStorageQuota.mockResolvedValue(makeQuota());
+    mocks.captureError.mockReset();
+    useAuthStore.setState({ activeAccountId: null });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    useAuthStore.setState({ activeAccountId: null });
+  });
+
+  it("hides the storage bar and does not fetch quota when the active library is Telegram", () => {
+    useAuthStore.setState({ activeAccountId: TELEGRAM_ID });
+    render(<Sidebar {...baseProps({ token: "tok-1" })} />);
+
+    expect(mocks.getDriveStorageQuota).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("storage-quota")).toBeNull();
+    expect(screen.queryByTestId("storage-quota-bar")).toBeNull();
+  });
+
+  it("shows the storage bar for a Google active library", async () => {
+    useAuthStore.setState({ activeAccountId: GOOGLE_ID });
+    render(<Sidebar {...baseProps({ token: "tok-1" })} />);
+
+    await findQuotaText("2 GB / 15 GB");
+    expect(screen.getByTestId("storage-quota")).toBeTruthy();
+    expect(mocks.getDriveStorageQuota).toHaveBeenCalledWith("tok-1");
+  });
+
+  it("shows/hides immediately when switching active library and stops quota listeners while Telegram is active", async () => {
+    useAuthStore.setState({ activeAccountId: GOOGLE_ID });
+    render(<Sidebar {...baseProps({ token: "tok-1" })} />);
+
+    await findQuotaText("2 GB / 15 GB");
+    expect(mocks.getDriveStorageQuota).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      useAuthStore.setState({ activeAccountId: TELEGRAM_ID });
+    });
+    expect(screen.queryByTestId("storage-quota")).toBeNull();
+
+    // No lingering user-changed listener while Telegram is active.
+    act(() => {
+      window.dispatchEvent(new CustomEvent("user-changed"));
+    });
+    expect(mocks.getDriveStorageQuota).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      useAuthStore.setState({ activeAccountId: GOOGLE_ID });
+    });
+    await findQuotaText("2 GB / 15 GB");
+    expect(mocks.getDriveStorageQuota).toHaveBeenCalledTimes(2);
   });
 });
 
