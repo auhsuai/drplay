@@ -1,0 +1,568 @@
+/**
+ * The player-side enforcer for "skip segments".
+ *
+ * Mounted ONCE from `usePlayer`, next to `usePlayerPlaybackPolicy`, so the
+ * feature works without any UI being mounted (PlayerBar, NowPlaying and PiP all
+ * read the same store).
+ *
+ * Four responsibilities, kept apart on purpose:
+ * 1. LOAD — resolve the segments of the current track whenever the track (or the
+ *    stored rows) change, and clamp them into the track's duration.
+ * 2. READ CHAPTERS — as soon as the load has a proxy port, NOT at `first-audio`.
+ *    The read is ~5 KB over a proxy that is already streaming hundreds of KB/s,
+ *    so deferring it past the first decoded frame bought nothing and cost the
+ *    user seconds: the bands arrived long after the picture did. The read
+ *    re-resolves the segments because chapter metadata OUTRANKS the user's own
+ *    rows (Part D).
+ * 3. DECIDE — on every `timeupdate`, either jump (a category on `auto`) or offer
+ *    the prompt (a category on `ask`). The decision itself lives in `logic.ts`;
+ *    this file only performs the side effects.
+ * 4. ACT — `skipPromptNow` (Enter / the pill) and `dismissPrompt` (its ✕) are
+ *    plain module functions, callable from a keyboard command or a DOM event
+ *    handler that has no React context.
+ *
+ * ## Why the read is early but the PROMPT is still late
+ *
+ * These are two different gates and only one of them moved. Reading chapters is
+ * decoration: it paints bands the instant they are known. OFFERING a skip is an
+ * action, and an action on a guess is a bug — `timeupdate` has two sources
+ * (mpv's real push and the interpolator's synthetic tick), so the hook waits for
+ * `first-audio`, the engine's own proof that real audio flowed for THIS load,
+ * exactly as before. Do not "optimise" that gate away: it is what keeps a
+ * half-loaded track from seeking itself.
+ *
+ * The `timeupdate` handler is a hot path (~5/s): it reads the configuration from
+ * refs (written by a single store subscription) and allocates nothing beyond
+ * what the store write itself needs.
+ */
+
+import { useEffect, useRef } from "react";
+import i18next from "i18next";
+import { AudioController } from "../../../lib/AudioController";
+import { isForeignTrackEvent } from "../../../lib/audioNativeEvents";
+import { usePlayerStore } from "../../../store/playerStore";
+import { isTelegramTrack } from "../../../utils/telegram";
+import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
+import { emitPlayerUi } from "../../../player/playerUiBus";
+import { captureError } from "../../../utils/errorLog";
+import {
+  containerHintForTrack,
+  loadChaptersForTrack,
+} from "../../../utils/chapters/reader";
+import type { ClassifiedChapter } from "../../../utils/chapters/types";
+import {
+  decideAutoSkip,
+  resolvePromptSegment,
+} from "../../../utils/skipSegments/logic";
+import {
+  SKIP_SEGMENTS_CHANGED_EVENT,
+  resolveSegmentsForTrack,
+} from "../../../utils/skipSegments/repository";
+import type {
+  ActiveSkipSegment,
+  SkipCategoryActions,
+} from "../../../utils/skipSegments/types";
+import {
+  SKIP_TOAST_VARIANT,
+  categoryLabel,
+  explainSuppressionAt,
+  pickAutoSegment,
+  prepareSegments,
+  usableDuration,
+} from "../skipSegmentHelpers";
+
+const SOURCE = "skipSegments/player";
+import {
+  chapterReadOutcome,
+  isChapterReadStale,
+  toChapterReadTrack,
+} from "./chapterReadModel";
+export { dismissPrompt, skipPromptNow } from "./promptActions";
+import type { ChapterReadOutcome, ChapterReadTrack } from "./types";
+
+export function usePlayerSkipSegments(): void {
+  const audio = AudioController.getInstance();
+
+  // Only identity is watched: re-resolving on every `currentTrack` object change
+  // would fire on a streamUrl refresh or a resume-time write.
+  const trackId = usePlayerStore((state) => state.currentTrack?.id ?? null);
+  const parentId = usePlayerStore((state) => state.currentTrack?.parentId);
+  const isTelegram = usePlayerStore((state) =>
+    state.currentTrack !== null ? isTelegramTrack(state.currentTrack) : false,
+  );
+
+  /**
+   * Latest configuration for the `timeupdate` handler, which is created once.
+   * Written by ONE store subscription created at mount, so the handler always
+   * sees the current values instead of whatever the mounting render captured.
+   * `skippedIds`/`suppressedIds`/`isPlaying` are NOT mirrored here: they change
+   * between ticks and are read from the stores at tick time.
+   */
+  const segmentsRef = useRef<readonly ActiveSkipSegment[]>([]);
+  const actionsRef = useRef<SkipCategoryActions | null>(null);
+  /**
+   * Chapters already read for the CURRENT track.
+   *
+   * A ref, not store state: the resolution effect needs them to re-apply
+   * precedence without re-reading, and the tick handler needs the suppressed
+   * list. The published copy lives in the store for the UI (rail bands + the
+   * tooltip title).
+   *
+   * It is also the identity the resolution effect compares against to notice
+   * that a read landed while it was resolving (see `load` below): the early read
+   * now races the DB read by design, so "did my input change under me" has to be
+   * answerable.
+   */
+  const chaptersRef = useRef<readonly ClassifiedChapter[]>([]);
+  /**
+   * The one retry the early chapter read is allowed, armed only when the load
+   * had no proxy port (or hit a transient failure).
+   *
+   * `first-audio` is the engine's proof that the stream is live, so it is also
+   * the moment the proxy is certainly up — the natural place to re-ask once. It
+   * is deliberately a ref holding a THUNK: the handler that must run it is
+   * created once (deps `[audio]`), while the track it belongs to changes.
+   */
+  const retryChapterReadRef = useRef<(() => void) | null>(null);
+  /**
+   * Segments already explained by a toast this load.
+   *
+   * Per LOAD, not per tick: the tick runs ~5/s and a user sitting inside a
+   * suppressed intro would otherwise get the same toast five times a second.
+   */
+  const explainedSuppressedRef = useRef<ReadonlySet<string>>(new Set());
+  /** Playhead of the previous tick; NaN until the first tick of a load. */
+  const previousTimeRef = useRef(Number.NaN);
+  /** True until the first tick after a load (A3: a resume may enter a range). */
+  const firstTickRef = useRef(true);
+
+  // Preferences live in localStorage; read them once, before any tick can use a
+  // stale default. Idempotent, so a StrictMode double-mount is harmless.
+  useEffect(() => {
+    useSkipSegmentsStore.getState().hydratePreferences();
+  }, []);
+
+  // One subscription for the lifetime of the mount: it runs synchronously on
+  // every store write, so a tick that lands between two renders cannot read a
+  // half-updated snapshot.
+  useEffect(() => {
+    const sync = () => {
+      const snapshot = useSkipSegmentsStore.getState();
+      segmentsRef.current = snapshot.segments;
+      actionsRef.current = snapshot.categoryActions;
+    };
+    sync();
+    return useSkipSegmentsStore.subscribe(sync);
+  }, []);
+
+  /**
+   * Resolve the segments of the current track, and re-resolve whenever the
+   * stored rows change (an edit, a delete, a sync pull) or a chapter read lands.
+   *
+   * The await can outlive the track: a resolution started for track A must not
+   * publish into track B, which would skip the wrong ranges on the wrong file.
+   * Both guards are needed — `cancelled` covers the effect teardown, the loaded
+   * id covers the (legal) case where the same effect is still current but the
+   * store was reset by a concurrent load.
+   *
+   * Chapters are passed IN (`chaptersRef`): the read now starts at LOAD time and
+   * races this DB read, so either order is legitimate. Both are handled:
+   * - the read lands first → this resolution already sees the chapters;
+   * - the DB read lands first → it publishes the user's segments (so they work
+   *   from the first byte) and the read's own `SKIP_SEGMENTS_CHANGED_EVENT`
+   *   re-runs this function with the chapters in hand, applying precedence.
+   * The `inputChapters` comparison below closes the remaining gap: a read that
+   * landed WHILE the DB read was in flight would otherwise be reverted by the
+   * stale answer that is about to arrive.
+   */
+  useEffect(() => {
+    const state = useSkipSegmentsStore.getState();
+    // A fresh load invalidates every per-track fact, including the playhead the
+    // natural-entry test (A4) compares against.
+    firstTickRef.current = true;
+    previousTimeRef.current = Number.NaN;
+    chaptersRef.current = [];
+    explainedSuppressedRef.current = new Set();
+    // A retry armed by the PREVIOUS load must never fire for this one.
+    retryChapterReadRef.current = null;
+
+    // Telegram tracks keep local per-track skip segments too (keyed by the
+    // raw `<peerId>:<messageId>` id, which cannot collide with Drive ids).
+    if (trackId === null) {
+      state.clear();
+      return;
+    }
+
+    state.resetForTrack(trackId);
+
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+
+    const load = async () => {
+      const inputChapters = chaptersRef.current;
+      let resolution: Awaited<ReturnType<typeof resolveSegmentsForTrack>>;
+      try {
+        resolution = await resolveSegmentsForTrack({
+          trackId,
+          parentId,
+          chapters: inputChapters,
+        });
+      } catch (err: unknown) {
+        // The repository already degrades to an empty resolution; this is the
+        // last line so a future change there cannot break playback.
+        void captureError({
+          level: "warn",
+          source: SOURCE,
+          message: `resolve-failed: ${err instanceof Error ? err.name : "unknown"}`,
+        });
+        resolution = {
+          active: [],
+          chapterSuppressed: [],
+          fileSegmentCount: 0,
+          folderLevelCount: 0,
+        };
+      }
+      if (isCancelled()) return;
+      if (useSkipSegmentsStore.getState().loadedTrackId !== trackId) return;
+      // A chapter read landed while this DB read was in flight. Publishing now
+      // would apply precedence against an EMPTY list and drop the chapter bands
+      // for the rest of the load (nothing would re-run until the next edit), so
+      // this answer is discarded and re-taken with the chapters included.
+      if (chaptersRef.current !== inputChapters) {
+        void load();
+        return;
+      }
+
+      const duration = audio.getDuration();
+      useSkipSegmentsStore.getState().setResolved(
+        trackId,
+        prepareSegments(resolution.active, duration),
+        prepareSegments(
+          resolution.chapterSuppressed.map((entry) => entry.segment),
+          duration,
+        ),
+      );
+    };
+
+    // A DOM event listener must not return a promise: the load is fire-and-forget
+    // and reports its own failures, so the listener stays a void function.
+    const onSegmentsChanged = () => {
+      void load();
+    };
+
+    void load();
+
+    // An edit is not a load: re-resolving must keep `skippedIds`/`suppressedIds`,
+    // otherwise saving a segment would replay every skip of this track.
+    window.addEventListener(SKIP_SEGMENTS_CHANGED_EVENT, onSegmentsChanged);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(
+        SKIP_SEGMENTS_CHANGED_EVENT,
+        onSegmentsChanged,
+      );
+    };
+  }, [audio, trackId, parentId, isTelegram]);
+
+  /**
+   * The decision hook. One engine subscription per event for the lifetime of
+   * the mount, reading the live configuration through refs (see above).
+   *
+   * Readiness gate: `timeupdate` has TWO sources on the engine side — mpv's
+   * real `time-pos` push, and the `TimeInterpolator` 250ms synthetic tick that
+   * extrapolates from the last real position (so it can run on a load that has
+   * produced no audio, and it keeps counting through a load that is not even
+   * playing). The event itself cannot tell the two apart, so the hook uses the
+   * engine's own proof instead: `first-audio`, emitted once per load from the
+   * REAL push path only and re-armed on every load. Until it arrives, a
+   * `timeupdate` describes an assumption, not playback, and every action is
+   * skipped.
+   *
+   * `first-audio` is where the PROMPT gate opens. It is no longer where the
+   * chapter read starts (that moved to the load, see the effect below): reading
+   * is decoration, offering a skip is an action. What `first-audio` still does
+   * for chapters is the ONE retry an early read can need — a read attempted
+   * before the proxy port existed, or one that hit a transient Drive failure.
+   * By this event the proxy is certainly up, so the retry is as cheap as the
+   * original.
+   */
+  useEffect(() => {
+    const unsubscribeFirstAudio = audio.on("first-audio", (payload) => {
+      const currentTrack = usePlayerStore.getState().currentTrack;
+      const currentTrackId = currentTrack?.id ?? null;
+      // Same identity guard as the tick below: a late `first-audio` from the
+      // load we are replacing must not vouch for THIS load's readiness.
+      if (isForeignTrackEvent(payload, currentTrackId)) return;
+      useSkipSegmentsStore.getState().markRealPlayback();
+
+      // The early read's single second chance. Armed only when it could not ask
+      // (no port) or was told to retry, so a settled read never costs a second
+      // request to Drive.
+      const retry = retryChapterReadRef.current;
+      if (retry !== null) {
+        retryChapterReadRef.current = null;
+        retry();
+      }
+    });
+
+    const unsubscribe = audio.on("timeupdate", (payload) => {
+      const player = usePlayerStore.getState();
+      const currentTrackId = player.currentTrack?.id ?? null;
+      // A tick tagged with another track belongs to the load we are replacing
+      // (R2.1): acting on it would seek the wrong file.
+      if (isForeignTrackEvent(payload, currentTrackId)) return;
+
+      const { currentTime, duration } = payload;
+      const state = useSkipSegmentsStore.getState();
+
+      // Readiness gate (see the effect's doc comment): nothing is acted on
+      // before the engine has produced real audio for THIS load.
+      //
+      // `previousTimeRef`/`firstTickRef` are deliberately NOT advanced here.
+      // They describe "where the last MEANINGFUL tick left off", and a tick
+      // that decided nothing is not one: advancing `previousTimeRef` would make
+      // the first genuine tick look like a small natural step from a position
+      // that never played (re-arming A4's natural-entry test against a playhead
+      // that was never real), and clearing `firstTickRef` would drop the
+      // first-tick bypass that lets a track resuming straight into an intro be
+      // skipped. Leaving both untouched is what makes the first real tick behave
+      // exactly like a load start.
+      if (!state.hasRealPlayback) return;
+
+      const isFirstTick = firstTickRef.current;
+      const actions = actionsRef.current ?? state.categoryActions;
+
+      // Explain a suppression ONCE, at the moment it would have mattered: the
+      // playhead entered a range the user marked and the file's own chapters
+      // cover. Firing on load instead would be a toast about a segment the user
+      // never reaches — pure noise.
+      explainedSuppressedRef.current = explainSuppressionAt(
+        currentTime,
+        state.chapterSuppressedSegments,
+        actions,
+        explainedSuppressedRef.current,
+      );
+
+      const autoSegment = pickAutoSegment(
+        segmentsRef.current,
+        currentTime,
+        state.skippedIds,
+        state.suppressedIds,
+        actions,
+      );
+
+      // The playhead this tick leaves behind for the NEXT tick's natural-entry
+      // test (A4). It is the SEEK TARGET when this tick skipped, and the observed
+      // playhead otherwise — the distinction is the whole point.
+      //
+      // A skip moves the player instantly, but `timeupdate` only reports the
+      // position it OBSERVED. Recording that observed (pre-seek) position made
+      // the next tick compute `delta = seekTarget - preSeekTime`, i.e. the length
+      // of the skipped range, and compare it against a 2s natural-entry budget.
+      // Any segment longer than 2s therefore looked like a user scrub, so the
+      // segment that starts exactly where the skipped one ended — the normal
+      // shape of adjacent chapters (Ending → Preview) — was refused. The player
+      // did that jump itself; the honest description of the step is the distance
+      // it actually seeked.
+      //
+      // A genuine user seek is untouched by this: no skip happened on the tick
+      // that observed the dragged position, so `previousTimeRef` still holds the
+      // last real playhead and the next delta is still enormous. That asymmetry
+      // is what keeps deliberate scrubbing respected — do not collapse the two
+      // cases into "always record the observed time".
+      let nextPreviousTime = currentTime;
+
+      if (autoSegment !== null) {
+        if (state.activePrompt !== null) state.setPrompt(null);
+        const decision = decideAutoSkip(segmentsRef.current, {
+          time: currentTime,
+          previousTime: previousTimeRef.current,
+          duration,
+          isPlaying: player.isPlaying,
+          isFirstTick,
+          skippedIds: state.skippedIds,
+          suppressedIds: state.suppressedIds,
+          categoryActions: actions,
+        });
+
+        if (decision !== null) {
+          audio.seek(decision.target);
+          // Written AFTER the seek so the value is the post-seek playhead.
+          nextPreviousTime = decision.target;
+          state.markSkipped(decision.segment.id);
+          // ONE toast per skip: the tick repeats ~5/s while the playhead is in
+          // the range, so a per-tick toast would be a burst.
+          emitPlayerUi("toast", {
+            variant: SKIP_TOAST_VARIANT,
+            message: i18next.t("player.skip_segment.skipped", {
+              category: categoryLabel(decision.segment.category),
+            }),
+          });
+        }
+      } else {
+        // No category at `auto` covers this instant: the prompt path, exactly as
+        // manual mode worked before the setting became per category.
+        const candidate = resolvePromptSegment(
+          segmentsRef.current,
+          currentTime,
+          {
+            suppressedIds: state.suppressedIds,
+            isFirstTick,
+            // "This load has real audio", not "playing right now": M4 requires
+            // the prompt (and Enter) to keep working while paused.
+            isPlayable: state.hasRealPlayback,
+            categoryActions: actions,
+          },
+        );
+        // The store compares by id, so an unchanged prompt is not a state write.
+        state.setPrompt(candidate);
+      }
+
+      // Post-seek playhead when this tick skipped, the observed one otherwise
+      // (see `nextPreviousTime` above).
+      previousTimeRef.current = nextPreviousTime;
+      firstTickRef.current = false;
+    });
+
+    return () => {
+      unsubscribe();
+      unsubscribeFirstAudio();
+    };
+  }, [audio]);
+
+  /**
+   * Start the chapter read for a load as early as it can possibly succeed.
+   *
+   * ## Why here and not in `first-audio`
+   *
+   * `first-audio` is emitted from the engine's REAL `time-pos` push, i.e. after
+   * the first decoded frame — so the read had not even begun while the picture
+   * was already on screen, and the bands arrived seconds later. The original
+   * reason for the deferral (do not compete with the first byte of the stream)
+   * does not survive measurement: the read is ~5 KB (head 4096 + one ~372 B
+   * chapter window) against a video stream of hundreds of KB/s, and it is issued
+   * against a proxy the player itself is already streaming through.
+   *
+   * ## What it waits for, and why it cannot fire too early
+   *
+   * The read needs exactly two things: the track's identity (from the store) and
+   * the proxy PORT. `loadChaptersForTrack` resolves the port itself through
+   * `AudioController.getProxyPort()`, which is the SAME `ensureProxyPort` the
+   * player's `loadfile` uses — and that is why this effect cannot outrun it:
+   * - the port is memoized inside `EngineSession`, so this call either joins the
+   *   player's own in-flight start or returns the already-resolved port;
+   * - if the proxy genuinely is not up yet, the reader returns
+   *   `{status: "skipped", reason: "no-port"}` WITHOUT reading anything, and the
+   *   one retry below is armed for `first-audio` — by which time it certainly is.
+   * Nothing here can delay playback: the promise is never awaited by the player,
+   * it holds no lock the engine needs, and the request is a separate httpx
+   * connection the proxy serves on its own tokio task.
+   *
+   * Prefetching the NEXT track is deliberately NOT done. It would need the
+   * resolved next track at load time (the queue, the play mode and the
+   * broken-track filter all still in flux), a second cache key and a second
+   * stale-guard set — a lot of bookkeeping for a read whose whole point is being
+   * cheap on the track the user actually opened. The measured cost of a first
+   * play is now 2 range requests; a prefetch would save those, not the seconds
+   * this task exists to remove.
+   */
+  useEffect(() => {
+    retryChapterReadRef.current = null;
+    if (trackId === null || isTelegram) return;
+
+    let cancelled = false;
+
+    const read = async (
+      track: ChapterReadTrack,
+    ): Promise<ChapterReadOutcome> => {
+      let result: Awaited<ReturnType<typeof loadChaptersForTrack>>;
+      try {
+        result = await loadChaptersForTrack({
+          trackId: track.id,
+          fileSize: track.size,
+          // The other half of the cache key. A media re-encode almost always
+          // moves the byte count, but not always (a remux, a re-tag, an encode
+          // that lands on the same total), and on those the OLD chapter list
+          // would be served against different content. The Drive row's value
+          // rides along on `Track` from the listing that already fetched it, so
+          // this costs no request; a Track that genuinely lacks one stays
+          // absent and the key uses its "unknown" form.
+          modifiedTime: track.modifiedTime,
+          containerHint: containerHintForTrack(track),
+          locale: i18next.language || "en",
+          // The player's own length, so the Rust reader does not spend two extra
+          // Drive round trips reading the file's `Info` for a value already in
+          // hand. Undefined (mpv has not pushed a duration yet) defers to it.
+          trackDuration: usableDuration(audio.getDuration()),
+          cachedAt: Date.now(),
+        });
+      } catch (err: unknown) {
+        // `loadChaptersForTrack` reports instead of throwing; this is the last
+        // line so a future change there can never reach playback.
+        void captureError({
+          level: "warn",
+          source: SOURCE,
+          message: `chapters-failed: ${err instanceof Error ? err.name : "unknown"}`,
+        });
+        return "settled";
+      }
+
+      // Stale guards: the read can outlive the load it belongs to. A read for
+      // track A must never publish into track B — painting the previous
+      // episode's chapters on the new one is exactly the bug these prevent.
+      // Both are needed: the store's track covers a switch, the loaded id covers
+      // a store reset that is still the same object.
+      if (
+        isChapterReadStale({
+          cancelled,
+          currentTrackId: usePlayerStore.getState().currentTrack?.id,
+          loadedTrackId: useSkipSegmentsStore.getState().loadedTrackId,
+          trackId: track.id,
+        })
+      ) {
+        return "settled";
+      }
+
+      if (result.status !== "chapters") {
+        return chapterReadOutcome(result.status);
+      }
+
+      publishChapters(track.id, result.chapters);
+      return "settled";
+    };
+
+    /** Publish one list and re-resolve so precedence applies. */
+    function publishChapters(
+      forTrackId: string,
+      chapters: readonly ClassifiedChapter[],
+    ): void {
+      chaptersRef.current = chapters;
+      useSkipSegmentsStore.getState().setChapters(forTrackId, chapters);
+      // Re-resolve so the metadata precedence applies. An edit is not a load:
+      // `skippedIds`/`suppressedIds` are untouched by `setResolved`.
+      window.dispatchEvent(new CustomEvent(SKIP_SEGMENTS_CHANGED_EVENT));
+    }
+
+    const start = (): void => {
+      const current = usePlayerStore.getState().currentTrack;
+      if (current === null || current.id !== trackId) return;
+      if (isTelegramTrack(current)) return;
+      const track: ChapterReadTrack = toChapterReadTrack(current);
+      void read(track).then((outcome) => {
+        // `cancelled` already dropped everything this read would have published;
+        // arming a retry for a dead load would only fire a request for a track
+        // nobody is playing.
+        if (outcome !== "retry" || cancelled) return;
+        retryChapterReadRef.current = start;
+      });
+    };
+
+    start();
+
+    return () => {
+      cancelled = true;
+      retryChapterReadRef.current = null;
+    };
+  }, [audio, trackId, isTelegram]);
+}
