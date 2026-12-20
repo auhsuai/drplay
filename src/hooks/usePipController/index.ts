@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { emitTo, listen } from "@tauri-apps/api/event";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import i18next from "i18next";
 
 import {
   closePipWindow,
   handoffSurfaceToMain,
   handoffSurfaceToPip,
-  isPipWindowOpen,
   openPipWindowAndWaitReady,
   requestPipOwner,
   PIP_EVENTS,
@@ -30,11 +28,12 @@ import {
   statusForHandoff,
 } from "../pipStateReaders";
 
-/** Liveness check for the PiP window while it is supposed to be active. */
-const PIP_WINDOW_POLL_MS = 1_000;
-
 import type { PipController, PipControllerDeps } from "./types";
 import { usePipState, usePipStatePolling } from "./usePipState";
+import {
+  restoreMainWindowForPip,
+  usePipWindowLivenessPoll,
+} from "./window";
 
 export type { PipController, PipControllerDeps } from "./types";
 
@@ -87,33 +86,6 @@ export function usePipController(deps: PipControllerDeps): PipController {
   useEffect(() => {
     isPipActiveRef.current = isPipActive;
   }, [isPipActive]);
-
-  // The main window can be minimized/hidden (tray) while PiP owns the video.
-  // Returning must restore it BEFORE the PiP surface is destroyed, or the
-  // retarget lands in a window nobody can see. Each step is independent:
-  // show() on a minimized window is a no-op, so unminimize() is required too.
-  const restoreMainWindowForPip = useCallback(async () => {
-    try {
-      const mainWindow = getCurrentWindow();
-      try {
-        await mainWindow.show();
-      } catch (error) {
-        logPipError("return-main-show-failed", error, "warn");
-      }
-      try {
-        await mainWindow.unminimize();
-      } catch (error) {
-        logPipError("return-main-unminimize-failed", error, "warn");
-      }
-      try {
-        await mainWindow.setFocus();
-      } catch (error) {
-        logPipError("return-main-focus-failed", error, "warn");
-      }
-    } catch (error) {
-      logPipError("return-main-window-failed", error, "warn");
-    }
-  }, []);
 
   const enterPip = useCallback(async () => {
     if (pipTransitionRef.current || isPipActiveRef.current) return;
@@ -456,33 +428,11 @@ export function usePipController(deps: PipControllerDeps): PipController {
     }
   }, [commitPresentationStatus, restoreMainWindowForPip, setIsNowPlayingOpen]);
 
-  // External destroy/crash: nothing in the PiP document can notify main, so
-  // the owner polls for the window's existence and recovers the UI rather
-  // than leaving isPipActive (and the hidden Now Playing overlay) latched.
-  useEffect(() => {
-    if (!isPipActive) return;
-    let disposed = false;
-    let checking = false;
-    const timer = window.setInterval(() => {
-      if (disposed || checking) return;
-      checking = true;
-      void isPipWindowOpen()
-        .then((open) => {
-          if (disposed || open || !isPipActiveRef.current) return;
-          void recoverFromExternalPipClose();
-        })
-        .catch((error: unknown) => {
-          logPipError("pip-window-poll-failed", error, "warn");
-        })
-        .finally(() => {
-          checking = false;
-        });
-    }, PIP_WINDOW_POLL_MS);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [isPipActive, recoverFromExternalPipClose]);
+  usePipWindowLivenessPoll({
+    isPipActive,
+    isPipActiveRef,
+    recoverFromExternalPipClose,
+  });
 
   // Music auto-advance while PiP is up: PiP only makes sense for video, and
   // suppressing Now Playing for audio would leave the track invisible.
