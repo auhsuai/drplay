@@ -1,5 +1,5 @@
 // HTTP fetch machinery for the DriveRangeTokenizer (refactor: extracted
-// verbatim from driveRangeTokenizer.ts — the app-wide CONCURRENCY semaphore,
+// verbatim from driveRangeTokenizer.ts â€” the app-wide CONCURRENCY semaphore,
 // the per-tokenizer in-flight chunk dedup, and the retry/circuit-breaker
 // state machine over the SW /drive-stream/ proxy). The log source stays
 // "driveRangeTokenizer" so existing error-log entries and test assertions
@@ -14,7 +14,7 @@
 //   circuit_open / aborted). A circuit rejection is never reported as a
 //   timeout, and a caller cancellation is never a failure at all.
 // - Only 429 / confirmed Drive rate-limit 403 feed the breaker as "throttle".
-//   Timeouts and network errors are "transient" — they never open it.
+//   Timeouts and network errors are "transient" â€” they never open it.
 // - Half-open: the admission gate grants exactly one probe (see
 //   driveRangeCircuitBreaker); this class asks once per logical operation.
 //
@@ -33,7 +33,6 @@
 // so the service worker can bypass its audio byte cache (`drplay-bytes`).
 import { createSemaphore } from "../asyncLimit";
 import {
-  extractGoogleApiReason,
   isRateLimitReason,
   RangeFetchNetworkError,
   RangeNotSupportedError,
@@ -53,165 +52,51 @@ import {
   sleep,
 } from "../retryDelay";
 import { DRIVE_STREAM_PREFIX } from "../streamPrefetcher";
+import {
+  driveRangeStats,
+  errorMessage,
+  failureDetail,
+  isTimeoutLike,
+  nowMs,
+  readRateLimitReason,
+} from "./stats";
+import {
+  CONCURRENCY,
+  MAX_RETRIES,
+  METADATA_PURPOSE_HEADER,
+  METADATA_PURPOSE_VALUE,
+  OP_DEADLINE_MESSAGE,
+  OP_DEADLINE_MS,
+  OP_DEADLINE_QUEUE_MESSAGE,
+  RANGE_PRIORITY_VIEWPORT,
+  REQUEST_TIMEOUT_MS,
+  TIMEOUT_RETRIES,
+  TOKENIZER_MODULE,
+  type RangeFetchPriority,
+} from "./types";
 
-export const CONCURRENCY = 3; // max app-wide concurrent range fetches
-// Per-request timeout. Google Drive media endpoints show a known 30±5s
-// first-byte delay under load (rclone forum threads 22681/8320) — the old
-// 30s timeout aborted requests exactly AT that boundary, failing when Drive
-// was about to deliver. 45s clears the delay range with margin: a slow
-// success beats a fast timeout + placeholder (metadata fetch storm fix).
-// Scope: ONE attempt, request + body (see the header comment).
-export const REQUEST_TIMEOUT_MS = 45_000;
-// Total budget for ONE logical range operation — queue wait + request + body,
-// retries and backoff sleeps included. REQUEST_TIMEOUT_MS stays the bound of a
-// single attempt; this is the bound of the whole op, so a queued op can never
-// wait for a slot longer than this (the metadata layer reports it as a
-// transient timeout instead of parking a card for minutes).
-export const OP_DEADLINE_MS = 60_000;
-export const MAX_RETRIES = 2; // extra attempts for 5xx/429 (total 3 tries)
-const TIMEOUT_RETRIES = 1; // extra attempt for timeouts (total 2 tries)
-const TOKENIZER_MODULE = "driveRangeTokenizer";
-/** Op deadline hit AFTER dispatch (request/body/backoff). */
-const OP_DEADLINE_MESSAGE = "metadata range op deadline exceeded";
-/** Op deadline hit while the op never got a semaphore slot (A4 queue wait). */
-const OP_DEADLINE_QUEUE_MESSAGE =
-  "metadata range op deadline exceeded while waiting for a slot";
-/** Marks metadata ranges for the service worker (bypasses drplay-bytes). */
-export const METADATA_PURPOSE_HEADER = "X-DrPlay-Purpose";
-export const METADATA_PURPOSE_VALUE = "metadata";
-
-// ---- Phase B5: queue priority. Higher wins; equal priorities stay FIFO.
-// A background op (stale-while-revalidate) must never overtake a playback read;
-// a viewport (grid/rail) read must never overtake the track being played.
-export const RANGE_PRIORITY_BACKGROUND = 0;
-export const RANGE_PRIORITY_VIEWPORT = 1;
-export const RANGE_PRIORITY_PLAYBACK = 2;
-export type RangeFetchPriority = 0 | 1 | 2;
+export { driveRangeStats, resetDriveRangeStatsForTests } from "./stats";
+export {
+  CONCURRENCY,
+  MAX_RETRIES,
+  METADATA_PURPOSE_HEADER,
+  METADATA_PURPOSE_VALUE,
+  OP_DEADLINE_MS,
+  RANGE_PRIORITY_BACKGROUND,
+  RANGE_PRIORITY_PLAYBACK,
+  RANGE_PRIORITY_VIEWPORT,
+  REQUEST_TIMEOUT_MS,
+} from "./types";
+export type { DriveRangeStats, RangeFetchPriority } from "./types";
 
 // ---- App-wide fetch throttle: at most CONCURRENCY range fetches in flight.
 const rangeFetchSemaphore = createSemaphore(CONCURRENCY);
 
-// ---- Phase C diagnostics: aggregate counters only (no per-request logging).
-// Holds no ids, no tokens and no metadata content, so it is safe to surface
-// in an error report. Includes timing TOTALS (queue wait / TTFB / transfer) so
-// a report can show WHERE the time went without a log line per request.
-export interface DriveRangeStats {
-  /** Logical range operations started (one outcome each). */
-  operations: number;
-  /** Upstream HTTP requests actually issued (attempts, retries included). */
-  requests: number;
-  /** Retries performed (requests - operations). */
-  retries: number;
-  /** Bytes successfully delivered. */
-  bytes: number;
-  timeouts: number;
-  networkErrors: number;
-  rateLimited: number;
-  httpErrors: number;
-  aborted: number;
-  /** Operations rejected by the breaker without touching the network. */
-  breakerRejected: number;
-  /** Cumulative ms spent waiting for a semaphore slot. */
-  queueWaitMs: number;
-  /** Cumulative ms from request dispatch to response headers. */
-  ttfbMs: number;
-  /** Cumulative ms from response headers to the body being fully read. */
-  transferMs: number;
-}
-
-export const driveRangeStats: DriveRangeStats = {
-  operations: 0,
-  requests: 0,
-  retries: 0,
-  bytes: 0,
-  timeouts: 0,
-  networkErrors: 0,
-  rateLimited: 0,
-  httpErrors: 0,
-  aborted: 0,
-  breakerRejected: 0,
-  queueWaitMs: 0,
-  ttfbMs: 0,
-  transferMs: 0,
-};
-
-/** Test-only: zeroes the aggregate counters (module-level, like the breaker). */
-export function resetDriveRangeStatsForTests(): void {
-  for (const key of Object.keys(driveRangeStats) as Array<
-    keyof DriveRangeStats
-  >) {
-    driveRangeStats[key] = 0;
-  }
-}
-
-function nowMs(): number {
-  return typeof performance !== "undefined" &&
-    typeof performance.now === "function"
-    ? performance.now()
-    : Date.now();
-}
-
-/**
- * Structured, one-line failure detail composed from the aggregate counters
- * (Phase C): kind, status, range, retries, bytes and timings. Never includes
- * a token, auth header or metadata content.
- */
-function failureDetail(parts: {
-  kind: string;
-  status?: number;
-  attempt: number;
-  queueWaitMs: number;
-  ttfbMs: number;
-  transferMs: number;
-  aborted: boolean;
-}): string {
-  const total = parts.queueWaitMs + parts.ttfbMs + parts.transferMs;
-  return [
-    `kind=${parts.kind}`,
-    parts.status !== undefined ? `status=${String(parts.status)}` : null,
-    `attempts=${String(parts.attempt + 1)}`,
-    `queueWaitMs=${String(Math.round(parts.queueWaitMs))}`,
-    `ttfbMs=${String(Math.round(parts.ttfbMs))}`,
-    `transferMs=${String(Math.round(parts.transferMs))}`,
-    `totalMs=${String(Math.round(total))}`,
-    `aborted=${String(parts.aborted)}`,
-  ]
-    .filter((p): p is string => p !== null)
-    .join(", ");
-}
-
-function isTimeoutLike(err: unknown): boolean {
-  return (
-    err instanceof Error &&
-    (err.name === "TimeoutError" || err.name === "AbortError")
-  );
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-/**
- * Reads a Drive 403 body's `error.errors[].reason` via a clone so the
- * response handed back to the caller keeps its body intact. Any clone/parse
- * failure returns null — an unreadable body is NEVER guessed into a throttle
- * classification (it stays a deterministic http_error, as before).
- */
-async function readRateLimitReason(response: Response): Promise<string | null> {
-  try {
-    const cloned = response.clone();
-    const body: unknown = await cloned.json();
-    return extractGoogleApiReason(body);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Owns one tokenizer's fetch plumbing: in-flight chunk fetches keyed by
- * aligned chunkStart — a read racing an already-running fetch of the same
+ * aligned chunkStart â€” a read racing an already-running fetch of the same
  * chunk joins it instead of issuing a second request (which would
- * double-charge the per-file fetch budget) — and charges the budget via
+ * double-charge the per-file fetch budget) â€” and charges the budget via
  * onBytesFetched exactly once per real fetch.
  */
 export class RangeChunkFetcher {
@@ -249,13 +134,13 @@ export class RangeChunkFetcher {
       // OP_DEADLINE_MS, so the joined promise cannot outlive it either.
       const data = await inFlight;
       // Join only when the in-flight fetch covers this request. A prefetchRange
-      // whose first chunk ends mid-chunk resolves short here — it has settled
+      // whose first chunk ends mid-chunk resolves short here â€” it has settled
       // and left the map, so fetch the full extent ourselves (never serve
       // short data for a chunk read).
       if (data.length >= chunkEnd - chunkStart + 1) return data;
       return this.fetch(chunkStart, chunkEnd);
     }
-    // A4: ONE logical op owns a TOTAL deadline that starts HERE — before the
+    // A4: ONE logical op owns a TOTAL deadline that starts HERE â€” before the
     // queue wait. REQUEST_TIMEOUT_MS only bounds a dispatched attempt, so an op
     // parked behind a 25-40 fetch mount queue could otherwise wait minutes and
     // still get its full 45s afterwards.
@@ -267,7 +152,7 @@ export class RangeChunkFetcher {
         new RangeFetchNetworkError("timeout", OP_DEADLINE_MESSAGE),
       );
     }, OP_DEADLINE_MS);
-    // Queue wait is cancelled by EITHER the caller (cancellation — a doomed
+    // Queue wait is cancelled by EITHER the caller (cancellation â€” a doomed
     // op must never drain a slot) or the op deadline (timeout); the semaphore
     // rejects with the reason of whichever fired and fetch() normalizes it
     // below.
@@ -292,7 +177,7 @@ export class RangeChunkFetcher {
           opSignal,
           deadlineController.signal,
         );
-        // Charge the budget exactly once per real fetch — joiners never reach
+        // Charge the budget exactly once per real fetch â€” joiners never reach
         // this line, so concurrent readers of one chunk cannot double-charge.
         this.onBytesFetched(data.length);
         driveRangeStats.bytes += data.length;
@@ -318,7 +203,7 @@ export class RangeChunkFetcher {
       if (!opState.taskStarted && deadlineController.signal.aborted) {
         // Deadline fired while the op was still QUEUED: no request was ever
         // dispatched and no breaker outcome was charged yet. Report ONE
-        // transient timeout for the op — never "aborted" (the caller never
+        // transient timeout for the op â€” never "aborted" (the caller never
         // cancelled) and never a raw error the pipeline would pin. Checked
         // BEFORE the typed-error rethrow below: the deadline's own abort reason
         // IS a RangeFetchNetworkError, and it must still be counted here.
@@ -343,7 +228,7 @@ export class RangeChunkFetcher {
       source: TOKENIZER_MODULE,
       message: `range-fetch-circuit-open (fileId=${this.fileId}, bytes=${String(chunkStart)}-${String(chunkEnd)})`,
     });
-    // Own kind — NEVER reported as a timeout: the caller must be able to tell
+    // Own kind â€” NEVER reported as a timeout: the caller must be able to tell
     // "Drive throttled the account" from "this file is slow".
     throw new RangeFetchNetworkError(
       "circuit_open",
@@ -388,7 +273,7 @@ export class RangeChunkFetcher {
   /**
    * Single exit shape for an op that ran out of its TOTAL budget: ONE transient
    * breaker outcome, the timeout counter, one diagnostic line and the typed
-   * `timeout` error. Deliberately NOT "aborted" — the caller never cancelled —
+   * `timeout` error. Deliberately NOT "aborted" â€” the caller never cancelled â€”
    * and never a deterministic error the pipeline would pin per file.
    */
   private throwOpDeadline(
@@ -464,7 +349,7 @@ export class RangeChunkFetcher {
         // a transient Drive failure: it must not feed the app-wide circuit
         // breaker and it is not a timeout either. Only the internal
         // timeout/deadline signals fire AbortError with the caller signal still
-        // un-aborted — those are real timeouts (handled below).
+        // un-aborted â€” those are real timeouts (handled below).
         if (this.isCallerAborted()) {
           driveRangeStats.aborted += 1;
           this.chargeOutcome(null);
@@ -475,7 +360,7 @@ export class RangeChunkFetcher {
         }
         if (isTimeoutLike(err)) {
           // A4: when the aborted attempt was the OP DEADLINE (not the 45s
-          // attempt timeout), the op exit is the deadline one — reported once,
+          // attempt timeout), the op exit is the deadline one â€” reported once,
           // without a retry and without a misleading 45s message.
           if (this.isOpDeadlineSpent(deadlineAt, deadlineSignal)) {
             this.throwOpDeadline(chunkStart, chunkEnd, attempt, "dispatched");
@@ -568,11 +453,11 @@ export class RangeChunkFetcher {
       // A 401 from /drive-stream/ is AMBIGUOUS, not a deterministic protocol
       // failure: the SW holds its own token copy, so a token that went stale
       // mid-session answers 401 while Drive is healthy (the SW itself already
-      // waits up to 10s for a refresh and retries once — public/sw.js).
+      // waits up to 10s for a refresh and retries once â€” public/sw.js).
       // ONE page-side retry, and only when the callback confirms a DIFFERENT
       // token is now in play: retrying a token the SW just rejected would only
       // multiply the upstream GETs. Not charged to the breaker, not counted as
-      // an http error and not logged as a failure — this logical operation is
+      // an http error and not logged as a failure â€” this logical operation is
       // still unresolved.
       if (
         response.status === 401 &&
@@ -587,7 +472,7 @@ export class RangeChunkFetcher {
           // Contract is "never throw", but a future token-layer change must
           // not turn a stale token into a pin-forever failure: degrade to "no
           // new token" and let the deterministic classification below run.
-          // Never logs a token/PII — only the message.
+          // Never logs a token/PII â€” only the message.
           void captureError({
             level: "warn",
             source: TOKENIZER_MODULE,
@@ -598,7 +483,7 @@ export class RangeChunkFetcher {
       }
       // Google handle-errors: a 403 whose body reports a Drive usage-limit
       // reason (userRateLimitExceeded / rateLimitExceeded / quotaExceeded) is
-      // the same throttle condition as a 429. Any other 403 (permissions…) is
+      // the same throttle condition as a 429. Any other 403 (permissionsâ€¦) is
       // NOT throttling and keeps falling through to the deterministic
       // RangeNotSupportedError below: no retry, no breaker feed.
       const rateLimitReason =
@@ -657,11 +542,11 @@ export class RangeChunkFetcher {
       driveRangeStats.httpErrors += 1;
       // 200 = the server/proxy IGNORED the Range header and started streaming
       // the WHOLE file into this response. Nothing below reads this body (the
-      // pipeline decides whether to re-fetch the file whole), so drop it now —
+      // pipeline decides whether to re-fetch the file whole), so drop it now â€”
       // an unconsumed body keeps downloading in the background and would eat
       // the user's bandwidth twice. Only 200 carries a full-file body; a 4xx/416
       // body is small and left untouched. `cancel()` can reject on an
-      // already-locked/errored stream, and that rejection is not actionable —
+      // already-locked/errored stream, and that rejection is not actionable â€”
       // the classification below is what the caller needs.
       if (response.status === 200) {
         void response.body?.cancel().catch(() => undefined);
