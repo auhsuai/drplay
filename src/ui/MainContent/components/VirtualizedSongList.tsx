@@ -85,6 +85,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   onPositionChange,
   watchProgressById,
   treeMetaById,
+  filePathsById,
   ref,
 }: {
   items: DriveItem[];
@@ -153,6 +154,11 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
    * listing; files never carry depth here.
    */
   treeMetaById?: ReadonlyMap<string, SearchResultTreeInfo> | undefined;
+  /**
+   * Search-only containing-folder paths for file rows (id → path). Folders
+   * never read this; absent means no path is shown.
+   */
+  filePathsById?: ReadonlyMap<string, string> | undefined;
   ref?: React.Ref<VirtualizedSongListHandle>;
 }) {
   const { t } = useTranslation();
@@ -506,6 +512,9 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                 sharedContext={sharedContext}
                 isPinned={pinnedIds.has(item.id)}
                 watchProgress={watchProgressById?.get(item.id)}
+                filePath={
+                  item.isFolder ? undefined : filePathsById?.get(item.id)
+                }
               />
             </div>
           </div>

@@ -686,6 +686,34 @@ describe("HomeTab Recently Added View All (overlay reuses Recent Files mechanism
     expect(props.token).toBe("tok-1");
   });
 
+  it("carries each mirror row's parentId on Recently Added tracks (search path source)", async () => {
+    mocks.dbFilesToArray.mockResolvedValue(
+      Array.from({ length: 6 }, (_, i) =>
+        mirrorRow({
+          id: `ra-${String(i)}`,
+          name: `Track ${String(i)}.mp3`,
+          parentId: `folder-${String(i)}`,
+        }),
+      ),
+    );
+    render(<HomeTab {...baseProps()} />);
+
+    await screen.findByText("Track 4.mp3");
+    fireEvent.click(screen.getByTestId("premium-card-overlay"));
+    const firstCall = mocks.FullRecentViewSpy.mock.calls[0];
+    if (firstCall === undefined)
+      throw new Error("expected FullRecentView call");
+    const props = firstCall[0];
+    expect(props.recent.map((t: Track) => t.parentId)).toEqual([
+      "folder-0",
+      "folder-1",
+      "folder-2",
+      "folder-3",
+      "folder-4",
+      "folder-5",
+    ]);
+  });
+
   it("b. no overlay when 3 <= 5; clicking the first card plays it with the recently-added context", async () => {
     mocks.dbFilesToArray.mockResolvedValue([
       mirrorRow({ id: "ra-0", name: "Track 0.mp3" }),

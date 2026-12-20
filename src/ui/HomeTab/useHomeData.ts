@@ -228,6 +228,7 @@ export function useHomeData(token: string | null) {
                   artist: "",
                   streamUrl: "",
                   originalName: row.name,
+                  parentId: row.parentId,
                   size: row.size,
                   // The mirror row's own file VERSION, carried for caches keyed
                   // on it (the chapter cache: a re-encode that keeps the byte

@@ -9,6 +9,7 @@ import { SongCard } from "../../MainContent/components/SongCard";
 import { FileListHeader } from "../../MainContent/components/FileListHeader";
 import { useWatchBarProgress } from "../../MainContent/hooks/watchBarProgress";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
+import { useSearchFilePaths } from "../../../hooks/useSearchFilePaths";
 import { matchesNormalized } from "../../../search/searchEngine";
 import {
   recentDisplayName,
@@ -185,6 +186,7 @@ export function FullRecentView({
     if (recent.length > 0) prefetchVisibleTracks(recent);
   }, [recent]);
 
+  const isSearchActive = searchQuery.trim() !== "";
   const filteredItems = useMemo(() => {
     // Why: search filters first, then sort runs over the filtered subset so
     // the two never interfere (e.g. "size" cannot re-introduce filtered-out
@@ -192,16 +194,22 @@ export function FullRecentView({
     // matchesNormalized is diacritics-insensitive ("noi" finds "Nỗi buồn")
     // but returns false for an empty query by contract, so guard the old
     // "empty query → unfiltered recent" behavior explicitly.
-    const searchActive = searchQuery.trim() !== "";
     const filtered = recent
       .filter((item) => !removedIds.includes(item.id))
       .filter(
         (item) =>
-          !searchActive ||
+          !isSearchActive ||
           matchesNormalized(recentDisplayName(item), searchQuery),
       );
     return sortRecentTracks(filtered, sortOption);
-  }, [recent, searchQuery, sortOption, removedIds]);
+  }, [recent, searchQuery, sortOption, removedIds, isSearchActive]);
+  // Containing-folder paths for search file rows only; display-only and
+  // never changes the filter/sort order above.
+  const filePathsById = useSearchFilePaths(
+    filteredItems,
+    isSearchActive,
+    token,
+  );
 
   // Watch bar: BOTH Home full views draw it now (Recently Added included), and
   // the gating lives in the shared hook — this view only names its location and
@@ -383,6 +391,7 @@ export function FullRecentView({
                     // Watch bar = "where the user last was in this file",
                     // supplied by the shared hook for this view's location.
                     watchProgress={watchProgressById.get(track.id)}
+                    filePath={filePathsById.get(track.id)}
                   />
                 </div>
               );

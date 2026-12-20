@@ -90,6 +90,12 @@ interface SongCardProps {
    * required by exactOptionalPropertyTypes.
    */
   watchProgress?: number | undefined;
+  /**
+   * Containing-folder path shown after the metadata on search file rows
+   * (e.g. "My Drive / Music / Bolero"). Absent outside search; folders never
+   * render it. `| undefined` is required by exactOptionalPropertyTypes.
+   */
+  filePath?: string | undefined;
 }
 
 // Card state precedence mirrors the old nested ternary: flash overrides
@@ -205,6 +211,7 @@ export const SongCard = React.memo(
     onBulkAddToPlaylist,
     onBulkCopyClick,
     watchProgress,
+    filePath,
   }: SongCardProps) {
     const { t } = useTranslation();
     const cardRef = React.useRef<HTMLDivElement>(null);
@@ -329,6 +336,7 @@ export const SongCard = React.memo(
         ? formatDuration(meta.duration)
         : "";
     const subtitle = [artistText, durationText].filter(Boolean).join(" • ");
+    const trimmedFilePath = item.isFolder ? "" : (filePath?.trim() ?? "");
 
     return (
       <div className="relative w-full">
@@ -482,17 +490,32 @@ export const SongCard = React.memo(
                     {needsLogin ? t("drive.needs_login") : t("drive.folders")}
                   </span>
                 </div>
-              ) : subtitle !== "" ? (
-                // One line: "artist • duration" (or whichever half is known).
+              ) : subtitle !== "" || trimmedFilePath !== "" ? (
+                // One line: "artist • duration" (or whichever half is known),
+                // followed by the containing-folder path on search file rows.
                 // The size stays in the Size column (item.size, always
                 // visible) — it never waits on the async metadata here.
                 <div
                   data-testid="song-card-subtitle"
                   className={SUBTITLE_ROW_CLASS}
                 >
-                  <span className="truncate text-[11px] font-medium tracking-wide">
-                    {subtitle}
-                  </span>
+                  {subtitle !== "" ? (
+                    <span
+                      data-testid="song-card-metadata"
+                      className="truncate text-[11px] font-medium tracking-wide shrink-0"
+                    >
+                      {subtitle}
+                    </span>
+                  ) : null}
+                  {trimmedFilePath !== "" ? (
+                    <span
+                      data-testid="song-card-file-path"
+                      title={trimmedFilePath}
+                      className="truncate text-[11px] font-normal min-w-0"
+                    >
+                      {trimmedFilePath}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -593,7 +616,10 @@ export const SongCard = React.memo(
       // The top watch bar's width is derived from watchProgress alone — without
       // this check a position update (e.g. after a replay) would leave the
       // mounted card showing the stale fill.
-      prev.watchProgress === next.watchProgress
+      prev.watchProgress === next.watchProgress &&
+      // Search file rows render the containing-folder path on the metadata
+      // line; a late-resolved path must reach the mounted card.
+      prev.filePath === next.filePath
     );
   },
 );

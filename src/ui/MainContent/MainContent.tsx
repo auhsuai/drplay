@@ -61,6 +61,7 @@ import {
   groupSearchResults,
   type SearchResultTreeInfo,
 } from "../../search/groupSearchResults";
+import { useSearchFilePaths } from "../../hooks/useSearchFilePaths";
 
 interface MainContentProps {
   activeTab: TabKey;
@@ -256,6 +257,13 @@ export const MainContent = React.memo(function MainContent({
         ? displayedItems
         : displayedSearchEntries.map((entry) => entry.item),
     [displayedSearchEntries, displayedItems],
+  );
+  // Containing-folder paths for search file rows (resolved async from the
+  // mirror/root boundary; display-only, ranking and tree grouping untouched).
+  const filePathsById = useSearchFilePaths(
+    displayedItems,
+    hasSearchQuery,
+    token,
   );
   const treeMetaById = React.useMemo<
     ReadonlyMap<string, SearchResultTreeInfo> | undefined
@@ -967,6 +975,7 @@ export const MainContent = React.memo(function MainContent({
                     scrollElementRef={mainRef}
                     items={listItems}
                     treeMetaById={treeMetaById}
+                    filePathsById={filePathsById}
                     onPlay={handlePlay}
                     onOpenFolder={onOpenFolder}
                     token={token}
