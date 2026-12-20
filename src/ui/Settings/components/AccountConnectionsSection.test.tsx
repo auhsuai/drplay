@@ -717,6 +717,52 @@ describe("AccountConnectionsSection", () => {
     expect(useButton.className.split(" ")).toContain("w-full");
   });
 
+  it("renders Active library in the same centered action box as the Use this library button", () => {
+    resetStore({
+      googleConnected: true,
+      googleProfile,
+      telegramAvailable: true,
+      telegramConnected: true,
+      telegramProfile: testTelegramProfile,
+      activeAccountId: "g@example.com",
+    });
+    renderSection();
+
+    const activeLabel = within(googleRow()).getByText(
+      en.settings.account.active_library,
+    );
+    const useButton = within(telegramRow()).getByRole("button", {
+      name: en.settings.account.use_this_library,
+    });
+    const activeTokens = activeLabel.className.split(" ");
+    const buttonTokens = useButton.className.split(" ");
+
+    const sharedBoxTokens = [
+      "w-full",
+      "px-5",
+      "py-2.5",
+      "border",
+      "border-transparent",
+      "rounded-xl",
+      "flex",
+      "items-center",
+      "justify-center",
+      "text-sm",
+      "font-medium",
+      "whitespace-nowrap",
+    ];
+    for (const token of sharedBoxTokens) {
+      expect(buttonTokens, `button missing ${token}`).toContain(token);
+      expect(activeTokens, `active label missing ${token}`).toContain(token);
+    }
+    expect(activeTokens).not.toContain("font-semibold");
+    expect(activeTokens).not.toContain("justify-end");
+    expect(activeTokens.some((token) => token.startsWith("bg-"))).toBe(false);
+    expect(activeTokens.some((token) => token.startsWith("shadow"))).toBe(
+      false,
+    );
+  });
+
   it("keeps the same action and disconnect columns in place when switching the active library", () => {
     resetStore({
       googleConnected: true,

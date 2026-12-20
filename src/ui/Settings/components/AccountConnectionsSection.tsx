@@ -26,13 +26,14 @@ const PRIMARY_BUTTON_CLASS =
 const SIGN_OUT_BUTTON_CLASS =
   "p-2 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-lg transition-colors shrink-0";
 const ACTIVE_LIBRARY_LABEL_CLASS =
-  "text-sm font-semibold text-brand-text whitespace-nowrap";
+  "w-full px-5 py-2.5 border border-transparent rounded-xl flex items-center justify-center text-sm font-medium text-brand-text whitespace-nowrap";
 const SWITCH_BUTTON_CLASS = `${PRIMARY_BUTTON_CLASS} w-full justify-center whitespace-nowrap`;
 const ACCOUNT_ROW_CLASS = `${SETTINGS_ROW_CLASS} min-h-[60px]`;
 const ROW_ACTIONS_CLASS = "flex items-center gap-2 shrink-0";
-// Fixed width shared by the column and the Use this library button (w-full):
-// Active library right-aligns to the same right edge, and the disconnect slot
-// stays a separate fixed column so the icons line up across both rows.
+// Fixed width shared by the column and the Use this library button (w-full).
+// Active library fills the same w-full box with the button's padding, border,
+// and font metrics so both labels center in the exact same rectangle; the
+// disconnect slot stays a separate fixed column so icons line up across rows.
 const ACTION_COLUMN_CLASS = "flex w-40 shrink-0 items-center justify-end";
 const DISCONNECT_SLOT_CLASS = "flex w-8 shrink-0 items-center justify-end";
 
