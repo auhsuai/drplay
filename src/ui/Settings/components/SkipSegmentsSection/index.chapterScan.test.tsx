@@ -17,8 +17,8 @@ import {
   vi,
 } from "vitest";
 import i18next from "i18next";
-import en from "../../../locales/en/translation.json";
-import viTranslation from "../../../locales/vi/translation.json";
+import en from "../../../../locales/en/translation.json";
+import viTranslation from "../../../../locales/vi/translation.json";
 
 /**
  * The folder-scope rows are the ONLY entry point to the chapter scan, so the
@@ -29,7 +29,7 @@ import viTranslation from "../../../locales/vi/translation.json";
  */
 
 const { scanMock } = vi.hoisted(() => ({ scanMock: vi.fn() }));
-vi.mock("../../../utils/chapters/folderScan", () => ({
+vi.mock("../../../../utils/chapters/folderScan", () => ({
   scanFolderChapters: scanMock,
   FOLDER_SCAN_CONCURRENCY: 4,
   FOLDER_SCAN_MAX_ATTEMPTS: 3,
@@ -39,7 +39,7 @@ vi.mock("../../../utils/chapters/folderScan", () => ({
 const { tokenMock } = vi.hoisted(() => ({
   tokenMock: vi.fn(() => Promise.resolve<string | null>("token-1")),
 }));
-vi.mock("../../../utils/tokenRefresh", () => ({ getValidToken: tokenMock }));
+vi.mock("../../../../utils/tokenRefresh", () => ({ getValidToken: tokenMock }));
 
 vi.mock("react-i18next", () => {
   const resolveKey = (key: string): string | undefined => {
@@ -92,15 +92,15 @@ vi.mock("react-i18next", () => {
   return { useTranslation: () => ({ t: resolve }) };
 });
 
-vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { SkipSegmentsSection } from "./SkipSegmentsSection";
-import { __resetSkipSegmentsStoreForTest } from "../../../store/skipSegmentsStore";
-import { useDriveStore } from "../../../store/driveStore";
-import { USER_EMAIL_KEY } from "../../../utils/storageKeys";
-import { ROOT_FOLDER_ID } from "../../../utils/driveConstants";
-import { writeChapterScopeFolder } from "../../../utils/chapters/folderScanScope";
-import type { FolderScanSummary } from "../../../utils/chapters/folderScan";
+import { SkipSegmentsSection } from "./index";
+import { __resetSkipSegmentsStoreForTest } from "../../../../store/skipSegmentsStore";
+import { useDriveStore } from "../../../../store/driveStore";
+import { USER_EMAIL_KEY } from "../../../../utils/storageKeys";
+import { ROOT_FOLDER_ID } from "../../../../utils/driveConstants";
+import { writeChapterScopeFolder } from "../../../../utils/chapters/folderScanScope";
+import type { FolderScanSummary } from "../../../../utils/chapters/folderScan";
 
 const EMAIL = "listener@example.com";
 const TOGGLE = "skip-segments-section-toggle";

@@ -16,8 +16,8 @@ import {
   vi,
 } from "vitest";
 import i18next from "i18next";
-import en from "../../../locales/en/translation.json";
-import viTranslation from "../../../locales/vi/translation.json";
+import en from "../../../../locales/en/translation.json";
+import viTranslation from "../../../../locales/vi/translation.json";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the shipped
@@ -51,23 +51,23 @@ vi.mock("react-i18next", () => {
 
 // captureError writes to IndexedDB, which this environment has no database for.
 // The store calls it while hydrating preferences; this screen never does.
-vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { SkipSegmentsSection } from "./SkipSegmentsSection";
+import { SkipSegmentsSection } from "./index";
 import {
   SKIP_ACTIONS_STORAGE_KEY,
   __resetSkipSegmentsStoreForTest,
   useSkipSegmentsStore,
-} from "../../../store/skipSegmentsStore";
+} from "../../../../store/skipSegmentsStore";
 import {
   SKIP_ACTIONS,
   SKIP_CATEGORY_ORDER,
   SKIP_CATEGORY_STYLE,
-} from "../../../utils/skipSegments/types";
+} from "../../../../utils/skipSegments/types";
 import type {
   SkipAction,
   SkipCategory,
-} from "../../../utils/skipSegments/types";
+} from "../../../../utils/skipSegments/types";
 
 const SECTION = "skip-segments-section";
 const TOGGLE = "skip-segments-section-toggle";

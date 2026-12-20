@@ -9,36 +9,36 @@ import {
 import i18next from "i18next";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { OptionDropdown } from "../../components/OptionDropdown";
-import { Skeleton } from "../../components/Skeleton";
-import { SkeletonTransition } from "../../components/SkeletonTransition";
+import { OptionDropdown } from "../../../components/OptionDropdown";
+import { Skeleton } from "../../../components/Skeleton";
+import { SkeletonTransition } from "../../../components/SkeletonTransition";
 import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
-} from "../../components/folderDialogButtonStyles";
-import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
-import { useDriveStore } from "../../../store/driveStore";
-import { useActiveAccountId } from "../../../utils/activeAccount";
-import { ROOT_FOLDER_ID } from "../../../utils/driveConstants";
-import type { FolderScanSummary } from "../../../utils/chapters/folderScan";
+} from "../../../components/folderDialogButtonStyles";
+import { useSkipSegmentsStore } from "../../../../store/skipSegmentsStore";
+import { useDriveStore } from "../../../../store/driveStore";
+import { useActiveAccountId } from "../../../../utils/activeAccount";
+import { ROOT_FOLDER_ID } from "../../../../utils/driveConstants";
+import type { FolderScanSummary } from "../../../../utils/chapters/folderScan";
 import {
   buildChapterScopeFolders,
   readStoredChapterFolderId,
   writeChapterScopeFolder,
-} from "../../../utils/chapters/folderScanScope";
-import { useChapterFolderScan } from "../useChapterFolderScan";
-import { SETTINGS_GROUP_CLASS } from "./SettingsGroupHeader";
+} from "../../../../utils/chapters/folderScanScope";
+import { useChapterFolderScan } from "../../useChapterFolderScan";
+import { SETTINGS_GROUP_CLASS } from "../SettingsGroupHeader";
 import {
   SKIP_ACTION_LABEL_KEYS,
   SKIP_ACTIONS,
   SKIP_CATEGORY_LABEL_KEYS,
   SKIP_CATEGORY_ORDER,
   SKIP_CATEGORY_STYLE,
-} from "../../../utils/skipSegments/types";
+} from "../../../../utils/skipSegments/types";
 import type {
   SkipAction,
   SkipCategory,
-} from "../../../utils/skipSegments/types";
+} from "../../../../utils/skipSegments/types";
 
 /**
  * The Settings section for the skip-segments behaviour: what the player does
