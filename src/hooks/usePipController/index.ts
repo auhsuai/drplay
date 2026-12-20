@@ -42,54 +42,15 @@ import {
   type PipChapterCache,
 } from "../pipStateReaders";
 
-import type { Track } from "../../types";
-
 /** Engine timeupdate throttle is ~200-250ms; publishing any slower than that
  *  leaves the PiP buffer fill lagging visibly behind the playhead. */
 const PIP_STATE_POLL_MS = 250;
 /** Liveness check for the PiP window while it is supposed to be active. */
 const PIP_WINDOW_POLL_MS = 1_000;
 
-export interface PipControllerDeps {
-  /** `usePlayer().currentTrack` — payload `title`/`hasTrack`, khoá reset `pipStateTrackId`. */
-  currentTrack: Track | null;
-  /** `usePlayer().isPlaying` — payload + quyết định resume lúc enter. */
-  isPlaying: boolean;
-  /** `usePlayer().isDownloading` — payload. */
-  isDownloading: boolean;
-  /** App tính bằng `classifyMediaKind`; hook không tính lại. */
-  isVideoActive: boolean;
-  /** `usePlayerStore(s => s.errorInfo) !== null` — payload `hasError`. */
-  hasError: boolean;
-  /** `usePlayer().loadNonce` — khoá reset thứ hai. */
-  loadNonce: number;
-  /** App truyền `stableHandleTogglePlay` (identity ổn định, đọc handler mới nhất qua ref). */
-  onTogglePlay: () => void;
-  /** App truyền `stableHandleNextTrack`. */
-  onNextTrack: () => void;
-  /** App truyền `stableHandlePrevTrack`. */
-  onPrevTrack: () => void;
-  /** App truyền `setIsNowPlayingOpen`. */
-  setIsNowPlayingOpen: (open: boolean) => void;
-  /** App truyền `setIsPlayerFullscreen`. */
-  setIsPlayerFullscreen: (fullscreen: boolean) => void;
-}
+import type { PipController, PipControllerDeps } from "./types";
 
-export interface PipController {
-  /** Mirror state — App truyền cho `NowPlayingOverlay isPipActive`. */
-  isPipActive: boolean;
-  /** Whether a native presentation pipeline is known to exist (see
-   *  `VideoPresentationStatus`). Independent of the owner on purpose. */
-  presentationStatus: VideoPresentationStatus;
-  /** Enter only, fire-and-forget (guard nội bộ). */
-  enterPip: () => void;
-  /** Trả về app: restore + focus + mở Now Playing. */
-  returnFromPip: () => void;
-  /** Hand back + pause, KHÔNG restore cửa sổ chính. */
-  closePipToBackground: () => void;
-  /** Ctrl+P: một chord hai chiều, quyết định bằng `isPipActiveRef`. */
-  togglePip: () => void;
-}
+export type { PipController, PipControllerDeps } from "./types";
 
 /**
  * Owns the whole PiP hand-off protocol: state publishing, the enter/return/
