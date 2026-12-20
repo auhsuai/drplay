@@ -9,27 +9,27 @@ const SOURCE_OPTIONS = [
 ] as const;
 
 interface RootSourceFilterBarProps {
-  activeSource: RootSource | null;
-  onToggleSource: (source: RootSource) => void;
+  selectedSources: readonly RootSource[];
+  onToggleSource: (source: RootSource, additive: boolean) => void;
 }
 
 /**
- * Bottom icon bar of the virtual root view: pure display filter over the
- * rendered root rows. Always shows all three sources; clicking the active
- * source again clears the filter.
+ * Header icon group of the virtual root view (left of the Search box): pure
+ * display filter over the rendered root rows. Plain click selects only that
+ * source; Ctrl/Cmd+click toggles membership in the selected set.
  */
 export function RootSourceFilterBar({
-  activeSource,
+  selectedSources,
   onToggleSource,
 }: RootSourceFilterBarProps) {
   const { t } = useTranslation();
   return (
     <div
       data-testid="root-source-bar"
-      className="shrink-0 flex items-center justify-center gap-3 px-4 py-2 bg-white dark:bg-[#121212] border-t border-gray-200 dark:border-[#2A2A2A]"
+      className="flex items-center gap-1 shrink-0"
     >
       {SOURCE_OPTIONS.map(({ source, labelKey }) => {
-        const active = activeSource === source;
+        const active = selectedSources.includes(source);
         const label = t(labelKey);
         return (
           <button
@@ -39,12 +39,12 @@ export function RootSourceFilterBar({
             title={label}
             aria-pressed={active}
             data-testid={`root-source-filter-${source}`}
-            onClick={() => {
-              onToggleSource(source);
+            onClick={(event) => {
+              onToggleSource(source, event.ctrlKey || event.metaKey);
             }}
             className={`flex items-center justify-center w-9 h-9 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
               active
-                ? "bg-brand-primary/10 text-brand-text ring-1 ring-brand-primary/40"
+                ? "bg-brand-primary/10 text-brand-text"
                 : "text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-[#2a2b2f]"
             }`}
           >

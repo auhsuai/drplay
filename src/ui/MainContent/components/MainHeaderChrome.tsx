@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import type { useDriveExplorer } from "../../../hooks/useDriveExplorer";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
@@ -45,6 +45,7 @@ interface MainHeaderChromeProps {
   headerSortOption: string;
   headerOnSortChange: ((option: string) => void) | undefined;
   isSearchActive: boolean;
+  sourceFilterBar?: ReactNode;
 }
 
 export function MainHeaderChrome({
@@ -76,6 +77,7 @@ export function MainHeaderChrome({
   headerSortOption,
   headerOnSortChange,
   isSearchActive,
+  sourceFilterBar,
 }: MainHeaderChromeProps) {
   return (
     <div
@@ -103,6 +105,7 @@ export function MainHeaderChrome({
         showNewFolderButton={!explorer.isVirtualRoot && canAddChildren}
         isInitialMount={isInitialMount}
         searchInputRef={searchInputRef}
+        sourceFilterBar={sourceFilterBar}
       />
 
       <SelectionToolbar

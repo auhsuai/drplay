@@ -36,6 +36,9 @@ interface TopNavigationBarProps {
   // component anymore — do not remove without updating MainContent).
   isInitialMount: React.RefObject<boolean>;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  // Optional header-leading slot rendered immediately left of the Search box
+  // (virtual-root source filter icons).
+  sourceFilterBar?: React.ReactNode;
 }
 
 export function TopNavigationBar({
@@ -55,6 +58,7 @@ export function TopNavigationBar({
   onNewFolderClick,
   showNewFolderButton = true,
   searchInputRef,
+  sourceFilterBar,
 }: TopNavigationBarProps) {
   const { t } = useTranslation();
 
@@ -161,6 +165,7 @@ export function TopNavigationBar({
 
       {!isSelectionMode && (
         <div className="flex items-center gap-3 shrink-0">
+          {sourceFilterBar}
           {/* Search Input */}
           <div className="relative">
             {searchMode !== undefined && onSelectSearchMode !== undefined ? (

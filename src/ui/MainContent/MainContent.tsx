@@ -187,16 +187,19 @@ export const MainContent = React.memo(function MainContent({
   });
 
   // Display-only source filter for the virtual root (never persisted).
-  const [sourceFilter, setSourceFilter] = React.useState<RootSource | null>(
-    null,
-  );
+  // Empty array = no filter (all roots); otherwise a non-empty selected set.
+  const [sourceFilter, setSourceFilter] = React.useState<RootSource[]>([]);
   useEffect(() => {
-    if (!isVirtualRoot) setSourceFilter(null);
+    if (!isVirtualRoot) {
+      setSourceFilter((prev) => (prev.length === 0 ? prev : []));
+    }
   }, [isVirtualRoot]);
   const displayedItems = React.useMemo(() => {
-    if (!isVirtualRoot || sourceFilter === null) return explorer.currentItems;
-    return explorer.currentItems.filter(
-      (item) => (item.sourceKind ?? "google") === sourceFilter,
+    if (!isVirtualRoot || sourceFilter.length === 0) {
+      return explorer.currentItems;
+    }
+    return explorer.currentItems.filter((item) =>
+      sourceFilter.includes(item.sourceKind ?? "google"),
     );
   }, [explorer.currentItems, isVirtualRoot, sourceFilter]);
 
@@ -755,6 +758,29 @@ export const MainContent = React.memo(function MainContent({
           headerSortOption={headerSortOption}
           headerOnSortChange={headerOnSortChange}
           isSearchActive={isSearchActive}
+          sourceFilterBar={
+            isVirtualRoot ? (
+              <RootSourceFilterBar
+                selectedSources={sourceFilter}
+                onToggleSource={(source, additive) => {
+                  setSourceFilter((prev) => {
+                    if (!additive) {
+                      return prev.length === 1 && prev[0] === source
+                        ? []
+                        : [source];
+                    }
+                    if (prev.includes(source)) {
+                      // Last-one guard: keep the last selected source instead
+                      // of allowing an empty selection.
+                      if (prev.length === 1) return prev;
+                      return prev.filter((item) => item !== source);
+                    }
+                    return [...prev, source];
+                  });
+                }}
+              />
+            ) : null
+          }
         />
 
         <div
@@ -945,15 +971,6 @@ export const MainContent = React.memo(function MainContent({
           isCreating={explorer.isCreatingFolder}
         />
       </main>
-
-      {isVirtualRoot && (
-        <RootSourceFilterBar
-          activeSource={sourceFilter}
-          onToggleSource={(source) => {
-            setSourceFilter((prev) => (prev === source ? null : source));
-          }}
-        />
-      )}
 
       <MainContentSurfaces
         isDownloadPanelOpen={isDownloadPanelOpen}

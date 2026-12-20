@@ -235,8 +235,15 @@ describe("MainContent virtual-root source filter bar", () => {
     expect(screen.getByRole("button", { name: "Google" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Telegram" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Shared with me" })).toBeTruthy();
-    // The bar lives outside the scrolling list, at the bottom of content-column.
-    expect(screen.getByTestId("main-scroll").contains(bar)).toBe(false);
+    // The bar lives in the header row, immediately left of the search box.
+    const header = screen.getByTestId("main-header-chrome");
+    expect(header.contains(bar)).toBe(true);
+    const searchInput = screen.getByLabelText(en.search_placeholder);
+    expect(bar.parentElement).toBe(searchInput.parentElement?.parentElement);
+    expect(
+      bar.compareDocumentPosition(searchInput) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("is not rendered inside a real folder", () => {
@@ -323,6 +330,122 @@ describe("MainContent virtual-root source filter bar", () => {
     expect(
       screen.getByTestId("root-source-bar").querySelectorAll("button"),
     ).toHaveLength(3);
+  });
+
+  it("supports ctrl+click multi-select: plain click single, ctrl adds/removes sources", () => {
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState(makeRootItems(), true),
+    );
+    render(
+      <MainContent
+        {...baseProps}
+        currentFolderId={VIRTUAL_ROOT_ID}
+        currentFolderName="Root Folders"
+      />,
+    );
+
+    const google = screen.getByRole("button", { name: "Google" });
+    const telegram = screen.getByRole("button", { name: "Telegram" });
+    const shared = screen.getByRole("button", { name: "Shared with me" });
+    const pressed = () =>
+      [google, telegram, shared].map((b) => b.getAttribute("aria-pressed"));
+
+    // Ctrl+click from the unfiltered state selects that source.
+    fireEvent.click(telegram, { ctrlKey: true });
+    expect(cardIds()).toEqual(["root-telegram"]);
+    expect(pressed()).toEqual(["false", "true", "false"]);
+
+    // Plain click selects only that source.
+    fireEvent.click(google);
+    expect(cardIds()).toEqual(["root-google"]);
+    expect(pressed()).toEqual(["true", "false", "false"]);
+
+    // Ctrl+click adds a second source.
+    fireEvent.click(telegram, { ctrlKey: true });
+    expect(cardIds()).toEqual(["root-google", "root-telegram"]);
+    expect(pressed()).toEqual(["true", "true", "false"]);
+
+    // Ctrl+click adds a third source.
+    fireEvent.click(shared, { ctrlKey: true });
+    expect(cardIds()).toEqual(["root-google", "root-telegram", "root-shared"]);
+    expect(pressed()).toEqual(["true", "true", "true"]);
+
+    // Ctrl+click again removes that source.
+    fireEvent.click(telegram, { ctrlKey: true });
+    expect(cardIds()).toEqual(["root-google", "root-shared"]);
+    expect(pressed()).toEqual(["true", "false", "true"]);
+
+    // Plain click from a multi-selection selects only the clicked source.
+    fireEvent.click(shared);
+    expect(cardIds()).toEqual(["root-shared"]);
+    expect(pressed()).toEqual(["false", "false", "true"]);
+  });
+
+  it("keeps the last selected source when ctrl+click would empty the selection", () => {
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState(makeRootItems(), true),
+    );
+    render(
+      <MainContent
+        {...baseProps}
+        currentFolderId={VIRTUAL_ROOT_ID}
+        currentFolderName="Root Folders"
+      />,
+    );
+
+    const google = screen.getByRole("button", { name: "Google" });
+    const telegram = screen.getByRole("button", { name: "Telegram" });
+    fireEvent.click(google);
+    expect(cardIds()).toEqual(["root-google"]);
+
+    // Guard: ctrl+click on the only selected source keeps it selected.
+    fireEvent.click(google, { ctrlKey: true });
+    expect(google.getAttribute("aria-pressed")).toBe("true");
+    expect(cardIds()).toEqual(["root-google"]);
+
+    // Same guard after reducing a two-source selection down to one.
+    fireEvent.click(telegram, { ctrlKey: true });
+    expect(cardIds()).toEqual(["root-google", "root-telegram"]);
+    fireEvent.click(telegram, { ctrlKey: true });
+    expect(cardIds()).toEqual(["root-google"]);
+    fireEvent.click(google, { ctrlKey: true });
+    expect(google.getAttribute("aria-pressed")).toBe("true");
+    expect(cardIds()).toEqual(["root-google"]);
+  });
+
+  it("keeps the selected circle background but removes ring/border from source filter buttons", () => {
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState(makeRootItems(), true),
+    );
+    render(
+      <MainContent
+        {...baseProps}
+        currentFolderId={VIRTUAL_ROOT_ID}
+        currentFolderName="Root Folders"
+      />,
+    );
+
+    const google = screen.getByRole("button", { name: "Google" });
+    const telegram = screen.getByRole("button", { name: "Telegram" });
+    const shared = screen.getByRole("button", { name: "Shared with me" });
+    fireEvent.click(google);
+
+    const restingClasses = (el: HTMLElement) =>
+      el.className
+        .split(/\s+/)
+        .filter((c) => c.length > 0 && !c.startsWith("focus-visible:"));
+    for (const button of [google, telegram, shared]) {
+      expect(
+        restingClasses(button).some(
+          (c) => c.includes("ring") || c.includes("border"),
+        ),
+      ).toBe(false);
+    }
+    expect(restingClasses(google)).toContain("bg-brand-primary/10");
+    expect(restingClasses(google)).toContain("text-brand-text");
+    expect(google.getAttribute("aria-pressed")).toBe("true");
+    expect(restingClasses(telegram)).not.toContain("bg-brand-primary/10");
+    expect(telegram.getAttribute("aria-pressed")).toBe("false");
   });
 });
 
