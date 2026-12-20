@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "../../db/db";
 import { captureError } from "../../utils/errorLog";
-import { SYNC_EVENT_NAMES } from "../../utils/proSyncManager";
 import { useActiveAccountId } from "../../utils/activeAccount";
 import { buildSearchIndex, queryIndexWithStats } from "../../search/searchEngine";
 import type { SearchHit } from "../../search/searchEngine";
@@ -10,75 +9,28 @@ import {
   isSearchWorkerResponse,
   type SearchQueryContext,
   type SearchWorkerDeps,
-  type SearchWorkerRequest,
   type SearchWorkerResponse,
 } from "../../search/search.worker";
+import {
+  DEBOUNCE_MS,
+  ERROR_SOURCE,
+  IDENTITY_SEPARATOR,
+  INVALIDATE_THROTTLE_MS,
+  PRO_SYNC_COMPLETE_EVENT,
+  PRO_SYNC_ERROR_EVENT,
+  PRO_SYNC_PROGRESS_EVENT,
+  WORKER_CRASHED_MESSAGE,
+} from "./constants";
+import type {
+  InFlightRequest,
+  SearchExecutor,
+  SearchStatus,
+  StoredResult,
+  StoredSettlement,
+} from "./types";
 
 export type { SearchQueryContext } from "../../search/search.worker";
-
-const DEBOUNCE_MS = 150;
-// Trailing window for index invalidation AND for re-running the active query:
-// a burst of writes collapses into one invalidate + one refresh.
-const INVALIDATE_THROTTLE_MS = 300;
-// Identity separator: NUL never occurs in a query/folder/email, so joining
-// the identity parts stays unambiguous.
-const IDENTITY_SEPARATOR = "\u0000";
-// Event names come from proSyncManager so the main->UI protocol never drifts
-// from the strings the manager dispatches.
-const PRO_SYNC_PROGRESS_EVENT = SYNC_EVENT_NAMES.progress;
-const PRO_SYNC_COMPLETE_EVENT = SYNC_EVENT_NAMES.complete;
-const PRO_SYNC_ERROR_EVENT = SYNC_EVENT_NAMES.error;
-const ERROR_SOURCE = "useSearchWorker";
-
-// A result is only ever exposed for the exact (identity, epoch) lifecycle that
-// produced it. The epoch — not just the identity — is what stops a value-based
-// identity from resurrecting old hits when the user returns to a previous
-// query/scope.
-interface StoredResult {
-  identity: string;
-  epoch: number;
-  hits: SearchHit[];
-  /** Matches BEFORE the cap, when the frame reported it. Kept with the hits
-   * so the SAME identity+epoch predicate decides whether it is visible. */
-  totalMatches?: number;
-  /** Cap bookkeeping from the answering frame. Absent = not truncated. */
-  truncated?: boolean;
-}
-
-// Render-visible lifecycle outcome. `hits` alone cannot tell "request in
-// flight" from "settled with zero hits" (both are []), so the VIEW needs an
-// explicit status. Only terminal outcomes are stored (`success`/`error`):
-// `idle` and `pending` are derived at render from the query and the exposure
-// predicate, which is what makes a stale response structurally unable to end a
-// newer request's pending state.
-export type SearchStatus = "idle" | "pending" | "success" | "error";
-
-interface StoredSettlement {
-  identity: string;
-  epoch: number;
-  status: "success" | "error";
-}
-
-// The lifecycle captured at dispatch time, so a response is bound to the
-// request it answers instead of whatever identity happens to be current when
-// the message lands.
-interface InFlightRequest {
-  requestId: number;
-  identity: string;
-  epoch: number;
-}
-
-// Narrow transport between the hook and the search engine. Worker mode
-// wraps a real Worker; inline mode runs the worker's own message handler
-// in-process (vitest jsdom has no Worker), so both paths share ONE pipeline
-// — no second, divergent implementation.
-export interface SearchExecutor {
-  post: (msg: SearchWorkerRequest) => void;
-  onResponse: (listener: (r: SearchWorkerResponse) => void) => void;
-  terminate: () => void;
-}
-
-const WORKER_CRASHED_MESSAGE = "worker-crashed";
+export type { SearchExecutor, SearchStatus } from "./types";
 
 // Cap bookkeeping off the wire, validated here so a malformed frame can never
 // reach the view. Fail closed: an absent, wrong-typed, non-finite or negative
