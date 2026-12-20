@@ -54,41 +54,19 @@ import type { TFunction } from "i18next";
 // `beginJob` runner as the one-shot `handleBulkDownload`, and cancelling
 // one file reuses the Rust `cancel_file_download` command.
 
-export type BulkFileStatus =
-  "queued" | "downloading" | "verifying" | "done" | "failed" | "cancelled";
-
-export interface BulkFileState {
-  planned: PlannedBulkFile;
-  status: BulkFileStatus;
-  downloaded: number;
-  total?: number | undefined;
-  percent?: number | undefined;
-  speedBytesPerSec?: number | undefined;
-  /** Localised reason, only for `failed`. */
-  errorMessage?: string | undefined;
-}
-
-export interface BulkFailedItem {
-  /** Display path, e.g. `Album/Sub/song (1).mp3` or `loose.pdf`. */
-  name: string;
-  reason: string;
-}
-
-export interface BulkDownloadSummary {
-  completed: number;
-  total: number;
-  failed: BulkFailedItem[];
-  skipped: number;
-  cancelled: boolean;
-  /** Set when a system failure stopped the whole job. */
-  fatalKind?: DownloadErrorKind | undefined;
-}
-
-/** Which icon the DownloadToast shows for `bulkMessage`: progress and
- * cancelled lines are neutral ("info"), a finished job with failures or
- * a fatal kind (incl. no_space) is an error, a clean finish is success. */
-export type BulkMessageKind = "success" | "error" | "info";
-
+import type {
+  BulkDownloadSummary,
+  BulkFileState,
+  BulkFailedItem,
+  BulkMessageKind,
+} from "./types";
+export type {
+  BulkDownloadSummary,
+  BulkFailedItem,
+  BulkFileState,
+  BulkFileStatus,
+  BulkMessageKind,
+} from "./types";
 /** Toast updates at most once a second: the Rust progress throttle (200 ms
  * / 1% per file, ×4 files) would otherwise re-render MainContent ~20×/s. */
 const BULK_TOAST_THROTTLE_MS = 1000;
