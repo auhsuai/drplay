@@ -86,6 +86,17 @@ function countdownSeconds(value: number | null): number {
   return Math.floor(value);
 }
 
+function digitsOnly(value: string): string {
+  return value.replace(/\D/g, "");
+}
+
+function sanitizeCountryCode(value: string): string {
+  const cleaned = value.replace(/[^\d+]/g, "");
+  return cleaned.startsWith("+")
+    ? `+${cleaned.slice(1).replace(/\+/g, "")}`
+    : cleaned.replace(/\+/g, "");
+}
+
 export function TelegramLoginDialog({
   open,
   onClose,
@@ -438,7 +449,7 @@ export function TelegramLoginDialog({
                   spellCheck={false}
                   value={countryCode}
                   onChange={(event) => {
-                    setCountryCode(event.target.value);
+                    setCountryCode(sanitizeCountryCode(event.target.value));
                   }}
                   className={INPUT_CLASS}
                 />
@@ -455,7 +466,7 @@ export function TelegramLoginDialog({
                   spellCheck={false}
                   value={phoneInput}
                   onChange={(event) => {
-                    setPhoneInput(event.target.value);
+                    setPhoneInput(digitsOnly(event.target.value));
                   }}
                   placeholder={t("telegram.phone_placeholder")}
                   className={INPUT_CLASS}
@@ -524,7 +535,10 @@ export function TelegramLoginDialog({
                 maxLength={codeLength ?? undefined}
                 value={code}
                 onChange={(event) => {
-                  setCode(event.target.value);
+                  const digits = digitsOnly(event.target.value);
+                  setCode(
+                    codeLength !== null ? digits.slice(0, codeLength) : digits,
+                  );
                 }}
                 placeholder={t("telegram.code_placeholder")}
                 className={INPUT_CLASS}

@@ -554,6 +554,146 @@ describe("TelegramLoginDialog", () => {
     );
   });
 
+  it("sanitizes phone input to digits only and submits the same formatted phone", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    renderDialog();
+
+    const phoneInput = screen.getByLabelText("Phone number");
+    fireEvent.change(phoneInput, { target: { value: " 0912-345-678 " } });
+    expect(phoneInput).toHaveValue("0912345678");
+
+    fireEvent.change(phoneInput, { target: { value: " +84 912-abc " } });
+    expect(phoneInput).toHaveValue("84912");
+
+    fireEvent.change(phoneInput, {
+      target: { value: "+84 (912) abc 345 678" },
+    });
+    expect(phoneInput).toHaveValue("84912345678");
+
+    fireEvent.change(phoneInput, { target: { value: " 0912-345-678 " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+
+    await waitFor(() => {
+      expect(requestCodeMock).toHaveBeenCalledWith("+84912345678");
+    });
+  });
+
+  it("sanitizes country code to an optional leading plus and digits", () => {
+    renderDialog();
+    const country = screen.getByLabelText("Country code");
+
+    fireEvent.change(country, { target: { value: " + 8 4 " } });
+    expect(country).toHaveValue("+84");
+
+    fireEvent.change(country, { target: { value: "++8+4" } });
+    expect(country).toHaveValue("+84");
+
+    fireEvent.change(country, { target: { value: "-8 4 x" } });
+    expect(country).toHaveValue("84");
+  });
+
+  it("submits sanitized country code and phone together", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Country code"), {
+      target: { value: " + 8 4 " },
+    });
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: " 0912-345-678 " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+
+    await waitFor(() => {
+      expect(requestCodeMock).toHaveBeenCalledWith("+84912345678");
+    });
+  });
+
+  it("keeps invalid_phone validation when the leading plus is removed", async () => {
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText("Country code"), {
+      target: { value: "84" },
+    });
+    fireEvent.change(screen.getByLabelText("Phone number"), {
+      target: { value: "912345678" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Enter a valid phone number with country code.",
+    );
+    expect(requestCodeMock).not.toHaveBeenCalled();
+  });
+
+  it("sanitizes login code on typing and paste, keeping only digits up to codeLength", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta({ codeLength: 5 }));
+    signInMock.mockResolvedValueOnce({ status: "connected", profile });
+    renderDialog();
+    await submitPhone();
+
+    const codeInput = screen.getByLabelText("Login code");
+    fireEvent.change(codeInput, { target: { value: "1a2 b-3" } });
+    expect(codeInput).toHaveValue("123");
+
+    fireEvent.change(codeInput, { target: { value: " 12a-3 45 " } });
+    expect(codeInput).toHaveValue("12345");
+
+    fireEvent.change(codeInput, { target: { value: "12 34 567" } });
+    expect(codeInput).toHaveValue("12345");
+
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => {
+      expect(signInMock).toHaveBeenCalledWith("flow-1", "12345");
+    });
+  });
+
+  it("truncates pasted login code to a shorter codeLength", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta({ codeLength: 4 }));
+    renderDialog();
+    await submitPhone();
+
+    const codeInput = screen.getByLabelText("Login code");
+    fireEvent.change(codeInput, { target: { value: " 12 345 " } });
+    expect(codeInput).toHaveValue("1234");
+  });
+
+  it("keeps all pasted digits when codeLength is null", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta({ codeLength: null }));
+    renderDialog();
+    await submitPhone();
+
+    const codeInput = screen.getByLabelText("Login code");
+    fireEvent.change(codeInput, { target: { value: " 12 345 678 " } });
+    expect(codeInput).toHaveValue("12345678");
+  });
+
+  it("does not trim or sanitize the 2FA password", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    signInMock.mockResolvedValueOnce({
+      status: "password_required",
+      hint: null,
+    });
+    checkPasswordMock.mockResolvedValueOnce({ status: "connected", profile });
+    renderDialog();
+    await submitPhone();
+
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    const passwordInput = await screen.findByLabelText("Password");
+
+    fireEvent.change(passwordInput, { target: { value: " pass word " } });
+    expect(passwordInput).toHaveValue(" pass word ");
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+
+    await waitFor(() => {
+      expect(checkPasswordMock).toHaveBeenCalledWith("flow-1", " pass word ");
+    });
+  });
+
   it("matches the Create-a-folder dialog shell on the phone step", () => {
     const ref = captureCreateFolderDialogClasses();
     renderDialog();
