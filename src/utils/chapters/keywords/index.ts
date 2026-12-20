@@ -5,7 +5,7 @@
  * table edit never has to touch scoring logic and vice versa.
  */
 
-import type { ChapterKind } from "./types";
+import type { ChapterKind } from "../types";
 
 /** Languages the tables cover; the tag ends up in `reason` for debugging. */
 export type ChapterLanguage =
