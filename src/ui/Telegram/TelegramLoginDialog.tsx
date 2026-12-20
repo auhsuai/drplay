@@ -479,6 +479,7 @@ export function TelegramLoginDialog({
 
         {step === "phone" && (
           <form
+            autoComplete="off"
             onSubmit={(event) => {
               void handleRequestCode(event);
             }}
@@ -494,7 +495,9 @@ export function TelegramLoginDialog({
                     id={countryId}
                     type="tel"
                     inputMode="tel"
-                    autoComplete="tel-country-code"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
                     spellCheck={false}
                     value={countryCode}
                     onChange={(event) => {
@@ -531,7 +534,9 @@ export function TelegramLoginDialog({
                   id={phoneId}
                   type="tel"
                   inputMode="tel"
-                  autoComplete="tel-national"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
                   spellCheck={false}
                   value={phoneInput}
                   onChange={(event) => {
@@ -575,6 +580,7 @@ export function TelegramLoginDialog({
 
         {step === "code" && (
           <form
+            autoComplete="off"
             onSubmit={(event) => {
               void handleVerifyCode(event);
             }}
@@ -599,7 +605,9 @@ export function TelegramLoginDialog({
                 id={codeId}
                 type="text"
                 inputMode="numeric"
-                autoComplete="one-time-code"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
                 spellCheck={false}
                 maxLength={codeLength ?? undefined}
                 value={code}

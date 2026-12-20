@@ -159,7 +159,11 @@ function expectMatchCreateFolderDialog(
   const inputs = Array.from(panel.querySelectorAll("input"));
   expect(inputs.length).toBeGreaterThan(0);
   for (const input of inputs) {
-    if (input.getAttribute("autocomplete") === "tel-country-code") {
+    if (
+      input.parentElement?.querySelector(
+        '[data-testid="telegram-country-flag"]',
+      )
+    ) {
       // Country-code input reserves right padding for the embedded flag.
       expect(input.className).toBe(`${ref.input} pr-11`);
     } else {
@@ -310,6 +314,65 @@ describe("TelegramLoginDialog", () => {
     expect(screen.getByLabelText("Password").getAttribute("spellcheck")).toBe(
       "false",
     );
+  });
+
+  it("disables autofill suggestions on the country code and phone inputs", () => {
+    renderDialog();
+    const country = screen.getByLabelText("Country code");
+    const phone = screen.getByLabelText("Phone number");
+    const form = phone.closest("form");
+    expect(form).toHaveAttribute("autocomplete", "off");
+    for (const input of [country, phone]) {
+      expect(input).toHaveAttribute("autocomplete", "off");
+      expect(input).toHaveAttribute("autocorrect", "off");
+      expect(input).toHaveAttribute("autocapitalize", "off");
+      expect(input).toHaveAttribute("spellcheck", "false");
+      expect(input.getAttribute("autocomplete")).not.toMatch(
+        /^(tel-country-code|tel-national)$/,
+      );
+    }
+  });
+
+  it("disables autofill and OTP hints on the login code input", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    renderDialog();
+    await submitPhone();
+
+    const codeInput = screen.getByLabelText("Login code");
+    expect(codeInput).toHaveAttribute("inputmode", "numeric");
+    expect(codeInput).toHaveAttribute("autocomplete", "off");
+    expect(codeInput).toHaveAttribute("autocorrect", "off");
+    expect(codeInput).toHaveAttribute("autocapitalize", "off");
+    expect(codeInput).toHaveAttribute("spellcheck", "false");
+    expect(codeInput).not.toHaveAttribute("autocomplete", "one-time-code");
+    expect(codeInput.closest("form")).toHaveAttribute("autocomplete", "off");
+  });
+
+  it("keeps current-password autocomplete on 2FA and no phone or code hints", async () => {
+    requestCodeMock.mockResolvedValueOnce(meta());
+    signInMock.mockResolvedValueOnce({
+      status: "password_required",
+      hint: null,
+    });
+    renderDialog();
+    await submitPhone();
+
+    fireEvent.change(screen.getByLabelText("Login code"), {
+      target: { value: "12345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    const passwordInput = await screen.findByLabelText("Password");
+    expect(passwordInput).toHaveAttribute("type", "password");
+    expect(passwordInput).toHaveAttribute("autocomplete", "current-password");
+    expect(passwordInput.closest("form")).not.toHaveAttribute(
+      "autocomplete",
+      "on",
+    );
+    for (const input of screen.getByRole("dialog").querySelectorAll("input")) {
+      expect(input.getAttribute("autocomplete")).not.toMatch(
+        /^(tel-country-code|tel-national|one-time-code)$/,
+      );
+    }
   });
 
   it("shows the 2FA hint and completes the password step", async () => {
