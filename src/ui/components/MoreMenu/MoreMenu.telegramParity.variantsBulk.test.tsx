@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -11,8 +10,15 @@ import {
 } from "@testing-library/react";
 import { MoreMenu } from "../MoreMenu";
 import en from "../../../locales/en/translation.json";
-import type { DriveItem, Track } from "../../../types";
-import { useAuthStore } from "../../../store/authStore";
+import {
+  makeTrack,
+  makeDriveItem,
+  openTrigger,
+  menuEl,
+  menuItemNames,
+  setGoogleConnected,
+  TG_MENU_ITEM_NAMES,
+} from "./testUtils";
 
 const mocks = vi.hoisted(() => ({
   driveApi: { deleteFile: vi.fn(), moveFile: vi.fn() },
@@ -136,72 +142,6 @@ vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
   MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
 }));
 
-function makeTrack(over: Partial<Track> = {}): Track {
-  return {
-    id: "-1001:7",
-    title: "TG Song",
-    artist: "Artist",
-    streamUrl: "",
-    source: "telegram",
-    size: 2048,
-    originalName: "tg.flac",
-    parentId: "telegram--1001",
-    parentName: "TG Root",
-    ...over,
-  };
-}
-
-function makeDriveItem(over: Partial<DriveItem> = {}): DriveItem {
-  return {
-    id: "-1001:7",
-    title: "TG Song",
-    isFolder: false,
-    size: 2048,
-    parentId: "telegram--1001",
-    sourceKind: "telegram",
-    capabilities: {
-      canDownload: true,
-      canEdit: false,
-      canAddChildren: false,
-      canDelete: false,
-    },
-    trackInfo: makeTrack(),
-    ...over,
-  };
-}
-
-function openTrigger(): void {
-  const trigger = document.querySelector<HTMLButtonElement>(
-    'button[aria-haspopup="menu"]',
-  );
-  if (!trigger) throw new Error("expected menu trigger");
-  fireEvent.click(trigger);
-}
-
-function menuEl(): HTMLElement {
-  const menu = document.body.querySelector('[role="menu"]');
-  if (!menu) throw new Error("expected open menu");
-  return menu as HTMLElement;
-}
-
-function menuItemNames(): string[] {
-  return within(menuEl())
-    .getAllByRole("menuitem")
-    .map((b) => b.textContent?.trim() ?? "");
-}
-
-function setGoogleConnected(connected: boolean): void {
-  act(() => {
-    useAuthStore.setState({
-      googleConnected: connected,
-      accessToken: connected ? "google-tok" : null,
-      googleProfile: connected
-        ? { name: "G", email: "g@example.com", picture: "" }
-        : null,
-    });
-  });
-}
-
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.picker.props = null;
@@ -215,183 +155,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   setGoogleConnected(false);
-});
-
-const TG_MENU_ITEM_NAMES = {
-  addQueue: en.menu.add_to_queue,
-  addPlaylist: en.menu.add_to_playlist,
-  copyLink: en.menu.copy_link,
-  copyTo: en.menu.copy_to,
-  download: en.menu.download,
-  pin: en.pin_to_top,
-  select: en.menu.select_multiple,
-  skip: en.skip_segments.menu_open,
-  navigate: en.menu.navigate,
-  removePlaylist: en.remove_from_playlist,
-  removeQueue: en.queue.remove_from_queue,
-} as const;
-
-describe("MoreMenu Telegram parity — default row menu", () => {
-  it("offers select/copy-link/copy-to/skip/pin/queue/download for a public Telegram channel and hides move/delete", () => {
-    render(
-      <MoreMenu
-        variant="default"
-        track={makeTrack({ telegramUsername: "music_ch" })}
-        driveItem={makeDriveItem({
-          trackInfo: makeTrack({ telegramUsername: "music_ch" }),
-        })}
-        token="google-tok"
-      />,
-    );
-    openTrigger();
-
-    expect(menuItemNames().sort()).toEqual(
-      [
-        TG_MENU_ITEM_NAMES.select,
-        TG_MENU_ITEM_NAMES.addQueue,
-        TG_MENU_ITEM_NAMES.addPlaylist,
-        TG_MENU_ITEM_NAMES.download,
-        TG_MENU_ITEM_NAMES.skip,
-        TG_MENU_ITEM_NAMES.copyLink,
-        TG_MENU_ITEM_NAMES.copyTo,
-        TG_MENU_ITEM_NAMES.pin,
-      ].sort(),
-    );
-    expect(
-      within(menuEl()).queryByRole("menuitem", { name: en.drive.move_to }),
-    ).toBeNull();
-    expect(
-      within(menuEl()).queryByRole("menuitem", { name: en.drive.delete }),
-    ).toBeNull();
-  });
-
-  it("hides Copy link when no username exists and Copy to… when Google is disconnected", () => {
-    setGoogleConnected(false);
-    render(
-      <MoreMenu
-        variant="default"
-        track={makeTrack()}
-        driveItem={makeDriveItem({ trackInfo: makeTrack() })}
-        token={null}
-      />,
-    );
-    openTrigger();
-
-    expect(menuItemNames().sort()).toEqual(
-      [
-        TG_MENU_ITEM_NAMES.select,
-        TG_MENU_ITEM_NAMES.addQueue,
-        TG_MENU_ITEM_NAMES.addPlaylist,
-        TG_MENU_ITEM_NAMES.download,
-        TG_MENU_ITEM_NAMES.skip,
-        TG_MENU_ITEM_NAMES.pin,
-      ].sort(),
-    );
-  });
-
-  it("Copy to… opens the Drive folder picker at the Drive root and enqueues copies for the picked folder", () => {
-    const track = makeTrack({ telegramUsername: "music_ch" });
-    render(
-      <MoreMenu
-        variant="default"
-        track={track}
-        driveItem={makeDriveItem({ trackInfo: track })}
-        token="google-tok"
-      />,
-    );
-    openTrigger();
-    fireEvent.click(
-      within(menuEl()).getByRole("menuitem", { name: en.menu.copy_to }),
-    );
-
-    expect(mocks.picker.props?.token).toBe("google-tok");
-    expect(mocks.picker.props?.startAtDriveRoot).toBe(true);
-    expect(mocks.picker.props?.searchModesEnabled).toBe(true);
-
-    const choose = document.querySelector('[data-testid="copy-picker-choose"]');
-    if (!choose) throw new Error("expected copy picker");
-    fireEvent.click(choose);
-
-    expect(mocks.enqueueTelegramCopyTracks).toHaveBeenCalledWith(
-      [
-        expect.objectContaining({
-          peerId: "-1001",
-          messageId: 7,
-          fileName: "tg.flac",
-          totalSize: 2048,
-        }),
-      ],
-      "dest-google",
-    );
-  });
-
-  it("Show file location dispatches locate-file with the Telegram track identity", () => {
-    const spy = vi.fn();
-    window.addEventListener("locate-file", spy);
-    render(
-      <MoreMenu
-        variant="default"
-        track={makeTrack({ telegramUsername: "music_ch" })}
-        driveItem={makeDriveItem({
-          trackInfo: makeTrack({ telegramUsername: "music_ch" }),
-        })}
-        token="google-tok"
-      />,
-    );
-    openTrigger();
-
-    // Default row menu has no locate row; the shared MoreMenu handler is
-    // exercised through the queue variant below. Assert skip here.
-    fireEvent.click(
-      within(menuEl()).getByRole("menuitem", {
-        name: en.skip_segments.menu_open,
-      }),
-    );
-    expect(mocks.emitPlayerUi).toHaveBeenCalledWith("skip-segments", {
-      scope: { kind: "file", trackId: "-1001:7" },
-    });
-    window.removeEventListener("locate-file", spy);
-  });
-
-  it("Pin to top pins the Telegram track id locally", async () => {
-    render(
-      <MoreMenu
-        variant="default"
-        track={makeTrack({ telegramUsername: "music_ch" })}
-        driveItem={makeDriveItem({
-          trackInfo: makeTrack({ telegramUsername: "music_ch" }),
-        })}
-        token="google-tok"
-      />,
-    );
-    openTrigger();
-    fireEvent.click(
-      within(menuEl()).getByRole("menuitem", { name: en.pin_to_top }),
-    );
-    await waitFor(() => {
-      expect(mocks.pinItem).toHaveBeenCalledWith("-1001:7");
-    });
-  });
-
-  it("Select multiple items calls onSelectMultiple for Telegram", () => {
-    const onSelectMultiple = vi.fn();
-    render(
-      <MoreMenu
-        variant="default"
-        track={makeTrack({ telegramUsername: "music_ch" })}
-        driveItem={makeDriveItem({
-          trackInfo: makeTrack({ telegramUsername: "music_ch" }),
-        })}
-        token="google-tok"
-        onSelectMultiple={onSelectMultiple}
-      />,
-    );
-    openTrigger();
-    fireEvent.click(
-      within(menuEl()).getByRole("menuitem", { name: en.menu.select_multiple }),
-    );
-    expect(onSelectMultiple).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe("MoreMenu Telegram parity — playerbar / playlist / recent / queue variants", () => {
