@@ -72,86 +72,101 @@ export function useSources({
   setSources,
   setLoadMetrics,
 }: UseSourcesInput) {
-  const prioritizeDownloadsAt = useCallback((timelineFrame: number) => {
-    if (!projectReadyRef.current) return;
-    const currentEdl = edlRef.current;
-    const seen = new Set<string>();
-    for (const track of currentEdl.tracks) {
-      if (!track.format) continue;
-      const clip = currentEdl.clips.find((c) => c.trackId === track.id);
-      if (!clip?.sourceId || seen.has(clip.sourceId)) continue;
-      seen.add(clip.sourceId);
-      const sourceFrame = Math.max(
-        0,
-        Math.round(
-          ((timelineFrame -
-            Number(clip.startFrame) +
-            Number(clip.offsetFrames)) *
-            track.format.sampleRate) /
-            currentEdl.sampleRate,
-        ),
-      );
-      void chunkForFrame(clip.sourceId, sourceFrame)
-        .then((chunkIndex) => {
-          for (const session of sessionsRef.current) {
-            if (session.meta.fileId === clip.sourceId) {
-              session.prioritizeChunk(chunkIndex);
-              session.prioritizeChunk(chunkIndex + 1);
+  const prioritizeDownloadsAt = useCallback(
+    (timelineFrame: number) => {
+      if (!projectReadyRef.current) return;
+      const currentEdl = edlRef.current;
+      const seen = new Set<string>();
+      for (const track of currentEdl.tracks) {
+        if (!track.format) continue;
+        const clip = currentEdl.clips.find((c) => c.trackId === track.id);
+        if (!clip?.sourceId || seen.has(clip.sourceId)) continue;
+        seen.add(clip.sourceId);
+        const sourceFrame = Math.max(
+          0,
+          Math.round(
+            ((timelineFrame -
+              Number(clip.startFrame) +
+              Number(clip.offsetFrames)) *
+              track.format.sampleRate) /
+              currentEdl.sampleRate,
+          ),
+        );
+        void chunkForFrame(clip.sourceId, sourceFrame)
+          .then((chunkIndex) => {
+            for (const session of sessionsRef.current) {
+              if (session.meta.fileId === clip.sourceId) {
+                session.prioritizeChunk(chunkIndex);
+                session.prioritizeChunk(chunkIndex + 1);
+              }
             }
-          }
-        })
-        .catch(() => undefined);
-    }
-  }, []);
+          })
+          .catch(() => undefined);
+      }
+    },
+    [edlRef, projectReadyRef, sessionsRef],
+  );
 
-  const schedulePeakBuild = useCallback((sourceId: string): void => {
-    const schedule = (id: string): void => {
-      if (buildBusyRef.current.has(id)) return;
-      buildBusyRef.current.add(id);
-      void (async () => {
-        try {
-          while (!loadAbortRef.current?.signal.aborted) {
-            const queue = buildQueueRef.current.get(id) ?? [];
-            if (queue.length === 0) break;
-            const batch = queue.splice(0, PEAK_BUILD_BATCH);
-            buildQueueRef.current.set(id, queue);
-            const progress = await buildPeaksStep(id, batch);
-            setWaveformVersion((v) => v + 1);
-            if (progress.fullyReady) {
-              waveformDoneRef.current.add(id);
+  const schedulePeakBuild = useCallback(
+    (sourceId: string): void => {
+      const schedule = (id: string): void => {
+        if (buildBusyRef.current.has(id)) return;
+        buildBusyRef.current.add(id);
+        void (async () => {
+          try {
+            while (!loadAbortRef.current?.signal.aborted) {
+              const queue = buildQueueRef.current.get(id) ?? [];
+              if (queue.length === 0) break;
+              const batch = queue.splice(0, PEAK_BUILD_BATCH);
+              buildQueueRef.current.set(id, queue);
+              const progress = await buildPeaksStep(id, batch);
+              setWaveformVersion((v) => v + 1);
+              if (progress.fullyReady) {
+                waveformDoneRef.current.add(id);
+              }
+            }
+          } catch (err) {
+            void captureError({
+              level: "warn",
+              source: "audioEditorWaveform",
+              message: `peaks-build-failed: ${errorMessage(err)}`,
+            });
+          } finally {
+            buildBusyRef.current.delete(id);
+            const remaining = buildQueueRef.current.get(id) ?? [];
+            if (remaining.length > 0 && !loadAbortRef.current?.signal.aborted) {
+              schedule(id);
             }
           }
-        } catch (err) {
-          void captureError({
-            level: "warn",
-            source: "audioEditorWaveform",
-            message: `peaks-build-failed: ${errorMessage(err)}`,
-          });
-        } finally {
-          buildBusyRef.current.delete(id);
-          const remaining = buildQueueRef.current.get(id) ?? [];
-          if (remaining.length > 0 && !loadAbortRef.current?.signal.aborted) {
-            schedule(id);
+          const expectedSources = Object.keys(sourcesRef.current);
+          if (
+            expectedSources.length > 0 &&
+            expectedSources.every((sid) => waveformDoneRef.current.has(sid))
+          ) {
+            const elapsed = Math.round(
+              performance.now() - waveformStartAtRef.current,
+            );
+            setLoadMetrics((prev) =>
+              prev.waveformReadyMs === undefined
+                ? { ...prev, waveformReadyMs: elapsed }
+                : prev,
+            );
           }
-        }
-        const expectedSources = Object.keys(sourcesRef.current);
-        if (
-          expectedSources.length > 0 &&
-          expectedSources.every((sid) => waveformDoneRef.current.has(sid))
-        ) {
-          const elapsed = Math.round(
-            performance.now() - waveformStartAtRef.current,
-          );
-          setLoadMetrics((prev) =>
-            prev.waveformReadyMs === undefined
-              ? { ...prev, waveformReadyMs: elapsed }
-              : prev,
-          );
-        }
-      })();
-    };
-    schedule(sourceId);
-  }, []);
+        })();
+      };
+      schedule(sourceId);
+    },
+    [
+      buildBusyRef,
+      buildQueueRef,
+      loadAbortRef,
+      setLoadMetrics,
+      setWaveformVersion,
+      sourcesRef,
+      waveformDoneRef,
+      waveformStartAtRef,
+    ],
+  );
 
   const restoreSource = useCallback(
     async (
@@ -250,7 +265,17 @@ export function useSources({
         restoringSourcesRef.current.delete(sourceId);
       }
     },
-    [resolveAccessToken, schedulePeakBuild],
+    [
+      resolveAccessToken,
+      schedulePeakBuild,
+      buildQueueRef,
+      lastSourceRefsKeyRef,
+      restoringSourcesRef,
+      sessionsRef,
+      setSources,
+      setWaveformVersion,
+      sourcesRef,
+    ],
   );
 
   // Serialize ref sync calls so rapid edits arrive at the backend in order.
@@ -280,7 +305,7 @@ export function useSources({
       sourceRefsChainRef.current = next;
       return next;
     },
-    [restoreSource],
+    [restoreSource, sourceMetasRef, sourceRefsChainRef],
   );
 
   return {

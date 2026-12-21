@@ -549,13 +549,56 @@ export function useProjectRestore({
     resolveAccessToken,
     maybeShowRetentionNotice,
     schedulePeakBuild,
+    activeProjectRef,
+    autosaveReadyRef,
+    buildBusyRef,
+    buildQueueRef,
+    clipboardRef,
+    editorSettingsRef,
+    edlRef,
+    enginePollRef,
+    episodeNumberRef,
+    exportBaselineRef,
+    lastSourceRefsKeyRef,
+    loadAbortRef,
+    playheadRef,
+    projectReadyRef,
+    reimportBlockingRef,
+    reimportRunRef,
+    restoringProjectRef,
+    restoringSourcesRef,
+    selectionRef,
+    sessionsRef,
+    setAutosaveReady,
+    setCurrentEpisode,
+    setEdl,
+    setIsPlaying,
+    setLoadingStatus,
+    setPitchSpeedTarget,
+    setPlayheadFrame,
+    setProjectError,
+    setProjectReady,
+    setReimportState,
+    setRenameTarget,
+    setResampleTrackTarget,
+    setSelection,
+    setSources,
+    setSplitToolActive,
+    setTrackRenameTarget,
+    setView,
+    setWaveformVersion,
+    sourceMetasRef,
+    sourcesRef,
+    viewRef,
+    waveformDoneRef,
+    waveformStartAtRef,
   ]);
 
   useEffect(() => {
     if (restoreStartedRef.current) return;
     restoreStartedRef.current = true;
     void restoreSavedProject();
-  }, [restoreSavedProject]);
+  }, [restoreSavedProject, restoreStartedRef]);
 
   const persistProject = useCallback(async (): Promise<void> => {
     if (reimportBlockingRef.current || !activeProjectRef.current) return;
@@ -580,7 +623,16 @@ export function useProjectRestore({
         }
       });
     await autosaveChainRef.current;
-  }, []);
+  }, [
+    activeProjectRef,
+    autosaveChainRef,
+    edlRef,
+    episodeNumberRef,
+    playheadRef,
+    reimportBlockingRef,
+    selectionRef,
+    viewRef,
+  ]);
 
   useEffect(() => {
     if (!autosaveReady) return;

@@ -78,7 +78,7 @@ export function useEngine({
       return BigInt(Math.max(0, Math.min(poll.endFrame, Math.round(frame))));
     }
     return playheadRef.current;
-  }, []);
+  }, [enginePollRef, playheadRef, projectReadyRef]);
 
   const pauseRealPlayback = useCallback(async () => {
     const current = getPlayheadFrame();
@@ -96,7 +96,14 @@ export function useEngine({
         message: `pause-failed: ${errorMessage(err)}`,
       });
     }
-  }, [getPlayheadFrame]);
+  }, [
+    getPlayheadFrame,
+    enginePollRef,
+    playheadRef,
+    setIsPlaying,
+    setPlayheadFrame,
+    setTrackLevelsDb,
+  ]);
 
   const startRealPlayback = useCallback(async () => {
     const currentEdl = edlRef.current;
@@ -130,7 +137,15 @@ export function useEngine({
       });
       showErrorToast("Cannot start audio playback");
     }
-  }, [prioritizeDownloadsAt]);
+  }, [
+    prioritizeDownloadsAt,
+    edlRef,
+    enginePollRef,
+    playheadRef,
+    selectionRef,
+    setIsPlaying,
+    setTrackLevelsDb,
+  ]);
 
   const togglePlayback = useCallback(() => {
     if (reimportBlockingRef.current) return;
@@ -143,7 +158,14 @@ export function useEngine({
     } else {
       void startRealPlayback();
     }
-  }, [pauseRealPlayback, startRealPlayback]);
+  }, [
+    pauseRealPlayback,
+    startRealPlayback,
+    isPlayingRef,
+    projectReadyRef,
+    reimportBlockingRef,
+    setIsPlaying,
+  ]);
 
   const handleSeek = useCallback(
     (frame: Frame) => {
@@ -180,7 +202,17 @@ export function useEngine({
         void decodeChunk(sourceId, chunkIndex).catch(() => undefined);
       }
     },
-    [prioritizeDownloadsAt],
+    [
+      prioritizeDownloadsAt,
+      edlRef,
+      enginePollRef,
+      isPlayingRef,
+      playheadRef,
+      projectReadyRef,
+      reimportBlockingRef,
+      setPlayheadFrame,
+      sourcesRef,
+    ],
   );
 
   // Engine state polling (5 Hz) while playing; RAF interpolates between samples.
@@ -238,7 +270,16 @@ export function useEngine({
       clearTimeout(timeoutId);
       if (intervalId !== undefined) clearInterval(intervalId);
     };
-  }, [projectReady, isPlaying]);
+  }, [
+    projectReady,
+    isPlaying,
+    edlRef,
+    enginePollRef,
+    playheadRef,
+    setIsPlaying,
+    setPlayheadFrame,
+    setTrackLevelsDb,
+  ]);
 
   // Push volume/mute/solo/channel changes to the engine at block boundaries.
   const tracksSignature = JSON.stringify(
@@ -261,7 +302,7 @@ export function useEngine({
         });
       },
     );
-  }, [tracksSignature, projectReady]);
+  }, [tracksSignature, projectReady, edlRef]);
 
   // Reconfigure the engine when clip edits change the EDL geometry/pitch.
   const clipsSignature = JSON.stringify({
@@ -289,7 +330,7 @@ export function useEngine({
         });
       },
     );
-  }, [clipsSignature, projectReady]);
+  }, [clipsSignature, projectReady, edlRef]);
 
   return {
     getPlayheadFrame,

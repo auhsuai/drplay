@@ -462,18 +462,19 @@ export function useAudioEditorScreen({
   }, [edl, queueSourceRefsSync, sources]);
 
   // Stop audio and release engine/PCM/threads when leaving the editor.
-  useEffect(() => {
-    return () => {
-      if (autosaveReadyRef.current && activeProjectRef.current) {
-        void persistProject();
-      }
-      loadAbortRef.current?.abort();
-      for (const session of sessionsRef.current) session.cancel();
-      void disposeEditor(
-        resolveWorkspaceRetentionSeconds(editorSettingsRef.current),
-      ).catch(() => undefined);
-    };
+  // Reads latest ref values at unmount time, so the cleanup stays a stable callback.
+  const cleanupEditor = useCallback(() => {
+    if (autosaveReadyRef.current && activeProjectRef.current) {
+      void persistProject();
+    }
+    loadAbortRef.current?.abort();
+    for (const session of sessionsRef.current) session.cancel();
+    void disposeEditor(
+      resolveWorkspaceRetentionSeconds(editorSettingsRef.current),
+    ).catch(() => undefined);
   }, [persistProject]);
+
+  useEffect(() => cleanupEditor, [cleanupEditor]);
 
   const {
     handleViewportWidthChange,
