@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { DRIVE_RESOURCE_KEYS_HEADER, type DriveFolderItem } from "./driveApi";
+import { type DriveFolderItem } from "./driveApi";
 import { searchFolders, listFolderChildren } from "./drivePagination";
 import { fetchWithAuth } from "./apiClient";
 import { makeResponse, makeJsonResponse } from "./driveApi.testUtils";
@@ -78,28 +78,6 @@ describe("searchFolders / listFolderChildren pagination (Bug 1c)", () => {
     expect(mockedFetch).toHaveBeenCalledTimes(3);
     expect(urls[1]).toContain("pageToken=tok2");
     expect(urls[2]).toContain("pageToken=tok3");
-  });
-
-  it("listFolderChildren sends X-Goog-Drive-Resource-Keys for a shared folder resourceKey", async () => {
-    captureUrls([{ files: [] }]);
-
-    await listFolderChildren("tok", "shared-folder", undefined, "rk-1");
-
-    const options = mockedFetch.mock.calls[0]?.[1] as
-      { headers?: Record<string, string> } | undefined;
-    expect(options?.headers?.[DRIVE_RESOURCE_KEYS_HEADER]).toBe(
-      "shared-folder/rk-1",
-    );
-  });
-
-  it("listFolderChildren omits the resource-key header when no resourceKey is given", async () => {
-    captureUrls([{ files: [] }]);
-
-    await listFolderChildren("tok", "personal-folder");
-
-    const options = mockedFetch.mock.calls[0]?.[1] as
-      { headers?: Record<string, string> } | undefined;
-    expect(options?.headers?.[DRIVE_RESOURCE_KEYS_HEADER]).toBeUndefined();
   });
 
   it("searchFolders returns a single page when no nextPageToken is present", async () => {

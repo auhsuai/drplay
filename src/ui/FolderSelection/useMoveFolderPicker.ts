@@ -38,6 +38,7 @@ export function useMoveFolderPicker({
     initialFolderHistory,
     allowEscapeRoot,
     resolvedAppRoot,
+    ownDriveOnly: true,
   });
 
   const {

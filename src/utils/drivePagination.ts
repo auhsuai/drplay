@@ -1,9 +1,5 @@
-import { driveFetch, FOLDER_MIME, withDriveResourceKeys } from "./driveApi";
-import type {
-  DriveFileItem,
-  DriveFolderItem,
-  DriveResourceKeyRef,
-} from "./driveApi";
+import { driveFetch, FOLDER_MIME } from "./driveApi";
+import type { DriveFileItem, DriveFolderItem } from "./driveApi";
 import { authHeaders, DRIVE_FILES_URL } from "./driveFiles";
 import { PAGINATION_PAGE_SIZE } from "./driveConstants";
 import { getFolderMediaQuery, getFolderVideoQuery } from "./audioQuery";
@@ -29,7 +25,6 @@ async function fetchAllPages<T>(
   failureLabel: string,
   signal?: AbortSignal,
   orderBy: string = "name",
-  resourceRefs: readonly DriveResourceKeyRef[] = [],
 ): Promise<T[]> {
   const baseUrl = `${DRIVE_FILES_URL}?q=${encodeURIComponent(query)}&fields=${fields}&orderBy=${orderBy}&pageSize=${String(PAGINATION_PAGE_SIZE)}`;
   const all: T[] = [];
@@ -40,7 +35,7 @@ async function fetchAllPages<T>(
       ? `${baseUrl}&pageToken=${encodeURIComponent(pageToken)}`
       : baseUrl;
     const response = await driveFetch(url, {
-      headers: withDriveResourceKeys(authHeaders(token), resourceRefs),
+      headers: authHeaders(token),
       ...(signal ? { signal } : {}),
     });
     if (!response.ok) {
@@ -70,7 +65,6 @@ async function fetchAllFolderPages(
   fields: string,
   failureLabel: string,
   signal?: AbortSignal,
-  resourceRefs: readonly DriveResourceKeyRef[] = [],
 ): Promise<DriveFolderItem[]> {
   return fetchAllPages<DriveFolderItem>(
     token,
@@ -78,8 +72,6 @@ async function fetchAllFolderPages(
     fields,
     failureLabel,
     signal,
-    "name",
-    resourceRefs,
   );
 }
 
@@ -104,21 +96,14 @@ export async function listFolderChildren(
   token: string,
   folderId: string,
   signal?: AbortSignal,
-  resourceKey?: string,
 ): Promise<DriveFolderItem[]> {
   const q = `'${folderId}' in parents and trashed=false and mimeType='${FOLDER_MIME}'`;
-  // Link-shared folders need their resourceKey echoed in the Drive header
-  // (same contract normal browsing uses via withDriveResourceKeys), otherwise
-  // files.list answers 404 for a folder the app can actually browse.
-  const resourceRefs: DriveResourceKeyRef[] =
-    resourceKey !== undefined ? [{ id: folderId, resourceKey }] : [];
   return fetchAllFolderPages(
     token,
     q,
     "nextPageToken,files(id,name)",
     "list folder children",
     signal,
-    resourceRefs,
   );
 }
 

@@ -6,6 +6,7 @@ import type { SearchQueryContext } from "../../hooks/useSearchWorker";
 import { useDriveRemoteSearch } from "../../hooks/useDriveRemoteSearch";
 import { mergeSearchHits } from "../../search/mergeSearchHits";
 import { useDriveStore } from "../../store/driveStore";
+import { rootSource } from "../../utils/rootFolders";
 import { useActiveAccountId } from "../../utils/activeAccount";
 import { getValidToken } from "../../utils/apiClient";
 import { showErrorToast } from "../../utils/simpleToast";
@@ -22,6 +23,28 @@ import { useFolderSearchShortcut } from "./useFolderSearchShortcut";
 const FOLDER_SEARCH_LIMIT = 500;
 
 const SEARCH_SORT = { field: "relevance", dir: "desc" } as const;
+
+interface MoveSearchHitLike {
+  id: string;
+  parentId?: string | undefined;
+  sourceKind?: string | undefined;
+  source?: string | undefined;
+}
+
+// Move destinations are own Google Drive folders only: shared/Telegram roots
+// and any hit attributed to them must never appear in the picker results.
+function isOwnDriveHit(
+  hit: MoveSearchHitLike,
+  nonOwnRootIds: ReadonlySet<string>,
+): boolean {
+  const source = hit.sourceKind ?? hit.source;
+  if (source === "shared" || source === "telegram") return false;
+  if (nonOwnRootIds.has(hit.id)) return false;
+  if (hit.parentId !== undefined && nonOwnRootIds.has(hit.parentId)) {
+    return false;
+  }
+  return true;
+}
 
 export interface FolderMoveSearchState {
   searchQuery: string;
@@ -55,8 +78,21 @@ export function useFolderMoveSearch({
   // Same reactive owner source as useDriveSearch/useDriveExplorer: the auth
   // store is live, localStorage is only the pre-hydration fallback.
   const rootFolders = useDriveStore((state) => state.rootFolders);
+  const ownDriveRoots = useMemo(
+    () => rootFolders.filter((root) => rootSource(root) === "google"),
+    [rootFolders],
+  );
   const rootIds = useMemo(
-    () => rootFolders.map((root) => root.id),
+    () => ownDriveRoots.map((root) => root.id),
+    [ownDriveRoots],
+  );
+  const nonOwnRootIds = useMemo(
+    () =>
+      new Set(
+        rootFolders
+          .filter((root) => rootSource(root) !== "google")
+          .map((root) => root.id),
+      ),
     [rootFolders],
   );
   const accountEmail = useActiveAccountId();
@@ -134,12 +170,16 @@ export function useFolderMoveSearch({
   // or consume merged slots). mergeSearchHits keeps local winning on id clashes
   // and applies the shared relevance ordering + cap.
   const localFolderHits = useMemo(
-    () => hits.filter((hit) => hit.isFolder),
-    [hits],
+    () =>
+      hits.filter((hit) => hit.isFolder && isOwnDriveHit(hit, nonOwnRootIds)),
+    [hits, nonOwnRootIds],
   );
   const remoteFolderHits = useMemo(
-    () => remote.hits.filter((hit) => hit.isFolder),
-    [remote.hits],
+    () =>
+      remote.hits.filter(
+        (hit) => hit.isFolder && isOwnDriveHit(hit, nonOwnRootIds),
+      ),
+    [remote.hits, nonOwnRootIds],
   );
   const folderResults = useMemo<FolderItem[]>(() => {
     if (trimmedQuery === "") return folders;

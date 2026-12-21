@@ -11,7 +11,7 @@ import { getActiveAccountId } from "../../utils/activeAccount";
 import { pruneStaleRootRows } from "../../db/pruneRootRows";
 import { isAbortError } from "../../hooks/player/utils";
 import { useDriveStore } from "../../store/driveStore";
-import { rootSource } from "../../utils/rootFolders";
+import { rootSource, type RootFolder } from "../../utils/rootFolders";
 import { parseTelegramTopicFolderId } from "../../utils/telegramTrackMapping";
 import {
   createDriveAncestryLookups,
@@ -44,21 +44,36 @@ function isDriveFolderId(folderId: string): boolean {
   return folderId !== VIRTUAL_ROOT_ID && !isTelegramFolderId(folderId);
 }
 
-function resourceKeyForFolder(folderId: string): string | undefined {
-  return useDriveStore
+function isNonOwnDriveRoot(folderId: string): boolean {
+  const root = useDriveStore
     .getState()
-    .rootFolders.find((entry) => entry.id === folderId)?.resourceKey;
+    .rootFolders.find((entry) => entry.id === folderId);
+  return root !== undefined && rootSource(root) !== "google";
 }
 
-function driveRootFolders(): { id: string; name: string }[] {
-  return useDriveStore
-    .getState()
-    .rootFolders.filter(
-      (root) =>
-        rootSource(root) !== "telegram" &&
-        parseTelegramTopicFolderId(root.id) === null,
-    )
-    .map((root) => ({ id: root.id, name: root.name }));
+// Move dialogs only accept the user's own Google Drive roots/folders (no
+// shared roots, no Telegram roots); non-move pickers (root setup) keep their
+// broader Drive browsing behavior.
+function isAllowedFolderId(folderId: string, ownDriveOnly: boolean): boolean {
+  if (!isDriveFolderId(folderId)) return false;
+  return !ownDriveOnly || !isNonOwnDriveRoot(folderId);
+}
+
+function selectableRootFolders(ownDriveOnly: boolean): RootFolder[] {
+  return useDriveStore.getState().rootFolders.filter((root) => {
+    if (rootSource(root) === "telegram") return false;
+    if (parseTelegramTopicFolderId(root.id) !== null) return false;
+    return !ownDriveOnly || rootSource(root) === "google";
+  });
+}
+
+function driveRootFolders(
+  ownDriveOnly: boolean,
+): { id: string; name: string }[] {
+  return selectableRootFolders(ownDriveOnly).map((root) => ({
+    id: root.id,
+    name: root.name,
+  }));
 }
 
 export function useFolderNavigation({
@@ -68,6 +83,7 @@ export function useFolderNavigation({
   initialFolderHistory,
   allowEscapeRoot,
   resolvedAppRoot,
+  ownDriveOnly = false,
 }: {
   token: string;
   initialFolderId: string;
@@ -75,22 +91,37 @@ export function useFolderNavigation({
   initialFolderHistory: { id: string; name: string }[];
   allowEscapeRoot?: boolean | undefined;
   resolvedAppRoot: string | null;
+  ownDriveOnly?: boolean | undefined;
 }) {
   const { t } = useTranslation();
 
   const usableAppRoot =
-    resolvedAppRoot !== null &&
-    resolvedAppRoot !== VIRTUAL_ROOT_ID &&
-    !isTelegramFolderId(resolvedAppRoot)
+    resolvedAppRoot !== null && isAllowedFolderId(resolvedAppRoot, ownDriveOnly)
       ? resolvedAppRoot
       : null;
   const driveRootFallback = usableAppRoot ?? ROOT_FOLDER_ID;
+  const fallbackRootEntry = useDriveStore
+    .getState()
+    .rootFolders.find((entry) => entry.id === driveRootFallback);
+  const driveRootFallbackName = fallbackRootEntry?.name ?? t("drive.my_drive");
+  const initialHistoryHasDisallowedRoot = initialFolderHistory.some(
+    (item) =>
+      isTelegramFolderId(item.id) ||
+      (ownDriveOnly && isNonOwnDriveRoot(item.id)),
+  );
   const resolveInitialFolderId = (): string => {
     const requested =
       initialFolderId === ROOT_FOLDER_ID && usableAppRoot
         ? usableAppRoot
         : initialFolderId;
-    return isTelegramFolderId(requested) ? driveRootFallback : requested;
+    if (isTelegramFolderId(requested)) return driveRootFallback;
+    if (
+      ownDriveOnly &&
+      (isNonOwnDriveRoot(requested) || initialHistoryHasDisallowedRoot)
+    ) {
+      return driveRootFallback;
+    }
+    return requested;
   };
 
   const [currentFolderId, setCurrentFolderId] = useState(
@@ -112,7 +143,19 @@ export function useFolderNavigation({
   });
   const [folderHistory, setFolderHistory] = useState<
     { id: string; name: string }[]
-  >(() => initialFolderHistory.filter((item) => !isTelegramFolderId(item.id)));
+  >(() => {
+    if (!ownDriveOnly) {
+      return initialFolderHistory.filter(
+        (item) => !isTelegramFolderId(item.id),
+      );
+    }
+    const cutIndex = initialFolderHistory.findIndex(
+      (item) => isTelegramFolderId(item.id) || isNonOwnDriveRoot(item.id),
+    );
+    return cutIndex === -1
+      ? [...initialFolderHistory]
+      : initialFolderHistory.slice(0, cutIndex);
+  });
   const [folders, setFolders] = useState<FolderItem[]>([]);
   // Loading starts TRUE so the first committed frame shows the skeleton —
   // starting false flashed the "no folders" empty state for one frame before
@@ -139,16 +182,16 @@ export function useFolderNavigation({
     setFolders([]);
     try {
       if (folderId === VIRTUAL_ROOT_ID) {
-        // Synthetic "Root Folders" node: show configured Drive roots locally,
-        // never query Dexie or Drive with the sentinel id.
-        setFolders(driveRootFolders());
+        // Synthetic "Root Folders" node: show eligible configured roots
+        // locally, never query Dexie or Drive with the sentinel id.
+        setFolders(driveRootFolders(ownDriveOnly));
         return;
       }
-      if (!isDriveFolderId(folderId)) {
+      if (!isAllowedFolderId(folderId, ownDriveOnly)) {
         void captureError({
           level: "warn",
           source: FOLDER_MODULE,
-          message: `skipped-non-drive-folder-fetch (folderId=${folderId})`,
+          message: `skipped-disallowed-folder-fetch (folderId=${folderId})`,
         });
         return;
       }
@@ -169,16 +212,11 @@ export function useFolderNavigation({
       } else {
         const freshToken = (await getValidToken()) || token;
         if (isAborted(controller)) return;
-        const resourceKey = resourceKeyForFolder(folderId);
-        const files =
-          resourceKey !== undefined
-            ? await listFolderChildren(
-                freshToken,
-                folderId,
-                controller.signal,
-                resourceKey,
-              )
-            : await listFolderChildren(freshToken, folderId, controller.signal);
+        const files = await listFolderChildren(
+          freshToken,
+          folderId,
+          controller.signal,
+        );
         if (isAborted(controller)) return;
         setFolders(files.map((f) => ({ id: f.id, name: f.name })));
         if (folderId === ROOT_FOLDER_ID && !isAborted(controller)) {
@@ -244,11 +282,11 @@ export function useFolderNavigation({
   ) => {
     if (isLoadingRef.current) return;
     if (folderId === currentFolderId) return;
-    if (!isDriveFolderId(folderId)) {
+    if (!isAllowedFolderId(folderId, ownDriveOnly)) {
       void captureError({
         level: "warn",
         source: FOLDER_MODULE,
-        message: `open-non-drive-folder-skipped (folderId=${folderId})`,
+        message: `open-disallowed-folder-skipped (folderId=${folderId})`,
       });
       return;
     }
@@ -273,13 +311,16 @@ export function useFolderNavigation({
     const controller = new AbortController();
     ancestryAbortRef.current = controller;
     void (async () => {
-      const legacyRootId = resolvedAppRoot || ROOT_FOLDER_ID;
+      const legacyRootId = usableAppRoot ?? ROOT_FOLDER_ID;
       const rootLabel = t("drive.my_drive");
+      const ancestryRoots = ownDriveOnly
+        ? selectableRootFolders(true)
+        : useDriveStore.getState().rootFolders;
       try {
         const resolved = await resolveFolderAncestry({
           folderId,
           parentId,
-          rootFolders: useDriveStore.getState().rootFolders,
+          rootFolders: ancestryRoots,
           legacyRootId,
           singleRootLabel: rootLabel,
           lookups: createDriveAncestryLookups(async () => {
@@ -307,11 +348,7 @@ export function useFolderNavigation({
           message: `cross-branch-rebuild-failed (folderId=${folderId} parentId=${parentId}): ${classifyFolderError(e)}`,
         });
         setFolderHistory(
-          folderBoundaryHistory(
-            useDriveStore.getState().rootFolders,
-            legacyRootId,
-            rootLabel,
-          ),
+          folderBoundaryHistory(ancestryRoots, legacyRootId, rootLabel),
         );
         setCurrentFolderId(folderId);
         setCurrentFolderName(folderName);
@@ -324,9 +361,10 @@ export function useFolderNavigation({
     const newHistory = [...folderHistory];
     const prevFolder = newHistory.pop();
     const rawNextId = prevFolder?.id || driveRootFallback;
-    const nextId = isTelegramFolderId(rawNextId)
-      ? driveRootFallback
-      : rawNextId;
+    const isDisallowedNext =
+      isTelegramFolderId(rawNextId) ||
+      (ownDriveOnly && isNonOwnDriveRoot(rawNextId));
+    const nextId = isDisallowedNext ? driveRootFallback : rawNextId;
     if (nextId === currentFolderId) {
       // No-op pop that would not change the folder: aborting the in-flight
       // fetch here would strand the picker on the skeleton, because no
@@ -347,10 +385,7 @@ export function useFolderNavigation({
     if (prevFolder !== undefined && nextId === prevFolder.id) {
       setCurrentFolderName(prevFolder.name || t("drive.my_drive"));
     } else {
-      const root = useDriveStore
-        .getState()
-        .rootFolders.find((entry) => entry.id === nextId);
-      setCurrentFolderName(root?.name ?? t("drive.my_drive"));
+      setCurrentFolderName(driveRootFallbackName);
     }
     return true;
   };
@@ -360,6 +395,7 @@ export function useFolderNavigation({
       currentFolderId === ROOT_FOLDER_ID ||
       currentFolderId === VIRTUAL_ROOT_ID ||
       isTelegramFolderId(currentFolderId) ||
+      (ownDriveOnly && isNonOwnDriveRoot(currentFolderId)) ||
       (!allowEscapeRoot &&
         resolvedAppRoot &&
         currentFolderId === resolvedAppRoot)
@@ -404,6 +440,14 @@ export function useFolderNavigation({
           // handleOpenFolder for good.
           isLoadingRef.current = false;
           setIsLoading(false);
+          return;
+        }
+        if (
+          isTelegramFolderId(fetchedParentId) ||
+          (ownDriveOnly && isNonOwnDriveRoot(fetchedParentId))
+        ) {
+          setCurrentFolderId(ROOT_FOLDER_ID);
+          setCurrentFolderName(t("drive.my_drive"));
           return;
         }
         setCurrentFolderId(fetchedParentId);
@@ -462,18 +506,15 @@ export function useFolderNavigation({
       setIsLoading(true);
       setFolderHistory([]);
       setCurrentFolderId(crumbRootId);
-      setCurrentFolderName(
-        crumbRootId === ROOT_FOLDER_ID
-          ? t("drive.my_drive")
-          : initialFolderName || t("drive.my_drive"),
-      );
+      setCurrentFolderName(driveRootFallbackName);
       return;
     }
     const target = folderHistory[index];
     if (target === undefined) return;
-    const targetId = isTelegramFolderId(target.id)
-      ? driveRootFallback
-      : target.id;
+    const isDisallowedTarget =
+      isTelegramFolderId(target.id) ||
+      (ownDriveOnly && isNonOwnDriveRoot(target.id));
+    const targetId = isDisallowedTarget ? driveRootFallback : target.id;
     if (targetId === currentFolderId) return;
     navSeqRef.current += 1;
     ancestryAbortRef.current?.abort();
@@ -486,7 +527,7 @@ export function useFolderNavigation({
     setFolderHistory((prev) => prev.slice(0, index));
     setCurrentFolderId(targetId);
     setCurrentFolderName(
-      targetId === target.id ? target.name : t("drive.my_drive"),
+      targetId === target.id ? target.name : driveRootFallbackName,
     );
   };
 

@@ -23,10 +23,12 @@ import { FolderSelectionScreen } from "./FolderSelectionScreen";
 import en from "../../locales/en/translation.json";
 import {
   ACCOUNT,
+  FOLDER_MIME,
   IDLE_REMOTE,
   makeFile,
   waitMs,
   renderMove,
+  searchInput,
 } from "./FolderSelectionScreen.moveSearch.testUtils";
 
 const mocks = vi.hoisted(() => ({
@@ -74,6 +76,7 @@ vi.mock("../../utils/errorLog", () => ({ captureError: mocks.captureError }));
 
 describe("FolderSelectionScreen move mode navigation folder ids", () => {
   const ROOT_G = "root-google";
+  const ROOT_G2 = "root-google-2";
   const ROOT_S = "root-shared";
   const ROOT_TG = "telegram--1001";
 
@@ -89,13 +92,23 @@ describe("FolderSelectionScreen move mode navigation folder ids", () => {
     localStorage.setItem(USER_EMAIL_KEY, ACCOUNT);
     await db.files.bulkPut([
       makeFile(ROOT_G, "Root G", { isFolder: true, parentId: "parent" }),
+      makeFile(ROOT_G2, "Root G2", { isFolder: true, parentId: "parent" }),
       makeFile(ROOT_S, "Root S", { isFolder: true, parentId: "parent" }),
       makeFile("movie-g", "Movie", { isFolder: true, parentId: ROOT_G }),
+      makeFile("own-alpha", "Alpha Own", {
+        isFolder: true,
+        parentId: ROOT_G,
+      }),
+      makeFile("shared-alpha", "Alpha Shared", {
+        isFolder: true,
+        parentId: ROOT_S,
+      }),
     ]);
     act(() => {
       useDriveStore.setState({
         rootFolders: [
           { id: ROOT_G, name: "Root G", source: "google" },
+          { id: ROOT_G2, name: "Root G2", source: "google" },
           {
             id: ROOT_S,
             name: "Root S",
@@ -119,19 +132,17 @@ describe("FolderSelectionScreen move mode navigation folder ids", () => {
     resetSearchWorkerState();
   });
 
-  it("clicking the Root Folders breadcrumb lists configured Drive roots without sending the virtual id to Drive", async () => {
+  it("clicking the Root Folders breadcrumb lists only own Google roots without sending the virtual id to Drive", async () => {
     const onSelectFolder = vi.fn();
     mocks.listFolderChildren.mockImplementation(
       (_token: string, folderId: string) => {
-        if (folderId === VIRTUAL_ROOT_ID) {
+        if (folderId === VIRTUAL_ROOT_ID || folderId === ROOT_S) {
           return Promise.reject(
             new Error("Failed to list folder children (404)"),
           );
         }
-        if (folderId === ROOT_S) {
-          return Promise.resolve([
-            { id: "shared-child", name: "Shared Child" },
-          ]);
+        if (folderId === ROOT_G2) {
+          return Promise.resolve([{ id: "own-child", name: "Own Child" }]);
         }
         return Promise.resolve([]);
       },
@@ -151,6 +162,7 @@ describe("FolderSelectionScreen move mode navigation folder ids", () => {
       (call: unknown[]) => call[1],
     );
     expect(listedIds).not.toContain(VIRTUAL_ROOT_ID);
+    expect(listedIds).not.toContain(ROOT_S);
     expect(mocks.captureError).not.toHaveBeenCalledWith(
       expect.objectContaining({
         message: expect.stringContaining(
@@ -159,40 +171,46 @@ describe("FolderSelectionScreen move mode navigation folder ids", () => {
       }),
     );
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
-    // Telegram roots are not Drive destinations and must not be listed.
+    // Move destinations are own Google roots only: shared and Telegram roots
+    // must not be shown or selectable.
+    expect(screen.queryByText("Root S")).toBeNull();
     expect(screen.queryByText("TG Root")).toBeNull();
-    expect(screen.getByRole("button", { name: /Root S/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Root G\b/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Root G2/ })).toBeTruthy();
     // The synthetic virtual node can never be chosen as a move destination.
     const chooseAtVirtualRoot = screen.getByRole<HTMLButtonElement>("button", {
       name: en.folder_selection.choose_folder,
     });
     expect(chooseAtVirtualRoot.disabled).toBe(true);
 
-    // Drilling into a configured root still lists its real children and
-    // returns the same selection shape.
-    fireEvent.click(screen.getByRole("button", { name: /Root S/ }));
+    // Drilling into an own Google root still lists its real children with
+    // the unchanged 3-arg call and returns the same selection shape.
+    fireEvent.click(screen.getByRole("button", { name: /Root G2/ }));
     await waitFor(() => {
       expect(mocks.listFolderChildren).toHaveBeenCalledWith(
         "fresh-token",
-        ROOT_S,
+        ROOT_G2,
         expect.anything(),
-        "rk-shared",
       );
     });
+    const g2Call = mocks.listFolderChildren.mock.calls.find(
+      (call: unknown[]) => call[1] === ROOT_G2,
+    );
+    expect(g2Call).toHaveLength(3);
     await waitMs(20);
-    expect(screen.getByText("Shared Child")).toBeTruthy();
+    expect(screen.getByText("Own Child")).toBeTruthy();
     const choose = screen.getByRole<HTMLButtonElement>("button", {
       name: en.folder_selection.choose_folder,
     });
     expect(choose.disabled).toBe(false);
     fireEvent.click(choose);
-    expect(onSelectFolder).toHaveBeenCalledWith(ROOT_S);
+    expect(onSelectFolder).toHaveBeenCalledWith(ROOT_G2);
   });
 
-  it("Back from a real root to the virtual Root Folders entry never sends the virtual id to Drive", async () => {
+  it("Back from an own Google root to the virtual Root Folders entry shows only own Google roots without sending the virtual id to Drive", async () => {
     mocks.listFolderChildren.mockImplementation(
       (_token: string, folderId: string) => {
-        if (folderId === VIRTUAL_ROOT_ID) {
+        if (folderId === VIRTUAL_ROOT_ID || folderId === ROOT_S) {
           return Promise.reject(
             new Error("Failed to list folder children (404)"),
           );
@@ -214,19 +232,24 @@ describe("FolderSelectionScreen move mode navigation folder ids", () => {
     fireEvent.click(backButton);
     await waitMs(20);
 
-    expect(
-      mocks.listFolderChildren.mock.calls.map((call: unknown[]) => call[1]),
-    ).not.toContain(VIRTUAL_ROOT_ID);
+    const listedIds = mocks.listFolderChildren.mock.calls.map(
+      (call: unknown[]) => call[1],
+    );
+    expect(listedIds).not.toContain(VIRTUAL_ROOT_ID);
+    expect(listedIds).not.toContain(ROOT_S);
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /Root S/ })).toBeTruthy();
+    expect(screen.queryByText("Root S")).toBeNull();
+    expect(screen.queryByText("TG Root")).toBeNull();
+    expect(screen.getByRole("button", { name: /Root G2/ })).toBeTruthy();
   });
 
   it("bulk move picker with a Telegram primary root starts at the Drive root and never lists the Telegram id", async () => {
     writeScopedValue(ROOT_FOLDER_KEY, ROOT_TG, ACCOUNT, "test-root-write");
+    const onSelectFolder = vi.fn();
     render(
       <FolderSelectionScreen
         token="test-token"
-        onSelectFolder={vi.fn()}
+        onSelectFolder={onSelectFolder}
         searchModesEnabled
       />,
     );
@@ -241,15 +264,178 @@ describe("FolderSelectionScreen move mode navigation folder ids", () => {
       mocks.listFolderChildren.mock.calls.map((call: unknown[]) => call[1]),
     ).not.toContain(ROOT_TG);
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
+    const choose = await waitFor(() => {
+      const button = screen.getByRole<HTMLButtonElement>("button", {
+        name: en.folder_selection.choose_folder,
+      });
+      expect(button.disabled).toBe(false);
+      return button;
+    });
+    fireEvent.click(choose);
+    expect(onSelectFolder).toHaveBeenCalledWith(ROOT_FOLDER_ID);
   });
 
-  it("bulk move picker on a shared primary root sends the root resourceKey to listFolderChildren", async () => {
+  it("bulk move picker with a shared primary root starts at the Drive root and cannot select the shared root", async () => {
     writeScopedValue(ROOT_FOLDER_KEY, ROOT_S, ACCOUNT, "test-root-write");
+    const onSelectFolder = vi.fn();
+    render(
+      <FolderSelectionScreen
+        token="test-token"
+        onSelectFolder={onSelectFolder}
+        searchModesEnabled
+      />,
+    );
+    await waitFor(() => {
+      expect(mocks.listFolderChildren).toHaveBeenCalledWith(
+        "fresh-token",
+        ROOT_FOLDER_ID,
+        expect.anything(),
+      );
+    });
+    expect(
+      mocks.listFolderChildren.mock.calls.map((call: unknown[]) => call[1]),
+    ).not.toContain(ROOT_S);
+    expect(mocks.showErrorToast).not.toHaveBeenCalled();
+    const choose = await waitFor(() => {
+      const button = screen.getByRole<HTMLButtonElement>("button", {
+        name: en.folder_selection.choose_folder,
+      });
+      expect(button.disabled).toBe(false);
+      return button;
+    });
+    fireEvent.click(choose);
+    expect(onSelectFolder).toHaveBeenCalledWith(ROOT_FOLDER_ID);
+  });
+
+  it("direct shared root initialFolderId is replaced by the Drive root and cannot be selected", async () => {
+    const onSelectFolder = vi.fn();
+    renderMove({
+      onSelectFolder,
+      initialFolderId: ROOT_S,
+      initialFolderName: "Root S",
+      initialFolderHistory: [],
+    });
+    await waitFor(() => {
+      expect(mocks.listFolderChildren).toHaveBeenCalledWith(
+        "fresh-token",
+        ROOT_FOLDER_ID,
+        expect.anything(),
+      );
+    });
+    expect(
+      mocks.listFolderChildren.mock.calls.map((call: unknown[]) => call[1]),
+    ).not.toContain(ROOT_S);
+    expect(mocks.showErrorToast).not.toHaveBeenCalled();
+    const choose = await waitFor(() => {
+      const button = screen.getByRole<HTMLButtonElement>("button", {
+        name: en.folder_selection.choose_folder,
+      });
+      expect(button.disabled).toBe(false);
+      return button;
+    });
+    fireEvent.click(choose);
+    expect(onSelectFolder).toHaveBeenCalledWith(ROOT_FOLDER_ID);
+  });
+
+  it("a shared root in initialFolderHistory/move path falls back to the Drive root", async () => {
+    renderMove({
+      initialFolderId: "shared-child",
+      initialFolderName: "Shared Child",
+      initialFolderHistory: [
+        { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+        { id: ROOT_S, name: "Root S" },
+      ],
+    });
+    await waitFor(() => {
+      expect(mocks.listFolderChildren).toHaveBeenCalledWith(
+        "fresh-token",
+        ROOT_FOLDER_ID,
+        expect.anything(),
+      );
+    });
+    const listedIds = mocks.listFolderChildren.mock.calls.map(
+      (call: unknown[]) => call[1],
+    );
+    expect(listedIds).not.toContain("shared-child");
+    expect(listedIds).not.toContain(ROOT_S);
+    expect(screen.queryByText("Shared Child")).toBeNull();
+  });
+
+  it("move search excludes shared and Telegram roots and non-own-Drive hits", async () => {
+    mocks.remote.mockReturnValue({
+      hits: [
+        {
+          id: "remote-own",
+          score: 0,
+          name: "Alpha Remote Own",
+          isFolder: true,
+          title: "Alpha Remote Own",
+          artist: null,
+          parentId: ROOT_G,
+          mimeType: FOLDER_MIME,
+          sourceKind: "google",
+        },
+        {
+          id: "remote-shared",
+          score: 0,
+          name: "Alpha Remote Shared",
+          isFolder: true,
+          title: "Alpha Remote Shared",
+          artist: null,
+          parentId: ROOT_S,
+          mimeType: FOLDER_MIME,
+          sourceKind: "shared",
+        },
+        {
+          id: "remote-tg",
+          score: 0,
+          name: "Alpha Remote Telegram",
+          isFolder: true,
+          title: "Alpha Remote Telegram",
+          artist: null,
+          parentId: ROOT_TG,
+          mimeType: FOLDER_MIME,
+          sourceKind: "telegram",
+        },
+      ],
+      status: "success",
+      hiddenCount: 0,
+      incomplete: false,
+    });
+    renderMove({
+      initialFolderId: ROOT_G,
+      initialFolderName: "Root G",
+      initialFolderHistory: [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }],
+    });
+    await waitMs(20);
+
+    fireEvent.change(searchInput(), { target: { value: "alpha" } });
+    await waitMs(300);
+
+    expect(screen.getByText("Alpha Own")).toBeTruthy();
+    expect(screen.getByText("Alpha Remote Own")).toBeTruthy();
+    expect(screen.queryByText("Alpha Shared")).toBeNull();
+    expect(screen.queryByText("Alpha Remote Shared")).toBeNull();
+    expect(screen.queryByText("Alpha Remote Telegram")).toBeNull();
+    const lastRemoteCall =
+      mocks.remote.mock.calls[mocks.remote.mock.calls.length - 1];
+    const options = lastRemoteCall?.[1] as
+      { rootIds?: readonly string[] } | undefined;
+    expect(options?.rootIds).toContain(ROOT_G);
+    expect(options?.rootIds).toContain(ROOT_G2);
+    expect(options?.rootIds).not.toContain(ROOT_S);
+    expect(options?.rootIds).not.toContain(ROOT_TG);
+  });
+
+  it("legacy non-move picker still allows browsing a shared root", async () => {
+    await db.files.clear();
     render(
       <FolderSelectionScreen
         token="test-token"
         onSelectFolder={vi.fn()}
-        searchModesEnabled
+        initialFolderId={ROOT_S}
+        initialFolderName="Root S"
+        initialFolderHistory={[]}
       />,
     );
     await waitFor(() => {
@@ -257,7 +443,6 @@ describe("FolderSelectionScreen move mode navigation folder ids", () => {
         "fresh-token",
         ROOT_S,
         expect.anything(),
-        "rk-shared",
       );
     });
   });

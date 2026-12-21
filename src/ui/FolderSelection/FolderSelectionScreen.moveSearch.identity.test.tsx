@@ -1,14 +1,27 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useDriveStore } from "../../store/driveStore";
 import { db } from "../../db/db";
 import { resetSearchWorkerState } from "../../search/search.worker";
 import { USER_EMAIL_KEY } from "../../utils/storageKeys";
 import { VIRTUAL_ROOT_ID, VIRTUAL_ROOT_NAME } from "../../utils/driveConstants";
 import en from "../../locales/en/translation.json";
-import { ACCOUNT, IDLE_REMOTE, makeFile, waitMs, renderMove, searchInput } from "./FolderSelectionScreen.moveSearch.testUtils";
+import {
+  ACCOUNT,
+  IDLE_REMOTE,
+  makeFile,
+  waitMs,
+  renderMove,
+  searchInput,
+} from "./FolderSelectionScreen.moveSearch.testUtils";
 
 const mocks = vi.hoisted(() => ({
   listFolderChildren: vi.fn(),
@@ -82,7 +95,7 @@ describe("FolderSelectionScreen Move search folder identity", () => {
       useDriveStore.setState({
         rootFolders: [
           { id: ROOT_G, name: "Root G", source: "google" },
-          { id: ROOT_S, name: "Root S", source: "shared" },
+          { id: ROOT_S, name: "Root S", source: "google" },
         ],
       });
     });
