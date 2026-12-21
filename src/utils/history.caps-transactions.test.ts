@@ -1,0 +1,422 @@
+// @vitest-environment jsdom
+import "fake-indexeddb/auto";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { db } from "../db/db";
+import type { RecentTrackRow, PlayCountRow, FolderVisitRow } from "../db/db";
+import { recordPlay, getRecentlyPlayed, getHeavyRotation, recordFolderVisit, getMostVisitedFolders } from "./history";
+import * as errorLog from "./errorLog";
+import { TRACK, setUser, clearAll } from "./testUtils";
+
+describe("history (Dexie-backed)", () => {
+  beforeEach(async () => {
+      setUser(null);
+      await clearAll();
+    });
+
+  afterEach(async () => {
+      await clearAll();
+    });
+
+  afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+  function tableWhereFailsOnce<T extends object>(table: T): T {
+      return new Proxy(table, {
+        get(target, prop) {
+          if (prop === "where") {
+            return () => {
+              throw new Error("simulated-prune-query-failure");
+            };
+          }
+          const value = Reflect.get(target, prop);
+          return typeof value === "function"
+            ? (value as (...a: unknown[]) => unknown).bind(target)
+            : value;
+        },
+      });
+    }
+
+  it("#9 regression: recordPlay prunes recentTracks to RECENT_CAP (1000) on write", async () => {
+      const seeds: RecentTrackRow[] = [];
+      for (let i = 0; i < 1004; i++) {
+        seeds.push({
+          id: `seed_${String(i)}`,
+          track: {
+            id: `seed_${String(i)}`,
+            title: `Seed ${String(i)}`,
+            artist: "A",
+            streamUrl: "x",
+          },
+          userEmail: "default",
+          createdAt: 1_000_000 + i * 1000,
+        });
+      }
+      await db.recentTracks.bulkPut(seeds);
+  
+      await recordPlay(TRACK);
+  
+      const count = await db.recentTracks.count();
+      expect(count).toBeLessThanOrEqual(1000);
+      expect(count).toBe(1000);
+  
+      const newest = await db.recentTracks.get(["default", TRACK.id]);
+      expect(newest).toBeDefined();
+      const oldest = await db.recentTracks.get(["default", "seed_0"]);
+      expect(oldest).toBeUndefined();
+    });
+
+  it("#9 variant: small number of plays never loses data", async () => {
+      for (let i = 0; i < 10; i++) {
+        await recordPlay({
+          id: `t_${String(i)}`,
+          title: `Track ${String(i)}`,
+          artist: "A",
+          streamUrl: "x",
+        });
+      }
+      const count = await db.recentTracks.count();
+      expect(count).toBe(10);
+      const recents = await getRecentlyPlayed();
+      expect(recents).toHaveLength(10);
+    });
+
+  it("#9 variant: recordPlay on empty table works and keeps the entry", async () => {
+      await recordPlay(TRACK);
+      expect(await db.recentTracks.count()).toBe(1);
+      const recents = await getRecentlyPlayed();
+      expect(recents.map((t) => t.id)).toEqual(["t1"]);
+    });
+
+  it("#9 variant: prune keeps the newest entry and evicts only the oldest past cap", async () => {
+      const seeds: RecentTrackRow[] = [];
+      for (let i = 0; i < 1004; i++) {
+        seeds.push({
+          id: `seed_${String(i)}`,
+          track: {
+            id: `seed_${String(i)}`,
+            title: `Seed ${String(i)}`,
+            artist: "A",
+            streamUrl: "x",
+          },
+          userEmail: "default",
+          createdAt: 1_000_000 + i * 1000,
+        });
+      }
+      await db.recentTracks.bulkPut(seeds);
+      await recordPlay(TRACK);
+  
+      const recents = await getRecentlyPlayed();
+      expect(recents[0]?.id).toBe("t1");
+      const ids = new Set((await db.recentTracks.toArray()).map((r) => r.id));
+      expect(ids.size).toBe(1000);
+      expect(ids.has("t1")).toBe(true);
+      for (let i = 5; i < 1004; i++)
+        expect(ids.has(`seed_${String(i)}`)).toBe(true);
+      for (let i = 0; i < 5; i++)
+        expect(ids.has(`seed_${String(i)}`)).toBe(false);
+    });
+
+  it("#9 variant: prune is scoped per userEmail (no cross-user eviction)", async () => {
+      setUser("a@x.com");
+      const seeds: RecentTrackRow[] = [];
+      for (let i = 0; i < 1004; i++) {
+        seeds.push({
+          id: `a_seed_${String(i)}`,
+          track: {
+            id: `a_seed_${String(i)}`,
+            title: `Seed ${String(i)}`,
+            artist: "A",
+            streamUrl: "x",
+          },
+          userEmail: "a@x.com",
+          createdAt: 1_000_000 + i * 1000,
+        });
+      }
+      await db.recentTracks.bulkPut(seeds);
+      await recordPlay({
+        id: "a_new",
+        title: "A New",
+        artist: "A",
+        streamUrl: "x",
+      });
+  
+      setUser("b@x.com");
+      for (let i = 0; i < 3; i++) {
+        await recordPlay({
+          id: `b_${String(i)}`,
+          title: `B ${String(i)}`,
+          artist: "B",
+          streamUrl: "x",
+        });
+      }
+  
+      const aCount = await db.recentTracks
+        .where("userEmail")
+        .equals("a@x.com")
+        .count();
+      const bCount = await db.recentTracks
+        .where("userEmail")
+        .equals("b@x.com")
+        .count();
+      expect(aCount).toBe(1000);
+      expect(bCount).toBe(3);
+      expect(await db.recentTracks.get(["a@x.com", "a_new"])).toBeDefined();
+      expect(await db.recentTracks.get(["b@x.com", "b_2"])).toBeDefined();
+      expect(await db.recentTracks.get(["a@x.com", "a_seed_0"])).toBeUndefined();
+    });
+
+  it("#playCounts cap: recordPlay prunes playCounts to PLAY_COUNT_CAP (1000) on write", async () => {
+      const seeds: PlayCountRow[] = [];
+      for (let i = 0; i < 1004; i++) {
+        seeds.push({
+          id: `pseed_${String(i)}`,
+          track: {
+            id: `pseed_${String(i)}`,
+            title: `Seed ${String(i)}`,
+            artist: "A",
+            streamUrl: "x",
+          },
+          count: i + 1,
+          userEmail: "default",
+        });
+      }
+      await db.playCounts.bulkPut(seeds);
+      await db.playCounts.put({
+        id: "t1",
+        track: TRACK,
+        count: 50,
+        userEmail: "default",
+      });
+  
+      await recordPlay(TRACK);
+  
+      expect(await db.playCounts.count()).toBe(1000);
+      const updated = await db.playCounts.get(["default", "t1"]);
+      expect(updated).toBeDefined();
+      expect(updated?.count).toBe(51);
+      for (let i = 0; i < 5; i++)
+        expect(
+          await db.playCounts.get(["default", `pseed_${String(i)}`]),
+        ).toBeUndefined();
+      for (let i = 5; i < 1004; i++)
+        expect(
+          await db.playCounts.get(["default", `pseed_${String(i)}`]),
+        ).toBeDefined();
+    });
+
+  it("#playCounts cap variant: getHeavyRotation returns top 10 by count from the index", async () => {
+      const seeds: PlayCountRow[] = [];
+      for (let i = 0; i < 20; i++) {
+        seeds.push({
+          id: `p_${String(i)}`,
+          track: {
+            id: `p_${String(i)}`,
+            title: `P ${String(i)}`,
+            artist: "A",
+            streamUrl: "x",
+          },
+          count: i + 1,
+          userEmail: "default",
+        });
+      }
+      await db.playCounts.bulkPut(seeds);
+  
+      const heavy = await getHeavyRotation();
+      expect(heavy.map((t) => t.id)).toEqual([
+        "p_19",
+        "p_18",
+        "p_17",
+        "p_16",
+        "p_15",
+        "p_14",
+        "p_13",
+        "p_12",
+        "p_11",
+        "p_10",
+      ]);
+    });
+
+  it("#playCounts cap variant: prune is scoped per userEmail (no cross-user eviction)", async () => {
+      setUser("a@x.com");
+      const seeds: PlayCountRow[] = [];
+      for (let i = 0; i < 1004; i++) {
+        seeds.push({
+          id: `a_p_${String(i)}`,
+          track: {
+            id: `a_p_${String(i)}`,
+            title: `Seed ${String(i)}`,
+            artist: "A",
+            streamUrl: "x",
+          },
+          count: i + 1,
+          userEmail: "a@x.com",
+        });
+      }
+      await db.playCounts.bulkPut(seeds);
+      await db.playCounts.put({
+        id: "a_t",
+        track: { id: "a_t", title: "A T", artist: "A", streamUrl: "x" },
+        count: 50,
+        userEmail: "a@x.com",
+      });
+      await recordPlay({
+        id: "a_t",
+        title: "A T",
+        artist: "A",
+        streamUrl: "x",
+      });
+  
+      setUser("b@x.com");
+      await recordPlay({
+        id: "b_1",
+        title: "B 1",
+        artist: "B",
+        streamUrl: "x",
+      });
+  
+      const aCount = await db.playCounts
+        .where("userEmail")
+        .equals("a@x.com")
+        .count();
+      const bCount = await db.playCounts
+        .where("userEmail")
+        .equals("b@x.com")
+        .count();
+      expect(aCount).toBe(1000);
+      expect(bCount).toBe(1);
+      expect(await db.playCounts.get(["a@x.com", "a_t"])).toBeDefined();
+      expect(await db.playCounts.get(["a@x.com", "a_p_5"])).toBeDefined();
+      expect(await db.playCounts.get(["a@x.com", "a_p_0"])).toBeUndefined();
+      expect(await db.playCounts.get(["b@x.com", "b_1"])).toBeDefined();
+    });
+
+  it("#playCounts cap variant: small number of plays never loses data", async () => {
+      for (let i = 0; i < 10; i++) {
+        await recordPlay({
+          id: `t_${String(i)}`,
+          title: `Track ${String(i)}`,
+          artist: "A",
+          streamUrl: "x",
+        });
+      }
+      expect(await db.playCounts.count()).toBe(10);
+      const heavy = await getHeavyRotation();
+      expect(heavy).toHaveLength(10);
+    });
+
+  it("#folderVisits cap: recordFolderVisit prunes folderVisits to FOLDER_VISIT_CAP (1000) on write", async () => {
+      const seeds: FolderVisitRow[] = [];
+      for (let i = 0; i < 1004; i++) {
+        seeds.push({
+          id: `fseed_${String(i)}`,
+          name: `Seed ${String(i)}`,
+          count: i + 1,
+          lastVisited: 1_000_000 + i,
+          userEmail: "default",
+        });
+      }
+      await db.folderVisits.bulkPut(seeds);
+      await db.folderVisits.put({
+        id: "f_new",
+        name: "New",
+        count: 2000,
+        lastVisited: Date.now(),
+        userEmail: "default",
+      });
+  
+      await recordFolderVisit("f_new", "New");
+  
+      expect(await db.folderVisits.count()).toBe(1000);
+      const updated = await db.folderVisits.get(["default", "f_new"]);
+      expect(updated).toBeDefined();
+      expect(updated?.count).toBe(2001);
+      for (let i = 0; i < 5; i++)
+        expect(
+          await db.folderVisits.get(["default", `fseed_${String(i)}`]),
+        ).toBeUndefined();
+      for (let i = 5; i < 1004; i++)
+        expect(
+          await db.folderVisits.get(["default", `fseed_${String(i)}`]),
+        ).toBeDefined();
+      const top = await getMostVisitedFolders();
+      expect(top[0]?.id).toBe("f_new");
+    });
+
+  it("recordPlay runs inside a single rw transaction over recentTracks+playCounts+errorLogs", async () => {
+      const txSpy = vi.spyOn(db, "transaction");
+      await recordPlay(TRACK);
+      expect(txSpy).toHaveBeenCalledWith(
+        "rw",
+        [db.recentTracks, db.playCounts, db.errorLogs],
+        expect.any(Function),
+      );
+    });
+
+  it("recordPlay transaction guard: consecutive plays of same track increment count to 2 (no lost update)", async () => {
+      await recordPlay(TRACK);
+      await recordPlay(TRACK);
+      const row = await db.playCounts.get(["default", TRACK.id]);
+      expect(row?.count).toBe(2);
+    });
+
+  it("P0 prune-fail regression: recordPlay survives a failing recentTracks prune query and persists the error to errorLogs", async () => {
+      await db.errorLogs.clear();
+      const real = db.recentTracks;
+      db.recentTracks = tableWhereFailsOnce(real);
+      try {
+        await recordPlay(TRACK);
+      } finally {
+        db.recentTracks = real;
+      }
+  
+      expect(await db.recentTracks.get(["default", TRACK.id])).toBeDefined();
+      expect((await db.playCounts.get(["default", TRACK.id]))?.count).toBe(1);
+      const logs = await db.errorLogs.toArray();
+      expect(
+        logs.some((l) => l.message.includes("recentTracks-prune-failed")),
+      ).toBe(true);
+    });
+
+  it("P0 prune-fail regression: recordFolderVisit survives a failing folderVisits prune query and persists the error to errorLogs", async () => {
+      await db.errorLogs.clear();
+      const real = db.folderVisits;
+      db.folderVisits = tableWhereFailsOnce(real);
+      try {
+        await recordFolderVisit("f1", "Folder One");
+      } finally {
+        db.folderVisits = real;
+      }
+  
+      expect(await db.folderVisits.get(["default", "f1"])).toBeDefined();
+      const logs = await db.errorLogs.toArray();
+      expect(
+        logs.some((l) => l.message.includes("folderVisits-prune-failed")),
+      ).toBe(true);
+    });
+
+  it("recordFolderVisit transaction: 3 visits to same folder => count = 3", async () => {
+      await recordFolderVisit("f9", "Folder Nine");
+      await recordFolderVisit("f9", "Folder Nine");
+      await recordFolderVisit("f9", "Folder Nine");
+      const row = await db.folderVisits.get(["default", "f9"]);
+      expect(row?.count).toBe(3);
+    });
+
+  it("recordPlay failure calls captureError with classified error message", async () => {
+      const captureSpy = vi
+        .spyOn(errorLog, "captureError")
+        .mockResolvedValue(undefined);
+      const txSpy = vi
+        .spyOn(db, "transaction")
+        .mockRejectedValueOnce(new Error("boom"));
+      await recordPlay(TRACK);
+      expect(txSpy).toHaveBeenCalled();
+      expect(captureSpy).toHaveBeenCalledTimes(1);
+      const firstCall = captureSpy.mock.calls[0];
+      if (firstCall === undefined) throw new Error("expected captureError call");
+      const call = firstCall[0] as { message: string };
+      expect(call.message).toContain("recordPlay-failed");
+      expect(call.message).toContain("Error: boom");
+    });
+});
