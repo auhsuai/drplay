@@ -5,6 +5,7 @@ import { captureError } from "./errorLog";
 import { backoffDelay, sleep as defaultSleep } from "./retryDelay";
 import {
   fetchTelegramAudioPage,
+  isTelegramTrack,
   normalizeTelegramError,
   type TelegramAudioPage,
   type TelegramAudioTrack,
@@ -69,12 +70,11 @@ export interface ScanTelegramChannelOptions {
 export function defaultShouldPauseScan(): boolean {
   const player = usePlayerStore.getState();
   const drive = useDriveStore.getState();
-  return (
-    player.isPlaying ||
-    player.isDownloading ||
-    hasActiveUserIntent() ||
-    drive.isLoadingTracks
-  );
+  const telegramPlayback =
+    player.currentTrack !== null &&
+    isTelegramTrack(player.currentTrack) &&
+    (player.isPlaying || player.isDownloading);
+  return telegramPlayback || hasActiveUserIntent() || drive.isLoadingTracks;
 }
 
 function maxMessageId(tracks: readonly TelegramAudioTrack[]): number {
