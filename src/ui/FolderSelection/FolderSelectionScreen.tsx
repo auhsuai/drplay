@@ -3,7 +3,7 @@ import type { RefObject } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FolderDialogHeader } from "../components/FolderDialogHeader";
-import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
+import { ROOT_FOLDER_ID, VIRTUAL_ROOT_ID } from "../../utils/driveConstants";
 import { ROOT_FOLDER_KEY } from "../../utils/storageKeys";
 import { getActiveAccountId } from "../../utils/activeAccount";
 import { readScopedValue } from "../../utils/accountScopedStorage";
@@ -189,6 +189,7 @@ function FolderSelectionDialog({
       const atPickerRoot =
         folderHistory.length === 0 &&
         (currentFolderId === ROOT_FOLDER_ID ||
+          currentFolderId === VIRTUAL_ROOT_ID ||
           (!allowEscapeRoot && currentFolderId === resolvedAppRoot));
       if (atPickerRoot) {
         onCancel?.();
@@ -343,6 +344,7 @@ function FolderSelectionDialog({
             disabled={
               folderHistory.length === 0 &&
               (currentFolderId === ROOT_FOLDER_ID ||
+                currentFolderId === VIRTUAL_ROOT_ID ||
                 (!allowEscapeRoot && currentFolderId === resolvedAppRoot))
             }
             className="p-1.5 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 disabled:opacity-30 transition-colors shrink-0"
@@ -393,13 +395,15 @@ function FolderSelectionDialog({
           )}
           <button
             onClick={() => {
+              if (currentFolderId === VIRTUAL_ROOT_ID) return;
               if (onSelectFolderWithName) {
                 onSelectFolderWithName(currentFolderId, currentFolderName);
                 return;
               }
               onSelectFolder(currentFolderId);
             }}
-            className="flex items-center gap-2 bg-brand-primary hover:bg-brand-hover text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all transform active:scale-[0.98] shadow-sm"
+            disabled={currentFolderId === VIRTUAL_ROOT_ID}
+            className="flex items-center gap-2 bg-brand-primary hover:bg-brand-hover text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all transform active:scale-[0.98] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Check className="w-4 h-4" />
             {t("folder_selection.choose_folder")}

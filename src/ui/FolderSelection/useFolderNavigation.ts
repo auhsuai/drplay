@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { db } from "../../db/db";
 import { getValidToken } from "../../utils/apiClient";
 import { getFileParents, getFileName } from "../../utils/driveApi";
-import { ROOT_FOLDER_ID } from "../../utils/driveConstants";
+import { ROOT_FOLDER_ID, VIRTUAL_ROOT_ID } from "../../utils/driveConstants";
 import { listFolderChildren } from "../../utils/drivePagination";
 import { showErrorToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
@@ -11,6 +11,8 @@ import { getActiveAccountId } from "../../utils/activeAccount";
 import { pruneStaleRootRows } from "../../db/pruneRootRows";
 import { isAbortError } from "../../hooks/player/utils";
 import { useDriveStore } from "../../store/driveStore";
+import { rootSource } from "../../utils/rootFolders";
+import { parseTelegramTopicFolderId } from "../../utils/telegramTrackMapping";
 import {
   createDriveAncestryLookups,
   folderBoundaryHistory,
@@ -22,6 +24,42 @@ import {
   isAborted,
 } from "./folderSelectionHelpers";
 import type { FolderItem } from "./folderSelectionHelpers";
+
+const TELEGRAM_FOLDER_ID_PREFIX = "telegram-";
+
+// Telegram roots/topics are synthetic from Drive's point of view: files.list
+// answers 404 for their ids, and Move destinations are always Drive folders.
+function isTelegramFolderId(folderId: string): boolean {
+  if (parseTelegramTopicFolderId(folderId) !== null) return true;
+  if (folderId.startsWith(TELEGRAM_FOLDER_ID_PREFIX)) return true;
+  const root = useDriveStore
+    .getState()
+    .rootFolders.find((entry) => entry.id === folderId);
+  return root !== undefined && rootSource(root) === "telegram";
+}
+
+// VIRTUAL_ROOT_ID is a navigable UI node (configured roots list) but never a
+// folder that can be listed on Drive or chosen as a destination.
+function isDriveFolderId(folderId: string): boolean {
+  return folderId !== VIRTUAL_ROOT_ID && !isTelegramFolderId(folderId);
+}
+
+function resourceKeyForFolder(folderId: string): string | undefined {
+  return useDriveStore
+    .getState()
+    .rootFolders.find((entry) => entry.id === folderId)?.resourceKey;
+}
+
+function driveRootFolders(): { id: string; name: string }[] {
+  return useDriveStore
+    .getState()
+    .rootFolders.filter(
+      (root) =>
+        rootSource(root) !== "telegram" &&
+        parseTelegramTopicFolderId(root.id) === null,
+    )
+    .map((root) => ({ id: root.id, name: root.name }));
+}
 
 export function useFolderNavigation({
   token,
@@ -40,16 +78,41 @@ export function useFolderNavigation({
 }) {
   const { t } = useTranslation();
 
-  const [currentFolderId, setCurrentFolderId] = useState(
-    initialFolderId === ROOT_FOLDER_ID && resolvedAppRoot
+  const usableAppRoot =
+    resolvedAppRoot !== null &&
+    resolvedAppRoot !== VIRTUAL_ROOT_ID &&
+    !isTelegramFolderId(resolvedAppRoot)
       ? resolvedAppRoot
-      : initialFolderId,
+      : null;
+  const driveRootFallback = usableAppRoot ?? ROOT_FOLDER_ID;
+  const resolveInitialFolderId = (): string => {
+    const requested =
+      initialFolderId === ROOT_FOLDER_ID && usableAppRoot
+        ? usableAppRoot
+        : initialFolderId;
+    return isTelegramFolderId(requested) ? driveRootFallback : requested;
+  };
+
+  const [currentFolderId, setCurrentFolderId] = useState(
+    resolveInitialFolderId,
   );
-  const [currentFolderName, setCurrentFolderName] = useState(
-    initialFolderName || t("drive.my_drive"),
-  );
-  const [folderHistory, setFolderHistory] =
-    useState<{ id: string; name: string }[]>(initialFolderHistory);
+  const [currentFolderName, setCurrentFolderName] = useState(() => {
+    const resolvedId = resolveInitialFolderId();
+    const originalId =
+      initialFolderId === ROOT_FOLDER_ID && resolvedAppRoot
+        ? resolvedAppRoot
+        : initialFolderId;
+    if (resolvedId !== originalId) {
+      const root = useDriveStore
+        .getState()
+        .rootFolders.find((entry) => entry.id === resolvedId);
+      return root?.name ?? t("drive.my_drive");
+    }
+    return initialFolderName || t("drive.my_drive");
+  });
+  const [folderHistory, setFolderHistory] = useState<
+    { id: string; name: string }[]
+  >(() => initialFolderHistory.filter((item) => !isTelegramFolderId(item.id)));
   const [folders, setFolders] = useState<FolderItem[]>([]);
   // Loading starts TRUE so the first committed frame shows the skeleton —
   // starting false flashed the "no folders" empty state for one frame before
@@ -75,6 +138,20 @@ export function useFolderNavigation({
     setIsLoading(true);
     setFolders([]);
     try {
+      if (folderId === VIRTUAL_ROOT_ID) {
+        // Synthetic "Root Folders" node: show configured Drive roots locally,
+        // never query Dexie or Drive with the sentinel id.
+        setFolders(driveRootFolders());
+        return;
+      }
+      if (!isDriveFolderId(folderId)) {
+        void captureError({
+          level: "warn",
+          source: FOLDER_MODULE,
+          message: `skipped-non-drive-folder-fetch (folderId=${folderId})`,
+        });
+        return;
+      }
       // Per-user scoping (schema v10): only the signed-in account's folders.
       const ownerEmail = getActiveAccountId();
       const dbFolders = await db.files
@@ -92,11 +169,16 @@ export function useFolderNavigation({
       } else {
         const freshToken = (await getValidToken()) || token;
         if (isAborted(controller)) return;
-        const files = await listFolderChildren(
-          freshToken,
-          folderId,
-          controller.signal,
-        );
+        const resourceKey = resourceKeyForFolder(folderId);
+        const files =
+          resourceKey !== undefined
+            ? await listFolderChildren(
+                freshToken,
+                folderId,
+                controller.signal,
+                resourceKey,
+              )
+            : await listFolderChildren(freshToken, folderId, controller.signal);
         if (isAborted(controller)) return;
         setFolders(files.map((f) => ({ id: f.id, name: f.name })));
         if (folderId === ROOT_FOLDER_ID && !isAborted(controller)) {
@@ -162,6 +244,14 @@ export function useFolderNavigation({
   ) => {
     if (isLoadingRef.current) return;
     if (folderId === currentFolderId) return;
+    if (!isDriveFolderId(folderId)) {
+      void captureError({
+        level: "warn",
+        source: FOLDER_MODULE,
+        message: `open-non-drive-folder-skipped (folderId=${folderId})`,
+      });
+      return;
+    }
     isLoadingRef.current = true;
     setIsLoading(true);
     const seq = ++navSeqRef.current;
@@ -233,7 +323,10 @@ export function useFolderNavigation({
     if (folderHistory.length === 0) return false;
     const newHistory = [...folderHistory];
     const prevFolder = newHistory.pop();
-    const nextId = prevFolder?.id || resolvedAppRoot || ROOT_FOLDER_ID;
+    const rawNextId = prevFolder?.id || driveRootFallback;
+    const nextId = isTelegramFolderId(rawNextId)
+      ? driveRootFallback
+      : rawNextId;
     if (nextId === currentFolderId) {
       // No-op pop that would not change the folder: aborting the in-flight
       // fetch here would strand the picker on the skeleton, because no
@@ -251,13 +344,22 @@ export function useFolderNavigation({
     setIsLoading(true);
     setFolderHistory(newHistory);
     setCurrentFolderId(nextId);
-    setCurrentFolderName(prevFolder?.name || t("drive.my_drive"));
+    if (prevFolder !== undefined && nextId === prevFolder.id) {
+      setCurrentFolderName(prevFolder.name || t("drive.my_drive"));
+    } else {
+      const root = useDriveStore
+        .getState()
+        .rootFolders.find((entry) => entry.id === nextId);
+      setCurrentFolderName(root?.name ?? t("drive.my_drive"));
+    }
     return true;
   };
 
   const navigateToParentFolder = async (): Promise<void> => {
     if (
       currentFolderId === ROOT_FOLDER_ID ||
+      currentFolderId === VIRTUAL_ROOT_ID ||
+      isTelegramFolderId(currentFolderId) ||
       (!allowEscapeRoot &&
         resolvedAppRoot &&
         currentFolderId === resolvedAppRoot)
@@ -350,7 +452,7 @@ export function useFolderNavigation({
 
   const handleBreadcrumbClick = (index: number) => {
     if (index === -1) {
-      const crumbRootId = resolvedAppRoot || ROOT_FOLDER_ID;
+      const crumbRootId = driveRootFallback;
       if (crumbRootId === currentFolderId) return;
       navSeqRef.current += 1;
       ancestryAbortRef.current?.abort();
@@ -360,12 +462,19 @@ export function useFolderNavigation({
       setIsLoading(true);
       setFolderHistory([]);
       setCurrentFolderId(crumbRootId);
-      setCurrentFolderName(initialFolderName || t("drive.my_drive"));
+      setCurrentFolderName(
+        crumbRootId === ROOT_FOLDER_ID
+          ? t("drive.my_drive")
+          : initialFolderName || t("drive.my_drive"),
+      );
       return;
     }
     const target = folderHistory[index];
     if (target === undefined) return;
-    if (target.id === currentFolderId) return;
+    const targetId = isTelegramFolderId(target.id)
+      ? driveRootFallback
+      : target.id;
+    if (targetId === currentFolderId) return;
     navSeqRef.current += 1;
     ancestryAbortRef.current?.abort();
     ancestryAbortRef.current = null;
@@ -375,8 +484,10 @@ export function useFolderNavigation({
     isLoadingRef.current = true;
     setIsLoading(true);
     setFolderHistory((prev) => prev.slice(0, index));
-    setCurrentFolderId(target.id);
-    setCurrentFolderName(target.name);
+    setCurrentFolderId(targetId);
+    setCurrentFolderName(
+      targetId === target.id ? target.name : t("drive.my_drive"),
+    );
   };
 
   return {
