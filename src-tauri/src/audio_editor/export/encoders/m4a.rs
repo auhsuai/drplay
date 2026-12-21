@@ -5,7 +5,7 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use super::super::m4a_mux;
-use super::super::AeError;
+use crate::audio_editor::source::AeError;
 use super::{io_err, ExportEncoder};
 
 pub(crate) struct M4aEncoder {

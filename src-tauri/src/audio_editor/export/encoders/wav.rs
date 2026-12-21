@@ -5,7 +5,7 @@ use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use super::super::dither::{quantize_dithered, TpdfDither};
-use super::super::AeError;
+use crate::audio_editor::source::AeError;
 use super::{io_err, ExportEncoder};
 
 pub(crate) struct WavEncoder {

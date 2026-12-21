@@ -12,7 +12,7 @@ use flacenc::source::{Fill, FrameBuf};
 use md5::{Digest, Md5};
 
 use super::super::dither::{quantize_dithered, TpdfDither};
-use super::super::AeError;
+use crate::audio_editor::source::AeError;
 use super::{io_err, ExportEncoder};
 
 fn flac_config(level: u32) -> Result<flacenc::error::Verified<config::Encoder>, AeError> {

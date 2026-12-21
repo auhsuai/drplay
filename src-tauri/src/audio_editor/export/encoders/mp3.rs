@@ -9,7 +9,7 @@ use mp3lame_encoder::{
     VbrMode,
 };
 
-use super::super::AeError;
+use crate::audio_editor::source::AeError;
 use super::{io_err, ExportEncoder};
 
 fn lame_quality(q: u32) -> LameQuality {
