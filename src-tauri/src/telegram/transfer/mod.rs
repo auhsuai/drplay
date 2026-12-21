@@ -15,5 +15,4 @@ pub use types::{
 };
 
 #[cfg(test)]
-#[path = "../transfer_tests.rs"]
 pub(crate) mod tests;
