@@ -35,6 +35,7 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+#[allow(unused_imports)]
 pub use service::{read_chapters, read_chapters_blocking, stream_url};
 #[allow(unused_imports)]
 pub use types::{
