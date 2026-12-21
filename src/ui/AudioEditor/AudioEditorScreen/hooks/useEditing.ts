@@ -67,19 +67,22 @@ export function useEditing({
   pitchSpeedTarget,
   resampleTrackTarget,
 }: UseEditingInput) {
-  const syncEpisodeStatusForEdl = useCallback((next: Edl) => {
-    const episode = episodeNumberRef.current;
-    if (episode === null) return;
-    const baseline = exportBaselineRef.current;
-    if (
-      baseline !== null &&
-      editableContentSignature(next) === baseline.signature
-    ) {
-      if (baseline.clean) dispatchEpisodeStatus(episode, "REVERT");
-      return;
-    }
-    dispatchEpisodeStatus(episode, "EDIT");
-  }, []);
+  const syncEpisodeStatusForEdl = useCallback(
+    (next: Edl) => {
+      const episode = episodeNumberRef.current;
+      if (episode === null) return;
+      const baseline = exportBaselineRef.current;
+      if (
+        baseline !== null &&
+        editableContentSignature(next) === baseline.signature
+      ) {
+        if (baseline.clean) dispatchEpisodeStatus(episode, "REVERT");
+        return;
+      }
+      dispatchEpisodeStatus(episode, "EDIT");
+    },
+    [episodeNumberRef, exportBaselineRef],
+  );
 
   const runCommand = useCallback(
     (command: EdlCommand, countsAsEdit: boolean = true) => {
@@ -98,7 +101,7 @@ export function useEditing({
         showErrorToast("Edit failed: invalid edit state");
       }
     },
-    [syncEpisodeStatusForEdl, undoStack],
+    [syncEpisodeStatusForEdl, undoStack, edlRef, reimportBlockingRef, setEdl],
   );
 
   const applyEdit = useCallback(
@@ -132,7 +135,15 @@ export function useEditing({
         showErrorToast("Edit failed: invalid edit state");
       }
     },
-    [pauseRealPlayback, syncEpisodeStatusForEdl, undoStack],
+    [
+      pauseRealPlayback,
+      syncEpisodeStatusForEdl,
+      undoStack,
+      edlRef,
+      isPlayingRef,
+      reimportBlockingRef,
+      setEdl,
+    ],
   );
 
   const handleSelectClips = useCallback(
@@ -146,7 +157,7 @@ export function useEditing({
       edlRef.current = next;
       setEdl(next);
     },
-    [],
+    [edlRef, reimportBlockingRef, selectionRef, setEdl, setSelection],
   );
 
   const handleSelectionChange = useCallback(
@@ -155,20 +166,23 @@ export function useEditing({
       selectionRef.current = next;
       setSelection(next);
     },
-    [],
+    [reimportBlockingRef, selectionRef, setSelection],
   );
 
   const clearTimeSelection = useCallback(() => {
     if (selectionRef.current === null) return;
     selectionRef.current = null;
     setSelection(null);
-  }, []);
+  }, [selectionRef, setSelection]);
 
-  const handleRenameTrack = useCallback((trackId: string) => {
-    const track = edlRef.current.tracks.find((item) => item.id === trackId);
-    if (!track) return;
-    setTrackRenameTarget({ trackId, value: track.name });
-  }, []);
+  const handleRenameTrack = useCallback(
+    (trackId: string) => {
+      const track = edlRef.current.tracks.find((item) => item.id === trackId);
+      if (!track) return;
+      setTrackRenameTarget({ trackId, value: track.name });
+    },
+    [edlRef, setTrackRenameTarget],
+  );
 
   const handleDuplicateTrack = useCallback(
     (trackId: string) => {
@@ -202,16 +216,19 @@ export function useEditing({
     [applyEdit],
   );
 
-  const handleResampleTrack = useCallback((trackId: string) => {
-    const current = edlRef.current;
-    const track = current.tracks.find((item) => item.id === trackId);
-    if (!track) return;
-    setResampleTrackTarget({
-      trackId,
-      trackName: track.name,
-      currentRate: track.format?.sampleRate ?? current.sampleRate,
-    });
-  }, []);
+  const handleResampleTrack = useCallback(
+    (trackId: string) => {
+      const current = edlRef.current;
+      const track = current.tracks.find((item) => item.id === trackId);
+      if (!track) return;
+      setResampleTrackTarget({
+        trackId,
+        trackName: track.name,
+        currentRate: track.format?.sampleRate ?? current.sampleRate,
+      });
+    },
+    [edlRef, setResampleTrackTarget],
+  );
 
   const handleApplySetup = useCallback(
     (trackId: string) => {
@@ -220,7 +237,7 @@ export function useEditing({
         applyTrackSetup(state, trackId, setup),
       );
     },
-    [applyEdit],
+    [applyEdit, dashboardSettingsRef],
   );
 
   const applyPitchSpeed = (values: ClipPitchSpeedSettings) => {

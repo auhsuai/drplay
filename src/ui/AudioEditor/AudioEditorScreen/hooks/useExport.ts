@@ -118,7 +118,15 @@ export function useExport({
     } finally {
       exportBusyRef.current = false;
     }
-  }, [onExport]);
+  }, [
+    onExport,
+    dashboardSettingsRef,
+    edlRef,
+    episodeNumberRef,
+    exportBaselineRef,
+    reimportBlockingRef,
+    sessionsRef,
+  ]);
 
   return { runExport };
 }

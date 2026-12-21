@@ -369,11 +369,28 @@ export function useKeyboard({
     applyEdit,
     getPlayheadFrame,
     clearTimeSelection,
+    clipboardRef,
+    edlRef,
+    isPlayingRef,
+    playheadRef,
+    reimportBlockingRef,
+    selectionRef,
+    setEdl,
+    setIsDashboardOpen,
+    setPitchSpeedTarget,
+    setRenameTarget,
+    setSelection,
+    setSplitToolActive,
+    setView,
+    viewportWidthRef,
   ]);
 
-  const handleViewportWidthChange = useCallback((width: number) => {
-    viewportWidthRef.current = width;
-  }, []);
+  const handleViewportWidthChange = useCallback(
+    (width: number) => {
+      viewportWidthRef.current = width;
+    },
+    [viewportWidthRef],
+  );
 
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const renameClipId = renameTarget?.clipId ?? null;
