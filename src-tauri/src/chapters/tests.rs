@@ -1740,3 +1740,34 @@ fn a_chapter_element_past_the_ceiling_is_refused_without_reading_it() {
         source.reads
     );
 }
+
+#[test]
+fn unplaceable_atoms_empty_displays_and_nonpositive_duration_are_dropped() {
+    let no_start_body = display("NoStart", Some("eng"));
+    let no_start = element(super::ebml::ID_CHAPTER_ATOM, &no_start_body);
+    let empty_display = element(
+        super::ebml::ID_CHAPTER_DISPLAY,
+        &element(super::ebml::ID_CHAP_STRING, b""),
+    );
+    let no_string_display = element(
+        super::ebml::ID_CHAPTER_DISPLAY,
+        &element(super::ebml::ID_CHAP_LANGUAGE, b"eng"),
+    );
+    let atoms = vec![
+        no_start,
+        atom(1_000, &[empty_display, no_string_display]),
+        atom(3_000, &[display("Keep", Some("eng"))]),
+    ];
+    let built = build_mkv(MkvSpec {
+        duration_ms: 0,
+        ..MkvSpec::basic(&atoms)
+    });
+    let mut source = built.builder.source();
+    let parsed = super::matroska::read_chapters(&mut source, None).expect("chapters");
+    assert_eq!(parsed.duration_seconds, None);
+    assert_eq!(parsed.chapters.len(), 2);
+    assert!(parsed.chapters[0].titles.is_empty());
+    assert_eq!(parsed.chapters[0].start, 1.0);
+    assert_eq!(parsed.chapters[1].primary_title(), "Keep");
+    assert!((parsed.chapters[1].end - parsed.chapters[1].start).abs() < 1e-9);
+}
