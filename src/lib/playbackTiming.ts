@@ -1,23 +1,18 @@
 /**
- * Playback timing bridge — one timeline per play attempt, one log entry.
+ * Playback timing bridge — one internal timeline per play attempt.
  *
  * Why this module exists: nothing measured the user-visible click→sound
  * latency, so nobody could say where it went (token mint, commit, loadfile,
  * demux, decode). Every stage below is an EXISTING milestone of the player;
- * this file only stamps them and reports the deltas once.
+ * this file only stamps them and exposes the deltas via snapshot/devtools.
+ * It never writes into the Error Log.
  *
  * Constraints that shaped the design:
- * - `errorLog` keeps at most 100 entries globally (`ERROR_LOG_MAX`), so a
- *   per-stage log line would push real errors out. Exactly ONE entry is
- *   emitted per attempt, on the first terminal event: first frame, watchdog
- *   finish, failed load, or supersede.
  * - Marks are getter-free, allocation-light and allocation happens only on
  *   the play path (never per time-pos tick), so nothing lands on a hot loop.
  * - A timing failure must never break playback: every side effect is wrapped
- *   and swallowed with a console warning (same contract as errorLog).
+ *   and swallowed with a console warning.
  */
-
-import { captureError } from "../utils/errorLog";
 
 /** Stages of one play attempt, in the order they are expected to happen. */
 export type PlaybackStage =
@@ -40,11 +35,8 @@ const STAGE_ORDER: readonly PlaybackStage[] = [
   "firstFrame",
 ];
 
-/** Log source tag, so the entry is greppable in the exported error log. */
-const LOG_SOURCE = "playbackTiming";
-
-/** A finish that only saw the opening mark is not worth a log slot: the
- *  attempt never left the intent (guarded click, blocked stream, abort). */
+/** A finish that only saw the opening mark is not a completed timeline:
+ *  the attempt never left the intent (guarded click, blocked stream, abort). */
 const MIN_MARKS_FOR_ENTRY = 2;
 
 /** Window property used to inspect the live timeline from devtools. */
@@ -194,65 +186,17 @@ export function snapshotPlaybackTimeline(): PlaybackTimelineSnapshot {
   };
 }
 
-function formatDelta(value: number | undefined): string {
-  return value === undefined ? "n/a" : `${String(value)}ms`;
-}
-
-/** Single-line, key=value-ish shape so a human can read it and grep can slice
- *  it. Missing stages print `n/a` — never a fabricated zero. */
-function formatTimeline(
-  state: TimelineState,
-  deltas: PlaybackDeltas,
-  totalMs: number | null,
-  reason: string,
-): string {
-  return [
-    `playback-timing track=${state.trackId}`,
-    `click→token=${formatDelta(deltas.intentToToken)}`,
-    `token→commit=${formatDelta(deltas.tokenToCommit)}`,
-    `commit→loadfile=${formatDelta(deltas.commitToLoadfile)}`,
-    `loadfile→file-loaded=${formatDelta(deltas.loadfileToFileLoaded)}`,
-    `file-loaded→vo=${formatDelta(deltas.fileLoadedToVo)}`,
-    `vo→first-frame=${formatDelta(deltas.voToFirstFrame)}`,
-    `total=${formatDelta(totalMs ?? undefined)}`,
-    `reason=${reason}`,
-    `attempt=${String(state.attempt)}`,
-  ].join(" ");
-}
-
-/** Emit the attempt's single entry. Idempotent per attempt. */
+/** Close the attempt internally. Idempotent per attempt. */
 function emitEntry(state: TimelineState, reason: string): void {
   if (state.emitted) return;
   state.emitted = true;
   state.finished = true;
   state.reason = reason;
-  const deltas = computeDeltas(state.marks);
-  const first = state.marks.intent?.perf ?? null;
-  const last = lastMarkPerf(state.marks);
-  const totalMs =
-    first === null || last === null ? null : Math.round(last - first);
-  const message = formatTimeline(state, deltas, totalMs, reason);
-  try {
-    const capture: Promise<void> = captureError({
-      level: "info",
-      source: LOG_SOURCE,
-      message,
-    });
-    // errorLog never rejects, but a future change must not become an
-    // unhandled rejection on the playback path.
-    void capture.catch((e: unknown) => {
-      warnTimingFailure("capture", e);
-    });
-  } catch (e: unknown) {
-    warnTimingFailure("capture", e);
-  }
 }
 
-/** NEVER throw: a broken log sink must not interrupt playback. */
+/** NEVER throw: a timing side effect must not interrupt playback. */
 function warnTimingFailure(scope: string, e: unknown): void {
   try {
-    // `console.warn` is the last-resort sink: this runs only when captureError
-    // itself failed, so routing it back through the same sink would recurse.
     console.warn(
       `[playbackTiming] ${scope} failed: ${e instanceof Error ? e.message : String(e)}`,
     );
@@ -263,8 +207,7 @@ function warnTimingFailure(scope: string, e: unknown): void {
 
 /**
  * Begin a timeline for `trackId`. A previous attempt that never reached its
- * terminal event is reported as superseded (one entry) before the reset, so a
- * user who clicks track after track still gets exactly one line per click.
+ * terminal event is closed as superseded before the reset.
  */
 export function startPlaybackTimeline(trackId: string): number {
   if (timeline !== null && !timeline.finished) {
@@ -310,7 +253,7 @@ export function markPlayback(
 /**
  * Close the current attempt with `reason` (watchdog, load failure, blocked
  * click). No-op when nothing is active, already emitted, or the attempt never
- * left its intent mark (a guarded click must not spend an error-log slot).
+ * left its intent mark (a guarded click is not a completed timeline).
  */
 export function finishPlaybackTimeline(reason?: string): void {
   const state = timeline;
@@ -341,8 +284,7 @@ installDebugBridge();
  * A timeline that already reached its terminal event cannot be re-started by
  * the same play attempt. Without this, an engine-owned reload after a finished
  * attempt (a load-deadline restart, a recovery reload of the same track) would
- * open a fresh `intent` mark and emit a SECOND entry for one click, breaking
- * the one-entry-per-attempt contract that protects the 100-slot error log.
+ * open a fresh `intent` mark and overwrite the finished timeline state.
  */
 export function isTimelineFinishedFor(trackId: string): boolean {
   return timeline !== null && timeline.trackId === trackId && timeline.finished;

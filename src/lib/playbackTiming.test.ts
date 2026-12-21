@@ -3,11 +3,10 @@
  * Contract of the playback timing bridge:
  * - every stage mark is recorded once, in arrival order, first write wins;
  * - the snapshot exposes deltas measured between consecutive stages;
- * - exactly ONE log entry is emitted per play attempt (errorLog caps at 100
- *   entries globally, so a chatty timeline would push real errors out);
- * - a new track resets the timeline and reports the previous attempt as
- *   superseded;
- * - a logging failure can never break playback.
+ * - the completed timeline is kept internal only: it never writes an
+ *   info-level entry into the Error Log;
+ * - a new track resets the timeline;
+ * - timing failures can never break playback.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,12 +33,6 @@ function perf(snap: PlaybackTimelineSnapshot, stage: PlaybackStage): number {
     throw new Error(`expected the ${stage} mark to be recorded`);
   }
   return mark.perf;
-}
-
-function messages(): string[] {
-  return captureMock.captureError.mock.calls.map(
-    (call) => (call[0] as { message: string }).message,
-  );
 }
 
 beforeEach(() => {
@@ -133,12 +126,12 @@ describe("playbackTiming marks", () => {
     const snap = snapshotPlaybackTimeline();
     expect(snap.trackId).toBeNull();
     expect(snap.marks.loadfile).toBeUndefined();
-    expect(messages()).toEqual([]);
+    expect(captureMock.captureError).not.toHaveBeenCalled();
   });
 });
 
-describe("playbackTiming single log entry", () => {
-  it("emits exactly one entry for the whole attempt, even with many marks", () => {
+describe("playbackTiming internal only", () => {
+  it("finishes the timeline internally without writing an Error Log entry", () => {
     startPlaybackTimeline("track-d");
     markPlayback("token");
     markPlayback("commit");
@@ -150,55 +143,50 @@ describe("playbackTiming single log entry", () => {
     markPlayback("vo");
     finishPlaybackTimeline("late");
 
-    expect(captureMock.captureError).toHaveBeenCalledTimes(1);
-    const entry = captureMock.captureError.mock.calls[0]?.[0] as {
-      level: string;
-      source: string;
-      message: string;
-    };
-    expect(entry.level).toBe("info");
-    expect(entry.source).toBe("playbackTiming");
-    expect(entry.message).toContain("playback-timing track=track-d");
-    expect(entry.message).toMatch(/click→token=\d+ms/);
-    expect(entry.message).toMatch(/token→commit=\d+ms/);
-    expect(entry.message).toMatch(/commit→loadfile=\d+ms/);
-    expect(entry.message).toMatch(/loadfile→file-loaded=\d+ms/);
-    expect(entry.message).toMatch(/total=\d+ms/);
-    expect(entry.message).toContain("reason=first-frame");
+    expect(captureMock.captureError).not.toHaveBeenCalled();
+    const snap = snapshotPlaybackTimeline();
+    expect(snap.finished).toBe(true);
+    expect(snap.reason).toBe("first-frame");
+    expect(snap.deltas.intentToToken).toBeDefined();
+    expect(snap.deltas.tokenToCommit).toBeDefined();
+    expect(snap.deltas.commitToLoadfile).toBeDefined();
+    expect(snap.deltas.loadfileToFileLoaded).toBeDefined();
+    expect(snap.totalMs).not.toBeNull();
   });
 
-  it("marks a missing stage as n/a instead of inventing a delta", () => {
+  it("leaves missing stages undefined instead of inventing a delta", () => {
     startPlaybackTimeline("track-e");
     markPlayback("token");
     markPlayback("firstFrame");
 
-    const message = messages()[0] ?? "";
-    expect(message).toContain("file-loaded→vo=n/a");
-    expect(message).toContain("vo→first-frame=n/a");
-    expect(message).toMatch(/total=\d+ms/);
+    const snap = snapshotPlaybackTimeline();
+    expect(snap.deltas.fileLoadedToVo).toBeUndefined();
+    expect(snap.deltas.voToFirstFrame).toBeUndefined();
+    expect(snap.totalMs).not.toBeNull();
+    expect(captureMock.captureError).not.toHaveBeenCalled();
   });
 
-  it("emits on a watchdog finish when no first frame ever lands", () => {
+  it("finishes internally on a watchdog finish with no Error Log entry", () => {
     startPlaybackTimeline("track-f");
     markPlayback("token");
     markPlayback("commit");
     markPlayback("loadfile");
     finishPlaybackTimeline("load-deadline");
 
-    expect(captureMock.captureError).toHaveBeenCalledTimes(1);
-    expect(messages()[0]).toContain("reason=load-deadline");
+    expect(captureMock.captureError).not.toHaveBeenCalled();
+    const snap = snapshotPlaybackTimeline();
+    expect(snap.finished).toBe(true);
+    expect(snap.reason).toBe("load-deadline");
   });
 
-  it("emits once and resets cleanly when a new track supersedes the attempt", () => {
+  it("resets cleanly when a new track supersedes the attempt, with no Error Log entry", () => {
     startPlaybackTimeline("track-g");
     markPlayback("token");
     markPlayback("loadfile");
 
     const second = startPlaybackTimeline("track-h");
 
-    expect(captureMock.captureError).toHaveBeenCalledTimes(1);
-    expect(messages()[0]).toContain("playback-timing track=track-g");
-    expect(messages()[0]).toContain("reason=supersede");
+    expect(captureMock.captureError).not.toHaveBeenCalled();
 
     const snap = snapshotPlaybackTimeline();
     expect(snap.trackId).toBe("track-h");
@@ -210,25 +198,24 @@ describe("playbackTiming single log entry", () => {
     expect(snap.marks.intent).toBeDefined();
   });
 
-  it("does not emit for an attempt that never recorded a stage beyond intent", () => {
+  it("does not finish for an attempt that never recorded a stage beyond intent", () => {
     // A guarded click (unplayable stream / superseded before the token)
-    // must not spend an error-log slot.
+    // must not be treated as a completed timeline.
     startPlaybackTimeline("track-i");
     finishPlaybackTimeline("blocked");
     const snap = snapshotPlaybackTimeline();
     expect(snap.finished).toBe(false);
-    expect(messages()).toEqual([]);
+    expect(captureMock.captureError).not.toHaveBeenCalled();
   });
 
-  it("does not open a second entry when the same track reloads after finishing", () => {
+  it("does not reopen the timeline when the same track reloads after finishing", () => {
     // A recovery reload / deadline restart of the SAME track re-enters the
-    // engine, which asks whether it may reopen the timeline. It must not: one
-    // click owns one entry, or the 100-slot log is spent on playback noise.
+    // engine, which asks whether it may reopen the timeline. It must not.
     startPlaybackTimeline("track-reload");
     markPlayback("token");
     markPlayback("loadfile");
     markPlayback("firstFrame");
-    expect(captureMock.captureError).toHaveBeenCalledTimes(1);
+    expect(captureMock.captureError).not.toHaveBeenCalled();
 
     expect(isTimelineFinishedFor("track-reload")).toBe(true);
     // The engine treats a finished timeline for the same track as "leave it".
@@ -237,7 +224,7 @@ describe("playbackTiming single log entry", () => {
     markPlayback("loadfile");
     markPlayback("firstFrame");
 
-    expect(captureMock.captureError).toHaveBeenCalledTimes(1);
+    expect(captureMock.captureError).not.toHaveBeenCalled();
   });
 
   it("reports a different track as not finished, so its own attempt still opens", () => {
@@ -250,7 +237,7 @@ describe("playbackTiming single log entry", () => {
 });
 
 describe("playbackTiming isolation", () => {
-  it("never throws when the log sink throws", () => {
+  it("never throws and never calls the Error Log sink even if it would throw", () => {
     captureMock.captureError.mockImplementation(() => {
       throw new Error("log sink down");
     });
@@ -259,6 +246,7 @@ describe("playbackTiming isolation", () => {
       markPlayback("token");
       markPlayback("firstFrame");
     }).not.toThrow();
+    expect(captureMock.captureError).not.toHaveBeenCalled();
     expect(snapshotPlaybackTimeline().finished).toBe(true);
   });
 
