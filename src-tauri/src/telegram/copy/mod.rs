@@ -66,5 +66,4 @@ use super::transfer::{ClockFn, TransferService};
 use crate::file_upload::{signal_upload, DriveChildEntry, UploadAction, UploadProgress};
 
 #[cfg(test)]
-#[path = "../copy_tests.rs"]
 mod tests;
