@@ -15,7 +15,7 @@
 //! defence that survives that edit. It costs nothing, so it always runs.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sevenz_rust2::{ArchiveEntry, ArchiveReader, Password};
 
@@ -305,6 +305,7 @@ fn describe_archive_error(err: &sevenz_rust2::Error) -> String {
 mod tests {
     use super::*;
     use crate::playback_runtime::test_support::temp_scope_dir;
+    use std::path::PathBuf;
 
     const SMALL_LIMITS: ExtractLimits = ExtractLimits { floor: 1024, ceiling: 8 * 1024 * 1024 };
 
