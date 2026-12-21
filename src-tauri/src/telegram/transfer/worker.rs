@@ -183,10 +183,17 @@ impl<T: TransferTransport> TransferService<T> {
         Ok(processed)
     }
 
+    fn request_still_live(st: &super::types::ServiceState, work: &WorkItem) -> bool {
+        st.pending_requests.contains_key(&work.grant_id)
+            && st.files
+                .get(&work.file_key)
+                .is_some_and(|entry| entry.cached.ptr_eq(&work.cached))
+    }
+
     async fn handle_outcome(&self, work: WorkItem, outcome: WorkOutcome) {
         let still_active = {
             let st = lock(&self.inner.state);
-            st.pending_requests.contains_key(&work.grant_id)
+            Self::request_still_live(&st, &work)
         };
         if !still_active {
             log::debug!(
@@ -283,6 +290,13 @@ impl<T: TransferTransport> TransferService<T> {
     fn finish_request(&self, work: &WorkItem, bytes: u64) {
         let now = self.now();
         let mut st = lock(&self.inner.state);
+        if !Self::request_still_live(&st, work) {
+            log::debug!(
+                "[telegram][transfer] ignored late completion for released request {}",
+                work.grant_id
+            );
+            return;
+        }
         let _ = st.scheduler.on_complete(work.grant_id, now, bytes);
         remove_pending_request(&mut st, work.grant_id);
         for offset in 0..work.chunk_count {
@@ -299,6 +313,13 @@ impl<T: TransferTransport> TransferService<T> {
     pub(super) fn fail_request(&self, work: &WorkItem, err: TransferError) {
         let now = self.now();
         let mut st = lock(&self.inner.state);
+        if !Self::request_still_live(&st, work) {
+            log::debug!(
+                "[telegram][transfer] ignored late failure for released request {}",
+                work.grant_id
+            );
+            return;
+        }
         let _ = st.scheduler.cancel(work.grant_id, now);
         remove_pending_request(&mut st, work.grant_id);
         for offset in 0..work.chunk_count {

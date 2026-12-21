@@ -11,10 +11,28 @@ use crate::file_upload::{UploadError, DEFAULT_CHUNK_SIZE};
 // Wire types (frontend contract)
 // ---------------------------------------------------------------------------
 
-/// Default Drive upload chunk size (8 MiB, a power of two and a multiple of
-/// 256 KiB). Mirrors `file_upload::DEFAULT_CHUNK_SIZE`; the request may still
-/// override it via `chunk_size`.
+/// Drive upload chunk size (8 MiB, a power of two and a multiple of 256 KiB).
+/// Mirrors `file_upload::DEFAULT_CHUNK_SIZE`; the request may still override it
+/// via `chunk_size`.
 pub const COPY_CHUNK_SIZE: u64 = DEFAULT_CHUNK_SIZE;
+
+/// Files strictly under 2 GiB are copied through an in-memory chunk cache;
+/// files at or above it use the disk-backed sparse cache. Decided per file.
+pub const COPY_RAM_THRESHOLD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// Injection seam for tests; production keeps [`COPY_RAM_THRESHOLD_BYTES`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopyTuning {
+    pub ram_threshold_bytes: u64,
+}
+
+impl Default for CopyTuning {
+    fn default() -> Self {
+        Self {
+            ram_threshold_bytes: COPY_RAM_THRESHOLD_BYTES,
+        }
+    }
+}
 
 /// Drive drops an unfinished resumable session after one week.
 pub const COPY_SESSION_TTL_MS: u64 = 7 * 24 * 60 * 60 * 1_000;

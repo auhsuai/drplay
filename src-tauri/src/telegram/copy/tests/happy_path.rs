@@ -115,7 +115,7 @@ async fn copy_resume_reuses_persisted_session_and_telegram_cache() {
     let drive1 = FakeTransport::new(size as u64)
         .with_completion_md5(&expected_md5)
         .with_script(vec![Step::AcceptAll, Step::Status(403)]);
-    let (result1, _) = run_copy(
+    let (result1, _) = run_copy_disk(
         Arc::clone(&service1),
         &drive1,
         &store1,
@@ -146,7 +146,7 @@ async fn copy_resume_reuses_persisted_session_and_telegram_cache() {
     let drive2 = FakeTransport::new(size as u64)
         .with_held(MIN_CHUNK_SIZE)
         .with_completion_md5(&expected_md5);
-    let (result2, _) = run_copy(
+    let (result2, _) = run_copy_disk(
         Arc::clone(&service2),
         &drive2,
         &store2,

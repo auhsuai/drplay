@@ -6,3 +6,4 @@ mod download_service;
 mod proxy;
 mod streaming;
 mod transport_mapping;
+mod worker_race;

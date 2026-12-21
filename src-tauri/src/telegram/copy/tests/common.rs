@@ -51,6 +51,7 @@ pub(super) struct Fixture {
     pub(super) service: Arc<TransferService<FakeTransferTransport>>,
     pub(super) clock: ClockFn,
     pub(super) clock_slot: Arc<std::sync::atomic::AtomicU64>,
+    pub(super) cache_root: std::path::PathBuf,
 }
 
 impl Fixture {
@@ -64,6 +65,7 @@ impl Fixture {
             service,
             clock,
             clock_slot,
+            cache_root,
         }
     }
 
@@ -91,6 +93,12 @@ impl Fixture {
     }
 }
 
+pub(super) fn disk_copy_tuning() -> CopyTuning {
+    CopyTuning {
+        ram_threshold_bytes: 0,
+    }
+}
+
 pub(super) async fn run_copy(
     service: Arc<TransferService<FakeTransferTransport>>,
     drive: &FakeTransport,
@@ -114,6 +122,48 @@ pub(super) async fn run_copy(
     )
     .await;
     (result, events)
+}
+
+/// Forces the persistent disk sparse-cache path (used by the pre-existing
+/// cache-reuse tests; the production threshold is always 2 GiB per file).
+pub(super) async fn run_copy_disk(
+    service: Arc<TransferService<FakeTransferTransport>>,
+    drive: &FakeTransport,
+    store: &CopySessionStore,
+    clock: &ClockFn,
+    request: TelegramCopyRequest,
+) -> (
+    Result<TelegramCopyOutcome, TelegramCopyError>,
+    Vec<UploadProgress>,
+) {
+    let mut events = Vec::new();
+    let result = run_copy_with_tunings(
+        service,
+        drive,
+        None,
+        store,
+        request,
+        &mut |event| events.push(event),
+        &fast_tuning(),
+        &disk_copy_tuning(),
+        clock,
+    )
+    .await;
+    (result, events)
+}
+
+pub(super) async fn inspect_copy_disk(
+    service: &TransferService<FakeTransferTransport>,
+    drive: &FakeTransport,
+    request: &TelegramCopyInspectRequest,
+) -> Result<TelegramCopyConflictInfo, TelegramCopyError> {
+    super::super::source::inspect_copy_with_tuning(
+        service,
+        drive,
+        request,
+        &disk_copy_tuning(),
+    )
+    .await
 }
 
 pub(super) async fn wait_for<F: FnMut() -> bool>(mut condition: F) {

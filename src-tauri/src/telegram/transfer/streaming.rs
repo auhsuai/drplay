@@ -76,6 +76,7 @@ impl<T: TransferTransport> TransferService<T> {
     /// Chunks already present in the sparse cache are never requested again;
     /// the scheduler keeps its own appConfig queue/file limits, flood waits and
     /// budgets because every request still goes through `enqueue_chunk`.
+    #[allow(dead_code)] // kept for callers that still address the persistent entry directly
     pub async fn next_bulk_slice_wait(
         &self,
         peer_id: i64,
@@ -86,7 +87,56 @@ impl<T: TransferTransport> TransferService<T> {
         owner_id: Option<&str>,
     ) -> Result<Vec<u8>, TransferError> {
         let metadata = self.prepare_transfer(peer_id, message_id).await?;
-        let end = end.min(metadata.size);
+        let file_key = transfer_file_key(peer_id, message_id);
+        self.next_bulk_slice_wait_with_key(
+            &file_key,
+            metadata.size,
+            offset,
+            end,
+            wait_timeout,
+            owner_id,
+        )
+        .await
+    }
+
+    /// Same as [`Self::next_bulk_slice_wait`], but against an explicit cache
+    /// entry key (used by the copy flow's per-copy RAM cache).
+    pub(crate) async fn next_bulk_slice_wait_for(
+        &self,
+        file_key: &str,
+        offset: u64,
+        end: u64,
+        wait_timeout: Duration,
+        owner_id: Option<&str>,
+    ) -> Result<Vec<u8>, TransferError> {
+        let file_size = {
+            let st = lock(&self.inner.state);
+            st.files
+                .get(file_key)
+                .map(|entry| entry.metadata.size)
+                .ok_or(TransferError::InvalidRequest("unknown file"))?
+        };
+        self.next_bulk_slice_wait_with_key(
+            file_key,
+            file_size,
+            offset,
+            end,
+            wait_timeout,
+            owner_id,
+        )
+        .await
+    }
+
+    async fn next_bulk_slice_wait_with_key(
+        &self,
+        file_key: &str,
+        file_size: u64,
+        offset: u64,
+        end: u64,
+        wait_timeout: Duration,
+        owner_id: Option<&str>,
+    ) -> Result<Vec<u8>, TransferError> {
+        let end = end.min(file_size);
         if offset >= end {
             return Ok(Vec::new());
         }
@@ -97,12 +147,12 @@ impl<T: TransferTransport> TransferService<T> {
             notified.as_mut().enable();
             // Read first so a failed chunk surfaces its error instead of being
             // silently re-enqueued (enqueue_chunk clears failed_chunks).
-            match self.read_cached_range(peer_id, message_id, offset, end - offset) {
+            match self.read_cached_range_keyed(file_key, offset, end - offset) {
                 Ok(bytes) => return Ok(bytes),
                 Err(TransferError::Waiting { .. }) => {}
                 Err(err) => return Err(err),
             }
-            self.request_bulk_range(peer_id, message_id, offset, end, owner_id)
+            self.request_bulk_range_keyed(file_key, file_size, offset, end, owner_id)
                 .await?;
             tokio::select! {
                 _ = &mut notified => {}
@@ -113,17 +163,15 @@ impl<T: TransferTransport> TransferService<T> {
         }
     }
 
-    async fn request_bulk_range(
+    async fn request_bulk_range_keyed(
         &self,
-        peer_id: i64,
-        message_id: i32,
+        file_key: &str,
+        file_size: u64,
         offset: u64,
         end: u64,
         owner_id: Option<&str>,
     ) -> Result<(), TransferError> {
-        let metadata = self.prepare_transfer(peer_id, message_id).await?;
-        let file_key = transfer_file_key(peer_id, message_id);
-        let end = end.min(metadata.size);
+        let end = end.min(file_size);
         if offset >= end {
             return Ok(());
         }
@@ -136,7 +184,7 @@ impl<T: TransferTransport> TransferService<T> {
             for index in first..=last {
                 enqueued += self.enqueue_chunk(
                     &mut st,
-                    &file_key,
+                    file_key,
                     index,
                     Priority::P2,
                     RequestKind::Bulk,
@@ -158,10 +206,19 @@ impl<T: TransferTransport> TransferService<T> {
         length: u64,
     ) -> Result<Vec<u8>, TransferError> {
         let file_key = transfer_file_key(peer_id, message_id);
+        self.read_cached_range_keyed(&file_key, offset, length)
+    }
+
+    fn read_cached_range_keyed(
+        &self,
+        file_key: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<Vec<u8>, TransferError> {
         let entry = {
             let st = lock(&self.inner.state);
             st.files
-                .get(&file_key)
+                .get(file_key)
                 .cloned()
                 .ok_or(TransferError::InvalidRequest("unknown file"))?
         };
@@ -187,7 +244,7 @@ impl<T: TransferTransport> TransferService<T> {
                 }
                 None => {
                     let chunk_key = ChunkKey {
-                        file_key: file_key.clone(),
+                        file_key: file_key.to_string(),
                         index,
                     };
                     let st = lock(&self.inner.state);
@@ -195,7 +252,7 @@ impl<T: TransferTransport> TransferService<T> {
                         return Err(err.clone());
                     }
                     let now = self.now();
-                    let dc_id = st.scheduler.file_dc(&file_key).unwrap_or(entry.dc_id);
+                    let dc_id = st.scheduler.file_dc(file_key).unwrap_or(entry.dc_id);
                     drop(st);
                     let mut until = 0u64;
                     let st = lock(&self.inner.state);

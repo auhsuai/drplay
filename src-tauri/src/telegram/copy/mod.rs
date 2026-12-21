@@ -43,7 +43,7 @@ pub use commands::*;
 #[allow(unused_imports)]
 pub use conflict::{find_file_conflict, is_identical_file, next_keep_both_file_name};
 #[allow(unused_imports)]
-pub use run::run_copy_with_tuning;
+pub use run::{run_copy_with_tuning, run_copy_with_tunings};
 #[allow(unused_imports)]
 pub use session::{CopySessionKey, CopySessionStore, PersistedCopySession};
 #[allow(unused_imports)]
@@ -52,7 +52,8 @@ pub use source::inspect_copy_with;
 pub use types::{
     TelegramCopyConflictAction, TelegramCopyConflictCandidate, TelegramCopyConflictInfo,
     TelegramCopyError, TelegramCopyErrorDto, TelegramCopyInspectRequest, TelegramCopyOutcome,
-    TelegramCopyRequest, COPY_CHUNK_SIZE, COPY_SESSION_DIR_NAME, COPY_SESSION_TTL_MS,
+    TelegramCopyRequest, CopyTuning, COPY_CHUNK_SIZE, COPY_RAM_THRESHOLD_BYTES,
+    COPY_SESSION_DIR_NAME, COPY_SESSION_TTL_MS,
 };
 
 #[cfg(test)]

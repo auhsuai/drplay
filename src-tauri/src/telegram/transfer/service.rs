@@ -7,17 +7,17 @@ use tokio::sync::Notify;
 use super::super::config::TelegramConfig;
 use super::super::error::TelegramError;
 use super::super::scheduler::{
-    select_dc_routes_with, FileRefKey, FileRefResolver, Priority, RequestKind, RuntimeLimits,
-    Scheduler, SchedulerConfig, SparseChunkCache, TransferRequest, TransportError,
-    BULK_PART_SIZE_BYTES, SPARSE_CHUNK_SIZE_BYTES, STREAM_PART_SIZE_BYTES,
+    select_dc_routes_with, CachedFile, FileRefKey, FileRefResolver, FileReference, Priority,
+    RequestKind, RuntimeLimits, Scheduler, SchedulerConfig, SparseChunkCache, TransferRequest,
+    TransportError, BULK_PART_SIZE_BYTES, SPARSE_CHUNK_SIZE_BYTES, STREAM_PART_SIZE_BYTES,
 };
 use super::super::storage::FileSession;
 use super::super::transport::TransferTransport;
 use super::transfer_file_key;
 use super::types::{
     cancel_pending_request, lock, ChunkKey, ClockFn, FileEntry, Inner, PendingRequest,
-    PremiumNoticeSink, ServiceState, TelegramTransferMetadata, TransferError, TransferService,
-    CHUNKS_PER_BULK_REQUEST,
+    PreparedTransfer, PremiumNoticeSink, ServiceState, TelegramTransferMetadata, TransferError,
+    TransferService, CHUNKS_PER_BULK_REQUEST,
 };
 
 impl<T: TransferTransport> TransferService<T> {
@@ -161,17 +161,42 @@ impl<T: TransferTransport> TransferService<T> {
             .is_some_and(|entry| entry.cached.is_chunk_cached(index))
     }
 
-    pub async fn prepare_transfer(
+    #[cfg(test)]
+    pub fn memory_cache_bytes(&self) -> usize {
+        lock(&self.inner.state)
+            .files
+            .values()
+            .map(|entry| entry.cached.memory_bytes())
+            .sum()
+    }
+
+    #[cfg(test)]
+    pub fn memory_cache_entries(&self) -> usize {
+        lock(&self.inner.state)
+            .files
+            .values()
+            .filter(|entry| entry.cached.is_memory())
+            .count()
+    }
+
+    #[cfg(test)]
+    pub fn pending_request_count(&self) -> usize {
+        lock(&self.inner.state).pending_requests.len()
+    }
+
+    /// Resolve metadata/reference for a file, reusing the persistent entry when
+    /// present (exactly as `prepare_transfer` always did).
+    async fn resolve_transfer_identity(
         &self,
         peer_id: i64,
         message_id: i32,
-    ) -> Result<TelegramTransferMetadata, TransferError> {
-        let file_key = transfer_file_key(peer_id, message_id);
-        if let Some(metadata) = {
+    ) -> Result<(TelegramTransferMetadata, FileRefKey, FileReference), TransferError> {
+        let base_key = transfer_file_key(peer_id, message_id);
+        if let Some(entry) = {
             let st = lock(&self.inner.state);
-            st.files.get(&file_key).map(|entry| entry.metadata.clone())
+            st.files.get(&base_key).cloned()
         } {
-            return Ok(metadata);
+            return Ok((entry.metadata, entry.key, entry.current_reference));
         }
         let key = FileRefKey {
             peer_id,
@@ -192,25 +217,119 @@ impl<T: TransferTransport> TransferService<T> {
             bitrate_bps: document.bitrate_bps,
             mime_type: document.mime_type,
         };
+        Ok((metadata, key, document.reference))
+    }
+
+    async fn ensure_disk_entry(
+        &self,
+        metadata: TelegramTransferMetadata,
+        key: FileRefKey,
+        reference: FileReference,
+    ) -> Result<TelegramTransferMetadata, TransferError> {
+        let file_key = transfer_file_key(metadata.peer_id, metadata.message_id);
+        if let Some(existing) = {
+            let st = lock(&self.inner.state);
+            st.files.get(&file_key).map(|entry| entry.metadata.clone())
+        } {
+            return Ok(existing);
+        }
         let cached = self
             .inner
-            .cache_open(&file_key, document.size)
+            .cache_open(&file_key, metadata.size)
             .map_err(TransferError::Cache)?;
         let entry = FileEntry {
             metadata: metadata.clone(),
             key,
             cached,
-            dc_id: document.reference.dc_id,
-            current_reference: document.reference.clone(),
+            dc_id: reference.dc_id,
+            current_reference: reference.clone(),
             reference_generation: 0,
         };
-        self.inner.resolver.seed(key, document.reference);
+        self.inner.resolver.seed(key, reference);
         let mut st = lock(&self.inner.state);
         if let Some(existing) = st.files.get(&file_key) {
             return Ok(existing.metadata.clone());
         }
         st.files.insert(file_key, entry);
         Ok(metadata)
+    }
+
+    pub async fn prepare_transfer(
+        &self,
+        peer_id: i64,
+        message_id: i32,
+    ) -> Result<TelegramTransferMetadata, TransferError> {
+        let file_key = transfer_file_key(peer_id, message_id);
+        if let Some(metadata) = {
+            let st = lock(&self.inner.state);
+            st.files.get(&file_key).map(|entry| entry.metadata.clone())
+        } {
+            return Ok(metadata);
+        }
+        let (metadata, key, reference) = self
+            .resolve_transfer_identity(peer_id, message_id)
+            .await?;
+        self.ensure_disk_entry(metadata, key, reference).await
+    }
+
+    /// Prepare the cache entry for one copy operation. Files strictly below
+    /// `ram_threshold_bytes` get a fresh per-copy in-memory cache (never disk);
+    /// larger files use the persistent disk sparse cache unchanged.
+    pub(crate) async fn prepare_transfer_for_copy(
+        &self,
+        peer_id: i64,
+        message_id: i32,
+        scope: &str,
+        ram_threshold_bytes: u64,
+    ) -> Result<PreparedTransfer, TransferError> {
+        let (metadata, key, reference) = self
+            .resolve_transfer_identity(peer_id, message_id)
+            .await?;
+        let base_key = transfer_file_key(peer_id, message_id);
+        if metadata.size == 0 {
+            return Ok(PreparedTransfer {
+                metadata,
+                file_key: base_key,
+            });
+        }
+        let use_ram = metadata.size < ram_threshold_bytes;
+        if use_ram {
+            let file_key = format!("{base_key}#ram:{scope}");
+            if let Some(existing) = {
+                let st = lock(&self.inner.state);
+                st.files.get(&file_key).cloned()
+            } {
+                return Ok(PreparedTransfer {
+                    metadata: existing.metadata,
+                    file_key,
+                });
+            }
+            let cached = CachedFile::new_memory(&file_key, metadata.size)
+                .map_err(TransferError::Cache)?;
+            let entry = FileEntry {
+                metadata: metadata.clone(),
+                key,
+                cached,
+                dc_id: reference.dc_id,
+                current_reference: reference.clone(),
+                reference_generation: 0,
+            };
+            self.inner.resolver.seed(key, reference);
+            let mut st = lock(&self.inner.state);
+            if let Some(existing) = st.files.get(&file_key) {
+                return Ok(PreparedTransfer {
+                    metadata: existing.metadata.clone(),
+                    file_key,
+                });
+            }
+            st.files.insert(file_key.clone(), entry);
+            return Ok(PreparedTransfer { metadata, file_key });
+        }
+        let metadata = self.ensure_disk_entry(metadata, key, reference).await?;
+        Ok(PreparedTransfer {
+            metadata,
+            file_key: base_key,
+        })
     }
 
     pub(super) fn enqueue_chunk(

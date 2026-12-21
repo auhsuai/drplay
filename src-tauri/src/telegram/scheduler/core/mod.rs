@@ -274,6 +274,10 @@ impl Scheduler {
         self.file_dc_overrides.get(file_key).copied()
     }
 
+    pub fn clear_file_dc_override(&mut self, file_key: &str) {
+        self.file_dc_overrides.remove(file_key);
+    }
+
     pub fn route_budget(&self, dc_id: i32, premium: bool) -> Option<AccountBudget> {
         self.routes.get(&dc_id).map(|route| route.budget(premium))
     }

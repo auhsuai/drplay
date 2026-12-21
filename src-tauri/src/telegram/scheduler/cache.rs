@@ -310,9 +310,15 @@ impl SparseChunkCache {
                 key_hash,
                 file_size,
                 chunk_count,
-                data_path,
-                bitmap_path,
-                state: Mutex::new(BitmapState { present }),
+                backend: CacheBackend::Disk {
+                    data_path,
+                    bitmap_path,
+                },
+                state: Mutex::new(BitmapState {
+                    present,
+                    memory_chunks: None,
+                    memory_released: false,
+                }),
             }),
         };
         files.insert(handle.inner.key_hash.clone(), handle.clone());
@@ -320,16 +326,22 @@ impl SparseChunkCache {
     }
 }
 
+enum CacheBackend {
+    Disk { data_path: PathBuf, bitmap_path: PathBuf },
+    Memory,
+}
+
 struct BitmapState {
     present: Vec<bool>,
+    memory_chunks: Option<Vec<Option<Vec<u8>>>>,
+    memory_released: bool,
 }
 
 struct CachedFileInner {
     key_hash: String,
     file_size: u64,
     chunk_count: u64,
-    data_path: PathBuf,
-    bitmap_path: PathBuf,
+    backend: CacheBackend,
     state: Mutex<BitmapState>,
 }
 
@@ -339,6 +351,66 @@ pub struct CachedFile {
 }
 
 impl CachedFile {
+    /// An in-memory chunk cache for one copy operation. It never touches disk
+    /// and is dropped/released when the copy ends.
+    pub(crate) fn new_memory(
+        file_key: &str,
+        file_size: u64,
+    ) -> Result<Self, SparseCacheError> {
+        let key_hash = hash_file_key(file_key);
+        let chunk_count = chunk_count_for(file_size)?;
+        let present = vec![false; chunk_count as usize];
+        let memory_chunks = vec![None; chunk_count as usize];
+        Ok(Self {
+            inner: Arc::new(CachedFileInner {
+                key_hash,
+                file_size,
+                chunk_count,
+                backend: CacheBackend::Memory,
+                state: Mutex::new(BitmapState {
+                    present,
+                    memory_chunks: Some(memory_chunks),
+                    memory_released: false,
+                }),
+            }),
+        })
+    }
+
+    pub(crate) fn is_memory(&self) -> bool {
+        matches!(self.inner.backend, CacheBackend::Memory)
+    }
+
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
+    }
+
+    /// Drop the in-memory bytes now; idempotent for disk-backed files (which
+    /// keep their persistent sparse cache untouched).
+    pub(crate) fn release_memory(&self) {
+        if !matches!(self.inner.backend, CacheBackend::Memory) {
+            return;
+        }
+        let mut state = lock(&self.inner.state);
+        state.memory_released = true;
+        state.memory_chunks = None;
+        state.present.fill(false);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn memory_bytes(&self) -> usize {
+        let state = lock(&self.inner.state);
+        state
+            .memory_chunks
+            .as_ref()
+            .map(|chunks| {
+                chunks
+                    .iter()
+                    .filter_map(|chunk| chunk.as_ref().map(Vec::len))
+                    .sum()
+            })
+            .unwrap_or(0)
+    }
+
     pub fn file_size(&self) -> u64 {
         self.inner.file_size
     }
@@ -382,16 +454,28 @@ impl CachedFile {
         if !state.present[index as usize] {
             return Ok(None);
         }
-        let mut file = fs::File::open(&self.inner.data_path)
-            .map_err(|err| io_error("open_data_read", &self.inner.key_hash, err))?;
-        file.seek(SeekFrom::Start(
-            index.saturating_mul(SPARSE_CHUNK_SIZE_BYTES),
-        ))
-        .map_err(|err| io_error("seek_data_read", &self.inner.key_hash, err))?;
-        let mut buffer = vec![0u8; expected];
-        file.read_exact(&mut buffer)
-            .map_err(|err| io_error("read_chunk", &self.inner.key_hash, err))?;
-        Ok(Some(buffer))
+        match &self.inner.backend {
+            CacheBackend::Memory => {
+                let chunk = state
+                    .memory_chunks
+                    .as_ref()
+                    .and_then(|chunks| chunks.get(index as usize))
+                    .and_then(|chunk| chunk.clone());
+                Ok(chunk)
+            }
+            CacheBackend::Disk { data_path, .. } => {
+                let mut file = fs::File::open(data_path)
+                    .map_err(|err| io_error("open_data_read", &self.inner.key_hash, err))?;
+                file.seek(SeekFrom::Start(
+                    index.saturating_mul(SPARSE_CHUNK_SIZE_BYTES),
+                ))
+                .map_err(|err| io_error("seek_data_read", &self.inner.key_hash, err))?;
+                let mut buffer = vec![0u8; expected];
+                file.read_exact(&mut buffer)
+                    .map_err(|err| io_error("read_chunk", &self.inner.key_hash, err))?;
+                Ok(Some(buffer))
+            }
+        }
     }
 
     pub fn write_chunk(&self, index: u64, data: &[u8]) -> Result<(), SparseCacheError> {
@@ -408,39 +492,61 @@ impl CachedFile {
                 actual: data.len(),
             });
         }
-        let mut state = lock(&self.inner.state);
-        if let Some(parent) = self.inner.data_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|err| io_error("create_cache_dir", &self.inner.key_hash, err))?;
-        }
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&self.inner.data_path)
-            .map_err(|err| io_error("open_data_write", &self.inner.key_hash, err))?;
-        file.seek(SeekFrom::Start(
-            index.saturating_mul(SPARSE_CHUNK_SIZE_BYTES),
-        ))
-        .map_err(|err| io_error("seek_data_write", &self.inner.key_hash, err))?;
-        file.write_all(data)
-            .map_err(|err| io_error("write_chunk", &self.inner.key_hash, err))?;
-        file.sync_data()
-            .map_err(|err| io_error("sync_chunk", &self.inner.key_hash, err))?;
-        drop(file);
+        match &self.inner.backend {
+            CacheBackend::Memory => {
+                let mut state = lock(&self.inner.state);
+                if state.memory_released {
+                    return Err(SparseCacheError::Io {
+                        op: "write_chunk",
+                        key_hash: self.inner.key_hash.clone(),
+                        message: "in-memory cache was released".to_string(),
+                    });
+                }
+                if let Some(chunks) = state.memory_chunks.as_mut() {
+                    chunks[index as usize] = Some(data.to_vec());
+                    state.present[index as usize] = true;
+                }
+                Ok(())
+            }
+            CacheBackend::Disk {
+                data_path,
+                bitmap_path,
+            } => {
+                let mut state = lock(&self.inner.state);
+                if let Some(parent) = data_path.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|err| io_error("create_cache_dir", &self.inner.key_hash, err))?;
+                }
+                let mut file = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .open(data_path)
+                    .map_err(|err| io_error("open_data_write", &self.inner.key_hash, err))?;
+                file.seek(SeekFrom::Start(
+                    index.saturating_mul(SPARSE_CHUNK_SIZE_BYTES),
+                ))
+                .map_err(|err| io_error("seek_data_write", &self.inner.key_hash, err))?;
+                file.write_all(data)
+                    .map_err(|err| io_error("write_chunk", &self.inner.key_hash, err))?;
+                file.sync_data()
+                    .map_err(|err| io_error("sync_chunk", &self.inner.key_hash, err))?;
+                drop(file);
 
-        let mut next_present = state.present.clone();
-        next_present[index as usize] = true;
-        persist_bitmap(
-            &self.inner.bitmap_path,
-            self.inner.file_size,
-            self.inner.chunk_count,
-            &next_present,
-            &self.inner.key_hash,
-        )?;
-        state.present = next_present;
-        Ok(())
+                let mut next_present = state.present.clone();
+                next_present[index as usize] = true;
+                persist_bitmap(
+                    bitmap_path,
+                    self.inner.file_size,
+                    self.inner.chunk_count,
+                    &next_present,
+                    &self.inner.key_hash,
+                )?;
+                state.present = next_present;
+                Ok(())
+            }
+        }
     }
 
     /// Returns chunk-aligned byte spans of all missing chunks intersecting

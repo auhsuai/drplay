@@ -368,6 +368,41 @@ impl<T: TransferTransport> TransferService<T> {
         self.cancel_owned_bulk_requests(owner_id);
     }
 
+    /// Remove a per-copy RAM cache entry and release its bytes. Disk-backed
+    /// entries are left untouched so the persistent sparse cache behaves as
+    /// before.
+    pub(crate) fn release_ram_file(&self, file_key: &str) {
+        let entry = {
+            let mut st = lock(&self.inner.state);
+            let Some(entry) = st.files.get(file_key).cloned() else {
+                return;
+            };
+            if !entry.cached.is_memory() {
+                return;
+            }
+            let now = self.now();
+            let ids: Vec<RequestId> = st
+                .pending_requests
+                .values()
+                .filter(|pending| pending.file_key == file_key)
+                .map(|pending| pending.request_id)
+                .collect();
+            for id in ids {
+                cancel_pending_request(&mut st, id, now);
+            }
+            st.chunk_requests.retain(|key, _| key.file_key != file_key);
+            st.failed_chunks.retain(|key, _| key.file_key != file_key);
+            st.cdn_redirects.remove(file_key);
+            st.scheduler.clear_file_dc_override(file_key);
+            st.files.remove(file_key)
+        };
+        if let Some(entry) = entry {
+            entry.cached.release_memory();
+            self.inner.progress_notify.notify_waiters();
+            self.inner.work_notify.notify_waiters();
+        }
+    }
+
     fn failed_download_chunk(
         &self,
         entry: &FileEntry,

@@ -40,6 +40,14 @@ pub fn parse_transfer_peer_id(raw: &str) -> Option<i64> {
     super::super::client::parse_peer_id(raw).and_then(|peer| peer.bot_api_dialog_id())
 }
 
+/// A transfer entry prepared for one copy operation. `file_key` is the
+/// scoped key of the cache entry backing this copy (the persistent key for
+/// disk-backed copies, or a per-copy RAM key).
+pub struct PreparedTransfer {
+    pub metadata: TelegramTransferMetadata,
+    pub file_key: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct TelegramTransferMetadata {

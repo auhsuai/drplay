@@ -8,11 +8,12 @@ use super::super::transport::TransferTransport;
 use super::conflict::{find_file_conflict, is_folder_entry, next_keep_both_file_name};
 use super::session::{CopySessionKey, CopySessionStore, PersistedCopySession};
 use super::source::{
-    build_conflict_info, compute_track_md5, map_transfer_error_to_upload, TelegramCopySource,
+    build_conflict_info, compute_track_md5, map_transfer_error_to_upload, RamFileGuard,
+    TelegramCopySource,
 };
 use super::types::{
-    lock, TelegramCopyConflictAction, TelegramCopyError, TelegramCopyOutcome, TelegramCopyRequest,
-    SKIPPED_DUPLICATE_REASON,
+    lock, CopyTuning, TelegramCopyConflictAction, TelegramCopyError, TelegramCopyOutcome,
+    TelegramCopyRequest, SKIPPED_DUPLICATE_REASON,
 };
 use crate::file_upload::{
     release, try_register, upload_with_source, UploadError, UploadProgress, UploadRequest,
@@ -73,6 +74,32 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
     tuning: &UploadTuning,
     clock: &ClockFn,
 ) -> Result<TelegramCopyOutcome, TelegramCopyError> {
+    run_copy_with_tunings(
+        transfer,
+        upload_transport,
+        token_source,
+        sessions,
+        request,
+        emit,
+        tuning,
+        &CopyTuning::default(),
+        clock,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+pub async fn run_copy_with_tunings<T: TransferTransport, U: UploadTransport>(
+    transfer: Arc<TransferService<T>>,
+    upload_transport: &U,
+    token_source: Option<&dyn UploadTokenSource>,
+    sessions: &CopySessionStore,
+    request: TelegramCopyRequest,
+    emit: &mut (dyn FnMut(UploadProgress) + Send),
+    tuning: &UploadTuning,
+    copy_tuning: &CopyTuning,
+    clock: &ClockFn,
+) -> Result<TelegramCopyOutcome, TelegramCopyError> {
     if request.copy_id.trim().is_empty() {
         return Err(TelegramCopyError::InvalidRequest(
             "empty copy id".to_string(),
@@ -105,13 +132,21 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
         copy_id: request.copy_id.clone(),
     };
 
-    let metadata = transfer
-        .prepare_transfer(peer_id, request.message_id)
+    let prepared = transfer
+        .prepare_transfer_for_copy(
+            peer_id,
+            request.message_id,
+            &request.copy_id,
+            copy_tuning.ram_threshold_bytes,
+        )
         .await
         .map_err(TelegramCopyError::Transfer)?;
+    let metadata = prepared.metadata;
     if metadata.size == 0 {
         return Err(TelegramCopyError::Upload(UploadError::EmptyFile));
     }
+    let file_key = prepared.file_key;
+    let _ram_guard = RamFileGuard::new(transfer.as_ref(), file_key.clone());
 
     let mut target_name = metadata.file_name.clone();
     let mut replace_file_id: Option<String> = None;
@@ -124,8 +159,7 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
             if find_file_conflict(&entries, &metadata.file_name).is_some() {
                 let info = match build_conflict_info(
                     &transfer,
-                    peer_id,
-                    request.message_id,
+                    &file_key,
                     &metadata,
                     &entries,
                     Some(&request.copy_id),
@@ -136,6 +170,7 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
                     Ok(info) => info,
                     Err(error) => {
                         transfer.cancel_copy_requests(&request.copy_id);
+                        transfer.release_ram_file(&file_key);
                         return Err(error);
                     }
                 };
@@ -234,8 +269,7 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
     };
     let source = TelegramCopySource {
         transfer: Arc::clone(&transfer),
-        peer_id,
-        message_id: request.message_id,
+        file_key: file_key.clone(),
         owner_id: request.copy_id.clone(),
         control: Arc::clone(&control),
     };
@@ -309,8 +343,7 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
             // chunks (no second Telegram download) and verify Drive's answer.
             let computed = match compute_track_md5(
                 &transfer,
-                peer_id,
-                request.message_id,
+                &file_key,
                 metadata.size,
                 Some(&request.copy_id),
                 Some(&control),
@@ -320,6 +353,7 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
                 Ok(md5) => md5,
                 Err(err) => {
                     transfer.cancel_copy_requests(&request.copy_id);
+                    transfer.release_ram_file(&file_key);
                     sessions.remove(&key, now_ms);
                     if matches!(err, TransferError::Cancelled) {
                         let session_uri = lock(&tracked).session_uri.clone();
@@ -334,6 +368,7 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
                     return Err(TelegramCopyError::Upload(map_transfer_error_to_upload(err)));
                 }
             };
+            transfer.release_ram_file(&file_key);
             sessions.remove(&key, now_ms);
             let verified = verify_final_file(&file, metadata.size, &computed);
             match verified {
@@ -348,6 +383,7 @@ pub async fn run_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
         }
         Err(error) => {
             transfer.cancel_copy_requests(&request.copy_id);
+            transfer.release_ram_file(&file_key);
             match &error {
                 UploadError::Cancelled => {
                     let session_uri = lock(&tracked).session_uri.clone();

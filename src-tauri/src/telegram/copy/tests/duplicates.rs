@@ -86,7 +86,7 @@ async fn copy_ask_reports_conflict_and_modes_reuse_cached_telegram_bytes() {
     let drive = FakeTransport::new(size as u64)
         .with_completion_md5(&expected_md5)
         .with_children(children.clone());
-    let (ask_result, _) = run_copy(
+    let (ask_result, _) = run_copy_disk(
         Arc::clone(&fixture.service),
         &drive,
         &store,
@@ -120,7 +120,7 @@ async fn copy_ask_reports_conflict_and_modes_reuse_cached_telegram_bytes() {
     // place; the result keeps the existing id and sends no new Telegram data.
     let mut replace_request = copy_request("copy-replace");
     replace_request.conflict_action = TelegramCopyConflictAction::Replace;
-    let (replace_result, _) = run_copy(
+    let (replace_result, _) = run_copy_disk(
         Arc::clone(&fixture.service),
         &drive,
         &store,
@@ -160,7 +160,7 @@ async fn copy_ask_reports_conflict_and_modes_reuse_cached_telegram_bytes() {
         .with_children(children);
     let mut keep_request = copy_request("copy-keep-both");
     keep_request.conflict_action = TelegramCopyConflictAction::KeepBoth;
-    let (keep_result, _) = run_copy(
+    let (keep_result, _) = run_copy_disk(
         Arc::clone(&fixture.service),
         &keep_drive,
         &store,
@@ -210,7 +210,7 @@ async fn copy_ask_and_inspect_flag_identical_files_by_size_and_md5() {
     let drive = FakeTransport::new(size as u64)
         .with_completion_md5(&expected_md5)
         .with_children(identical_children.clone());
-    let (ask_result, _) = run_copy(
+    let (ask_result, _) = run_copy_disk(
         Arc::clone(&fixture.service),
         &drive,
         &store,
@@ -235,7 +235,7 @@ async fn copy_ask_and_inspect_flag_identical_files_by_size_and_md5() {
         parent_id: "folder-1".to_string(),
         token: "tok".to_string(),
     };
-    let info = inspect_copy_with(&*fixture.service, &drive, &inspect_request)
+    let info = inspect_copy_disk(&fixture.service, &drive, &inspect_request)
         .await
         .expect("inspect must succeed");
     assert_eq!(info.file_name, "song.mp3");
@@ -259,7 +259,7 @@ async fn copy_ask_and_inspect_flag_identical_files_by_size_and_md5() {
         Some("dddddddddddddddddddddddddddddddd"),
         None,
     )]);
-    let info = inspect_copy_with(&*fixture.service, &different, &inspect_request)
+    let info = inspect_copy_disk(&fixture.service, &different, &inspect_request)
         .await
         .expect("inspect must succeed");
     assert!(!info.conflict.expect("candidate").identical);
@@ -278,7 +278,7 @@ async fn copy_ask_and_inspect_flag_identical_files_by_size_and_md5() {
         Some(&expected_md5),
         None,
     )]);
-    let info = inspect_copy_with(&*fixture.service, &native, &inspect_request)
+    let info = inspect_copy_disk(&fixture.service, &native, &inspect_request)
         .await
         .expect("inspect must succeed");
     assert!(!info.conflict.expect("candidate").identical);

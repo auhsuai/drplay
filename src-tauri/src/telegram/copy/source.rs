@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -14,12 +14,40 @@ use super::conflict::{
     next_keep_both_file_name,
 };
 use super::types::{
-    TelegramCopyConflictCandidate, TelegramCopyConflictInfo, TelegramCopyError,
+    CopyTuning, TelegramCopyConflictCandidate, TelegramCopyConflictInfo, TelegramCopyError,
     TelegramCopyInspectRequest, COPY_CHUNK_SIZE, COPY_SLICE_WAIT_POLL,
 };
 use crate::file_upload::{
     ChunkPrefetch, ChunkSource, DriveChildEntry, UploadControl, UploadError, UploadTransport,
 };
+
+/// Releases the per-copy RAM cache entry when the copy/operation leaves scope.
+pub(super) struct RamFileGuard<'a, T: TransferTransport> {
+    transfer: &'a TransferService<T>,
+    file_key: String,
+}
+
+impl<'a, T: TransferTransport> RamFileGuard<'a, T> {
+    pub(super) fn new(transfer: &'a TransferService<T>, file_key: String) -> Self {
+        Self {
+            transfer,
+            file_key,
+        }
+    }
+}
+
+impl<T: TransferTransport> Drop for RamFileGuard<'_, T> {
+    fn drop(&mut self) {
+        self.transfer.release_ram_file(&self.file_key);
+    }
+}
+
+static INSPECT_SCOPE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn next_inspect_scope() -> String {
+    let seq = INSPECT_SCOPE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("__inspect-{}-{seq}", std::process::id())
+}
 
 // ---------------------------------------------------------------------------
 // Telegram-backed ChunkSource for the Drive upload engine
@@ -27,8 +55,7 @@ use crate::file_upload::{
 
 pub(super) struct TelegramCopySource<T: TransferTransport> {
     pub(super) transfer: Arc<TransferService<T>>,
-    pub(super) peer_id: i64,
-    pub(super) message_id: i32,
+    pub(super) file_key: String,
     pub(super) owner_id: String,
     pub(super) control: Arc<UploadControl>,
 }
@@ -51,8 +78,7 @@ pub(super) fn map_transfer_error_to_upload(error: TransferError) -> UploadError 
 
 async fn wait_bulk_slice<T: TransferTransport>(
     transfer: &TransferService<T>,
-    peer_id: i64,
-    message_id: i32,
+    file_key: &str,
     offset: u64,
     end: u64,
     owner_id: Option<&str>,
@@ -68,9 +94,8 @@ async fn wait_bulk_slice<T: TransferTransport>(
             let notified = control.notify.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            let wait = transfer.next_bulk_slice_wait(
-                peer_id,
-                message_id,
+            let wait = transfer.next_bulk_slice_wait_for(
+                file_key,
                 offset,
                 end,
                 COPY_SLICE_WAIT_POLL,
@@ -88,9 +113,8 @@ async fn wait_bulk_slice<T: TransferTransport>(
             }
         } else {
             transfer
-                .next_bulk_slice_wait(
-                    peer_id,
-                    message_id,
+                .next_bulk_slice_wait_for(
+                    file_key,
                     offset,
                     end,
                     COPY_SLICE_WAIT_POLL,
@@ -114,16 +138,14 @@ impl<T: TransferTransport> ChunkSource for TelegramCopySource<T> {
         let transfer = Arc::clone(&self.transfer);
         let control = Arc::clone(&self.control);
         let owner_id = self.owner_id.clone();
-        let peer_id = self.peer_id;
-        let message_id = self.message_id;
+        let file_key = self.file_key.clone();
         let handle = tokio::spawn(async move {
             let end = offset.checked_add(len).ok_or_else(|| UploadError::Io {
                 detail: "telegram copy range overflow".to_string(),
             })?;
             let bytes = wait_bulk_slice(
                 &transfer,
-                peer_id,
-                message_id,
+                &file_key,
                 offset,
                 end,
                 Some(&owner_id),
@@ -147,8 +169,7 @@ impl<T: TransferTransport> ChunkSource for TelegramCopySource<T> {
 
 pub(super) async fn compute_track_md5<T: TransferTransport>(
     transfer: &TransferService<T>,
-    peer_id: i64,
-    message_id: i32,
+    file_key: &str,
     total_size: u64,
     owner_id: Option<&str>,
     control: Option<&Arc<UploadControl>>,
@@ -157,10 +178,7 @@ pub(super) async fn compute_track_md5<T: TransferTransport>(
     let mut offset = 0u64;
     while offset < total_size {
         let end = (offset.saturating_add(COPY_CHUNK_SIZE)).min(total_size);
-        let slice = wait_bulk_slice(
-            transfer, peer_id, message_id, offset, end, owner_id, control,
-        )
-        .await?;
+        let slice = wait_bulk_slice(transfer, file_key, offset, end, owner_id, control).await?;
         if slice.len() as u64 != end - offset {
             return Err(TransferError::Protocol(format!(
                 "telegram returned {} bytes for range {offset}..{end}",
@@ -186,8 +204,7 @@ pub(super) async fn compute_track_md5<T: TransferTransport>(
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn build_conflict_info<T: TransferTransport>(
     transfer: &TransferService<T>,
-    peer_id: i64,
-    message_id: i32,
+    file_key: &str,
     metadata: &TelegramTransferMetadata,
     entries: &[DriveChildEntry],
     owner_id: Option<&str>,
@@ -206,8 +223,7 @@ pub(super) async fn build_conflict_info<T: TransferTransport>(
         if needs_identical_hash(candidate, metadata.size) {
             match compute_track_md5(
                 transfer,
-                peer_id,
-                message_id,
+                file_key,
                 metadata.size,
                 owner_id,
                 control,
@@ -225,7 +241,9 @@ pub(super) async fn build_conflict_info<T: TransferTransport>(
                     // Mirrors the upload conflict flow: the dialog's identical
                     // label failing to hash must not block conflict reporting.
                     log::warn!(
-                        "[telegram][copy] conflict hash failed track={peer_id}:{message_id}: {}",
+                        "[telegram][copy] conflict hash failed track={}:{}: {}",
+                        metadata.peer_id,
+                        metadata.message_id,
                         err.code()
                     );
                 }
@@ -255,21 +273,42 @@ pub async fn inspect_copy_with<T: TransferTransport, U: UploadTransport>(
     upload_transport: &U,
     request: &TelegramCopyInspectRequest,
 ) -> Result<TelegramCopyConflictInfo, TelegramCopyError> {
+    inspect_copy_with_tuning(
+        transfer,
+        upload_transport,
+        request,
+        &CopyTuning::default(),
+    )
+    .await
+}
+
+pub(crate) async fn inspect_copy_with_tuning<T: TransferTransport, U: UploadTransport>(
+    transfer: &TransferService<T>,
+    upload_transport: &U,
+    request: &TelegramCopyInspectRequest,
+    copy_tuning: &CopyTuning,
+) -> Result<TelegramCopyConflictInfo, TelegramCopyError> {
     let peer_id = parse_transfer_peer_id(&request.peer_id)
         .ok_or_else(|| TelegramCopyError::InvalidRequest("invalid peer id".to_string()))?;
-    let metadata = transfer
-        .prepare_transfer(peer_id, request.message_id)
+    let scope = next_inspect_scope();
+    let prepared = transfer
+        .prepare_transfer_for_copy(
+            peer_id,
+            request.message_id,
+            &scope,
+            copy_tuning.ram_threshold_bytes,
+        )
         .await
         .map_err(TelegramCopyError::Transfer)?;
+    let _ram_guard = RamFileGuard::new(transfer, prepared.file_key.clone());
     let entries = upload_transport
         .list_children(&request.parent_id, &request.token)
         .await
         .map_err(TelegramCopyError::Upload)?;
     build_conflict_info(
         transfer,
-        peer_id,
-        request.message_id,
-        &metadata,
+        &prepared.file_key,
+        &prepared.metadata,
         &entries,
         None,
         None,
