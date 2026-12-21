@@ -6,11 +6,11 @@ use super::super::scheduler::{
     BoxFut, CdnFileHash, CdnFileResult, CdnTransport, CdnTransportError, FileRefError, FileRefKey,
     TransportError, UploadError,
 };
+use super::client::{fetch_document_raw, invoke_in_dc_with_auth_retry};
 use super::errors::map_transport_error;
 use super::{
-    fetch_document_raw, invoke_in_dc_with_auth_retry, map_cdn_invocation_error,
-    metadata_from_tl_document, GrammersTransferClient, TransferDocumentMetadata, TransferTransport,
-    TRANSFER_RPC_TIMEOUT,
+    map_cdn_invocation_error, metadata_from_tl_document, GrammersTransferClient,
+    TransferDocumentMetadata, TransferTransport, TRANSFER_RPC_TIMEOUT,
 };
 
 pub(super) fn map_file_hashes(hashes: Vec<tl::enums::FileHash>) -> Result<Vec<CdnFileHash>, UploadError> {

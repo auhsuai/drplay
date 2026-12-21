@@ -8,7 +8,7 @@ use super::super::scheduler::{
     UploadError, UploadFileRequest, UploadTransport,
 };
 use super::super::storage::FileSession;
-use super::fetch_document_raw;
+use super::client::fetch_document_raw;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransferDocumentMetadata {
