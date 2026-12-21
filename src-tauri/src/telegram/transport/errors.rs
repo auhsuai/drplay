@@ -4,7 +4,7 @@ use grammers_client::InvocationError;
 use super::super::scheduler::{
     CdnRedirect, CdnTransportError, FileRefKey, FileReference, TransportError, UploadError,
 };
-use super::map_file_hashes;
+use super::cdn::map_file_hashes;
 use super::traits::TransferDocumentMetadata;
 
 const RPC_ERROR_RETRYABLE_MIN_CODE: i32 = 500;
