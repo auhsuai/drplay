@@ -182,7 +182,7 @@ export function useAppPlayerSurface(input: AppPlayerSurfaceInput) {
       dispose?.();
       dispose = null;
     };
-  }, []);
+  }, [setIsPlayerFullscreen]);
   useNowPlayingShortcuts({
     isOpen: isNowPlayingOpen,
     onClose: stableHandleCloseNowPlaying,

@@ -42,6 +42,7 @@ function App() {
       activeTab,
       appRootFolder,
       rootFolders,
+      setActiveTab,
       setCurrentFolderId,
       setCurrentFolderName,
       setFolderHistory,

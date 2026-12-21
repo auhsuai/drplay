@@ -20,7 +20,7 @@ export function useAppLifecycle({
 }: AppLifecycleInput): void {
   useEffect(() => {
     setAppRootFolderRef.current = setAppRootFolder;
-  }, [setAppRootFolder]);
+  }, [setAppRootFolder, setAppRootFolderRef]);
 
   // Ordering contract (Slice 2): mpv reads `--wid` only at spawn, so the
   // native video host must exist before the FIRST `mpv_spawn`. Acquiring on
