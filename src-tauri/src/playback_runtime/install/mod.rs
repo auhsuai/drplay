@@ -22,72 +22,29 @@
 //! * **Staging never leaks.** Every exit path -- success, error, panic -- removes
 //!   the staging directory.
 
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
 
-use super::download::{receive_asset, AssetTransport, ExpectedAsset};
+use super::download::{receive_asset, AssetTransport};
 use super::error::FallbackError;
-use super::extract::{extract_engine_exe, ExtractLimits};
+use super::extract::extract_engine_exe;
 use super::metadata;
-use super::status::{engine_exe_path, engine_version_dir, staging_root, FallbackProgress, FallbackStatus};
-use super::win_version;
+use super::status::{engine_exe_path, staging_root, FallbackProgress, FallbackStatus};
 
-/// One install at a time, process-wide.
-static INSTALL_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+mod publish;
+mod slot;
+mod staging;
 
-/// Releases [`INSTALL_IN_PROGRESS`] on drop, including on panic.
-pub(crate) struct InstallSlotGuard;
+#[allow(unused_imports)]
+pub(crate) use slot::{try_acquire_install_slot, InstallSlotGuard};
 
-impl Drop for InstallSlotGuard {
-    fn drop(&mut self) {
-        INSTALL_IN_PROGRESS.store(false, Ordering::SeqCst);
-    }
-}
+#[allow(unused_imports)]
+pub use staging::{cleanup_stale_staging, cleanup_stale_staging_older_than};
+use staging::{new_staging_name, StagingDirGuard};
+use publish::{publish, strip_zone_identifier, validate_candidate};
 
-/// Takes the single-install slot, or `None` when it is already held.
-pub(crate) fn try_acquire_install_slot() -> Option<InstallSlotGuard> {
-    INSTALL_IN_PROGRESS
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .ok()
-        .map(|_| InstallSlotGuard)
-}
+mod types;
 
-/// Removes the staging directory when dropped: the "never leak" invariant.
-struct StagingDirGuard {
-    path: PathBuf,
-}
-
-impl Drop for StagingDirGuard {
-    fn drop(&mut self) {
-        if self.path.exists() {
-            if let Err(err) = std::fs::remove_dir_all(&self.path) {
-                log::warn!(
-                    "[playback_runtime] could not remove staging dir {}: {err}",
-                    self.path.display()
-                );
-            }
-        }
-    }
-}
-
-/// Install options: the expected asset digest/size and the size window.
-///
-/// Production MUST use [`InstallOptions::pinned`]. The fields exist so tests can
-/// drive the whole pipeline with a small synthetic archive; they are NOT a
-/// policy seam and must never be exposed to the frontend. Loosening `expected`
-/// would bypass the integrity check, and loosening `limits` would accept a stub
-/// binary.
-#[derive(Debug, Clone, Copy)]
-pub struct InstallOptions {
-    pub expected: ExpectedAsset,
-    pub limits: ExtractLimits,
-}
-
-impl InstallOptions {
-    pub const fn pinned() -> Self {
-        Self { expected: ExpectedAsset::pinned(), limits: ExtractLimits::pinned() }
-    }
-}
+pub use types::InstallOptions;
 
 /// Installs the fallback engine for `app`, reporting progress through
 /// `on_progress`.
@@ -180,270 +137,9 @@ pub async fn install_into(
     })
 }
 
-/// Result of a successful validation of a candidate binary.
-fn validate_candidate(
-    path: &Path,
-    size: u64,
-    limits: ExtractLimits,
-) -> Result<String, FallbackError> {
-    if size < limits.floor {
-        return Err(FallbackError::ExeTooSmall { actual: size, floor: limits.floor });
-    }
-    if size > limits.ceiling {
-        return Err(FallbackError::ExeTooLarge { actual: size, ceiling: limits.ceiling });
-    }
-    let version = win_version::read_file_version(path)
-        .map_err(|detail| FallbackError::VersionUnreadable { detail })?;
-    if !version.is_meaningful() {
-        return Err(FallbackError::VersionUnreadable {
-            detail: "the version resource is empty".to_string(),
-        });
-    }
-    Ok(version.to_display())
-}
+mod status;
 
-/// Moves a validated binary into its final place atomically.
-///
-/// A pre-existing valid destination wins (idempotent); an invalid one is
-/// replaced. The temp name lives in the destination directory so the final
-/// `rename` is a same-directory, same-volume operation that cannot leave a
-/// partially written file at the target path.
-fn publish(staged_exe: &Path, target: &Path) -> Result<(), FallbackError> {
-    let dir = target
-        .parent()
-        .ok_or_else(|| FallbackError::PublishFailed { detail: "the target path has no parent".into() })?;
-    std::fs::create_dir_all(dir)
-        .map_err(|err| FallbackError::PublishFailed { detail: describe_io("create the engine folder", &err) })?;
-
-    if target.exists() {
-        match evaluate_exe(target) {
-            FallbackStatus::Installed { .. } => return Ok(()),
-            _ => {
-                // Not usable, so replacing it destroys nothing.
-                std::fs::remove_file(target).map_err(|err| {
-                    FallbackError::PublishFailed {
-                        detail: describe_io("remove the unusable previous binary", &err),
-                    }
-                })?;
-            }
-        }
-    }
-
-    let temp = dir.join(format!(".mpv.exe.{}.{}.tmp", std::process::id(), uuid::Uuid::new_v4()));
-    std::fs::rename(staged_exe, &temp).map_err(|err| {
-        FallbackError::PublishFailed { detail: describe_io("stage the binary for publishing", &err) }
-    })?;
-
-    if let Err(err) = std::fs::rename(&temp, target) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(FallbackError::PublishFailed {
-            detail: describe_io("move the binary into place", &err),
-        });
-    }
-    Ok(())
-}
-
-/// Evaluates an already-built engine path and reports the settled status,
-/// against the production size window.
-///
-/// "File exists" is deliberately not enough: the status is `Installed` only
-/// when the size gate passes AND a Windows version resource reads back.
-pub fn evaluate_exe(path: &Path) -> FallbackStatus {
-    evaluate_exe_with_limits(path, ExtractLimits::pinned())
-}
-
-/// [`evaluate_exe`] with an injected size window. The install pipeline uses the
-/// caller's `InstallOptions` so an injected (test) window is applied
-/// consistently to the pre-flight check, the publish step and the status.
-pub fn evaluate_exe_with_limits(path: &Path, limits: ExtractLimits) -> FallbackStatus {
-    let metadata = match std::fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return FallbackStatus::NotInstalled,
-        Err(err) => {
-            return FallbackStatus::Invalid {
-                reason: format!("the engine file could not be inspected: {}", describe_io("stat", &err)),
-            }
-        }
-    };
-    if !metadata.is_file() {
-        return FallbackStatus::Invalid { reason: "the engine path is not a file".to_string() };
-    }
-    let size = metadata.len();
-    if size < limits.floor {
-        return FallbackStatus::Invalid {
-            reason: format!(
-                "the engine file is only {size} bytes, below the {} byte minimum",
-                limits.floor
-            ),
-        };
-    }
-    if size > limits.ceiling {
-        return FallbackStatus::Invalid {
-            reason: format!("the engine file is implausibly large ({size} bytes)"),
-        };
-    }
-    match win_version::read_file_version(path) {
-        Ok(version) if version.is_meaningful() => FallbackStatus::Installed {
-            version: version.to_display(),
-            path: path.to_string_lossy().into_owned(),
-            size,
-        },
-        Ok(_) => FallbackStatus::Invalid {
-            reason: "the engine file has an empty version resource".to_string(),
-        },
-        Err(detail) => FallbackStatus::Invalid {
-            reason: format!("the engine file has no readable version: {detail}"),
-        },
-    }
-}
-
-/// Status of the pinned version under `local_data_root`.
-pub fn status_for(local_data_root: &Path) -> FallbackStatus {
-    evaluate_exe(&engine_exe_path(local_data_root, metadata::MPV_VERSION))
-}
-
-/// Removes the pinned version directory and reports the settled status.
-///
-/// Deletes `<local_data>/engines/mpv/<MPV_VERSION>/` -- the whole directory,
-/// not just `mpv.exe` -- so no half-written install (leftover temp files from
-/// an interrupted publish, an unexpected sibling file) survives a removal.
-///
-/// Invariants, mirroring the install pipeline:
-///
-/// * **Idempotent.** A missing version directory is success, not an error;
-///   the caller gets the re-derived status either way.
-/// * **Never touches anything else.** The `.staging` root, other version
-///   directories and `<local_data>/engines/mpv` itself are left alone: staging
-///   is reclaimed separately at startup, and other versions may be a previous
-///   working install.
-/// * **Never races an install.** Callers hold the install slot; this function
-///   assumes the slot is held and does not acquire it itself (so it stays
-///   usable from tests and from a caller that already owns the guard).
-///
-/// The returned status is re-derived from disk, never assumed.
-pub fn remove_installed(local_data_root: &Path) -> Result<FallbackStatus, FallbackError> {
-    let version_dir = engine_version_dir(local_data_root, metadata::MPV_VERSION);
-
-    match std::fs::remove_dir_all(&version_dir) {
-        Ok(()) => {}
-        // Already gone (or never installed): the requested end state holds.
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-        Err(err) => {
-            log::warn!(
-                "[playback_runtime] could not remove the engine dir {}: {err}",
-                version_dir.display()
-            );
-            return Err(FallbackError::RemoveFailed {
-                detail: describe_io("remove the engine folder", &err),
-            });
-        }
-    }
-
-    Ok(status_for(local_data_root))
-}
-
-
-/// Removes staging directories older than [`metadata::STAGING_MAX_AGE`].
-///
-/// Exposed for Slice 3 to call at startup (a crashed install leaves one behind)
-/// and called at the start of every install.
-pub fn cleanup_stale_staging(local_data_root: &Path) -> usize {
-    cleanup_stale_staging_older_than(local_data_root, metadata::STAGING_MAX_AGE)
-}
-
-/// [`cleanup_stale_staging`] with an explicit age threshold.
-///
-/// Split out so the age rule is testable without back-dating a directory's
-/// timestamp (not portable with plain `std` on Windows). Returns the number of
-/// directories removed; a missing staging root is a no-op, not an error.
-pub fn cleanup_stale_staging_older_than(
-    local_data_root: &Path,
-    max_age: std::time::Duration,
-) -> usize {
-    let root = staging_root(local_data_root);
-    let entries = match std::fs::read_dir(&root) {
-        Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return 0,
-        Err(err) => {
-            log::warn!(
-                "[playback_runtime] could not list staging root {}: {err}",
-                root.display()
-            );
-            return 0;
-        }
-    };
-
-    let now = std::time::SystemTime::now();
-    let mut removed = 0usize;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let age = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok());
-        match age {
-            Some(age) if age >= max_age => {
-                if std::fs::remove_dir_all(&path).is_ok() {
-                    removed += 1;
-                } else {
-                    log::warn!(
-                        "[playback_runtime] could not remove stale staging dir {}",
-                        path.display()
-                    );
-                }
-            }
-            _ => {}
-        }
-    }
-    removed
-}
-
-/// Removes the `Zone.Identifier` alternate data stream from a published binary.
-///
-/// This is the Mark-of-the-Web: a `file:ZoneId=3` stream Windows attaches to
-/// files that came from the internet. Leaving it on the engine makes SmartScreen
-/// and some AV products treat a verified DrPlay component as untrusted, and it
-/// can block execution outright under stricter policies.
-///
-/// Best-effort by design: the binary is already hash-verified and validated, so
-/// a failure here degrades a heuristic, it does not weaken the trust chain.
-/// Logged at `warn` because the *next* symptom (a SmartScreen prompt) is
-/// otherwise unexplained.
-#[cfg(windows)]
-fn strip_zone_identifier(published: &Path) {
-    use std::os::windows::ffi::OsStrExt;
-
-    const ZONE_IDENTIFIER: &str = ":Zone.Identifier";
-
-    let mut stream_path: Vec<u16> = published.as_os_str().encode_wide().collect();
-    stream_path.extend(ZONE_IDENTIFIER.encode_utf16());
-    stream_path.push(0);
-
-    // SAFETY: `stream_path` is a NUL-terminated UTF-16 buffer owned by this
-    // frame. Deleting a non-existent ADS returns ERROR_FILE_NOT_FOUND, which is
-    // the normal case for a local build and not an error worth reporting.
-    let deleted = unsafe {
-        windows::Win32::Storage::FileSystem::DeleteFileW(windows::core::PCWSTR(stream_path.as_ptr()))
-    };
-    if let Err(err) = deleted {
-        use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
-        if err.code() != ERROR_FILE_NOT_FOUND.to_hresult() && err.code() != ERROR_PATH_NOT_FOUND.to_hresult()
-        {
-            log::warn!(
-                "[playback_runtime] could not strip Zone.Identifier from {}: {err}",
-                published.display()
-            );
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn strip_zone_identifier(_published: &Path) {}
-
-fn new_staging_name() -> String {
-    format!("{}-{}", std::process::id(), uuid::Uuid::new_v4())
-}
+pub use status::{evaluate_exe, evaluate_exe_with_limits, remove_installed, status_for};
 
 fn describe_io(action: &str, err: &std::io::Error) -> String {
     let kind = match err.kind() {
@@ -459,7 +155,10 @@ fn describe_io(action: &str, err: &std::io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::playback_runtime::download::ExpectedAsset;
+    use crate::playback_runtime::extract::ExtractLimits;
     use crate::playback_runtime::test_support::{temp_scope_dir, StubTransport, SLOT_LOCK};
+    use std::path::PathBuf;
 
     fn no_progress(_: FallbackProgress) {}
 

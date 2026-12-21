@@ -15,71 +15,26 @@
 //! defence that survives that edit. It costs nothing, so it always runs.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sevenz_rust2::{ArchiveEntry, ArchiveReader, Password};
 
 use super::error::FallbackError;
 use super::metadata;
 
-/// Size window the extracted executable must fall into.
-#[derive(Debug, Clone, Copy)]
-pub struct ExtractLimits {
-    pub floor: u64,
-    pub ceiling: u64,
-}
+mod errors;
+mod types;
+mod write;
 
-impl ExtractLimits {
-    /// The production window (100 MiB floor, 300 MiB decompression-bomb guard).
-    pub const fn pinned() -> Self {
-        Self { floor: metadata::MPV_EXE_BYTE_FLOOR, ceiling: metadata::MPV_EXE_BYTE_CEILING }
-    }
-}
+use errors::{describe_archive_error, read_failure_class};
+use validate::{assert_within, is_engine_entry};
+use write::{tokio_free_create_parent, write_entry};
 
-/// Result of a successful extraction.
-#[derive(Debug)]
-pub struct ExtractedExe {
-    pub path: PathBuf,
-    pub size: u64,
-}
+pub use validate::validate_entry_path;
 
-/// Validates a single archive entry path.
-///
-/// Rejects: empty names, absolute paths (`/x`, `\x`, `C:\x`, `C:x`), any `..`
-/// segment, any `.` segment, backslashes (ambiguous separator on Windows), and
-/// NUL bytes. Pure function -- no IO, so it is directly testable.
-pub fn validate_entry_path(name: &str) -> Result<(), FallbackError> {
-    let unsafe_entry = || FallbackError::UnsafeEntry { name: name.to_string() };
+pub use types::{ExtractLimits, ExtractedExe};
 
-    if name.is_empty() || name.contains('\0') {
-        return Err(unsafe_entry());
-    }
-    // A backslash is a separator on Windows but a literal character in the 7z
-    // spec (which mandates '/'), so its presence is ambiguous; reject it.
-    if name.contains('\\') {
-        return Err(unsafe_entry());
-    }
-    if name.starts_with('/') {
-        return Err(unsafe_entry());
-    }
-    // Drive-relative (`C:foo`) is as dangerous as absolute (`C:\foo`).
-    let bytes = name.as_bytes();
-    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-        return Err(unsafe_entry());
-    }
-    for segment in name.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(unsafe_entry());
-        }
-    }
-    Ok(())
-}
-
-/// Whether `name` is exactly the pinned engine entry at the archive root.
-fn is_engine_entry(name: &str) -> bool {
-    name == metadata::MPV_EXE_ENTRY
-}
-
+mod validate;
 /// Opens the verified archive, validates every entry name, and extracts only
 /// `mpv.exe` into `staging_dir`.
 ///
@@ -199,129 +154,11 @@ pub fn extract_engine_exe(
     Ok(ExtractedExe { path: out_path, size: written })
 }
 
-/// Streams one entry to `out_path`, refusing to exceed `ceiling` bytes.
-fn write_entry(data: &mut dyn io::Read, out_path: &Path, ceiling: u64) -> Result<u64, FallbackError> {
-    use std::io::Write as _;
-
-    let mut file = std::fs::File::create(out_path)
-        .map_err(|e| FallbackError::PublishFailed { detail: format!("could not create the extracted file: {}", io_kind(&e)) })?;
-
-    let mut buffer = vec![0u8; 256 * 1024];
-    let mut written: u64 = 0;
-    loop {
-        let read = match data.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(ref e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => {
-                return Err(FallbackError::ArchiveUnreadable {
-                    detail: format!("the archive stream failed: {}", read_failure_class(&e)),
-                })
-            }
-        };
-        written += read as u64;
-        if written > ceiling {
-            return Err(FallbackError::ExeTooLarge { actual: written, ceiling });
-        }
-        file.write_all(&buffer[..read]).map_err(|e| {
-            FallbackError::PublishFailed {
-                detail: format!("could not write the extracted file: {}", io_kind(&e)),
-            }
-        })?;
-    }
-    file.flush()
-        .map_err(|e| FallbackError::PublishFailed { detail: format!("could not flush the extracted file: {}", io_kind(&e)) })?;
-    Ok(written)
-}
-
-fn tokio_free_create_parent(path: &Path) -> Result<(), FallbackError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| FallbackError::PublishFailed {
-            detail: format!("could not create the extraction folder: {}", io_kind(&e)),
-        })?;
-    }
-    Ok(())
-}
-
-/// Defence in depth: the computed output path must stay inside `staging`.
-fn assert_within(staging: &Path, candidate: &Path) -> Result<(), FallbackError> {
-    let parent = candidate.parent().unwrap_or(candidate);
-    if !parent.starts_with(staging) {
-        return Err(FallbackError::UnsafeEntry {
-            name: candidate.to_string_lossy().into_owned(),
-        });
-    }
-    if candidate.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-        return Err(FallbackError::UnsafeEntry {
-            name: candidate.to_string_lossy().into_owned(),
-        });
-    }
-    Ok(())
-}
-
-fn io_kind(err: &io::Error) -> &'static str {
-    match err.kind() {
-        io::ErrorKind::PermissionDenied => "permission denied",
-        io::ErrorKind::StorageFull => "no space left on device",
-        io::ErrorKind::NotFound => "path not found",
-        _ => "I/O error",
-    }
-}
-
-/// Describes a failure that happened while READING decoded archive data.
-///
-/// This is deliberately more specific than [`io_kind`]: a solid-block desync or
-/// a truncated payload surfaces as a per-entry CRC mismatch inside
-/// sevenz-rust2's `Crc32VerifyingReader`, which wraps
-/// `Error::ChecksumVerificationFailed` in an `io::Error` (kind `Other`). That
-/// used to collapse to a bare "I/O error" and made an archive-integrity bug
-/// look like a filesystem problem. The `ErrorKind` and the decoder's own class
-/// are both reported; no blobs, names, or paths are included.
-fn read_failure_class(err: &io::Error) -> String {
-    let kind = format!("{:?}", err.kind());
-    if let Some(cause) = err.get_ref() {
-        if let Some(sevenz_err) = cause.downcast_ref::<sevenz_rust2::Error>() {
-            if matches!(sevenz_err, sevenz_rust2::Error::ChecksumVerificationFailed) {
-                return format!(
-                    "{kind} (per-entry CRC mismatch while decoding archive data: the decompressed \
-                     bytes did not match what the archive recorded)"
-                );
-            }
-            return format!("{kind} (archive decoder: {})", describe_archive_error(sevenz_err));
-        }
-    }
-    if err.kind() == io::ErrorKind::InvalidData {
-        return format!("{kind} (archive data did not match its recorded checksum)");
-    }
-    kind
-}
-
-/// 7z errors carry decoded archive internals; only the class is surfaced.
-fn describe_archive_error(err: &sevenz_rust2::Error) -> String {
-    use sevenz_rust2::Error as E;
-    match err {
-        E::BadSignature(_) => "the archive signature is not 7z".to_string(),
-        E::UnsupportedVersion { .. } => "the archive uses an unsupported 7z version".to_string(),
-        E::ChecksumVerificationFailed | E::NextHeaderCrcMismatch => {
-            "the archive failed its internal checksum".to_string()
-        }
-        E::UnsupportedCompressionMethod(_) | E::ExternalUnsupported | E::Unsupported(_) => {
-            "the archive uses an unsupported compression method".to_string()
-        }
-        E::PasswordRequired | E::MaybeBadPassword(_) => {
-            "the archive is encrypted".to_string()
-        }
-        E::FileNotFound => "the archive could not be found".to_string(),
-        E::Io(_, _) | E::FileOpen(_, _) => "the archive could not be read".to_string(),
-        E::MaxMemLimited { .. } => "the archive needs more memory than allowed".to_string(),
-        _ => "the archive could not be parsed".to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::playback_runtime::test_support::temp_scope_dir;
+    use std::path::PathBuf;
 
     const SMALL_LIMITS: ExtractLimits = ExtractLimits { floor: 1024, ceiling: 8 * 1024 * 1024 };
 
