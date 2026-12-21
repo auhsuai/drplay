@@ -1,156 +1,16 @@
-//! Matroska chapter extraction over a `RangeSource`.
-//!
-//! ## The read plan, and why
-//!
-//! A real episode from the user's library lays out as (measured on the 1.52 GB
-//! MKV named in the task):
-//!
-//! ```text
-//! 0        EBML          35 B
-//! 40       Segment       1,671,739,604 B
-//! 52         SeekHead    96 B      <- first child of Segment
-//! 4151       Info        127 B
-//! 4284       Tracks      25,214 B
-//! 30854      Attachments 69,060,239 B   <- 69 MB of embedded art
-//! 69091101   Chapters    382 B
-//! 1671736598 Tags
-//! ```
-//!
-//! The obvious implementation — walk top-level elements until `Chapters` —
-//! has to step over the 69 MB `Attachments` element for a 382-byte answer. So:
-//!
-//! 1. One read of the head (`HEAD_PROBE_BYTES`, 4 KiB): EBML header, Segment
-//!    header, and this file's whole `SeekHead` at 52..148. (Measured over 119
-//!    of the user's files: the `SeekHead` always ends at 153 bytes, i.e. the
-//!    index never leaves the first 4 KiB.)
-//! 2. Parse `SeekHead` → `Seek`/`SeekID`/`SeekPosition`. If `Chapters` is
-//!    indexed, ONE windowed read at `segment_data_start + SeekPosition` returns
-//!    the header AND the body (see [`read_element_windowed`]).
-//!
-//! TWO reads for a normal file. `Attachments` is never requested;
-//! `tests::seek_head_costs_exactly_two_reads` asserts the exact offsets and the
-//! exact read count, so that property is pinned, not hoped for.
-//!
-//! ## The track duration is the CALLER's
-//!
-//! The last chapter's `end` needs the track's length. The player already knows
-//! it (`AudioController.getDuration()` — the very number its own seek rail is
-//! drawn from), so the command takes it as an argument and this module does not
-//! read the file's `Info` element for it. That used to cost two more round trips
-//! to Drive per play for a value the caller had in hand.
-//!
-//! The file's own `Duration` remains a FALLBACK for a caller that has nothing
-//! usable yet (an invalid/absent value, e.g. a first load whose `duration`
-//! property has not been pushed). Precedence, in order:
-//!
-//! 1. the caller's value, when it is finite and positive;
-//! 2. `Info`/`Duration` from the file;
-//! 3. neither — the last chapter's `end` equals its own `start`, which the
-//!    frontend documents as "length unknown" (and the band is then clamped by
-//!    the player's duration, so nothing is painted past the rail).
-//!
-//! The caller's value cannot disagree with what the user sees: it IS the value
-//! the player uses for its own rail, so a chapter's end and the rail's length
-//! are the same number by construction rather than by coincidence.
-//!
-//! ## Without a `SeekHead`
-//!
-//! `SeekHead` is only RECOMMENDED (RFC 9559 §6.3), so some writers omit it. The
-//! fallback walks top-level headers with a bounded forward scan: each step
-//! fetches at most `HEADER_PROBE_BYTES` (12) at the current element start and
-//! jumps to the next sibling, so stepping over a 69 MB payload costs 12 bytes.
-//! A total-bytes budget and an element-count cap bound the walk; past either,
-//! the scan reports "no chapters" instead of turning into a file download.
-
-use super::ebml::{
-    find_child, read_element_id, read_element_size, read_float, read_string, read_uint, Cursor,
-    ID_CHAPTERS, ID_CHAPTER_ATOM, ID_CHAPTER_DISPLAY, ID_CHAPTER_FLAG_HIDDEN,
-    ID_CHAPTER_TIME_START, ID_CHAP_LANGUAGE, ID_CHAP_LANGUAGE_BCP47, ID_CHAP_STRING, ID_DURATION,
-    ID_EBML, ID_EDITION_ENTRY, ID_EDITION_FLAG_HIDDEN, ID_INFO, ID_SEEK, ID_SEEK_HEAD, ID_SEEK_ID,
-    ID_SEEK_POSITION, ID_SEGMENT, ID_TIMESTAMP_SCALE,
+use super::super::ebml::{
+    find_child, read_element_id, read_element_size, read_uint, Cursor, ID_CHAPTERS, ID_EBML,
+    ID_INFO, ID_SEEK, ID_SEEK_HEAD, ID_SEEK_ID, ID_SEEK_POSITION, ID_SEGMENT,
 };
-use super::range::RangeSource;
-use super::{Chapter, ChapterError, ChapterTitle};
-
-/// Bytes fetched for the first read: header + Segment header + a `SeekHead`.
-///
-/// 4 KiB covers `EBML` (~40 B), the `Segment` header (~12 B) and a `SeekHead`
-/// of ~8 entries (~200 B) with an order of magnitude to spare — measured on 119
-/// of the user's files, the `SeekHead` always ends at 153 bytes, i.e. 2.7% of
-/// this window, and not one file in the library indexes past 4 KiB. Larger
-/// would only widen the window a corrupt size field could abuse; much smaller
-/// (512 B) starts missing files that also index Cues, Tags, Attachments,
-/// ChapterTrack entries and more.
-pub const HEAD_PROBE_BYTES: u64 = 4096;
-
-/// Bytes fetched for the `Chapters` element: header AND body in one request.
-///
-/// ## Why 16 KiB, measured against the real files
-///
-/// The 119 measured files carry a `Chapters` element of 323..396 bytes (median
-/// 372 B) holding 6 chapters — about 62 bytes per chapter. At that density a
-/// 16 KiB window covers ~264 chapters, i.e. every realistic chaptered release
-/// (a DVD has < 32, a scene-chaptered film < 200) in ONE request, while staying
-/// trivially cheap next to the stream it accompanies: 16 KiB against a video
-/// that is hundreds of KB/s and a 1.5 GB file (1/100,000th of it).
-///
-/// It is deliberately NOT the whole ceiling (`MAX_ELEMENT_BYTES` = 1 MiB):
-/// `MAX_CHAPTERS` (500) is a real possibility at ~62 B/chapter ≈ 31 KB, and
-/// multi-language `ChapterDisplay` inflates that further, so a window that
-/// tried to cover the worst case would multiply the common-case bytes by ~40
-/// for a file that will never need them. The rare large element STITCHES: see
-/// [`read_element_windowed`], which reads the remainder in one more request.
-pub const CHAPTER_WINDOW_BYTES: u64 = 16 * 1024;
-
-/// Read budget for the no-`SeekHead` fallback, cumulative over the scan.
-///
-/// A policy number, not a measurement. The fallback serves files whose index is
-/// missing, and such a file's top-level header chain is tens of kilobytes;
-/// 128 KiB is ~4x that. The point of a budget is the other bound: it is
-/// ~1/500th of the 69 MB `Attachments` payload the scan may have to step over,
-/// so even a pathological chain can never decay into "download the movie".
-pub const FALLBACK_SCAN_BUDGET_BYTES: u64 = 128 * 1024;
-
-/// Hard cap on top-level elements visited by the fallback scan. A well-formed
-/// file has < 20 (SeekHead, Info, Tracks, Attachments, Chapters, Cues, Tags,
-/// Cluster×n); 512 bounds the loop against a file of zero-length siblings.
-pub const FALLBACK_SCAN_MAX_ELEMENTS: usize = 512;
-
-/// Bytes fetched for one header in the fallback scan: a 4-byte ID plus an
-/// 8-byte size is the widest legal EBML header (RFC 8794 §5, §6).
-pub const HEADER_PROBE_BYTES: u64 = 12;
-
-/// Longest `SeekHead` walked. One entry is ~20 B, so 64 entries is ~1.3 KiB; a
-/// real file indexes 6-10 elements. Bounded so a hostile index cannot make us
-/// parse forever.
-pub const MAX_SEEK_ENTRIES: usize = 64;
-
-/// Most chapters returned. A DVD has < 32, a scene-chaptered film < 200. Past
-/// 500 the data is not a chapter list and the seek rail has no room for it.
-pub const MAX_CHAPTERS: usize = 500;
-
-/// Most `ChapterDisplay` language variants kept per chapter. Real files carry
-/// 1-3; 16 stops one chapter from smuggling in a translation table.
-pub const MAX_TITLES_PER_CHAPTER: usize = 16;
-
-/// Fallback `TimestampScale`: 1,000,000 ns (1 ms) per Segment Tick, the default
-/// RFC 9559 §5.1.2 specifies.
-const DEFAULT_TIMESTAMP_SCALE: u64 = 1_000_000;
-
-/// Chapters of a Matroska document plus the track duration when it was read.
-#[derive(Debug)]
-pub struct MatroskaChapters {
-    pub chapters: Vec<Chapter>,
-    /// `None` when `Info`/`Duration` was unavailable, so the last chapter's
-    /// `end` fell back to its own start. See `chapters::mod` for the contract.
-    pub duration_seconds: Option<f64>,
-}
-
-/// One `ChapterAtom` as parsed, before end times are derived.
-struct Atom {
-    start_nanos: u64,
-    titles: Vec<ChapterTitle>,
-}
+use super::super::range::RangeSource;
+use super::super::ChapterError;
+use super::parse::{
+    element_body_inside, finish, parse_chapters_body, parse_duration, sanitize_duration,
+};
+use super::{
+    MatroskaChapters, CHAPTER_WINDOW_BYTES, FALLBACK_SCAN_BUDGET_BYTES, FALLBACK_SCAN_MAX_ELEMENTS,
+    HEADER_PROBE_BYTES, HEAD_PROBE_BYTES, MAX_SEEK_ENTRIES,
+};
 
 /// Parses the chapter list of a Matroska document.
 ///
@@ -198,7 +58,7 @@ pub fn read_chapters_with_head<S: RangeSource>(
     // Check the magic before parsing: an MP4/other file would otherwise fail
     // deep inside an element read and be reported as `Malformed`, when the
     // honest answer is "this is not Matroska".
-    if !super::ebml::looks_like_ebml(&head) {
+    if !super::super::ebml::looks_like_ebml(&head) {
         return Err(ChapterError::NotMatroska {
             detail: format!(
                 "the first bytes are {:02X?}, not an EBML header",
@@ -451,7 +311,7 @@ fn read_body_at<S: RangeSource>(
     let size = size.ok_or_else(|| ChapterError::Malformed {
         detail: format!("element 0x{id:X} at {offset} has an unknown size"),
     })?;
-    if size > super::MAX_ELEMENT_BYTES {
+    if size > super::super::MAX_ELEMENT_BYTES {
         return Err(ChapterError::OversizedValue {
             what: "element body",
             bytes: usize::try_from(size).unwrap_or(usize::MAX),
@@ -531,7 +391,7 @@ fn read_element_windowed<S: RangeSource>(
     })?;
     // The ceiling is checked on the DECLARED size, before any further read: this
     // is the one place a corrupt header could ask for gigabytes.
-    if size > super::MAX_ELEMENT_BYTES {
+    if size > super::super::MAX_ELEMENT_BYTES {
         return Err(ChapterError::OversizedValue {
             what: "element body",
             bytes: usize::try_from(size).unwrap_or(usize::MAX),
@@ -620,83 +480,6 @@ fn read_duration_at<S: RangeSource>(
     }
 }
 
-/// The body of element `id` at `absolute`, IF the whole element is inside
-/// `head` — otherwise `None`.
-///
-/// This is the "why pay for a round trip when the bytes are already here" rule,
-/// and it exists because of a measurement: on the user's files `Info` starts at
-/// ~4151 and the head probe is 4096 bytes, so whether `Info` is inside the probe
-/// depends on the file. Slicing a `&[u8]` that is already on the stack is free;
-/// asking Drive for those same bytes is 100+ ms. The check is deliberately
-/// strict — header AND declared body must both fit, and the declared size must
-/// respect the ceiling — because a half-covered element would otherwise be
-/// "parsed" from a truncated buffer.
-fn element_body_inside(head: &[u8], absolute: u64, id: u64) -> Option<&[u8]> {
-    let offset = usize::try_from(absolute).ok()?;
-    if offset >= head.len() {
-        return None;
-    }
-    let (found, id_len) = read_element_id(head, offset).ok()?;
-    if found != id {
-        return None;
-    }
-    let (size, size_len) = read_element_size(head, offset + id_len).ok()?;
-    let size = size?;
-    if size > super::MAX_ELEMENT_BYTES {
-        return None;
-    }
-    let body_start = offset + id_len + size_len;
-    let body_end = body_start.checked_add(usize::try_from(size).ok()?)?;
-    if body_end > head.len() {
-        return None;
-    }
-    Some(&head[body_start..body_end])
-}
-
-/// True when `value` could be a track length in seconds.
-///
-/// The player's `duration` property is 0 before mpv has pushed a real value, and
-/// any caller could pass garbage. A "duration" that is 0, negative or not finite
-/// would put the last chapter's `end` at or before its `start` (an unrenderable
-/// band) so it is treated as "the caller knows nothing", which falls through to
-/// the file's own `Info` and then to "unknown".
-fn sanitize_duration(value: f64) -> Option<f64> {
-    if value.is_finite() && value > 0.0 {
-        Some(value)
-    } else {
-        None
-    }
-}
-
-/// `Info` body → `Duration` in seconds.
-///
-/// `Duration` is in Segment Ticks and `TimestampScale` is nanoseconds per tick,
-/// so seconds = duration × scale / 1e9 (RFC 9559 §11.1.2). The scale is read
-/// from the same buffer and defaults to 1,000,000 when absent.
-fn parse_duration(body: &[u8]) -> Result<Option<f64>, ChapterError> {
-    let mut scale = DEFAULT_TIMESTAMP_SCALE;
-    let mut duration = None;
-    let mut cursor = Cursor::new(body, 0, body.len())?;
-    while let Some(element) = cursor.next_element()? {
-        match element.id {
-            ID_TIMESTAMP_SCALE => scale = read_uint(element.body)?,
-            ID_DURATION => duration = Some(read_float(element.body)?),
-            _ => {}
-        }
-    }
-    let Some(duration) = duration else {
-        return Ok(None);
-    };
-    if !duration.is_finite() || duration <= 0.0 {
-        return Ok(None);
-    }
-    let seconds = duration * scale as f64 / 1_000_000_000.0;
-    if !seconds.is_finite() || seconds <= 0.0 {
-        return Ok(None);
-    }
-    Ok(Some(seconds))
-}
-
 /// What the bounded fallback scan found.
 struct ScanResult {
     chapters_body: Option<Vec<u8>>,
@@ -761,8 +544,8 @@ fn fallback_scan<S: RangeSource>(
                 // Documented top-level elements are tiny except Attachments and
                 // Cluster; reading either into memory is never useful here.
                 let wanted = match id {
-                    ID_CHAPTERS if size <= super::MAX_ELEMENT_BYTES => true,
-                    ID_INFO if size <= super::MAX_ELEMENT_BYTES => true,
+                    ID_CHAPTERS if size <= super::super::MAX_ELEMENT_BYTES => true,
+                    ID_INFO if size <= super::super::MAX_ELEMENT_BYTES => true,
                     _ => false,
                 };
                 if wanted && body_start + size <= len {
@@ -788,133 +571,4 @@ fn fallback_scan<S: RangeSource>(
             }
         }
     }
-}
-
-/// `Chapters` body → `ChapterAtom`s, hidden ones dropped.
-fn parse_chapters_body(body: &[u8]) -> Result<Vec<Atom>, ChapterError> {
-    let mut atoms = Vec::new();
-    let mut cursor = Cursor::new(body, 0, body.len())?;
-    while let Some(element) = cursor.next_element()? {
-        if element.id != ID_EDITION_ENTRY {
-            continue;
-        }
-        // A hidden edition is not offered to the UI at all (RFC 9559
-        // §5.1.7.1.2), so its chapters must not be painted.
-        let hidden = find_child(element.body, ID_EDITION_FLAG_HIDDEN)?
-            .map(read_uint)
-            .transpose()?
-            .unwrap_or(0);
-        if hidden == 1 {
-            continue;
-        }
-        let mut inner = Cursor::new(element.body, 0, element.body.len())?;
-        while let Some(child) = inner.next_element()? {
-            if child.id != ID_CHAPTER_ATOM {
-                continue;
-            }
-            if atoms.len() >= MAX_CHAPTERS {
-                log::warn!(
-                    "[chapters] over {MAX_CHAPTERS} chapters; keeping the first {MAX_CHAPTERS}"
-                );
-                return Ok(atoms);
-            }
-            if let Some(atom) = parse_chapter_atom(child.body)? {
-                atoms.push(atom);
-            }
-        }
-    }
-    Ok(atoms)
-}
-
-/// One `ChapterAtom` body. `Ok(None)` = a hidden or unplaceable chapter.
-fn parse_chapter_atom(body: &[u8]) -> Result<Option<Atom>, ChapterError> {
-    let mut start_nanos = None;
-    let mut hidden = 0u64;
-    let mut titles = Vec::new();
-    let mut cursor = Cursor::new(body, 0, body.len())?;
-    while let Some(element) = cursor.next_element()? {
-        match element.id {
-            ID_CHAPTER_TIME_START => start_nanos = Some(read_uint(element.body)?),
-            ID_CHAPTER_FLAG_HIDDEN => hidden = read_uint(element.body)?,
-            ID_CHAPTER_DISPLAY => {
-                if titles.len() >= MAX_TITLES_PER_CHAPTER {
-                    continue;
-                }
-                if let Some(title) = parse_display(element.body)? {
-                    titles.push(title);
-                }
-            }
-            _ => {}
-        }
-    }
-    if hidden == 1 {
-        return Ok(None);
-    }
-    // A chapter with no start cannot be placed on the rail, so it is dropped
-    // rather than reported at 0 (which would look like a real chapter).
-    let Some(start_nanos) = start_nanos else {
-        return Ok(None);
-    };
-    Ok(Some(Atom {
-        start_nanos,
-        titles,
-    }))
-}
-
-/// One `ChapterDisplay` body → `ChapterTitle`.
-///
-/// EVERY `ChapterDisplay` is kept by the caller: the spec uses several of them
-/// to name ONE chapter in SEVERAL languages (RFC 9559 §5.1.7.1.4.9), so taking
-/// the first would show a Japanese title to a Spanish user. `ChapLanguageBCP47`
-/// supersedes `ChapLanguage` within the same display, as the spec requires.
-fn parse_display(body: &[u8]) -> Result<Option<ChapterTitle>, ChapterError> {
-    let mut text = None;
-    let mut language = None;
-    let mut bcp47 = None;
-    let mut cursor = Cursor::new(body, 0, body.len())?;
-    while let Some(element) = cursor.next_element()? {
-        match element.id {
-            ID_CHAP_STRING => text = Some(read_string(element.body)),
-            ID_CHAP_LANGUAGE => language = Some(read_string(element.body)),
-            ID_CHAP_LANGUAGE_BCP47 => bcp47 = Some(read_string(element.body)),
-            _ => {}
-        }
-    }
-    let Some(title) = text else { return Ok(None) };
-    // An empty ChapString carries no information; dropping it keeps the
-    // frontend's fallback chain honest (a later display with real text wins).
-    if title.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(ChapterTitle {
-        title,
-        language: bcp47.or(language),
-    }))
-}
-
-/// Converts parsed atoms to the public shape: sorted, `end` derived.
-///
-/// `end` = the next chapter's start (so `[start, end)` leaves no gap and no
-/// double-covered instant, matching `utils/chapters/types.ts`). The LAST
-/// chapter's end is the track duration when `Info` carried one, else its own
-/// start — which the frontend documents as "length unknown", not zero-length.
-fn finish(mut atoms: Vec<Atom>, duration_seconds: Option<f64>) -> Vec<Chapter> {
-    // Encoders write atoms in order, but a re-muxed file can carry them out of
-    // order and a rail drawn from that would zig-zag.
-    atoms.sort_by_key(|atom| atom.start_nanos);
-    let starts: Vec<u64> = atoms.iter().map(|atom| atom.start_nanos).collect();
-    let mut chapters = Vec::with_capacity(atoms.len());
-    for (index, atom) in atoms.into_iter().enumerate() {
-        let start = atom.start_nanos as f64 / 1_000_000_000.0;
-        let end = match starts.get(index + 1) {
-            Some(next) => *next as f64 / 1_000_000_000.0,
-            None => duration_seconds.unwrap_or(start),
-        };
-        chapters.push(Chapter {
-            start,
-            end,
-            titles: atom.titles,
-        });
-    }
-    chapters
 }

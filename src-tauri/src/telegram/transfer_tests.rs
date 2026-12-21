@@ -23,7 +23,7 @@ use super::super::storage::FileSession;
 use super::super::transport::{
     cdn_redirect_from_tl, dc_options_json_from_tl, jsonvalue_to_json_string,
     map_cdn_invocation_error, map_upload_invocation_error, metadata_from_tl_document,
-    TransferDocumentMetadata, TransferTransport,
+    parse_file_key, TransferDocumentMetadata, TransferTransport,
 };
 use super::{
     parse_transfer_peer_id, transfer_file_key, TelegramDownloadRequest, TelegramTransferMetadata,
@@ -2010,4 +2010,55 @@ async fn telegram_proxy_body_waits_for_gated_chunk_then_streams_exact_bytes() {
     assert_eq!(status, 206);
     assert_eq!(body, data[..131_072]);
     assert_eq!(fake.upload_requests().len(), 1);
+}
+
+#[test]
+fn parse_file_key_and_remaining_transport_error_variants_are_characterized() {
+    assert_eq!(
+        parse_file_key("tg:12345:77"),
+        Some(FileRefKey {
+            peer_id: 12345,
+            message_id: 77,
+        })
+    );
+    assert_eq!(
+        parse_file_key("tg:-100123:0"),
+        Some(FileRefKey {
+            peer_id: -100123,
+            message_id: 0,
+        })
+    );
+    for bad in [
+        "",
+        "tg:",
+        "tg:123",
+        "tg:123:77:extra",
+        "xx:1:2",
+        "tg:abc:2",
+        "tg:1:abc",
+    ] {
+        assert_eq!(parse_file_key(bad), None, "{bad}");
+    }
+    assert_eq!(
+        map_upload_invocation_error(InvocationError::Io(std::io::Error::other("io"))),
+        UploadError::Retryable
+    );
+    assert_eq!(
+        map_upload_invocation_error(InvocationError::Session(Box::new(std::io::Error::other(
+            "session"
+        )))),
+        UploadError::Retryable
+    );
+    assert_eq!(
+        map_upload_invocation_error(InvocationError::InvalidDc),
+        UploadError::Fatal
+    );
+    assert_eq!(
+        map_cdn_invocation_error(InvocationError::Io(std::io::Error::other("io"))),
+        CdnTransportError::Retryable
+    );
+    assert_eq!(
+        map_cdn_invocation_error(InvocationError::InvalidDc),
+        CdnTransportError::Protocol("cdn dc unreachable or unauthorized".to_string())
+    );
 }

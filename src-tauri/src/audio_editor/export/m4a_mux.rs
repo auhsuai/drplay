@@ -7,7 +7,7 @@
 
 use std::io::{Seek, SeekFrom, Write};
 
-use super::AeError;
+use super::super::source::AeError;
 
 const OBJECT_TYPE_AAC: u8 = 0x40;
 const STREAM_TYPE_AUDIO: u8 = 0x15;

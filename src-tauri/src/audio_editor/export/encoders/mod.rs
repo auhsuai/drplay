@@ -2,7 +2,7 @@
 //! full PCM output in memory: blocks are quantized/encoded and written as they
 //! arrive from the render pipeline.
 
-use super::AeError;
+use super::super::source::AeError;
 
 mod flac;
 mod m4a;
