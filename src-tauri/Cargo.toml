@@ -167,6 +167,9 @@ rand = "0.8.5"
 # guard at the end of that statement, so the lock is NOT held across the COM
 # call. Verified by diffing the published 0.35.3 and 0.37.1 sources.
 
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.release]
 lto = true
 codegen-units = 1
