@@ -18,6 +18,11 @@ export const MAX_ADD_TO_QUEUE_TRACKS = 1000;
 // reports truncation through the existing `truncated` flag.
 export const MAX_WALKED_FOLDERS = 1000;
 
+// Depth cap: root is depth 0 and subfolders up to this level are listed.
+// Deeper subfolders are silently skipped (not a truncation — the walk stays
+// bounded on arbitrarily deep trees).
+export const MAX_FOLDER_DEPTH = 5;
+
 export interface CollectedFolderTracks {
   tracks: Track[];
   truncated: boolean;
@@ -26,6 +31,7 @@ export interface CollectedFolderTracks {
 interface PendingFolder {
   id: string;
   name: string;
+  depth: number;
 }
 
 // Mirrors workers/driveMapping.ts toSize: a malformed size string must become
@@ -51,7 +57,9 @@ export async function collectFolderTracks(
   signal?: AbortSignal,
 ): Promise<CollectedFolderTracks> {
   const tracks: Track[] = [];
-  const pending: PendingFolder[] = [{ id: rootFolderId, name: rootFolderName }];
+  const pending: PendingFolder[] = [
+    { id: rootFolderId, name: rootFolderName, depth: 0 },
+  ];
   // A stale or malformed listing can repeat a folder id or form a cycle
   // (A -> B -> A); mark ids as visited before enqueueing so the walk is
   // bounded by the number of distinct folders instead of looping forever.
@@ -78,9 +86,16 @@ export async function collectFolderTracks(
       const entry = entries[index];
       if (entry === undefined) continue;
       if (entry.mimeType === FOLDER_MIME) {
+        // Subfolders of a depth-MAX_FOLDER_DEPTH folder would sit one level
+        // deeper than the cap: never enqueue or list them.
+        if (folder.depth >= MAX_FOLDER_DEPTH) continue;
         if (visited.has(entry.id)) continue;
         visited.add(entry.id);
-        pending.push({ id: entry.id, name: entry.name });
+        pending.push({
+          id: entry.id,
+          name: entry.name,
+          depth: folder.depth + 1,
+        });
         continue;
       }
       // Defensive: the query already filters by extension, but a malformed or

@@ -4,6 +4,7 @@ import type { DriveFileItem } from "./driveTypes";
 import {
   collectFolderTracks,
   MAX_ADD_TO_QUEUE_TRACKS,
+  MAX_FOLDER_DEPTH,
   MAX_WALKED_FOLDERS,
 } from "./folderTracks";
 
@@ -26,6 +27,10 @@ function entriesByFolder(map: Record<string, DriveFileItem[]>): void {
   listFolderAudioFilesMock.mockImplementation(
     (_token: string, folderId: string) => Promise.resolve(map[folderId] ?? []),
   );
+}
+
+function listedFolderIds(): string[] {
+  return listFolderAudioFilesMock.mock.calls.map((call) => String(call[1]));
 }
 
 beforeEach(() => {
@@ -212,16 +217,21 @@ describe("collectFolderTracks", () => {
   });
 
   it("caps the folder walk at MAX_WALKED_FOLDERS on a folder-only tree", async () => {
-    // Each listing returns one fresh subfolder, so the tree is effectively
-    // infinite. Bound the mock like the cycle test: a buggy walk must fail
-    // with a clear rejection instead of starving the event loop.
+    // Each listing returns four fresh subfolders so the folder-only tree is
+    // wide enough to exceed the cap within MAX_FOLDER_DEPTH levels. Bound the
+    // mock like the cycle test: a buggy walk must fail with a clear rejection
+    // instead of starving the event loop.
     let listing = 0;
     listFolderAudioFilesMock.mockImplementation(() => {
       listing++;
       if (listing > MAX_WALKED_FOLDERS + 5) {
         return Promise.reject(new Error("walk never terminated"));
       }
-      return Promise.resolve([folder(`dir-${String(listing)}`, "Dir")]);
+      return Promise.resolve(
+        Array.from({ length: 4 }, (_, i) =>
+          folder(`dir-${String(listing)}-${String(i)}`, "Dir"),
+        ),
+      );
     });
 
     const result = await collectFolderTracks("tok", "root", "Root");
@@ -322,6 +332,117 @@ describe("collectFolderTracks", () => {
       truncated: false,
     });
     expect(listing).toBe(3);
+  });
+
+  it("stops the folder walk at MAX_FOLDER_DEPTH and never lists deeper folders", async () => {
+    expect(MAX_FOLDER_DEPTH).toBe(5);
+    // Root is depth 0; files in the depth-5 folder are kept, depth-6 folders
+    // must never be enqueued or listed.
+    const map: Record<string, DriveFileItem[]> = {
+      root: [folder("d1", "D1"), audio({ id: "t0", name: "t0.mp3" })],
+    };
+    for (let depth = 1; depth <= MAX_FOLDER_DEPTH; depth++) {
+      map[`d${String(depth)}`] = [
+        folder(`d${String(depth + 1)}`, `D${String(depth + 1)}`),
+        audio({ id: `t${String(depth)}`, name: `t${String(depth)}.mp3` }),
+      ];
+    }
+    map[`d${String(MAX_FOLDER_DEPTH + 1)}`] = [
+      audio({ id: "too-deep", name: "too-deep.mp3" }),
+    ];
+    entriesByFolder(map);
+
+    const result = await collectFolderTracks("tok", "root", "Root");
+
+    expect(result.truncated).toBe(false);
+    expect(result.tracks.map((t) => t.id)).toEqual([
+      "t0",
+      "t1",
+      "t2",
+      "t3",
+      "t4",
+      "t5",
+    ]);
+    expect(listedFolderIds()).toEqual(["root", "d1", "d2", "d3", "d4", "d5"]);
+    expect(listFolderAudioFilesMock).not.toHaveBeenCalledWith(
+      "tok",
+      "d6",
+      undefined,
+    );
+    expect(result.tracks[result.tracks.length - 1]).toMatchObject({
+      id: "t5",
+      parentId: "d5",
+      parentName: "D5",
+      folderGroupId: "root",
+      folderGroupName: "Root",
+    });
+  });
+
+  it("preserves BFS order with mixed files and subfolders under the depth cutoff", async () => {
+    entriesByFolder({
+      root: [
+        folder("S1", "Sub One"),
+        audio({ id: "r1", name: "r1.mp3" }),
+        folder("S2", "Sub Two"),
+        audio({ id: "r2", name: "r2.mp3" }),
+      ],
+      S1: [folder("S1a", "Sub 1a"), audio({ id: "s1", name: "s1.mp3" })],
+      S2: [folder("S2a", "Sub 2a"), audio({ id: "s2", name: "s2.mp3" })],
+      S1a: [folder("S1a1", "Sub 1a1"), audio({ id: "s1a", name: "s1a.mp3" })],
+      S2a: [folder("S2a1", "Sub 2a1"), audio({ id: "s2a", name: "s2a.mp3" })],
+      S1a1: [
+        folder("S1a4", "Sub 1a4"),
+        audio({ id: "s1a1", name: "s1a1.mp3" }),
+      ],
+      S2a1: [audio({ id: "s2a1", name: "s2a1.mp3" })],
+      S1a4: [folder("S1a5", "Sub 1a5"), audio({ id: "d4", name: "d4.mp3" })],
+      S1a5: [folder("S1a6", "Sub 1a6"), audio({ id: "d5", name: "d5.mp3" })],
+      S1a6: [audio({ id: "d6", name: "d6.mp3" })],
+    });
+
+    const { tracks, truncated } = await collectFolderTracks(
+      "tok",
+      "root",
+      "Root",
+    );
+
+    expect(truncated).toBe(false);
+    expect(tracks.map((t) => t.id)).toEqual([
+      "r1",
+      "r2",
+      "s1",
+      "s2",
+      "s1a",
+      "s2a",
+      "s1a1",
+      "s2a1",
+      "d4",
+      "d5",
+    ]);
+    expect(tracks.map((t) => [t.parentId, t.parentName])).toEqual([
+      ["root", "Root"],
+      ["root", "Root"],
+      ["S1", "Sub One"],
+      ["S2", "Sub Two"],
+      ["S1a", "Sub 1a"],
+      ["S2a", "Sub 2a"],
+      ["S1a1", "Sub 1a1"],
+      ["S2a1", "Sub 2a1"],
+      ["S1a4", "Sub 1a4"],
+      ["S1a5", "Sub 1a5"],
+    ]);
+    expect(tracks.every((t) => t.folderGroupId === "root")).toBe(true);
+    expect(listedFolderIds()).toEqual([
+      "root",
+      "S1",
+      "S2",
+      "S1a",
+      "S2a",
+      "S1a1",
+      "S2a1",
+      "S1a4",
+      "S1a5",
+    ]);
   });
 
   it("walks a repeated folder id only once (no duplicate tracks)", async () => {
