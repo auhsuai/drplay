@@ -1,19 +1,16 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import type { Track } from "../../../../types";
 import { useTranslation } from "react-i18next";
-import { VIRTUAL_ROOT_ID, type TabKey } from "../../../../utils/driveConstants";
+import type { TabKey } from "../../../../utils/driveConstants";
 import { clearPrefetchedStreams } from "../../../../utils/streamPrefetcher";
 import type { VirtualizedSongListHandle } from "../../components/VirtualizedSongList";
 import { useDriveExplorer } from "../../../../hooks/useDriveExplorer";
 import { useBulkDownload } from "../../../../hooks/useBulkDownload";
-import { useDriveRootSelector } from "../../../../hooks/useDriveRootSelector";
-import { useOmnibox } from "../../../../hooks/useOmnibox";
 import { useDriveStore } from "../../../../store/driveStore";
 import { useSkeletonRows } from "../../hooks/useSkeletonRows";
 import { useHighlightScroll } from "../../hooks/useHighlightScroll";
 import { useMainContentKeyboard } from "../../hooks/useMainContentKeyboard";
 import { useLibraryCommandBridge } from "../../hooks/useLibraryCommandBridge";
-import { hasBlockingOverlay } from "../../hooks/keyboardOverlayGuard";
 import { useCurrentFolderPermissions } from "../../../../hooks/useCurrentFolderPermissions";
 import { useTelegramRootScan } from "../../../../hooks/useTelegramRootScan";
 import { canApplySelectionAction } from "../../../../utils/rootPermissions";
@@ -32,6 +29,7 @@ import {
 } from "../../../../utils/simpleToast";
 import { DEBUG_EVENTS, onDebugEvent } from "../../../debug/debugEvents";
 import { useSourceFilter } from "./useSourceFilter";
+import { useOmniboxActions } from "./useOmniboxActions";
 
 export interface MainContentProps {
   activeTab: TabKey;
@@ -174,110 +172,22 @@ export function useMainContentState({
     isInitialMount.current = false;
   }, []);
 
-  const omnibox = useOmnibox({
+  const {
+    omnibox,
+    handleSearchEnter,
+    handleOmniboxActivate,
+    handleOmniboxAddToRoot,
+  } = useOmniboxActions({
     query: typeof explorer.searchQuery === "string" ? explorer.searchQuery : "",
     token,
+    onCommitRoots,
+    onOpenFolder,
+    t,
+    showNewFolderModal,
+    showBulkMoveScreen,
+    showBulkDeleteConfirm,
+    isNowPlayingOpen,
   });
-  const { commitRootFolders: commitRootFoldersFromSelector } =
-    useDriveRootSelector();
-  const commitRoots = onCommitRoots ?? commitRootFoldersFromSelector;
-
-  const addOmniboxRoot = async (
-    root: RootFolder | undefined,
-  ): Promise<void> => {
-    if (root === undefined) return;
-    const currentRoots = useDriveStore.getState().rootFolders;
-    if (currentRoots.some((entry) => entry.id === root.id)) return;
-    try {
-      const committed = await commitRoots([...currentRoots, root]);
-      if (!committed) {
-        showErrorToast(t("folder_selection.roots_commit_failed"));
-      }
-    } catch (err: unknown) {
-      void captureError({
-        level: "error",
-        source: "MainContent",
-        message: `omnibox-add-root-failed:${
-          err instanceof Error ? err.name : typeof err
-        }`,
-      });
-      showErrorToast(t("folder_selection.roots_commit_failed"));
-    }
-  };
-
-  const handleOmniboxActivate = (): boolean => {
-    const target = omnibox.target;
-    if (target === null) return false;
-    if (target.kind === "drive-folder" || target.kind === "drive-file") {
-      if (!target.inRoot) {
-        if (target.addRoot === undefined) return false;
-        void addOmniboxRoot(target.addRoot);
-        return true;
-      }
-      if (target.kind === "drive-folder") {
-        const isConfiguredRoot = useDriveStore
-          .getState()
-          .rootFolders.some((root) => root.id === target.id);
-        if (isConfiguredRoot) {
-          onOpenFolder(target.id, target.name, VIRTUAL_ROOT_ID);
-        } else if (target.parentId !== undefined) {
-          onOpenFolder(target.id, target.name, target.parentId);
-        } else {
-          onOpenFolder(target.id, target.name);
-        }
-        return true;
-      }
-      window.dispatchEvent(
-        new CustomEvent("locate-file", {
-          detail: {
-            fileId: target.id,
-            ...(target.parentId !== undefined
-              ? { parentId: target.parentId }
-              : {}),
-            ...(target.parentName !== undefined
-              ? { parentName: target.parentName }
-              : {}),
-          },
-        }),
-      );
-      return true;
-    }
-    window.dispatchEvent(
-      new CustomEvent("locate-file", {
-        detail: {
-          fileId: target.id,
-          ...(target.topicId !== undefined ? { topicId: target.topicId } : {}),
-        },
-      }),
-    );
-    return true;
-  };
-
-  const handleSearchEnter = (): boolean => {
-    if (
-      hasBlockingOverlay({
-        showNewFolderModal,
-        showBulkMoveScreen,
-        showBulkDeleteConfirm,
-        isNowPlayingOpen,
-      })
-    ) {
-      return false;
-    }
-    return handleOmniboxActivate();
-  };
-
-  const handleOmniboxAddToRoot = (): void => {
-    const target = omnibox.target;
-    if (
-      target === null ||
-      target.kind === "telegram-track" ||
-      target.addRoot === undefined
-    ) {
-      return;
-    }
-    void addOmniboxRoot(target.addRoot);
-  };
 
   useMainContentKeyboard({
     searchInputRef,
