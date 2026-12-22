@@ -1,19 +1,19 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import { createSemaphore, type Semaphore } from "./asyncLimit";
-import { captureError } from "./errorLog";
+import { createSemaphore, type Semaphore } from "../asyncLimit";
+import { captureError } from "../errorLog";
 import {
   notifyUploadsNow,
   resetUploadEventsForTests,
   subscribeUploads,
-} from "./uploadEvents";
+} from "../uploadEvents";
 import {
   markCancelled,
   markPaused,
   markQueued,
   markSkipped,
   markUploading,
-} from "./uploadJobState";
+} from "../uploadJobState";
 import {
   createUploadJob,
   isTerminalStatus,
@@ -23,40 +23,40 @@ import {
   type UploadConflictAction,
   type UploadFileInput,
   type UploadJob,
-} from "./uploadJobTypes";
+} from "../uploadJobTypes";
 import {
   cancelUploadConflictPreflight,
   classifyUploadPreflight,
   resetUploadConflictFlowForTests,
   startUploadConflictPreflight,
   type UploadPreflightHost,
-} from "./uploadConflictFlow";
+} from "../uploadConflictFlow";
 import {
   classifyTelegramCopyPreflight,
   cancelTelegramCopyPreflight,
   resetTelegramCopyFlowForTests,
   startTelegramCopyPreflight,
-} from "./telegramCopyFlow";
+} from "../telegramCopyFlow";
 import {
   resetUploadConflictCoordinatorForTests,
   withdrawUploadConflicts,
-} from "./uploadConflictCoordinator";
-import { resetPathGatesForTests } from "./uploadPathGate";
+} from "../uploadConflictCoordinator";
+import { resetPathGatesForTests } from "../uploadPathGate";
 import {
   adoptUploadSession,
   persistQueuedUpload,
   resetUploadSessionPersistForTests,
-} from "./uploadSessionPersist";
-import { getUploadSession } from "./uploadSessionStore";
-import { getUploadStreams } from "./uploadSettings";
-import { runUploadJob } from "./uploadRunJob";
-import { runTelegramCopyJob } from "./telegramCopyRunJob";
-import { getActiveGoogleAccountId } from "./activeAccount";
+} from "../uploadSessionPersist";
+import { getUploadSession } from "../uploadSessionStore";
+import { getUploadStreams } from "../uploadSettings";
+import { runUploadJob } from "../uploadRunJob";
+import { runTelegramCopyJob } from "../telegramCopyRunJob";
+import { getActiveGoogleAccountId } from "../activeAccount";
 import {
   cancelTelegramCopy,
   pauseTelegramCopy,
   resumeTelegramCopy,
-} from "./telegramCopy";
+} from "../telegramCopy";
 
 // Upload queue / scheduler (P4): the public entry point for uploads.
 //
@@ -615,7 +615,7 @@ export function resetUploadsForTests(): void {
   resetUploadEventsForTests();
 }
 
-export { MAX_UPLOAD_FILE_BYTES, UPLOAD_ERROR_CODES } from "./uploadJobTypes";
+export { MAX_UPLOAD_FILE_BYTES, UPLOAD_ERROR_CODES } from "../uploadJobTypes";
 export type {
   UploadConflictAction,
   UploadErrorCode,
@@ -624,4 +624,4 @@ export type {
   UploadJobError,
   UploadJobStatus,
   UploadProgressEvent,
-} from "./uploadJobTypes";
+} from "../uploadJobTypes";

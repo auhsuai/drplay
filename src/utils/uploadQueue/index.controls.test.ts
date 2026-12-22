@@ -1,12 +1,24 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { db, type UploadSessionRow } from "../db/db";
-import { DEFAULT_USER_EMAIL } from "./storageKeys";
-import { resetUploadSessionPersistForTests } from "./uploadSessionPersist";
-import { cancelJob, clearFinishedJobs, discardAllUploads, enqueueUploads, getUploadJob, getUploadJobs, markSkippedJobForTests, pauseJob, resetUploadsForTests, resumeJob, subscribeUploads } from "./uploadQueue";
-import { setUploadStreams } from "./uploadSettings";
-import { file, settle, statuses, uploadingCount } from "./uploadQueue.testUtils";
+import { db, type UploadSessionRow } from "../../db/db";
+import { DEFAULT_USER_EMAIL } from "../storageKeys";
+import { resetUploadSessionPersistForTests } from "../uploadSessionPersist";
+import {
+  cancelJob,
+  clearFinishedJobs,
+  discardAllUploads,
+  enqueueUploads,
+  getUploadJob,
+  getUploadJobs,
+  markSkippedJobForTests,
+  pauseJob,
+  resetUploadsForTests,
+  resumeJob,
+  subscribeUploads,
+} from "./index";
+import { setUploadStreams } from "../uploadSettings";
+import { file, settle, statuses, uploadingCount } from "./testUtils";
 
 const { MockChannel, invokeMock, getValidTokenMock, calls } = vi.hoisted(() => {
   class MockChannel {
@@ -41,9 +53,11 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
   Channel: MockChannel,
 }));
-vi.mock("./tokenRefresh", () => ({ getValidToken: getValidTokenMock }));
-vi.mock("./errorLog", () => ({ captureError: vi.fn(() => Promise.resolve()) }));
-vi.mock("./uploadDriveLookup", () => ({
+vi.mock("../tokenRefresh", () => ({ getValidToken: getValidTokenMock }));
+vi.mock("../errorLog", () => ({
+  captureError: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("../uploadDriveLookup", () => ({
   listDriveChildEntries: vi.fn(() => Promise.resolve([])),
 }));
 async function resolveStart(id: string): Promise<void> {

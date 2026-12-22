@@ -1,4 +1,4 @@
-import { getUploadJobs, type UploadFileInput, type UploadJob } from "./uploadQueue";
+import { getUploadJobs, type UploadFileInput, type UploadJob } from "./index";
 
 export function file(name: string, totalSize = 1024): UploadFileInput {
   return {
