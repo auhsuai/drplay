@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 import {
   LOADFILE_DEADLINE_MS,
@@ -13,8 +13,8 @@ import {
   MPV_PROPERTY_ARGS,
   MPV_VIDEO,
   VIDEO_OUTPUT_WATCHDOG_MS,
-} from "./mpvProtocol";
-import { makeCb } from "./mpvProtocol.testUtils";
+} from "./index";
+import { makeCb } from "./index.testUtils";
 describe("buildProxyStreamUrl resourceKey", () => {
   it("keeps the plain URL when no resourceKey is present", () => {
     expect(buildProxyStreamUrl("file-1", 45678, "cap-1")).toBe(

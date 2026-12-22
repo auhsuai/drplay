@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { captureError } from "../utils/errorLog";
+import { captureError } from "../../utils/errorLog";
 import {
   WATCHDOG_INTERVAL_MS,
   WATCHDOG_STALE_MS,
   dispatchPropertyEvent,
   resetWarnThrottleForTest,
-} from "./mpvProtocol";
-import { TimePosWatchdog } from "./mpvPlaybackMachines";
-import { makeCb } from "./mpvProtocol.testUtils";
+} from "./index";
+import { TimePosWatchdog } from "../mpvPlaybackMachines";
+import { makeCb } from "./index.testUtils";
 describe("TimePosWatchdog (mpv issue #13695 backfill)", () => {
   let isPlaying: boolean;
   let getTimePos: Mock<() => Promise<unknown>>;

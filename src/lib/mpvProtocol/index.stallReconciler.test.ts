@@ -1,11 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { captureError } from "../utils/errorLog";
-import { resetWarnThrottleForTest, STALL_LOAD_GRACE_MS, STALL_POLL_INTERVAL_MS, STALL_RECONCILE_MS, STALL_RECOVER_MS, STALL_RECOVERY_MAX_ATTEMPTS } from "./mpvProtocol";
-import { StallReconciler, type StallTruth } from "./mpvPlaybackMachines";
+import { captureError } from "../../utils/errorLog";
+import {
+  resetWarnThrottleForTest,
+  STALL_LOAD_GRACE_MS,
+  STALL_POLL_INTERVAL_MS,
+  STALL_RECONCILE_MS,
+  STALL_RECOVER_MS,
+  STALL_RECOVERY_MAX_ATTEMPTS,
+} from "./index";
+import { StallReconciler, type StallTruth } from "../mpvPlaybackMachines";
 
 describe("StallReconciler (pinned-playhead self-heal)", () => {
   let active: boolean;

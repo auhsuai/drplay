@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { BUFFERING_TIMEOUT_MS, SPINNER_DELAY_MS } from "./mpvProtocol";
-import { BufferingTracker } from "./mpvPlaybackMachines";
+import { BUFFERING_TIMEOUT_MS, SPINNER_DELAY_MS } from "./index";
+import { BufferingTracker } from "../mpvPlaybackMachines";
 
 describe("BufferingTracker settle rules (spinner contract guard)", () => {
   it("request(true) promotes at once — the load window has a spinner source", () => {

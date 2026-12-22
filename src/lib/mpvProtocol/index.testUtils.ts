@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import type { MpvEventCallbacks } from "./mpvProtocol";
+import type { MpvEventCallbacks } from "./index";
 
 export function makeCb(): MpvEventCallbacks {
   return {

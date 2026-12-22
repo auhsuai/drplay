@@ -11,14 +11,14 @@
  * the primary error-kind source — see classifyEndFileError).
  */
 
-import { captureError } from "../utils/errorLog";
-import { normalizeDriveResourceKey } from "../utils/driveTypes";
-import type { Track } from "../types";
+import { captureError } from "../../utils/errorLog";
+import { normalizeDriveResourceKey } from "../../utils/driveTypes";
+import type { Track } from "../../types";
 import {
   isTelegramTrack,
   parseTelegramTrackId,
   telegramStreamExtension,
-} from "../utils/telegram";
+} from "../../utils/telegram";
 
 export const TAURI_COMMANDS = {
   mpvSpawn: "mpv_spawn",
