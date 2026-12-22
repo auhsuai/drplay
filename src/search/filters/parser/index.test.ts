@@ -10,8 +10,8 @@ import {
   replaceSpan,
   serializeChips,
   tokenizeFilterInput,
-} from ".";
-import type { NumericInterval, ParsedFilter } from ".";
+} from "..";
+import type { NumericInterval, ParsedFilter } from "..";
 
 const EN = { language: "en" as const };
 const VI = { language: "vi" as const };

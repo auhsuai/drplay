@@ -1,4 +1,4 @@
-﻿import { normalizeText } from "../../utils/normalizeText";
+﻿import { normalizeText } from "../../../utils/normalizeText";
 import {
   FIELD_BY_ID,
   getLanguageAliases,
@@ -6,25 +6,25 @@ import {
   lookupOperatorAlias,
   UNKNOWN_TEXT_VALUE,
   isDateField,
-} from "./fields";
+} from "../fields";
 import {
   boxesForDateComparison,
   parseDateSpec,
   parseSingleFullDate,
-} from "./dates";
-import { consolidateConditions } from "./consolidate";
+} from "../dates";
+import { consolidateConditions } from "../consolidate";
 import {
   makeError,
   tokenPrefixSpan,
   tokenValueSpan,
   type ErrorMarkSpan,
-} from "./errors";
+} from "../errors";
 import {
   parseNumericConstraint,
   parseRecentAgeConstraint,
   splitValueAlternatives,
   stripQuotes,
-} from "./numeric";
+} from "../numeric";
 import {
   canonicalBooleanValue,
   canonicalQualityValue,
@@ -37,8 +37,8 @@ import {
   parseResolutionValue,
   quoteCanonicalValue,
   suggestValueReplacement,
-} from "./values";
-import { didYouMean, maxEditDistance } from "./didyoumean";
+} from "../values";
+import { didYouMean, maxEditDistance } from "../didyoumean";
 import type {
   AppliedCondition,
   BooleanFilterValue,
@@ -56,7 +56,7 @@ import type {
   RawToken,
   ResolutionSpec,
   SourceSpan,
-} from "./types";
+} from "../types";
 
 function escapeQuoted(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
