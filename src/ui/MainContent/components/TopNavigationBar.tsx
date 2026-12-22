@@ -1,11 +1,38 @@
 import React from "react";
-import { ArrowLeft, X, Search, FolderPlus } from "lucide-react";
+import { ArrowLeft, X, Search, FolderPlus, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MY_DRIVE_TAB, VIRTUAL_ROOT_NAME } from "../../../utils/driveConstants";
 import { useHorizontalScroll } from "../../../hooks/useHorizontalScroll";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
 import { UploadButton } from "../../components/UploadButton";
-import { SearchModeDropdown } from "../../components/SearchModeDropdown";
+import {
+  SEARCH_MODE_LABEL_KEY,
+  SearchModeIcon,
+} from "../../components/SearchModeDropdown";
+import { SearchSettingsPanel } from "./SearchSettingsPanel";
+
+const TEMP_MODE_HOLD_MS = 1400;
+const TEMP_MODE_FADE_MS = 150;
+// Owner-approved 2026-12-22: 400px default that shrinks fluidly to 320px on
+// narrow windows and grows to 440px at lg on focus. The reduced-motion variant
+// drops the width transition.
+const SEARCH_INPUT_WIDTH_CLASSES =
+  "w-[clamp(320px,40vw,400px)] lg:focus:w-[440px]";
+
+interface TempSearchMode {
+  readonly mode: SearchMode;
+  readonly phase: "visible" | "fading";
+  readonly reducedMotion: boolean;
+  readonly tick: number;
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 interface TopNavigationBarProps {
   isSelectionMode: boolean;
@@ -66,6 +93,56 @@ export function TopNavigationBar({
 }: TopNavigationBarProps) {
   const { t } = useTranslation();
   const isComposingRef = React.useRef(false);
+  const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
+  const settingsTriggerRef = React.useRef<HTMLButtonElement>(null);
+  const closeSettings = React.useCallback(() => {
+    setIsSettingsOpen(false);
+  }, []);
+  const [tempMode, setTempMode] = React.useState<TempSearchMode | null>(null);
+  const previousSearchModeRef = React.useRef<SearchMode | undefined>(
+    searchMode,
+  );
+
+  // Ctrl+D and the panel radios both change the searchMode prop. Mirror that
+  // change as a short gear-button feedback: show the new mode icon at once,
+  // hold ~1.4 s, then fade back over 150 ms. Re-running on the next mode change
+  // clears the old timers, so rapid presses switch straight to the newest icon
+  // with no flicker back to the gear and no queued animations.
+  React.useEffect(() => {
+    if (searchMode === undefined) {
+      previousSearchModeRef.current = undefined;
+      return;
+    }
+    const previous = previousSearchModeRef.current;
+    previousSearchModeRef.current = searchMode;
+    if (previous === undefined || previous === searchMode) return;
+
+    const reducedMotion = prefersReducedMotion();
+    setTempMode((prev) => ({
+      mode: searchMode,
+      phase: "visible",
+      reducedMotion,
+      tick: (prev?.tick ?? 0) + 1,
+    }));
+
+    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
+    const holdTimer = setTimeout(() => {
+      setTempMode((prev) =>
+        prev === null ? null : { ...prev, phase: "fading" },
+      );
+      fadeTimer = setTimeout(() => {
+        setTempMode(null);
+      }, TEMP_MODE_FADE_MS);
+    }, TEMP_MODE_HOLD_MS);
+    return () => {
+      clearTimeout(holdTimer);
+      if (fadeTimer !== null) clearTimeout(fadeTimer);
+    };
+  }, [searchMode]);
+
+  const currentModeLabel =
+    searchMode === undefined ? "" : t(SEARCH_MODE_LABEL_KEY[searchMode]);
+  const settingsLabel = `${t("search.settings_title")}: ${currentModeLabel}`;
 
   // Wheel + drag horizontal scroll — shared with the picker breadcrumb
   // (useHorizontalScroll). Disabled while the selection bar replaces the
@@ -93,18 +170,14 @@ export function TopNavigationBar({
     return name;
   };
 
-  // Search mode selector (Phase B → S2): whenever the mode props are wired
-  // the left gutter shows ONE labelled dropdown — trigger = the CURRENT mode
-  // icon only (Globe = global, folders = recursive, folder = folder-only), in
-  // EVERY query state (empty included, so the user sees and can pick the mode
-  // before typing). It replaces the old binary icon toggle but keeps its exact
-  // footprint: the root is absolutely positioned over the input's gutter (z-10
-  // for the "icon vanishes when the input gets focus/Ctrl+F" regression) and
-  // the trigger is icon-only at the old ~28px size, so the input's w-40
-  // sm:w-56 pl-9 box never moves. The decorative magnifier survives only for
-  // callers that do not wire the mode props (backward compat). Selecting a row
-  // reports the mode upward; the query is untouched (the search hook re-runs
-  // its own query for the new scope).
+  // Search settings gear (P4): replacing the old mode dropdown, the left
+  // gutter now shows a gear that opens the search settings panel (mode,
+  // advanced filters, display slot, filter reference). The trigger keeps the
+  // old ~28px footprint and z-10 gutter stacking (the "icon vanishes when the
+  // input gets focus/Ctrl+F" regression), and its accessible name/title always
+  // carries the CURRENT mode. A mode change (Ctrl+D or panel selection) briefly
+  // swaps the gear for that mode's icon before fading back. The decorative
+  // magnifier survives only for callers that do not wire the mode props.
 
   return (
     // Visual-only -2px nudge (relative + -top-0.5, not a negative margin):
@@ -174,10 +247,62 @@ export function TopNavigationBar({
           {/* Search Input */}
           <div className="relative">
             {searchMode !== undefined && onSelectSearchMode !== undefined ? (
-              <SearchModeDropdown
-                searchMode={searchMode}
-                onSelectSearchMode={onSelectSearchMode}
-              />
+              <>
+                <button
+                  ref={settingsTriggerRef}
+                  type="button"
+                  aria-label={settingsLabel}
+                  title={settingsLabel}
+                  aria-haspopup="dialog"
+                  aria-expanded={isSettingsOpen}
+                  data-testid="search-settings-trigger"
+                  onClick={() => {
+                    setIsSettingsOpen((open) => !open);
+                  }}
+                  className="z-10 absolute left-1 top-1/2 -translate-y-1/2 flex items-center justify-center w-7 h-7 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+                >
+                  {tempMode === null ? (
+                    <Settings
+                      className="w-4 h-4 text-gray-400"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <>
+                      {tempMode.phase === "fading" ? (
+                        <Settings
+                          className="w-4 h-4 text-gray-400"
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <span
+                        key={`${tempMode.mode}:${String(tempMode.tick)}`}
+                        data-testid="search-settings-temp-mode"
+                        data-mode={tempMode.mode}
+                        data-phase={tempMode.phase}
+                        className={`absolute inset-0 flex items-center justify-center ${
+                          tempMode.phase === "fading"
+                            ? "search-mode-icon-fading"
+                            : tempMode.reducedMotion
+                              ? "search-mode-icon-enter-reduced"
+                              : "search-mode-icon-enter"
+                        }`}
+                      >
+                        <SearchModeIcon mode={tempMode.mode} />
+                      </span>
+                    </>
+                  )}
+                </button>
+                {isSettingsOpen ? (
+                  <SearchSettingsPanel
+                    searchMode={searchMode}
+                    onSelectSearchMode={onSelectSearchMode}
+                    searchQuery={searchQuery}
+                    onSearchChange={onSearchChange}
+                    triggerRef={settingsTriggerRef}
+                    onClose={closeSettings}
+                  />
+                ) : null}
+              </>
             ) : (
               // z-10 pins the icon above the input's own paint. Without it the
               // focused input (focus ring box-shadow render on WebView2 154)
@@ -213,7 +338,7 @@ export function TopNavigationBar({
               onChange={(e) => {
                 onSearchChange(e.target.value);
               }}
-              className="w-40 sm:w-56 pl-9 pr-3 py-1.5 text-sm font-medium bg-gray-100 dark:bg-[#1a1b1e] text-gray-900 dark:text-gray-100 rounded-lg outline-none focus:ring-2 focus:ring-brand-primary/50 border border-transparent focus:border-transparent transition-all placeholder:text-gray-400"
+              className={`${SEARCH_INPUT_WIDTH_CLASSES} pl-9 pr-3 py-1.5 text-sm font-medium bg-gray-100 dark:bg-[#1a1b1e] text-gray-900 dark:text-gray-100 rounded-lg outline-none focus:ring-2 focus:ring-brand-primary/50 border border-transparent focus:border-transparent transition-all motion-reduce:transition-none placeholder:text-gray-400`}
             />
             {searchQuery && (
               <button

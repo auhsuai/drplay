@@ -12,13 +12,11 @@ import { TopNavigationBar } from "./TopNavigationBar";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
 import en from "../../../locales/en/translation.json";
 
-// Phase B (S2) tests: the search mode control is ONE labelled 3-option
-// dropdown in the search input's left gutter (global → recursive → folder).
-// The trigger is icon-only (it must fit the old ~28px gutter button and never
-// push the input), while the open menu shows the full i18n label of every
-// mode. With the mode props wired the trigger shows in EVERY query state
-// (empty included); the decorative magnifier survives only for callers that
-// do not wire the mode props (backward compat).
+// P4 search settings gear: the old search-mode dropdown in the left gutter is
+// now a gear button that opens the search settings panel (mode radios,
+// advanced filter input, display slot, filter reference). The gear's
+// accessible name + title always carry the CURRENT mode, and the trigger keeps
+// the old ~28px footprint and z-10 gutter stacking.
 //
 // react-i18next has no initialized instance in the node test env (i18n.ts
 // touches localStorage at import time), so we stub useTranslation to resolve
@@ -37,6 +35,7 @@ vi.mock("react-i18next", () => {
   };
   return {
     useTranslation: () => ({
+      i18n: { language: "en" },
       t: (key: string, defaultValue?: string) =>
         resolveKey(key) ?? defaultValue ?? key,
     }),
@@ -48,6 +47,12 @@ const MODE_LABELS = {
   recursive: en.search.mode_recursive,
   folder: en.search.mode_folder,
 } as const;
+
+const SETTINGS_TITLE = en.search.settings_title;
+
+function settingsLabel(mode: SearchMode): string {
+  return `${SETTINGS_TITLE}: ${MODE_LABELS[mode]}`;
+}
 
 interface TopNavProps {
   isSelectionMode: boolean;
@@ -92,23 +97,20 @@ function makeProps(overrides: Partial<TopNavProps> = {}): TopNavProps {
   };
 }
 
-// The open menu is the sibling of the expanded trigger inside the dropdown
-// root (OptionDropdown's structure). Reading the rows from it keeps the order
-// assertion independent of the trigger's own label.
-function getOpenMenu(): HTMLElement {
-  const trigger = document.querySelector('[aria-expanded="true"]');
-  expect(trigger).not.toBeNull();
-  const menu = trigger?.nextElementSibling;
-  expect(menu).toBeTruthy();
-  return menu as HTMLElement;
+function openSettingsPanel(): HTMLElement {
+  const trigger = screen.getByRole("button", {
+    name: settingsLabel("global"),
+  });
+  fireEvent.click(trigger);
+  return screen.getByRole("dialog", { name: SETTINGS_TITLE });
 }
 
-describe("TopNavigationBar search mode dropdown (S2)", () => {
+describe("TopNavigationBar search settings gear and mode panel (P4)", () => {
   afterEach(() => {
     cleanup();
   });
 
-  it("global mode: trigger is the Globe icon button, accessible name = the CURRENT mode label", () => {
+  it("global mode: trigger is the gear button, accessible name/title carry the CURRENT mode", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -119,16 +121,20 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: MODE_LABELS.global });
+    const trigger = screen.getByRole("button", {
+      name: settingsLabel("global"),
+    });
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(document.querySelector(".lucide-globe")).not.toBeNull();
-    // Decorative magnifier is replaced by the mode control.
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(trigger.getAttribute("title")).toBe(settingsLabel("global"));
+    expect(document.querySelector(".lucide-settings")).not.toBeNull();
+    // The old decorative magnifier is replaced by the gear control.
     expect(document.querySelector(".lucide-search")).toBeNull();
     // Icon-only trigger: no label text inside the button.
     expect(trigger.textContent?.trim()).toBe("");
   });
 
-  it("recursive mode: trigger shows the pinned folders artwork, name = recursive label", () => {
+  it("recursive mode: trigger stays a gear and its name/title reflect the recursive mode", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -140,18 +146,16 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
     );
 
     const trigger = screen.getByRole("button", {
-      name: MODE_LABELS.recursive,
+      name: settingsLabel("recursive"),
     });
-    expect(trigger).toBeTruthy();
-    // Pinned Tabler folders artwork (not a lucide icon class).
-    expect(
-      document.querySelector(
-        'svg[class*="w-4"][class*="h-4"]:not([class*="lucide"])',
-      ),
-    ).not.toBeNull();
+    expect(trigger.getAttribute("title")).toBe(settingsLabel("recursive"));
+    expect(document.querySelector(".lucide-settings")).not.toBeNull();
+    // The mode icon is not shown until a mode change triggers the temp state.
+    expect(document.querySelector(".lucide-globe")).toBeNull();
+    expect(document.querySelector(".lucide-folder")).toBeNull();
   });
 
-  it("folder mode: trigger shows the single-folder icon, name = folder label", () => {
+  it("folder mode: trigger stays a gear and its name/title reflect the folder mode", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -162,13 +166,14 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
       />,
     );
 
-    expect(
-      screen.getByRole("button", { name: MODE_LABELS.folder }),
-    ).toBeTruthy();
-    expect(document.querySelector(".lucide-folder")).not.toBeNull();
+    const trigger = screen.getByRole("button", {
+      name: settingsLabel("folder"),
+    });
+    expect(trigger.getAttribute("title")).toBe(settingsLabel("folder"));
+    expect(document.querySelector(".lucide-settings")).not.toBeNull();
   });
 
-  it("opening the menu lists EXACTLY global → recursive → folder with full labels, current row checked", () => {
+  it("opening the gear panel lists EXACTLY global → recursive → folder radios with full labels, current row checked", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -180,23 +185,25 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: MODE_LABELS.recursive }),
+      screen.getByRole("button", { name: settingsLabel("recursive") }),
     );
-    const menu = getOpenMenu();
-    const rows = within(menu).getAllByRole("button");
+    const panel = screen.getByRole("dialog", { name: SETTINGS_TITLE });
+    const radios = within(panel).getAllByRole<HTMLInputElement>("radio");
 
-    expect(rows.map((row) => row.textContent?.trim())).toEqual([
-      MODE_LABELS.global,
-      MODE_LABELS.recursive,
-      MODE_LABELS.folder,
-    ]);
-    // The selected row carries the check mark; the other two do not.
-    expect(rows[1]?.querySelector(".lucide-check")).not.toBeNull();
-    expect(rows[0]?.querySelector(".lucide-check")).toBeNull();
-    expect(rows[2]?.querySelector(".lucide-check")).toBeNull();
+    expect(
+      radios.map((radio) => radio.closest("label")?.textContent?.trim()),
+    ).toEqual([MODE_LABELS.global, MODE_LABELS.recursive, MODE_LABELS.folder]);
+    expect(radios.map((radio) => radio.checked)).toEqual([false, true, false]);
+    // Each mode keeps its existing icon (Globe, pinned folders, Folder).
+    const labels = radios.map((radio) => radio.closest("label"));
+    expect(labels[0]?.querySelector(".lucide-globe")).not.toBeNull();
+    expect(
+      labels[1]?.querySelector('svg:not([class*="lucide"])'),
+    ).not.toBeNull();
+    expect(labels[2]?.querySelector(".lucide-folder")).not.toBeNull();
   });
 
-  it("choosing folder calls onSelectSearchMode('folder') once, closes the menu and NEVER touches the query", () => {
+  it("choosing folder calls onSelectSearchMode('folder') once, keeps the panel open and NEVER touches the query", () => {
     const onSelectSearchMode = vi.fn();
     const onSearchChange = vi.fn();
     render(
@@ -210,24 +217,16 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: MODE_LABELS.global }));
-    const menu = getOpenMenu();
+    const panel = openSettingsPanel();
     fireEvent.click(
-      within(menu).getByRole("button", { name: MODE_LABELS.folder }),
+      within(panel).getByRole("radio", { name: MODE_LABELS.folder }),
     );
 
     expect(onSelectSearchMode).toHaveBeenCalledTimes(1);
     expect(onSelectSearchMode).toHaveBeenCalledWith("folder");
     expect(onSearchChange).not.toHaveBeenCalled();
-    // Menu closed: the folder row is gone, only the trigger remains.
-    expect(
-      screen.queryByRole("button", { name: MODE_LABELS.folder }),
-    ).toBeNull();
-    expect(
-      screen
-        .getByRole("button", { name: MODE_LABELS.global })
-        .getAttribute("aria-expanded"),
-    ).toBe("false");
+    // Settings panel is a persistent popover: choosing a mode leaves it open.
+    expect(screen.getByRole("dialog", { name: SETTINGS_TITLE })).toBeTruthy();
   });
 
   it("choosing recursive from global reports 'recursive' (query untouched)", () => {
@@ -244,11 +243,9 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: MODE_LABELS.global }));
+    const panel = openSettingsPanel();
     fireEvent.click(
-      within(getOpenMenu()).getByRole("button", {
-        name: MODE_LABELS.recursive,
-      }),
+      within(panel).getByRole("radio", { name: MODE_LABELS.recursive }),
     );
 
     expect(onSelectSearchMode).toHaveBeenCalledWith("recursive");
@@ -270,16 +267,19 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: MODE_LABELS.folder }));
     fireEvent.click(
-      within(getOpenMenu()).getByRole("button", { name: MODE_LABELS.global }),
+      screen.getByRole("button", { name: settingsLabel("folder") }),
+    );
+    const panel = screen.getByRole("dialog", { name: SETTINGS_TITLE });
+    fireEvent.click(
+      within(panel).getByRole("radio", { name: MODE_LABELS.global }),
     );
 
     expect(onSelectSearchMode).toHaveBeenCalledWith("global");
     expect(onSearchChange).not.toHaveBeenCalled();
   });
 
-  it("Escape closes the menu and returns focus to the trigger", () => {
+  it("Escape closes the panel and returns focus to the gear trigger", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -290,17 +290,42 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: MODE_LABELS.folder });
+    const trigger = screen.getByRole("button", {
+      name: settingsLabel("folder"),
+    });
     fireEvent.click(trigger);
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const panel = screen.getByRole("dialog", { name: SETTINGS_TITLE });
+    expect(document.activeElement).toBe(panel);
 
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.keyDown(panel, { key: "Escape" });
 
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("dialog", { name: SETTINGS_TITLE })).toBeNull();
     expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
   });
 
-  it("empty query + wired props: the mode trigger still shows (user sees the mode before typing)", () => {
+  it("clicking inside the panel keeps it open; clicking outside closes it", () => {
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          searchQuery: "",
+          searchMode: "global",
+          onSelectSearchMode: vi.fn(),
+        })}
+      />,
+    );
+
+    const panel = openSettingsPanel();
+    fireEvent.mouseDown(
+      within(panel).getByLabelText(en.search.settings_advanced),
+    );
+    expect(screen.getByRole("dialog", { name: SETTINGS_TITLE })).toBeTruthy();
+
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog", { name: SETTINGS_TITLE })).toBeNull();
+  });
+
+  it("empty query + wired props: the gear trigger still shows (user sees the control before typing)", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -312,7 +337,7 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
     );
 
     expect(
-      screen.getByRole("button", { name: MODE_LABELS.global }),
+      screen.getByRole("button", { name: settingsLabel("global") }),
     ).toBeTruthy();
   });
 
@@ -328,12 +353,12 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
     );
 
     expect(
-      screen.getByRole("button", { name: MODE_LABELS.folder }),
+      screen.getByRole("button", { name: settingsLabel("folder") }),
     ).toBeTruthy();
     expect(document.querySelector(".lucide-search")).toBeNull();
   });
 
-  it("REGRESSION (icon vanishes on focus): the dropdown root stacks ABOVE the input (z-10) so the focused input's paint can never cover the control", () => {
+  it("REGRESSION (icon vanishes on focus): the gear stacks ABOVE the input (z-10) so the focused input's paint can never cover the control", () => {
     const { rerender } = render(
       <TopNavigationBar
         {...makeProps({
@@ -343,22 +368,21 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
         })}
       />,
     );
-    const trigger = screen.getByRole("button", { name: MODE_LABELS.global });
-    // The stacking + absolute gutter anchor live on the dropdown root (the
-    // trigger's box is inside it); pin both so the regression cannot return.
-    const root = trigger.parentElement;
-    expect(root?.className).toContain("z-10");
-    expect(root?.className).toContain("absolute");
+    const trigger = screen.getByRole("button", {
+      name: settingsLabel("global"),
+    });
+    expect(trigger.className).toContain("z-10");
+    expect(trigger.className).toContain("absolute");
 
     // Focus the input (the exact user gesture): control must STILL be there.
     const input = screen.getByRole("textbox", { name: en.omnibox.placeholder });
     input.focus();
     expect(document.activeElement).toBe(input);
     expect(
-      screen.getByRole("button", { name: MODE_LABELS.global }),
+      screen.getByRole("button", { name: settingsLabel("global") }),
     ).toBeTruthy();
 
-    // Mode flips via the parent: the folder icon replaces Globe, still stacked.
+    // Mode flips via the parent: the accessible name follows the current mode.
     rerender(
       <TopNavigationBar
         {...makeProps({
@@ -369,15 +393,12 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
       />,
     );
     const folderTrigger = screen.getByRole("button", {
-      name: MODE_LABELS.folder,
+      name: settingsLabel("folder"),
     });
-    expect(folderTrigger.parentElement?.className).toContain("z-10");
+    expect(folderTrigger.className).toContain("z-10");
   });
 
-  it("layout contract: trigger keeps the old ~28px footprint and the input box is unchanged", () => {
-    // The old binary toggle was p-1.5 + a 16px icon = 28px over the gutter. The
-    // dropdown must not grow past that (it would collide with the input text)
-    // and must not change the input's own box.
+  it("width contract (owner-approved 2026-12-22): gear keeps the 28px footprint and the search box is 400px default, fluid 320px min / 440px focus max", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -388,25 +409,35 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
       />,
     );
 
-    const trigger = screen.getByRole("button", { name: MODE_LABELS.global });
+    const trigger = screen.getByRole("button", {
+      name: settingsLabel("global"),
+    });
     expect(trigger.className).toContain("w-7");
     expect(trigger.className).toContain("h-7");
     const input = screen.getByRole("textbox", { name: en.omnibox.placeholder });
-    expect(input.className).toContain("w-40");
-    expect(input.className).toContain("sm:w-56");
+    // Default clamp: min 320px, fluid 40vw, default cap 400px.
+    expect(input.className).toContain("w-[clamp(320px,40vw,400px)]");
+    // Focus expansion only at lg breakpoint, capped at 440px.
+    expect(input.className).toContain("lg:focus:w-[440px]");
+    // Old fixed widths are gone.
+    expect(input.className).not.toContain("w-40");
+    expect(input.className).not.toContain("sm:w-56");
     expect(input.className).toContain("pl-9");
+    expect(input.className).toContain("pr-3");
+    expect(input.className).toContain("transition-all");
+    expect(input.className).toContain("motion-reduce:transition-none");
   });
 
-  it("mode props absent: keeps the decorative Search icon, no dropdown (old callers unaffected)", () => {
+  it("mode props absent: keeps the decorative Search icon, no gear or panel (old callers unaffected)", () => {
     render(<TopNavigationBar {...makeProps({ searchQuery: "alpha" })} />);
 
     expect(document.querySelector(".lucide-search")).not.toBeNull();
-    expect(document.querySelector(".lucide-globe")).toBeNull();
+    expect(document.querySelector(".lucide-settings")).toBeNull();
     expect(
-      screen.queryByRole("button", { name: MODE_LABELS.global }),
+      screen.queryByRole("button", { name: settingsLabel("global") }),
     ).toBeNull();
     expect(
-      screen.queryByRole("button", { name: MODE_LABELS.folder }),
+      screen.queryByRole("button", { name: settingsLabel("folder") }),
     ).toBeNull();
   });
 });

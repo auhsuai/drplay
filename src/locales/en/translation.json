@@ -773,7 +773,12 @@
     "mode_recursive": "Search this folder and its subfolders",
     "mode_folder": "Search this folder only",
     "switch_to_recursive": "Switch to folder search",
-    "switch_to_global": "Switch to library-wide search"
+    "switch_to_global": "Switch to library-wide search",
+    "settings_title": "Search settings",
+    "settings_mode": "Search mode",
+    "settings_advanced": "Advanced filters",
+    "settings_display": "Display",
+    "settings_lookup": "Filter reference"
   },
   "omnibox": {
     "placeholder": "Search or paste link",

@@ -1,10 +1,19 @@
 // @vitest-environment jsdom
-import { makeItems, makeExplorerState, baseProps, headerRow, __hoisted } from "./searchSortTestUtils";
+import {
+  makeItems,
+  makeExplorerState,
+  baseProps,
+  headerRow,
+  __hoisted,
+} from "./searchSortTestUtils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MainContent } from "./index";
 import type { DriveItem } from "../../../types";
-import { VIRTUAL_ROOT_ID, VIRTUAL_ROOT_NAME } from "../../../utils/driveConstants";
+import {
+  VIRTUAL_ROOT_ID,
+  VIRTUAL_ROOT_NAME,
+} from "../../../utils/driveConstants";
 const { useDriveExplorerMock } = __hoisted();
 
 describe("MainContent header visibility during search (Phase B)", () => {
@@ -204,7 +213,6 @@ describe("MainContent header visibility during search (Phase B)", () => {
   });
 });
 
-
 describe("MainContent search sort isolation (Phase B)", () => {
   beforeEach(() => {
     baseProps.onSortChange = vi.fn();
@@ -331,14 +339,18 @@ describe("MainContent search sort isolation (Phase B)", () => {
     expect(explorer.setSearchSort).not.toHaveBeenCalled();
   });
 
-  it("search mode dropdown wiring: choosing recursive flips explorer.searchMode, query untouched", () => {
+  it("search settings panel wiring: choosing recursive flips explorer.searchMode, query untouched", () => {
     const explorer = makeExplorerState({ searchQuery: "song" });
     useDriveExplorerMock.mockReturnValue(explorer);
     render(<MainContent {...baseProps} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "search.mode_global" }));
     fireEvent.click(
-      screen.getByRole("button", { name: "search.mode_recursive" }),
+      screen.getByRole("button", {
+        name: "search.settings_title: search.mode_global",
+      }),
+    );
+    fireEvent.click(
+      screen.getByRole("radio", { name: "search.mode_recursive" }),
     );
     expect(explorer.setSearchMode).toHaveBeenCalledWith("recursive");
     expect(explorer.setSearchQuery).not.toHaveBeenCalled();
