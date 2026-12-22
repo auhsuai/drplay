@@ -33,6 +33,7 @@ import {
 } from "../../../search/groupSearchResults";
 import { useSearchFilePaths } from "../../../hooks/useSearchFilePaths";
 import { useWatchBarProgress } from "../hooks/watchBarProgress";
+import { useListColumnsConfig } from "../../../hooks/useListColumnsConfig";
 import { HEADER_CHROME_HEIGHT_PX } from "../hooks/useSkeletonRows";
 import { CircleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -120,6 +121,7 @@ export function MainContentBody({
   onBulkCopyClick,
 }: MainContentBodyProps) {
   const { t } = useTranslation();
+  const [columnsConfig] = useListColumnsConfig();
 
   const displayedItems = useMemo(() => {
     const filtered =
@@ -514,6 +516,7 @@ export function MainContentBody({
                 hideRowMenus={hideListChrome}
                 hideRowColumns={hideListChrome}
                 sharedContext={sharedContext}
+                columnsConfig={columnsConfig}
               />
 
               <div

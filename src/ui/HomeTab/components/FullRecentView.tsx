@@ -11,6 +11,7 @@ import { useWatchBarProgress } from "../../MainContent/hooks/watchBarProgress";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import { useDisplayFilteredTracks } from "../../../hooks/useDisplayFilteredItems";
 import { useSearchFilePaths } from "../../../hooks/useSearchFilePaths";
+import { useListColumnsConfig } from "../../../hooks/useListColumnsConfig";
 import { matchesNormalized } from "../../../search/searchEngine";
 import {
   recentDisplayName,
@@ -154,6 +155,7 @@ export function FullRecentView({
   title?: string;
 }) {
   const { t } = useTranslation();
+  const [columnsConfig] = useListColumnsConfig();
   const visibleRecent = useDisplayFilteredTracks(recent, "");
   // One live pins read for the whole Recent/Recently Added list; rows receive
   // only the boolean, never a liveQuery subscription of their own.
@@ -394,6 +396,7 @@ export function FullRecentView({
                     // supplied by the shared hook for this view's location.
                     watchProgress={watchProgressById.get(track.id)}
                     filePath={filePathsById.get(track.id)}
+                    columnsConfig={columnsConfig}
                   />
                 </div>
               );

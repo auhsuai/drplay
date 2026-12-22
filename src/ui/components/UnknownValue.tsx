@@ -12,6 +12,10 @@ interface UnknownValueProps {
   readonly knownClassName?: string | undefined;
   /** Color classes used for the muted em dash when the value is unknown. */
   readonly unknownClassName?: string | undefined;
+  /** Optional tooltip (e.g. a truncated column value's full text). */
+  readonly title?: string | undefined;
+  /** Identifies which list column this cell belongs to. */
+  readonly dataColumn?: string | undefined;
 }
 
 const DEFAULT_UNKNOWN_CLASS = "text-gray-400 dark:text-gray-500";
@@ -25,6 +29,8 @@ export function UnknownValue({
   className,
   knownClassName,
   unknownClassName = DEFAULT_UNKNOWN_CLASS,
+  title,
+  dataColumn,
 }: UnknownValueProps) {
   const unknown = isUnknownValueDisplay(value);
   const classes = [
@@ -37,6 +43,8 @@ export function UnknownValue({
     <span
       data-testid="unknown-value"
       data-unknown={unknown ? "true" : undefined}
+      data-column={dataColumn}
+      title={title}
       className={classes === "" ? undefined : classes}
     >
       {unknown ? formatUnknownValue(undefined) : formatUnknownValue(value)}

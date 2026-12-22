@@ -15,7 +15,7 @@ const SONG_CARD_MODULE = "SongCard";
 // index can never disagree about what counts as real metadata.
 const V_PLACEHOLDER = 9;
 
-type SongCardMeta = {
+export type SongCardMeta = {
   artist: string | null;
   duration: number;
   durationEstimated: boolean;
@@ -27,6 +27,12 @@ type SongCardMeta = {
   loaded: boolean;
   /** Explicit lifecycle outcome (undefined for legacy cached rows). */
   outcome: CachedMetadata["outcome"] | undefined;
+  album?: string | undefined;
+  genre?: string | undefined;
+  year?: number | undefined;
+  bitrate?: number | undefined;
+  sampleRate?: number | undefined;
+  bitDepth?: number | undefined;
 };
 
 /**
@@ -66,12 +72,19 @@ export function useSongCardMetadata({
       // means "this is not usable metadata".
       const isPlaceholder =
         typeof metadata.v === "number" && metadata.v >= V_PLACEHOLDER;
+      const real = !isPlaceholder;
       const newMeta: SongCardMeta = {
         artist: metadata.artist || null,
         duration: metadata.duration || 0,
         durationEstimated: metadata.durationEstimated,
-        loaded: !isPlaceholder,
+        loaded: real,
         outcome: metadata.outcome,
+        album: real ? metadata.album : undefined,
+        genre: real ? metadata.genre : undefined,
+        year: real ? metadata.year : undefined,
+        bitrate: real ? metadata.bitrate : undefined,
+        sampleRate: real ? metadata.sampleRate : undefined,
+        bitDepth: real ? metadata.bitDepth : undefined,
       };
       setMeta((prev) => {
         if (
@@ -79,7 +92,13 @@ export function useSongCardMetadata({
           newMeta.duration === prev.duration &&
           newMeta.durationEstimated === prev.durationEstimated &&
           newMeta.loaded === prev.loaded &&
-          newMeta.outcome === prev.outcome
+          newMeta.outcome === prev.outcome &&
+          newMeta.album === prev.album &&
+          newMeta.genre === prev.genre &&
+          newMeta.year === prev.year &&
+          newMeta.bitrate === prev.bitrate &&
+          newMeta.sampleRate === prev.sampleRate &&
+          newMeta.bitDepth === prev.bitDepth
         ) {
           return prev;
         }

@@ -18,6 +18,10 @@ export interface OptionDropdownOption {
    * Additive: every existing caller omits it and renders exactly as before.
    */
   leading?: ReactNode;
+  /** Dimmed, non-selectable row (e.g. a field already used elsewhere). */
+  disabled?: boolean | undefined;
+  /** Tooltip explaining why the row is disabled. */
+  disabledTitle?: string | undefined;
 }
 
 export interface OptionDropdownProps {
@@ -126,6 +130,8 @@ export function OptionDropdown({
   const currentOption = options.find((option) => option.value === value);
 
   const handleSelect = (nextValue: string) => {
+    const option = options.find((candidate) => candidate.value === nextValue);
+    if (option?.disabled === true) return;
     onChange(nextValue);
     setIsOpen(false);
   };
@@ -191,14 +197,20 @@ export function OptionDropdown({
               key={option.value}
               type="button"
               data-option-index={index}
-              title={option.label}
+              disabled={option.disabled === true}
+              aria-disabled={option.disabled === true ? "true" : undefined}
+              title={
+                option.disabled === true
+                  ? (option.disabledTitle ?? option.label)
+                  : option.label
+              }
               onClick={() => {
                 handleSelect(option.value);
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  handleSelect(option.value);
+                  if (option.disabled !== true) handleSelect(option.value);
                   return;
                 }
                 if (
@@ -228,7 +240,7 @@ export function OptionDropdown({
                 }
                 buttons[next]?.focus();
               }}
-              className="w-full text-left px-3 py-2 text-sm flex items-center justify-between rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors group"
+              className={`w-full text-left px-3 py-2 text-sm flex items-center justify-between rounded-lg transition-colors group ${option.disabled === true ? "opacity-50 cursor-not-allowed" : "hover:bg-gray-100 dark:hover:bg-gray-700/50"}`}
             >
               <span
                 className={`flex items-center gap-2 min-w-0 truncate ${value === option.value ? "text-brand-text font-semibold" : "text-gray-700 dark:text-gray-200 group-hover:text-gray-900 dark:group-hover:text-white transition-colors"}`}

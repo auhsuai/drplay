@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 import { vi } from "vitest";
 
-
-
 import en from "../../../locales/en/translation.json";
 import type { Track } from "../../../types";
 import type { RecentItem } from "../recentView";
@@ -62,7 +60,19 @@ vi.mock("../../MainContent/components/SongCard", () => ({
   // date format mirrors SongCard's formatModifiedDate (locale day-first,
   // 2-digit, "—" for missing/malformed) without importing the real component
   // (whose metadata/effect deps are out of this slice's scope).
-  SongCard: ({ item }: { item: { id: string; modifiedTime?: string } }) => {
+  SongCard: ({
+    item,
+    columnsConfig,
+  }: {
+    item: { id: string; modifiedTime?: string };
+    columnsConfig?: {
+      metadataFields?: readonly string[];
+      optionalColumns?: readonly {
+        field: string | null;
+        visible: boolean;
+      }[];
+    };
+  }) => {
     let dateText = "—";
     if (item.modifiedTime) {
       const parsed = new Date(item.modifiedTime);
@@ -75,7 +85,15 @@ vi.mock("../../MainContent/components/SongCard", () => ({
       }
     }
     return (
-      <div data-testid="song-card" data-item-id={item.id}>
+      <div
+        data-testid="song-card"
+        data-item-id={item.id}
+        data-metadata-fields={(columnsConfig?.metadataFields ?? []).join(",")}
+        data-optional-columns={(columnsConfig?.optionalColumns ?? [])
+          .filter((slot) => slot.visible && slot.field !== null)
+          .map((slot) => slot.field)
+          .join(",")}
+      >
         <span data-testid="card-date">{dateText}</span>
       </div>
     );

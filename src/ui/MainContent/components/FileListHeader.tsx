@@ -1,11 +1,21 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Logs } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useClickOutside } from "../../../hooks/useClickOutside";
+import { useListColumnsConfig } from "../../../hooks/useListColumnsConfig";
+import { ListColumnsSettingsPanel } from "./ListColumnsSettingsPanel";
+import {
+  getListFieldDef,
+  listFieldHeaderAlignClass,
+  listFieldTrackClass,
+} from "./listFieldRegistry";
 import {
   LIST_ACTIONS_TRACK,
-  LIST_DATE_TRACK,
   LIST_GAP,
   LIST_HEADER_PADDING,
   LIST_ICON_TRACK,
-  LIST_SIZE_TRACK,
+  LIST_NAME_TRACK,
 } from "./listColumnLayout";
 
 export interface FileListHeaderProps {
@@ -19,6 +29,35 @@ export interface FileListHeaderProps {
    * ("Last played") because that column shows play recency, not file mtime.
    */
   dateLabel?: string | undefined;
+}
+
+const SETTINGS_PANEL_WIDTH_PX = 288;
+const SETTINGS_PANEL_MAX_HEIGHT_PX = 420;
+const SETTINGS_PANEL_GAP_PX = 8;
+const VIEWPORT_MARGIN_PX = 8;
+
+function settingsPanelPosition(button: HTMLElement): {
+  top: number;
+  left: number;
+} {
+  const rect = button.getBoundingClientRect();
+  const viewportWidth = window.innerWidth;
+  const viewportHeight = window.innerHeight;
+  const left = Math.max(
+    VIEWPORT_MARGIN_PX,
+    Math.min(
+      rect.right - SETTINGS_PANEL_WIDTH_PX,
+      viewportWidth - SETTINGS_PANEL_WIDTH_PX - VIEWPORT_MARGIN_PX,
+    ),
+  );
+  const top = Math.max(
+    VIEWPORT_MARGIN_PX,
+    Math.min(
+      rect.bottom + SETTINGS_PANEL_GAP_PX,
+      viewportHeight - SETTINGS_PANEL_MAX_HEIGHT_PX - VIEWPORT_MARGIN_PX,
+    ),
+  );
+  return { top, left };
 }
 
 // aria-sort value for one column header given the full sort string. Columns
@@ -80,6 +119,35 @@ export function FileListHeader({
   dateLabel,
 }: FileListHeaderProps) {
   const { t } = useTranslation();
+  const [config, setConfig] = useListColumnsConfig();
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [panelPosition, setPanelPosition] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
+  const settingsButtonRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  const closeSettings = useCallback(() => {
+    setIsSettingsOpen(false);
+  }, []);
+
+  useClickOutside([panelRef, settingsButtonRef], closeSettings, isSettingsOpen);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    panelRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      closeSettings();
+      settingsButtonRef.current?.focus();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isSettingsOpen, closeSettings]);
 
   const toggle = (base: string): void => {
     if (!onSortChange) return;
@@ -99,6 +167,11 @@ export function FileListHeader({
     onSortChange(base === "name" ? "name" : `${base} desc`);
   };
 
+  const modifiedDef = getListFieldDef("modified");
+  const sizeDef = getListFieldDef("size");
+  const modifiedTrack = listFieldTrackClass(modifiedDef, "fixed");
+  const sizeTrack = listFieldTrackClass(sizeDef, "fixed");
+
   return (
     <div
       role="presentation"
@@ -111,7 +184,7 @@ export function FileListHeader({
       <span
         role="columnheader"
         aria-sort={ariaSortFor("name", sortOption)}
-        className="flex-1 min-w-0 flex"
+        className={`${LIST_NAME_TRACK} flex`}
       >
         <button
           type="button"
@@ -126,47 +199,136 @@ export function FileListHeader({
           )}
         </button>
       </span>
-      <span
-        role="columnheader"
-        aria-sort={ariaSortFor("modifiedTime", sortOption)}
-        className={LIST_DATE_TRACK}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            toggle("modifiedTime");
-          }}
-          className="flex w-full items-center gap-1 text-left text-[15px] font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
-        >
-          <span className="truncate">
-            {dateLabel ?? t("drive.col_date_modified")}
+
+      {config.optionalColumns.map((slot, slotIndex) => {
+        if (slot.field === null) return null;
+        const def = getListFieldDef(slot.field);
+        const slotKind = slotIndex === 0 ? 0 : 1;
+        const trackClass = listFieldTrackClass(def, slotKind);
+        if (!slot.visible) {
+          return (
+            <span
+              key={`optional-${String(slotIndex)}`}
+              aria-hidden="true"
+              data-column-placeholder={slot.field}
+              className={trackClass}
+            />
+          );
+        }
+        return (
+          <span
+            key={`optional-${String(slotIndex)}`}
+            role="columnheader"
+            aria-sort="none"
+            data-column={slot.field}
+            className={`${trackClass} text-[15px] font-semibold text-gray-500 dark:text-gray-400`}
+          >
+            <span
+              className={`${listFieldHeaderAlignClass(def)} min-w-0 truncate`}
+            >
+              <span className="truncate">{t(def.labelKey)}</span>
+            </span>
           </span>
-          {sortOption.replace(" desc", "") === "modifiedTime" && (
-            <SortIndicator desc={sortOption.endsWith(" desc")} />
-          )}
-        </button>
-      </span>
+        );
+      })}
+
+      {config.modifiedVisible ? (
+        <span
+          role="columnheader"
+          aria-sort={ariaSortFor("modifiedTime", sortOption)}
+          data-column="modified"
+          className={modifiedTrack}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              toggle("modifiedTime");
+            }}
+            className="flex w-full items-center gap-1 text-left text-[15px] font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <span className="truncate">
+              {dateLabel ?? t(modifiedDef.labelKey)}
+            </span>
+            {sortOption.replace(" desc", "") === "modifiedTime" && (
+              <SortIndicator desc={sortOption.endsWith(" desc")} />
+            )}
+          </button>
+        </span>
+      ) : (
+        <span
+          aria-hidden="true"
+          data-column-placeholder="modified"
+          className={modifiedTrack}
+        />
+      )}
+
+      {config.sizeVisible ? (
+        <span
+          role="columnheader"
+          aria-sort={ariaSortFor("size", sortOption)}
+          data-column="size"
+          className={sizeTrack}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              toggle("size");
+            }}
+            className="flex w-full items-center justify-end gap-1 text-right text-[15px] font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <span className="truncate">{t(sizeDef.labelKey)}</span>
+            {sortOption.replace(" desc", "") === "size" && (
+              <SortIndicator desc={sortOption.endsWith(" desc")} />
+            )}
+          </button>
+        </span>
+      ) : (
+        <span
+          aria-hidden="true"
+          data-column-placeholder="size"
+          className={sizeTrack}
+        />
+      )}
+
+      {/* Same fixed actions track as the row's MoreMenu box, so Size's right
+          edge lines up on both sides. The settings button sits at the right
+          end of the header row and opens the Columns + Metadata panel. */}
       <span
-        role="columnheader"
-        aria-sort={ariaSortFor("size", sortOption)}
-        className={LIST_SIZE_TRACK}
+        className={`${LIST_ACTIONS_TRACK} shrink-0 flex items-center justify-end`}
       >
         <button
+          ref={settingsButtonRef}
           type="button"
-          onClick={() => {
-            toggle("size");
+          aria-label={t("drive.columns_settings")}
+          title={t("drive.columns_settings")}
+          aria-haspopup="dialog"
+          aria-expanded={isSettingsOpen}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (isSettingsOpen) {
+              closeSettings();
+              return;
+            }
+            setPanelPosition(settingsPanelPosition(event.currentTarget));
+            setIsSettingsOpen(true);
           }}
-          className="flex w-full items-center justify-end gap-1 text-right text-[15px] font-semibold text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors cursor-pointer"
+          className="relative p-2 rounded-full transition-all focus:outline-none focus:ring-2 focus:ring-brand-primary/40 text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#33343a]"
         >
-          <span className="truncate">{t("drive.col_size")}</span>
-          {sortOption.replace(" desc", "") === "size" && (
-            <SortIndicator desc={sortOption.endsWith(" desc")} />
-          )}
+          <Logs className="w-5 h-5" aria-hidden="true" />
         </button>
       </span>
-      {/* Same fixed actions track as the row's MoreMenu box, so Size's right
-          edge lines up on both sides. */}
-      <span className={`${LIST_ACTIONS_TRACK} shrink-0`} aria-hidden="true" />
+
+      {isSettingsOpen &&
+        panelPosition !== null &&
+        createPortal(
+          <ListColumnsSettingsPanel
+            config={config}
+            onChange={setConfig}
+            panelRef={panelRef}
+            style={{ top: panelPosition.top, left: panelPosition.left }}
+          />,
+          document.body,
+        )}
     </div>
   );
 }

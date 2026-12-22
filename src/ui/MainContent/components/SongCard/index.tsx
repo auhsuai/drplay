@@ -20,20 +20,24 @@ import { canActOnSharedItem } from "../../../../utils/rootPermissions";
 import { formatDuration } from "../../utils/formatDuration";
 import {
   LIST_ACTIONS_TRACK,
-  LIST_DATE_TRACK,
   LIST_GAP,
   LIST_ICON_TRACK,
+  LIST_NAME_TRACK,
   LIST_ROW_PADDING,
-  LIST_SIZE_TRACK,
 } from "../listColumnLayout";
 import { useHighlightFlash } from "../../hooks/useHighlightFlash";
 import { useSongCardMetadata } from "../../hooks/useSongCardMetadata";
 import { UnknownValue } from "../../../components/UnknownValue";
 import {
-  cardStateClass,
-  formatModifiedDateValue,
-  formatSizeValue,
-} from "./songCardModel";
+  DEFAULT_LIST_COLUMNS_CONFIG,
+  type ListColumnsConfig,
+} from "../../../../utils/listColumnsConfig";
+import {
+  getListFieldDef,
+  getListFieldValue,
+  listFieldTrackClass,
+} from "../listFieldRegistry";
+import { cardStateClass } from "./songCardModel";
 
 interface SongCardProps {
   item: DriveItem;
@@ -97,6 +101,11 @@ interface SongCardProps {
    * render it. `| undefined` is required by exactOptionalPropertyTypes.
    */
   filePath?: string | undefined;
+  /**
+   * Column + metadata-line config shared with FileListHeader. Defaults to the
+   * approved default (Date modified + Size visible, existing subtitle line).
+   */
+  columnsConfig?: ListColumnsConfig | undefined;
 }
 
 // The subtitle row under the filename (folder label, or a file's
@@ -169,6 +178,7 @@ export const SongCard = React.memo(
     onBulkCopyClick,
     watchProgress,
     filePath,
+    columnsConfig = DEFAULT_LIST_COLUMNS_CONFIG,
   }: SongCardProps) {
     const { t } = useTranslation();
     const cardRef = React.useRef<HTMLDivElement>(null);
@@ -294,6 +304,20 @@ export const SongCard = React.memo(
         : "";
     const subtitle = [artistText, durationText].filter(Boolean).join(" • ");
     const trimmedFilePath = item.isFolder ? "" : (filePath?.trim() ?? "");
+    // Configured metadata line replaces the default artist • duration line
+    // (no duplicate fields); empty config keeps the existing subtitle exactly.
+    const metadataEntries =
+      !item.isFolder && columnsConfig.metadataFields.length > 0
+        ? columnsConfig.metadataFields.map((fieldId) => ({
+            fieldId,
+            value: getListFieldValue(fieldId, { item, meta, t }),
+          }))
+        : [];
+    const modifiedTrack = listFieldTrackClass(
+      getListFieldDef("modified"),
+      "fixed",
+    );
+    const sizeTrack = listFieldTrackClass(getListFieldDef("size"), "fixed");
 
     return (
       <div className="relative w-full">
@@ -437,7 +461,9 @@ export const SongCard = React.memo(
                 </span>
               )}
             </div>
-            <div className="overflow-hidden flex-1 flex flex-col justify-center">
+            <div
+              className={`${LIST_NAME_TRACK} overflow-hidden flex flex-col justify-center`}
+            >
               <h3 className={titleClass} title={displayName}>
                 {displayName}
               </h3>
@@ -447,16 +473,30 @@ export const SongCard = React.memo(
                     {needsLogin ? t("drive.needs_login") : t("drive.folders")}
                   </span>
                 </div>
-              ) : subtitle !== "" || trimmedFilePath !== "" ? (
-                // One line: "artist • duration" (or whichever half is known),
-                // followed by the containing-folder path on search file rows.
-                // The size stays in the Size column (item.size, always
-                // visible) — it never waits on the async metadata here.
+              ) : metadataEntries.length > 0 ||
+                subtitle !== "" ||
+                trimmedFilePath !== "" ? (
+                // One line: configured metadata fields joined by " · " when
+                // any are chosen, else the existing "artist • duration" (or
+                // whichever half is known), followed by the containing-folder
+                // path on search file rows.
                 <div
                   data-testid="song-card-subtitle"
                   className={SUBTITLE_ROW_CLASS}
                 >
-                  {subtitle !== "" ? (
+                  {metadataEntries.length > 0 ? (
+                    <span
+                      data-testid="song-card-metadata-line"
+                      className="truncate text-[11px] font-medium tracking-wide min-w-0"
+                    >
+                      {metadataEntries.map((entry, index) => (
+                        <React.Fragment key={entry.fieldId}>
+                          {index > 0 ? " · " : null}
+                          <UnknownValue value={entry.value} />
+                        </React.Fragment>
+                      ))}
+                    </span>
+                  ) : subtitle !== "" ? (
                     <span
                       data-testid="song-card-metadata"
                       className="truncate text-[11px] font-medium tracking-wide shrink-0"
@@ -476,28 +516,80 @@ export const SongCard = React.memo(
                 </div>
               ) : null}
             </div>
-            {/* Date + Size columns. Typography matches the filename
+            {/* Configured info columns. Typography matches the filename
                 (text-sm font-medium) with its exact color tokens
                 (text-gray-800 dark:text-gray-200 via titleClass) — one tone
                 dimmer, not a separate secondary style. Tracks come from the
                 shared column grid (listColumnLayout.ts) so this row and the
-                FileListHeader stay pixel-aligned. Data renders straight from
-                the listing — no metadata-load gate — so every row shows its
-                date/size immediately. Hidden entirely on virtual-root rows
-                (hideColumns), where the header is hidden and the values are
-                meaningless placeholders. */}
+                FileListHeader stay pixel-aligned. Hidden columns keep their
+                exact width as an empty placeholder so other columns never
+                shift; virtual-root rows hide all columns (hideColumns). */}
             {!hideColumns && (
               <>
-                <UnknownValue
-                  value={formatModifiedDateValue(item.modifiedTime)}
-                  className={`${LIST_DATE_TRACK} text-sm font-medium tabular-nums`}
-                  knownClassName="text-gray-700 dark:text-gray-300"
-                />
-                <UnknownValue
-                  value={formatSizeValue(item.size)}
-                  className={`${LIST_SIZE_TRACK} text-sm font-medium tabular-nums`}
-                  knownClassName="text-gray-700 dark:text-gray-300"
-                />
+                {columnsConfig.optionalColumns.map((slot, slotIndex) => {
+                  if (slot.field === null) return null;
+                  const def = getListFieldDef(slot.field);
+                  const trackClass = listFieldTrackClass(
+                    def,
+                    slotIndex === 0 ? 0 : 1,
+                  );
+                  const cellClass = `${trackClass} text-sm font-medium${
+                    def.align === "right" ? " tabular-nums" : " truncate"
+                  }`;
+                  if (!slot.visible) {
+                    return (
+                      <span
+                        key={`optional-${String(slotIndex)}`}
+                        aria-hidden="true"
+                        data-column-placeholder={slot.field}
+                        className={cellClass}
+                      />
+                    );
+                  }
+                  const value = getListFieldValue(slot.field, {
+                    item,
+                    meta,
+                    t,
+                  });
+                  return (
+                    <UnknownValue
+                      key={`optional-${String(slotIndex)}`}
+                      dataColumn={slot.field}
+                      value={value}
+                      title={value}
+                      className={cellClass}
+                      knownClassName="text-gray-700 dark:text-gray-300"
+                    />
+                  );
+                })}
+                {columnsConfig.modifiedVisible ? (
+                  <UnknownValue
+                    dataColumn="modified"
+                    value={getListFieldValue("modified", { item, meta, t })}
+                    className={`${modifiedTrack} text-sm font-medium tabular-nums`}
+                    knownClassName="text-gray-700 dark:text-gray-300"
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    data-column-placeholder="modified"
+                    className={`${modifiedTrack} text-sm font-medium tabular-nums`}
+                  />
+                )}
+                {columnsConfig.sizeVisible ? (
+                  <UnknownValue
+                    dataColumn="size"
+                    value={getListFieldValue("size", { item, meta, t })}
+                    className={`${sizeTrack} text-sm font-medium tabular-nums`}
+                    knownClassName="text-gray-700 dark:text-gray-300"
+                  />
+                ) : (
+                  <span
+                    aria-hidden="true"
+                    data-column-placeholder="size"
+                    className={`${sizeTrack} text-sm font-medium tabular-nums`}
+                  />
+                )}
               </>
             )}
             {!hideMenu && (
@@ -576,7 +668,9 @@ export const SongCard = React.memo(
       prev.watchProgress === next.watchProgress &&
       // Search file rows render the containing-folder path on the metadata
       // line; a late-resolved path must reach the mounted card.
-      prev.filePath === next.filePath
+      prev.filePath === next.filePath &&
+      // Column/metadata-line config changes must reach mounted rows.
+      prev.columnsConfig === next.columnsConfig
     );
   },
 );

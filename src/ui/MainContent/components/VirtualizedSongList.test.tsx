@@ -13,6 +13,11 @@ import type { DriveItem } from "../../../types";
 import en from "../../../locales/en/translation.json";
 import viLocale from "../../../locales/vi/translation.json";
 import { VirtualizedSongList } from "./VirtualizedSongList";
+import {
+  DEFAULT_LIST_COLUMNS_CONFIG,
+  assignOptionalColumn,
+  setMetadataField,
+} from "../../../utils/listColumnsConfig";
 
 // Resolve keys against the active locale resources (same harness as
 // QueuePanel.test): assertions read the shipped copy instead of hard-coded
@@ -550,5 +555,35 @@ describe("VirtualizedSongList Telegram playable rows", () => {
     expect(props.onPlay).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: "-1001:10", source: "telegram" }),
     );
+  });
+});
+
+describe("VirtualizedSongList column/metadata config pass-through", () => {
+  it("passes columnsConfig to rows and re-renders them on config change", () => {
+    let config = assignOptionalColumn(DEFAULT_LIST_COLUMNS_CONFIG, 0, "type");
+    config = setMetadataField(config, "artist", true);
+    const { props, view } = renderList({
+      items: [makeItem(0)],
+      columnsConfig: config,
+    });
+    expect(
+      view.container.querySelector('[data-column="type"]')?.textContent,
+    ).toBe("mp3");
+    const line = screen.getByTestId("song-card-metadata-line");
+    expect(line.textContent).toBe("—");
+
+    config = assignOptionalColumn(
+      assignOptionalColumn(config, 0, null),
+      1,
+      "album",
+    );
+    view.rerender(<VirtualizedSongList {...props} columnsConfig={config} />);
+    expect(view.container.querySelector('[data-column="type"]')).toBeNull();
+    expect(
+      view.container.querySelector('[data-column-placeholder="type"]'),
+    ).not.toBeNull();
+    expect(
+      view.container.querySelector('[data-column="album"]'),
+    ).not.toBeNull();
   });
 });

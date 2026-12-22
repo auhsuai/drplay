@@ -12,6 +12,7 @@ import type { SelectionClickModifiers } from "../../../utils/selectionRange";
 import { canActOnSharedItem } from "../../../utils/rootPermissions";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import type { SearchResultTreeInfo } from "../../../search/groupSearchResults";
+import type { ListColumnsConfig } from "../../../utils/listColumnsConfig";
 import { SongCard } from "./SongCard";
 
 // Estimated height of one virtualized row: SongCard (48px icon + p-3 24px = 72px)
@@ -86,6 +87,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   watchProgressById,
   treeMetaById,
   filePathsById,
+  columnsConfig,
   ref,
 }: {
   items: DriveItem[];
@@ -159,6 +161,8 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
    * never read this; absent means no path is shown.
    */
   filePathsById?: ReadonlyMap<string, string> | undefined;
+  /** Shared column/metadata config; rows re-render when it changes. */
+  columnsConfig?: ListColumnsConfig | undefined;
   ref?: React.Ref<VirtualizedSongListHandle>;
 }) {
   const { t } = useTranslation();
@@ -515,6 +519,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
                 filePath={
                   item.isFolder ? undefined : filePathsById?.get(item.id)
                 }
+                columnsConfig={columnsConfig}
               />
             </div>
           </div>

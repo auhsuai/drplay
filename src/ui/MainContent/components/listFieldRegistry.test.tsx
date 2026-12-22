@@ -1,0 +1,290 @@
+// @vitest-environment jsdom
+import { describe, expect, it } from "vitest";
+import en from "../../../locales/en/translation.json";
+import vi from "../../../locales/vi/translation.json";
+import {
+  LIST_FIELD_DEFS,
+  LIST_FIELD_IDS,
+  getListFieldDef,
+  getListFieldValue,
+  listFieldTrackClass,
+  type ListFieldValueContext,
+} from "./listFieldRegistry";
+import { UnknownValue } from "../../components/UnknownValue";
+import { render, cleanup } from "@testing-library/react";
+import { afterEach } from "vitest";
+import { isFilterFieldId } from "../../../search/filters/fields";
+
+const t = ((key: string) => key) as ListFieldValueContext["t"];
+
+function meta(over: Partial<ListFieldValueContext["meta"]> = {}) {
+  return {
+    artist: null,
+    duration: 0,
+    durationEstimated: false,
+    loaded: false,
+    ...over,
+  };
+}
+
+function item(over: Partial<ListFieldValueContext["item"]> = {}) {
+  return {
+    id: "file-1",
+    title: "Song",
+    isFolder: false,
+    trackInfo: {
+      id: "file-1",
+      title: "Song",
+      artist: "",
+      streamUrl: "",
+      originalName: "song.flac",
+    },
+    ...over,
+  } satisfies ListFieldValueContext["item"];
+}
+
+function valueOf(
+  fieldId: Parameters<typeof getListFieldValue>[0],
+  ctx: Partial<ListFieldValueContext> = {},
+) {
+  return getListFieldValue(fieldId, {
+    item: item(),
+    meta: meta(),
+    t,
+    ...ctx,
+  });
+}
+
+describe("list field registry", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("has unique field ids, excludes Name, and one def per id", () => {
+    expect(new Set(LIST_FIELD_IDS).size).toBe(LIST_FIELD_IDS.length);
+    expect(LIST_FIELD_IDS).not.toContain("name");
+    expect(LIST_FIELD_DEFS.map((def) => def.id)).toEqual([...LIST_FIELD_IDS]);
+    expect(LIST_FIELD_IDS).toEqual(
+      expect.arrayContaining([
+        "artist",
+        "album",
+        "year",
+        "genre",
+        "duration",
+        "bitrate",
+        "samplerate",
+        "bitdepth",
+        "quality",
+        "type",
+        "source",
+        "modified",
+        "size",
+        "plays",
+        "watched",
+      ]),
+    );
+  });
+
+  it("keeps widths inside the approved ranges and kinds aligned", () => {
+    for (const def of LIST_FIELD_DEFS) {
+      if (def.kind === "date") {
+        expect(def.widthPx).toBeGreaterThanOrEqual(112);
+        expect(def.widthPx).toBeLessThanOrEqual(144);
+      } else if (
+        def.kind === "number" ||
+        def.kind === "size" ||
+        def.kind === "duration"
+      ) {
+        expect(def.widthPx).toBeGreaterThanOrEqual(88);
+        expect(def.widthPx).toBeLessThanOrEqual(104);
+        expect(def.align).toBe("right");
+      } else {
+        expect(def.widthPx).toBeGreaterThanOrEqual(140);
+        expect(def.widthPx).toBeLessThanOrEqual(176);
+      }
+      expect(def.widthClass).toContain(`w-[${String(def.widthPx)}px]`);
+    }
+  });
+
+  it("every label key exists in both locales", () => {
+    const resolve = (root: unknown, key: string): unknown =>
+      key
+        .split(".")
+        .reduce<unknown>(
+          (acc, part) =>
+            typeof acc === "object" && acc !== null
+              ? (acc as Record<string, unknown>)[part]
+              : undefined,
+          root,
+        );
+    for (const def of LIST_FIELD_DEFS) {
+      expect(typeof resolve(en, def.labelKey)).toBe("string");
+      expect(typeof resolve(vi, def.labelKey)).toBe("string");
+    }
+  });
+
+  it("formats metadata-backed values and unknown fallbacks", () => {
+    const ctx = {
+      item: item(),
+      meta: meta({
+        loaded: true,
+        artist: "Artist A",
+        album: "Album",
+        genre: "Rock",
+        year: 2020,
+        duration: 125,
+        bitrate: 3_200_000,
+        sampleRate: 96_000,
+        bitDepth: 24,
+      }),
+      t,
+    } satisfies ListFieldValueContext;
+    expect(getListFieldValue("artist", ctx)).toBe("Artist A");
+    expect(getListFieldValue("album", ctx)).toBe("Album");
+    expect(getListFieldValue("genre", ctx)).toBe("Rock");
+    expect(getListFieldValue("year", ctx)).toBe("2020");
+    expect(getListFieldValue("duration", ctx)).toBe("2:05");
+    expect(getListFieldValue("bitrate", ctx)).toBe("3.2 Mbps");
+    expect(getListFieldValue("samplerate", ctx)).toBe("96 kHz");
+    expect(getListFieldValue("bitdepth", ctx)).toBe("24-bit");
+    expect(getListFieldValue("quality", ctx)).toBe("FLAC Hi-Res");
+    expect(getListFieldValue("type", ctx)).toBe("flac");
+  });
+
+  it("uses legacy/track fallbacks and returns undefined for unknown values", () => {
+    expect(valueOf("artist", { item: item() })).toBeUndefined();
+    expect(
+      valueOf("artist", {
+        item: item({
+          trackInfo: {
+            id: "x",
+            title: "Song",
+            artist: "Fallback",
+            streamUrl: "",
+            originalName: "x.mp3",
+          },
+        }),
+      }),
+    ).toBe("Fallback");
+    expect(
+      valueOf("duration", {
+        item: item({
+          trackInfo: {
+            id: "x",
+            title: "Song",
+            artist: "",
+            streamUrl: "",
+            originalName: "x.mp3",
+            durationSecs: 65,
+          },
+        }),
+      }),
+    ).toBe("1:05");
+    expect(valueOf("bitrate")).toBeUndefined();
+    expect(valueOf("modified")).toBeUndefined();
+    expect(valueOf("size")).toBeUndefined();
+    expect(valueOf("plays")).toBeUndefined();
+    expect(valueOf("watched")).toBeUndefined();
+    expect(valueOf("source")).toBe("drive.source_google");
+  });
+
+  it("formats bitrate/size/date/source/history variants", () => {
+    expect(
+      valueOf("bitrate", {
+        meta: meta({ loaded: true, bitrate: 320_000 }),
+      }),
+    ).toBe("320 kbps");
+    expect(
+      valueOf("size", {
+        item: item({
+          trackInfo: {
+            id: "x",
+            title: "Song",
+            artist: "",
+            streamUrl: "",
+            originalName: "x.flac",
+          },
+          size: 5 * 1024 * 1024,
+        }),
+      }),
+    ).toBe("5 MB");
+    expect(
+      valueOf("source", {
+        item: item({
+          sourceKind: "telegram",
+          trackInfo: {
+            id: "x",
+            title: "Song",
+            artist: "",
+            streamUrl: "",
+            originalName: "x.mp3",
+            source: "telegram",
+          },
+        }),
+      }),
+    ).toBe("drive.source_telegram");
+    expect(
+      valueOf("plays", {
+        history: { playCount: 3, watched: true },
+      }),
+    ).toBe("3");
+    expect(
+      valueOf("watched", {
+        history: { watched: true },
+      }),
+    ).toBe("drive.meta_yes");
+    expect(
+      valueOf("watched", {
+        history: { watched: false },
+      }),
+    ).toBe("drive.meta_no");
+  });
+
+  it("unknown values render as a dim em dash through UnknownValue", () => {
+    const { container } = render(<UnknownValue value={valueOf("artist")} />);
+    const el = container.querySelector('[data-testid="unknown-value"]');
+    expect(el?.textContent).toBe("—");
+    expect(el?.getAttribute("data-unknown")).toBe("true");
+    expect(el?.className).toContain("text-gray-400");
+  });
+
+  it("every display field maps to a search filter field id (search ↔ display symmetry)", () => {
+    for (const id of LIST_FIELD_IDS) {
+      expect(isFilterFieldId(id)).toBe(true);
+    }
+  });
+
+  it("new drive settings keys exist in both locales", () => {
+    const keys = [
+      "columns_settings",
+      "columns_title",
+      "metadata_title",
+      "col_none",
+      "col_slot_1",
+      "col_slot_2",
+      "col_name_locked",
+      "col_in_column",
+      "col_in_metadata",
+      "col_already_used",
+      "meta_yes",
+      "meta_no",
+    ] as const;
+    for (const key of keys) {
+      expect(typeof en.drive[key]).toBe("string");
+      expect(typeof vi.drive[key]).toBe("string");
+      expect(en.drive[key].length).toBeGreaterThan(0);
+      expect(vi.drive[key].length).toBeGreaterThan(0);
+    }
+  });
+
+  it("builds slot classes with responsive hiding for optional columns", () => {
+    const artist = getListFieldDef("artist");
+    const modified = getListFieldDef("modified");
+    const size = getListFieldDef("size");
+    expect(listFieldTrackClass(artist, 0)).toContain("hidden lg:block");
+    expect(listFieldTrackClass(artist, 1)).toContain("hidden xl:block");
+    expect(listFieldTrackClass(modified, "fixed")).toContain("hidden sm:block");
+    expect(listFieldTrackClass(size, "fixed")).not.toContain("hidden");
+    expect(listFieldTrackClass(size, "fixed")).toContain("text-right");
+  });
+});
