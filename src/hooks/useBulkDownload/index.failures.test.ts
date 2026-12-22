@@ -1,5 +1,20 @@
 // @vitest-environment jsdom
-import { MockChannel, startBehavior, listStub, metadataStub, metadataState, mockedInvoke, mockedGetValidToken, mockedGetEffectiveDownloadPath, mockedGetCustomDownloadPath, mockedJoin, t, setupListings, folderItem, looseItem } from "./useBulkDownloadTestUtils";
+import {
+  MockChannel,
+  startBehavior,
+  listStub,
+  metadataStub,
+  metadataState,
+  mockedInvoke,
+  mockedGetValidToken,
+  mockedGetEffectiveDownloadPath,
+  mockedGetCustomDownloadPath,
+  mockedJoin,
+  t,
+  setupListings,
+  folderItem,
+  looseItem,
+} from "./useBulkDownloadTestUtils";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBulkDownload } from "./index";
@@ -120,6 +135,23 @@ describe("useBulkDownload", () => {
     expect(
       mockedInvoke.mock.calls.filter((c) => c[0] === "start_file_download"),
     ).toHaveLength(0);
+  });
+
+  it("an invalid_path failure stops the whole job as a destination fatal", async () => {
+    startBehavior.set(
+      "f1",
+      "invalid_path: the destination folder is outside the download folder",
+    );
+    startBehavior.set(
+      "f2",
+      "invalid_path: the destination folder is outside the download folder",
+    );
+    const hook = renderHook(() => useBulkDownload(t));
+    await act(async () => {
+      await hook.result.current.handleBulkDownload([folderItem]);
+    });
+    expect(hook.result.current.summary?.fatalKind).toBe("destination");
+    expect(hook.result.current.bulkMessageKind).toBe("error");
   });
 
   it("an unauthorized failure stops the whole job as fatal", async () => {

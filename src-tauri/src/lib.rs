@@ -52,7 +52,7 @@ mod playback_runtime;
 
 use auth::{login_google_native, refresh_google_token};
 use memory::{apply_window_activity, WindowActivityEvent};
-use path_scope::validate_path_for_scope;
+use path_scope::validate_download_path;
 #[cfg(test)]
 use path_scope::path_starts_with_ci;
 #[cfg(windows)]
@@ -155,17 +155,21 @@ async fn video_surface_retarget_to_main_cmd(
 #[tauri::command(async)]
 fn register_download_path(app: tauri::AppHandle, path: String) -> Result<(), String> {
     use tauri_plugin_fs::FsExt;
-    let canonical = validate_path_for_scope(&path)?;
+    let canonical = validate_download_path(&path)?;
     if !canonical.is_dir() {
         return Err(format!("cannot extend fs scope: download path must be a directory: \"{path}\""));
     }
-    let scope = app.fs_scope();
-    scope
-        .allow_directory(path, true)
-        .map_err(|e| format!("failed to extend fs scope for download dir: {e}"))?;
     // The fs scope only steers the fs plugin; the Rust download commands write
     // through std/tokio fs, so they need the root itself. Keeping the canonical
     // form here means a later symlink swap cannot move the comparison target.
+    // A filesystem root (D:\, a UNC share root) is a valid download folder but
+    // must never hand the webview fs scope the whole drive.
+    if canonical.parent().is_some() {
+        let scope = app.fs_scope();
+        scope
+            .allow_directory(path, true)
+            .map_err(|e| format!("failed to extend fs scope for download dir: {e}"))?;
+    }
     crate::file_download::set_download_root(canonical);
     Ok(())
 }

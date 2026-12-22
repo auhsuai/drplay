@@ -258,7 +258,17 @@ export function useMenuDownload(t: TFunction) {
         });
         if (typeof selected !== "string" || selected.trim() === "") return;
 
-        await invoke("register_download_path", { path: selected });
+        try {
+          await invoke("register_download_path", { path: selected });
+        } catch (registerErr: unknown) {
+          // Registration failures are destination errors; wrap them with the
+          // stable code so the toast never falls back to the generic unknown.
+          const detail =
+            registerErr instanceof Error
+              ? registerErr.message
+              : String(registerErr);
+          throw new Error(`invalid_path: ${detail}`);
+        }
         const prepared = await prepareTelegramTransfer(
           target.peerId,
           target.messageId,

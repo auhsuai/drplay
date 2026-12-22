@@ -35,5 +35,10 @@ export function computeFolderProgress(
  * for retry.
  */
 export function isFolderDownloadFatalKind(kind: DownloadErrorKind): boolean {
-  return kind === "unauthorized" || kind === "no_space" || kind === "save";
+  return (
+    kind === "unauthorized" ||
+    kind === "no_space" ||
+    kind === "destination" ||
+    kind === "save"
+  );
 }

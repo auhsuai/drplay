@@ -165,6 +165,7 @@ export type DownloadErrorKind =
   | "no_space"
   | "checksum"
   | "size"
+  | "destination"
   | "save"
   | "cancelled"
   | "already_in_progress"
@@ -193,10 +194,13 @@ export function classifyDownloadError(err: unknown): DownloadErrorKind {
     case "network":
     case "http_status":
       return "network";
+    case "invalid_path":
+      // The destination itself is unusable (outside the registered root,
+      // blocked folder, invalid name), not a mid-write disk failure.
+      return "destination";
     case "io":
     case "publish_failed":
     case "io_error":
-    case "invalid_path":
       // Local write/publish failure (incl. disk full mid-write): the bytes
       // arrived, the disk did not take them.
       return "save";
@@ -276,6 +280,8 @@ export function downloadErrorMessage(
       return t("menu.download_failed_checksum");
     case "size":
       return t("menu.download_failed_size");
+    case "destination":
+      return t("menu.download_failed_invalid_path");
     case "save":
       return t("menu.download_failed_save");
     case "already_in_progress":

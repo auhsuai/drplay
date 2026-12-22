@@ -500,6 +500,7 @@
     "download_failed_no_space": "Không đủ dung lượng trống để lưu tệp này.",
     "download_failed_checksum": "Tệp tải về không khớp với tệp trên Google Drive. Thử lại nhé.",
     "download_failed_size": "Tệp tải về xong nhưng kích thước không khớp. Thử lại nhé.",
+    "download_failed_invalid_path": "Không thể dùng thư mục đích này. Hãy chọn thư mục khác rồi thử lại.",
     "download_failed_save": "Tệp đã tải về nhưng không lưu được. Kiểm tra thư mục đích rồi thử lại.",
     "download_failed_exists": "Đã có một tệp cùng tên trong thư mục đích.",
     "download_failed_telegram_limited": "Telegram đang giới hạn tải xuống. Hãy thử lại sau ít phút.",

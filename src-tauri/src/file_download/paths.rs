@@ -174,6 +174,20 @@ fn require_inside_root(target: &Path, root: &Path, raw: &str) -> Result<PathBuf,
     Ok(canonical_root)
 }
 
+/// Validates the canonical folder a download writes into. Inside a registered
+/// root that folder may be the root itself, even when parentless (drive root
+/// `D:\` or UNC share root), which the fs-scope validator refuses; blocked
+/// system directories stay rejected either way.
+fn validate_download_folder(canonical: &Path, canonical_root: &Path) -> Result<(), String> {
+    let as_str = canonical.to_string_lossy();
+    if canonical == canonical_root {
+        crate::path_scope::validate_download_path(&as_str)?;
+    } else {
+        crate::path_scope::validate_path_for_scope(&as_str)?;
+    }
+    Ok(())
+}
+
 /// Validates a webview-supplied destination file against the registered root.
 ///
 /// The parent folder is created here (after the containment check) because the
@@ -218,11 +232,11 @@ pub(crate) fn validate_download_destination(
                     "the destination folder is outside the download folder: \"{raw}\""
                 )));
             }
-            // Refuses filesystem roots and system directories as well; it runs
-            // after `create_dir_all` because its canonicalize is the existence
-            // check, and before any file byte is written.
-            crate::path_scope::validate_path_for_scope(&canonical_parent.to_string_lossy())
-                .map_err(invalid)?;
+            // Refuses system directories as well; it runs after `create_dir_all`
+            // because its canonicalize is the existence check, and before any
+            // file byte is written. The registered root itself may be a
+            // filesystem root, which the fs-scope validator would refuse.
+            validate_download_folder(&canonical_parent, &canonical_root).map_err(invalid)?;
             Ok(canonical_parent.join(file_name))
         }
         None => {
@@ -267,7 +281,7 @@ pub(crate) fn validate_download_directory(
             if !canonical.is_dir() {
                 return Err(format!("the destination is not a directory: \"{raw}\""));
             }
-            crate::path_scope::validate_path_for_scope(&canonical.to_string_lossy())?;
+            validate_download_folder(&canonical, &canonical_root)?;
             Ok(canonical)
         }
         None => {

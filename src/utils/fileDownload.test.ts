@@ -10,6 +10,8 @@ import {
   type FileDownloadProgressEvent,
 } from "./fileDownload";
 import { fetchWithAuth } from "./apiClient";
+import en from "../locales/en/translation.json";
+import viLocale from "../locales/vi/translation.json";
 
 vi.mock("./apiClient", () => ({
   fetchWithAuth: vi.fn(),
@@ -44,6 +46,10 @@ describe("classifyDownloadError", () => {
     ["size_mismatch: the downloaded size differs", "size"],
     ["io: writing the download failed", "save"],
     ["publish_failed: the finished file could not be moved", "save"],
+    [
+      "invalid_path: the destination folder is outside the download folder",
+      "destination",
+    ],
     ["cancelled: the download was cancelled", "cancelled"],
     [
       "already_in_progress: a download is already running",
@@ -83,7 +89,7 @@ describe("classifyDownloadError", () => {
     [{ code: "unknown_download" }, "telegram_failed"],
     [{ code: "server_error" }, "telegram_failed"],
     [{ code: "io_error" }, "save"],
-    [{ code: "invalid_path" }, "save"],
+    [{ code: "invalid_path" }, "destination"],
     [{ code: "insufficient_space" }, "no_space"],
     [{ code: "already_exists" }, "already_exists"],
     [{ code: "size_mismatch" }, "size"],
@@ -105,6 +111,7 @@ describe("downloadErrorMessage", () => {
     ["no_space", "menu.download_failed_no_space"],
     ["checksum", "menu.download_failed_checksum"],
     ["size", "menu.download_failed_size"],
+    ["destination", "menu.download_failed_invalid_path"],
     ["save", "menu.download_failed_save"],
     ["already_exists", "menu.download_failed_exists"],
     ["telegram_limited", "menu.download_failed_telegram_limited"],
@@ -118,6 +125,16 @@ describe("downloadErrorMessage", () => {
 
   it("cancelled is silent (no message)", () => {
     expect(downloadErrorMessage("cancelled", t)).toBeNull();
+  });
+
+  it("resolves the destination message in both en and vi locales", () => {
+    for (const locale of [en, viLocale]) {
+      const message = locale.menu.download_failed_invalid_path;
+      expect(typeof message).toBe("string");
+      expect(message.length).toBeGreaterThan(0);
+      expect(message).not.toContain("\uFFFD");
+      expect(message).not.toContain("invalid_path");
+    }
   });
 });
 

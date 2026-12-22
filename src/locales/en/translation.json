@@ -500,6 +500,7 @@
     "download_failed_no_space": "Not enough free space to save this file.",
     "download_failed_checksum": "The downloaded file doesn't match the one on Google Drive. Try again.",
     "download_failed_size": "The download finished but the file size doesn't match. Try again.",
+    "download_failed_invalid_path": "The destination folder can't be used. Choose another folder and try again.",
     "download_failed_save": "The file downloaded but couldn't be saved. Check the destination folder and try again.",
     "download_failed_exists": "A file with this name already exists in the destination folder.",
     "download_failed_telegram_limited": "Telegram is limiting downloads right now. Try again in a moment.",

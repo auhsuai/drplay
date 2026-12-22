@@ -5,7 +5,20 @@ import type { MouseEvent } from "react";
 import type { Track } from "../types";
 import { useMenuDownload, type FileDownloadResult } from "./useMenuDownload";
 import type { FileDownloadProgressEvent } from "../utils/fileDownload";
-import { mockedInvoke, mockedGetValidToken, mockedFetchWithAuth, mockedGetEffectiveDownloadPath, mockedGetCustomDownloadPath, mockedJoin, mockedOpen, t, makeTrack, metadataResponse, runDownload, flushChain } from "./useMenuDownload.testUtils";
+import {
+  mockedInvoke,
+  mockedGetValidToken,
+  mockedFetchWithAuth,
+  mockedGetEffectiveDownloadPath,
+  mockedGetCustomDownloadPath,
+  mockedJoin,
+  mockedOpen,
+  t,
+  makeTrack,
+  metadataResponse,
+  runDownload,
+  flushChain,
+} from "./useMenuDownload.testUtils";
 
 const { MockChannel } = vi.hoisted(() => {
   class MockChannel {
@@ -198,6 +211,27 @@ describe("useMenuDownload Telegram flow", () => {
       "Saved to: C:\\Music\\TG Song - TG Artist.flac",
     );
     expect(result.current.downloadMessageKind).toBe("success");
+  });
+
+  it("reports a destination error, not unknown, when registering the chosen folder fails", async () => {
+    mockTelegramInvoke({
+      register_download_path: () =>
+        Promise.reject(
+          new Error(
+            'cannot extend fs scope: system directory not allowed: "C:\\Windows"',
+          ),
+        ),
+    });
+
+    const result = await runDownload(telegramTrack());
+
+    expect(result.current.downloadMessage).toBe(
+      "The destination folder can't be used. Choose another folder and try again.",
+    );
+    expect(result.current.downloadMessageKind).toBe("error");
+    expect(
+      mockedInvoke.mock.calls.some((c) => c[0] === "telegram_start_download"),
+    ).toBe(false);
   });
 
   it("treats a legacy Telegram id without source as Telegram too", async () => {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::path_scope::validate_path_for_scope;
 
 fn temp_scope_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("drplay_scope_{}_{}", std::process::id(), tag));
@@ -51,6 +52,53 @@ fn validate_rejects_drive_root() {
 #[test]
 fn validate_rejects_fs_root() {
     assert!(validate_path_for_scope("/").is_err(), "filesystem root must be rejected");
+}
+
+#[cfg(windows)]
+#[test]
+fn validate_download_path_accepts_drive_root() {
+    let drive_root = format!(
+        r"{}\",
+        std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
+    );
+    let canonical =
+        validate_download_path(&drive_root).expect("drive root must be accepted for downloads");
+    assert!(canonical.is_dir());
+    assert!(canonical.parent().is_none());
+}
+
+#[cfg(not(windows))]
+#[test]
+fn validate_download_path_accepts_fs_root() {
+    let canonical =
+        validate_download_path("/").expect("filesystem root must be accepted for downloads");
+    assert!(canonical.parent().is_none());
+}
+
+#[cfg(windows)]
+#[test]
+fn validate_download_path_rejects_system_dir() {
+    let windir = std::env::var("WINDIR").expect("WINDIR must be set on Windows");
+    assert!(
+        validate_download_path(&windir).is_err(),
+        "system dir {windir} must be rejected for downloads"
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn validate_download_path_rejects_system_dir() {
+    assert!(
+        validate_download_path("/etc").is_err(),
+        "/etc must be rejected for downloads"
+    );
+}
+
+#[test]
+fn validate_download_path_rejects_nonexistent_path() {
+    let missing = temp_scope_dir("download_missing").join("nope");
+    assert!(validate_download_path(missing.to_str().unwrap()).is_err());
+    let _ = std::fs::remove_dir_all(missing.parent().unwrap());
 }
 
 #[cfg(windows)]

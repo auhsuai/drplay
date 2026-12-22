@@ -157,3 +157,78 @@ fn validate_download_directory_confines_the_target_to_the_root() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&other);
 }
+
+#[cfg(windows)]
+fn drive_root_string() -> String {
+    format!(
+        "{}\\",
+        std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into())
+    )
+}
+
+#[cfg(windows)]
+#[test]
+fn validate_download_destination_accepts_a_file_directly_under_the_drive_root() {
+    let _guard = download_root_lock();
+    let drive_root = drive_root_string();
+    let root = std::path::PathBuf::from(&drive_root);
+    let name = format!("drplay_dest_probe_{}.mp3", std::process::id());
+    let target = root.join(&name);
+    let validated = validate_download_destination(&target.to_string_lossy(), Some(&root))
+        .expect("a file directly under the registered drive root must be accepted");
+    assert_eq!(validated.file_name().unwrap(), name.as_str());
+    assert_eq!(
+        validated.parent().unwrap(),
+        std::fs::canonicalize(&root).expect("drive root must canonicalize")
+    );
+    assert!(
+        !validated.exists(),
+        "validation must not write the destination file"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn validate_download_directory_accepts_a_folder_directly_under_the_drive_root() {
+    let _guard = download_root_lock();
+    let drive_root = drive_root_string();
+    let root = std::path::PathBuf::from(&drive_root);
+    let root_itself = validate_download_directory(&drive_root, Some(&root))
+        .expect("the registered drive root itself must be accepted as a folder destination");
+    assert!(root_itself.is_dir());
+    let dir = root.join(format!("drplay_dir_probe_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let validated = validate_download_directory(&dir.to_string_lossy(), Some(&root))
+        .expect("a folder directly under the registered drive root must be accepted");
+    assert!(validated.is_dir());
+    assert!(
+        validated.starts_with(std::fs::canonicalize(&root).expect("drive root must canonicalize"))
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(windows)]
+#[test]
+fn validate_download_destination_rejects_a_traversal_under_the_drive_root() {
+    let _guard = download_root_lock();
+    let root = std::path::PathBuf::from(drive_root_string());
+    let target = root.join("..").join("drplay_escape_probe.mp3");
+    let error = validate_download_destination(&target.to_string_lossy(), Some(&root))
+        .expect_err("a `..` component must still be refused under a drive root");
+    assert_eq!(error.code(), "invalid_path");
+}
+
+#[cfg(windows)]
+#[test]
+fn validate_download_destination_without_a_root_stays_fail_closed_for_a_drive_root() {
+    let _guard = download_root_lock();
+    let target = format!(
+        "{}drplay_no_root_probe_{}.mp3",
+        drive_root_string(),
+        std::process::id()
+    );
+    let error = validate_download_destination(&target, None)
+        .expect_err("the root == None fallback must still refuse a filesystem root");
+    assert_eq!(error.code(), "invalid_path");
+    assert!(!std::path::Path::new(&target).exists());
+}
