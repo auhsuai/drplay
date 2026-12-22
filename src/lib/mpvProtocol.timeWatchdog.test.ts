@@ -4,7 +4,12 @@ import type { Mock } from "vitest";
 vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 import { captureError } from "../utils/errorLog";
-import { WATCHDOG_INTERVAL_MS, WATCHDOG_STALE_MS, dispatchPropertyEvent, resetWarnThrottleForTest } from "./mpvProtocol";
+import {
+  WATCHDOG_INTERVAL_MS,
+  WATCHDOG_STALE_MS,
+  dispatchPropertyEvent,
+  resetWarnThrottleForTest,
+} from "./mpvProtocol";
 import { TimePosWatchdog } from "./mpvPlaybackMachines";
 import { makeCb } from "./mpvProtocol.testUtils";
 describe("TimePosWatchdog (mpv issue #13695 backfill)", () => {
@@ -114,6 +119,40 @@ describe("TimePosWatchdog (mpv issue #13695 backfill)", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it("null poll result while no position is expected stays silent and still skips the round", async () => {
+    getTimePos.mockReturnValue(Promise.resolve(null));
+    resetWarnThrottleForTest();
+    vi.mocked(captureError).mockClear();
+    let expected = false;
+    const wd = new TimePosWatchdog(
+      () => isPlaying,
+      () => getTimePos(),
+      (time) => {
+        onTimeUpdate(time);
+      },
+      undefined,
+      () => expected,
+    );
+    wd.start();
+
+    await vi.advanceTimersByTimeAsync(2 * WATCHDOG_INTERVAL_MS);
+    expect(onTimeUpdate).not.toHaveBeenCalled();
+    expect(vi.mocked(captureError)).not.toHaveBeenCalled();
+
+    expected = true;
+    await vi.advanceTimersByTimeAsync(WATCHDOG_INTERVAL_MS);
+    expect(onTimeUpdate).not.toHaveBeenCalled();
+    expect(vi.mocked(captureError)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(captureError)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        source: "mpvProtocol",
+        message: expect.stringContaining("time-pos") as unknown as string,
+      }),
+    );
+    wd.stop();
+  });
+
   it("null poll result skips the round (no forward) and rate-limits the nil-drop warn", async () => {
     getTimePos.mockReturnValue(Promise.resolve(null));
     const wd = makeWatchdog();
@@ -215,8 +254,21 @@ describe("time-pos nil-drop warn (push path, rate-limited 1/30s)", () => {
     vi.restoreAllMocks();
   });
 
-  it("a null time-pos push logs a warn with the raw value; repeat within 30s is silent", () => {
+  it("a null time-pos push when no position is expected is the normal unavailable state: no warn, no forward", () => {
+    const inactive = makeCb();
+    inactive.isTimePosExpected = () => false;
+    dispatchPropertyEvent({ name: "time-pos", data: null }, inactive);
+    expect(inactive.onTimeUpdate).not.toHaveBeenCalled();
+
+    const untracked = makeCb();
+    dispatchPropertyEvent({ name: "time-pos", data: null }, untracked);
+    expect(untracked.onTimeUpdate).not.toHaveBeenCalled();
+    expect(vi.mocked(captureError)).not.toHaveBeenCalled();
+  });
+
+  it("a null time-pos push logs a warn when a position is expected; repeat within 30s is silent", () => {
     const cb = makeCb();
+    cb.isTimePosExpected = () => true;
     dispatchPropertyEvent({ name: "time-pos", data: null }, cb);
     expect(cb.onTimeUpdate).not.toHaveBeenCalled();
     expect(vi.mocked(captureError)).toHaveBeenCalledTimes(1);
@@ -232,6 +284,7 @@ describe("time-pos nil-drop warn (push path, rate-limited 1/30s)", () => {
 
   it("past 30s the next nil push logs again", () => {
     const cb = makeCb();
+    cb.isTimePosExpected = () => true;
     dispatchPropertyEvent({ name: "time-pos", data: null }, cb);
     expect(vi.mocked(captureError)).toHaveBeenCalledTimes(1);
 
@@ -251,6 +304,7 @@ describe("time-pos nil-drop warn (push path, rate-limited 1/30s)", () => {
 
   it("the watchdog and the push path share one rate-limit window", async () => {
     const cb = makeCb();
+    cb.isTimePosExpected = () => true;
     dispatchPropertyEvent({ name: "time-pos", data: null }, cb);
     expect(vi.mocked(captureError)).toHaveBeenCalledTimes(1);
 
@@ -259,6 +313,8 @@ describe("time-pos nil-drop warn (push path, rate-limited 1/30s)", () => {
       () => true,
       () => Promise.resolve(null),
       () => {},
+      undefined,
+      () => true,
     );
     wd.start();
     await vi.advanceTimersByTimeAsync(2 * WATCHDOG_INTERVAL_MS);

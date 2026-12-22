@@ -446,6 +446,13 @@ export type MpvEventCallbacks = {
   /** mpv's `current-vo` push: the live VO driver name, or null when no VO
    *  is active. Diagnostic only; optional like onVoConfigured. */
   onCurrentVo?: (currentVo: string | null) => void;
+  /**
+   * True only while a loaded playback chain expects a position. mpv reports
+   * `time-pos` unavailable (null) before a file loads and after it unloads,
+   * which is normal state; only a null on an active chain is an anomaly.
+   * Optional: absent means "not expected" (silent).
+   */
+  isTimePosExpected?: () => boolean;
 };
 
 /** Parse one `mpv-property` payload and route it to the matching callback. */
@@ -462,7 +469,8 @@ export function dispatchPropertyEvent(
     case MPV_PROPERTIES.timePos: {
       const time = asNumber(data);
       if (time !== null) cb.onTimeUpdate(time);
-      else warnThrottled(`time-pos nil-drop: ${truncateRaw(data)}`);
+      else if (cb.isTimePosExpected?.() === true)
+        warnThrottled(`time-pos nil-drop: ${truncateRaw(data)}`);
       return;
     }
     case MPV_PROPERTIES.duration: {

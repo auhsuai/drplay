@@ -276,6 +276,7 @@ export abstract class MpvAudioControllerEvents extends MpvAudioControllerBase {
       onCurrentVo: (currentVo) => {
         this.lastCurrentVo = currentVo;
       },
+      isTimePosExpected: () => this.isTimePosExpected(),
     };
   }
 }

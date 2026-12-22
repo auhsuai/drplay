@@ -178,6 +178,7 @@ export abstract class MpvAudioControllerBase {
         this.events.onTimeUpdate(time);
       },
       this.playbackTimers.timerRegistry,
+      () => this.isTimePosExpected(),
     );
     this.interpolator = new TimeInterpolator(
       () => this.playing,
@@ -260,6 +261,16 @@ export abstract class MpvAudioControllerBase {
 
   protected get engineConn(): number | null {
     return this.session.engineConn;
+  }
+
+  /** mpv reports `time-pos` unavailable before a file loads, while a load
+   *  replaces the previous file, and after the file is unloaded at end-file.
+   *  Only a live playback chain (playback-restart seen, track not finished)
+   *  expects a position; a null there is a genuine anomaly. */
+  protected isTimePosExpected(): boolean {
+    return (
+      this.currentTrackId !== null && !this.playbackFinished && this.chainReady
+    );
   }
 
   protected abstract buildEventCallbacks(): MpvEventCallbacks;

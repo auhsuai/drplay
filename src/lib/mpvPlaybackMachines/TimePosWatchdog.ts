@@ -20,16 +20,20 @@ export class TimePosWatchdog {
   private readonly onTimeUpdate: (time: number) => void;
   /** Optional (R1.5): register the interval under a name + owner. */
   private readonly timers: TimerRegistry | null;
+  /** True only while a null poll is an anomaly (live chain expected a position). */
+  private readonly isTimePosExpected: () => boolean;
   constructor(
     isPlaying: () => boolean,
     getTimePos: () => Promise<unknown>,
     onTimeUpdate: (time: number) => void,
     timers?: TimerRegistry,
+    isTimePosExpected: () => boolean = () => true,
   ) {
     this.isPlaying = isPlaying;
     this.getTimePos = getTimePos;
     this.onTimeUpdate = onTimeUpdate;
     this.timers = timers ?? null;
+    this.isTimePosExpected = isTimePosExpected;
   }
   noteEmit(): void {
     this.lastTickAt = Date.now();
@@ -69,9 +73,10 @@ export class TimePosWatchdog {
       // time-pos describes a dead engine and must not resurrect state.
       if (gen !== this.generation) return;
       const time = asNumber(raw);
-      if (time === null)
-        warnThrottled(`time-pos nil-drop: ${truncateRaw(raw)}`);
-      else {
+      if (time === null) {
+        if (this.isTimePosExpected())
+          warnThrottled(`time-pos nil-drop: ${truncateRaw(raw)}`);
+      } else {
         this.lastTickAt = Date.now();
         this.onTimeUpdate(time);
       }
