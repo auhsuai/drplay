@@ -5,8 +5,31 @@ import { db } from "../../../db/db";
 import { __setSyncWorkerUrlForTests } from "../syncClient";
 import { runSyncCycle } from "./index";
 import { toSyncedTrack } from "../syncDocs";
-import { EPOCH_ISO, markDirty, readDirtyFlags, readSettingsMeta, readSettingsSnapshot, readSyncStatus, writeSettingsMeta, writeSettingsSnapshot } from "../syncState";
-import { WORKER, TOKEN, EMAIL, FakeWorker, SETTINGS_ONLY, HISTORY_ONLY, options, TRACK, TRACK2, requireSettingsDoc, requireWatchDoc, requireEntry, clearDb } from "./engine.testUtils";
+import {
+  EPOCH_ISO,
+  markDirty,
+  readDirtyFlags,
+  readSettingsMeta,
+  readSettingsSnapshot,
+  readSyncStatus,
+  writeSettingsMeta,
+  writeSettingsSnapshot,
+} from "../syncState";
+import {
+  WORKER,
+  TOKEN,
+  EMAIL,
+  FakeWorker,
+  SETTINGS_ONLY,
+  HISTORY_ONLY,
+  options,
+  TRACK,
+  TRACK2,
+  requireSettingsDoc,
+  requireWatchDoc,
+  requireEntry,
+  clearDb,
+} from "./engine.testUtils";
 import type { CapturedError } from "./engine.testUtils";
 
 const { captureErrorMock } = vi.hoisted(() => ({
@@ -259,6 +282,94 @@ describe("category switches", () => {
 });
 
 describe("watch history", () => {
+  const DRIVE_TRACK = {
+    id: "d1",
+    title: "Drive Song",
+    artist: "",
+    streamUrl: "",
+    source: "google" as const,
+  };
+
+  it("keeps Drive history rows with empty streamUrl and never warns on repeated syncs", async () => {
+    const synced = toSyncedTrack(DRIVE_TRACK);
+    await db.recentTracks.put({
+      id: "d1",
+      userEmail: EMAIL,
+      track: DRIVE_TRACK,
+      createdAt: 100,
+      watchUpdatedAt: 200,
+    });
+    await db.playCounts.put({
+      id: "d1",
+      userEmail: EMAIL,
+      track: DRIVE_TRACK,
+      count: 7,
+    });
+    worker.seed("history-watch", {
+      v: 1,
+      updatedAt: "2026-12-12T00:00:00.000Z",
+      recentTracks: [
+        {
+          id: "d1",
+          watchUpdatedAt: 200,
+          createdAt: 100,
+          track: synced,
+        },
+      ],
+      playCounts: [{ id: "d1", count: 7, track: synced }],
+      folderVisits: [],
+    });
+
+    const first = await runSyncCycle(options("both", HISTORY_ONLY));
+
+    expect(first.parts.history).toBe("unchanged");
+    expect(captureErrorMock).not.toHaveBeenCalled();
+    const remote = requireWatchDoc(worker);
+    expect(remote.recentTracks).toHaveLength(1);
+    expect(remote.playCounts).toHaveLength(1);
+    expect(await db.recentTracks.get([EMAIL, "d1"])).toBeDefined();
+    expect((await db.playCounts.get([EMAIL, "d1"]))?.count).toBe(7);
+
+    const second = await runSyncCycle(options("both", HISTORY_ONLY));
+
+    expect(second.parts.history).toBe("unchanged");
+    expect(captureErrorMock).not.toHaveBeenCalled();
+    expect(worker.putCalls).toBe(0);
+  });
+
+  it("adopts a remote Drive history row with empty streamUrl instead of dropping it", async () => {
+    const synced = toSyncedTrack(DRIVE_TRACK);
+    worker.seed("history-watch", {
+      v: 1,
+      updatedAt: "2026-12-12T00:00:00.000Z",
+      recentTracks: [
+        {
+          id: "d1",
+          watchUpdatedAt: 200,
+          createdAt: 100,
+          track: synced,
+        },
+      ],
+      playCounts: [{ id: "d1", count: 7, track: synced }],
+      folderVisits: [],
+    });
+
+    const outcome = await runSyncCycle(options("both", HISTORY_ONLY));
+
+    expect(outcome.parts.history).toBe("pulled");
+    expect(captureErrorMock).not.toHaveBeenCalled();
+    const recent = await db.recentTracks.get([EMAIL, "d1"]);
+    expect(recent?.track).toMatchObject({
+      id: "d1",
+      streamUrl: "",
+      source: "google",
+    });
+    expect((await db.playCounts.get([EMAIL, "d1"]))?.count).toBe(7);
+    const remote = requireWatchDoc(worker);
+    expect(remote.recentTracks).toHaveLength(1);
+    expect(remote.playCounts).toHaveLength(1);
+  });
+
   it("pushes a newer local row and adopts a newer remote one", async () => {
     await db.recentTracks.put({
       id: "t1",

@@ -79,14 +79,17 @@ export function toSyncedTrack(track: Track): SyncedTrack {
  * Validate an untrusted track object, or `null` when it is unusable.
  *
  * `title`/`artist` may be empty (Drive rows exist without tags) but must be
- * strings; `id` and `streamUrl` are the identity/transport, so they must be
- * non-empty. Unknown keys are ignored (they are rebuilt, never copied).
+ * strings; `id` is the identity, so it must be non-empty. `streamUrl` must be
+ * a string but may be empty: Drive listing/search tracks are persisted with
+ * `""` and resolve their URL from `id` at playback (Telegram likewise streams
+ * via its id). Unknown keys are ignored (they are rebuilt, never copied).
  */
 export function parseSyncedTrack(raw: unknown): SyncedTrack | null {
   if (!isRecord(raw)) return null;
   const { id, title, artist, streamUrl } = raw;
   if (!isNonEmptyString(id)) return null;
   if (typeof title !== "string" || typeof artist !== "string") return null;
+  if (typeof streamUrl !== "string") return null;
   const sourceRaw = optionalString(raw["source"]);
   if (sourceRaw === null) return null;
   if (
@@ -94,15 +97,6 @@ export function parseSyncedTrack(raw: unknown): SyncedTrack | null {
     sourceRaw !== "google" &&
     sourceRaw !== "telegram" &&
     sourceRaw !== "shared"
-  ) {
-    return null;
-  }
-  // Telegram tracks stream through the proxy from their id; their persisted
-  // streamUrl is legitimately empty. Every other source keeps the non-empty
-  // streamUrl requirement.
-  if (
-    !isNonEmptyString(streamUrl) &&
-    !(sourceRaw === "telegram" && typeof streamUrl === "string")
   ) {
     return null;
   }

@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { Track } from "../../../types";
-import { parseCollectionsDoc, parseSettingsDoc, parseSyncedTrack, parseWatchDoc, toSyncedTrack } from "./index";
+import {
+  parseCollectionsDoc,
+  parseSettingsDoc,
+  parseSyncedTrack,
+  parseWatchDoc,
+  toSyncedTrack,
+} from "./index";
 import type { DocParseStats } from "./index";
-import { T1, must, syncedTrack, recentRow, folderVisitRow, favoriteRow, playlistRow } from "./syncDocs.testUtils";
+import {
+  T1,
+  must,
+  syncedTrack,
+  recentRow,
+  folderVisitRow,
+  favoriteRow,
+  playlistRow,
+} from "./syncDocs.testUtils";
 
 describe("parseCollectionsDoc", () => {
   it("never copies a playlist coverImage into the row", () => {
@@ -196,6 +210,42 @@ describe("parseWatchDoc", () => {
     expect(warns[0]).toBe(
       "remote-doc-rows-dropped (table=recentTracks, count=1)",
     );
+  });
+
+  it("keeps Drive recentTracks/playCounts rows with an empty persisted streamUrl without warning", () => {
+    const warns: string[] = [];
+    const driveTrack = {
+      id: "d1",
+      title: "Drive Song",
+      artist: "",
+      streamUrl: "",
+      source: "google" as const,
+    };
+    const doc = must(
+      parseWatchDoc(
+        {
+          v: 1,
+          updatedAt: T1,
+          recentTracks: [
+            {
+              id: "d1",
+              watchUpdatedAt: 200,
+              createdAt: 100,
+              track: driveTrack,
+            },
+          ],
+          playCounts: [{ id: "d1", count: 7, track: driveTrack }],
+          folderVisits: [],
+        },
+        (message) => warns.push(message),
+      ),
+    );
+
+    expect(warns).toEqual([]);
+    expect(doc.recentTracks).toHaveLength(1);
+    expect(doc.recentTracks[0]?.track).toEqual(driveTrack);
+    expect(doc.playCounts).toHaveLength(1);
+    expect(doc.playCounts[0]?.track).toEqual(driveTrack);
   });
 });
 
@@ -406,7 +456,7 @@ describe("mixed-source track sync allowlist", () => {
     expect(parseSyncedTrack(synced)).toEqual(synced);
   });
 
-  it("preserves shared source while still rejecting non-Telegram empty streamUrl and unknown source", () => {
+  it("preserves shared source and accepts empty persisted streamUrl for Drive tracks while rejecting unknown source", () => {
     const shared: Track = {
       id: "shared-1",
       title: "Shared",
@@ -419,12 +469,41 @@ describe("mixed-source track sync allowlist", () => {
     expect(synced.source).toBe("shared");
     expect(parseSyncedTrack(synced)).toEqual(synced);
 
+    // Listing/search mappers persist Drive tracks with streamUrl "" (the URL is
+    // derived from the id at playback), so the wire parser must keep them.
+    const googleEmpty: Track = {
+      id: "drive-1",
+      title: "Drive",
+      artist: "",
+      streamUrl: "",
+      source: "google",
+    };
+    expect(parseSyncedTrack(toSyncedTrack(googleEmpty))).toEqual(
+      toSyncedTrack(googleEmpty),
+    );
+    const sharedEmpty: Track = {
+      ...googleEmpty,
+      id: "shared-2",
+      source: "shared",
+    };
+    expect(parseSyncedTrack(toSyncedTrack(sharedEmpty))).toEqual(
+      toSyncedTrack(sharedEmpty),
+    );
+    const legacyEmpty: Track = {
+      id: "old-2",
+      title: "Legacy",
+      artist: "",
+      streamUrl: "",
+    };
+    expect(parseSyncedTrack(toSyncedTrack(legacyEmpty))).toEqual(
+      toSyncedTrack(legacyEmpty),
+    );
     expect(
       parseSyncedTrack({
         id: "x",
         title: "X",
         artist: "",
-        streamUrl: "",
+        streamUrl: 5,
       }),
     ).toBeNull();
     expect(
