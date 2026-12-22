@@ -4,11 +4,6 @@ import {
   getActiveAccountId,
   useActiveAccountId,
 } from "../../../utils/activeAccount";
-import { getValidToken } from "../../../utils/apiClient";
-import {
-  getPrefetchedStreamUrl,
-  buildStreamUrl,
-} from "../../../utils/streamPrefetcher";
 import { captureError } from "../../../utils/errorLog";
 import {
   readAudioSettings,
@@ -40,13 +35,10 @@ import { recordWatchPosition } from "../../../utils/history";
 import { DEFAULT_USER_EMAIL } from "../../../utils/storageKeys";
 import { commitIsPlaying } from "../../../store/playbackCommit";
 import { emitPlayerUi } from "../../../player/playerUiBus";
-import {
-  buildTelegramStreamMarker,
-  isTelegramTrack,
-  parseTelegramTrackId,
-} from "../../../utils/telegram";
+import { isTelegramTrack } from "../../../utils/telegram";
+import { PLAYER_SESSION_MODULE } from "./constants";
+import { resolveSessionStreamUrl } from "./resolveSessionStreamUrl";
 
-const PLAYER_SESSION_MODULE = "usePlayerSession";
 const SAVE_THROTTLE_MS = 5000;
 
 /** Bridge to the mounted session effect, so the reload flow can force-save the
@@ -151,39 +143,6 @@ export function usePlayerSession(
             source: PLAYER_SESSION_MODULE,
             message: `boot-session-save-fail: ${classifyPlayerError(e).message}`,
           });
-        }
-      };
-      const resolveStreamUrl = async (track: Track): Promise<string> => {
-        const telegram = isTelegramTrack(track);
-        const telegramTarget = telegram ? parseTelegramTrackId(track.id) : null;
-        if (telegram) {
-          return telegramTarget !== null
-            ? getPrefetchedStreamUrl(track.id) ||
-                buildTelegramStreamMarker(telegramTarget)
-            : "";
-        }
-        const freshToken = await getValidToken(false, signal);
-        if (isAborted() || !freshToken) return "";
-        try {
-          let streamUrl = getPrefetchedStreamUrl(track.id) || "";
-          if (!streamUrl) {
-            streamUrl =
-              track.resourceKey !== undefined
-                ? buildStreamUrl(
-                    track.id,
-                    track.originalName,
-                    track.resourceKey,
-                  )
-                : buildStreamUrl(track.id, track.originalName);
-          }
-          return streamUrl;
-        } catch (e: unknown) {
-          void captureError({
-            level: "warn",
-            source: PLAYER_SESSION_MODULE,
-            message: `session-restore-stream-fail: ${classifyPlayerError(e).message}`,
-          });
-          return "";
         }
       };
       try {
@@ -295,7 +254,11 @@ export function usePlayerSession(
             const s = usePlayerStore.getState();
             if (s.currentTrack === null && !s.isDownloading) {
               const telegram = isTelegramTrack(liveTrack);
-              const streamUrl = await resolveStreamUrl(liveTrack);
+              const streamUrl = await resolveSessionStreamUrl(
+                liveTrack,
+                signal,
+                isAborted,
+              );
               if (isAborted()) return;
               // Abort if the user clicked while the token/build URL awaited.
               const sAfterFetch = usePlayerStore.getState();
@@ -391,7 +354,11 @@ export function usePlayerSession(
           if (isAborted()) {
             return;
           }
-          const streamUrl = await resolveStreamUrl(lastSession.track);
+          const streamUrl = await resolveSessionStreamUrl(
+            lastSession.track,
+            signal,
+            isAborted,
+          );
           if (isAborted()) return;
 
           // User đã hành động trong lúc restore await (click bài / bắt đầu load):
