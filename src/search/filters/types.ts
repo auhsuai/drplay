@@ -87,9 +87,20 @@ export type FilterErrorCode =
 
 export type FilterErrorSeverity = "error";
 
+export type FilterErrorI18nKey =
+  | "filters.errors.unknown_field"
+  | "filters.errors.diacritics_not_allowed"
+  | "filters.errors.missing_value"
+  | "filters.errors.missing_field"
+  | "filters.errors.invalid_value"
+  | "filters.errors.invalid_date"
+  | "filters.errors.reversed_range"
+  | "filters.errors.contradiction"
+  | "filters.errors.unsupported_syntax";
+
 export interface FilterError {
   readonly code: FilterErrorCode;
-  readonly i18nKey: string;
+  readonly i18nKey: FilterErrorI18nKey;
   readonly raw: string;
   readonly start: number;
   readonly end: number;

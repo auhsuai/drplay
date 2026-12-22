@@ -5,6 +5,7 @@ import {
 import type {
   AliasSet,
   FilterErrorCode,
+  FilterErrorI18nKey,
   FilterFieldDef,
   FilterFieldId,
   FilterLanguage,
@@ -260,7 +261,7 @@ export const FIELD_BY_ID: Readonly<Record<FilterFieldId, FilterFieldDef>> =
     FilterFieldDef
   >;
 
-export const ERROR_I18N_KEYS: Readonly<Record<FilterErrorCode, string>> = {
+export const ERROR_I18N_KEYS = {
   UNKNOWN_FIELD: "filters.errors.unknown_field",
   DIACRITICS_NOT_ALLOWED: "filters.errors.diacritics_not_allowed",
   MISSING_VALUE: "filters.errors.missing_value",
@@ -270,7 +271,7 @@ export const ERROR_I18N_KEYS: Readonly<Record<FilterErrorCode, string>> = {
   REVERSED_RANGE: "filters.errors.reversed_range",
   CONTRADICTION: "filters.errors.contradiction",
   UNSUPPORTED_SYNTAX: "filters.errors.unsupported_syntax",
-};
+} as const satisfies Record<FilterErrorCode, FilterErrorI18nKey>;
 
 export interface LanguageAliases {
   /** alias (lowercase) -> canonical value/operator/field */

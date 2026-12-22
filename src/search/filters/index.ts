@@ -38,6 +38,15 @@ export {
   matchesItem,
 } from "./evaluate";
 
+export {
+  splitEditorQuery,
+  serializeEditorQuery,
+  commitEditorInput,
+  applyErrorSuggestion,
+} from "./editor";
+
+export type { EditorQueryState, AppliedErrorSuggestion } from "./editor";
+
 export { getSuggestions, applySuggestion } from "./suggest";
 
 export { levenshtein, maxEditDistance } from "./didyoumean";
@@ -60,6 +69,7 @@ export type {
   FilterChip,
   FilterError,
   FilterErrorCode,
+  FilterErrorI18nKey,
   FilterEvaluationResult,
   FilterFieldDef,
   FilterFieldId,

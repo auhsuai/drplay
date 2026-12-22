@@ -319,3 +319,31 @@ html.drplay-cursor-hidden * {
     animation-timing-function: ease-out;
   }
 }
+
+/* Search filter field (P5): the field wrapper owns the visible box + width;
+   the real input stays a direct child (DOM/ref compatibility) and flexes
+   beside the chips. Unlayered so these win over the input's Tailwind utility
+   classes, which remain in place for the existing width/token contract tests. */
+.search-filter-field > .search-filter-input {
+  flex: 1 1 6rem;
+  width: auto;
+  min-width: 4.5rem;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+}
+.search-filter-field > .search-filter-input:focus {
+  outline: none;
+  box-shadow: none;
+}
+.filter-error-wavy {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: #ef4444;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+  text-decoration-skip-ink: none;
+}

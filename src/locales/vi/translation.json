@@ -1223,7 +1223,11 @@
         "example": "duongdan:album/track"
       }
     },
+    "chips": {
+      "remove": "Xóa bộ lọc {{filter}}"
+    },
     "errors": {
+      "did_you_mean": "Có phải ý bạn là `{{suggestion}}`?",
       "unknown_field": "Không rõ trường",
       "diacritics_not_allowed": "Dùng bí danh không dấu",
       "missing_value": "Thiếu giá trị",
@@ -1238,7 +1242,8 @@
       "field": "Bộ lọc",
       "operator": "Toán tử",
       "value": "Giá trị",
-      "correction": "Có phải ý bạn là"
+      "correction": "Có phải ý bạn là",
+      "list_label": "Gợi ý bộ lọc"
     }
   }
 }
