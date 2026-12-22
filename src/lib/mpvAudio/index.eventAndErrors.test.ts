@@ -11,7 +11,17 @@ vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 import { MpvAudioController } from "./index";
 import { captureError } from "../../utils/errorLog";
-import { PROXY_PORT, PROXY_URL_PREFIX, type TauriHandler, tauriListeners, fireTauri, fireProperty, fireMpvEvent, trackA, trackB } from "./index.testUtils";
+import {
+  PROXY_PORT,
+  PROXY_URL_PREFIX,
+  type TauriHandler,
+  tauriListeners,
+  fireTauri,
+  fireProperty,
+  fireMpvEvent,
+  trackA,
+  trackB,
+} from "./index.testUtils";
 function attachMocks(): void {
   tauriMocks.invoke.mockImplementation((command: string) =>
     command === "stream_proxy_start"
@@ -258,6 +268,22 @@ describe("MpvAudioController — end-file error kind + engine closed (R02-1/R02-
     fireProxyError("A", 503);
 
     expect(emitted("error")).toEqual([]);
+    expect(emitted("ended")).toEqual([]);
+  });
+
+  it("Telegram proxy 503 keyed by track id ({peer}:{message}) -> network_interrupted, no ended", async () => {
+    await ctrl.playTrack({
+      id: "-1001234567890:7",
+      title: "Telegram track",
+      artist: "Artist",
+      streamUrl: "tg-stream://-1001234567890/7",
+    });
+    fireProxyError("-1001234567890:7", 503);
+    fireMpvEvent("end-file", "error", "loading failed");
+
+    expect(emitted("error")).toEqual([
+      expect.objectContaining({ code: "network_interrupted" }),
+    ]);
     expect(emitted("ended")).toEqual([]);
   });
 

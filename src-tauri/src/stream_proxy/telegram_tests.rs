@@ -283,6 +283,50 @@ async fn telegram_route_classified_errors_map_to_http_statuses() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn telegram_error_sink_key_matches_frontend_track_id() {
+    let source = StubSource::err(TransferError::Transport(TransportError::Network));
+    let (port, events) = start_stub_proxy(Some(source));
+    let path = format!("{CAPABILITY}/tg/{PEER}/{MESSAGE}");
+    let response = get_suffix(port, &path, Some("bytes=0-0")).await;
+    assert_eq!(response.status(), 502);
+    assert_eq!(
+        events.lock().unwrap().clone(),
+        vec![(format!("{PEER}:{MESSAGE}"), 502)],
+        "stream-proxy-error.fileId must equal the frontend track id"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn telegram_body_error_sink_key_matches_frontend_track_id() {
+    // Metadata advertises bytes that next_slice cannot deliver: the body
+    // reports its error mid-stream through the same key contract.
+    let source = StubSource::ok(10, "audio/mpeg", "song.mp3", Vec::new());
+    let (port, events) = start_stub_proxy(Some(source));
+    let path = format!("{CAPABILITY}/tg/{PEER}/{MESSAGE}");
+    let url = format!("http://127.0.0.1:{port}/stream/{path}");
+    let result = tokio::time::timeout(
+        CLIENT_TIMEOUT,
+        reqwest::Client::new()
+            .get(url)
+            .header(reqwest::header::RANGE, "bytes=0-4")
+            .send(),
+    )
+    .await
+    .expect("client timed out");
+    // The body aborts mid-stream, so the client may surface the broken body
+    // on send or on read; either way the sink must have seen the track id.
+    if let Ok(response) = result {
+        assert_eq!(response.status(), 206);
+        let _ = response.bytes().await;
+    }
+    assert_eq!(
+        events.lock().unwrap().clone(),
+        vec![(format!("{PEER}:{MESSAGE}"), 502)],
+        "mid-stream error fileId must equal the frontend track id"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn telegram_route_without_source_returns_503() {
     let (port, _events) = start_stub_proxy(None);
     let response = get_suffix(

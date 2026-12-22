@@ -134,6 +134,13 @@ pub(super) async fn handle_telegram_request(
         .expect("hyper response builder always accepts this body")
 }
 
+/// Frontend track id for a Telegram track (`{peer_id}:{message_id}`), used as
+/// the `stream-proxy-error` fileId so it matches the engine's currentTrackId.
+/// (The transfer cache's internal `tg:` file key is a different namespace.)
+fn telegram_track_id(peer_id: i64, message_id: i32) -> String {
+    format!("{peer_id}:{message_id}")
+}
+
 fn parse_telegram_peer_id(raw: &str) -> Option<i64> {
     if raw.is_empty() || raw.len() > 20 {
         return None;
@@ -272,9 +279,8 @@ fn telegram_error_response(
         "[stream-proxy] telegram {peer_id}:{message_id}: responding {status}: code={}",
         error.code()
     );
-    let file_key = format!("tg:{peer_id}:{message_id}");
     if matches!(status, 502 | 504) {
-        (context.sink)(file_key, status);
+        (context.sink)(telegram_track_id(peer_id, message_id), status);
     }
     let extra: Vec<(header::HeaderName, String)> = retry_after
         .map(|seconds| vec![(header::RETRY_AFTER, seconds.to_string())])
@@ -350,7 +356,7 @@ struct BodyCursor {
     position: u64,
     end: u64,
     wait_timeout: Duration,
-    file_key: String,
+    track_id: String,
     sink: ErrorSink,
 }
 
@@ -359,7 +365,7 @@ impl Drop for BodyCursor {
         if self.position < self.end {
             log::debug!(
                 "[stream-proxy] telegram stream {} closed at offset {}/{}",
-                self.file_key,
+                self.track_id,
                 self.position,
                 self.end
             );
@@ -383,7 +389,7 @@ fn telegram_body(
         position: start,
         end,
         wait_timeout,
-        file_key: format!("tg:{peer_id}:{message_id}"),
+        track_id: telegram_track_id(peer_id, message_id),
         sink,
     };
     let frames = futures_util::stream::unfold(cursor, |mut cursor| async move {
@@ -406,11 +412,11 @@ fn telegram_body(
                 if bytes.is_empty() {
                     log::warn!(
                         "[stream-proxy] telegram stream {} returned an empty slice at offset {}",
-                        cursor.file_key,
+                        cursor.track_id,
                         cursor.position
                     );
                     cursor.position = cursor.end;
-                    (cursor.sink)(cursor.file_key.clone(), BODY_ERROR_STATUS);
+                    (cursor.sink)(cursor.track_id.clone(), BODY_ERROR_STATUS);
                     return Some((
                         Err(io::Error::new(
                             io::ErrorKind::UnexpectedEof,
@@ -433,12 +439,12 @@ fn telegram_body(
                 };
                 log::warn!(
                     "[stream-proxy] telegram stream {} aborted at offset {}: code={}",
-                    cursor.file_key,
+                    cursor.track_id,
                     cursor.position,
                     error.code()
                 );
                 cursor.position = cursor.end;
-                (cursor.sink)(cursor.file_key.clone(), report_status);
+                (cursor.sink)(cursor.track_id.clone(), report_status);
                 Some((
                     Err(io::Error::new(
                         kind,
