@@ -16,7 +16,12 @@ import {
   readSession,
   writeSession,
 } from "../../utils/playerPersistence";
-import { classifyPlayerError, isAbortError } from "./utils";
+import {
+  classifyPlayerError,
+  ensureQueueItemId,
+  isAbortError,
+  sameTrack,
+} from "./utils";
 import { PLAYER_STOP_EVENT } from "./usePlayerLifecycle";
 import { usePlayerStore } from "../../store/playerStore";
 import { AudioController } from "../../lib/AudioController";
@@ -186,17 +191,27 @@ export function usePlayerSession(
           // (null/number/{} would throw inside shuffleQueueWithCurrent or crash
           // QueuePanel) — the dropped count was logged by the module.
           const validQueue: Track[] = savedQueue ?? [];
+          let restoredQueue = validQueue;
+          let restoredCurrent = restoredTrack;
           if (validQueue.length > 0) {
-            setOriginalQueue(validQueue);
+            // Legacy/solo persisted queues may be missing the restored track;
+            // prepend it (keeping its stored queueItemId) so next/prev/EOF and
+            // shuffle identity all see the current entry.
+            if (!validQueue.some((t) => sameTrack(t, restoredTrack))) {
+              restoredCurrent = ensureQueueItemId(restoredTrack);
+              restoredQueue = [restoredCurrent, ...validQueue];
+            }
+            setOriginalQueue(restoredQueue);
             if (savedPlayMode === "shuffle") {
               setPlaybackQueue(
-                shuffleQueueWithCurrent(validQueue, restoredTrack, {
-                  ...restoredTrack,
-                  queueItemId: crypto.randomUUID(),
-                }),
+                shuffleQueueWithCurrent(
+                  restoredQueue,
+                  restoredCurrent,
+                  restoredCurrent,
+                ),
               );
             } else {
-              setPlaybackQueue([...validQueue]);
+              setPlaybackQueue([...restoredQueue]);
             }
           } else {
             setPlaybackQueue([restoredTrack]);
@@ -204,7 +219,7 @@ export function usePlayerSession(
           // readPlayMode already whitelists the value (unknown versions and
           // junk are logged and skipped inside the persistence module).
           if (savedPlayMode !== undefined) setPlayMode(savedPlayMode);
-          setCurrentTrack(restoredTrack);
+          setCurrentTrack(restoredCurrent);
           triggerReload();
         }
       } catch (e: unknown) {

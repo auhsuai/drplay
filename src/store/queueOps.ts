@@ -38,10 +38,19 @@ export function appendTracksToQueue(tracks: Track[]): number {
 
   const state = usePlayerStore.getState();
   const newTracks = tracks.map((track) => ensureQueueItemId(track));
-  const nextOriginalQueue = [...state.originalQueue, ...newTracks];
+  // Solo play leaves originalQueue empty while already persisting [] — keep
+  // the playing track in both layers so a later restore still finds it.
+  const current = state.currentTrack;
+  const currentEntry = current ? ensureQueueItemId(current) : null;
+  const withCurrent = (queue: Track[]): Track[] =>
+    current && currentEntry && !queue.some((track) => sameTrack(track, current))
+      ? [currentEntry, ...queue]
+      : queue;
+  const nextOriginalQueue = [...withCurrent(state.originalQueue), ...newTracks];
+  const nextPlaybackQueue = [...withCurrent(state.playbackQueue), ...newTracks];
 
   state.setOriginalQueue(nextOriginalQueue);
-  state.setPlaybackQueue([...state.playbackQueue, ...newTracks]);
+  state.setPlaybackQueue(nextPlaybackQueue);
   persistQueue(nextOriginalQueue);
   return newTracks.length;
 }

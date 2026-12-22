@@ -1,5 +1,17 @@
 // @vitest-environment jsdom
-import { audioMock, mockedGet, mockedGetValidToken, mockedGetPrefetchedStreamUrl, mockedCaptureError, SESSION_STORAGE_KEY, QUEUE_STORAGE_KEY, PLAYMODE_STORAGE_KEY, makeTrack, makeHook, flushMicrotasks } from "./usePlayerSessionTestUtils";
+import {
+  audioMock,
+  mockedGet,
+  mockedGetValidToken,
+  mockedGetPrefetchedStreamUrl,
+  mockedCaptureError,
+  SESSION_STORAGE_KEY,
+  QUEUE_STORAGE_KEY,
+  PLAYMODE_STORAGE_KEY,
+  makeTrack,
+  makeHook,
+  flushMicrotasks,
+} from "./usePlayerSessionTestUtils";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePlayerSession } from "./usePlayerSession";
@@ -251,11 +263,14 @@ describe("usePlayerSession queue element validation (B16-4)", () => {
       }),
     );
     const original = setOriginalQueue.mock.calls[0]?.[0] as Track[];
-    expect(original).toHaveLength(1);
-    expect(original[0]).toBe(valid);
+    expect(original).toHaveLength(2);
+    expect(original[1]).toBe(valid);
+    expect(original[0]?.id).toBe("t1");
+    expect(original[0]?.queueItemId).toBe("q1");
     const playback = setPlaybackQueue.mock.calls[0]?.[0] as Track[];
-    expect(playback).toHaveLength(1);
-    expect(playback[0]).toBe(valid);
+    expect(playback).toHaveLength(2);
+    expect(playback[1]).toBe(valid);
+    expect(playback[0]).toBe(original[0]);
     expect(triggerReload).toHaveBeenCalledTimes(1);
   });
 });

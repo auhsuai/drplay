@@ -137,6 +137,101 @@ describe("appendTracksToQueue", () => {
     expect(state.originalQueue[0]?.queueItemId).toBe("keep-me");
     expect(state.playbackQueue[0]?.queueItemId).toBe("keep-me");
   });
+
+  it("current solo (originalQueue rỗng) → prepend current vào originalQueue + persist, không nhân bản playbackQueue", () => {
+    const cur = makeTrack("cur", { queueItemId: "q-cur" });
+    seed({
+      originalQueue: [],
+      playbackQueue: [cur],
+      currentTrack: cur,
+    });
+
+    expect(appendTracksToQueue([makeTrack("added")])).toBe(1);
+
+    const state = usePlayerStore.getState();
+    expect(state.originalQueue.map((t) => t.id)).toEqual(["cur", "added"]);
+    expect(state.originalQueue[0]).toBe(cur);
+    expect(state.originalQueue[0]?.queueItemId).toBe("q-cur");
+    expect(state.originalQueue[1]?.queueItemId).toMatch(UUID_RE);
+    expect(state.playbackQueue.map((t) => t.id)).toEqual(["cur", "added"]);
+    expect(state.playbackQueue[0]).toBe(cur);
+    expect(vi.mocked(idbSet)).toHaveBeenCalledWith(
+      PLAYER_PERSISTENCE_KEYS.queue,
+      { v: 2, tracks: state.originalQueue },
+    );
+  });
+
+  it("current đã có trong originalQueue → không prepend/nhân bản, giữ thứ tự + queueItemId", () => {
+    const a = makeTrack("a", { queueItemId: "q-a" });
+    const cur = makeTrack("cur", { queueItemId: "q-cur" });
+    const c = makeTrack("c", { queueItemId: "q-c" });
+    const d = makeTrack("d", { queueItemId: "q-d" });
+    seed({
+      originalQueue: [a, cur, c],
+      playbackQueue: [cur, a, c],
+      currentTrack: cur,
+    });
+
+    expect(appendTracksToQueue([d])).toBe(1);
+
+    const state = usePlayerStore.getState();
+    expect(state.originalQueue.map((t) => t.id)).toEqual([
+      "a",
+      "cur",
+      "c",
+      "d",
+    ]);
+    expect(state.originalQueue.map((t) => t.queueItemId)).toEqual([
+      "q-a",
+      "q-cur",
+      "q-c",
+      "q-d",
+    ]);
+    expect(state.originalQueue[1]).toBe(cur);
+    expect(state.playbackQueue.map((t) => t.id)).toEqual([
+      "cur",
+      "a",
+      "c",
+      "d",
+    ]);
+  });
+
+  it("current thiếu ở cả 2 layer (legacy) → prepend vào cả originalQueue và playbackQueue với cùng queueItemId", () => {
+    const cur = makeTrack("cur", { queueItemId: "q-cur" });
+    const b = makeTrack("b", { queueItemId: "q-b" });
+    const d = makeTrack("d", { queueItemId: "q-d" });
+    seed({
+      originalQueue: [b],
+      playbackQueue: [b],
+      currentTrack: cur,
+    });
+
+    expect(appendTracksToQueue([d])).toBe(1);
+
+    const state = usePlayerStore.getState();
+    expect(state.originalQueue.map((t) => t.id)).toEqual(["cur", "b", "d"]);
+    expect(state.playbackQueue.map((t) => t.id)).toEqual(["cur", "b", "d"]);
+    expect(state.originalQueue[0]).toBe(cur);
+    expect(state.playbackQueue[0]).toBe(cur);
+  });
+
+  it("current legacy chưa có queueItemId → gán UUID và dùng cùng entry ở cả 2 layer", () => {
+    const legacyCurrent = makeTrack("legacy");
+    seed({
+      originalQueue: [],
+      playbackQueue: [],
+      currentTrack: legacyCurrent,
+    });
+
+    expect(appendTracksToQueue([makeTrack("x")])).toBe(1);
+
+    const state = usePlayerStore.getState();
+    expect(state.originalQueue.map((t) => t.id)).toEqual(["legacy", "x"]);
+    expect(state.playbackQueue.map((t) => t.id)).toEqual(["legacy", "x"]);
+    expect(state.originalQueue[0]).toBe(state.playbackQueue[0]);
+    expect(state.originalQueue[0]?.queueItemId).toMatch(UUID_RE);
+    expect(state.originalQueue[0]).not.toBe(legacyCurrent);
+  });
 });
 
 describe("removeTracksFromQueue", () => {

@@ -1,5 +1,18 @@
 // @vitest-environment jsdom
-import { audioMock, mockedGet, mockedGetValidToken, mockedGetPrefetchedStreamUrl, mockedBuildStreamUrl, mockedCaptureError, SESSION_STORAGE_KEY, QUEUE_STORAGE_KEY, PLAYMODE_STORAGE_KEY, makeTrack, makeHook, flushMicrotasks } from "./usePlayerSessionTestUtils";
+import {
+  audioMock,
+  mockedGet,
+  mockedGetValidToken,
+  mockedGetPrefetchedStreamUrl,
+  mockedBuildStreamUrl,
+  mockedCaptureError,
+  SESSION_STORAGE_KEY,
+  QUEUE_STORAGE_KEY,
+  PLAYMODE_STORAGE_KEY,
+  makeTrack,
+  makeHook,
+  flushMicrotasks,
+} from "./usePlayerSessionTestUtils";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearRestoreResume, consumeRestoreResume } from "./restoreResume";
@@ -172,6 +185,133 @@ describe("usePlayerSession restore (lock-behavior)", () => {
     expect(setOriginalQueue).not.toHaveBeenCalled();
     expect(setPlayMode).not.toHaveBeenCalled();
     expect(triggerReload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("usePlayerSession queue restore membership + shuffle identity (audit #5)", () => {
+  it("normal restore: saved queue thiếu current → prepend current (giữ queueItemId) vào originalQueue + playbackQueue đúng 1 lần", async () => {
+    const t1 = makeTrack("t1", "q1");
+    const t2 = makeTrack("t2", "q2");
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ track: t1, time: 12, duration: 240 }),
+    );
+    mockedGet.mockImplementation((key: string) => {
+      if (key === QUEUE_STORAGE_KEY) return Promise.resolve([t2]);
+      if (key === PLAYMODE_STORAGE_KEY) return Promise.resolve("normal");
+      return Promise.resolve(undefined);
+    });
+
+    const {
+      setCurrentTrack,
+      setOriginalQueue,
+      setPlaybackQueue,
+      triggerReload,
+    } = makeHook();
+    await flushMicrotasks();
+
+    const restored = setCurrentTrack.mock.calls[0]?.[0] as Track;
+    expect(restored.id).toBe("t1");
+    expect(restored.queueItemId).toBe("q1");
+
+    const original = setOriginalQueue.mock.calls[0]?.[0] as Track[];
+    const playback = setPlaybackQueue.mock.calls[0]?.[0] as Track[];
+    for (const queue of [original, playback]) {
+      expect(queue.map((t) => t.id)).toEqual(["t1", "t2"]);
+      expect(queue.map((t) => t.queueItemId)).toEqual(["q1", "q2"]);
+      expect(queue.filter((t) => t.id === "t1")).toHaveLength(1);
+      expect(queue[1]).toBe(t2);
+    }
+    expect(playback[0]).toBe(restored);
+    expect(triggerReload).toHaveBeenCalledTimes(1);
+  });
+
+  it("shuffle restore: current thiếu trong saved queue → head giữ queueItemId gốc, không randomUUID, không nhân bản", async () => {
+    const t1 = makeTrack("t1", "q1");
+    const t2 = makeTrack("t2", "q2");
+    const t3 = makeTrack("t3", "q3");
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ track: t1, time: 12, duration: 240 }),
+    );
+    mockedGet.mockImplementation((key: string) => {
+      if (key === QUEUE_STORAGE_KEY) return Promise.resolve([t2, t3]);
+      if (key === PLAYMODE_STORAGE_KEY) return Promise.resolve("shuffle");
+      return Promise.resolve(undefined);
+    });
+    const uuidSpy = vi.spyOn(crypto, "randomUUID");
+    vi.spyOn(Math, "random").mockReturnValue(0);
+
+    const { setCurrentTrack, setOriginalQueue, setPlaybackQueue } = makeHook();
+    await flushMicrotasks();
+
+    expect(uuidSpy).not.toHaveBeenCalled();
+    const restored = setCurrentTrack.mock.calls[0]?.[0] as Track;
+    expect(restored.queueItemId).toBe("q1");
+    const original = setOriginalQueue.mock.calls[0]?.[0] as Track[];
+    expect(original.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+    expect(original.map((t) => t.queueItemId)).toEqual(["q1", "q2", "q3"]);
+    expect(original[1]).toBe(t2);
+    expect(original[2]).toBe(t3);
+    const shuffled = setPlaybackQueue.mock.calls[0]?.[0] as Track[];
+    expect(shuffled.map((t) => t.id)).toEqual(["t1", "t3", "t2"]);
+    expect(shuffled.map((t) => t.queueItemId)).toEqual(["q1", "q3", "q2"]);
+    expect(shuffled[0]).toBe(restored);
+    expect(shuffled.filter((t) => t.id === "t1")).toHaveLength(1);
+  });
+
+  it("shuffle restore: current đã có trong saved queue → giữ reference + queueItemId gốc, không nhân bản, không randomUUID", async () => {
+    const t2 = makeTrack("t2", "q2");
+    const t1 = makeTrack("t1", "q1");
+    const t3 = makeTrack("t3", "q3");
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ track: t1, time: 12, duration: 240 }),
+    );
+    mockedGet.mockImplementation((key: string) => {
+      if (key === QUEUE_STORAGE_KEY) return Promise.resolve([t2, t1, t3]);
+      if (key === PLAYMODE_STORAGE_KEY) return Promise.resolve("shuffle");
+      return Promise.resolve(undefined);
+    });
+    const uuidSpy = vi.spyOn(crypto, "randomUUID");
+    vi.spyOn(Math, "random").mockReturnValue(0);
+
+    const { setOriginalQueue, setPlaybackQueue } = makeHook();
+    await flushMicrotasks();
+
+    expect(uuidSpy).not.toHaveBeenCalled();
+    const original = setOriginalQueue.mock.calls[0]?.[0] as Track[];
+    expect(original.map((t) => t.id)).toEqual(["t2", "t1", "t3"]);
+    const shuffled = setPlaybackQueue.mock.calls[0]?.[0] as Track[];
+    expect(shuffled.map((t) => t.id)).toEqual(["t1", "t3", "t2"]);
+    expect(shuffled.map((t) => t.queueItemId)).toEqual(["q1", "q3", "q2"]);
+    expect(shuffled[0]).toBe(t1);
+    expect(shuffled.filter((t) => t.id === "t1")).toHaveLength(1);
+  });
+
+  it("normal restore: current legacy không có queueItemId và thiếu trong queue → gán queueItemId ổn định, current dùng chính entry đó", async () => {
+    const t1 = makeTrack("t1");
+    const t2 = makeTrack("t2", "q2");
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ track: t1, time: 12, duration: 240 }),
+    );
+    mockedGet.mockImplementation((key: string) => {
+      if (key === QUEUE_STORAGE_KEY) return Promise.resolve([t2]);
+      if (key === PLAYMODE_STORAGE_KEY) return Promise.resolve("normal");
+      return Promise.resolve(undefined);
+    });
+
+    const { setCurrentTrack, setOriginalQueue, setPlaybackQueue } = makeHook();
+    await flushMicrotasks();
+
+    const restored = setCurrentTrack.mock.calls[0]?.[0] as Track;
+    expect(restored.queueItemId).toBeTypeOf("string");
+    const original = setOriginalQueue.mock.calls[0]?.[0] as Track[];
+    const playback = setPlaybackQueue.mock.calls[0]?.[0] as Track[];
+    expect(original[0]).toBe(restored);
+    expect(playback[0]).toBe(restored);
+    expect(playback.map((t) => t.id)).toEqual(["t1", "t2"]);
   });
 });
 
