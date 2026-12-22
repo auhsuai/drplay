@@ -10,7 +10,6 @@ import {
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import type {
   FilterSearchInputController,
-  PendingSelection,
   UseFilterSearchInputArgs,
 } from "./types";
 export type {
@@ -42,6 +41,7 @@ import {
   isOmniboxInput,
 } from "./editorState";
 import { useChipPanel } from "./useChipPanel";
+import { usePendingSelection } from "./usePendingSelection";
 
 const EMPTY_SUGGESTIONS: SuggestionResult = {
   suggestions: [],
@@ -70,15 +70,15 @@ export function useFilterSearchInput({
     [isOmniboxCandidate, searchQuery, language],
   );
   const { chips, inputText, errors } = editor;
+  const { cursorPos, setCursorPos, syncCursor, rememberSelection } =
+    usePendingSelection(searchInputRef, inputText, searchQuery, chips.length);
 
-  const [cursorPos, setCursorPos] = useState(searchQuery.length);
   const [activeIndex, setActiveIndex] = useState(0);
   const [suggestionsEnabled, setSuggestionsEnabled] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
   const isComposingRef = useRef(false);
   const { chipPanel, collapseChips, toggleChips } = useChipPanel();
-  const pendingSelectionRef = useRef<PendingSelection | null>(null);
   const rawId = useId();
   const listboxId = useMemo(
     () => `filter-suggestions-${rawId.replace(/:/g, "")}`,
@@ -126,12 +126,6 @@ export function useFilterSearchInput({
   // click/select auto-hide.
   const showErrors = !isComposing && !isOmniboxCandidate && errors.length > 0;
 
-  const syncCursor = useCallback(() => {
-    const input = searchInputRef.current;
-    if (input === null) return;
-    setCursorPos(input.selectionStart ?? input.value.length);
-  }, [searchInputRef]);
-
   const syncMirror = useCallback(() => {
     const input = searchInputRef.current;
     const mirror = mirrorRef.current;
@@ -162,18 +156,6 @@ export function useFilterSearchInput({
     };
   }, [syncMirror]);
 
-  useLayoutEffect(() => {
-    const pending = pendingSelectionRef.current;
-    const input = searchInputRef.current;
-    if (pending === null || input === null) return;
-    pendingSelectionRef.current = null;
-    const max = input.value.length;
-    input.setSelectionRange(
-      Math.min(pending.start, max),
-      Math.min(pending.end, max),
-    );
-  }, [inputText, searchQuery, chips.length, searchInputRef]);
-
   useClickOutside(
     fieldRef,
     () => {
@@ -182,13 +164,6 @@ export function useFilterSearchInput({
     },
     popupOpen,
   );
-
-  const rememberSelection = useCallback((start: number, end = start) => {
-    const safeStart = Math.max(0, start);
-    const safeEnd = Math.max(safeStart, end);
-    pendingSelectionRef.current = { start: safeStart, end: safeEnd };
-    setCursorPos(safeEnd);
-  }, []);
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     const nextText = event.target.value;
