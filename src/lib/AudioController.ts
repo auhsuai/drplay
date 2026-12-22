@@ -1,10 +1,18 @@
 import type { Track } from "../types";
 import type { BufferedSource } from "../utils/bufferedRange";
+import { captureError } from "../utils/errorLog";
+import {
+  writeAudioSettings,
+  type StoredAudioSettings,
+} from "../utils/playerPersistence";
 import type { AudioEventMap, AudioEventHandler } from "./audioNativeEvents";
 import { MpvAudioController } from "./mpvAudio";
 import type { EngineBootSnapshot } from "./mpvAudio/types";
 
 export type { AudioEventMap, AudioEventHandler } from "./audioNativeEvents";
+
+const AUDIO_SETTINGS_SAVE_DEBOUNCE_MS = 250;
+const LOGGER_SOURCE = "AudioController";
 
 /**
  * Facade giữ NGUYÊN 100% public API của engine web cũ (plan
@@ -14,9 +22,43 @@ export type { AudioEventMap, AudioEventHandler } from "./audioNativeEvents";
  */
 export class AudioController {
   private static instance: AudioController | undefined;
-  private readonly engine = new MpvAudioController();
+  private readonly engine: MpvAudioController;
+  private pendingAudioSettings: StoredAudioSettings | null = null;
+  private audioSettingsTimer: ReturnType<typeof setTimeout> | null = null;
 
-  private constructor() {}
+  private constructor() {
+    this.engine = new MpvAudioController({
+      onAudioSettingsChanged: (settings) => {
+        this.scheduleAudioSettingsSave(settings);
+      },
+    });
+  }
+
+  private scheduleAudioSettingsSave(settings: StoredAudioSettings): void {
+    this.pendingAudioSettings = settings;
+    if (this.audioSettingsTimer !== null) {
+      clearTimeout(this.audioSettingsTimer);
+    }
+    this.audioSettingsTimer = setTimeout(() => {
+      this.audioSettingsTimer = null;
+      this.flushAudioSettingsSave();
+    }, AUDIO_SETTINGS_SAVE_DEBOUNCE_MS);
+  }
+
+  private flushAudioSettingsSave(): void {
+    const settings = this.pendingAudioSettings;
+    this.pendingAudioSettings = null;
+    if (settings === null) return;
+    void writeAudioSettings(settings).catch((e: unknown) => {
+      const message = e instanceof Error ? e.message : String(e);
+      void captureError({
+        level: "warn",
+        source: LOGGER_SOURCE,
+        kind: "audio-settings-save-failed",
+        message: `audio-settings-save-fail: ${message}`,
+      });
+    });
+  }
 
   public static getInstance(): AudioController {
     if (!AudioController.instance) {
@@ -58,6 +100,23 @@ export class AudioController {
 
   public isMuted(): boolean {
     return this.engine.isMuted();
+  }
+
+  public getAudioDevice(): string {
+    return this.engine.getAudioDevice();
+  }
+
+  public setAudioDevice(name: string): Promise<void> {
+    return this.engine.setAudioDevice(name);
+  }
+
+  /** Boot hydration from persisted settings (engine snapshot wins volume/mute
+   *  when `engineTruth` is true). Never sends a command or schedules a write. */
+  public hydrateAudioSettings(
+    settings: StoredAudioSettings,
+    engineTruth: boolean,
+  ): void {
+    this.engine.hydrateAudioSettings(settings, engineTruth);
   }
 
   public getCurrentTime(): number {
@@ -105,6 +164,12 @@ export class AudioController {
 
   /** Awaitable engine shutdown used before a WebView reload (F5). */
   public shutdownForReload(): Promise<void> {
+    // Flush any debounced volume/device change before the WebView goes away.
+    if (this.audioSettingsTimer !== null) {
+      clearTimeout(this.audioSettingsTimer);
+      this.audioSettingsTimer = null;
+    }
+    this.flushAudioSettingsSave();
     return this.engine.shutdownForReload();
   }
 

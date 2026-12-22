@@ -20,6 +20,7 @@ import type { PlayMode, Track } from "../types";
 // - v2 session:  { v: 2, track, time, duration }  (v1: same object, no `v`)
 // - v2 queue:    { v: 2, tracks: Track[] }        (v1: bare Track[])
 // - v2 playMode: { v: 2, mode: PlayMode }         (v1: bare PlayMode string)
+// - v2 audio:    { v: 2, volume, muted, audioDevice } (new key, v2 only)
 // A payload with an unknown version is logged and skipped (never misread as
 // current-shape data), then the read chain moves to the next fallback key.
 
@@ -27,7 +28,10 @@ export const PLAYER_PERSISTENCE_KEYS = {
   session: "drplay_last_session",
   queue: "drplay_queue",
   playMode: "drplay_playmode",
+  audio: "drplay_audio_settings",
 } as const;
+
+const AUDIO_DEVICE_AUTO = "auto";
 
 const PAYLOAD_VERSION = 2;
 const MODULE = "playerPersistence";
@@ -43,6 +47,12 @@ export interface StoredPlayerSession {
   track?: Track | undefined;
   time?: number | undefined;
   duration?: number | undefined;
+}
+
+export interface StoredAudioSettings {
+  volume: number;
+  muted: boolean;
+  audioDevice: string;
 }
 
 type Decoded<T> = { ok: true; value: T } | { ok: false; reason: string };
@@ -179,6 +189,46 @@ function decodePlayMode(raw: unknown): Decoded<PlayMode> {
   return { ok: false, reason: "invalid-shape" };
 }
 
+function clampUnitVolume(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(0, Math.min(1, value));
+}
+
+function normalizeAudioDevice(value: string): string {
+  const trimmed = value.trim();
+  return trimmed === "" ? AUDIO_DEVICE_AUTO : trimmed;
+}
+
+function decodeAudioSettings(raw: unknown): Decoded<StoredAudioSettings> {
+  if (!isRecord(raw)) return { ok: false, reason: "invalid-shape" };
+  if (raw.v !== PAYLOAD_VERSION) {
+    return {
+      ok: false,
+      reason: `unsupported-version: ${describeVersion(raw.v)}`,
+    };
+  }
+  const volume = raw.volume;
+  const muted = raw.muted;
+  const audioDevice = raw.audioDevice;
+  if (typeof volume !== "number" || !Number.isFinite(volume)) {
+    return { ok: false, reason: "invalid-shape" };
+  }
+  if (typeof muted !== "boolean") {
+    return { ok: false, reason: "invalid-shape" };
+  }
+  if (typeof audioDevice !== "string") {
+    return { ok: false, reason: "invalid-shape" };
+  }
+  return {
+    ok: true,
+    value: {
+      volume: clampUnitVolume(volume),
+      muted,
+      audioDevice: normalizeAudioDevice(audioDevice),
+    },
+  };
+}
+
 /**
  * Restore read for the session lane. Precedence: scoped localStorage ->
  * scoped kv -> legacy localStorage -> legacy kv. A corrupt/unreadable entry is
@@ -266,6 +316,31 @@ export async function readPlayMode(
   return undefined;
 }
 
+export async function readAudioSettings(
+  accountId?: string,
+): Promise<StoredAudioSettings | undefined> {
+  for (const key of scopedThenLegacy(
+    PLAYER_PERSISTENCE_KEYS.audio,
+    accountId,
+  )) {
+    let raw: unknown;
+    try {
+      raw = await kvGet(key);
+    } catch (e: unknown) {
+      logCorrupt(`audio-settings-read-failed: ${errorMessage(e)}`);
+      continue;
+    }
+    if (raw === undefined || raw === null) continue;
+    const decoded = decodeAudioSettings(raw);
+    if (!decoded.ok) {
+      logCorrupt(`audio-settings-corrupt: ${decoded.reason}`);
+      continue;
+    }
+    return decoded.value;
+  }
+  return undefined;
+}
+
 /** Throws on localStorage failure — the caller owns save-failure logging. */
 export function writeSession(
   session: StoredPlayerSession,
@@ -299,6 +374,19 @@ export async function writePlayMode(
   });
 }
 
+/** Rejects on kv failure — the caller owns save-failure logging. */
+export async function writeAudioSettings(
+  settings: StoredAudioSettings,
+  accountId?: string,
+): Promise<void> {
+  await kvSet(scopedKey(PLAYER_PERSISTENCE_KEYS.audio, accountId), {
+    v: PAYLOAD_VERSION,
+    volume: clampUnitVolume(settings.volume),
+    muted: settings.muted,
+    audioDevice: normalizeAudioDevice(settings.audioDevice),
+  });
+}
+
 /**
  * Logout wipe: every scoped variant of the current (and last used) account
  * plus the legacy unscoped keys, across both storage backends. Fire-and-forget
@@ -315,12 +403,14 @@ export function clearPlayerPersistence(): void {
     PLAYER_PERSISTENCE_KEYS.session,
     PLAYER_PERSISTENCE_KEYS.queue,
     PLAYER_PERSISTENCE_KEYS.playMode,
+    PLAYER_PERSISTENCE_KEYS.audio,
   ]);
   for (const email of accounts) {
     localStorageKeys.add(`${PLAYER_PERSISTENCE_KEYS.session}::${email}`);
     kvKeys.add(`${PLAYER_PERSISTENCE_KEYS.session}::${email}`);
     kvKeys.add(`${PLAYER_PERSISTENCE_KEYS.queue}::${email}`);
     kvKeys.add(`${PLAYER_PERSISTENCE_KEYS.playMode}::${email}`);
+    kvKeys.add(`${PLAYER_PERSISTENCE_KEYS.audio}::${email}`);
   }
 
   try {

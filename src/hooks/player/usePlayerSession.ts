@@ -11,10 +11,13 @@ import {
 } from "../../utils/streamPrefetcher";
 import { captureError } from "../../utils/errorLog";
 import {
+  readAudioSettings,
   readPlayMode,
   readQueue,
   readSession,
+  writeAudioSettings,
   writeSession,
+  type StoredAudioSettings,
 } from "../../utils/playerPersistence";
 import {
   classifyPlayerError,
@@ -198,6 +201,63 @@ export function usePlayerSession(
           bootSnapshot = null;
         }
         if (isAborted()) return;
+
+        // Persisted volume/mute/device: on a cold start they seed the engine
+        // facade so the first spawn applies them. When a live engine snapshot
+        // exists (hot reload, #1) engine truth wins for volume/mute and the
+        // persisted copy is refreshed from the engine/current state.
+        let savedAudio: StoredAudioSettings | undefined;
+        try {
+          savedAudio = await readAudioSettings(accountId);
+        } catch (e: unknown) {
+          void captureError({
+            level: "warn",
+            source: PLAYER_SESSION_MODULE,
+            message: `audio-settings-read-fail: ${classifyPlayerError(e).message}`,
+          });
+        }
+        if (isAborted()) return;
+        const persistedAudio: StoredAudioSettings = savedAudio ?? {
+          volume: 1,
+          muted: false,
+          audioDevice: "auto",
+        };
+        const bootAudioDevice =
+          bootSnapshot?.audioDevice ?? persistedAudio.audioDevice;
+        // Optional on the narrow type: some test mocks omit this facade method.
+        const hydrate = (
+          audio as {
+            hydrateAudioSettings?: (
+              settings: StoredAudioSettings,
+              engineTruth: boolean,
+            ) => void;
+          }
+        ).hydrateAudioSettings;
+        hydrate?.call(
+          audio,
+          {
+            volume: persistedAudio.volume,
+            muted: persistedAudio.muted,
+            audioDevice: bootAudioDevice,
+          },
+          bootSnapshot !== null,
+        );
+        if (bootSnapshot !== null) {
+          void writeAudioSettings(
+            {
+              volume: audio.getVolume(),
+              muted: audio.isMuted(),
+              audioDevice: bootAudioDevice,
+            },
+            accountId,
+          ).catch((e: unknown) => {
+            void captureError({
+              level: "warn",
+              source: PLAYER_SESSION_MODULE,
+              message: `boot-audio-settings-save-fail: ${classifyPlayerError(e).message}`,
+            });
+          });
+        }
 
         // Scoped-key read with a one-time legacy fallback; corrupt payloads
         // are logged and skipped inside the persistence module. The account is

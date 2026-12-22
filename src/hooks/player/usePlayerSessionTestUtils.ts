@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { vi } from "vitest";
-import { get } from "../../db/kv";
+import { get, set } from "../../db/kv";
 import { getValidToken } from "../../utils/apiClient";
 import {
   getPrefetchedStreamUrl,
@@ -13,6 +13,8 @@ import type { EngineBootSnapshot } from "../../lib/mpvAudio/types";
 
 vi.mock("../../db/kv", () => ({
   get: vi.fn(),
+  set: vi.fn(() => Promise.resolve()),
+  del: vi.fn(() => Promise.resolve()),
 }));
 
 vi.mock("../../utils/apiClient", () => ({
@@ -62,6 +64,8 @@ const audioMock = vi.hoisted(() => ({
     Promise.resolve(true),
   ),
   discardBootSnapshot: vi.fn<(snapshot?: unknown) => void>(),
+  hydrateAudioSettings: vi.fn(),
+  getAudioDevice: vi.fn(() => "auto"),
 }));
 
 export { audioMock };
@@ -95,6 +99,8 @@ vi.mock("../../store/playerStore", () => ({
 
 export const mockedGet = vi.mocked(get);
 
+export const mockedKvSet = vi.mocked(set);
+
 export const mockedGetValidToken = vi.mocked(getValidToken);
 
 export const mockedGetPrefetchedStreamUrl = vi.mocked(getPrefetchedStreamUrl);
@@ -108,6 +114,8 @@ export const SESSION_STORAGE_KEY = "drplay_last_session";
 export const QUEUE_STORAGE_KEY = "drplay_queue";
 
 export const PLAYMODE_STORAGE_KEY = "drplay_playmode";
+
+export const AUDIO_STORAGE_KEY = "drplay_audio_settings";
 
 export function makeTrack(id: string, queueItemId?: string): Track {
   return {

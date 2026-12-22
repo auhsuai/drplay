@@ -274,6 +274,7 @@
     "exception_toast": "Something went wrong during playback. Check the error log in Settings.",
     "playback_failed": "Couldn't start playback. Try another file.",
     "reload_failed": "The player couldn't stop, so the app wasn't reloaded. Please try again.",
+    "audio_device_lost": "Audio device disconnected. Switching back to the default device.",
     "prev": "Previous track",
     "next": "Next track",
     "play": "Play",

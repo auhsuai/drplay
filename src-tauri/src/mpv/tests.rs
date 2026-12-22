@@ -151,6 +151,14 @@ fn observed_properties_include_seeking_with_unique_ids_and_names() {
         OBSERVED_PROPERTIES.iter().any(|&(_, name)| name == "seeking"),
         "shared observed list must include mpv's `seeking` property for seek ack"
     );
+    assert!(
+        OBSERVED_PROPERTIES.iter().any(|&(_, name)| name == "current-ao"),
+        "shared observed list must include mpv's `current-ao` property for explicit audio device loss detection"
+    );
+    assert!(
+        OBSERVED_PROPERTIES.iter().any(|&(_, name)| name == "audio-device-list"),
+        "shared observed list must include mpv's `audio-device-list` property so an unplugged explicit device disappears from the observed list"
+    );
     let mut names: Vec<&str> = OBSERVED_PROPERTIES.iter().map(|&(_, name)| name).collect();
     let total = names.len();
     names.sort_unstable();

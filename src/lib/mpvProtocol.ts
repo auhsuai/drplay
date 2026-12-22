@@ -57,6 +57,12 @@ export const MPV_PROPERTIES = {
   trackList: "track-list",
   /** Current video output driver name, or null when no VO is active. */
   currentVo: "current-vo",
+  /** Current audio output driver name, or null while no AO is active. */
+  currentAo: "current-ao",
+  /** Observed audio device list (array of `{ name, description }`). */
+  audioDeviceList: "audio-device-list",
+  /** Selected audio device name (`ok.wasapi/{guid}`) or the special `auto`. */
+  audioDevice: "audio-device",
   /** mpv boolean: true while a seek/resync is in progress (mpv manual). Drives
    *  the seek-ack completion edge so keyframe landings outside ±1s still ack. */
   seeking: "seeking",
@@ -95,7 +101,10 @@ export const MPV_PROPERTY_ARGS = {
   volume: "volume",
   pause: "pause",
   video: "video",
+  audioDevice: "audio-device",
 } as const;
+
+export const MPV_AUDIO_DEVICE = { auto: "auto" } as const;
 
 /** mpv boolean properties parse string args like command-line values. */
 export const MPV_BOOL = { yes: "yes", no: "no" } as const;
@@ -464,6 +473,11 @@ export type MpvEventCallbacks = {
   /** mpv's `current-vo` push: the live VO driver name, or null when no VO
    *  is active. Diagnostic only; optional like onVoConfigured. */
   onCurrentVo?: (currentVo: string | null) => void;
+  /** mpv's `current-ao` push: the live AO driver name, or null while no audio
+   *  output is active. Optional; drives explicit-device loss detection. */
+  onCurrentAo?: (currentAo: string | null) => void;
+  /** mpv's `audio-device-list` push narrowed to device names. Optional. */
+  onAudioDeviceList?: (deviceNames: string[]) => void;
   /** mpv's `seeking` push: true while mpv is seeking/resyncing, false once the
    *  seek completed. Optional like onVoConfigured. */
   onSeeking?: (seeking: boolean) => void;
@@ -527,6 +541,24 @@ export function dispatchPropertyEvent(
       if (typeof data === "string" || data === null) {
         cb.onCurrentVo?.(data);
       }
+      return;
+    }
+    case MPV_PROPERTIES.currentAo: {
+      // Null is a real value here: no audio output active (idle/paused/AO loss).
+      if (typeof data === "string" || data === null) {
+        cb.onCurrentAo?.(data);
+      }
+      return;
+    }
+    case MPV_PROPERTIES.audioDeviceList: {
+      if (!Array.isArray(data)) return;
+      const names: string[] = [];
+      for (const entry of data) {
+        if (!isRecord(entry)) continue;
+        const name = asString(entry["name"]);
+        if (name !== null && name !== "") names.push(name);
+      }
+      cb.onAudioDeviceList?.(names);
       return;
     }
     case MPV_PROPERTIES.seeking: {

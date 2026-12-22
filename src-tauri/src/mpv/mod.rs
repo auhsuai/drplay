@@ -57,6 +57,10 @@ use ipc::MpvIpc;
 /// (8) `seeking` is mpv's boolean seek/resync-in-progress flag; the frontend
 /// acks a seek on its true -> false edge so keyframe landings outside ±1s
 /// still settle the clock instead of waiting for the 4s failsafe.
+/// (9) `current-ao` is the live audio output driver name (null while no AO is
+/// active); the frontend uses it to detect explicit audio-device loss during
+/// active playback. (10) `audio-device-list` is observed so a selected explicit
+/// device disappearing from the OS device list can be detected as well.
 pub(crate) const OBSERVED_PROPERTIES: &[(u64, &str)] = &[
     (1, "time-pos"),
     (2, "duration"),
@@ -66,6 +70,8 @@ pub(crate) const OBSERVED_PROPERTIES: &[(u64, &str)] = &[
     (6, "vo-configured"),
     (7, "current-vo"),
     (8, "seeking"),
+    (9, "current-ao"),
+    (10, "audio-device-list"),
 ];
 
 /// Shared slot holding the running mpv instance (`None` = not spawned).

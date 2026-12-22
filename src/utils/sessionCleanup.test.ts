@@ -58,15 +58,17 @@ describe("clearSessionState", () => {
     expect(PLAYER_PERSISTENCE_KEYS.session).toBe("drplay_last_session");
     expect(PLAYER_PERSISTENCE_KEYS.queue).toBe("drplay_queue");
     expect(PLAYER_PERSISTENCE_KEYS.playMode).toBe("drplay_playmode");
+    expect(PLAYER_PERSISTENCE_KEYS.audio).toBe("drplay_audio_settings");
   });
 
-  it("calls kvDel for session, playmode and queue", () => {
+  it("calls kvDel for session, playmode, queue and audio settings", () => {
     clearSessionState();
 
-    expect(kvDelMock).toHaveBeenCalledTimes(3);
+    expect(kvDelMock).toHaveBeenCalledTimes(4);
     expect(kvDelMock).toHaveBeenCalledWith(PLAYER_PERSISTENCE_KEYS.session);
     expect(kvDelMock).toHaveBeenCalledWith(PLAYER_PERSISTENCE_KEYS.playMode);
     expect(kvDelMock).toHaveBeenCalledWith(PLAYER_PERSISTENCE_KEYS.queue);
+    expect(kvDelMock).toHaveBeenCalledWith(PLAYER_PERSISTENCE_KEYS.audio);
   });
 
   it("captures the failure via captureError when a kvDel rejects, without throwing", async () => {
@@ -101,7 +103,7 @@ describe("clearSessionState", () => {
       expect(captureErrorMock).not.toHaveBeenCalled();
     });
 
-    expect(kvDelMock).toHaveBeenCalledTimes(3);
+    expect(kvDelMock).toHaveBeenCalledTimes(4);
   });
 
   it("does not throw when localStorage.removeItem throws (SecurityError) and captures the failure", async () => {

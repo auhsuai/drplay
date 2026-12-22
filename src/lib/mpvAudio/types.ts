@@ -11,6 +11,7 @@ export interface EngineBootSnapshot {
   pausedForCache: boolean | null;
   volume: number | null;
   mute: boolean | null;
+  audioDevice: string | null;
   voConfigured: boolean | null;
   idleActive: boolean | null;
 }

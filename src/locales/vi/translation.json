@@ -274,6 +274,7 @@
     "exception_toast": "Đã xảy ra lỗi khi phát. Bạn có thể xem chi tiết trong Nhật ký lỗi ở phần Cài đặt.",
     "playback_failed": "Không phát được tệp này. Thử phát tệp khác nhé.",
     "reload_failed": "Trình phát chưa dừng được nên DrPlay không thể tải lại. Thử lại nhé.",
+    "audio_device_lost": "Thiết bị âm thanh đã ngắt kết nối. Đang chuyển về thiết bị mặc định.",
     "prev": "Bài trước",
     "next": "Bài tiếp theo",
     "play": "Phát",

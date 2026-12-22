@@ -3,7 +3,12 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import i18next from "i18next";
 import en from "../locales/en/translation.json";
 import viLocale from "../locales/vi/translation.json";
-import { PLAYER_COMMAND_IDS, commandById, shortcutFor, type PlayerCommandContext } from "./commands";
+import {
+  PLAYER_COMMAND_IDS,
+  commandById,
+  shortcutFor,
+  type PlayerCommandContext,
+} from "./commands";
 import type { AudioController } from "../lib/AudioController";
 import { cropRectFor } from "../lib/mpvControl";
 import { usePlayerStore } from "../store/playerStore";
@@ -36,7 +41,13 @@ vi.mock("../lib/AudioController", () => ({
   AudioController: { getInstance: () => audioEngineMock },
 }));
 
-import { MENU_IDS, MENU_PREFIXES, buildContextMenuModel, runMenuEntry, takeVideoMenuSnapshot } from "./menuModel";
+import {
+  MENU_IDS,
+  MENU_PREFIXES,
+  buildContextMenuModel,
+  runMenuEntry,
+  takeVideoMenuSnapshot,
+} from "./menuModel";
 import { audioTrack, track, snapshot, item, ids } from "./menuModel.testUtils";
 
 // ---------------------------------------------------------------------------
@@ -89,6 +100,7 @@ function makeCtx(): PlayerCommandContext & {
   _audio: {
     getCurrentTime: ReturnType<typeof vi.fn>;
     toggleMute: ReturnType<typeof vi.fn>;
+    setAudioDevice: ReturnType<typeof vi.fn>;
   };
 } {
   const audio = {
@@ -100,6 +112,7 @@ function makeCtx(): PlayerCommandContext & {
     getDuration: vi.fn(() => 240),
     seek: vi.fn(),
     pause: vi.fn(),
+    setAudioDevice: vi.fn(() => Promise.resolve()),
   };
   return {
     audio: audio as unknown as AudioController,
@@ -116,6 +129,7 @@ function makeCtx(): PlayerCommandContext & {
     _audio: {
       getCurrentTime: audio.getCurrentTime,
       toggleMute: audio.toggleMute,
+      setAudioDevice: audio.setAudioDevice,
     },
   };
 }
@@ -289,7 +303,7 @@ describe("runMenuEntry — track / device / chapter / speed / aspect / zoom / cr
     expect(lastCommand()).toEqual(["set_property", "secondary-sid", "no"]);
   });
 
-  it("device names survive an encode/decode roundtrip", async () => {
+  it("device names survive an encode/decode roundtrip and dispatch through the audio controller", async () => {
     const ctx = makeCtx();
     const name = 'Surround 5.1 "Test" → ✦';
     await runMenuEntry(
@@ -298,7 +312,7 @@ describe("runMenuEntry — track / device / chapter / speed / aspect / zoom / cr
       snapshot(),
     );
 
-    expect(lastCommand()).toEqual(["set_property", "audio-device", name]);
+    expect(ctx._audio.setAudioDevice).toHaveBeenCalledWith(name);
   });
 
   it("a malformed device name is rejected clearly", async () => {

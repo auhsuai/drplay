@@ -28,6 +28,23 @@ export class MpvAudioController extends MpvAudioControllerBoot {
   public isMuted(): boolean {
     return this.volumeCtrl.isMuted();
   }
+  public getAudioDevice(): string {
+    return this.volumeCtrl.getAudioDevice();
+  }
+  public setAudioDevice(name: string): Promise<void> {
+    return this.volumeCtrl.setAudioDevice(name);
+  }
+  /** Boot hydration from persisted settings (no send, no persist). */
+  public hydrateAudioSettings(
+    settings: {
+      volume: number;
+      muted: boolean;
+      audioDevice: string;
+    },
+    engineTruth: boolean,
+  ): void {
+    this.volumeCtrl.hydrateAudioSettings(settings, engineTruth);
+  }
   public getCurrentTime(): number {
     return this.currentTime;
   }
@@ -166,6 +183,9 @@ export class MpvAudioController extends MpvAudioControllerBoot {
     this.rehydrating = false;
     this.bootEpoch = null;
     this.bootProbe = null;
+    this.lastCurrentAo = null;
+    this.lastAudioDeviceNames = null;
+    this.audioDeviceFallbackAttempt = null;
     this.currentTime = 0;
     this.duration = 0;
     this.cacheRanges = [];

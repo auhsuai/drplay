@@ -10,6 +10,7 @@ import {
   dispatchMpvEvent,
   dispatchPropertyEvent,
   MPV_PROPERTIES,
+  MPV_PROPERTY_ARGS,
   MPV_VIDEO,
   VIDEO_OUTPUT_WATCHDOG_MS,
 } from "./mpvProtocol";
@@ -243,6 +244,63 @@ describe("video-output properties (audio -> video black screen)", () => {
       dispatchPropertyEvent({ name: "vo-configured", data: true }, cb);
       dispatchPropertyEvent({ name: "current-vo", data: "gpu-next" }, cb);
       dispatchPropertyEvent({ name: "video-out", data: true }, cb);
+    }).not.toThrow();
+  });
+});
+
+describe("audio device observation properties (current-ao / audio-device-list)", () => {
+  it("exposes the protocol names", () => {
+    expect(MPV_PROPERTIES.currentAo).toBe("current-ao");
+    expect(MPV_PROPERTIES.audioDeviceList).toBe("audio-device-list");
+    expect(MPV_PROPERTIES.audioDevice).toBe("audio-device");
+    expect(MPV_PROPERTY_ARGS.audioDevice).toBe("audio-device");
+  });
+
+  it("current-ao pushes route to onCurrentAo, including null; malformed pushes are dropped", () => {
+    const cb = makeCb();
+    cb.onCurrentAo = vi.fn();
+    dispatchPropertyEvent({ name: "current-ao", data: "wasapi" }, cb);
+    dispatchPropertyEvent({ name: "current-ao", data: null }, cb);
+    expect(cb.onCurrentAo).toHaveBeenNthCalledWith(1, "wasapi");
+    expect(cb.onCurrentAo).toHaveBeenNthCalledWith(2, null);
+
+    dispatchPropertyEvent({ name: "current-ao", data: 42 }, cb);
+    expect(cb.onCurrentAo).toHaveBeenCalledTimes(2);
+  });
+
+  it("audio-device-list pushes narrow to device names; malformed lists/entries are dropped", () => {
+    const cb = makeCb();
+    cb.onAudioDeviceList = vi.fn();
+    dispatchPropertyEvent(
+      {
+        name: "audio-device-list",
+        data: [
+          { name: "auto", description: "Auto" },
+          { name: "wasapi/{abc}", description: "Speakers" },
+          { description: "missing name" },
+          42,
+        ],
+      },
+      cb,
+    );
+    expect(cb.onAudioDeviceList).toHaveBeenCalledWith(["auto", "wasapi/{abc}"]);
+
+    dispatchPropertyEvent({ name: "audio-device-list", data: null }, cb);
+    dispatchPropertyEvent(
+      { name: "audio-device-list", data: "not-a-list" },
+      cb,
+    );
+    expect(cb.onAudioDeviceList).toHaveBeenCalledTimes(1);
+  });
+
+  it("a consumer without the new optional callbacks keeps working", () => {
+    const cb = makeCb();
+    expect(() => {
+      dispatchPropertyEvent({ name: "current-ao", data: "wasapi" }, cb);
+      dispatchPropertyEvent(
+        { name: "audio-device-list", data: [{ name: "auto" }] },
+        cb,
+      );
     }).not.toThrow();
   });
 });

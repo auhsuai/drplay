@@ -135,3 +135,42 @@ export function tagPayload<K extends keyof AudioEventMap>(
     ...(payload as object | undefined),
   } as AudioEventMap[K];
 }
+
+const AUDIO_DEVICE_AUTO = "auto";
+
+export interface AudioDeviceFallbackInput {
+  selectedDevice: string;
+  alreadyHandled: boolean;
+  /** Track loaded, playing, not paused and not finished. */
+  active: boolean;
+  /** mpv playback chain confirmed for this attempt (`playback-restart`). */
+  chainReady: boolean;
+  /** Latest observed audio-device-list names, or null when not yet known. */
+  deviceNames: readonly string[] | null;
+  currentAo: string | null;
+  /** Current AO before the push being evaluated (for non-null -> null). */
+  previousAo: string | null;
+}
+
+/** True only when an explicit device is demonstrably gone during active
+ *  playback: the observed device list is non-empty and no longer contains it,
+ *  or `current-ao` dropped from a live driver to null after the chain was up.
+ *  Auto devices and paused/idle/pre-startup nulls never trigger. */
+export function shouldFallbackExplicitAudioDevice(
+  input: AudioDeviceFallbackInput,
+): boolean {
+  if (input.alreadyHandled) return false;
+  const selected = input.selectedDevice.trim();
+  if (selected === "" || selected === AUDIO_DEVICE_AUTO) return false;
+  if (!input.active) return false;
+  if (
+    input.deviceNames !== null &&
+    input.deviceNames.length > 0 &&
+    !input.deviceNames.includes(selected)
+  ) {
+    return true;
+  }
+  return (
+    input.chainReady && input.currentAo === null && input.previousAo !== null
+  );
+}

@@ -1,6 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn } from "@tauri-apps/api/event";
+import i18next from "i18next";
 import type { Track } from "../../types";
+import type { StoredAudioSettings } from "../../utils/playerPersistence";
+import { showErrorToast } from "../../utils/simpleToast";
 import type { AudioEventMap } from "../audioNativeEvents";
 import {
   describeError,
@@ -27,7 +30,13 @@ import type {
   VideoOutputWatchdogArmed,
 } from "./types";
 import { VolumeController } from "./volume";
+import { shouldFallbackExplicitAudioDevice } from "./derive";
 import { TimeInterpolator } from "../timeInterpolator";
+
+export interface MpvAudioControllerOptions {
+  /** Persistence hook for user-driven audio setting changes. */
+  onAudioSettingsChanged?: (settings: StoredAudioSettings) => void;
+}
 
 /** MpvEngine base: owns state fields and builds the collaborator chain. */
 export abstract class MpvAudioControllerBase {
@@ -115,6 +124,13 @@ export abstract class MpvAudioControllerBase {
   /** Last `current-vo` push (diagnostic only — the watchdog decides on
    *  `vo-configured`, this only names the driver in its log line). */
   protected lastCurrentVo: string | null = null;
+  /** Last `current-ao` push (null = no audio output active). */
+  protected lastCurrentAo: string | null = null;
+  /** Latest observed audio-device-list names, or null before the first push. */
+  protected lastAudioDeviceNames: string[] | null = null;
+  /** Load attempt whose device-loss fallback already fired; a same-attempt
+   *  end-file error belongs to that loss and must not classify as format_error. */
+  protected audioDeviceFallbackAttempt: number | null = null;
   /** Last REAL time-pos (property pushes + watchdog backfill only — the
    *  interpolator's synthetic clock never writes here, so a value > 0 is
    *  proof audio bytes are actually flowing). */
@@ -179,7 +195,7 @@ export abstract class MpvAudioControllerBase {
    * dispatches into it. Field order used to encode that chain implicitly;
    * this constructor states it in one place.
    */
-  constructor() {
+  constructor(options: MpvAudioControllerOptions = {}) {
     this.playbackTimers = new PlaybackTimers();
     this.buffering = new BufferingTracker((isBuffering) => {
       this.emit("buffering", { isBuffering });
@@ -276,7 +292,50 @@ export abstract class MpvAudioControllerBase {
     this.volumeCtrl = new VolumeController({
       isEngineStarted: () => this.session.isStarted,
       sendCommand: (cmd) => this.sendCommand(cmd),
+      onSettingsChanged: options.onAudioSettingsChanged,
     });
+  }
+
+  /** Explicit audio device loss observation (mpv `current-ao` / device list).
+   *  Only triggers during active playback of an explicit non-auto device. */
+  protected noteCurrentAo(currentAo: string | null): void {
+    const previousAo = this.lastCurrentAo;
+    this.lastCurrentAo = currentAo;
+    if (this.shouldFallbackAudioDevice(previousAo)) {
+      this.triggerAudioDeviceFallback("current-ao-null");
+    }
+  }
+
+  protected noteAudioDeviceList(deviceNames: string[]): void {
+    this.lastAudioDeviceNames = deviceNames;
+    if (this.shouldFallbackAudioDevice(this.lastCurrentAo)) {
+      this.triggerAudioDeviceFallback("audio-device-list-missing");
+    }
+  }
+
+  private shouldFallbackAudioDevice(previousAo: string | null): boolean {
+    return shouldFallbackExplicitAudioDevice({
+      selectedDevice: this.volumeCtrl.getAudioDevice(),
+      alreadyHandled: this.volumeCtrl.isAudioDeviceFallbackHandled(),
+      active:
+        this.currentTrackId !== null &&
+        !this.playbackFinished &&
+        this.playing &&
+        !this.paused,
+      chainReady: this.chainReady,
+      deviceNames: this.lastAudioDeviceNames,
+      currentAo: this.lastCurrentAo,
+      previousAo,
+    });
+  }
+
+  private triggerAudioDeviceFallback(reason: string): void {
+    if (!this.volumeCtrl.fallbackAudioDeviceToAuto()) return;
+    this.audioDeviceFallbackAttempt = this.loadAttemptSeq;
+    logWarn(
+      `audio-device-lost: explicit device unavailable (${reason}); reset to auto`,
+    );
+    showErrorToast(i18next.t("player.audio_device_lost"));
   }
 
   /** Read-only observability bridge: the epoch/conn state lives in the

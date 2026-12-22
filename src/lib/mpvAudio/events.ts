@@ -208,6 +208,28 @@ export abstract class MpvAudioControllerEvents extends MpvAudioControllerBase {
         // mpv may report end-file while going down — never auto-advance or
         // surface an error for it.
         if (this.reloadInProgress) return;
+        // Explicit device loss can surface as an end-file error for the same
+        // attempt after the auto fallback already fired: that is a device
+        // failure, not a format failure — never mark broken / auto-advance.
+        if (
+          outcome === "error" &&
+          this.audioDeviceFallbackAttempt === this.loadAttemptSeq &&
+          !this.volumeCtrl.isExplicitAudioDevice()
+        ) {
+          logWarn(
+            "end-file-error-suppressed: audio device loss fallback active for this attempt",
+          );
+          this.lastProxyError = null;
+          this.playbackFinished = true;
+          this.playing = false;
+          this.clearLoadDeadline();
+          this.clearVideoOutputWatchdog();
+          this.interpolator.reset();
+          this.buffering.settle();
+          this.watchdog.stop();
+          this.reconciler.stop();
+          return;
+        }
         // Why (F2): the proxy error is consumed by THIS terminal event — it
         // must not misattribute a later end-file on the same track.
         const proxyStatus = this.proxyStatusForCurrentStream();
@@ -284,6 +306,12 @@ export abstract class MpvAudioControllerEvents extends MpvAudioControllerBase {
       },
       onCurrentVo: (currentVo) => {
         this.lastCurrentVo = currentVo;
+      },
+      onCurrentAo: (currentAo) => {
+        this.noteCurrentAo(currentAo);
+      },
+      onAudioDeviceList: (deviceNames) => {
+        this.noteAudioDeviceList(deviceNames);
       },
       onSeeking: (seeking) => {
         this.seekAck.noteSeeking(seeking);

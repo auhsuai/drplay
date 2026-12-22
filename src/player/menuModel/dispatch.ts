@@ -10,7 +10,6 @@ import {
   setAbLoopA,
   setAbLoopB,
   setAspectOverride,
-  setAudioDevice,
   setAudioTrack,
   setChapter,
   setCrop,
@@ -268,7 +267,9 @@ export async function runMenuEntry(
     return;
   }
   if (id.startsWith(MENU_PREFIXES.device)) {
-    await setAudioDevice(
+    // Route through the audio facade so the selection is persisted, stored in
+    // the engine facade (re-arming device-loss fallback), and set on mpv.
+    await ctx.audio.setAudioDevice(
       decodeSegment(
         id.slice(MENU_PREFIXES.device.length),
         AUDIO_DEVICE_NAME_CONTEXT,

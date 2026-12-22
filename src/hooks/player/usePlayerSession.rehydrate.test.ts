@@ -7,6 +7,8 @@ import {
   SESSION_STORAGE_KEY,
   QUEUE_STORAGE_KEY,
   PLAYMODE_STORAGE_KEY,
+  AUDIO_STORAGE_KEY,
+  mockedKvSet,
   makeTrack,
   makeHook,
 } from "./usePlayerSessionTestUtils";
@@ -28,6 +30,7 @@ const snapshotBase = {
   mute: false,
   voConfigured: false,
   idleActive: false,
+  audioDevice: "auto",
 };
 
 function setStoreState(setIsPlaying = vi.fn()) {
@@ -60,6 +63,9 @@ beforeEach(() => {
   audioMock.discardBootSnapshot.mockReset();
   audioMock.getVolume.mockReset().mockReturnValue(1);
   audioMock.isMuted.mockReset().mockReturnValue(false);
+  audioMock.hydrateAudioSettings.mockReset();
+  audioMock.getAudioDevice.mockReset().mockReturnValue("auto");
+  mockedKvSet.mockClear();
   audioMock.getCurrentTime.mockReset().mockReturnValue(0);
   audioMock.getDuration.mockReset().mockReturnValue(0);
   audioMock.getCurrentTrackId.mockReset().mockReturnValue("t1");
@@ -215,5 +221,76 @@ describe("usePlayerSession boot rehydrate (owner contract: stop/pause on reload)
     expect(audioMock.discardBootSnapshot).not.toHaveBeenCalled();
     expect(setCurrentTrack).toHaveBeenCalledTimes(1);
     expect(consumeRestoreResume("tSaved")).toBe(12);
+  });
+
+  it("cold start hydrates persisted volume/mute/audio device and does not write it back", async () => {
+    const persisted = {
+      v: 2,
+      volume: 0.25,
+      muted: true,
+      audioDevice: "wasapi/{persisted}",
+    };
+    mockedGet.mockImplementation((key: string) =>
+      key === AUDIO_STORAGE_KEY
+        ? Promise.resolve(persisted)
+        : Promise.resolve(undefined),
+    );
+
+    makeHook();
+    await settle();
+
+    expect(audioMock.hydrateAudioSettings).toHaveBeenCalledWith(
+      {
+        volume: 0.25,
+        muted: true,
+        audioDevice: "wasapi/{persisted}",
+      },
+      false,
+    );
+    expect(mockedKvSet).not.toHaveBeenCalled();
+  });
+
+  it("live engine snapshot wins for volume/mute and updates persisted values consistently", async () => {
+    const liveTrack = makeTrack("tLive", "qLive");
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ track: liveTrack, time: 10, duration: 100 }),
+    );
+    mockedGet.mockImplementation((key: string) =>
+      key === AUDIO_STORAGE_KEY
+        ? Promise.resolve({
+            v: 2,
+            volume: 0.2,
+            muted: true,
+            audioDevice: "wasapi/{persisted}",
+          })
+        : Promise.resolve(undefined),
+    );
+    audioMock.probeAndSuspendEngineForBoot.mockResolvedValue({
+      ...snapshotBase,
+      volume: 40,
+      mute: false,
+      audioDevice: "wasapi/{live}",
+    });
+    audioMock.getVolume.mockReturnValue(0.4);
+    audioMock.isMuted.mockReturnValue(false);
+
+    makeHook();
+    await settle();
+
+    expect(audioMock.hydrateAudioSettings).toHaveBeenCalledWith(
+      {
+        volume: 0.2,
+        muted: true,
+        audioDevice: "wasapi/{live}",
+      },
+      true,
+    );
+    expect(mockedKvSet).toHaveBeenCalledWith(AUDIO_STORAGE_KEY, {
+      v: 2,
+      volume: 0.4,
+      muted: false,
+      audioDevice: "wasapi/{live}",
+    });
   });
 });

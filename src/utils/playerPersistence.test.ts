@@ -23,9 +23,11 @@ import { captureError } from "./errorLog";
 import {
   PLAYER_PERSISTENCE_KEYS,
   clearPlayerPersistence,
+  readAudioSettings,
   readPlayMode,
   readQueue,
   readSession,
+  writeAudioSettings,
   writePlayMode,
   writeQueue,
   writeSession,
@@ -37,6 +39,7 @@ import type { Track } from "../types";
 const SESSION_KEY = PLAYER_PERSISTENCE_KEYS.session;
 const QUEUE_KEY = PLAYER_PERSISTENCE_KEYS.queue;
 const PLAY_MODE_KEY = PLAYER_PERSISTENCE_KEYS.playMode;
+const AUDIO_KEY = PLAYER_PERSISTENCE_KEYS.audio;
 
 const ALICE = "alice@example.com";
 const BOB = "bob@example.com";
@@ -461,6 +464,183 @@ describe("playerPersistence account isolation (e)", () => {
     expect((await readQueue())?.map((t) => t.id)).toEqual(["a-track"]);
     expect(await readPlayMode()).toBe("shuffle");
     expect(captureErrorMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("playerPersistence audio settings (volume/muted/audioDevice)", () => {
+  it("round-trips account-scoped audio settings with the v2 envelope and clamps volume", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    const settings = {
+      volume: 0.35,
+      muted: true,
+      audioDevice: "wasapi/{abc}",
+    };
+    await writeAudioSettings(settings);
+    expect(kvStore.get(`${AUDIO_KEY}::${ALICE}`)).toEqual({
+      v: 2,
+      ...settings,
+    });
+    expect(await readAudioSettings()).toEqual(settings);
+    expect(captureErrorMock).not.toHaveBeenCalled();
+
+    await writeAudioSettings({
+      volume: 7,
+      muted: false,
+      audioDevice: "auto",
+    });
+    await writeAudioSettings({
+      volume: -3,
+      muted: false,
+      audioDevice: "auto",
+    });
+    expect(kvStore.get(`${AUDIO_KEY}::${ALICE}`)).toEqual({
+      v: 2,
+      volume: 0,
+      muted: false,
+      audioDevice: "auto",
+    });
+  });
+
+  it("clamps an out-of-range persisted volume on read and falls back to auto for a blank device", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    kvStore.set(`${AUDIO_KEY}::${ALICE}`, {
+      v: 2,
+      volume: 2.5,
+      muted: true,
+      audioDevice: "   ",
+    });
+    expect(await readAudioSettings()).toEqual({
+      volume: 1,
+      muted: true,
+      audioDevice: "auto",
+    });
+    kvStore.set(`${AUDIO_KEY}::${ALICE}`, {
+      v: 2,
+      volume: -2,
+      muted: false,
+      audioDevice: "auto",
+    });
+    expect(await readAudioSettings()).toEqual({
+      volume: 0,
+      muted: false,
+      audioDevice: "auto",
+    });
+  });
+
+  it("logs corrupt payloads (unsupported version / wrong shape) and falls back to the legacy key", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    kvStore.set(`${AUDIO_KEY}::${ALICE}`, {
+      v: 3,
+      volume: 0.5,
+      muted: false,
+      audioDevice: "auto",
+    });
+    kvStore.set(AUDIO_KEY, {
+      v: 2,
+      volume: 0.25,
+      muted: false,
+      audioDevice: "auto",
+    });
+    expect(await readAudioSettings()).toEqual({
+      volume: 0.25,
+      muted: false,
+      audioDevice: "auto",
+    });
+    expect(captureErrorMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        source: "playerPersistence",
+        message: expect.stringContaining(
+          "audio-settings-corrupt",
+        ) as unknown as string,
+      }),
+    );
+
+    captureErrorMock.mockClear();
+    kvStore.set(`${AUDIO_KEY}::${ALICE}`, {
+      v: 2,
+      volume: "loud",
+      muted: false,
+      audioDevice: "auto",
+    });
+    expect(await readAudioSettings()).toEqual({
+      volume: 0.25,
+      muted: false,
+      audioDevice: "auto",
+    });
+    expect(captureErrorMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "playerPersistence",
+        message: expect.stringContaining(
+          "audio-settings-corrupt",
+        ) as unknown as string,
+      }),
+    );
+  });
+
+  it("logs a storage read failure and falls back to undefined instead of throwing", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    const { get } = await import("../db/kv");
+    const getMock = vi.mocked(get);
+    const original = getMock.getMockImplementation();
+    getMock.mockRejectedValue(new Error("idb unavailable"));
+    try {
+      await expect(readAudioSettings()).resolves.toBeUndefined();
+      expect(captureErrorMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          level: "warn",
+          source: "playerPersistence",
+          message: expect.stringContaining(
+            "audio-settings-read-failed",
+          ) as unknown as string,
+        }),
+      );
+    } finally {
+      if (original) getMock.mockImplementation(original);
+      else getMock.mockReset();
+    }
+  });
+
+  it("is isolated per account and wiped by clearPlayerPersistence", async () => {
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    await writeAudioSettings({
+      volume: 0.4,
+      muted: false,
+      audioDevice: "wasapi/{a}",
+    });
+
+    localStorage.setItem(USER_EMAIL_KEY, BOB);
+    expect(await readAudioSettings()).toBeUndefined();
+    await writeAudioSettings({
+      volume: 0.8,
+      muted: true,
+      audioDevice: "auto",
+    });
+    expect(await readAudioSettings()).toEqual({
+      volume: 0.8,
+      muted: true,
+      audioDevice: "auto",
+    });
+
+    localStorage.setItem(USER_EMAIL_KEY, ALICE);
+    expect(await readAudioSettings()).toEqual({
+      volume: 0.4,
+      muted: false,
+      audioDevice: "wasapi/{a}",
+    });
+
+    // Legacy residue from a pre-scope install is wiped too when clearing.
+    kvStore.set(AUDIO_KEY, {
+      v: 2,
+      volume: 0.1,
+      muted: false,
+      audioDevice: "auto",
+    });
+    clearPlayerPersistence();
+    await vi.waitFor(() => {
+      expect(kvStore.has(`${AUDIO_KEY}::${ALICE}`)).toBe(false);
+      expect(kvStore.has(AUDIO_KEY)).toBe(false);
+    });
   });
 });
 

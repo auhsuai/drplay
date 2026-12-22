@@ -24,6 +24,7 @@ const BOOT_PROPERTIES = [
   MPV_PROPERTIES.pausedForCache,
   MPV_PROPERTIES.volume,
   MPV_PROPERTIES.mute,
+  MPV_PROPERTIES.audioDevice,
   MPV_PROPERTIES.voConfigured,
   MPV_PROPERTIES.idleActive,
 ] as const;
@@ -103,6 +104,7 @@ export class MpvAudioControllerBoot extends MpvAudioControllerWatchdogs {
     // Volume/mute are engine truth even if the active track later turns out
     // unmappable or idle: seed them now so a later spawn never jumps to 100%.
     this.volumeCtrl.seedFromEngine(snapshot.volume, snapshot.mute);
+    this.volumeCtrl.seedAudioDevice(snapshot.audioDevice);
     return snapshot;
   }
 
@@ -136,6 +138,7 @@ export class MpvAudioControllerBoot extends MpvAudioControllerWatchdogs {
       pausedForCache: asBoolean(values.get(MPV_PROPERTIES.pausedForCache)),
       volume: asNumber(values.get(MPV_PROPERTIES.volume)),
       mute: asBoolean(values.get(MPV_PROPERTIES.mute)),
+      audioDevice: asString(values.get(MPV_PROPERTIES.audioDevice)),
       voConfigured: asBoolean(values.get(MPV_PROPERTIES.voConfigured)),
       idleActive: asBoolean(values.get(MPV_PROPERTIES.idleActive)),
     };
@@ -194,6 +197,7 @@ export class MpvAudioControllerBoot extends MpvAudioControllerWatchdogs {
     this.clearVideoOutputWatchdog();
     this.loadRestarts = 0;
     this.volumeCtrl.seedFromEngine(snapshot.volume, snapshot.mute);
+    this.volumeCtrl.seedAudioDevice(snapshot.audioDevice);
     this.rehydrating = false;
     this.bootEpoch = null;
     this.bootProbe = null;
@@ -209,6 +213,7 @@ export class MpvAudioControllerBoot extends MpvAudioControllerWatchdogs {
     this.cleanupBootListeners();
     if (snapshot !== null && snapshot !== undefined) {
       this.volumeCtrl.seedFromEngine(snapshot.volume, snapshot.mute);
+      this.volumeCtrl.seedAudioDevice(snapshot.audioDevice);
     }
   }
 
