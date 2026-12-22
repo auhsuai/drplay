@@ -9,23 +9,17 @@ export type {
   FilterSearchInputController,
 } from "./types";
 import {
-  applySuggestion,
   countFilterConditionTokens,
   getSuggestions,
-  removeChip,
 } from "../../../../search/filters";
-import { spanTouchesFilterError, templateText } from "../filterErrorDisplay";
+import { templateText } from "../filterErrorDisplay";
 import { useBlockedFieldNotice } from "../useBlockedFieldNotice";
 import {
-  applyErrorSuggestion,
   commitEditorInput,
   serializeEditorQuery,
   splitEditorQuery,
 } from "../../../../search/filters/editor";
-import type {
-  FilterSuggestion,
-  SuggestionResult,
-} from "../../../../search/filters";
+import type { SuggestionResult } from "../../../../search/filters";
 import { useClickOutside } from "../../../../hooks/useClickOutside";
 import {
   buildErrorKey,
@@ -35,6 +29,7 @@ import {
 import { useChipPanel } from "./useChipPanel";
 import { useMirrorSync } from "./useMirrorSync";
 import { usePendingSelection } from "./usePendingSelection";
+import { useSearchActions } from "./useSearchActions";
 
 const EMPTY_SUGGESTIONS: SuggestionResult = {
   suggestions: [],
@@ -169,156 +164,28 @@ export function useFilterSearchInput({
     }
   };
 
-  const acceptSuggestion = useCallback(
-    (suggestion: FilterSuggestion) => {
-      // A suggestion is allowed during an error only when it edits the
-      // errored token itself; picking a new field/value is blocked.
-      if (
-        errors.length > 0 &&
-        !spanTouchesFilterError(
-          suggestionsResult.replaceStart,
-          suggestionsResult.replaceEnd,
-          errors,
-        )
-      ) {
-        notifyBlocked();
-        return;
-      }
-      const applied = applySuggestion(inputText, suggestionsResult, suggestion);
-      if (suggestion.kind === "value") {
-        const committed = commitEditorInput(chips, applied.value, language);
-        if (committed.chips.length > chips.length) {
-          const nextQuery = serializeEditorQuery(
-            committed.chips,
-            committed.inputText,
-          );
-          rememberSelection(committed.inputText.length);
-          onSearchChange(nextQuery);
-          setSuggestionsEnabled(true);
-          setDismissed(false);
-          setActiveIndex(0);
-          searchInputRef.current?.focus();
-          return;
-        }
-      }
-      const nextQuery = serializeEditorQuery(chips, applied.value);
-      rememberSelection(applied.cursorPos);
-      onSearchChange(nextQuery);
-      setSuggestionsEnabled(true);
-      setDismissed(false);
-      setActiveIndex(0);
-      searchInputRef.current?.focus();
-    },
-    [
-      chips,
-      errors,
-      inputText,
-      language,
-      notifyBlocked,
-      onSearchChange,
-      rememberSelection,
-      searchInputRef,
-      suggestionsResult,
-    ],
-  );
-
-  const removeChipById = useCallback(
-    (id: string) => {
-      const remaining = removeChip(chips, id);
-      const nextQuery = serializeEditorQuery(remaining, inputText);
-      rememberSelection(inputText.length);
-      onSearchChange(nextQuery);
-      setSuggestionsEnabled(true);
-      setDismissed(false);
-      setActiveIndex(0);
-      searchInputRef.current?.focus();
-    },
-    [chips, inputText, onSearchChange, rememberSelection, searchInputRef],
-  );
-
-  const editChipById = useCallback(
-    (id: string) => {
-      const chip = chips.find((candidate) => candidate.id === id);
-      if (chip === undefined) return;
-      const remaining = removeChip(chips, id);
-      const nextInput =
-        inputText === ""
-          ? chip.text
-          : `${inputText}${/\s$/.test(inputText) ? "" : " "}${chip.text}`;
-      const nextQuery = serializeEditorQuery(remaining, nextInput);
-      rememberSelection(nextInput.length);
-      onSearchChange(nextQuery);
-      setSuggestionsEnabled(true);
-      setDismissed(false);
-      setActiveIndex(0);
-      searchInputRef.current?.focus();
-    },
-    [chips, inputText, onSearchChange, rememberSelection, searchInputRef],
-  );
-
-  const clearSearch = useCallback(() => {
-    rememberSelection(0);
-    onSearchChange("");
-    setSuggestionsEnabled(false);
-    setDismissed(false);
-    setActiveIndex(0);
-  }, [onSearchChange, rememberSelection]);
-
-  const dismissSuggestions = useCallback(() => {
-    setDismissed(true);
-    setSuggestionsEnabled(false);
-  }, []);
-
-  const commitCurrentInput = useCallback((): boolean => {
-    const committed = commitEditorInput(chips, inputText, language);
-    if (committed.chips.length === chips.length) return false;
-    if (errors.length > 0) {
-      notifyBlocked();
-      return false;
-    }
-    rememberSelection(committed.inputText.length);
-    const nextQuery = serializeEditorQuery(
-      committed.chips,
-      committed.inputText,
-    );
-    onSearchChange(nextQuery);
-    setSuggestionsEnabled(true);
-    setDismissed(false);
-    setActiveIndex(0);
-    searchInputRef.current?.focus();
-    return true;
-  }, [
+  const {
+    acceptSuggestion,
+    removeChipById,
+    editChipById,
+    clearSearch,
+    dismissSuggestions,
+    commitCurrentInput,
+    applyFirstErrorSuggestion,
+  } = useSearchActions({
     chips,
     errors,
     inputText,
     language,
+    suggestionsResult,
     notifyBlocked,
     onSearchChange,
     rememberSelection,
     searchInputRef,
-  ]);
-
-  const applyFirstErrorSuggestion = useCallback((): boolean => {
-    const error = errors.find((candidate) => candidate.suggestion !== null);
-    if (error === undefined) return false;
-    const applied = applyErrorSuggestion(inputText, error);
-    if (applied === null) return false;
-    rememberSelection(applied.cursorPos);
-    const nextQuery = serializeEditorQuery(chips, applied.value);
-    onSearchChange(nextQuery);
-    setSuggestionsEnabled(true);
-    setDismissed(false);
-    setActiveIndex(0);
-    searchInputRef.current?.focus();
-    return true;
-  }, [
-    chips,
-    errors,
-    inputText,
-    onSearchChange,
-    rememberSelection,
-    searchInputRef,
-  ]);
+    setSuggestionsEnabled,
+    setDismissed,
+    setActiveIndex,
+  });
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (
