@@ -68,6 +68,9 @@ export abstract class MpvAudioControllerEvents extends MpvAudioControllerBase {
       logWarn("stream-proxy-error payload malformed (skipped)");
       return;
     }
+    // Why (F2): end-file already settled this stream's failure; a proxy error
+    // arriving after it is late and must not classify a later end-file.
+    if (this.playbackFinished) return;
     this.lastProxyError = parsed;
   }
 
@@ -193,6 +196,9 @@ export abstract class MpvAudioControllerEvents extends MpvAudioControllerBase {
         // Why (RC4/RC5): mpv's playback chain is UP for this attempt — the
         // only proof that playback really started. It dismisses the startup
         // loader (nothing else may) and arms the time-pos watchdog.
+        // Why (F2): a transient proxy error (e.g. a seek fetch mpv recovered
+        // from) belongs to the past chain, not to a later end-file.
+        this.lastProxyError = null;
         this.chainReady = true;
         this.buffering.onPlaybackStart();
         this.watchdog.start();
@@ -202,6 +208,10 @@ export abstract class MpvAudioControllerEvents extends MpvAudioControllerBase {
         // mpv may report end-file while going down — never auto-advance or
         // surface an error for it.
         if (this.reloadInProgress) return;
+        // Why (F2): the proxy error is consumed by THIS terminal event — it
+        // must not misattribute a later end-file on the same track.
+        const proxyStatus = this.proxyStatusForCurrentStream();
+        this.lastProxyError = null;
         this.playbackFinished = true;
         this.playing = false;
         this.clearLoadDeadline();
@@ -216,7 +226,6 @@ export abstract class MpvAudioControllerEvents extends MpvAudioControllerBase {
           this.emit("ended", undefined);
           return;
         }
-        const proxyStatus = this.proxyStatusForCurrentStream();
         if (classifyEndFileError(mpvError, proxyStatus) === "network") {
           // Why (R02-1): a transport failure is retryable — do NOT mark the
           // track broken and do NOT auto-advance (same surface as a failed

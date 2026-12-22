@@ -5,16 +5,20 @@
 
 use std::time::Duration;
 
-use super::types::ProxyContext;
+use rand::Rng;
+
+use super::types::{ProxyContext, RetryPolicy};
 use crate::drive_resource_key::DRIVE_RESOURCE_KEYS_HEADER;
 
 /// Redirect hops we are willing to follow manually before giving up (502).
 const MAX_REDIRECTS: usize = 5;
-/// Backoff before each status retry: ~250ms, then ~1s. No jitter: a single
-/// local player does not herd, and fixed delays keep the fixture exact.
-const STATUS_RETRY_BACKOFFS: [Duration; 2] = [Duration::from_millis(250), Duration::from_secs(1)];
 /// Retries after the initial attempt for a retryable status (3 requests max).
-const MAX_STATUS_RETRIES: usize = STATUS_RETRY_BACKOFFS.len();
+const MAX_STATUS_RETRIES: usize = 2;
+/// Jitter span added to each base backoff: ±20% (so 1s → 0.8..1.2s).
+const JITTER_PER_MILLE: u64 = 200;
+/// Statuses whose numeric `Retry-After` header is honored (capped at the
+/// policy ceiling): rate-limit and service-unavailable.
+const RETRY_AFTER_STATUSES: [u16; 2] = [429, 503];
 
 /// The upstream URL carries only the file id and `alt=media`: a link-shared
 /// file's resourceKey travels on `X-Goog-Drive-Resource-Keys` (see
@@ -111,11 +115,21 @@ pub(super) async fn fetch_upstream(
                 // through; the sink sees exactly this status, once.
                 break sent;
             }
-            log::warn!(
-                "[stream-proxy] upstream returned {} — retrying in {:?} (retry {}/{})",
-                sent.status().as_u16(), STATUS_RETRY_BACKOFFS[attempt], attempt + 1, MAX_STATUS_RETRIES
+            let status = sent.status().as_u16();
+            // Bounded ±20% jitter so retries do not land in lockstep.
+            let jitter_permille: u64 = rand::thread_rng().gen_range(0..=1000);
+            let delay = retry_delay(
+                context.retry,
+                attempt,
+                status,
+                parse_retry_after(sent.headers()),
+                jitter_permille,
             );
-            tokio::time::sleep(STATUS_RETRY_BACKOFFS[attempt]).await;
+            log::warn!(
+                "[stream-proxy] upstream returned {status} — retrying in {delay:?} (retry {}/{MAX_STATUS_RETRIES})",
+                attempt + 1
+            );
+            tokio::time::sleep(delay).await;
             attempt += 1;
         };
         if sent.status().is_redirection() {
@@ -180,9 +194,41 @@ pub(crate) fn plan_redirect_hop(base: &url::Url, target: &url::Url) -> Result<Ho
     }
 }
 
+/// Numeric `Retry-After` (delta-seconds) from upstream response headers.
+/// Non-numeric values (e.g. HTTP-date) yield `None` so the caller falls back
+/// to its own bounded backoff.
+pub(super) fn parse_retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let value = headers.get(reqwest::header::RETRY_AFTER)?.to_str().ok()?;
+    let seconds: u64 = value.trim().parse().ok()?;
+    Some(Duration::from_secs(seconds))
+}
+
+/// Delay before retry `attempt` (0-based): a numeric `Retry-After` capped at
+/// the policy ceiling for 429/503, otherwise the base backoff scaled by a
+/// bounded ±20% jitter (`jitter_permille` ∈ 0..=1000; 500 = no shift).
+pub(super) fn retry_delay(
+    policy: RetryPolicy,
+    attempt: usize,
+    status: u16,
+    retry_after: Option<Duration>,
+    jitter_permille: u64,
+) -> Duration {
+    if RETRY_AFTER_STATUSES.contains(&status) {
+        if let Some(after) = retry_after {
+            return after.min(policy.retry_after_cap);
+        }
+    }
+    let base = policy.backoffs[attempt.min(policy.backoffs.len() - 1)];
+    let jitter = jitter_permille.min(1000);
+    let factor_permille = (1000 - JITTER_PER_MILLE) + (2 * JITTER_PER_MILLE * jitter) / 1000;
+    let millis = (base.as_millis() as u64).saturating_mul(factor_permille) / 1000;
+    Duration::from_millis(millis)
+}
+
 /// Statuses worth re-requesting: 429 (Google documents exponential backoff)
-/// and the 5xx family. 403 is deliberately absent — quota/denial cases need a
-/// body peek (out of scope) and permanent denials must not be retried.
+/// and the 5xx family. 403 is deliberately absent — permanent denials must
+/// not be retried (the frontend still classifies a 403 end-file as a retryable
+/// network failure, so Drive quota 403 surfaces retry instead of broken).
 fn is_retryable_status(status: reqwest::StatusCode) -> bool {
     matches!(status.as_u16(), 429 | 500 | 502 | 503 | 504)
 }

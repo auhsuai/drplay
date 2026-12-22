@@ -166,8 +166,11 @@ describe("classifyEndFileError (R05: proxy status is the primary source)", () =>
     expect(classifyEndFileError(null, 499)).toBe("network");
   });
 
-  it("proxy 4xx (locked/quota/forbidden/not found) stays format (storm guard)", () => {
-    expect(classifyEndFileError("loading failed", 403)).toBe("format");
+  it("proxy 403 (Drive quota/rate limit) is retryable network, not format (F3)", () => {
+    expect(classifyEndFileError("loading failed", 403)).toBe("network");
+  });
+
+  it("proxy 4xx other than 403 (not found/gone/bad request) stays format (storm guard)", () => {
     expect(classifyEndFileError("unrecognized file format", 404)).toBe(
       "format",
     );
@@ -191,7 +194,7 @@ describe("classifyEndFileError (R05: proxy status is the primary source)", () =>
   it("no proxy data: the transport regex stays as a weak fallback only", () => {
     expect(classifyEndFileError("Connection reset by peer")).toBe("network");
     expect(classifyEndFileError("connection timed out")).toBe("network");
-    expect(classifyEndFileError("http error 403")).toBe("format");
+    expect(classifyEndFileError("http error 403")).toBe("network");
   });
 });
 

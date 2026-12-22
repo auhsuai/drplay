@@ -227,14 +227,52 @@ describe("MpvAudioController — end-file error kind + engine closed (R02-1/R02-
     expect(emitted("ended")).toEqual([]);
   });
 
-  it("proxy 403 (Drive locked/quota) keeps format_error + ended (storm guard)", () => {
+  it("proxy 403 (Drive quota/rate limit) -> network_interrupted, no ended (F3)", () => {
     fireProxyError("A", 403);
+    fireMpvEvent("end-file", "error", "loading failed");
+
+    expect(emitted("error")).toEqual([
+      expect.objectContaining({ code: "network_interrupted" }),
+    ]);
+    expect(emitted("ended")).toEqual([]);
+  });
+
+  it("F2: playback-restart clears a transient proxy error so a later format fail stays format", () => {
+    fireProxyError("A", 503);
+    fireMpvEvent("playback-restart");
     fireMpvEvent("end-file", "error", "loading failed");
 
     expect(emitted("error")).toEqual([
       expect.objectContaining({ code: "format_error" }),
     ]);
     expect(emitted("ended")).toEqual([{ trackId: "A", attempt: 1 }]);
+  });
+
+  it("F2: proxy error is consumed by one end-file and cannot misclassify a later end-file", () => {
+    fireProxyError("A", 503);
+    fireMpvEvent("end-file", "error", "loading failed");
+    fireMpvEvent("end-file", "error", "loading failed");
+
+    expect(emitted("error")).toEqual([
+      expect.objectContaining({ code: "network_interrupted" }),
+      expect.objectContaining({ code: "format_error" }),
+    ]);
+    expect(emitted("ended")).toEqual([{ trackId: "A", attempt: 1 }]);
+  });
+
+  it("F2: a late proxy error arriving after end-file is ignored for the next end-file", () => {
+    fireMpvEvent("end-file", "error", "loading failed");
+    fireProxyError("A", 503);
+    fireMpvEvent("end-file", "error", "loading failed");
+
+    expect(emitted("error")).toEqual([
+      expect.objectContaining({ code: "format_error" }),
+      expect.objectContaining({ code: "format_error" }),
+    ]);
+    expect(emitted("ended")).toEqual([
+      { trackId: "A", attempt: 1 },
+      { trackId: "A", attempt: 1 },
+    ]);
   });
 
   it("no proxy event + mpv's short string falls back to the format default (parity)", () => {

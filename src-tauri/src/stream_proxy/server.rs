@@ -21,6 +21,7 @@ use hyper_util::rt::TokioIo;
 use super::response::{message_response, stream_response};
 use super::timing::{self, SharedTiming, TimingEnd, TimingRecord};
 use super::types::{ProxyBody, ProxyContext, TelegramStreamSource};
+pub(super) use super::types::RetryPolicy;
 use super::upstream::{build_upstream_url, fetch_upstream, is_valid_file_id};
 use super::TokenSource;
 use crate::drive_resource_key::{
@@ -60,6 +61,29 @@ pub(crate) fn spawn_proxy(
     )
 }
 
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_proxy_with_retry(
+    sink: ErrorSink,
+    drive_base_url: String,
+    tokens: Arc<dyn TokenSource>,
+    upstream_headers_timeout: Duration,
+    upstream_body_idle_timeout: Duration,
+    capability: String,
+    retry: RetryPolicy,
+) -> Result<u16, String> {
+    spawn_proxy_inner(
+        sink,
+        drive_base_url,
+        tokens,
+        upstream_headers_timeout,
+        upstream_body_idle_timeout,
+        capability,
+        None,
+        retry,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_proxy_with_telegram(
     sink: ErrorSink,
@@ -69,6 +93,29 @@ pub(crate) fn spawn_proxy_with_telegram(
     upstream_body_idle_timeout: Duration,
     capability: String,
     telegram: Option<Arc<dyn TelegramStreamSource>>,
+) -> Result<u16, String> {
+    spawn_proxy_inner(
+        sink,
+        drive_base_url,
+        tokens,
+        upstream_headers_timeout,
+        upstream_body_idle_timeout,
+        capability,
+        telegram,
+        RetryPolicy::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_proxy_inner(
+    sink: ErrorSink,
+    drive_base_url: String,
+    tokens: Arc<dyn TokenSource>,
+    upstream_headers_timeout: Duration,
+    upstream_body_idle_timeout: Duration,
+    capability: String,
+    telegram: Option<Arc<dyn TelegramStreamSource>>,
+    retry: RetryPolicy,
 ) -> Result<u16, String> {
     // Bind synchronously so the port is live the moment spawn_proxy returns.
     let listener = TcpListener::bind("127.0.0.1:0")
@@ -88,6 +135,7 @@ pub(crate) fn spawn_proxy_with_telegram(
         headers_timeout: upstream_headers_timeout, body_idle_timeout: upstream_body_idle_timeout,
         telegram,
         telegram_offsets: std::sync::Mutex::new(std::collections::HashMap::new()),
+        retry,
     });
     // Ambient runtime: callers (the Tauri command, tests) are always inside
     // one, and it keeps hyper's I/O driver alive for the process lifetime.

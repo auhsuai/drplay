@@ -199,13 +199,14 @@ async fn start_proxy_with(
         let events = Arc::clone(&events);
         Arc::new(move |file_id, status| events.lock().unwrap().push((file_id, status)))
     };
-    let port = spawn_proxy(
+    let port = spawn_proxy_with_retry(
         sink,
         base_url,
         tokens,
         headers_timeout,
         body_idle_timeout,
         TEST_CAPABILITY.to_string(),
+        TEST_RETRY_POLICY,
     )
     .expect("proxy must start");
     (port, events)
@@ -213,6 +214,12 @@ async fn start_proxy_with(
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(8);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Shrunk retry timing so retry tests assert waits without sleeping the
+/// production 1s/2s backoffs or the 5s Retry-After ceiling.
+const TEST_RETRY_POLICY: RetryPolicy = RetryPolicy {
+    backoffs: [Duration::from_millis(40), Duration::from_millis(80)],
+    retry_after_cap: Duration::from_millis(150),
+};
 
 async fn get(port: u16, file_id: &str, range: Option<&str>) -> reqwest::Response {
     let client = reqwest::Client::new();
