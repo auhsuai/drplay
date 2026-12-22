@@ -25,6 +25,7 @@ import { useSkipSegmentsSync } from "../hooks/useSkipSegmentsSync";
 import { useAccountSync } from "../hooks/useAccountSync";
 import { useDriveStore } from "../store/driveStore";
 import { usePlayerStore } from "../store/playerStore";
+import { readPlayerFullscreenState } from "../player/windowFullscreen";
 import { useLocateFile } from "../hooks/useLocateFile";
 import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../utils/mediaKind";
 
@@ -289,7 +290,9 @@ export function useAppBootstrap() {
   // Slice 1: this flag now also drives the REAL window fullscreen
   // (applyWindowFullscreen below), so "fullscreen" means the OS window is
   // fullscreen, not just a bigger video area in the same window.
-  const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(false);
+  const [isPlayerFullscreen, setIsPlayerFullscreen] = useState(
+    readPlayerFullscreenState,
+  );
   const [isQueueOpen, setIsQueueOpen] = useState(false);
   const [minimizeToTray, setMinimizeToTray] = useState(loadMinimizeToTrayState);
 

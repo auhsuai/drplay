@@ -8,6 +8,7 @@ import { useAutoHideCursor } from "../player/useAutoHideCursor";
 import {
   applyWindowFullscreen,
   syncWindowFullscreenState,
+  writePlayerFullscreenState,
 } from "../player/windowFullscreen";
 import { useVideoContextMenu } from "../player/useVideoContextMenu";
 import { useVideoMenu } from "../player/useVideoMenu";
@@ -148,13 +149,25 @@ export function useAppPlayerSurface(input: AppPlayerSurfaceInput) {
     setMenuOpen(isMediaInfoOpen);
   }, [isMediaInfoOpen, setMenuOpen]);
 
-  // Real (OS) fullscreen, React -> window. Skipped on the very first commit so
-  // a launch into a normal window does not fire a pointless IPC, and skipped
-  // whenever the value is unchanged. Engine/playback are untouched: this only
-  // asks the window manager to change decoration.
+  // Fullscreen survives a WebView reload only if we seed the per-page state
+  // (sessionStorage) and wait for the window's real `isFullscreen()` before
+  // applying React -> window. Otherwise the fresh React default `false` races
+  // the still-fullscreen Tauri window and exits/flickers it on reload.
+  useEffect(() => {
+    writePlayerFullscreenState(isPlayerFullscreen);
+  }, [isPlayerFullscreen]);
+
+  // Real (OS) fullscreen, React -> window. `lastAppliedFullscreenRef` tracks
+  // the last window truth/request; null until the initial `isFullscreen()`
+  // read resolves, so the first commit never applies a stale default.
   const lastAppliedFullscreenRef = useRef<boolean | null>(null);
   useEffect(() => {
-    if (lastAppliedFullscreenRef.current === isPlayerFullscreen) return;
+    if (
+      lastAppliedFullscreenRef.current === null ||
+      lastAppliedFullscreenRef.current === isPlayerFullscreen
+    ) {
+      return;
+    }
     lastAppliedFullscreenRef.current = isPlayerFullscreen;
     void applyWindowFullscreen(isPlayerFullscreen);
   }, [isPlayerFullscreen]);
@@ -163,13 +176,14 @@ export function useAppPlayerSurface(input: AppPlayerSurfaceInput) {
   // React (Esc, F11, the OS window chrome, the taskbar), and Tauri v2 exposes
   // no fullscreen-changed event, so the state is re-read from the window on
   // the events a real transition produces. The disposer ends every listener,
-  // and the flag change re-runs the React -> window effect above only when the
-  // value actually differs (the ref guard), so this can never ping-pong.
+  // and mirroring the window truth into the ref prevents a ping-pong with the
+  // React -> window effect above.
   useEffect(() => {
     let disposed = false;
     let dispose: (() => void) | null = null;
     void syncWindowFullscreenState((fullscreen) => {
       if (disposed) return;
+      lastAppliedFullscreenRef.current = fullscreen;
       setIsPlayerFullscreen((prev) =>
         prev === fullscreen ? prev : fullscreen,
       );

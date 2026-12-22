@@ -5,6 +5,46 @@ import { showErrorToast } from "../utils/simpleToast";
 
 const LOGGER_SOURCE = "windowFullscreen";
 
+/** Per-WebView-load copy of the player fullscreen flag: sessionStorage survives
+ *  a page reload (unlike module/React state) but not an app quit. It only
+ *  seeds the first paint; the real window `isFullscreen()` read remains
+ *  authoritative once it resolves. */
+export const PLAYER_FULLSCREEN_STORAGE_KEY = "drplay_player_fullscreen";
+
+export function readPlayerFullscreenState(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return (
+      window.sessionStorage.getItem(PLAYER_FULLSCREEN_STORAGE_KEY) === "true"
+    );
+  } catch (e: unknown) {
+    void captureError({
+      level: "warn",
+      source: LOGGER_SOURCE,
+      message: `fullscreen-state-read-failed: ${describeError(e)}`,
+      kind: "window-fullscreen-state-read-failed",
+    });
+    return false;
+  }
+}
+
+export function writePlayerFullscreenState(fullscreen: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(
+      PLAYER_FULLSCREEN_STORAGE_KEY,
+      String(fullscreen),
+    );
+  } catch (e: unknown) {
+    void captureError({
+      level: "warn",
+      source: LOGGER_SOURCE,
+      message: `fullscreen-state-save-failed: ${describeError(e)}`,
+      kind: "window-fullscreen-state-save-failed",
+    });
+  }
+}
+
 /**
  * Real (OS/window) fullscreen for the player.
  *

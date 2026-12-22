@@ -10,8 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { showErrorToast } from "../utils/simpleToast";
 import {
   applyWindowFullscreen,
+  PLAYER_FULLSCREEN_STORAGE_KEY,
+  readPlayerFullscreenState,
   syncWindowFullscreenState,
+  writePlayerFullscreenState,
 } from "./windowFullscreen";
+
+const captureErrorMock = vi.hoisted(() => vi.fn());
+vi.mock("../utils/errorLog", () => ({ captureError: captureErrorMock }));
 
 /** A window event registration: takes a handler, returns an UnlistenFn. */
 type Subscribe = (handler: () => void) => Promise<() => void>;
@@ -40,6 +46,8 @@ vi.mock("../utils/simpleToast", () => ({
 }));
 
 beforeEach(() => {
+  sessionStorage.clear();
+  captureErrorMock.mockClear();
   win.setFullscreen.mockReset().mockResolvedValue(undefined);
   win.isFullscreen.mockReset().mockResolvedValue(false);
   win.onResized.mockReset().mockResolvedValue(() => {});
@@ -142,5 +150,42 @@ describe("syncWindowFullscreenState", () => {
     dispose();
 
     expect(stopListening).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("player fullscreen session state", () => {
+  it("persists and restores the fullscreen flag across a WebView reload", () => {
+    expect(readPlayerFullscreenState()).toBe(false);
+    writePlayerFullscreenState(true);
+    expect(sessionStorage.getItem(PLAYER_FULLSCREEN_STORAGE_KEY)).toBe("true");
+    expect(readPlayerFullscreenState()).toBe(true);
+    writePlayerFullscreenState(false);
+    expect(readPlayerFullscreenState()).toBe(false);
+  });
+
+  it("ignores corrupt values and falls back safely when storage throws", () => {
+    sessionStorage.setItem(PLAYER_FULLSCREEN_STORAGE_KEY, "not-a-bool");
+    expect(readPlayerFullscreenState()).toBe(false);
+
+    const getSpy = vi
+      .spyOn(Storage.prototype, "getItem")
+      .mockImplementation(() => {
+        throw new Error("storage blocked");
+      });
+    const setSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("storage blocked");
+      });
+    try {
+      expect(readPlayerFullscreenState()).toBe(false);
+      expect(() => {
+        writePlayerFullscreenState(true);
+      }).not.toThrow();
+      expect(captureErrorMock).toHaveBeenCalled();
+    } finally {
+      getSpy.mockRestore();
+      setSpy.mockRestore();
+    }
   });
 });
