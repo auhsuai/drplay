@@ -66,9 +66,7 @@ function renderDisplay(
 }
 
 function clockText(): string {
-  return (
-    screen.getByTestId("video-time-display").textContent ?? ""
-  );
+  return screen.getByTestId("video-time-display").textContent ?? "";
 }
 
 afterEach(() => {
@@ -93,10 +91,7 @@ describe("VideoTimeDisplay engine seeding", () => {
     audio.getCurrentTime.mockReturnValue(300);
     audio.getDuration.mockReturnValue(600);
 
-    renderDisplay(
-      audio,
-      track({ restoreTime: 12, restoreDuration: 240 }),
-    );
+    renderDisplay(audio, track({ restoreTime: 12, restoreDuration: 240 }));
 
     expect(clockText()).toBe("0:12 / 4:00");
   });
@@ -134,10 +129,7 @@ describe("VideoTimeDisplay live events", () => {
   it("formats durations over one hour", () => {
     const audio = createAudio();
 
-    renderDisplay(
-      audio,
-      track({ restoreTime: 5025, restoreDuration: 9296 }),
-    );
+    renderDisplay(audio, track({ restoreTime: 5025, restoreDuration: 9296 }));
 
     expect(clockText()).toBe("1:23:45 / 2:34:56");
   });
@@ -215,12 +207,22 @@ describe("VideoTimeDisplay guards", () => {
     expect(clockText()).toBe("0:30 / 2:00");
   });
 
+  it("keeps the restoreDuration fallback when the engine reports duration 0", () => {
+    const audio = createAudio();
+    renderDisplay(audio, track({ restoreTime: 10, restoreDuration: 200 }));
+    expect(clockText()).toBe("0:10 / 3:20");
+
+    act(() => {
+      audio.emit("durationchange", { duration: 0 });
+      audio.emit("timeupdate", { currentTime: 15, duration: 0 });
+    });
+
+    expect(clockText()).toBe("0:15 / 3:20");
+  });
+
   it("never renders non-finite or negative time values", () => {
     const audio = createAudio();
-    renderDisplay(
-      audio,
-      track({ restoreTime: -5, restoreDuration: -1 }),
-    );
+    renderDisplay(audio, track({ restoreTime: -5, restoreDuration: -1 }));
 
     expect(clockText()).toBe("0:00 / --:--");
     expect(clockText()).not.toMatch(/NaN|Infinity/);

@@ -91,7 +91,9 @@ export function VideoTimeDisplay({
       const { duration } = payload;
       if (!Number.isFinite(duration) || duration < 0) return;
       setClock((prev) =>
-        prev.trackId === trackId ? { ...prev, duration } : prev,
+        prev.trackId === trackId
+          ? { ...prev, duration: duration > 0 ? duration : prev.duration }
+          : prev,
       );
     });
 

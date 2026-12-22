@@ -177,9 +177,10 @@ export function SeekBar({
   const prevTrackIdRef = useRef<string | undefined>(undefined);
   if (currentTrack?.id !== prevTrackIdRef.current) {
     prevTrackIdRef.current = currentTrack?.id;
-    if (currentTrack?.restoreDuration)
-      setDuration(currentTrack.restoreDuration);
-    else if (!currentTrack) setDuration(0);
+    // Always reset: a switch A -> B without restoreDuration must not keep
+    // showing A's duration while B loads. durationRef is synced by the
+    // track-sync effect below (refs are not written during render).
+    setDuration(currentTrack?.restoreDuration ?? 0);
   }
 
   // Subscribe to the realtime progress event. The hot path (timeupdate ~4/s)
@@ -211,14 +212,17 @@ export function SeekBar({
     }
 
     const unsubTime = audio.on("timeupdate", ({ currentTime, duration }) => {
-      setDuration(duration);
-      durationRef.current = duration;
+      // Unknown duration (0) must not erase the restoreDuration fallback
+      // seeded into durationRef on the track change / mount render.
+      const nextDuration = duration > 0 ? duration : durationRef.current;
+      setDuration(nextDuration);
+      durationRef.current = nextDuration;
       if (isDraggingRef.current) return;
       if (currentTimeTextRef.current)
         currentTimeTextRef.current.textContent = formatTime(currentTime);
-      if (progressFillRef.current && duration > 0) {
+      if (progressFillRef.current && nextDuration > 0) {
         playheadRef.current = currentTime;
-        setFillWidth((currentTime / duration) * 100);
+        setFillWidth((currentTime / nextDuration) * 100);
       }
       // Buffer bar fallback: the last native `progress` event can fire with
       // buffered still empty before a small/fast file finishes loading (no
@@ -268,7 +272,8 @@ export function SeekBar({
   // NowPlaying view opens.
   useEffect(() => {
     const unsubDuration = audio.on("durationchange", ({ duration }) => {
-      const d = duration || 0;
+      // duration 0 = unknown; keep the restoreDuration fallback instead.
+      const d = duration > 0 ? duration : durationRef.current;
       durationRef.current = d;
       setDuration(d);
     });

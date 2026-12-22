@@ -1,5 +1,16 @@
 // @vitest-environment jsdom
-import { recordWatchPositionMock, audioMock, mockedGet, mockedGetValidToken, mockedGetPrefetchedStreamUrl, mockedCaptureError, SESSION_STORAGE_KEY, makeTrack, makeHook, flushMicrotasks } from "./usePlayerSessionTestUtils";
+import {
+  recordWatchPositionMock,
+  audioMock,
+  mockedGet,
+  mockedGetValidToken,
+  mockedGetPrefetchedStreamUrl,
+  mockedCaptureError,
+  SESSION_STORAGE_KEY,
+  makeTrack,
+  makeHook,
+  flushMicrotasks,
+} from "./usePlayerSessionTestUtils";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePlayerSession, savePlayerSessionNow } from "./usePlayerSession";
@@ -276,7 +287,7 @@ describe("usePlayerSession force save (reload bridge)", () => {
     expect(savedSession()).toMatchObject({ time: 42 });
   });
 
-  it("keeps the existing guards: no empty write, no foreign-track write", () => {
+  it("saves a matching 0/0 load window, but never a foreign track", () => {
     vi.mocked(usePlayerStore.getState).mockReturnValue({
       currentTrack: makeTrack("t1", "q1"),
     } as unknown as ReturnType<typeof usePlayerStore.getState>);
@@ -287,15 +298,19 @@ describe("usePlayerSession force save (reload bridge)", () => {
     act(() => {
       savePlayerSessionNow();
     });
-    expect(savedSession()).toBeNull();
+    expect(savedSession()).toMatchObject({ time: 0, duration: 0 });
+    expect(savedSession()?.track?.id).toBe("t1");
 
+    vi.mocked(usePlayerStore.getState).mockReturnValue({
+      currentTrack: makeTrack("t2", "q2"),
+    } as unknown as ReturnType<typeof usePlayerStore.getState>);
     vi.mocked(audioMock.getCurrentTrackId).mockReturnValue("t0");
     vi.mocked(audioMock.getDuration).mockReturnValue(240);
     vi.mocked(audioMock.getCurrentTime).mockReturnValue(30);
     act(() => {
       savePlayerSessionNow();
     });
-    expect(savedSession()).toBeNull();
+    expect(savedSession()?.track?.id).toBe("t1");
   });
 
   it("a late save after unmount is a no-op (bridge cleared with identity)", () => {
@@ -315,6 +330,125 @@ describe("usePlayerSession force save (reload bridge)", () => {
       savePlayerSessionNow();
     });
     expect(savedSession()).toBeNull();
+  });
+});
+
+describe("usePlayerSession load-window persistence (#9)", () => {
+  function savedSession(): {
+    track?: Track;
+    time?: number;
+    duration?: number;
+  } | null {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    return raw
+      ? (JSON.parse(raw) as { track?: Track; time?: number; duration?: number })
+      : null;
+  }
+
+  it("click B then throttled save / F5 during its load window persists B@0", () => {
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    let state: { currentTrack: Track | null; isDownloading: boolean } = {
+      currentTrack: makeTrack("A", "qA"),
+      isDownloading: false,
+    };
+    vi.mocked(usePlayerStore.getState).mockImplementation(
+      () => state as unknown as ReturnType<typeof usePlayerStore.getState>,
+    );
+    vi.mocked(audioMock.getCurrentTrackId).mockReturnValue("A");
+    vi.mocked(audioMock.getCurrentTime).mockReturnValue(10);
+    vi.mocked(audioMock.getDuration).mockReturnValue(240);
+
+    makeHook();
+    const pauseHandler = audioMock.on.mock.calls.find(
+      (c) => c[0] === "pause",
+    )?.[1] as ((payload?: unknown) => void) | undefined;
+    act(() => {
+      pauseHandler?.({ trackId: "A", attempt: 1 });
+    });
+    expect(savedSession()?.track?.id).toBe("A");
+
+    // User clicks B: the store commits B while the engine begins B at 0/0.
+    state = {
+      currentTrack: makeTrack("B", "qB"),
+      isDownloading: false,
+    };
+    vi.mocked(audioMock.getCurrentTrackId).mockReturnValue("B");
+    vi.mocked(audioMock.getCurrentTime).mockReturnValue(0);
+    vi.mocked(audioMock.getDuration).mockReturnValue(0);
+    const timeHandler = audioMock.on.mock.calls.find(
+      (c) => c[0] === "timeupdate",
+    )?.[1] as ((payload?: unknown) => void) | undefined;
+    act(() => {
+      timeHandler?.({ trackId: "B", attempt: 2 });
+    });
+    expect(savedSession()).toMatchObject({ time: 0, duration: 0 });
+    expect(savedSession()?.track?.id).toBe("B");
+
+    // F5 inside the load window (forced beforeunload path) keeps B@0.
+    act(() => {
+      window.dispatchEvent(new Event("beforeunload"));
+    });
+    expect(savedSession()).toMatchObject({ time: 0, duration: 0 });
+    expect(savedSession()?.track?.id).toBe("B");
+  });
+
+  it("keeps the restoreDuration fallback when the engine duration is 0", () => {
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    // Restored tracks carry restoreDuration; click replay has no engine duration yet.
+    const restored = { ...makeTrack("B", "qB"), restoreDuration: 200 };
+    vi.mocked(usePlayerStore.getState).mockReturnValue({
+      currentTrack: restored,
+    } as unknown as ReturnType<typeof usePlayerStore.getState>);
+    vi.mocked(audioMock.getCurrentTrackId).mockReturnValue("B");
+    vi.mocked(audioMock.getCurrentTime).mockReturnValue(0);
+    vi.mocked(audioMock.getDuration).mockReturnValue(0);
+
+    makeHook();
+    act(() => {
+      savePlayerSessionNow();
+    });
+
+    expect(savedSession()).toMatchObject({ time: 0, duration: 200 });
+    expect(savedSession()?.track?.id).toBe("B");
+  });
+
+  it("never overwrites the session with a stale track/engine pair", () => {
+    vi.spyOn(performance, "now").mockReturnValue(10_000);
+    let state: { currentTrack: Track | null; isDownloading: boolean } = {
+      currentTrack: makeTrack("A", "qA"),
+      isDownloading: false,
+    };
+    vi.mocked(usePlayerStore.getState).mockImplementation(
+      () => state as unknown as ReturnType<typeof usePlayerStore.getState>,
+    );
+    vi.mocked(audioMock.getCurrentTrackId).mockReturnValue("A");
+    vi.mocked(audioMock.getCurrentTime).mockReturnValue(30);
+    vi.mocked(audioMock.getDuration).mockReturnValue(240);
+
+    makeHook();
+    act(() => {
+      savePlayerSessionNow();
+    });
+    expect(savedSession()).toMatchObject({ time: 30 });
+    expect(savedSession()?.track?.id).toBe("A");
+
+    // Store already moved to B but the engine is still on A: skip the save.
+    state = { currentTrack: makeTrack("B", "qB"), isDownloading: false };
+    act(() => {
+      savePlayerSessionNow();
+    });
+    expect(savedSession()?.track?.id).toBe("A");
+    expect(savedSession()?.time).toBe(30);
+
+    // Engine finally begins B at 0/0: now the matching pair is saved.
+    vi.mocked(audioMock.getCurrentTrackId).mockReturnValue("B");
+    vi.mocked(audioMock.getCurrentTime).mockReturnValue(0);
+    vi.mocked(audioMock.getDuration).mockReturnValue(0);
+    act(() => {
+      savePlayerSessionNow();
+    });
+    expect(savedSession()?.track?.id).toBe("B");
+    expect(savedSession()).toMatchObject({ time: 0, duration: 0 });
   });
 });
 

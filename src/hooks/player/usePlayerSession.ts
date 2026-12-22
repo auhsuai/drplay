@@ -274,10 +274,12 @@ export function usePlayerSession(
       // engine begins the new track writes the matching pair.
       if (audio.getCurrentTrackId() !== currentTrack.id) return;
       const time = audio.getCurrentTime();
-      const duration = audio.getDuration();
-
-      // Không lưu nếu chưa có dữ liệu hợp lệ
-      if (time === 0 && duration === 0) return;
+      // Engine duration 0 during the load window keeps the restored metadata
+      // duration instead of erasing it.
+      const duration = audio.getDuration() || currentTrack.restoreDuration || 0;
+      // A matching 0/0 (engine just began the track) is a valid save: F5 right
+      // after clicking B must restore B@0, not the previous track.
+      const hasPlayablePosition = time > 0 || duration > 0;
 
       const accountId = sessionAccountRef.current;
       try {
@@ -296,7 +298,7 @@ export function usePlayerSession(
         // by the play intent, not by the first position write).
         // Skip the fan-out after an account switch (active !== session owner)
         // so the old account's track never lands in the new account's Recent.
-        if (getActiveAccountId() === accountId) {
+        if (hasPlayablePosition && getActiveAccountId() === accountId) {
           if (currentTrack.source !== undefined) {
             void recordWatchPosition(
               currentTrack.id,

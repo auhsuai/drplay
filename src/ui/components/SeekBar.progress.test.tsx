@@ -1,10 +1,22 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioController } from "../../lib/AudioController";
 import { SeekBar } from "./SeekBar";
 import en from "../../locales/en/translation.json";
-import { installFakeOn, setBuffered, makeTrack, mockBarRect, renderSeekBar } from "./SeekBar.testUtils";
+import {
+  installFakeOn,
+  setBuffered,
+  makeTrack,
+  mockBarRect,
+  renderSeekBar,
+} from "./SeekBar.testUtils";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the
@@ -67,7 +79,7 @@ afterEach(() => {
 
 describe("SeekBar progress sync driven by AudioController events", () => {
   it("BUG regression: updates progress fill + time text when AudioController emits timeupdate", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
 
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 60, duration: 240 });
@@ -78,7 +90,7 @@ describe("SeekBar progress sync driven by AudioController events", () => {
   });
 
   it("BUG regression: syncs duration state from AudioController durationchange event", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
 
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
@@ -89,12 +101,12 @@ describe("SeekBar progress sync driven by AudioController events", () => {
 
   it("seeds duration from AudioController.getDuration() on mount", () => {
     fakeController.getDuration.mockReturnValue(300);
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     expect(screen.getByText("5:00")).toBeTruthy();
   });
 
   it("commits a drag via AudioController.seek (not a DOM audio element)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -112,7 +124,7 @@ describe("SeekBar progress sync driven by AudioController events", () => {
   });
 
   it("BUG regression: drag uses fresh duration when durationchange arrives mid-drag (no seek-to-0 race)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -138,7 +150,7 @@ describe("SeekBar progress sync driven by AudioController events", () => {
   });
 
   it("BUG regression: buffer bar renders audio.buffered segments when AudioController emits progress", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
     expect(buffer.childElementCount).toBe(0);
 
@@ -154,10 +166,11 @@ describe("SeekBar progress sync driven by AudioController events", () => {
   });
 
   it("BUG regression: forward seek shows only the future buffered segment (pre-seek past range dropped)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
 
-    setBuffered(fakeController, 
+    setBuffered(
+      fakeController,
       [
         [0, 30],
         [500, 510],
@@ -185,7 +198,7 @@ describe("SeekBar progress sync driven by AudioController events", () => {
   });
 
   it("BUG regression: buffer bar clears when buffered data becomes empty", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
 
     setBuffered(fakeController, [[0, 300]]);
@@ -207,7 +220,7 @@ describe("SeekBar progress sync driven by AudioController events", () => {
   });
 
   it("unsubscribes timeupdate, durationchange and progress handlers on unmount (no listener leak)", () => {
-    const { unmount } = renderSeekBar(fakeController, );
+    const { unmount } = renderSeekBar(fakeController);
     expect(fakeController._handlers["timeupdate"]).toHaveLength(1);
     expect(fakeController._handlers["durationchange"]).toHaveLength(1);
     expect(fakeController._handlers["progress"] ?? []).toHaveLength(1);
@@ -226,7 +239,7 @@ describe("SeekBar progress sync driven by AudioController events", () => {
   });
 
   it("BUG regression: drag commit (pointerup) redraws the buffer bar synchronously after seek (no empty-blink)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
@@ -303,7 +316,7 @@ describe("SeekBar progress sync driven by AudioController events", () => {
 
 describe("SeekBar progress clamp (P2-02-1)", () => {
   it("BUG regression: an overrunning interpolated clock cannot push fill/thumb/aria value past 100", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 105, duration: 100 });
     });
@@ -325,7 +338,7 @@ describe("SeekBar fill contour at the buffer seam", () => {
   // per-side radius that would draw a visible step at the fill head once the
   // clipper has cut it.
   it("BUG regression: the fill head carries no per-side radius at mid-track width", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 100 });
     });
@@ -344,7 +357,7 @@ describe("SeekBar fill contour at the buffer seam", () => {
   });
 
   it("BUG regression: no per-side radius at the rail end (100%) either", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 100 });
     });
@@ -363,7 +376,7 @@ describe("SeekBar fill contour at the buffer seam", () => {
   });
 
   it("BUG regression: dragging the fill keeps the same full-pill contour (drag path)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -388,7 +401,7 @@ describe("SeekBar fill contour at the buffer seam", () => {
 
 describe("SeekBar progress fill clipper + rail-anchored thumb (needle fix v2)", () => {
   it("BUG regression: the fill width stays the TRUE percent at tiny progress (no min-width notch) and the thumb `left` matches it", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     // 30s into a 2h track = 0.41666...% — the fill must keep this true
     // width. The rail's overflow-hidden rounded-full clipper rounds any
     // width to the track contour, so the old 6px min-width clamp (which
@@ -406,7 +419,7 @@ describe("SeekBar progress fill clipper + rail-anchored thumb (needle fix v2)", 
   });
 
   it("BUG regression: currentTime 0 writes the thumb at left 0% (same write-point as the fill)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 30, duration: 7200 });
     });
@@ -419,7 +432,7 @@ describe("SeekBar progress fill clipper + rail-anchored thumb (needle fix v2)", 
   });
 
   it("BUG regression: the fill is wrapped by an overflow-hidden clipper at any width (iifx/SO pattern)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
 
     const clip = screen.getByTestId("progress-fill")
       .parentElement as HTMLElement;
@@ -427,7 +440,7 @@ describe("SeekBar progress fill clipper + rail-anchored thumb (needle fix v2)", 
   });
 
   it("BUG regression: the thumb is NOT inside the clipper — a direct child of the rail so the 0%/100% half-overhang is never cut", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
 
     const thumb = screen.getByTestId("seek-thumb");
     const rail = screen.getByRole("slider");
@@ -435,7 +448,7 @@ describe("SeekBar progress fill clipper + rail-anchored thumb (needle fix v2)", 
   });
 
   it("desktop idle keeps the thumb hidden and scaled down (opacity-0 + scale-75, never scale-100)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const thumb = screen.getByTestId("seek-thumb");
     expect(thumb.className).toContain("opacity-0");
     expect(thumb.className).not.toContain("opacity-100");
@@ -444,7 +457,7 @@ describe("SeekBar progress fill clipper + rail-anchored thumb (needle fix v2)", 
   });
 
   it("desktop hover reveals the thumb (opacity-100 + scale-100)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     // Slice A: the thumb only shows for a seekable track (duration > 0).
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
@@ -458,6 +471,52 @@ describe("SeekBar progress fill clipper + rail-anchored thumb (needle fix v2)", 
     const thumb = screen.getByTestId("seek-thumb");
     expect(thumb.className).toContain("opacity-100");
     expect(thumb.className).toContain("scale-100");
+  });
+});
+
+describe("SeekBar duration fallback + track reset", () => {
+  it("unknown duration (0) does not overwrite the restoreDuration fallback", () => {
+    render(
+      <SeekBar
+        currentTrack={makeTrack({ restoreDuration: 200 })}
+        audio={fakeController as unknown as AudioController}
+      />,
+    );
+    expect(screen.getByTestId("seek-total").textContent).toBe("3:20");
+
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 10, duration: 0 });
+    });
+    expect(screen.getByTestId("seek-total").textContent).toBe("3:20");
+
+    act(() => {
+      fakeController._emit("durationchange", { duration: 0 });
+    });
+    expect(screen.getByTestId("seek-total").textContent).toBe("3:20");
+  });
+
+  it("resets the previous track's duration when switching A -> B", () => {
+    const { rerender } = render(
+      <SeekBar
+        currentTrack={makeTrack({ id: "track-A" })}
+        audio={fakeController as unknown as AudioController}
+      />,
+    );
+    act(() => {
+      fakeController._emit("timeupdate", { currentTime: 25, duration: 100 });
+    });
+    expect(screen.getByTestId("seek-total").textContent).toBe("1:40");
+    expect(screen.getByTestId("progress-fill").style.width).toBe("25%");
+
+    rerender(
+      <SeekBar
+        currentTrack={makeTrack({ id: "track-B" })}
+        audio={fakeController as unknown as AudioController}
+      />,
+    );
+
+    expect(screen.getByTestId("seek-total").textContent).toBe("0:00");
+    expect(screen.getByTestId("progress-fill").style.width).toBe("0%");
   });
 });
 
