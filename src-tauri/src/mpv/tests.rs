@@ -111,6 +111,40 @@ async fn a_resolved_handle_survives_a_slot_swap() {
     responder.await.expect("the responder must finish");
 }
 
+// --- read-only engine status (hot-reload rehydration #1) ------------------
+
+#[tokio::test]
+async fn engine_status_reports_an_alive_sidecar_and_a_dead_one() {
+    let pipe_name = format!(r"\\.\pipe\drplay-mpv-status-{}", std::process::id());
+    let (handle, _server) = test_handle(&pipe_name).await;
+    let conn = handle.ipc.current_conn();
+    let state: SharedMpv = Arc::new(Mutex::new(Some(handle)));
+
+    let alive = sidecar_status_from_state(&state).await;
+    assert_eq!(alive["running"], json!(true), "a live child must be reported running");
+    assert_eq!(alive["conn"], json!(conn), "status must carry the live connection id");
+
+    {
+        let mut slot = state.lock().await;
+        let handle = slot.as_mut().expect("the status probe must leave the handle in the slot");
+        handle.child.start_kill().expect("test must kill the dummy child");
+        handle.child.wait().await.expect("test must reap the dummy child");
+    }
+
+    let dead = sidecar_status_from_state(&state).await;
+    assert_eq!(dead["running"], json!(false), "an exited child must not be reported running");
+    assert!(dead["conn"].is_null(), "a dead sidecar has no live connection id");
+    assert!(state.lock().await.is_some(), "status must be read-only: the slot keeps its handle");
+}
+
+#[tokio::test]
+async fn engine_status_reports_no_sidecar_for_an_empty_slot() {
+    let state: SharedMpv = Arc::new(Mutex::new(None));
+    let status = sidecar_status_from_state(&state).await;
+    assert_eq!(status["running"], json!(false));
+    assert!(status["conn"].is_null());
+}
+
 // --- connection identity (R2.2 — RC-6) -----------------------------------
 
 /// The `mpv_spawn` reply must carry the new connection's identity so the

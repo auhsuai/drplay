@@ -28,7 +28,8 @@ pub(crate) use engine_mode::{
 pub(crate) use engine_mode::{engine_state, EngineState, UnavailableReason};
 // Lifecycle: the single owner of ENGINE + LIFECYCLE_GATE (gate -> slot).
 pub(crate) use lifecycle::{
-    command, get_property, has_unresolved_engine_failure, shutdown, spawn, teardown_for_exit,
+    command, engine_status, get_property, has_unresolved_engine_failure, shutdown, spawn,
+    teardown_for_exit,
 };
 // Native composition surface: the single owner of SURFACE_* / ACTIVE_SURFACE.
 pub(crate) use surface::{
@@ -41,5 +42,6 @@ pub(crate) use surface::RetargetOutcome;
 use engine_mode::{preferred_engine_from, startup_engine};
 #[cfg(test)]
 use lifecycle::{
-    ensure_spawned, ensure_spawned_with_window, shutdown_slot, EngineSlot, LIFECYCLE_GATE,
+    ensure_spawned, ensure_spawned_with_window, shutdown_slot, status_from_slot, EngineSlot,
+    LIFECYCLE_GATE,
 };

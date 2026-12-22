@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::engine::Engine;
 use super::ffi;
 use super::{
-    ensure_spawned, preferred_engine_from, startup_engine, ActiveEngine, EngineSlot,
-    UnavailableReason,
+    ensure_spawned, preferred_engine_from, startup_engine, status_from_slot, ActiveEngine,
+    EngineSlot, UnavailableReason,
 };
 use crate::mpv::IpcMessage;
 

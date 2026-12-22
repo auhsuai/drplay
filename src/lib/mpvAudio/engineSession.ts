@@ -21,6 +21,9 @@ export interface EngineSessionDeps {
   applyVolume(): void;
   getUnlistenFns(): UnlistenFn[];
   setUnlistenFns(fns: UnlistenFn[]): void;
+  /** Boot adoption is reading its snapshot: events are ignored until the
+   *  snapshot seeds the controller (snapshot is authoritative). */
+  isRehydrating?: () => boolean;
 }
 
 /** The started proxy's addressing info: the loopback port plus the random
@@ -178,26 +181,9 @@ export class EngineSession {
     const epoch = this.lifecycleEpoch;
     const attached: UnlistenFn[] = [];
     try {
-      attached.push(
-        await listen(TAURI_EVENTS.property, (event) => {
-          if (this.isStaleEnginePayload(event.payload)) return;
-          dispatchPropertyEvent(event.payload, this.deps.events);
-        }),
-      );
-      if (this.isStale(epoch)) return this.disposeStaleStart(attached);
-      attached.push(
-        await listen(TAURI_EVENTS.event, (event) => {
-          if (this.isStaleEnginePayload(event.payload)) return;
-          dispatchMpvEvent(event.payload, this.deps.events);
-        }),
-      );
-      if (this.isStale(epoch)) return this.disposeStaleStart(attached);
-      attached.push(
-        await listen(TAURI_EVENTS.streamProxyError, (event) => {
-          this.deps.noteProxyError(event.payload);
-        }),
-      );
-      if (this.isStale(epoch)) return this.disposeStaleStart(attached);
+      const listeners = await this.attachListeners(epoch);
+      if (listeners === null) return false;
+      attached.push(...listeners);
       // ORDERING CONTRACT (Slice 2): mpv reads `--wid` ONCE, at spawn, so the
       // native video host must exist BEFORE this call — otherwise video opens
       // in mpv's own top-level window for the whole engine session. The
@@ -224,6 +210,65 @@ export class EngineSession {
     this.started = true;
     // Fresh mpv starts at volume 100 — re-apply the stored (or muted) volume.
     this.deps.applyVolume();
+    return true;
+  }
+
+  /** Attach the three Tauri listeners filtered by connection identity. The
+   *  same listener set serves fresh spawn and boot rehydration (listener
+   *  before snapshot). Returns null when release() invalidated the attempt. */
+  private async attachListeners(epoch: number): Promise<UnlistenFn[] | null> {
+    const attached: UnlistenFn[] = [];
+    try {
+      attached.push(
+        await listen(TAURI_EVENTS.property, (event) => {
+          if (this.isStaleEnginePayload(event.payload)) return;
+          if (this.deps.isRehydrating?.() === true) return;
+          dispatchPropertyEvent(event.payload, this.deps.events);
+        }),
+      );
+      if (this.isStale(epoch)) {
+        detachListeners(attached);
+        return null;
+      }
+      attached.push(
+        await listen(TAURI_EVENTS.event, (event) => {
+          if (this.isStaleEnginePayload(event.payload)) return;
+          if (this.deps.isRehydrating?.() === true) return;
+          dispatchMpvEvent(event.payload, this.deps.events);
+        }),
+      );
+      if (this.isStale(epoch)) {
+        detachListeners(attached);
+        return null;
+      }
+      attached.push(
+        await listen(TAURI_EVENTS.streamProxyError, (event) => {
+          if (this.deps.isRehydrating?.() === true) return;
+          this.deps.noteProxyError(event.payload);
+        }),
+      );
+      if (this.isStale(epoch)) {
+        detachListeners(attached);
+        return null;
+      }
+      return attached;
+    } catch (e: unknown) {
+      detachListeners(attached);
+      throw e;
+    }
+  }
+
+  /** Boot adoption: attach conn-filtered listeners to an already-running
+   *  engine without spawning or touching the surface. The controller keeps
+   *  events gated until it seeds its snapshot, or discards via release. */
+  public async attachToRunning(epoch: number, conn: number): Promise<boolean> {
+    if (this.isStale(epoch) || this.started) return false;
+    const attached = await this.attachListeners(epoch);
+    if (attached === null) return false;
+    this.engineConnValue = conn;
+    this.engineEpochValue = 0;
+    this.started = true;
+    this.deps.setUnlistenFns(attached);
     return true;
   }
 

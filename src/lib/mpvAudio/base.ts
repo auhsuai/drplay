@@ -21,7 +21,11 @@ import { logWarn } from "./log";
 import { PlaybackTimers } from "./playbackTimers";
 import { buildSeekCommand } from "./protocol";
 import { SeekAckController } from "./seekAck";
-import type { ProxyErrorRecord, VideoOutputWatchdogArmed } from "./types";
+import type {
+  EngineBootSnapshot,
+  ProxyErrorRecord,
+  VideoOutputWatchdogArmed,
+} from "./types";
 import { VolumeController } from "./volume";
 import { TimeInterpolator } from "../timeInterpolator";
 
@@ -127,6 +131,15 @@ export abstract class MpvAudioControllerBase {
   /** Shared reload-shutdown promise: concurrent reload requests join the
    *  first one instead of issuing a second `mpv_shutdown`. */
   protected reloadShutdown: Promise<void> | null = null;
+  /** Boot adoption in flight: listeners are attached for the running engine's
+   *  conn, but snapshot-seeded state is not written yet, so events must not
+   *  drive the fresh controller (the snapshot is authoritative). */
+  protected rehydrating = false;
+  /** Lifecycle epoch the boot adoption belongs to (release invalidates it). */
+  protected bootEpoch: number | null = null;
+  /** Shared boot probe promise: StrictMode's double effect joins the same
+   *  pause + attach + snapshot attempt instead of probing twice. */
+  protected bootProbe: Promise<EngineBootSnapshot | null> | null = null;
   // Why: guards the once-per-track `first-audio` emit so interpolated
   // timeupdates (which bypass onTimeUpdate) can never fake it.
   protected firstAudioEmitted = false;
@@ -253,6 +266,7 @@ export abstract class MpvAudioControllerBase {
       setUnlistenFns: (fns) => {
         this.unlistenFns = fns;
       },
+      isRehydrating: () => this.rehydrating,
     });
     this.volumeCtrl = new VolumeController({
       isEngineStarted: () => this.session.isStarted,

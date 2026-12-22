@@ -2,6 +2,7 @@ import type { Track } from "../types";
 import type { BufferedSource } from "../utils/bufferedRange";
 import type { AudioEventMap, AudioEventHandler } from "./audioNativeEvents";
 import { MpvAudioController } from "./mpvAudio";
+import type { EngineBootSnapshot } from "./mpvAudio/types";
 
 export type { AudioEventMap, AudioEventHandler } from "./audioNativeEvents";
 
@@ -105,5 +106,24 @@ export class AudioController {
   /** Awaitable engine shutdown used before a WebView reload (F5). */
   public shutdownForReload(): Promise<void> {
     return this.engine.shutdownForReload();
+  }
+
+  /** Read-only boot probe: pause a surviving engine and snapshot it, or null
+   *  when no engine is running. See MpvAudioControllerBoot. */
+  public probeAndSuspendEngineForBoot(): Promise<EngineBootSnapshot | null> {
+    return this.engine.probeAndSuspendEngineForBoot();
+  }
+
+  public adoptBootSnapshot(
+    snapshot: EngineBootSnapshot,
+    track: Track,
+    stopTime: number,
+    duration: number,
+  ): Promise<boolean> {
+    return this.engine.adoptBootSnapshot(snapshot, track, stopTime, duration);
+  }
+
+  public discardBootSnapshot(snapshot?: EngineBootSnapshot | null): void {
+    this.engine.discardBootSnapshot(snapshot);
   }
 }

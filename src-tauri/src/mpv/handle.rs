@@ -95,3 +95,25 @@ pub(super) async fn running_ipc_from_state(state: &SharedMpv) -> Result<Arc<MpvI
         None => Err("mpv is not running (call mpv_spawn first)".to_string()),
     }
 }
+
+/// Read-only status of the legacy sidecar for WebView boot rehydration.
+/// Probes the child with `try_wait` (an exited child is NOT reported as
+/// running) and never removes the handle, spawns, or touches the surface.
+pub(super) async fn sidecar_status_from_state(state: &SharedMpv) -> Value {
+    let mut slot = state.lock().await;
+    let Some(handle) = slot.as_mut() else {
+        return json!({ "running": false, "conn": Value::Null });
+    };
+    let pid = handle.child.id().unwrap_or_default();
+    match handle.child.try_wait() {
+        Ok(None) => json!({ "running": true, "conn": handle.ipc.current_conn() }),
+        Ok(Some(status)) => {
+            log::info!("[mpv] status: sidecar already exited (pid {pid}, {status})");
+            json!({ "running": false, "conn": Value::Null })
+        }
+        Err(poll_error) => {
+            log::warn!("[mpv] status: failed to poll sidecar (pid {pid}): {poll_error}");
+            json!({ "running": false, "conn": Value::Null })
+        }
+    }
+}

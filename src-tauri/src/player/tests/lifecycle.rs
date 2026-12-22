@@ -94,6 +94,33 @@ async fn engine_021_spawn_is_idempotent_and_replaces_a_destroyed_engine() {
     engine.destroy(true).expect("cleanup destroy");
 }
 
+// --- engine status (hot-reload rehydration #1) -----------------------------
+
+/// Read-only status probe: empty slot = not running; a live libmpv engine =
+/// running with its adopted connection id, without spawning or changing it.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // intentional: serializes against the other engine tests
+async fn engine_status_reports_empty_slot_and_live_engine_connection() {
+    let _serial = serial();
+    let slot: EngineSlot = tokio::sync::Mutex::new(None);
+    let empty = status_from_slot(&slot).await;
+    assert_eq!(empty["running"], false);
+    assert!(empty["conn"].is_null());
+
+    if !engine_available() {
+        return;
+    }
+    let (sink, _collected) = collector();
+    let spawned = ensure_spawned(&slot, sink).await.expect("spawn must succeed");
+    let conn = spawned["conn"].as_u64().expect("spawn reply carries conn");
+    let status = status_from_slot(&slot).await;
+    assert_eq!(status["running"], true);
+    assert_eq!(status["conn"].as_u64(), Some(conn));
+
+    let engine = slot.lock().await.take().expect("the slot must hold the engine");
+    engine.destroy(true).expect("cleanup destroy");
+}
+
 // --- ENGINE-024 -------------------------------------------------------------
 
 /// libmpv mode must never spawn an mpv process: the sidecar stays untouched.

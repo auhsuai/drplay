@@ -1,4 +1,9 @@
-import { describeError, MPV_COMMANDS, MPV_PROPERTY_ARGS } from "../mpvProtocol";
+import {
+  describeError,
+  MPV_COMMANDS,
+  MPV_PROPERTY_ARGS,
+  VOLUME_SCALE,
+} from "../mpvProtocol";
 import { toMpvVolume } from "./derive";
 import { logWarn } from "./log";
 
@@ -33,6 +38,16 @@ export class VolumeController {
     this.muted = !this.muted;
     if (this.port.isEngineStarted()) this.apply();
     return this.muted;
+  }
+
+  /** Seed facade state from a running engine's snapshot without sending a
+   *  command: the engine is already at this level, and a later spawn/swap
+   *  re-applies it instead of jumping back to 100%. */
+  public seedFromEngine(mpvVolume: number | null, muted: boolean | null): void {
+    if (mpvVolume !== null && Number.isFinite(mpvVolume)) {
+      this.volume = Math.max(0, Math.min(1, mpvVolume / VOLUME_SCALE));
+    }
+    if (muted !== null) this.muted = muted;
   }
 
   public getVolume(): number {

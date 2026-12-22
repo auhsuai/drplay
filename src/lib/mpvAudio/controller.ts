@@ -8,12 +8,12 @@ import {
   withStallQueryTimeout,
 } from "../mpvProtocol";
 import { finishPlaybackTimeline } from "../playbackTiming";
+import { MpvAudioControllerBoot } from "./boot";
 import { detachListeners } from "./eventHub";
 import { logWarn } from "./log";
-import { MpvAudioControllerWatchdogs } from "./watchdogs";
 
 /** MpvEngine ? mpv sidecar playback over Tauri JSON IPC; Rust contract + watchdog in mpvProtocol.ts. */
-export class MpvAudioController extends MpvAudioControllerWatchdogs {
+export class MpvAudioController extends MpvAudioControllerBoot {
   public setVolume(vol: number): void {
     this.volumeCtrl.setVolume(vol);
   }
@@ -163,6 +163,9 @@ export class MpvAudioController extends MpvAudioControllerWatchdogs {
     this.chainReady = false;
     this.pauseIntent = false;
     this.failureSurfacedForAttempt = false;
+    this.rehydrating = false;
+    this.bootEpoch = null;
+    this.bootProbe = null;
     this.currentTime = 0;
     this.duration = 0;
     this.cacheRanges = [];

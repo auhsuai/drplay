@@ -77,6 +77,27 @@ pub(crate) async fn get_property(property: String) -> Result<Value, String> {
         })
 }
 
+/// Read-only engine status for WebView boot rehydration: never spawns an
+/// engine, never touches the render surface, never mutates the slot.
+pub(crate) async fn engine_status() -> Value {
+    let Some(slot) = ENGINE.get() else {
+        return json!({ "running": false, "conn": Value::Null });
+    };
+    status_from_slot(slot).await
+}
+
+/// Lock-scope core of `engine_status`, split out so the read-only contract is
+/// testable without the process-global slot.
+pub(super) async fn status_from_slot(slot: &EngineSlot) -> Value {
+    let guard = slot.lock().await;
+    match guard.as_ref() {
+        Some(engine) if engine.is_alive() => {
+            json!({ "running": true, "conn": engine.conn() })
+        }
+        _ => json!({ "running": false, "conn": Value::Null }),
+    }
+}
+
 /// `mpv_shutdown` in libmpv mode. Safe to call when nothing is running, and
 /// safe to call concurrently: the second caller joins the running teardown
 /// through the lifecycle gate instead of returning early.

@@ -22,6 +22,7 @@ import {
 
 export const TAURI_COMMANDS = {
   mpvSpawn: "mpv_spawn",
+  mpvEngineStatus: "mpv_engine_status",
   mpvCommand: "mpv_command",
   mpvShutdown: "mpv_shutdown",
   mpvGetProperty: "mpv_get_property",
@@ -39,6 +40,12 @@ export const MPV_PROPERTIES = {
   duration: "duration",
   pause: "pause",
   pausedForCache: "paused-for-cache",
+  /** Current file/stream URL (proxy URL for DrPlay streams): read-only snapshot. */
+  path: "path",
+  volume: "volume",
+  mute: "mute",
+  /** True when mpv is idle with no file loaded. */
+  idleActive: "idle-active",
   cacheState: "demuxer-cache-state",
   /** Whether mpv's video output is configured right now (mpv manual:
    *  "vo-configured"). False while no VO is live — e.g. after an audio-only

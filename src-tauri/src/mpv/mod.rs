@@ -24,7 +24,9 @@ use std::sync::Arc;
 use tauri::Manager;
 use tokio::sync::Mutex;
 
-use handle::{mpv_state, running_ipc_from_state, take_labelled, MpvHandle};
+use handle::{
+    mpv_state, running_ipc_from_state, sidecar_status_from_state, take_labelled, MpvHandle,
+};
 pub(crate) use handle::mpv_kill_sync_best_effort;
 // Wire types shared with the in-process libmpv engine dispatcher
 // (src/player): both engines must emit the same message shapes through the
@@ -272,6 +274,22 @@ pub async fn mpv_command(cmd: Vec<String>) -> Result<Value, String> {
     let ipc = running_ipc().await?;
     let data = ipc.send_command(args).await?;
     Ok(json!({ "data": data, "load_epoch": ipc.current_epoch() }))
+}
+
+/// Read-only engine status for WebView boot rehydration: `{running, conn}`.
+/// Never spawns an engine or changes the video surface; `mpv_spawn` stays
+/// idempotent and remains the only creation path.
+#[tauri::command]
+pub async fn mpv_engine_status(app: tauri::AppHandle) -> Result<Value, String> {
+    if crate::player::is_libmpv_active() {
+        return Ok(crate::player::engine_status().await);
+    }
+    // Legacy/unavailable: inspect the sidecar slot without creating one when
+    // the app state has not been initialized yet.
+    if let Some(state) = app.try_state::<SharedMpv>() {
+        return Ok(sidecar_status_from_state(state.inner()).await);
+    }
+    Ok(json!({ "running": false, "conn": Value::Null }))
 }
 
 /// Read one mpv property, e.g. `time-pos`. Returns the property value.

@@ -56,7 +56,10 @@ use path_scope::validate_path_for_scope;
 #[cfg(test)]
 use path_scope::path_starts_with_ci;
 #[cfg(windows)]
-use mpv::{mpv_command, mpv_get_property, mpv_kill_sync_best_effort, mpv_shutdown, mpv_spawn};
+use mpv::{
+    mpv_command, mpv_engine_status, mpv_get_property, mpv_kill_sync_best_effort, mpv_shutdown,
+    mpv_spawn,
+};
 use protocol::cover::{clear_local_cache, clear_thumbnail_dir, get_cache_info};
 use tray::{setup_tray, set_tray_labels, update_minimize_to_tray, IS_QUITTING, MINIMIZE_TO_TRAY, restore_main_window};
 #[cfg(windows)]
@@ -426,6 +429,7 @@ pub fn run() {
             audio_editor::audio_editor_save_project,
             audio_editor::audio_editor_load_project,
             #[cfg(windows)] mpv_spawn,
+            #[cfg(windows)] mpv_engine_status,
             #[cfg(windows)] mpv_command,
             #[cfg(windows)] mpv_get_property,
             #[cfg(windows)] mpv_shutdown,

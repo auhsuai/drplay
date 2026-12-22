@@ -2,10 +2,14 @@ import { act, renderHook } from "@testing-library/react";
 import { vi } from "vitest";
 import { get } from "../../db/kv";
 import { getValidToken } from "../../utils/apiClient";
-import { getPrefetchedStreamUrl, buildStreamUrl } from "../../utils/streamPrefetcher";
+import {
+  getPrefetchedStreamUrl,
+  buildStreamUrl,
+} from "../../utils/streamPrefetcher";
 import { captureError } from "../../utils/errorLog";
 import { usePlayerSession } from "./usePlayerSession";
 import type { Track } from "../../types";
+import type { EngineBootSnapshot } from "../../lib/mpvAudio/types";
 
 vi.mock("../../db/kv", () => ({
   get: vi.fn(),
@@ -47,8 +51,17 @@ const audioMock = vi.hoisted(() => ({
   getCurrentTime: vi.fn(() => 0),
   getDuration: vi.fn(() => 0),
   getCurrentTrackId: vi.fn((): string | null => "t1"),
+  getVolume: vi.fn(() => 1),
+  isMuted: vi.fn(() => false),
   playTrack: vi.fn(() => Promise.resolve()),
   on: vi.fn<(event: string, handler: () => void) => () => void>(() => () => {}),
+  probeAndSuspendEngineForBoot: vi.fn<() => Promise<EngineBootSnapshot | null>>(
+    () => Promise.resolve(null),
+  ),
+  adoptBootSnapshot: vi.fn<(...args: unknown[]) => Promise<boolean>>(() =>
+    Promise.resolve(true),
+  ),
+  discardBootSnapshot: vi.fn<(snapshot?: unknown) => void>(),
 }));
 
 export { audioMock };

@@ -25,11 +25,18 @@ import {
 import { PLAYER_STOP_EVENT } from "./usePlayerLifecycle";
 import { usePlayerStore } from "../../store/playerStore";
 import { AudioController } from "../../lib/AudioController";
+import type { EngineBootSnapshot } from "../../lib/mpvAudio";
+import {
+  isEngineSnapshotActive,
+  trackIdFromEnginePath,
+} from "../../lib/mpvAudio/bootRehydrate";
 import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
 import { shuffleQueueWithCurrent } from "./usePlayerQueue";
-import { armRestoreResume } from "./restoreResume";
+import { armRestoreResume, clearRestoreResume } from "./restoreResume";
 import { recordWatchPosition } from "../../utils/history";
 import { DEFAULT_USER_EMAIL } from "../../utils/storageKeys";
+import { commitIsPlaying } from "../../store/playbackCommit";
+import { emitPlayerUi } from "../../player/playerUiBus";
 import {
   buildTelegramStreamMarker,
   isTelegramTrack,
@@ -104,60 +111,227 @@ export function usePlayerSession(
     };
     window.addEventListener(PLAYER_STOP_EVENT, handleStop);
     const loadSession = async (signal: AbortSignal) => {
+      const audio = AudioController.getInstance();
+      let bootSnapshot: EngineBootSnapshot | null = null;
+      let bootSettled = false;
+      let liveAdopted = false;
+      const emitBootVolume = () => {
+        emitPlayerUi("volume-changed", {
+          volume: audio.getVolume(),
+          muted: audio.isMuted(),
+        });
+      };
+      const settleColdBoot = () => {
+        if (bootSettled || bootSnapshot === null || isAborted()) return;
+        bootSettled = true;
+        audio.discardBootSnapshot(bootSnapshot);
+        emitBootVolume();
+      };
+      const markPausedInStore = () => {
+        const state = usePlayerStore.getState() as unknown as {
+          setIsPlaying?: (playing: boolean) => void;
+        };
+        if (typeof state.setIsPlaying === "function") {
+          commitIsPlaying("engine", false);
+        }
+      };
+      const persistPausedSession = (
+        track: Track,
+        time: number,
+        duration: number,
+      ) => {
+        try {
+          writeSession({ track, time, duration }, accountId);
+        } catch (e: unknown) {
+          void captureError({
+            level: "warn",
+            source: PLAYER_SESSION_MODULE,
+            message: `boot-session-save-fail: ${classifyPlayerError(e).message}`,
+          });
+        }
+      };
+      const resolveStreamUrl = async (track: Track): Promise<string> => {
+        const telegram = isTelegramTrack(track);
+        const telegramTarget = telegram ? parseTelegramTrackId(track.id) : null;
+        if (telegram) {
+          return telegramTarget !== null
+            ? getPrefetchedStreamUrl(track.id) ||
+                buildTelegramStreamMarker(telegramTarget)
+            : "";
+        }
+        const freshToken = await getValidToken(false, signal);
+        if (isAborted() || !freshToken) return "";
+        try {
+          let streamUrl = getPrefetchedStreamUrl(track.id) || "";
+          if (!streamUrl) {
+            streamUrl =
+              track.resourceKey !== undefined
+                ? buildStreamUrl(
+                    track.id,
+                    track.originalName,
+                    track.resourceKey,
+                  )
+                : buildStreamUrl(track.id, track.originalName);
+          }
+          return streamUrl;
+        } catch (e: unknown) {
+          void captureError({
+            level: "warn",
+            source: PLAYER_SESSION_MODULE,
+            message: `session-restore-stream-fail: ${classifyPlayerError(e).message}`,
+          });
+          return "";
+        }
+      };
       try {
+        // Owner contract (hot-reload): stop the surviving engine FIRST (prompt
+        // pause + read-only snapshot, before any slow boot work). Null means no
+        // running engine → the cold-start restore path below is unchanged.
+        try {
+          bootSnapshot = await audio.probeAndSuspendEngineForBoot();
+        } catch (e: unknown) {
+          void captureError({
+            level: "warn",
+            source: PLAYER_SESSION_MODULE,
+            message: `boot-engine-probe-failed: ${classifyPlayerError(e).message}`,
+          });
+          bootSnapshot = null;
+        }
+        if (isAborted()) return;
+
         // Scoped-key read with a one-time legacy fallback; corrupt payloads
         // are logged and skipped inside the persistence module. The account is
         // pinned for the whole restore so a mid-await switch cannot mix scopes.
         const lastSession = await readSession(accountId);
+        if (isAborted()) return;
+
+        const engineTrackId =
+          bootSnapshot !== null && isEngineSnapshotActive(bootSnapshot)
+            ? trackIdFromEnginePath(bootSnapshot.path)
+            : null;
+        const mayHaveLive = engineTrackId !== null;
+        let savedQueue: Track[] | undefined;
+        let savedPlayMode: PlayMode | undefined;
+        if ((lastSession && lastSession.track) || mayHaveLive) {
+          savedQueue = await readQueue(accountId);
+          savedPlayMode = await readPlayMode(accountId);
+          if (isAborted()) return;
+        }
+
+        // Live engine priority: the engine path maps to a persisted track
+        // (current session or queue). Adopt it PAUSED at the stop position;
+        // never auto-resume, never keep playing.
+        if (mayHaveLive && bootSnapshot !== null) {
+          const snapshot = bootSnapshot;
+          const savedTrack = lastSession?.track;
+          const liveTrack =
+            savedTrack && savedTrack.id === engineTrackId
+              ? savedTrack
+              : ((savedQueue ?? []).find((t) => t.id === engineTrackId) ??
+                null);
+          if (liveTrack !== null) {
+            // User acted during the boot awaits: leave their intent alone and
+            // fall through to the cold path's guard (which also bails).
+            const s = usePlayerStore.getState();
+            if (s.currentTrack === null && !s.isDownloading) {
+              const telegram = isTelegramTrack(liveTrack);
+              const streamUrl = await resolveStreamUrl(liveTrack);
+              if (isAborted()) return;
+              // Abort if the user clicked while the token/build URL awaited.
+              const sAfterFetch = usePlayerStore.getState();
+              if (
+                sAfterFetch.currentTrack !== null ||
+                sAfterFetch.isDownloading
+              ) {
+                settleColdBoot();
+                return;
+              }
+              const sameSession = savedTrack?.id === liveTrack.id;
+              // Stop position = engine time-pos; if unavailable, fallback to
+              // the persisted saved position (only meaningful for same track).
+              const stopTime =
+                snapshot.timePos ??
+                (sameSession ? lastSession?.time : undefined) ??
+                0;
+              const duration =
+                snapshot.duration ??
+                (sameSession ? lastSession?.duration : undefined) ??
+                liveTrack.restoreDuration ??
+                0;
+              const restoredLiveTrack: Track = {
+                ...liveTrack,
+                ...(telegram ? { source: "telegram" as const } : {}),
+                streamUrl,
+                restoreTime: stopTime,
+                ...(duration > 0 ? { restoreDuration: duration } : {}),
+              };
+              const validQueue: Track[] = savedQueue ?? [];
+              let restoredQueue = validQueue;
+              let restoredCurrent = restoredLiveTrack;
+              if (validQueue.length > 0) {
+                if (!validQueue.some((t) => sameTrack(t, restoredLiveTrack))) {
+                  restoredCurrent = ensureQueueItemId(restoredLiveTrack);
+                  restoredQueue = [restoredCurrent, ...validQueue];
+                }
+                setOriginalQueue(restoredQueue);
+                if (savedPlayMode === "shuffle") {
+                  setPlaybackQueue(
+                    shuffleQueueWithCurrent(
+                      restoredQueue,
+                      restoredCurrent,
+                      restoredCurrent,
+                    ),
+                  );
+                } else {
+                  setPlaybackQueue([...restoredQueue]);
+                }
+              } else {
+                setPlaybackQueue([restoredLiveTrack]);
+              }
+              if (savedPlayMode !== undefined) setPlayMode(savedPlayMode);
+
+              clearRestoreResume();
+              const adopted = await audio.adoptBootSnapshot(
+                snapshot,
+                restoredCurrent,
+                stopTime,
+                duration,
+              );
+              if (isAborted()) return;
+              if (adopted) {
+                liveAdopted = true;
+                bootSettled = true;
+                markPausedInStore();
+                persistPausedSession(restoredCurrent, stopTime, duration);
+                emitBootVolume();
+                setCurrentTrack(restoredCurrent);
+                triggerReload();
+                return;
+              }
+              // Adoption lost a lifecycle race but the engine was still paused:
+              // keep the UI paused at the same stop position and let the first
+              // Play load/seek there through the one-shot restore hint.
+              settleColdBoot();
+              armRestoreResume(restoredCurrent.id, stopTime);
+              markPausedInStore();
+              persistPausedSession(restoredCurrent, stopTime, duration);
+              setCurrentTrack(restoredCurrent);
+              triggerReload();
+              return;
+            }
+          }
+        }
+
+        // Idle/EOF, unmappable path, or no live track: stop/pause already
+        // happened in the probe; discard the boot listeners (seeding volume)
+        // and use the unchanged cold restore below.
+        settleColdBoot();
 
         if (lastSession && lastSession.track) {
           if (isAborted()) {
             return;
           }
-          let streamUrl = "";
-          const telegram = isTelegramTrack(lastSession.track);
-          const telegramTarget = telegram
-            ? parseTelegramTrackId(lastSession.track.id)
-            : null;
-          if (telegram) {
-            if (telegramTarget !== null) {
-              streamUrl =
-                getPrefetchedStreamUrl(lastSession.track.id) ||
-                buildTelegramStreamMarker(telegramTarget);
-            }
-          } else {
-            const freshToken = await getValidToken(false, signal);
-            if (isAborted()) return;
-
-            if (freshToken) {
-              try {
-                streamUrl = getPrefetchedStreamUrl(lastSession.track.id) || "";
-                if (!streamUrl) {
-                  streamUrl =
-                    lastSession.track.resourceKey !== undefined
-                      ? buildStreamUrl(
-                          lastSession.track.id,
-                          lastSession.track.originalName,
-                          lastSession.track.resourceKey,
-                        )
-                      : buildStreamUrl(
-                          lastSession.track.id,
-                          lastSession.track.originalName,
-                        );
-                }
-              } catch (e: unknown) {
-                void captureError({
-                  level: "warn",
-                  source: PLAYER_SESSION_MODULE,
-                  message: `session-restore-stream-fail: ${classifyPlayerError(e).message}`,
-                });
-              }
-            }
-          }
-          if (isAborted()) return;
-
-          const savedQueue = await readQueue(accountId);
-          const savedPlayMode = await readPlayMode(accountId);
+          const streamUrl = await resolveStreamUrl(lastSession.track);
           if (isAborted()) return;
 
           // User đã hành động trong lúc restore await (click bài / bắt đầu load):
@@ -165,6 +339,7 @@ export function usePlayerSession(
           const s = usePlayerStore.getState();
           if (s.currentTrack !== null || s.isDownloading) return;
 
+          const telegram = isTelegramTrack(lastSession.track);
           const restoredTrack: Track = {
             ...lastSession.track,
             ...(telegram ? { source: "telegram" as const } : {}),
@@ -230,6 +405,10 @@ export function usePlayerSession(
           message: `session-load-failed: ${classifyPlayerError(e).message}`,
         });
       } finally {
+        // Any boot snapshot not adopted is released on every settled cold/error
+        // path. Aborted effects leave the shared probe for the next mount
+        // (StrictMode double-invoke reuses it); player-stop release cleans it.
+        if (!liveAdopted) settleColdBoot();
         // Signal the hydration gate on every settled read path (empty session,
         // corrupt payload, user-intent guard, read error) so playMode persist
         // can resume — F7-1.
