@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import type { TelegramTrackRow } from "../db/types";
-import type { RootFolder } from "../utils/rootFolders";
-import type { DriveItemLookup, OmniboxResolverDeps } from "./resolveOmnibox";
-import { resolveOmnibox } from "./resolveOmnibox";
+import type { TelegramTrackRow } from "../../db/types";
+import type { RootFolder } from "../../utils/rootFolders";
+import type { DriveItemLookup, OmniboxResolverDeps } from "./index";
+import { resolveOmnibox } from "./index";
 
 const VALID_ID = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345";
 const ROOT_ID = "root-folder-id";
