@@ -90,11 +90,22 @@ export function usePipState({
   );
   const [pipStateTrackId, setPipStateTrackId] = useState(currentTrack?.id);
   const [pipStateLoadNonce, setPipStateLoadNonce] = useState(loadNonce);
+  /**
+   * Engine load identity of the current track (`trackId` + `attempt`), taken
+   * from the buffering event raised at the START of every load — the same
+   * identity source the main window's `useVideoFirstFrame` key uses. Reset on
+   * track/load change so a PiP pull can never answer for the previous load.
+   */
+  const [loadIdentity, setLoadIdentity] = useState<{
+    trackId: string;
+    attempt: number;
+  } | null>(null);
   if (pipStateTrackId !== currentTrack?.id || pipStateLoadNonce !== loadNonce) {
     setPipStateTrackId(currentTrack?.id);
     setPipStateLoadNonce(loadNonce);
     setIsBuffering(false);
     setHasEnded(false);
+    setLoadIdentity(null);
   }
 
   useEffect(() => {
@@ -106,6 +117,16 @@ export function usePipState({
       ({ isBuffering: buffering, ...identity }) => {
         if (isForeign(identity)) return;
         setIsBuffering(buffering);
+        const { trackId, attempt } = identity;
+        if (trackId !== undefined && attempt !== undefined) {
+          setLoadIdentity((previous) =>
+            previous !== null &&
+            previous.trackId === trackId &&
+            previous.attempt === attempt
+              ? previous
+              : { trackId, attempt },
+          );
+        }
       },
     );
     const unsubEnded = audio.on("ended", (identity) => {
@@ -182,6 +203,10 @@ export function usePipState({
       }
     }
     const trackId = currentTrack?.id ?? null;
+    const loadAttempt =
+      loadIdentity !== null && loadIdentity.trackId === trackId
+        ? loadIdentity.attempt
+        : null;
     let durationState = syncDisplayDuration(
       durationPolicyRef.current,
       trackId,
@@ -210,6 +235,7 @@ export function usePipState({
       buffered: readPipBuffered(audio),
       isDownloading,
       trackId: currentTrack?.id ?? null,
+      loadAttempt,
       skipSegments: skip.skipSegments,
       skipPrompt: skip.skipPrompt,
       canSkip: skip.canSkip,
@@ -235,6 +261,7 @@ export function usePipState({
     // Only used for the truncation report's key. Cheap to depend on: a new
     // load already re-creates this callback through `currentTrack`.
     loadNonce,
+    loadIdentity,
   ]);
 
   const publishPipStateRef = useRef<() => void>(() => {});

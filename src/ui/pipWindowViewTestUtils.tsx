@@ -10,7 +10,11 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { PipWindowView } from "./PipWindowView";
 import { PIP_EVENTS, type PipStatePayload } from "../lib/pipWindow";
-import type { PipChapter, PipSkipPrompt, PipSkipSegment } from "../lib/pipWindow/shared";
+import type {
+  PipChapter,
+  PipSkipPrompt,
+  PipSkipSegment,
+} from "../lib/pipWindow/shared";
 import en from "../locales/en/translation.json";
 
 export interface CapturedListen {
@@ -54,6 +58,8 @@ const mocks = vi.hoisted(() => ({
   listenHandlers: new Map<string, CapturedListen>(),
   /** Incremented by the `VideoSurface` stand-in: one tick per PiP render. */
   videoSurfaceRenders: 0,
+  /** Props the `VideoSurface` stand-in was last rendered with. */
+  videoSurfaceProps: [] as Array<Record<string, unknown>>,
   emitTo: vi.fn((...args: [string, string, unknown?]) => {
     void args;
     return Promise.resolve();
@@ -157,8 +163,9 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({
 // `pip-state` churn tests below measure — React has no render hook, and this is
 // cheaper and more honest than inventing one.
 vi.mock("./NowPlaying/components/VideoSurface", () => ({
-  VideoSurface: () => {
+  VideoSurface: (props: Record<string, unknown>) => {
     mocks.videoSurfaceRenders += 1;
+    mocks.videoSurfaceProps.push(props);
     return null;
   },
   VIDEO_HOST_OWNER_CHANGED_EVENT: "drplay:video-host-owner-changed",
@@ -285,6 +292,13 @@ export function transportButton(): HTMLButtonElement {
   return button;
 }
 
+/** Props handed to the mocked `VideoSurface` by the latest PiP render. */
+export function lastVideoSurfaceProps(): Record<string, unknown> {
+  const props = mocks.videoSurfaceProps[mocks.videoSurfaceProps.length - 1];
+  if (props === undefined) throw new Error("expected a rendered VideoSurface");
+  return props;
+}
+
 /** The view root, i.e. the element a pointer over the VIDEO targets. */
 export function pipRoot(): HTMLElement {
   const root = document.querySelector<HTMLElement>("[role='presentation']");
@@ -322,6 +336,7 @@ export function aspectInvocations(): unknown[] {
 }
 
 beforeEach(() => {
+  mocks.videoSurfaceProps.length = 0;
   mocks.listenHandlers.clear();
   mocks.emitTo.mockClear();
   mocks.emit.mockClear();

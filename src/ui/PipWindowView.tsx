@@ -13,6 +13,7 @@ import {
 import { CHAPTER_KINDS } from "../utils/chapters/types";
 import type { ChapterKind, ClassifiedChapter } from "../utils/chapters/types";
 import { VideoSurface } from "./NowPlaying/components/VideoSurface";
+import { useVideoFirstFrame } from "../player/useVideoFirstFrame";
 import { PipControls } from "./PipWindow/PipControls";
 import { safeTime, safeVolume } from "./PipWindow/pipWindowSizing";
 import { usePipDragCursor } from "./PipWindow/usePipDragCursor";
@@ -195,6 +196,25 @@ export function PipWindowView() {
 
   usePipAspectLock({ hasTrack, isVideo, aspectKey });
 
+  // Real first-frame readiness for the current PiP media load: the existing
+  // push/pull hook listens for the render thread's `video-first-frame`
+  // broadcast (Tauri `emit` reaches this WebviewWindow too) and pulls the
+  // current load's state on mount, so a PiP opened after the first frame shows
+  // immediately. Keyed on `trackId#loadAttempt` like the main window's
+  // `trackId#attempt`: no key until the engine reports the current load's
+  // attempt, which keeps a pull from answering with the previous load's frame.
+  const loadAttempt =
+    typeof state.loadAttempt === "number" ? state.loadAttempt : null;
+  const firstFrameKey =
+    hasTrack &&
+    isVideo &&
+    state.trackId !== null &&
+    state.trackId !== undefined &&
+    loadAttempt !== null
+      ? `${state.trackId}#${String(loadAttempt)}`
+      : null;
+  const hasFirstFrame = useVideoFirstFrame(firstFrameKey);
+
   // Buffered segments travel as plain data (see BufferedRangePayload); a
   // missing field on an older publish degrades to "no buffer drawn" instead of
   // crashing the render.
@@ -311,7 +331,7 @@ export function PipWindowView() {
           owner="pip"
           active={hostActive}
           fill
-          hasFirstFrame
+          hasFirstFrame={hasFirstFrame}
           isPlaying={isPlaying}
           isBuffering={isBuffering}
           hasError={hasError}
@@ -319,17 +339,20 @@ export function PipWindowView() {
         />
       </div>
 
-      {/* Opaque black cover for the (deliberately transparent) PiP page. The
-          DComp video composites BELOW the webview, and the owner/first-frame
-          state for THIS media load only reaches the main window — there is no
-          PiP-side signal without a new event protocol, so `hasFirstFrame` stays
-          true. This layer is therefore removed exactly when the host is really
-          ours and playing (`hostActive`); it must never stay over a live video.
-          A surface rebuild keeps `hostActive` true, so it cannot cover that
-          gap; the cheaper protection there is that the render side keeps the
-          previous surface bound until the replacement has a frame. */}
+      {/* Opaque black cover for the (deliberately transparent) PiP page while
+          this window is not showing a live video host. The DComp video
+          composites BELOW the webview. Once the host is ours and the media is
+          live, `VideoSurface` paints its own black first-frame cover until the
+          real `hasFirstFrame` (push/pull state for THIS load) turns true; that
+          is what covers a video->video switch while `hostActive` stays true.
+          This layer is removed exactly when the host is really ours and active
+          (`hostActive`) and must never stay over a live video. */}
       {!hostActive && (
-        <div className="absolute inset-0 z-[1] bg-black" aria-hidden="true" />
+        <div
+          className="absolute inset-0 z-[1] bg-black"
+          data-testid="pip-cover"
+          aria-hidden="true"
+        />
       )}
 
       <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-4 text-center">

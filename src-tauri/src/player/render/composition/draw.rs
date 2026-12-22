@@ -98,6 +98,92 @@ impl Drop for ComApartment {
     }
 }
 
+/// What `Composition::set_visible(true)` must do to the visual content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShowPlan {
+    /// The current surface holds drawn pixels: bind it and commit immediately.
+    BindNow,
+    /// The current surface is empty: never bind it before a real draw; defer the
+    /// `SetContent` to the next successful `present`.
+    DeferUntilDrawn,
+}
+
+/// Pure state machine for whether the DComp visual is visible and which
+/// surface content may be bound. Kept GPU-free so the ordering rules are
+/// unit-tested without DirectComposition:
+/// - a fresh/retargeted/resized surface starts undrawn and must never be bound
+///   empty (`set_visible(true)` defers the bind until the first real draw);
+/// - resizing while visible keeps the old surface bound and marks the
+///   replacement pending;
+/// - hiding is immediate and clears any pending bind;
+/// - a failed bind/commit leaves the pending flag armed for the next present.
+pub(super) struct ContentState {
+    visible: Cell<bool>,
+    /// The current `surface` holds pixels from a completed copy.
+    surface_drawn: Cell<bool>,
+    /// `surface` must be bound after the next real draw+copy, not before.
+    pending_bind: Cell<bool>,
+}
+
+impl ContentState {
+    pub(super) fn new() -> Self {
+        Self {
+            visible: Cell::new(false),
+            surface_drawn: Cell::new(false),
+            pending_bind: Cell::new(false),
+        }
+    }
+
+    pub(super) fn visible(&self) -> bool {
+        self.visible.get()
+    }
+
+    pub(super) fn pending_bind(&self) -> bool {
+        self.pending_bind.get()
+    }
+
+    pub(super) fn plan_show(&self) -> ShowPlan {
+        if self.surface_drawn.get() {
+            ShowPlan::BindNow
+        } else {
+            ShowPlan::DeferUntilDrawn
+        }
+    }
+
+    pub(super) fn on_shown_bound(&self) {
+        self.visible.set(true);
+        self.pending_bind.set(false);
+    }
+
+    pub(super) fn on_shown_deferred(&self) {
+        self.visible.set(true);
+        self.pending_bind.set(true);
+    }
+
+    pub(super) fn on_hidden(&self) {
+        self.visible.set(false);
+        self.pending_bind.set(false);
+    }
+
+    /// A new empty surface replaced the current one. If visible, the OLD
+    /// surface stays bound until the replacement has drawn; if hidden, nothing
+    /// is bound and the next show must defer too.
+    pub(super) fn on_surface_recreated(&self) {
+        self.surface_drawn.set(false);
+        self.pending_bind.set(self.visible.get());
+    }
+
+    /// A real frame copy + EndDraw completed into the current surface.
+    pub(super) fn on_drawn_and_copied(&self) {
+        self.surface_drawn.set(true);
+    }
+
+    /// `SetContent(surface)` + `Commit` for the pending bind both succeeded.
+    pub(super) fn on_bind_committed(&self) {
+        self.pending_bind.set(false);
+    }
+}
+
 /// The D3D11 device + DirectComposition target/visual/surface bound to the
 /// main window with `topmost = false` (video sits BELOW the WebView2 child,
 /// ADR "Candidate A"). Created, used and dropped on the render thread.
@@ -120,13 +206,8 @@ pub(crate) struct Composition {
     rect: (i32, i32, u32, u32),
     dpi_scale: f32,
     offset_dip: (f32, f32),
-    visible: bool,
-    /// Set by `recreate_surface` when it replaced `surface` while the visual
-    /// was visible. The OLD surface stays bound as the visual's content (so the
-    /// last real frame keeps showing instead of an empty surface), and the next
-    /// `present` binds the new surface only after it has drawn into it. A
-    /// `Cell` because `present` takes `&self`.
-    pending_content_surface: Cell<bool>,
+    /// Visibility + deferred-bind state (see `ContentState`).
+    content: ContentState,
     /// MIGRATION-ONLY latch for the empty-overlap warning in `present`: a
     /// `Cell` because `present` takes `&self`. The two sizes are fixed for the
     /// life of the texture pair, so a per-frame warning would be one line per
@@ -228,8 +309,7 @@ impl Composition {
             rect: (0, 0, 0, 0),
             dpi_scale: window_dpi_scale(hwnd),
             offset_dip: (0.0, 0.0),
-            visible: false,
-            pending_content_surface: Cell::new(false),
+            content: ContentState::new(),
             copy_overlap_empty_logged: Cell::new(false),
         })
     }
@@ -353,7 +433,8 @@ impl Composition {
         let height = source_description
             .Height
             .min(destination_description.Height.saturating_sub(offset_y));
-        if width == 0 || height == 0 {
+        let copied = width > 0 && height > 0;
+        if !copied {
             if !self.copy_overlap_empty_logged.get() {
                 self.copy_overlap_empty_logged.set(true);
                 log::warn!(
@@ -403,19 +484,28 @@ impl Composition {
             };
         }
         call("EndDraw", unsafe { self.surface.EndDraw() })?;
-        // Deferred content swap after a resize: the visual still points at the
-        // previous surface (holding the last real frame) until this first draw
-        // into the replacement completed. Binding an EMPTY surface + Commit
-        // before any present is what produced the transparent/black flash.
-        if self.pending_content_surface.get() {
+        // Only a real copy makes the surface drawable content: an empty-overlap
+        // frame must not mark it drawn or bind it.
+        if copied {
+            self.content.on_drawn_and_copied();
+        }
+        // Deferred content swap: after a resize the visual still points at the
+        // previous surface (holding the last real frame), and a fresh/retargeted
+        // surface has nothing bound at all. Bind the replacement only after this
+        // real draw+copy completed — binding an EMPTY surface + Commit before any
+        // present is what produced the transparent/black flash.
+        let bind_pending = copied && self.content.pending_bind();
+        if bind_pending {
             call("SetContent(surface after present)", unsafe {
                 self.visual.SetContent(&self.surface)
             })?;
-            // Only cleared on success: a failed swap must be retried by the
-            // next present instead of leaving the old surface bound forever.
-            self.pending_content_surface.set(false);
         }
         call("Commit", unsafe { self.device2.Commit() })?;
+        // Cleared only after Commit succeeds: a failed swap must be retried by
+        // the next present instead of leaving the visual unbound forever.
+        if bind_pending {
+            self.content.on_bind_committed();
+        }
         Ok(())
     }
 
@@ -456,22 +546,39 @@ impl Composition {
         Ok(())
     }
 
-    /// Show/hide the content (`SetContent(surface | NULL)`).
+    /// Show/hide the content (`SetContent(surface | NULL)`). Showing a surface
+    /// that has never drawn (fresh, retargeted, resized) defers the bind to
+    /// `present` after its first real draw instead of binding an empty surface.
     pub(crate) fn set_visible(&mut self, visible: bool) -> Result<(), CompositionError> {
-        if visible == self.visible {
+        if visible == self.content.visible() {
             return Ok(());
         }
         if visible {
-            call("SetContent(surface)", unsafe { self.visual.SetContent(&self.surface) })?;
+            match self.content.plan_show() {
+                ShowPlan::BindNow => {
+                    call("SetContent(surface)", unsafe {
+                        self.visual.SetContent(&self.surface)
+                    })?;
+                    call("Commit", unsafe { self.device2.Commit() })?;
+                    self.content.on_shown_bound();
+                }
+                ShowPlan::DeferUntilDrawn => {
+                    // No drawn pixels yet: leave the visual content as-is and
+                    // let the next successful present bind it atomically.
+                    self.content.on_shown_deferred();
+                    log::info!(
+                        "[player] composition content visible=true (deferred until first frame draw)"
+                    );
+                    return Ok(());
+                }
+            }
         } else {
-            call("SetContent(null)", unsafe { self.visual.SetContent(None::<&IUnknown>) })?;
+            call("SetContent(null)", unsafe {
+                self.visual.SetContent(None::<&IUnknown>)
+            })?;
+            call("Commit", unsafe { self.device2.Commit() })?;
+            self.content.on_hidden();
         }
-        // Either branch has just decided what the visual shows, so a deferred
-        // resize swap is moot; the next present draws into `self.surface`
-        // regardless.
-        self.pending_content_surface.set(false);
-        call("Commit", unsafe { self.device2.Commit() })?;
-        self.visible = visible;
         log::info!("[player] composition content visible={visible}");
         Ok(())
     }
@@ -488,18 +595,13 @@ impl Composition {
                 )
             },
         )?;
-        if self.visible {
-            // Deliberately NOT `SetContent(new)+Commit` here: the new surface
-            // is still EMPTY, and binding it now would blank the video for at
-            // least one composition frame (the transparent/black flash seen at
-            // small sizes during drags). Keep the old surface bound — it still
-            // holds the last presented frame — and let `present` bind the
-            // replacement after its first draw.
-            self.pending_content_surface.set(true);
-        } else {
-            // Nothing is on screen; the surface is bound by `set_visible`.
-            self.pending_content_surface.set(false);
-        }
+        // Deliberately NOT `SetContent(new)+Commit` here: the new surface is
+        // still EMPTY, and binding it now would blank the video for at least
+        // one composition frame (the transparent/black flash seen at small
+        // sizes during drags). While visible the old surface stays bound and
+        // `present` binds the replacement after its first draw; while hidden
+        // nothing is bound and the next show defers too.
+        self.content.on_surface_recreated();
         self.surface = surface;
         self.size = (width, height);
         log::info!("[player] composition surface recreated {width}x{height}");
@@ -517,7 +619,7 @@ impl Composition {
     }
 
     pub(crate) fn visible(&self) -> bool {
-        self.visible
+        self.content.visible()
     }
 
     /// The HWND this composition target is bound to (raw Win32 handle).
@@ -545,5 +647,98 @@ impl Composition {
             convert_physical_to_dip(w as f32, scale),
             convert_physical_to_dip(h as f32, scale),
         )
+    }
+}
+
+#[cfg(test)]
+mod content_state_tests {
+    use super::{ContentState, ShowPlan};
+
+    #[test]
+    fn visible_before_first_draw_defers_binding_until_a_real_draw() {
+        let state = ContentState::new();
+        assert!(!state.visible());
+        assert!(!state.pending_bind());
+
+        assert_eq!(state.plan_show(), ShowPlan::DeferUntilDrawn);
+        state.on_shown_deferred();
+        assert!(state.visible());
+        assert!(
+            state.pending_bind(),
+            "showing an empty surface must leave the bind pending, never bind it"
+        );
+
+        state.on_drawn_and_copied();
+        assert!(state.pending_bind(), "the first real draw binds the deferred surface");
+        state.on_bind_committed();
+        assert!(!state.pending_bind());
+
+        state.on_hidden();
+        assert!(!state.visible());
+        assert!(!state.pending_bind());
+        assert_eq!(state.plan_show(), ShowPlan::BindNow);
+        state.on_shown_bound();
+        assert!(state.visible());
+        assert!(!state.pending_bind());
+    }
+
+    #[test]
+    fn resize_while_visible_keeps_the_new_surface_pending_until_drawn() {
+        let state = ContentState::new();
+        state.on_shown_deferred();
+        state.on_drawn_and_copied();
+        state.on_bind_committed();
+
+        state.on_surface_recreated();
+        assert!(state.visible());
+        assert!(state.pending_bind());
+        assert_eq!(
+            state.plan_show(),
+            ShowPlan::DeferUntilDrawn,
+            "the replacement surface is empty until its first draw"
+        );
+        state.on_drawn_and_copied();
+        state.on_bind_committed();
+        assert!(!state.pending_bind());
+    }
+
+    #[test]
+    fn retarget_fresh_surface_visible_before_draw_never_binds() {
+        let state = ContentState::new();
+        assert_eq!(state.plan_show(), ShowPlan::DeferUntilDrawn);
+        state.on_shown_deferred();
+        assert!(state.visible());
+        assert!(state.pending_bind());
+    }
+
+    #[test]
+    fn resize_while_hidden_does_not_arm_a_pending_bind() {
+        let state = ContentState::new();
+        state.on_shown_deferred();
+        state.on_drawn_and_copied();
+        state.on_bind_committed();
+        state.on_hidden();
+
+        state.on_surface_recreated();
+        assert!(!state.visible());
+        assert!(!state.pending_bind());
+        assert_eq!(state.plan_show(), ShowPlan::DeferUntilDrawn);
+    }
+
+    #[test]
+    fn failed_bind_or_show_does_not_wedge_or_claim_success() {
+        let state = ContentState::new();
+        // A failed `set_visible` commit leaves the surface hidden, so a retry still works.
+        assert_eq!(state.plan_show(), ShowPlan::DeferUntilDrawn);
+        assert!(!state.visible());
+
+        state.on_shown_deferred();
+        state.on_drawn_and_copied();
+        assert!(state.pending_bind());
+        // Bind fails: `on_bind_committed` is not called, so the pending bind stays armed.
+        assert!(state.pending_bind());
+        state.on_bind_committed();
+        assert!(!state.pending_bind());
+        assert!(state.visible());
     }
 }

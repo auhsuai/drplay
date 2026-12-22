@@ -27,6 +27,80 @@ use super::super::shared::{RenderHost, SharedState};
 /// starts) and far below any user-visible stall.
 const FIRST_FRAME_HOLD_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Emit one sync/present cost aggregate every N frames (300 ≈ 5s at 60fps,
+/// 12.5s at 24fps): enough to judge the glFinish/present cost on the target
+/// GPU without per-frame info log spam.
+const COST_LOG_INTERVAL_FRAMES: u32 = 300;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CostSummary {
+    frames: u32,
+    present_frames: u32,
+    sync_avg: Duration,
+    sync_max: Duration,
+    present_avg: Duration,
+    present_max: Duration,
+}
+
+/// Rolling window over sync (glFinish) and present (DComp Draw+Commit) cost.
+/// Pure and GPU-free so its averaging/reset behavior is unit-tested.
+struct CostWindow {
+    interval_frames: u32,
+    frames: u32,
+    present_frames: u32,
+    sync_total: Duration,
+    sync_max: Duration,
+    present_total: Duration,
+    present_max: Duration,
+}
+
+impl CostWindow {
+    fn new(interval_frames: u32) -> Self {
+        Self {
+            interval_frames,
+            frames: 0,
+            present_frames: 0,
+            sync_total: Duration::ZERO,
+            sync_max: Duration::ZERO,
+            present_total: Duration::ZERO,
+            present_max: Duration::ZERO,
+        }
+    }
+
+    fn record(&mut self, sync: Duration, present: Option<Duration>) -> Option<CostSummary> {
+        self.frames += 1;
+        self.sync_total += sync;
+        if sync > self.sync_max {
+            self.sync_max = sync;
+        }
+        if let Some(present) = present {
+            self.present_frames += 1;
+            self.present_total += present;
+            if present > self.present_max {
+                self.present_max = present;
+            }
+        }
+        if self.frames < self.interval_frames.max(1) {
+            return None;
+        }
+        let present_avg = if self.present_frames == 0 {
+            Duration::ZERO
+        } else {
+            self.present_total / self.present_frames
+        };
+        let summary = CostSummary {
+            frames: self.frames,
+            present_frames: self.present_frames,
+            sync_avg: self.sync_total / self.frames,
+            sync_max: self.sync_max,
+            present_avg,
+            present_max: self.present_max,
+        };
+        *self = Self::new(self.interval_frames);
+        Some(summary)
+    }
+}
+
 /// The render thread's state: everything GL and every mpv render API call
 /// lives here, and is only ever touched on the render thread.
 ///
@@ -52,6 +126,9 @@ pub(super) struct RenderThreadState {
     /// is bounded by `FIRST_FRAME_HOLD_TIMEOUT`; it is cleared as soon as a
     /// frame is presented.
     first_frame_hold_since: Option<Instant>,
+    /// Periodic glFinish / present cost aggregate (info level, every
+    /// `COST_LOG_INTERVAL_FRAMES` frames).
+    cost_window: CostWindow,
 }
 
 impl RenderThreadState {
@@ -114,13 +191,20 @@ impl RenderThreadState {
             render_ctx,
             needs_repaint: false,
             first_frame_hold_since: None,
+            cost_window: CostWindow::new(COST_LOG_INTERVAL_FRAMES),
         })
     }
 
     /// Presentation order mirrors the NV_DX_interop spec's own sample loop:
-    /// `lock -> GL renders -> glFlush -> unlock -> D3D copies` (GL may only
-    /// touch the registered texture while locked, and the queued GL commands
-    /// must be submitted before the hand-off — see the `glFlush` call below).
+    /// `lock -> GL renders -> glFinish -> unlock -> D3D copies` (GL may only
+    /// touch the registered texture while locked, and the queued GL writes
+    /// must COMPLETE before the hand-off — `glFinish`, not a mere flush, so
+    /// the D3D copy can never race unfinished GL rendering).
+    /// `mpv_render_context_report_swap` is called exactly once AFTER the
+    /// present attempt (or after a skip/headless render), never before sync,
+    /// unlock or present: DirectComposition's `Commit` is async and DWM
+    /// composes at vblank, so reporting the flip after the successful Commit
+    /// is the actual present point libmpv's timing model expects.
     /// Hidden/collapsed frames render with
     /// MPV_RENDER_PARAM_SKIP_RENDERING so playback timing keeps running
     /// without touching the texture — EXCEPT the first frame of a load, which
@@ -180,8 +264,14 @@ impl RenderThreadState {
             // Hold expired: fall through to the skip-render below.
             self.first_frame_hold_since = None;
         }
+        let mut ops = FrameIo {
+            api: &self.api,
+            gl_context: &self.gl_context,
+            render_ctx: self.render_ctx,
+            present: self.present.as_ref(),
+        };
         if skip_for_hidden {
-            return match render_frame(&self.api, &self.gl_context, self.render_ctx, true) {
+            return match run_skip_frame(&mut ops) {
                 Ok(()) => PumpOutcome { rendered: true, presented: false },
                 Err(message) => {
                     log::error!("[player] {message}");
@@ -189,21 +279,26 @@ impl RenderThreadState {
                 }
             };
         }
-        let Some(present) = self.present.as_mut() else {
-            // Headless engine: render, nothing to present.
-            return match render_frame(&self.api, &self.gl_context, self.render_ctx, false) {
+        if self.present.is_none() {
+            // Headless engine: render into the FBO, nothing to present. The
+            // render consumed a frame, so report_swap releases libmpv's flip
+            // wait exactly once right after the render call.
+            return match run_headless_frame(&mut ops) {
                 Ok(()) => PumpOutcome { rendered: true, presented: false },
                 Err(message) => {
                     log::error!("[player] {message}");
                     PumpOutcome::default()
                 }
             };
-        };
-        if let Err(lock_error) = present.lock() {
+        }
+        if let Err(lock_error) = ops.lock() {
             log::error!(
                 "[player] interop lock failed; skipping this frame instead of touching unlocked storage: {lock_error}"
             );
-            return match render_frame(&self.api, &self.gl_context, self.render_ctx, true) {
+            // Lock failed so the FBO was never written: skip-render still
+            // consumes the frame and needs report_swap once, without finish/
+            // unlock/present touching the unlocked storage.
+            return match run_skip_frame(&mut ops) {
                 Ok(()) => PumpOutcome { rendered: true, presented: false },
                 Err(message) => {
                     log::error!("[player] {message}");
@@ -211,76 +306,64 @@ impl RenderThreadState {
                 }
             };
         }
-        let rendered = render_frame(&self.api, &self.gl_context, self.render_ctx, false);
-        // WHY THIS EXACT LINE — do not move it, do not fold it into `unlock`,
-        // do not "clean it up" as redundant:
-        //
-        // mpv's render call only ENQUEUES the drawing commands; nothing has
-        // told the GPU to execute them. `present.unlock()` on the next line
-        // hands the interop texture to Direct3D, whose
-        // `CopySubresourceRegion` runs immediately — and without this flush in
-        // between that copy reads the
-        // texture before the frame is submitted, so the screen is black. Every
-        // measurement taken LATER (the D3D interop readback) is correct,
-        // because by then the commands have been submitted. Flushing elsewhere
-        // is not a fix: after the unlock is too late (D3D owns the resource
-        // and GL may no longer touch it), before the render is before the
-        // writes exist.
-        //
-        // Both preconditions hold by construction on this path: the
-        // skip/hidden, headless and lock-failure paths all returned above, so
-        // this runs only after a real render into the texture AND only while
-        // the interop object is still locked.
-        self.gl_context.flush();
-        let unlocked = present.unlock();
-        match (rendered, unlocked) {
-            (Ok(()), Ok(())) => {
-                // The repaint attempt reached the present stage. Clear the
-                // flag ONLY once a frame was actually presented: a failed
-                // present must not consume the repaint, or the first frame
-                // lost to a transient present failure never gets a second
-                // chance. The one exception is the steady state (a frame was
-                // already presented for this load): there the old rule holds
-                // and the flag is cleared even on a present error, so a
-                // persistent failure cannot turn into a per-tick error log —
-                // the next rebuild/frame re-arms it.
-                match present.present() {
-                    Ok(()) => {
+        let attempt = run_presented_frame(&mut ops);
+        if let Some(message) = &attempt.render_error {
+            log::error!("[player] {message}");
+        }
+        if let Some(error) = &attempt.unlock_error {
+            log::error!("[player] interop unlock failed: {error}");
+        }
+        if !attempt.rendered_ok {
+            return PumpOutcome { rendered: false, presented: false };
+        }
+        if let Some(summary) = self.cost_window.record(attempt.sync_cost, attempt.present_cost) {
+            log::info!(
+                "[player][present] module=player::render/present sync avg_us={} max_us={} present avg_us={} max_us={} frames={} present_frames={}",
+                summary.sync_avg.as_micros(),
+                summary.sync_max.as_micros(),
+                summary.present_avg.as_micros(),
+                summary.present_max.as_micros(),
+                summary.frames,
+                summary.present_frames,
+            );
+        }
+        if attempt.presented_ok {
+            self.needs_repaint = false;
+            self.first_frame_hold_since = None;
+            PumpOutcome { rendered: true, presented: true }
+        } else {
+            // The repaint attempt reached the present stage. Clear the
+            // flag ONLY once a frame was actually presented: a failed
+            // present must not consume the repaint, or the first frame
+            // lost to a transient present failure never gets a second
+            // chance. The one exception is the steady state (a frame was
+            // already presented for this load): there the old rule holds
+            // and the flag is cleared even on a present error, so a
+            // persistent failure cannot turn into a per-tick error log —
+            // the next rebuild/frame re-arms it.
+            if attempt.present_attempted {
+                if let Some(present_error) = &attempt.present_error {
+                    if first_frame_presented {
                         self.needs_repaint = false;
-                        self.first_frame_hold_since = None;
-                        PumpOutcome { rendered: true, presented: true }
                     }
-                    Err(present_error) => {
-                        if first_frame_presented {
-                            self.needs_repaint = false;
-                        }
-                        log::error!("[player] DComp present failed: {present_error}");
-                        PumpOutcome { rendered: true, presented: false }
-                    }
+                    log::error!("[player] DComp present failed: {present_error}");
                 }
             }
-            (rendered, unlocked) => {
-                let rendered_ok = match rendered {
-                    Ok(()) => true,
-                    Err(message) => {
-                        log::error!("[player] {message}");
-                        false
-                    }
-                };
-                if let Err(unlock_error) = unlocked {
-                    log::error!("[player] interop unlock failed: {unlock_error}");
-                }
-                PumpOutcome { rendered: rendered_ok, presented: false }
-            }
+            PumpOutcome { rendered: true, presented: false }
         }
     }
 }
 
 /// One `mpv_render_context_render` call. `skip` = MPV_RENDER_PARAM_SKIP_RENDERING
-/// (the FBO target is ignored, the frame still counts and still needs
-/// report_swap — render.h). FLIP_Y stays 0: no flip is needed anywhere — mpv
-/// already writes the frame top-down into the FBO memory, the same row order
-/// D3D11/DirectComposition display (gl.rs # Orientation has the full chain).
+/// (the FBO target is ignored; render.h: the frame still counts as rendered and
+/// the normal report_swap rule applies). FLIP_Y stays 0: no flip is needed
+/// anywhere — mpv already writes the frame top-down into the FBO memory, the
+/// same row order D3D11/DirectComposition display (gl.rs # Orientation has the
+/// full chain).
+///
+/// Deliberately does NOT call `mpv_render_context_report_swap`: a frame is
+/// only flipped after it has been synced, unlocked and presented (see
+/// `run_presented_frame` / `run_skip_frame` / `run_headless_frame`).
 fn render_frame(
     api: &RenderApi,
     gl_context: &GlContext,
@@ -320,9 +403,153 @@ fn render_frame(
             error_message(api, code)
         ));
     }
-    // SAFETY: paired with the successful render call just above.
-    unsafe { (api.report_swap)(render_ctx) };
     Ok(())
+}
+
+/// One frame's external GPU/GL/present operations. The ordering logic below is
+/// generic over this trait so unit tests can drive it with a recorder and
+/// assert the exact sequence (and report_swap count) without a GPU.
+trait FrameOps {
+    fn lock(&mut self) -> Result<(), String>;
+    fn render(&mut self, skip: bool) -> Result<(), String>;
+    /// Complete the GL writes and return how long the completion sync took.
+    fn finish(&mut self) -> Duration;
+    fn unlock(&mut self) -> Result<(), String>;
+    fn present(&mut self) -> Result<(), String>;
+    fn report_swap(&mut self);
+}
+
+/// Real GPU implementation of `FrameOps` bound to the render thread's state.
+struct FrameIo<'a> {
+    api: &'a RenderApi,
+    gl_context: &'a GlContext,
+    render_ctx: *mut MpvRenderContext,
+    present: Option<&'a PresentPipeline>,
+}
+
+impl FrameOps for FrameIo<'_> {
+    fn lock(&mut self) -> Result<(), String> {
+        match self.present {
+            Some(present) => present.lock(),
+            None => Err("presentation pipeline unavailable".to_string()),
+        }
+    }
+
+    fn render(&mut self, skip: bool) -> Result<(), String> {
+        render_frame(self.api, self.gl_context, self.render_ctx, skip)
+    }
+
+    fn finish(&mut self) -> Duration {
+        let started = Instant::now();
+        self.gl_context.finish();
+        started.elapsed()
+    }
+
+    fn unlock(&mut self) -> Result<(), String> {
+        match self.present {
+            Some(present) => present.unlock(),
+            None => Err("presentation pipeline unavailable".to_string()),
+        }
+    }
+
+    fn present(&mut self) -> Result<(), String> {
+        match self.present {
+            Some(present) => present.present(),
+            None => Err("presentation pipeline unavailable".to_string()),
+        }
+    }
+
+    fn report_swap(&mut self) {
+        // SAFETY: render context valid; called on the owning render thread
+        // with the GL context current, exactly once per consumed frame.
+        unsafe { (self.api.report_swap)(self.render_ctx) };
+    }
+}
+
+/// Outcome of one visible frame through `run_presented_frame`. `present_cost`
+/// is `Some` only when a present attempt was actually made.
+struct PresentedFrame {
+    rendered_ok: bool,
+    presented_ok: bool,
+    present_attempted: bool,
+    render_error: Option<String>,
+    unlock_error: Option<String>,
+    present_error: Option<String>,
+    sync_cost: Duration,
+    present_cost: Option<Duration>,
+}
+
+/// A rendered frame that cannot be presented (hidden/minimized, or interop
+/// lock failure fallback): render with SKIP_RENDERING, then report_swap once
+/// (render.h: a skipped frame still counts as rendered and still follows the
+/// report_swap rule). No GL completion sync, unlock or present runs because
+/// nothing was written to the shared texture.
+fn run_skip_frame(ops: &mut impl FrameOps) -> Result<(), String> {
+    ops.render(true)?;
+    ops.report_swap();
+    Ok(())
+}
+
+/// Headless render (no composition pipeline): render into the FBO, then
+/// report_swap once — there is no present attempt, and libmpv's flip wait must
+/// still be released exactly as before.
+fn run_headless_frame(ops: &mut impl FrameOps) -> Result<(), String> {
+    ops.render(false)?;
+    ops.report_swap();
+    Ok(())
+}
+
+/// The visible rendered frame order:
+/// lock -> mpv render -> glFinish -> unlock -> DComp present -> report_swap.
+///
+/// `report_swap` is called exactly once whenever `mpv_render_context_render`
+/// succeeded: after `present()` whether it succeeded or failed (so the failed
+/// attempt still releases libmpv's flip wait instead of stalling playback),
+/// or after a failed unlock when no present attempt could run. It is never
+/// called before glFinish/unlock/present, and never twice. A failed render
+/// produces neither present nor report_swap.
+fn run_presented_frame(ops: &mut impl FrameOps) -> PresentedFrame {
+    let (rendered_ok, render_error) = match ops.render(false) {
+        Ok(()) => (true, None),
+        Err(message) => (false, Some(message)),
+    };
+    // WHY GL COMPLETION BEFORE UNLOCK — do not downgrade to glFlush:
+    // mpv only ENQUEUES GL commands; glFlush merely submits them and returns
+    // while the GPU may still be writing the shared interop texture. Unlock
+    // hands that texture to D3D, whose CopySubresourceRegion runs next: if the
+    // GL writes have not completed the copy reads a torn/partial frame (or
+    // black). glFinish guarantees completion before wglDXUnlockObjectsNV. The
+    // sync runs after render and before unlock only; the skip/headless paths
+    // never reach it.
+    let sync_cost = ops.finish();
+    let unlocked = ops.unlock();
+    let unlock_error = unlocked.err();
+    let mut presented_ok = false;
+    let mut present_attempted = false;
+    let mut present_error = None;
+    let mut present_cost = None;
+    if rendered_ok && unlock_error.is_none() {
+        present_attempted = true;
+        let started = Instant::now();
+        match ops.present() {
+            Ok(()) => presented_ok = true,
+            Err(error) => present_error = Some(error),
+        }
+        present_cost = Some(started.elapsed());
+    }
+    if rendered_ok {
+        ops.report_swap();
+    }
+    PresentedFrame {
+        rendered_ok,
+        presented_ok,
+        present_attempted,
+        render_error,
+        unlock_error,
+        present_error,
+        sync_cost,
+        present_cost,
+    }
 }
 
 impl Drop for RenderThreadState {
@@ -541,5 +768,202 @@ pub(super) fn apply_retarget(
             }
             let _ = reply.send(outcome);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Op {
+        Lock,
+        RenderSkip,
+        Render,
+        Finish,
+        Unlock,
+        Present,
+        ReportSwap,
+    }
+
+    struct Recorder {
+        ops: Vec<Op>,
+        lock_result: Result<(), String>,
+        render_result: Result<(), String>,
+        unlock_result: Result<(), String>,
+        present_result: Result<(), String>,
+    }
+
+    impl Recorder {
+        fn ok() -> Self {
+            Self {
+                ops: Vec::new(),
+                lock_result: Ok(()),
+                render_result: Ok(()),
+                unlock_result: Ok(()),
+                present_result: Ok(()),
+            }
+        }
+
+        fn report_swaps(&self) -> usize {
+            self.ops.iter().filter(|op| **op == Op::ReportSwap).count()
+        }
+    }
+
+    impl FrameOps for Recorder {
+        fn lock(&mut self) -> Result<(), String> {
+            self.ops.push(Op::Lock);
+            self.lock_result.clone()
+        }
+
+        fn render(&mut self, skip: bool) -> Result<(), String> {
+            self.ops.push(if skip { Op::RenderSkip } else { Op::Render });
+            self.render_result.clone()
+        }
+
+        fn finish(&mut self) -> Duration {
+            self.ops.push(Op::Finish);
+            Duration::from_micros(5)
+        }
+
+        fn unlock(&mut self) -> Result<(), String> {
+            self.ops.push(Op::Unlock);
+            self.unlock_result.clone()
+        }
+
+        fn present(&mut self) -> Result<(), String> {
+            self.ops.push(Op::Present);
+            self.present_result.clone()
+        }
+
+        fn report_swap(&mut self) {
+            self.ops.push(Op::ReportSwap);
+        }
+    }
+
+    #[test]
+    fn presented_frame_syncs_then_presents_then_reports_swap_once() {
+        let mut recorder = Recorder::ok();
+        let result = run_presented_frame(&mut recorder);
+        assert_eq!(
+            recorder.ops,
+            vec![Op::Render, Op::Finish, Op::Unlock, Op::Present, Op::ReportSwap]
+        );
+        assert!(result.rendered_ok);
+        assert!(result.presented_ok);
+        assert!(result.present_attempted);
+        assert_eq!(recorder.report_swaps(), 1);
+        assert_eq!(result.sync_cost, Duration::from_micros(5));
+    }
+
+    #[test]
+    fn failed_present_still_reports_swap_exactly_once_after_the_attempt() {
+        let mut recorder = Recorder::ok();
+        recorder.present_result = Err("Commit failed".to_string());
+        let result = run_presented_frame(&mut recorder);
+        assert_eq!(
+            recorder.ops,
+            vec![Op::Render, Op::Finish, Op::Unlock, Op::Present, Op::ReportSwap]
+        );
+        assert!(result.rendered_ok);
+        assert!(!result.presented_ok);
+        assert!(result.present_attempted);
+        assert_eq!(result.present_error.as_deref(), Some("Commit failed"));
+        assert_eq!(recorder.report_swaps(), 1);
+    }
+
+    #[test]
+    fn failed_unlock_never_presents_but_still_reports_swap_once() {
+        let mut recorder = Recorder::ok();
+        recorder.unlock_result = Err("unlock failed".to_string());
+        let result = run_presented_frame(&mut recorder);
+        assert_eq!(
+            recorder.ops,
+            vec![Op::Render, Op::Finish, Op::Unlock, Op::ReportSwap]
+        );
+        assert!(result.rendered_ok);
+        assert!(!result.presented_ok);
+        assert!(!result.present_attempted);
+        assert_eq!(result.unlock_error.as_deref(), Some("unlock failed"));
+        assert_eq!(recorder.report_swaps(), 1);
+    }
+
+    #[test]
+    fn failed_render_never_presents_or_reports_swap() {
+        let mut recorder = Recorder::ok();
+        recorder.render_result = Err("render failed".to_string());
+        let result = run_presented_frame(&mut recorder);
+        assert_eq!(recorder.ops, vec![Op::Render, Op::Finish, Op::Unlock]);
+        assert!(!result.rendered_ok);
+        assert!(!result.presented_ok);
+        assert!(!result.present_attempted);
+        assert_eq!(recorder.report_swaps(), 0);
+    }
+
+    #[test]
+    fn skip_and_headless_paths_report_swap_without_finish_or_present() {
+        let mut recorder = Recorder::ok();
+        assert!(run_skip_frame(&mut recorder).is_ok());
+        assert_eq!(recorder.ops, vec![Op::RenderSkip, Op::ReportSwap]);
+
+        let mut recorder = Recorder::ok();
+        assert!(run_headless_frame(&mut recorder).is_ok());
+        assert_eq!(recorder.ops, vec![Op::Render, Op::ReportSwap]);
+
+        let mut recorder = Recorder::ok();
+        recorder.render_result = Err("skip render failed".to_string());
+        assert!(run_skip_frame(&mut recorder).is_err());
+        assert_eq!(recorder.ops, vec![Op::RenderSkip]);
+        assert_eq!(recorder.report_swaps(), 0);
+    }
+
+    #[test]
+    fn lock_failure_falls_back_to_skip_render_then_reports_swap_once() {
+        let mut recorder = Recorder::ok();
+        recorder.lock_result = Err("lock failed".to_string());
+        assert!(recorder.lock().is_err());
+        assert!(run_skip_frame(&mut recorder).is_ok());
+        assert_eq!(recorder.ops, vec![Op::Lock, Op::RenderSkip, Op::ReportSwap]);
+        assert_eq!(recorder.report_swaps(), 1);
+    }
+
+    #[test]
+    fn cost_window_aggregates_avg_and_max_and_resets_each_interval() {
+        let mut window = CostWindow::new(3);
+        assert!(window
+            .record(Duration::from_micros(2), Some(Duration::from_micros(10)))
+            .is_none());
+        assert!(window
+            .record(Duration::from_micros(4), Some(Duration::from_micros(20)))
+            .is_none());
+        let summary = window
+            .record(Duration::from_micros(6), Some(Duration::from_micros(30)))
+            .expect("the interval boundary must emit one aggregate");
+        assert_eq!(summary.frames, 3);
+        assert_eq!(summary.present_frames, 3);
+        assert_eq!(summary.sync_avg, Duration::from_micros(4));
+        assert_eq!(summary.sync_max, Duration::from_micros(6));
+        assert_eq!(summary.present_avg, Duration::from_micros(20));
+        assert_eq!(summary.present_max, Duration::from_micros(30));
+
+        assert!(window
+            .record(Duration::from_micros(1), Some(Duration::from_micros(1)))
+            .is_none());
+    }
+
+    #[test]
+    fn cost_window_counts_a_frame_without_a_present_attempt() {
+        let mut window = CostWindow::new(2);
+        assert!(window.record(Duration::from_micros(10), None).is_none());
+        let summary = window
+            .record(Duration::from_micros(30), Some(Duration::from_micros(50)))
+            .expect("the second frame must emit the aggregate");
+        assert_eq!(summary.frames, 2);
+        assert_eq!(summary.present_frames, 1);
+        assert_eq!(summary.sync_avg, Duration::from_micros(20));
+        assert_eq!(summary.sync_max, Duration::from_micros(30));
+        assert_eq!(summary.present_avg, Duration::from_micros(50));
+        assert_eq!(summary.present_max, Duration::from_micros(50));
     }
 }

@@ -11,7 +11,7 @@
 //! (opengl32); the framebuffer-object entry points are looked up through
 //! `wglGetProcAddress` (the GL 1.1 exports return NULL there).
 //!
-//! Layout: this file owns the context and its lifetime (create, resize, flush,
+//! Layout: this file owns the context and its lifetime (create, resize, finish,
 //! readback, drop). The raw declarations live in [`ffi`] and the render-target
 //! GL command sequences in [`fbo`]; the `pub(crate)` re-exports below keep the
 //! module's public surface exactly as it was before the split.
@@ -205,9 +205,9 @@ pub(crate) struct GlContext {
     context: *mut c_void,
     module: HMODULE,
     fbo_api: FboApi,
-    /// `glFlush`, loaded through the same `load_gl_fn` helper as `fbo_api`
-    /// (see `flush`).
-    flush: unsafe extern "system" fn(),
+    /// `glFinish`, loaded through the same `load_gl_fn` helper as `fbo_api`
+    /// (see `finish`).
+    finish: unsafe extern "system" fn(),
     texture: u32,
     fbo: u32,
     width: u32,
@@ -226,10 +226,10 @@ impl GlContext {
             return Err(format!("GetModuleHandleW(opengl32.dll) failed (win32 error {})", last_error()));
         }
         let fbo_api = FboApi::load(module)?;
-        // `glFlush`, needed by the NV_DX_interop hand-off (see `flush`). Loaded
+        // `glFinish`, needed by the NV_DX_interop hand-off (see `finish`). Loaded
         // with the same `load_gl_fn` helper as `FboApi`, so a missing symbol is
         // a typed error naming it rather than a failure at link time.
-        let flush: unsafe extern "system" fn() = load_gl_fn(module, c"glFlush")?;
+        let finish: unsafe extern "system" fn() = load_gl_fn(module, c"glFinish")?;
         let (texture, fbo) = create_target(&fbo_api, width, height)?;
         let gl_context = GlContext {
             window: guard.window,
@@ -237,7 +237,7 @@ impl GlContext {
             context: guard.context,
             module,
             fbo_api,
-            flush,
+            finish,
             texture,
             fbo,
             width,
@@ -303,26 +303,23 @@ impl GlContext {
         Ok(())
     }
 
-    /// `glFlush`: submit the commands queued by mpv's render so the driver
-    /// starts executing them.
+    /// `glFinish`: wait until every GL command queued by mpv's render has
+    /// COMPLETED, so the shared interop texture is ready for Direct3D.
     ///
     /// This exists for the NV_DX_interop hand-off, NOT for GL itself. mpv's
-    /// render call only ENQUEUES the drawing commands; nothing has told the GPU
-    /// to run them yet. The very next thing the render loop does is unlock the
-    /// interop object, and Direct3D copies that texture immediately — so
-    /// without a flush in between, D3D copies the texture before the frame has
-    /// been submitted and the screen stays black, while a readback of the SAME
-    /// texture a moment later (now submitted) looks perfectly correct. That
-    /// asymmetry is the whole bug this call fixes.
-    ///
-    /// A flush, never a `glFinish`: a flush guarantees the queued commands are
-    /// SUBMITTED in order, which is all the D3D copy needs; a finish blocks
-    /// until every one of them has EXECUTED, stalling the pipeline once per
-    /// frame for no benefit. See the module docs in interop.rs.
-    pub(crate) fn flush(&self) {
-        // SAFETY: glFlush has no preconditions; the context is current and the
+    /// render call only ENQUEUES drawing commands; a `glFlush` only submits
+    /// them and does not wait for the GPU to finish writing the texture. The
+    /// render loop then calls `wglDXUnlockObjectsNV` and Direct3D copies the
+    /// texture immediately — with only a flush, the copy can race the still
+    /// executing GL writes and present a torn/partial frame (or black screen),
+    /// while a readback of the same texture a moment later looks correct.
+    /// `glFinish` is the guaranteed completion sync before unlock that the
+    /// conservative WGL_NV_DX_interop usage requires; its per-frame cost is
+    /// measured and logged periodically by the render thread.
+    pub(crate) fn finish(&self) {
+        // SAFETY: glFinish has no preconditions; the context is current and the
         // pointer was resolved by `load_gl_fn` at creation time.
-        unsafe { (self.flush)() };
+        unsafe { (self.finish)() };
     }
 
     /// Read the whole FBO back (RGBA8, GL row order: row 0 = bottom).

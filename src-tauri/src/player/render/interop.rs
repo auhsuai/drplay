@@ -19,19 +19,22 @@
 //!   ownership of it." (WGL_NV_DX_interop, Issues 2, DISCUSSION.)
 //!   "Complete ... before the other driver takes ownership" is the operative
 //!   requirement, and the unlock alone does not deliver it: mpv's render call
-//!   only ENQUEUES the drawing commands, so the GL writes must be flushed into
-//!   the driver before `wglDXUnlockObjectsNV` hands the resource over. The
-//!   per-frame order here is therefore:
-//!   lock -> GL renders -> glFlush -> unlock -> Direct3D copies.
-//!   Without the flush the `CopySubresourceRegion` that follows the unlock reads
-//!   the texture before the frame is submitted: a black screen whose every LATER
-//!   readback of the same texture is correct.
-//! - A flush, not a `glFinish`: a flush guarantees the queued commands are
-//!   SUBMITTED in order, which is what the D3D-side copy needs; a finish blocks
-//!   until every one of them has EXECUTED, stalling the pipeline once per
-//!   frame. No fence and no status query is involved either — see
-//!   `GlContext::flush` (render/gl.rs) and its single call site in
-//!   `RenderThreadState::pump_frames` (render/mod.rs).
+//!   only ENQUEUES the drawing commands and a `glFlush` only submits them
+//!   without waiting for their GPU completion. The conservative WGL usage
+//!   (and the Khronos forum guidance for reusing a WRITE_DISCARD resource)
+//!   requires a `glFinish` completion sync before `wglDXUnlockObjectsNV` hands
+//!   the resource over. The per-frame order here is therefore:
+//!   lock -> GL renders -> glFinish -> unlock -> Direct3D copies.
+//!   Without the completion sync the `CopySubresourceRegion` that follows the
+//!   unlock can race the still-executing GL writes and show a torn/partial
+//!   frame (or black screen), while every LATER readback of the same texture
+//!   looks correct.
+//! - `glFinish`, not `glFlush`: the flush only guarantees submission; the
+//!   finish guarantees the writes have actually completed before D3D owns the
+//!   texture. Its cost is measured and logged periodically by the render
+//!   thread so a regression is visible. See `GlContext::finish` (render/gl.rs)
+//!   and its call site in `RenderThreadState::pump_frames`
+//!   (render/thread/present.rs).
 //! - Access `WGL_ACCESS_READ_WRITE_NV`: GL renders into the texture (write)
 //!   and the FBO readback test may read it; READ_ONLY would make GL writes
 //!   undefined per the spec.
@@ -236,13 +239,14 @@ impl InteropObject {
         Ok(())
     }
 
-    /// `wglDXUnlockObjectsNV`: GL's rendering is flushed and D3D takes over.
+    /// `wglDXUnlockObjectsNV`: GL's rendering is complete (caller must have
+    /// issued `glFinish`) and D3D takes over.
     ///
-    /// This IS the hand-off point, and it does not wait for the GL pipeline:
-    /// the caller must have flushed the commands that wrote the resource
-    /// before calling it (`pump_frames` does, between mpv's render and here —
-    /// see the module docs). Unflushed, the D3D copy that follows copies the
-    /// texture before the frame was submitted and the screen stays black.
+    /// This is the hand-off point, but it does not itself wait for the GL
+    /// pipeline: the caller must have completed the GL writes before calling
+    /// it (`pump_frames` calls `GlContext::finish`, i.e. `glFinish`, between
+    /// mpv's render and here — see the module docs). Without that, the D3D
+    /// copy that follows can read the texture before the GL writes complete.
     pub(crate) fn unlock(&self) -> Result<(), InteropError> {
         if !self.registered {
             return Err(InteropError::Call { step: "unlock (unregistered object)", code: 0 });

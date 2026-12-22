@@ -161,6 +161,15 @@ export interface PipStatePayload {
    */
   trackId?: string | null;
   /**
+   * Engine load-attempt id for the current media load (paired with `trackId`),
+   * published once that load's buffering event has reached main. The PiP
+   * window keys its first-frame readiness on `trackId#loadAttempt` exactly like
+   * the main window's `trackId#attempt`; `null`/absent until the current load
+   * has reported its attempt, so the pull complement can never answer for the
+   * previous load's frame. Optional so older/partial publishes stay valid.
+   */
+  loadAttempt?: number | null;
+  /**
    * Segments of the current track, empty when none apply. Optional so every
    * partial publish stays valid under `exactOptionalPropertyTypes`; the PiP
    * view treats a missing field as "no bands", exactly like `[]`.
