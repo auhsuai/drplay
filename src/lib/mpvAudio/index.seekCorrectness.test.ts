@@ -116,6 +116,18 @@ describe("MpvAudioController — seek correctness", () => {
     expect(mpvCommands()).toEqual([["seek", "42", "absolute"]]);
   });
 
+  it("clamps using the raw latest engine duration even when a small estimate update arrives", async () => {
+    await ctrl.playTrack(trackA);
+    fireProperty("duration", 100);
+    // Display smoothing is a UI-layer concern; the engine keeps the latest raw
+    // reading and the seek clamp must use it immediately.
+    fireProperty("duration", 98.5);
+    tauriMocks.invoke.mockClear();
+
+    ctrl.seek(100);
+    expect(mpvCommands()).toEqual([["seek", "98", "absolute"]]);
+  });
+
   it("leaves the target untouched while the duration is still unknown", async () => {
     await ctrl.playTrack(trackA);
     tauriMocks.invoke.mockClear();

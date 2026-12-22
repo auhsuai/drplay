@@ -4,9 +4,19 @@ import {
   setVideoPresentationStatus,
   type VideoPresentationStatus,
 } from "../../lib/videoHost";
-import { PIP_EVENTS, PIP_WINDOW_LABEL, type PipStatePayload } from "../../lib/pipWindow";
+import {
+  PIP_EVENTS,
+  PIP_WINDOW_LABEL,
+  type PipStatePayload,
+} from "../../lib/pipWindow";
 import { AudioController } from "../../lib/AudioController";
 import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
+import {
+  applyEngineDuration,
+  createDisplayDuration,
+  syncDisplayDuration,
+  type DisplayDurationState,
+} from "../../lib/displayDuration";
 import { usePlayerStore } from "../../store/playerStore";
 import {
   logPipError,
@@ -75,6 +85,9 @@ export function usePipState({
     source: null,
     published: [],
   });
+  const durationPolicyRef = useRef<DisplayDurationState>(
+    createDisplayDuration(null, 0),
+  );
   const [pipStateTrackId, setPipStateTrackId] = useState(currentTrack?.id);
   const [pipStateLoadNonce, setPipStateLoadNonce] = useState(loadNonce);
   if (pipStateTrackId !== currentTrack?.id || pipStateLoadNonce !== loadNonce) {
@@ -168,11 +181,25 @@ export function usePipState({
         );
       }
     }
+    const trackId = currentTrack?.id ?? null;
+    let durationState = syncDisplayDuration(
+      durationPolicyRef.current,
+      trackId,
+      currentTrack?.restoreDuration ?? 0,
+    );
+    if (trackId !== null && audio.getCurrentTrackId() === trackId) {
+      durationState = applyEngineDuration(
+        durationState,
+        audio.getDuration(),
+        Date.now(),
+      );
+    }
+    durationPolicyRef.current = durationState;
     const payload: PipStatePayload = {
       title: currentTrack?.title ?? "",
       isPlaying,
       currentTime: safePlaybackTime(audio.getCurrentTime()),
-      duration: safePlaybackTime(audio.getDuration()),
+      duration: safePlaybackTime(durationState.value),
       volume: safePlaybackVolume(audio.getVolume()),
       isMuted: audio.isMuted(),
       hasTrack: currentTrack !== null,

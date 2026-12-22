@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import type { CapturedListen, FakeAudio } from "./pipStateTestUtils";
-import { activatePip, bufferedRanges, mocks, statePayloads } from "./pipStateTestUtils";
+import {
+  activatePip,
+  bufferedRanges,
+  mocks,
+  statePayloads,
+} from "./pipStateTestUtils";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./index";
@@ -47,6 +52,7 @@ vi.mock("../lib/AudioController", () => ({
       ({
         getCurrentTime: () => 12.5,
         getDuration: () => 120,
+        getCurrentTrackId: () => "video-1",
         getVolume: () => mocks.audio.engine.volume,
         isMuted: () => mocks.audio.engine.muted,
         getBuffered: () => mocks.audio.getBufferedImpl(),

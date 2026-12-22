@@ -1,7 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { formatTime } from "../../utils/formatTime";
 import { updateBufferBar, clearBufferBar } from "../../utils/bufferedRange";
 import type { AudioController } from "../../lib/AudioController";
+import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
+import {
+  applyEngineDuration,
+  createDisplayDuration,
+  syncDisplayDuration,
+  type DisplayDurationState,
+} from "../../lib/displayDuration";
 import type { Track } from "../../types";
 import { SeekClock } from "./SeekClock";
 import { SeekRail } from "./SeekRail";
@@ -113,6 +120,12 @@ export function SeekBar({
   // LATEST duration (a mid-drag durationchange must re-scale the drag) — never
   // the value captured at pointerdown.
   const durationRef = useRef(0);
+  // Shared display-duration policy state (anchor + stability window). Kept in
+  // a ref so the 4/s timeupdate hot path never allocates React state for
+  // pending candidates.
+  const durationPolicyRef = useRef<DisplayDurationState>(
+    createDisplayDuration(null, 0),
+  );
 
   // Single write-point for the fill width and the thumb position so every
   // path (timeupdate / drag / restore) stays in sync — DOM-direct like
@@ -171,6 +184,28 @@ export function SeekBar({
   // from re-rendering the whole PlayerBar tree (render-critical isolation).
   const [duration, setDuration] = useState(0);
 
+  const applyEngineDurationToDisplay = useCallback(
+    (
+      trackId: string | null,
+      anchorDuration: number,
+      engineDuration: number,
+    ): number => {
+      const synced = syncDisplayDuration(
+        durationPolicyRef.current,
+        trackId,
+        anchorDuration,
+      );
+      const next = applyEngineDuration(synced, engineDuration, Date.now());
+      durationPolicyRef.current = next;
+      if (next.value !== durationRef.current) {
+        durationRef.current = next.value;
+        setDuration(next.value);
+      }
+      return next.value;
+    },
+    [],
+  );
+
   // Reset transient track state when the track changes. Done during render
   // (React "adjusting state during render" pattern) so no setState happens
   // synchronously inside an effect (react-hooks/set-state-in-effect).
@@ -191,32 +226,52 @@ export function SeekBar({
   // below stays live to keep the buffer bar populated while inactive.
   useEffect(() => {
     if (!active) return;
+    const trackId = currentTrack?.id ?? null;
+    const anchorDuration = currentTrack?.restoreDuration ?? 0;
+    durationPolicyRef.current = syncDisplayDuration(
+      durationPolicyRef.current,
+      trackId,
+      anchorDuration,
+    );
 
     // One-shot resync when this effect (re)subscribes: on mount and when the
     // NowPlaying view opens (active false->true). The inactive instance
     // ignores every timeupdate by design, so opening the view while PAUSED
     // would show 0:00 / 0% forever — no further event arrives to repaint.
-    // Read the engine truth once; duration 0 means no track/metadata yet, so
-    // leave the restore path (below) untouched.
+    // Only read the engine when it is really on THIS track; duration 0 means
+    // no track/metadata yet, so leave the restore path (below) untouched.
     const engineDuration = audio.getDuration();
-    if (engineDuration > 0 && engineDuration !== durationRef.current) {
-      durationRef.current = engineDuration;
-      setDuration(engineDuration);
-    }
-    if (engineDuration > 0 && !isDraggingRef.current) {
-      const engineTime = audio.getCurrentTime();
-      if (currentTimeTextRef.current)
-        currentTimeTextRef.current.textContent = formatTime(engineTime);
-      playheadRef.current = engineTime;
-      setFillWidth(clamp((engineTime / engineDuration) * 100, 0, 100));
+    const engineOnTrack =
+      trackId !== null && audio.getCurrentTrackId() === trackId;
+    if (
+      engineOnTrack &&
+      Number.isFinite(engineDuration) &&
+      engineDuration > 0
+    ) {
+      const displayedDuration = applyEngineDurationToDisplay(
+        trackId,
+        anchorDuration,
+        engineDuration,
+      );
+      if (displayedDuration > 0 && !isDraggingRef.current) {
+        const engineTime = audio.getCurrentTime();
+        if (currentTimeTextRef.current)
+          currentTimeTextRef.current.textContent = formatTime(engineTime);
+        playheadRef.current = engineTime;
+        setFillWidth(clamp((engineTime / displayedDuration) * 100, 0, 100));
+      }
     }
 
-    const unsubTime = audio.on("timeupdate", ({ currentTime, duration }) => {
+    const unsubTime = audio.on("timeupdate", (payload) => {
+      if (isForeignTrackEvent(payload, trackId)) return;
+      const { currentTime } = payload;
       // Unknown duration (0) must not erase the restoreDuration fallback
       // seeded into durationRef on the track change / mount render.
-      const nextDuration = duration > 0 ? duration : durationRef.current;
-      setDuration(nextDuration);
-      durationRef.current = nextDuration;
+      const nextDuration = applyEngineDurationToDisplay(
+        trackId,
+        anchorDuration,
+        payload.duration,
+      );
       if (isDraggingRef.current) return;
       if (currentTimeTextRef.current)
         currentTimeTextRef.current.textContent = formatTime(currentTime);
@@ -244,7 +299,13 @@ export function SeekBar({
     return () => {
       unsubTime();
     };
-  }, [audio, active]);
+  }, [
+    audio,
+    active,
+    applyEngineDurationToDisplay,
+    currentTrack?.id,
+    currentTrack?.restoreDuration,
+  ]);
 
   // Buffer bar: the native `progress` event fires whenever audio.buffered
   // grows (paused or playing) — the industry-standard source (MDN). NOT
@@ -271,31 +332,54 @@ export function SeekBar({
   // stay live while inactive — the duration clock must be right when the
   // NowPlaying view opens.
   useEffect(() => {
-    const unsubDuration = audio.on("durationchange", ({ duration }) => {
-      // duration 0 = unknown; keep the restoreDuration fallback instead.
-      const d = duration > 0 ? duration : durationRef.current;
-      durationRef.current = d;
-      setDuration(d);
+    const trackId = currentTrack?.id ?? null;
+    const anchorDuration = currentTrack?.restoreDuration ?? 0;
+    durationPolicyRef.current = syncDisplayDuration(
+      durationPolicyRef.current,
+      trackId,
+      anchorDuration,
+    );
+
+    const unsubDuration = audio.on("durationchange", (payload) => {
+      if (isForeignTrackEvent(payload, trackId)) return;
+      // duration 0 = unknown; the policy keeps the restoreDuration/previous
+      // fallback instead.
+      applyEngineDurationToDisplay(trackId, anchorDuration, payload.duration);
     });
 
-    // Seed with whatever metadata the active element already has.
+    // Seed with the engine truth already loaded, but only when that engine
+    // belongs to THIS track (never leak another track's duration).
     const initialDuration = audio.getDuration();
-    if (initialDuration > 0 && initialDuration !== durationRef.current) {
-      durationRef.current = initialDuration;
-      setDuration(initialDuration);
+    if (
+      trackId !== null &&
+      audio.getCurrentTrackId() === trackId &&
+      Number.isFinite(initialDuration) &&
+      initialDuration > 0
+    ) {
+      applyEngineDurationToDisplay(trackId, anchorDuration, initialDuration);
     }
 
     return () => {
       unsubDuration();
     };
-  }, [audio]);
+  }, [
+    audio,
+    applyEngineDurationToDisplay,
+    currentTrack?.id,
+    currentTrack?.restoreDuration,
+  ]);
 
   // Sync initial UI state from restored session data
   useEffect(() => {
     if (bufferFillRef.current) clearBufferBar(bufferFillRef.current);
     if (currentTrack) {
       const time = currentTrack.restoreTime || 0;
-      const dur = currentTrack.restoreDuration || duration || 0;
+      durationPolicyRef.current = syncDisplayDuration(
+        durationPolicyRef.current,
+        currentTrack.id,
+        currentTrack.restoreDuration ?? 0,
+      );
+      const dur = durationPolicyRef.current.value;
       durationRef.current = dur;
 
       if (currentTimeTextRef.current)
@@ -308,6 +392,11 @@ export function SeekBar({
         setFillWidth(0);
       }
     } else {
+      durationPolicyRef.current = syncDisplayDuration(
+        durationPolicyRef.current,
+        null,
+        0,
+      );
       durationRef.current = 0;
       if (currentTimeTextRef.current)
         currentTimeTextRef.current.textContent = "0:00";

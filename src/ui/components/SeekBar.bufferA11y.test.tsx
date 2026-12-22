@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AudioController } from "../../lib/AudioController";
 import { SeekBar } from "./SeekBar";
 import en from "../../locales/en/translation.json";
-import { installFakeOn, setBuffered, makeTrack, mockBarRect, renderSeekBar } from "./SeekBar.testUtils";
+import {
+  installFakeOn,
+  setBuffered,
+  makeTrack,
+  mockBarRect,
+  renderSeekBar,
+} from "./SeekBar.testUtils";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the
@@ -38,6 +44,7 @@ const { fakeController } = vi.hoisted(() => {
     on: vi.fn(),
     getDuration: vi.fn(() => 0),
     getCurrentTime: vi.fn(() => 0),
+    getCurrentTrackId: vi.fn<() => string | null>(() => "track-1"),
     getBuffered: vi.fn(),
     seek: vi.fn(),
     _handlers: {} as Record<string, Handler[]>,
@@ -51,11 +58,13 @@ const { fakeController } = vi.hoisted(() => {
 beforeEach(() => {
   fakeController.on.mockClear();
   fakeController.getDuration.mockClear();
+  fakeController.getCurrentTrackId.mockClear();
   fakeController.getBuffered.mockClear();
   fakeController.seek.mockClear();
   captureErrorMock.mockClear();
   installFakeOn(fakeController);
   fakeController.getDuration.mockReturnValue(0);
+  fakeController.getCurrentTrackId.mockReturnValue("track-1");
   setBuffered(fakeController, []);
   fakeController._handlers = {};
 });
@@ -67,7 +76,7 @@ afterEach(() => {
 
 describe("SeekBar buffer bar", () => {
   it("BUG regression: buffer container is pinned full-width and transparent (segment children own the background)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
 
     expect(buffer.className).toMatch(/\b(inset-0|w-full)\b|\bright-0\b/);
@@ -75,7 +84,7 @@ describe("SeekBar buffer bar", () => {
   });
 
   it("BUG regression: emitting progress renders a visible segment child (bg-gray-400 / dark:bg-gray-500) inside the transparent container", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
     expect(buffer.childElementCount).toBe(0);
 
@@ -99,7 +108,7 @@ describe("SeekBar buffer bar", () => {
   });
 
   it("BUG regression: timeupdate re-renders the buffer bar from audio.buffered (progress race)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
     expect(buffer.childElementCount).toBe(0);
 
@@ -115,7 +124,7 @@ describe("SeekBar buffer bar", () => {
   });
 
   it("BUG regression: range starting at the timeupdate playhead renders fully (drop filters use the playhead, not the raw clock)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
 
     setBuffered(fakeController, [[50, 100]], 100, 60);
@@ -130,7 +139,7 @@ describe("SeekBar buffer bar", () => {
   });
 
   it("unsubscribes the progress handler on unmount (no listener leak)", () => {
-    const { unmount } = renderSeekBar(fakeController, );
+    const { unmount } = renderSeekBar(fakeController);
     expect(fakeController._handlers["progress"] ?? []).toHaveLength(1);
 
     unmount();
@@ -141,7 +150,7 @@ describe("SeekBar buffer bar", () => {
 
 describe("SeekBar a11y slider", () => {
   it('exposes the rail as role="slider" with a bounded ARIA value range and Tab focusability', () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const bar = screen.getByRole("slider");
     expect(bar.getAttribute("aria-valuemin")).toBe("0");
     expect(bar.getAttribute("aria-valuemax")).toBe("100");
@@ -150,7 +159,7 @@ describe("SeekBar a11y slider", () => {
   });
 
   it("gives the slider an accessible name", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     expect(screen.getByRole("slider").getAttribute("aria-label")).toBe(
       "Playback progress",
     );
@@ -159,7 +168,7 @@ describe("SeekBar a11y slider", () => {
   it("syncs aria-valuenow to the seek position when a drag is committed", () => {
     vi.useFakeTimers();
     try {
-      renderSeekBar(fakeController, );
+      renderSeekBar(fakeController);
       act(() => {
         fakeController._emit("durationchange", { duration: 240 });
       });
@@ -197,7 +206,7 @@ describe("SeekBar a11y slider", () => {
   });
 
   it("syncs aria-valuetext with the formatted playhead time at the same fill write-point", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 65, duration: 240 });
     });
@@ -210,7 +219,7 @@ describe("SeekBar a11y slider", () => {
 
 describe("SeekBar rail hit area + degenerate geometry", () => {
   it("BUG regression: a zero-width rail is inert — no degenerate draw, no seek on release", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -244,7 +253,7 @@ describe("SeekBar rail hit area + degenerate geometry", () => {
   });
 
   it("keeps the 6px pill and only widens the HIT AREA (~22px) via a rail pseudo-element", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const rail = screen.getByRole("slider");
     // One rail design everywhere: a 6px rounded track that never resizes under
     // the pointer. The hit area is independent of it and stays roomy on both
@@ -292,7 +301,7 @@ describe("SeekBar active gating (NowPlaying closed view)", () => {
 
 describe("SeekBar interleaved layout (time spans on both sides of the bar)", () => {
   it("renders start time before the bar and end time after the bar (no both-times-on-one-side regression)", () => {
-    const { container } = renderSeekBar(fakeController, );
+    const { container } = renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -314,7 +323,7 @@ describe("SeekBar interleaved layout (time spans on both sides of the bar)", () 
 
 describe("SeekBar hover tooltip edge-stop race", () => {
   it("BUG regression: tooltip shows the correct time when pointerenter + pointermove land in the same commit (no '0:00' stuck)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -351,7 +360,7 @@ describe("SeekBar hover tooltip edge-stop race", () => {
   });
 
   it("BUG regression: tooltip shows the correct time on pointerenter alone (cursor stops without any move)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -369,7 +378,7 @@ describe("SeekBar hover tooltip edge-stop race", () => {
   });
 
   it("hover moves after commit keep updating the tooltip (pre-existing behavior)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -389,7 +398,7 @@ describe("SeekBar hover tooltip edge-stop race", () => {
   });
 
   it("hover with duration=0 renders no tooltip and does not crash (same root cause variant)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const bar = mockBarRect();
 
     // pointerover: React synthesizes onPointerEnter from it (see above).

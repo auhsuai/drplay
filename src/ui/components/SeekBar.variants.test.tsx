@@ -3,7 +3,12 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useSkipSegmentsStore } from "../../store/skipSegmentsStore";
 import en from "../../locales/en/translation.json";
-import { installFakeOn, setBuffered, mockBarRect, renderSeekBar } from "./SeekBar.testUtils";
+import {
+  installFakeOn,
+  setBuffered,
+  mockBarRect,
+  renderSeekBar,
+} from "./SeekBar.testUtils";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the
@@ -37,6 +42,7 @@ const { fakeController } = vi.hoisted(() => {
     on: vi.fn(),
     getDuration: vi.fn(() => 0),
     getCurrentTime: vi.fn(() => 0),
+    getCurrentTrackId: vi.fn<() => string | null>(() => "track-1"),
     getBuffered: vi.fn(),
     seek: vi.fn(),
     _handlers: {} as Record<string, Handler[]>,
@@ -50,11 +56,13 @@ const { fakeController } = vi.hoisted(() => {
 beforeEach(() => {
   fakeController.on.mockClear();
   fakeController.getDuration.mockClear();
+  fakeController.getCurrentTrackId.mockClear();
   fakeController.getBuffered.mockClear();
   fakeController.seek.mockClear();
   captureErrorMock.mockClear();
   installFakeOn(fakeController);
   fakeController.getDuration.mockReturnValue(0);
+  fakeController.getCurrentTrackId.mockReturnValue("track-1");
   setBuffered(fakeController, []);
   fakeController._handlers = {};
 });
@@ -82,7 +90,7 @@ describe('SeekBar variant "top" (PlayerBar rail)', () => {
   });
 
   it("T1b: default variant keeps both clocks visible too (no hidden class)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const rail = screen.getByRole("slider");
     expect(
       (rail.previousElementSibling as HTMLElement).className,
@@ -130,7 +138,7 @@ describe('SeekBar variant "top" (PlayerBar rail)', () => {
   });
 
   it("T2c: the in-flow variant stays in flow and centred (rail level with its labels)", () => {
-    const { container } = renderSeekBar(fakeController, );
+    const { container } = renderSeekBar(fakeController);
     const classes = (
       container.firstElementChild as HTMLElement
     ).className.split(" ");
@@ -222,7 +230,7 @@ describe("SeekBar rail design is identical on every variant", () => {
   }
 
   it("the full-screen bar and the PlayerBar bar are the same design", () => {
-    const { unmount } = renderSeekBar(fakeController, );
+    const { unmount } = renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -238,7 +246,7 @@ describe("SeekBar rail design is identical on every variant", () => {
   });
 
   it("only the hit-area direction still differs — the rail look never does", () => {
-    const { unmount } = renderSeekBar(fakeController, );
+    const { unmount } = renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -267,7 +275,7 @@ describe("SeekBar rail design is identical on every variant", () => {
   });
 
   it("the full-screen bar still shows both clocks — only the bar changed", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     const rail = screen.getByRole("slider");
 
     // Layout is untouched by the unification.
@@ -345,7 +353,7 @@ describe("SeekBar pill contour on every variant (unified rail design)", () => {
       hasRealPlayback: true,
     });
     try {
-      renderSeekBar(fakeController, );
+      renderSeekBar(fakeController);
       act(() => {
         fakeController._emit("durationchange", { duration: 240 });
       });
@@ -400,7 +408,7 @@ describe("SeekBar time labels at both edges (stable width)", () => {
   });
 
   it("sizes BOTH labels from the formatted total (10:00 → max(52px, 5ch))", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 600 });
     });
@@ -411,30 +419,43 @@ describe("SeekBar time labels at both edges (stable width)", () => {
     expect(total.style.minWidth).toBe("max(52px, 5ch)");
   });
 
-  it("does NOT resize either label when the total ticks 9:59 → 10:00", () => {
-    renderSeekBar(fakeController, );
-    act(() => {
-      fakeController._emit("durationchange", { duration: 599 });
-    });
-    const before = [
-      labels().elapsed.style.minWidth,
-      labels().total.style.minWidth,
-    ];
-    expect(labels().total.textContent).toBe("9:59");
+  it("does NOT resize either label when the total settles 9:59 → 10:00 after the stability window", () => {
+    // A 1s correction is small (< 3s), so it is accepted only once the new
+    // engine value has held for the shared stability window.
+    vi.useFakeTimers();
+    try {
+      renderSeekBar(fakeController);
+      act(() => {
+        fakeController._emit("durationchange", { duration: 599 });
+      });
+      const before = [
+        labels().elapsed.style.minWidth,
+        labels().total.style.minWidth,
+      ];
+      expect(labels().total.textContent).toBe("9:59");
 
-    act(() => {
-      fakeController._emit("durationchange", { duration: 600 });
-    });
+      act(() => {
+        fakeController._emit("durationchange", { duration: 600 });
+      });
+      expect(labels().total.textContent).toBe("9:59");
 
-    expect(labels().total.textContent).toBe("10:00");
-    expect([
-      labels().elapsed.style.minWidth,
-      labels().total.style.minWidth,
-    ]).toEqual(before);
+      vi.advanceTimersByTime(1000);
+      act(() => {
+        fakeController._emit("durationchange", { duration: 600 });
+      });
+
+      expect(labels().total.textContent).toBe("10:00");
+      expect([
+        labels().elapsed.style.minWidth,
+        labels().total.style.minWidth,
+      ]).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("widens both labels when the track gains an hour (1:02:03 → 7ch)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 3723 });
     });
@@ -473,7 +494,7 @@ describe("SeekBar showClocks gate (a bar that already owns the read-out)", () =>
   });
 
   it("shows both labels by default (every bar that has no read-out of its own)", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     expect(
       screen.getByTestId("seek-elapsed").className.split(" "),
     ).not.toContain("hidden");
@@ -485,7 +506,9 @@ describe("SeekBar showClocks gate (a bar that already owns the read-out)", () =>
 
 describe("SeekBar clockClassName opt-in (caller-owned read-out paint)", () => {
   it("applies the caller's class to BOTH labels", () => {
-    renderSeekBar(fakeController, { clockClassName: "leading-none dark:text-white" });
+    renderSeekBar(fakeController, {
+      clockClassName: "leading-none dark:text-white",
+    });
     for (const testId of ["seek-elapsed", "seek-total"] as const) {
       const classes = screen.getByTestId(testId).className.split(" ");
       expect(classes).toContain("dark:text-white");
@@ -497,7 +520,7 @@ describe("SeekBar clockClassName opt-in (caller-owned read-out paint)", () => {
   });
 
   it("does not change the default label paint when no class is passed", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     for (const testId of ["seek-elapsed", "seek-total"] as const) {
       const classes = screen.getByTestId(testId).className.split(" ");
       expect(classes).not.toContain("dark:text-white");

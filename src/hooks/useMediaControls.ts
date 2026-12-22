@@ -7,6 +7,12 @@ import {
 } from "../lib/mediaControls";
 import { AudioController } from "../lib/AudioController";
 import { isForeignTrackEvent } from "../lib/audioNativeEvents";
+import {
+  applyEngineDuration,
+  createDisplayDuration,
+  syncDisplayDuration,
+  type DisplayDurationState,
+} from "../lib/displayDuration";
 import { usePlayerStore } from "../store/playerStore";
 import type { Track } from "../types";
 import { seekRelative, SEEK_STEP_SECONDS } from "./player/utils";
@@ -58,33 +64,39 @@ function knownDuration(value: number | undefined | null): number | null {
  * engine begins the new track, the engine still holds the OLD track's clock —
  * reading it would leak the previous track's duration/position into SMTC.
  * In that window fall back to the new track's restore data (or zero), never
- * the engine. Duration also falls back to `restoreDuration` when the matching
- * engine reports 0/unknown.
+ * the engine. Duration goes through the shared display policy so a small
+ * estimate change cannot flicker the flyout, and engine 0/unknown keeps the
+ * restoreDuration/previous total.
  */
-function readTimeline(
+function resolveTimeline(
+  state: DisplayDurationState,
   audio: AudioController,
   track: Track,
-  engineDurationOverride?: number,
+  engineDurationOverride: number | undefined,
+  nowMs: number,
 ): {
+  state: DisplayDurationState;
   duration: number | null;
   position: number;
-  engineBackedDuration: boolean;
 } {
-  const restoreDuration = knownDuration(track.restoreDuration);
-  if (audio.getCurrentTrackId() !== track.id) {
-    return {
-      duration: restoreDuration,
-      position: clampPosition(track.restoreTime ?? 0, restoreDuration ?? 0),
-      engineBackedDuration: false,
-    };
+  let next = syncDisplayDuration(state, track.id, track.restoreDuration ?? 0);
+  const engineMatches = audio.getCurrentTrackId() === track.id;
+  if (engineMatches) {
+    const engineDuration =
+      knownDuration(engineDurationOverride) ??
+      knownDuration(audio.getDuration());
+    if (engineDuration !== null) {
+      next = applyEngineDuration(next, engineDuration, nowMs);
+    }
   }
-  const engineDuration =
-    knownDuration(engineDurationOverride) ?? knownDuration(audio.getDuration());
-  const duration = engineDuration ?? restoreDuration;
+  const duration = next.value > 0 ? next.value : null;
   return {
+    state: next,
     duration,
-    position: clampPosition(audio.getCurrentTime(), duration ?? 0),
-    engineBackedDuration: engineDuration !== null,
+    position: clampPosition(
+      engineMatches ? audio.getCurrentTime() : (track.restoreTime ?? 0),
+      duration ?? 0,
+    ),
   };
 }
 
@@ -164,6 +176,9 @@ export function useMediaControls(options: UseMediaControlsOptions) {
 
   // ---- app -> OS ----
   const revisionRef = useRef(initialRevisionBase());
+  const displayDurationRef = useRef<DisplayDurationState>(
+    createDisplayDuration(null, 0),
+  );
   const snapshotRef = useRef<Omit<MediaControlsSnapshot, "revision">>({
     title: null,
     artist: null,
@@ -193,6 +208,11 @@ export function useMediaControls(options: UseMediaControlsOptions) {
   useEffect(() => {
     const audio = AudioController.getInstance();
     if (!currentTrack) {
+      displayDurationRef.current = syncDisplayDuration(
+        displayDurationRef.current,
+        null,
+        0,
+      );
       push({
         title: null,
         artist: null,
@@ -202,13 +222,20 @@ export function useMediaControls(options: UseMediaControlsOptions) {
       });
       return;
     }
-    const { duration, position } = readTimeline(audio, currentTrack);
+    const resolved = resolveTimeline(
+      displayDurationRef.current,
+      audio,
+      currentTrack,
+      undefined,
+      Date.now(),
+    );
+    displayDurationRef.current = resolved.state;
     push({
       title: currentTrack.title,
       artist: currentTrack.artist,
-      duration,
+      duration: resolved.duration,
       playback: isPlaying ? "playing" : "paused",
-      position,
+      position: resolved.position,
     });
   }, [currentTrack, isPlaying, push]);
 
@@ -237,15 +264,17 @@ export function useMediaControls(options: UseMediaControlsOptions) {
         return;
       }
       lastPositionPushRef.current = now;
-      const { duration, position, engineBackedDuration } = readTimeline(
+      const resolved = resolveTimeline(
+        displayDurationRef.current,
         audio,
         currentTrack,
         durationOverride,
+        now,
       );
+      displayDurationRef.current = resolved.state;
       // Unknown (0) duration from the engine keeps the restore/previous
       // duration already in the snapshot instead of erasing it.
-      if (engineBackedDuration) push({ position, duration });
-      else push({ position });
+      push({ position: resolved.position, duration: resolved.duration });
     };
     const unsubTime = audio.on("timeupdate", (payload) => {
       tick(payload);

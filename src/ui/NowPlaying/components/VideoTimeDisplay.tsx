@@ -1,6 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AudioController } from "../../../lib/AudioController";
 import { isForeignTrackEvent } from "../../../lib/audioNativeEvents";
+import {
+  applyEngineDuration,
+  createDisplayDuration,
+  syncDisplayDuration,
+  type DisplayDurationState,
+} from "../../../lib/displayDuration";
 import type { Track } from "../../../types";
 import { formatTime } from "../../../utils/formatTime";
 
@@ -49,6 +55,9 @@ export function VideoTimeDisplay({
   const [clock, setClock] = useState<ClockState>(() =>
     initialClock(currentTrack),
   );
+  const durationPolicyRef = useRef<DisplayDurationState>(
+    createDisplayDuration(currentTrack.id, currentTrack.restoreDuration ?? 0),
+  );
 
   // Reset the clock when the track changes. Done during render (React
   // "adjusting state during render" pattern) so no setState happens
@@ -61,8 +70,23 @@ export function VideoTimeDisplay({
 
   useEffect(() => {
     const trackId = currentTrack.id;
+    const anchorDuration = currentTrack.restoreDuration ?? 0;
     const isForeign = (payload: { trackId?: string } | undefined): boolean =>
       isForeignTrackEvent(payload, trackId);
+    durationPolicyRef.current = syncDisplayDuration(
+      durationPolicyRef.current,
+      trackId,
+      anchorDuration,
+    );
+    const applyDuration = (rawDuration: number): number => {
+      const next = applyEngineDuration(
+        durationPolicyRef.current,
+        rawDuration,
+        Date.now(),
+      );
+      durationPolicyRef.current = next;
+      return next.value;
+    };
 
     // One-shot resync from the engine (mount / view open / track switch).
     // Only when the engine really is on THIS track — never borrow another
@@ -73,14 +97,14 @@ export function VideoTimeDisplay({
       Number.isFinite(engineDuration) &&
       engineDuration > 0
     ) {
+      const displayedDuration = applyDuration(engineDuration);
       // One-shot seed from the external engine (an external store, not state
       // derived from props); without it a paused view opened mid-track shows
       // 0:00 until the next event, which may never come.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       setClock({
         trackId,
         currentTime: safeTime(audio.getCurrentTime()),
-        duration: engineDuration,
+        duration: displayedDuration,
       });
     }
 
@@ -90,9 +114,14 @@ export function VideoTimeDisplay({
       if (isForeign(payload)) return;
       const { duration } = payload;
       if (!Number.isFinite(duration) || duration < 0) return;
+      const displayedDuration = applyDuration(duration);
       setClock((prev) =>
         prev.trackId === trackId
-          ? { ...prev, duration: duration > 0 ? duration : prev.duration }
+          ? {
+              ...prev,
+              duration:
+                displayedDuration > 0 ? displayedDuration : prev.duration,
+            }
           : prev,
       );
     });
@@ -103,14 +132,20 @@ export function VideoTimeDisplay({
         if (isForeign(payload)) return;
         const { currentTime, duration } = payload;
         if (!Number.isFinite(currentTime)) return;
+        const displayedDuration =
+          Number.isFinite(duration) && duration > 0
+            ? applyDuration(duration)
+            : null;
         setClock((prev) => {
           if (prev.trackId !== trackId) return prev;
           return {
             ...prev,
             currentTime: safeTime(currentTime),
             duration:
-              Number.isFinite(duration) && duration > 0
-                ? duration
+              displayedDuration !== null
+                ? displayedDuration > 0
+                  ? displayedDuration
+                  : prev.duration
                 : prev.duration,
           };
         });
@@ -121,7 +156,7 @@ export function VideoTimeDisplay({
       unsubDuration();
       unsubTime?.();
     };
-  }, [audio, active, currentTrack.id]);
+  }, [audio, active, currentTrack.id, currentTrack.restoreDuration]);
 
   return (
     <span

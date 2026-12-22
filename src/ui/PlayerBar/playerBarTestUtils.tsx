@@ -137,6 +137,7 @@ const { fakeController } = vi.hoisted(() => {
     on: vi.fn(),
     getDuration: vi.fn(() => 0),
     getCurrentTime: vi.fn(() => 0),
+    getCurrentTrackId: vi.fn<() => string | null>(() => "track-1"),
     getBuffered: vi.fn(),
     seek: vi.fn(),
     playTrack: vi.fn(),
@@ -274,6 +275,8 @@ beforeEach(() => {
   fakeController.getDuration.mockImplementation(() => 0);
   fakeController.getCurrentTime.mockReset();
   fakeController.getCurrentTime.mockImplementation(() => 0);
+  fakeController.getCurrentTrackId.mockReset();
+  fakeController.getCurrentTrackId.mockImplementation(() => "track-1");
   installFakeOn();
   setBuffered([]);
   fakeController._handlers = {};
@@ -301,4 +304,11 @@ afterEach(() => {
   fakeController._handlers = {};
 });
 
-export const __hoisted = () => ({ loaderIcon, pauseIcon, isFavorite, addFavorite, removeFavorite, fakeController });
+export const __hoisted = () => ({
+  loaderIcon,
+  pauseIcon,
+  isFavorite,
+  addFavorite,
+  removeFavorite,
+  fakeController,
+});

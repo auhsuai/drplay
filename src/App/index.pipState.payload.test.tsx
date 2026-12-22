@@ -6,6 +6,7 @@ import {
   fakeVideo,
   lastStatePayload,
   mocks,
+  statePayloads,
 } from "./pipStateTestUtils";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,7 +53,8 @@ vi.mock("../lib/AudioController", () => ({
     getInstance: () =>
       ({
         getCurrentTime: () => 12.5,
-        getDuration: () => 120,
+        getDuration: () => mocks.audio.duration,
+        getCurrentTrackId: () => mocks.audio.trackId,
         getVolume: () => mocks.audio.engine.volume,
         isMuted: () => mocks.audio.engine.muted,
         getBuffered: () => mocks.audio.getBufferedImpl(),
@@ -185,6 +187,8 @@ describe("publishPipState â€” buffered + isDownloading (Slice 1/3)", () => 
     mocks.requestOwner.mockClear();
     mocks.listenHandlers.clear();
     mocks.commandContext.value = null;
+    mocks.audio.duration = 120;
+    mocks.audio.trackId = "video-1";
     mocks.player.value = {
       isDownloading: false,
       // Default = playing, so the pre-existing tests never take enterPip's
@@ -266,6 +270,33 @@ describe("publishPipState â€” buffered + isDownloading (Slice 1/3)", () => 
     expect(lastStatePayload().buffered).toEqual([{ start: 0, end: 30 }]);
   });
 
+  it("holds the restoreDuration anchor for a small engine duration delta", async () => {
+    mocks.player.value.currentTrack = {
+      ...fakeVideo("video-1"),
+      restoreDuration: 180,
+    };
+    mocks.audio.trackId = "video-1";
+    mocks.audio.duration = 178.5;
+
+    await activatePip();
+
+    // First publish already uses the anchor, never the 178.5 estimate.
+    expect(statePayloads()[0]?.duration).toBe(180);
+  });
+
+  it("does not leak another track's engine duration into the PiP payload", async () => {
+    mocks.player.value.currentTrack = {
+      ...fakeVideo("video-1"),
+      restoreDuration: 180,
+    };
+    mocks.audio.trackId = "old-track";
+    mocks.audio.duration = 300;
+
+    await activatePip();
+
+    expect(statePayloads()[0]?.duration).toBe(180);
+  });
+
   it("mirrors isDownloading=false from the player store", async () => {
     mocks.player.value.isDownloading = false;
 
@@ -291,6 +322,8 @@ describe("publishPipState â€” trackId", () => {
     mocks.closePip.mockClear();
     mocks.listenHandlers.clear();
     mocks.commandContext.value = null;
+    mocks.audio.duration = 120;
+    mocks.audio.trackId = "video-1";
     usePlayerStore.setState({ isPlaying: true });
     mocks.resetInvoke();
     mocks.player.value = {

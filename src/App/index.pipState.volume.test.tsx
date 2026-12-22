@@ -45,6 +45,7 @@ vi.mock("../lib/AudioController", () => ({
       ({
         getCurrentTime: () => 12.5,
         getDuration: () => 120,
+        getCurrentTrackId: () => "video-1",
         getVolume: () => mocks.audio.engine.volume,
         isMuted: () => mocks.audio.engine.muted,
         getBuffered: () => mocks.audio.getBufferedImpl(),

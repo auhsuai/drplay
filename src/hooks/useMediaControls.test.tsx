@@ -583,6 +583,67 @@ describe("useMediaControls app -> OS snapshots", () => {
     expect(bridgeMock.update).toHaveBeenCalledTimes(before + 2);
   });
 
+  it("F: duration stabilization holds restoreDuration anchor for small estimate changes", async () => {
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
+    audioMock.getDuration.mockReturnValue(0);
+    audioMock.getCurrentTime.mockReturnValue(0);
+    usePlayerStore.setState({
+      currentTrack: { ...makeTrack("t1"), restoreDuration: 180 },
+      isPlaying: false,
+    });
+    await mount();
+    expect(lastSnapshot()).toMatchObject({ duration: 180 });
+
+    const durationChange = handlerFor("durationchange");
+    act(() => {
+      durationChange({ trackId: "t1", duration: 178.5 });
+    });
+    expect(lastSnapshot()).toMatchObject({ duration: 180 });
+
+    act(() => {
+      durationChange({ trackId: "t1", duration: 180 });
+    });
+    expect(lastSnapshot()).toMatchObject({ duration: 180 });
+  });
+
+  it("F: duration stabilization accepts a genuine large correction immediately", async () => {
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
+    audioMock.getDuration.mockReturnValue(0);
+    usePlayerStore.setState({
+      currentTrack: { ...makeTrack("t1"), restoreDuration: 180 },
+      isPlaying: false,
+    });
+    await mount();
+
+    act(() => {
+      handlerFor("durationchange")({ trackId: "t1", duration: 200 });
+    });
+    expect(lastSnapshot()).toMatchObject({ duration: 200 });
+  });
+
+  it("F: duration stabilization accepts a small correction after the window", async () => {
+    vi.useFakeTimers();
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
+    audioMock.getDuration.mockReturnValue(0);
+    usePlayerStore.setState({
+      currentTrack: { ...makeTrack("t1"), restoreDuration: 180 },
+      isPlaying: false,
+    });
+    await mount();
+
+    const durationChange = handlerFor("durationchange");
+    act(() => {
+      durationChange({ trackId: "t1", duration: 178.5 });
+    });
+    expect(lastSnapshot()).toMatchObject({ duration: 180 });
+
+    vi.advanceTimersByTime(1000);
+    act(() => {
+      durationChange({ trackId: "t1", duration: 178.5 });
+    });
+    expect(lastSnapshot()).toMatchObject({ duration: 178.5 });
+  });
+
   it("F: adopted engine on the same track keeps seeded duration/position while paused", async () => {
     audioMock.getCurrentTrackId.mockReturnValue("t1");
     audioMock.getDuration.mockReturnValue(180);

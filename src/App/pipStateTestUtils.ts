@@ -12,6 +12,7 @@ export interface FakeTrack {
   artist: string;
   streamUrl: string;
   originalName: string;
+  restoreDuration?: number;
 }
 
 export function fakeVideo(id = "video-1"): FakeTrack {
@@ -33,6 +34,7 @@ export interface FakeTimeRanges {
 export interface FakeAudio {
   getCurrentTime: () => number;
   getDuration: () => number;
+  getCurrentTrackId: () => string | null;
   getVolume: () => number;
   isMuted: () => boolean;
   getBuffered: () => { buffered: FakeTimeRanges };
@@ -101,6 +103,7 @@ export const mocks = (() => {
       artist: string;
       streamUrl: string;
       originalName: string;
+      restoreDuration?: number;
     } | null;
   } = {
     isDownloading: false,
@@ -134,6 +137,10 @@ export const mocks = (() => {
     // `engine` is reset per test; `getBufferedImpl` is swapped by each test.
     audio: {
       engine,
+      // Mutable engine readings for the duration-policy tests; other PiP
+      // suites keep the historical constants via their own mocks.
+      duration: 120,
+      trackId: "video-1",
       getBufferedImpl: (): { buffered: FakeTimeRanges } => ({
         buffered: { length: 0, start: () => 0, end: () => 0 },
       }),

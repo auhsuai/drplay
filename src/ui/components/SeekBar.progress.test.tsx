@@ -50,6 +50,7 @@ const { fakeController } = vi.hoisted(() => {
     on: vi.fn(),
     getDuration: vi.fn(() => 0),
     getCurrentTime: vi.fn(() => 0),
+    getCurrentTrackId: vi.fn<() => string | null>(() => "track-1"),
     getBuffered: vi.fn(),
     seek: vi.fn(),
     _handlers: {} as Record<string, Handler[]>,
@@ -63,11 +64,13 @@ const { fakeController } = vi.hoisted(() => {
 beforeEach(() => {
   fakeController.on.mockClear();
   fakeController.getDuration.mockClear();
+  fakeController.getCurrentTrackId.mockClear();
   fakeController.getBuffered.mockClear();
   fakeController.seek.mockClear();
   captureErrorMock.mockClear();
   installFakeOn(fakeController);
   fakeController.getDuration.mockReturnValue(0);
+  fakeController.getCurrentTrackId.mockReturnValue("track-1");
   setBuffered(fakeController, []);
   fakeController._handlers = {};
 });

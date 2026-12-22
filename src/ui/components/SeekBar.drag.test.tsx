@@ -2,7 +2,12 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../locales/en/translation.json";
-import { installFakeOn, setBuffered, mockBarRect, renderSeekBar } from "./SeekBar.testUtils";
+import {
+  installFakeOn,
+  setBuffered,
+  mockBarRect,
+  renderSeekBar,
+} from "./SeekBar.testUtils";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the
@@ -36,6 +41,7 @@ const { fakeController } = vi.hoisted(() => {
     on: vi.fn(),
     getDuration: vi.fn(() => 0),
     getCurrentTime: vi.fn(() => 0),
+    getCurrentTrackId: vi.fn<() => string | null>(() => "track-1"),
     getBuffered: vi.fn(),
     seek: vi.fn(),
     _handlers: {} as Record<string, Handler[]>,
@@ -49,11 +55,13 @@ const { fakeController } = vi.hoisted(() => {
 beforeEach(() => {
   fakeController.on.mockClear();
   fakeController.getDuration.mockClear();
+  fakeController.getCurrentTrackId.mockClear();
   fakeController.getBuffered.mockClear();
   fakeController.seek.mockClear();
   captureErrorMock.mockClear();
   installFakeOn(fakeController);
   fakeController.getDuration.mockReturnValue(0);
+  fakeController.getCurrentTrackId.mockReturnValue("track-1");
   setBuffered(fakeController, []);
   fakeController._handlers = {};
 });
@@ -65,7 +73,7 @@ afterEach(() => {
 
 describe("SeekBar drag pointer ownership (S1 multi-touch)", () => {
   it("BUG regression (S1): a second finger landing mid-drag is ignored — its move/up must not seek and the owning finger stays in control", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -102,7 +110,7 @@ describe("SeekBar drag pointer ownership (S1 multi-touch)", () => {
   });
 
   it("BUG regression (S1): unmount mid multi-touch drag removes the active pointer's listeners too (no leaked stray seek)", () => {
-    const { unmount } = renderSeekBar(fakeController, );
+    const { unmount } = renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -128,7 +136,7 @@ describe("SeekBar drag pointer ownership (S1 multi-touch)", () => {
   });
 
   it("BUG regression (S1): pointercancel from a foreign pointer is ignored — only the owning pointer reaches commit", () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -154,7 +162,7 @@ describe("SeekBar drag pointer ownership (S1 multi-touch)", () => {
   });
 
   it("BUG regression (S2): a rejected native seek is caught and logged, and the UI snaps back to the engine's real position", async () => {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -195,7 +203,7 @@ describe("SeekBar drag failsafe (lost capture / blur / hard timeout)", () => {
   });
 
   function startDrag(): HTMLElement {
-    renderSeekBar(fakeController, );
+    renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
     });
@@ -388,7 +396,7 @@ describe("SeekBar no-track guards (slice A: hover without a loaded track)", () =
     expect(topClasses).not.toContain("px-1.5");
     top.unmount();
 
-    const fallback = renderSeekBar(fakeController, );
+    const fallback = renderSeekBar(fakeController);
     expect(
       (fallback.container.firstElementChild as HTMLElement).className.split(
         " ",

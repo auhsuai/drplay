@@ -245,6 +245,77 @@ describe("VideoTimeDisplay guards", () => {
   });
 });
 
+describe("VideoTimeDisplay duration stabilization", () => {
+  it("holds the restoreDuration anchor for a small engine delta", () => {
+    const audio = createAudio();
+    audio.getCurrentTrackId.mockReturnValue("t1");
+    audio.getCurrentTime.mockReturnValue(10);
+    audio.getDuration.mockReturnValue(178.5);
+
+    renderDisplay(audio, track({ restoreDuration: 180 }));
+    expect(clockText()).toBe("0:10 / 3:00");
+
+    act(() => {
+      audio.emit("durationchange", { trackId: "t1", duration: 180 });
+    });
+    expect(clockText()).toBe("0:10 / 3:00");
+  });
+
+  it("without an anchor: 180 -> 178.5 -> 180 inside the window does not flicker", () => {
+    const audio = createAudio();
+    audio.getCurrentTrackId.mockReturnValue("t1");
+    renderDisplay(audio, track());
+
+    act(() => {
+      audio.emit("durationchange", { trackId: "t1", duration: 180 });
+    });
+    expect(clockText()).toBe("0:00 / 3:00");
+
+    act(() => {
+      audio.emit("durationchange", { trackId: "t1", duration: 178.5 });
+    });
+    expect(clockText()).toBe("0:00 / 3:00");
+
+    act(() => {
+      audio.emit("durationchange", { trackId: "t1", duration: 180 });
+    });
+    expect(clockText()).toBe("0:00 / 3:00");
+  });
+
+  it("accepts a genuine large correction immediately", () => {
+    const audio = createAudio();
+    audio.getCurrentTrackId.mockReturnValue("t1");
+    renderDisplay(audio, track({ restoreDuration: 180 }));
+
+    act(() => {
+      audio.emit("durationchange", { trackId: "t1", duration: 200 });
+    });
+    expect(clockText()).toBe("0:00 / 3:20");
+  });
+
+  it("accepts a small correction after the stability window", () => {
+    vi.useFakeTimers();
+    try {
+      const audio = createAudio();
+      audio.getCurrentTrackId.mockReturnValue("t1");
+      renderDisplay(audio, track({ restoreDuration: 180 }));
+
+      act(() => {
+        audio.emit("durationchange", { trackId: "t1", duration: 178.5 });
+      });
+      expect(clockText()).toBe("0:00 / 3:00");
+
+      vi.advanceTimersByTime(1000);
+      act(() => {
+        audio.emit("durationchange", { trackId: "t1", duration: 178.5 });
+      });
+      expect(clockText()).toBe("0:00 / 2:58");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("VideoTimeDisplay subscription lifecycle", () => {
   it("unsubscribes every handler it registered on unmount", () => {
     const audio = createAudio();
