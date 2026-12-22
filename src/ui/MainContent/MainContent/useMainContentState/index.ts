@@ -3,7 +3,6 @@ import type { Track } from "../../../../types";
 import { useTranslation } from "react-i18next";
 import { VIRTUAL_ROOT_ID, type TabKey } from "../../../../utils/driveConstants";
 import { clearPrefetchedStreams } from "../../../../utils/streamPrefetcher";
-import { resetSourceFilter } from "../../utils/mainContentSelection";
 import type { VirtualizedSongListHandle } from "../../components/VirtualizedSongList";
 import { useDriveExplorer } from "../../../../hooks/useDriveExplorer";
 import { useBulkDownload } from "../../../../hooks/useBulkDownload";
@@ -18,11 +17,7 @@ import { hasBlockingOverlay } from "../../hooks/keyboardOverlayGuard";
 import { useCurrentFolderPermissions } from "../../../../hooks/useCurrentFolderPermissions";
 import { useTelegramRootScan } from "../../../../hooks/useTelegramRootScan";
 import { canApplySelectionAction } from "../../../../utils/rootPermissions";
-import {
-  rootSource,
-  type RootFolder,
-  type RootSource,
-} from "../../../../utils/rootFolders";
+import type { RootFolder } from "../../../../utils/rootFolders";
 import { useAuthStore } from "../../../../store/authStore";
 import { isTelegramTrack } from "../../../../utils/telegram";
 import { telegramCopyInputForTrack } from "../../../../utils/telegramLinks";
@@ -36,6 +31,7 @@ import {
   showSuccessToast,
 } from "../../../../utils/simpleToast";
 import { DEBUG_EVENTS, onDebugEvent } from "../../../debug/debugEvents";
+import { useSourceFilter } from "./useSourceFilter";
 
 export interface MainContentProps {
   activeTab: TabKey;
@@ -171,27 +167,8 @@ export function useMainContentState({
     };
   });
 
-  const rootFolders = useDriveStore((state) => state.rootFolders);
-  const availableRootSources = React.useMemo(() => {
-    const present = new Set<RootSource>();
-    for (const root of rootFolders) present.add(rootSource(root));
-    return [...present];
-  }, [rootFolders]);
-
-  // Display-only source filter for the virtual root (never persisted).
-  // Empty array = no filter (all roots); otherwise a non-empty selected set.
-  const [sourceFilter, setSourceFilter] = React.useState<RootSource[]>([]);
-  useEffect(() => {
-    if (!isVirtualRoot) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- pre-existing display-filter reset, moved unchanged
-      setSourceFilter((prev) => resetSourceFilter(prev));
-    }
-  }, [isVirtualRoot]);
-  const effectiveSourceFilter = React.useMemo(
-    () =>
-      sourceFilter.filter((source) => availableRootSources.includes(source)),
-    [sourceFilter, availableRootSources],
-  );
+  const { availableRootSources, effectiveSourceFilter, setSourceFilter } =
+    useSourceFilter(isVirtualRoot);
 
   useEffect(() => {
     isInitialMount.current = false;
