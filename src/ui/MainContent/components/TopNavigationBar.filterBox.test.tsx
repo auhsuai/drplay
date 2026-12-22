@@ -155,10 +155,35 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   localStorage.clear();
   localeState.language = "en";
   useDriveStore.setState({ rootFolders: [] });
 });
+
+function chipBadge(): HTMLElement | null {
+  return screen.queryByTestId("search-filter-chip-badge");
+}
+
+function chipsPanel(): HTMLElement | null {
+  return screen.queryByTestId("search-filter-chips");
+}
+
+function stubReducedMotion(reduced: boolean): void {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn((query: string) => ({
+      matches: reduced && query.includes("prefers-reduced-motion"),
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+}
 
 describe("Search filter box chips and two-way panel sync (P5)", () => {
   it("commits a complete condition on trailing space, preserves free text, and edits/removes the chip", () => {
@@ -854,5 +879,200 @@ describe("Search filter box blocked new field while an error exists (owner 2026-
     unmount();
     expect(vi.getTimerCount()).toBe(baselineTimers);
     vi.useRealTimers();
+  });
+});
+
+describe("Search filter chips collapse to count badge (owner feedback 2026-12-22)", () => {
+  it("Space collapses chips to a borderless count badge matching chip background; badge toggles directional slides", () => {
+    vi.useFakeTimers();
+    render(<StatefulBar initialQuery="type:flac size:10mb " />);
+    const baselineTimers = vi.getTimerCount();
+    const input = searchInput();
+    const badge = chipBadge();
+    expect(badge).not.toBeNull();
+    if (badge === null) return;
+    expect(badge.tagName).toBe("BUTTON");
+    expect(badge.textContent).toBe("2");
+    expect(badge.getAttribute("aria-expanded")).toBe("true");
+    expect(badge.getAttribute("aria-label")).toContain("2");
+    expect(badge.className).toContain("bg-brand-primary/10");
+    expect(badge.className).toContain("dark:bg-brand-primary/20");
+    expect(badge.className).toContain("text-brand-text");
+    expect(
+      badge.className.split(/\s+/).some((token) => token.startsWith("border")),
+    ).toBe(false);
+
+    const chips = filterChipButtons();
+    expect(chips).toHaveLength(2);
+    for (const chip of chips) {
+      expect(chip.className).toContain("bg-brand-primary/10");
+      expect(chip.className).toContain("dark:bg-brand-primary/20");
+    }
+    const panel = chipsPanel();
+    expect(panel?.getAttribute("data-state")).toBe("expanded");
+    expect(panel?.getAttribute("aria-hidden")).toBeNull();
+    expect(panel?.hasAttribute("inert")).toBe(false);
+
+    // Space collapses the chips (they become hidden/inert) while the badge stays.
+    fireEvent.keyDown(input, { key: " " });
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("collapsed");
+    expect(chipsPanel()?.getAttribute("aria-hidden")).toBe("true");
+    expect(chipsPanel()?.hasAttribute("inert")).toBe(true);
+    expect(screen.queryByRole("button", { name: "type:flac" })).toBeNull();
+    const collapsedChips = filterChipButtons();
+    expect(collapsedChips).toHaveLength(2);
+    for (const chip of collapsedChips) {
+      expect(chip.classList.contains("search-filter-chip-exit")).toBe(true);
+      expect(chip.classList.contains("search-filter-chip-enter")).toBe(false);
+    }
+    // Right-to-left exit order: the rightmost chip exits first (0ms).
+    expect(
+      collapsedChips[1]?.style.getPropertyValue("--search-chip-delay"),
+    ).toBe("0ms");
+    expect(
+      collapsedChips[0]?.style.getPropertyValue("--search-chip-delay"),
+    ).toBe("20ms");
+
+    // Clicking the badge expands with a left-to-right reveal animation.
+    fireEvent.click(badge);
+    expect(badge.getAttribute("aria-expanded")).toBe("true");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("expanded");
+    expect(chipsPanel()?.getAttribute("aria-hidden")).toBeNull();
+    expect(chipsPanel()?.hasAttribute("inert")).toBe(false);
+    expect(screen.queryByRole("button", { name: "type:flac" })).not.toBeNull();
+    const expandedChips = filterChipButtons();
+    for (const chip of expandedChips) {
+      expect(chip.classList.contains("search-filter-chip-enter")).toBe(true);
+      expect(chip.classList.contains("search-filter-chip-exit")).toBe(false);
+    }
+    expect(
+      expandedChips[0]?.style.getPropertyValue("--search-chip-delay"),
+    ).toBe("0ms");
+    expect(
+      expandedChips[1]?.style.getPropertyValue("--search-chip-delay"),
+    ).toBe("20ms");
+
+    // Clicking again hides them toward the right and leaves no timers behind.
+    fireEvent.click(badge);
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("collapsed");
+    expect(
+      filterChipButtons()[0]?.classList.contains("search-filter-chip-exit"),
+    ).toBe(true);
+    expect(vi.getTimerCount()).toBe(baselineTimers);
+  });
+
+  it("has no badge without chips, commits on Space then collapses, and updates the count while collapsed", () => {
+    render(<StatefulBar />);
+    const input = searchInput();
+    expect(chipBadge()).toBeNull();
+    fireEvent.keyDown(input, { key: " " });
+    expect(chipBadge()).toBeNull();
+
+    fireEvent.change(input, { target: { value: "type:flac" } });
+    fireEvent.keyDown(input, { key: " " });
+    fireEvent.change(input, { target: { value: "type:flac " } });
+    expect(chipBadge()?.textContent).toBe("1");
+    expect(chipBadge()?.getAttribute("aria-expanded")).toBe("false");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("collapsed");
+
+    // A new chip committed while collapsed updates the badge count and stays collapsed.
+    fireEvent.change(input, { target: { value: "size:10mb " } });
+    expect(chipBadge()?.textContent).toBe("2");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("collapsed");
+    expect(screen.queryByRole("button", { name: "type:flac" })).toBeNull();
+  });
+
+  it("hides badge and chips during an error and restores the collapsed state after fixing it", () => {
+    render(<StatefulBar initialQuery="type:flac size:10mb " />);
+    const input = searchInput();
+    const badge = chipBadge();
+    if (badge === null) throw new Error("expected chip badge");
+    fireEvent.keyDown(input, { key: " " });
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.change(input, { target: { value: "type:50mb " } });
+    expect(errorLines()).toHaveLength(1);
+    expect(chipBadge()).toBeNull();
+    expect(chipsPanel()).toBeNull();
+
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(errorLines()).toHaveLength(0);
+    expect(chipBadge()?.textContent).toBe("2");
+    expect(chipBadge()?.getAttribute("aria-expanded")).toBe("false");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("collapsed");
+    expect(screen.queryByRole("button", { name: "type:flac" })).toBeNull();
+  });
+
+  it("preserves the expanded state across an error and ignores Space while the error is visible", () => {
+    render(<StatefulBar initialQuery="type:flac type:50mb " />);
+    expect(filterChipButtons()).toHaveLength(0);
+    expect(chipBadge()).toBeNull();
+    const input = searchInput();
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: " " });
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(errorLines()).toHaveLength(0);
+    expect(chipBadge()?.getAttribute("aria-expanded")).toBe("true");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("expanded");
+    expect(filterChipButtons().map((chip) => chip.textContent)).toEqual([
+      "type:flac",
+    ]);
+  });
+
+  it("respects prefers-reduced-motion: instant collapse and opacity-only expand class", () => {
+    stubReducedMotion(true);
+    render(<StatefulBar initialQuery="type:flac size:10mb " />);
+    const badge = chipBadge();
+    if (badge === null) throw new Error("expected chip badge");
+
+    fireEvent.click(badge);
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("collapsed");
+    for (const chip of filterChipButtons()) {
+      expect(chip.classList.contains("search-filter-chip-exit")).toBe(false);
+      expect(chip.classList.contains("search-filter-chip-enter")).toBe(false);
+    }
+
+    fireEvent.click(badge);
+    expect(badge.getAttribute("aria-expanded")).toBe("true");
+    for (const chip of filterChipButtons()) {
+      expect(chip.classList.contains("search-filter-chip-enter-reduced")).toBe(
+        true,
+      );
+      expect(chip.classList.contains("search-filter-chip-enter")).toBe(false);
+    }
+  });
+
+  it("rapid badge clicks settle on a deterministic final state without queued timers", () => {
+    vi.useFakeTimers();
+    render(<StatefulBar initialQuery="type:flac size:10mb " />);
+    const baselineTimers = vi.getTimerCount();
+    const badge = chipBadge();
+    if (badge === null) throw new Error("expected chip badge");
+
+    fireEvent.click(badge);
+    fireEvent.click(badge);
+    fireEvent.click(badge);
+    fireEvent.click(badge);
+    expect(badge.getAttribute("aria-expanded")).toBe("true");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("expanded");
+    expect(
+      filterChipButtons().every((chip) =>
+        chip.classList.contains("search-filter-chip-enter"),
+      ),
+    ).toBe(true);
+
+    fireEvent.click(badge);
+    expect(badge.getAttribute("aria-expanded")).toBe("false");
+    expect(chipsPanel()?.getAttribute("data-state")).toBe("collapsed");
+    expect(
+      filterChipButtons().every((chip) =>
+        chip.classList.contains("search-filter-chip-exit"),
+      ),
+    ).toBe(true);
+    expect(vi.getTimerCount()).toBe(baselineTimers);
   });
 });

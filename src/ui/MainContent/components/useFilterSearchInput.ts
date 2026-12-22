@@ -37,6 +37,7 @@ import type {
 } from "../../../search/filters";
 import { useClickOutside } from "../../../hooks/useClickOutside";
 import { classifyOmniboxInput } from "../../../omnibox/classifyOmnibox";
+import { prefersReducedMotion } from "./prefersReducedMotion";
 
 const EMPTY_SUGGESTIONS: SuggestionResult = {
   suggestions: [],
@@ -62,12 +63,24 @@ interface PendingSelection {
   readonly end: number;
 }
 
+export type ChipPanelAnimation = "none" | "enter" | "exit";
+
+interface ChipPanelState {
+  readonly collapsed: boolean;
+  readonly animation: ChipPanelAnimation;
+  readonly reducedMotion: boolean;
+}
+
 export interface FilterSearchInputController {
   readonly chips: readonly FilterChip[];
   readonly inputText: string;
   readonly errors: readonly FilterError[];
   readonly showErrors: boolean;
   readonly blockedNotice: boolean;
+  readonly chipPanelCollapsed: boolean;
+  readonly chipPanelAnimation: ChipPanelAnimation;
+  readonly chipPanelReducedMotion: boolean;
+  readonly toggleChips: () => void;
   readonly suggestions: readonly FilterSuggestion[];
   readonly popupOpen: boolean;
   readonly activeOptionIndex: number;
@@ -122,6 +135,11 @@ export function useFilterSearchInput({
   const [dismissed, setDismissed] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
   const isComposingRef = useRef(false);
+  const [chipPanel, setChipPanel] = useState<ChipPanelState>(() => ({
+    collapsed: false,
+    animation: "none",
+    reducedMotion: prefersReducedMotion(),
+  }));
   const pendingSelectionRef = useRef<PendingSelection | null>(null);
   const rawId = useId();
   const listboxId = useMemo(
@@ -178,6 +196,32 @@ export function useFilterSearchInput({
   // click/select auto-hide.
   const showErrors = !isComposing && !isOmniboxCandidate && errors.length > 0;
 
+  const collapseChips = useCallback(() => {
+    const reducedMotion = prefersReducedMotion();
+    setChipPanel((previous) =>
+      previous.collapsed
+        ? previous
+        : {
+            collapsed: true,
+            animation: reducedMotion ? "none" : "exit",
+            reducedMotion,
+          },
+    );
+  }, []);
+
+  const toggleChips = useCallback(() => {
+    const reducedMotion = prefersReducedMotion();
+    setChipPanel((previous) =>
+      previous.collapsed
+        ? { collapsed: false, animation: "enter", reducedMotion }
+        : {
+            collapsed: true,
+            animation: reducedMotion ? "none" : "exit",
+            reducedMotion,
+          },
+    );
+  }, []);
+
   const syncCursor = useCallback(() => {
     const input = searchInputRef.current;
     if (input === null) return;
@@ -197,7 +241,15 @@ export function useFilterSearchInput({
 
   useLayoutEffect(() => {
     syncMirror();
-  }, [syncMirror, inputText, chips.length, errors, showErrors, searchQuery]);
+  }, [
+    syncMirror,
+    inputText,
+    chips.length,
+    errors,
+    showErrors,
+    searchQuery,
+    chipPanel.collapsed,
+  ]);
 
   useEffect(() => {
     window.addEventListener("resize", syncMirror);
@@ -506,6 +558,22 @@ export function useFilterSearchInput({
       return;
     }
 
+    // Space collapses active chips to the count badge (also when this space
+    // commits the pending condition into the first chip); the input keeps its
+    // normal space/commit behavior.
+    if (
+      event.key === " " &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !showErrors &&
+      (chips.length > 0 ||
+        commitEditorInput(chips, `${inputText} `, language).chips.length >
+          chips.length)
+    ) {
+      collapseChips();
+    }
+
     if (event.key === "Enter" && onSearchEnter !== undefined) {
       if (event.defaultPrevented) return;
       if (onSearchEnter()) event.preventDefault();
@@ -519,6 +587,7 @@ export function useFilterSearchInput({
   const handleFocus = () => {
     setSuggestionsEnabled(true);
     setDismissed(false);
+    syncMirror();
     const input = searchInputRef.current;
     if (
       input !== null &&
@@ -535,6 +604,7 @@ export function useFilterSearchInput({
 
   const handleBlur = () => {
     setSuggestionsEnabled(false);
+    syncMirror();
   };
 
   const handleSelect = () => {
@@ -573,6 +643,10 @@ export function useFilterSearchInput({
     errors,
     showErrors,
     blockedNotice,
+    chipPanelCollapsed: chipPanel.collapsed,
+    chipPanelAnimation: chipPanel.animation,
+    chipPanelReducedMotion: chipPanel.reducedMotion,
+    toggleChips,
     suggestions,
     popupOpen,
     activeOptionIndex,

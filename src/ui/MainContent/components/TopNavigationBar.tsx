@@ -14,18 +14,28 @@ import { useLibraryFilterValues } from "../../../hooks/useLibraryFilterValues";
 import { FilterSuggestionList } from "./FilterSuggestionList";
 import { SearchSettingsPanel } from "./SearchSettingsPanel";
 import { useFilterSearchInput } from "./useFilterSearchInput";
+import { prefersReducedMotion } from "./prefersReducedMotion";
 import {
   buildFilterErrorSegments,
   formatFilterErrorText,
+  templateText,
 } from "./filterErrorDisplay";
 
 const TEMP_MODE_HOLD_MS = 1400;
 const TEMP_MODE_FADE_MS = 150;
+const CHIP_STAGGER_MS = 20;
+const CHIP_MAX_STAGGER_STEPS = 5;
 // Owner feedback 2026-12-22: rest at the compact pre-P4 width (w-40/sm:w-56)
 // and animate on focus-within to the 400px target (fluid 320px min / 440px at
 // lg). The reduced-motion variant drops the width transition.
 const SEARCH_FIELD_WIDTH_CLASSES =
   "w-40 sm:w-56 focus-within:w-[clamp(320px,40vw,400px)] sm:focus-within:w-[clamp(320px,40vw,400px)] lg:focus-within:w-[440px]";
+// Rest height 34px = old single-input frame; focus height 44px = the removed
+// outer frame. Font size grows by the same ratio (14px * 44/34) and every
+// inner length is em-based, so the whole box scales together. Panel/dropdowns
+// keep their own fixed text-sm/rem sizing and do not scale.
+const SEARCH_FIELD_SIZE_CLASSES =
+  "min-h-[34px] focus-within:min-h-[44px] text-[14px] focus-within:text-[18.1176px]";
 
 interface TempSearchMode {
   readonly mode: SearchMode;
@@ -34,13 +44,9 @@ interface TempSearchMode {
   readonly tick: number;
 }
 
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
+type ChipDelayStyle = React.CSSProperties & {
+  readonly "--search-chip-delay": string;
+};
 
 interface TopNavigationBarProps {
   isSelectionMode: boolean;
@@ -193,6 +199,11 @@ export function TopNavigationBar({
       errorLines.push({ key, text });
     }
   }
+  const chipCount = filterInput.chips.length;
+  const showChipsUi = !hasVisibleError && chipCount > 0;
+  const chipCountLabel = templateText(t("filters.chips.count_label"), {
+    count: String(chipCount),
+  });
   // While an error is unresolved the chips are hidden so the error text fits
   // inside the box; the underlying chip state is untouched and re-shown as
   // soon as the error clears.
@@ -316,7 +327,7 @@ export function TopNavigationBar({
             aria-activedescendant={filterInput.activeDescendantId}
             data-testid="search-filter-field"
             onTransitionEnd={filterInput.syncMirror}
-            className={`${SEARCH_FIELD_WIDTH_CLASSES} search-filter-field relative flex flex-nowrap items-center gap-1 rounded-lg border border-transparent bg-gray-100 py-1.5 pr-8 pl-9 text-sm font-medium transition-[width] duration-200 ease-out focus-within:ring-2 focus-within:ring-brand-primary/50 motion-reduce:transition-none dark:bg-[#1a1b1e]`}
+            className={`${SEARCH_FIELD_WIDTH_CLASSES} ${SEARCH_FIELD_SIZE_CLASSES} search-filter-field relative flex flex-nowrap items-center gap-[0.285714em] rounded-[0.571429em] border-[length:0.071429em] border-transparent bg-gray-100 py-[0.428571em] pr-[2.285714em] pl-[2.571429em] font-medium transition-[width,min-height,font-size] duration-200 ease-out focus-within:ring-2 focus-within:ring-brand-primary/50 motion-reduce:transition-none dark:bg-[#1a1b1e]`}
           >
             {searchMode !== undefined && onSelectSearchMode !== undefined ? (
               <>
@@ -332,18 +343,18 @@ export function TopNavigationBar({
                     if (!isSettingsOpen) filterInput.dismissSuggestions();
                     setIsSettingsOpen((open) => !open);
                   }}
-                  className="z-10 absolute left-1 top-1/2 -translate-y-1/2 flex items-center justify-center w-7 h-7 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+                  className="z-10 absolute left-[0.285714em] top-1/2 -translate-y-1/2 flex items-center justify-center w-[2em] h-[2em] rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
                 >
                   {tempMode === null ? (
                     <Settings
-                      className="w-4 h-4 text-gray-400"
+                      className="w-[1.142857em] h-[1.142857em] text-gray-400"
                       aria-hidden="true"
                     />
                   ) : (
                     <>
                       {tempMode.phase === "fading" ? (
                         <Settings
-                          className="w-4 h-4 text-gray-400"
+                          className="w-[1.142857em] h-[1.142857em] text-gray-400"
                           aria-hidden="true"
                         />
                       ) : null}
@@ -360,7 +371,10 @@ export function TopNavigationBar({
                               : "search-mode-icon-enter"
                         }`}
                       >
-                        <SearchModeIcon mode={tempMode.mode} />
+                        <SearchModeIcon
+                          mode={tempMode.mode}
+                          className="w-[1.142857em] h-[1.142857em] text-gray-400"
+                        />
                       </span>
                     </>
                   )}
@@ -381,43 +395,94 @@ export function TopNavigationBar({
               // could repaint over the positioned-but-unstacked icon — the
               // "magnifier vanishes on click/Ctrl+F" regression. z-auto loses
               // that race; an explicit stacking wins it unconditionally.
-              <Search className="z-10 w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="z-10 w-[1.142857em] h-[1.142857em] text-gray-400 absolute left-[0.857143em] top-1/2 -translate-y-1/2" />
             )}
-            {!hasVisibleError &&
-              filterInput.chips.map((chip) => (
-                <span
-                  key={chip.id}
-                  data-testid="search-filter-chip"
-                  className="relative z-[2] inline-flex min-w-0 shrink items-center gap-0.5 rounded-md bg-brand-primary/10 py-0.5 pr-0.5 pl-2 text-xs font-medium text-brand-text dark:bg-brand-primary/20"
-                >
-                  <button
-                    type="button"
-                    title={chip.text}
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                    }}
-                    onClick={() => {
-                      filterInput.editChipById(chip.id);
-                    }}
-                    className="max-w-[12rem] min-w-0 cursor-text truncate rounded-sm hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-primary/50"
-                  >
-                    {chip.text}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={filterInput.formatRemoveLabel(chip.text)}
-                    onMouseDown={(event) => {
-                      event.preventDefault();
-                    }}
-                    onClick={() => {
-                      filterInput.removeChipById(chip.id);
-                    }}
-                    className="rounded-full p-0.5 text-brand-text/80 transition-colors hover:bg-brand-primary/20 hover:text-brand-text"
-                  >
-                    <X className="h-3 w-3" aria-hidden="true" />
-                  </button>
-                </span>
-              ))}
+            {showChipsUi && (
+              <button
+                type="button"
+                data-testid="search-filter-chip-badge"
+                aria-expanded={!filterInput.chipPanelCollapsed}
+                aria-label={chipCountLabel}
+                title={chipCountLabel}
+                onClick={filterInput.toggleChips}
+                className="relative z-[2] inline-flex shrink-0 items-center justify-center rounded-[0.5em] bg-brand-primary/10 px-[0.5em] py-[0.166667em] text-[0.857143em] leading-[1.333333em] font-medium text-brand-text transition-colors hover:bg-brand-primary/20 dark:bg-brand-primary/20"
+              >
+                {String(chipCount)}
+              </button>
+            )}
+            {showChipsUi && (
+              <div
+                data-testid="search-filter-chips"
+                data-state={
+                  filterInput.chipPanelCollapsed ? "collapsed" : "expanded"
+                }
+                data-animation={filterInput.chipPanelAnimation}
+                aria-hidden={filterInput.chipPanelCollapsed || undefined}
+                inert={filterInput.chipPanelCollapsed || undefined}
+                className="search-filter-chips min-w-0 shrink"
+              >
+                <div className="search-filter-chips-track flex items-center gap-[0.285714em]">
+                  {filterInput.chips.map((chip, index) => {
+                    const collapsed = filterInput.chipPanelCollapsed;
+                    const animationClass = collapsed
+                      ? filterInput.chipPanelReducedMotion
+                        ? ""
+                        : "search-filter-chip-exit"
+                      : filterInput.chipPanelAnimation === "enter"
+                        ? filterInput.chipPanelReducedMotion
+                          ? "search-filter-chip-enter-reduced"
+                          : "search-filter-chip-enter"
+                        : "";
+                    const staggerIndex = collapsed
+                      ? chipCount - 1 - index
+                      : index;
+                    const delayMs =
+                      Math.min(
+                        Math.max(staggerIndex, 0),
+                        CHIP_MAX_STAGGER_STEPS,
+                      ) * CHIP_STAGGER_MS;
+                    const chipStyle: ChipDelayStyle = {
+                      "--search-chip-delay": `${String(delayMs)}ms`,
+                    };
+                    return (
+                      <span
+                        key={chip.id}
+                        data-testid="search-filter-chip"
+                        style={chipStyle}
+                        className={`search-filter-chip relative z-[2] inline-flex min-w-0 shrink items-center gap-[0.166667em] rounded-[0.5em] bg-brand-primary/10 py-[0.166667em] pr-[0.166667em] pl-[0.666667em] text-[0.857143em] leading-[1.333333em] font-medium text-brand-text dark:bg-brand-primary/20 ${animationClass}`.trim()}
+                      >
+                        <button
+                          type="button"
+                          title={chip.text}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                          }}
+                          onClick={() => {
+                            filterInput.editChipById(chip.id);
+                          }}
+                          className="max-w-[16em] min-w-0 cursor-text truncate rounded-sm hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-primary/50"
+                        >
+                          {chip.text}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={filterInput.formatRemoveLabel(chip.text)}
+                          onMouseDown={(event) => {
+                            event.preventDefault();
+                          }}
+                          onClick={() => {
+                            filterInput.removeChipById(chip.id);
+                          }}
+                          className="rounded-full p-[0.166667em] text-brand-text/80 transition-colors hover:bg-brand-primary/20 hover:text-brand-text"
+                        >
+                          <X className="h-[1em] w-[1em]" aria-hidden="true" />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             {/* The outer role=combobox owns the popup state; mirror it on the
                 real textbox too for AT that focuses the input directly. */}
             {/* eslint-disable-next-line jsx-a11y/role-supports-aria-props */}
@@ -444,7 +509,7 @@ export function TopNavigationBar({
               onClick={filterInput.handleSelect}
               onChange={filterInput.handleChange}
               onScroll={filterInput.syncMirror}
-              className="search-filter-input relative z-[2] h-5 min-w-0 flex-1 bg-transparent p-0 text-sm font-medium leading-5 text-gray-900 outline-none placeholder:text-gray-400 dark:text-gray-100"
+              className="search-filter-input relative z-[2] h-[1.428571em] min-w-0 flex-1 bg-transparent p-0 text-[1em] font-medium leading-[1.428571em] text-gray-900 outline-none placeholder:text-gray-400 dark:text-gray-100"
             />
             {filterInput.showErrors &&
             filterInput.errors.length > 0 &&
@@ -453,7 +518,7 @@ export function TopNavigationBar({
                 ref={filterMirrorRef}
                 aria-hidden="true"
                 data-testid="search-input-mirror"
-                className="search-filter-mirror pointer-events-none absolute z-[1] overflow-hidden whitespace-pre text-sm leading-5 font-medium text-transparent select-none"
+                className="search-filter-mirror pointer-events-none absolute z-[1] overflow-hidden whitespace-pre text-[1em] leading-[1.428571em] font-medium text-transparent select-none"
                 style={{ left: 0, top: 0, width: 0, height: 0 }}
               >
                 {errorSegments.map((segment) =>
@@ -475,7 +540,7 @@ export function TopNavigationBar({
                 role="alert"
                 aria-live="polite"
                 data-testid="search-filter-errors"
-                className="pointer-events-none relative z-[2] flex min-w-0 shrink flex-col items-end gap-0.5 text-right text-xs leading-4 text-red-600 dark:text-red-400"
+                className="pointer-events-none relative z-[2] flex min-w-0 shrink flex-col items-end gap-[0.166667em] text-right text-[0.857143em] leading-[1.333333em] text-red-600 dark:text-red-400"
               >
                 {visibleErrorLines.map((line) => (
                   <div
@@ -493,9 +558,9 @@ export function TopNavigationBar({
                 type="button"
                 onClick={filterInput.clearSearch}
                 aria-label={t("common.clear_search")}
-                className="absolute right-1 top-1/2 z-10 -translate-y-1/2 rounded-full p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                className="absolute right-[0.285714em] top-1/2 z-10 -translate-y-1/2 rounded-full p-[0.428571em] text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-[1em] w-[1em]" />
               </button>
             )}
             {filterInput.popupOpen ? (

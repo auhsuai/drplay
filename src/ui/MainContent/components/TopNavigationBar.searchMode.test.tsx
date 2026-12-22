@@ -445,7 +445,7 @@ describe("TopNavigationBar search settings gear and mode panel (P4)", () => {
     expect(folderTrigger.className).toContain("z-10");
   });
 
-  it("gear trigger matches the pre-P4 mode button size/position (28px, vertically centred in the left gutter)", () => {
+  it("gear trigger matches the pre-P4 28px footprint via em sizing so it scales with the search box", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -458,15 +458,15 @@ describe("TopNavigationBar search settings gear and mode panel (P4)", () => {
     const trigger = screen.getByRole("button", {
       name: settingsLabel("global"),
     });
-    expect(trigger.className).toContain("w-7");
-    expect(trigger.className).toContain("h-7");
-    expect(trigger.className).toContain("left-1");
+    expect(trigger.className).toContain("w-[2em]");
+    expect(trigger.className).toContain("h-[2em]");
+    expect(trigger.className).toContain("left-[0.285714em]");
     expect(trigger.className).toContain("top-1/2");
     expect(trigger.className).toContain("-translate-y-1/2");
     expect(trigger.className).not.toContain("top-0.5");
     const icon = trigger.querySelector(".lucide-settings");
-    expect(icon?.getAttribute("class")).toContain("w-4");
-    expect(icon?.getAttribute("class")).toContain("h-4");
+    expect(icon?.getAttribute("class")).toContain("w-[1.142857em]");
+    expect(icon?.getAttribute("class")).toContain("h-[1.142857em]");
   });
 
   it("search box: compact rest width, smooth focus expansion to 400 target (fluid 320-440), single outer frame with no nested inner frame/left gap", () => {
@@ -489,21 +489,58 @@ describe("TopNavigationBar search settings gear and mode panel (P4)", () => {
       "focus-within:w-[clamp(320px,40vw,400px)]",
     );
     expect(field.className).toContain("lg:focus-within:w-[440px]");
-    expect(field.className).toContain("transition-[width]");
+    expect(field.className).toContain(
+      "transition-[width,min-height,font-size]",
+    );
     expect(field.className).toContain("duration-200");
     expect(field.className).toContain("motion-reduce:transition-none");
     // Outer box is the single frame owner.
     expect(field.className).toContain("border");
+    expect(field.className).toContain("border-transparent");
     expect(field.className).toContain("bg-gray-100");
     expect(field.className).toContain("focus-within:ring-2");
-    expect(field.className).toContain("py-1.5");
-    expect(field.className).toContain("pl-9");
+    // Proportional geometry: every length inside the box is in `em`, while
+    // height/font-size grow by the same ratio on focus (44/34).
+    expect(field.className).toContain("min-h-[34px]");
+    expect(field.className).toContain("focus-within:min-h-[44px]");
+    expect(field.className).toContain("text-[14px]");
+    expect(field.className).toContain("focus-within:text-[18.1176px]");
+    expect(field.className).toContain("rounded-[0.571429em]");
+    expect(field.className).toContain("py-[0.428571em]");
+    expect(field.className).toContain("pl-[2.571429em]");
+    expect(field.className).toContain("pr-[2.285714em]");
+    expect(field.className).toContain("gap-[0.285714em]");
+    expect(field.className).toContain("border-[length:0.071429em]");
     // Single-line, no wrap (chips must not grow the box height).
     expect(field.className).toContain("flex-nowrap");
     expect(field.className).not.toContain("flex-wrap");
 
+    const tokens = field.className.split(/\s+/);
+    const pxValue = (token: string): number =>
+      Number(/\[([\d.]+)px\]/.exec(token)?.[1] ?? NaN);
+    const restHeight = pxValue(
+      tokens.find((token) => /^min-h-\[/.test(token)) ?? "",
+    );
+    const focusHeight = pxValue(
+      tokens.find((token) => token.startsWith("focus-within:min-h-[")) ?? "",
+    );
+    const restFont = pxValue(
+      tokens.find((token) => /^text-\[/.test(token)) ?? "",
+    );
+    const focusFont = pxValue(
+      tokens.find((token) => token.startsWith("focus-within:text-[")) ?? "",
+    );
+    expect(restHeight).toBe(34);
+    expect(focusHeight).toBe(44);
+    expect(restFont).toBe(14);
+    expect(focusHeight).toBeGreaterThan(restHeight);
+    expect(focusHeight / restHeight).toBeCloseTo(focusFont / restFont, 3);
+
     const input = screen.getByRole("textbox", { name: en.omnibox.placeholder });
     expect(input.className).toContain("search-filter-input");
+    expect(input.className).toContain("h-[1.428571em]");
+    expect(input.className).toContain("text-[1em]");
+    expect(input.className).toContain("leading-[1.428571em]");
     // Inner input owns no width/border/ring/background/padding/box.
     expect(input.className).not.toContain("w-40");
     expect(input.className).not.toContain("sm:w-56");
@@ -517,13 +554,35 @@ describe("TopNavigationBar search settings gear and mode panel (P4)", () => {
     expect(input.className).not.toContain("pl-9");
     expect(input.className).not.toContain("pr-3");
     expect(input.className).not.toContain("py-1.5");
+    expect(input.className).not.toContain("text-sm");
+    expect(input.className).not.toContain("leading-5");
     // Mirror is transparent decoration only (no frame/background).
     expect(
       document.querySelector('[data-testid="search-input-mirror"]'),
     ).toBeNull();
+
+    const clearButton = screen.getByRole("button", {
+      name: en.common.clear_search,
+    });
+    expect(clearButton.className).toContain("right-[0.285714em]");
+    expect(clearButton.className).toContain("p-[0.428571em]");
+    expect(clearButton.className).toContain("top-1/2");
+    expect(clearButton.className).toContain("-translate-y-1/2");
+    const clearIcon = clearButton.querySelector("svg");
+    expect(clearIcon?.getAttribute("class")).toContain("h-[1em]");
+    expect(clearIcon?.getAttribute("class")).toContain("w-[1em]");
+
+    // Every descendant stays borderless (single outer frame only).
+    for (const element of Array.from(field.querySelectorAll("*"))) {
+      const classTokens = Array.from(element.classList);
+      expect(
+        classTokens.some((token) => token.startsWith("border")),
+        element.outerHTML.slice(0, 120),
+      ).toBe(false);
+    }
   });
 
-  it("chips shrink/truncate inside the single-line box instead of wrapping or growing height", () => {
+  it("chips, badge, mirror and error text use em sizing so all inner parts scale with the box", () => {
     render(
       <TopNavigationBar
         {...makeProps({
@@ -538,7 +597,85 @@ describe("TopNavigationBar search settings gear and mode panel (P4)", () => {
     for (const chip of chips) {
       expect(chip.className).toContain("shrink");
       expect(chip.className).not.toContain("shrink-0");
+      expect(chip.className).toContain("text-[0.857143em]");
+      expect(chip.className).toContain("leading-[1.333333em]");
+      expect(chip.className).toContain("rounded-[0.5em]");
+      expect(chip.className).toContain("py-[0.166667em]");
+      expect(chip.className).toContain("pl-[0.666667em]");
+      expect(chip.className).toContain("pr-[0.166667em]");
+      expect(chip.className).toContain("gap-[0.166667em]");
+      expect(chip.className).not.toContain("text-xs");
+      expect(chip.className).not.toContain("rounded-md");
+      expect(chip.className).not.toContain("border");
+      const removeIcon = chip.querySelector("svg");
+      expect(removeIcon?.getAttribute("class")).toContain("h-[1em]");
+      expect(removeIcon?.getAttribute("class")).toContain("w-[1em]");
     }
+    const badge = screen.getByTestId("search-filter-chip-badge");
+    expect(badge.className).toContain("bg-brand-primary/10");
+    expect(badge.className).toContain("dark:bg-brand-primary/20");
+    expect(badge.className).toContain("text-[0.857143em]");
+    expect(badge.className).toContain("leading-[1.333333em]");
+    expect(badge.className).toContain("rounded-[0.5em]");
+    expect(
+      badge.className.split(/\s+/).some((token) => token.startsWith("border")),
+    ).toBe(false);
+
+    cleanup();
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          searchQuery: "type:50mb ",
+          searchMode: "global",
+          onSelectSearchMode: vi.fn(),
+        })}
+      />,
+    );
+    const errors = screen.getByTestId("search-filter-errors");
+    expect(errors.className).toContain("text-[0.857143em]");
+    expect(errors.className).toContain("leading-[1.333333em]");
+    expect(errors.className).not.toMatch(/\b(border|rounded|shadow)\b/);
+    expect(errors.className).not.toContain("bg-");
+    const mirror = screen.getByTestId("search-input-mirror");
+    expect(mirror.className).toContain("text-[1em]");
+    expect(mirror.className).toContain("leading-[1.428571em]");
+    expect(mirror.className).not.toMatch(/\b(border|rounded|shadow)\b/);
+    expect(mirror.className).not.toContain("bg-");
+  });
+
+  it("keeps the settings panel strictly unscaled: fixed text-sm sizing and no em-based search-box scaling", () => {
+    render(
+      <TopNavigationBar
+        {...makeProps({
+          searchQuery: "type:flac ",
+          searchMode: "global",
+          onSelectSearchMode: vi.fn(),
+        })}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("search-settings-trigger"));
+    const panel = screen.getByRole("dialog", { name: SETTINGS_TITLE });
+    expect(panel.className).toContain("text-sm");
+    expect(panel.className).not.toContain("focus-within:text-");
+    const scaledInsidePanel = Array.from(panel.querySelectorAll("*")).filter(
+      (element) => {
+        const className = element.getAttribute("class") ?? "";
+        return (
+          /\[[\d.]+em\]/.test(className) ||
+          className.includes("focus-within:text-")
+        );
+      },
+    );
+    expect(scaledInsidePanel).toEqual([]);
+    expect(panel.querySelectorAll('[style*="--search"]')).toHaveLength(0);
+
+    const displayInput = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    expect(displayInput.className).toContain("text-sm");
+    expect(displayInput.className).not.toMatch(/\[[\d.]+em\]/);
+    const field = screen.getByTestId("search-filter-field");
+    expect(field.className).toContain("focus-within:text-[18.1176px]");
   });
 
   it("mode props absent: keeps the decorative Search icon, no gear or panel (old callers unaffected)", () => {

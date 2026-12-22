@@ -1228,7 +1228,8 @@
       }
     },
     "chips": {
-      "remove": "Xóa bộ lọc {{filter}}"
+      "remove": "Xóa bộ lọc {{filter}}",
+      "count_label": "Bộ lọc đang áp dụng: {{count}}"
     },
     "errors": {
       "did_you_mean": "Có phải ý bạn là `{{suggestion}}`?",

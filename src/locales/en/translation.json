@@ -1228,7 +1228,8 @@
       }
     },
     "chips": {
-      "remove": "Remove filter {{filter}}"
+      "remove": "Remove filter {{filter}}",
+      "count_label": "Active filters: {{count}}"
     },
     "errors": {
       "did_you_mean": "Did you mean `{{suggestion}}`?",
