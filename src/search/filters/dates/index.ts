@@ -1,4 +1,4 @@
-import type { DateBox } from "./types";
+import type { DateBox } from "../types";
 
 export const YEAR_MIN = 1000;
 export const YEAR_MAX = 9999;
