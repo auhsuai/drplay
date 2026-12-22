@@ -292,6 +292,7 @@
     "pip": {
       "close": "Đóng",
       "enter_error": "Không mở được cửa sổ Hình trong hình. Thử lại nhé.",
+      "legacy_unavailable": "Hình trong hình không khả dụng với engine phát lại cũ.",
       "mute": "Tắt tiếng",
       "no_video": "Chế độ Hình trong hình chỉ dùng được với video.",
       "playback_error": "Không phát được video này. Quay lại trình phát để thử lại nhé.",

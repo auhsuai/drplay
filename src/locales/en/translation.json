@@ -292,6 +292,7 @@
     "pip": {
       "close": "Close",
       "enter_error": "Couldn't open Picture-in-Picture. Please try again.",
+      "legacy_unavailable": "Picture-in-Picture isn't available with the legacy playback engine.",
       "mute": "Mute",
       "no_video": "Picture-in-Picture is only available for videos.",
       "playback_error": "This video couldn't be played. Return to the player and try again.",

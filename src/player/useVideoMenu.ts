@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeError } from "../lib/mpvProtocol";
+import { captureError } from "../utils/errorLog";
 import { showErrorToast } from "../utils/simpleToast";
 import type { NativeMenuEntry } from "../lib/nativeMenu";
+import { usePlayerStore } from "../store/playerStore";
 import type { PlayerCommandContext } from "./commands";
 import {
   buildContextMenuModel,
@@ -10,6 +12,8 @@ import {
   type MenuSection,
   type VideoMenuSnapshot,
 } from "./menuModel";
+
+const LOGGER_SOURCE = "useVideoMenu";
 
 /**
  * Slice 2: the video menu is REACT state, not a native Win32 popup.
@@ -76,6 +80,11 @@ export function useVideoMenu({
   const openAnchorRef = useRef<VideoMenuAnchor["kind"] | null>(null);
   /** Monotonic token: a close (or another open) that lands mid-snapshot wins. */
   const openTokenRef = useRef(0);
+  /** Latest snapshot request: a refresh superseded by a newer one is dropped. */
+  const snapshotSeqRef = useRef(0);
+  /** Section the open menu was built for; refreshes rebuild the same section. */
+  const sectionRef = useRef<MenuSection>("full");
+  const isOpenRef = useRef(false);
 
   useEffect(() => {
     contextRef.current = ctx;
@@ -84,6 +93,7 @@ export function useVideoMenu({
   });
 
   const close = useCallback(() => {
+    isOpenRef.current = false;
     openTokenRef.current += 1;
     openAnchorRef.current = null;
     snapshotRef.current = null;
@@ -97,6 +107,44 @@ export function useVideoMenu({
     });
   }, []);
 
+  const applySnapshot = useCallback(
+    async (
+      section: MenuSection,
+      openToken: number,
+      seq: number,
+      closeOnFailure: boolean,
+    ) => {
+      try {
+        const snapshot = await takeVideoMenuSnapshot(fullscreenRef.current);
+        if (
+          openTokenRef.current !== openToken ||
+          snapshotSeqRef.current !== seq
+        ) {
+          return;
+        }
+        snapshotRef.current = snapshot;
+        setEntries(buildContextMenuModel(section, snapshot));
+      } catch (e: unknown) {
+        if (
+          openTokenRef.current !== openToken ||
+          snapshotSeqRef.current !== seq
+        ) {
+          return;
+        }
+        void captureError({
+          level: "warn",
+          source: LOGGER_SOURCE,
+          message: `menu-snapshot-failed: ${describeError(e)}`,
+        });
+        if (closeOnFailure) {
+          showErrorToast(describeError(e));
+          close();
+        }
+      }
+    },
+    [close],
+  );
+
   const open = useCallback(
     (section: MenuSection, anchor: VideoMenuAnchor) => {
       // APG menu button: activating the trigger of an open menu closes it.
@@ -105,7 +153,10 @@ export function useVideoMenu({
         return;
       }
       const token = ++openTokenRef.current;
+      const seq = ++snapshotSeqRef.current;
       openAnchorRef.current = anchor.kind;
+      sectionRef.current = section;
+      isOpenRef.current = true;
       snapshotRef.current = null;
       setAnchorPoint(
         anchor.kind === "point" ? { x: anchor.x, y: anchor.y } : null,
@@ -118,21 +169,32 @@ export function useVideoMenu({
       // can never vanish out from under an open menu (Slice 1's policy).
       openChangeRef.current(true);
 
-      void (async () => {
-        try {
-          const snapshot = await takeVideoMenuSnapshot(fullscreenRef.current);
-          if (openTokenRef.current !== token) return;
-          snapshotRef.current = snapshot;
-          setEntries(buildContextMenuModel(section, snapshot));
-        } catch (e: unknown) {
-          if (openTokenRef.current !== token) return;
-          showErrorToast(describeError(e));
-          close();
-        }
-      })();
+      void applySnapshot(section, token, seq, true);
     },
-    [close],
+    [applySnapshot, close],
   );
+
+  // While the menu is open, a track change (auto-advance, PiP Next), a replay
+  // (loadNonce) or a queue/mode change makes the open-time track ids stale.
+  // Re-snapshot and rebuild the SAME section; the renderer keeps its open
+  // submenu chain because parent ids are stable. The subscription lives only
+  // while the menu is open (unsubscribes on close/unmount).
+  useEffect(() => {
+    if (!isOpen) return;
+    let previous = usePlayerStore.getState();
+    return usePlayerStore.subscribe((state) => {
+      const changed =
+        state.currentTrack?.id !== previous.currentTrack?.id ||
+        state.loadNonce !== previous.loadNonce ||
+        state.playbackQueue !== previous.playbackQueue ||
+        state.playMode !== previous.playMode;
+      previous = state;
+      if (!changed || !isOpenRef.current) return;
+      const token = openTokenRef.current;
+      const seq = ++snapshotSeqRef.current;
+      void applySnapshot(sectionRef.current, token, seq, false);
+    });
+  }, [isOpen, applySnapshot]);
 
   const select = useCallback(
     (id: string) => {

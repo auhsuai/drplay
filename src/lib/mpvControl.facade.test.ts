@@ -67,7 +67,6 @@ import {
 
 import { audioTrack } from "./mpvControl.testUtils";
 
-
 function mockPropertyGet(props: Record<string, unknown>): void {
   tauriMocks.invoke.mockImplementation((command: string, args?: unknown) => {
     if (command === "mpv_get_property") {
@@ -145,6 +144,96 @@ describe("mpvControl — property/command facade", () => {
     mockPropertyGet({ "sub-visibility": false });
     await toggleSubtitleVisibility();
     expect(lastMpvCommand()).toEqual(["set_property", "sub-visibility", "yes"]);
+  });
+
+  function mockSubtitleVisibilityState(initial: boolean): {
+    state: () => boolean;
+    operations: () => unknown[];
+  } {
+    let visible = initial;
+    const operations: unknown[] = [];
+    tauriMocks.invoke.mockImplementation((command: string, args?: unknown) => {
+      if (command === "mpv_get_property") {
+        const prop = (args as { prop?: string } | undefined)?.prop ?? "";
+        operations.push(["get", prop]);
+        return Promise.resolve(visible);
+      }
+      if (command === "mpv_command") {
+        const cmd = (args as { cmd?: unknown[] } | undefined)?.cmd ?? [];
+        operations.push(["command", ...cmd]);
+        if (cmd[0] === "set_property" && cmd[1] === "sub-visibility") {
+          visible = cmd[2] === "yes";
+        }
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+    return { state: () => visible, operations: () => operations };
+  }
+
+  it("concurrent toggles serialize: two flips return to the original state in order", async () => {
+    const backend = mockSubtitleVisibilityState(true);
+
+    await Promise.all([toggleSubtitleVisibility(), toggleSubtitleVisibility()]);
+
+    expect(backend.state()).toBe(true);
+    expect(backend.operations()).toEqual([
+      ["get", "sub-visibility"],
+      ["command", "set_property", "sub-visibility", "no"],
+      ["get", "sub-visibility"],
+      ["command", "set_property", "sub-visibility", "yes"],
+    ]);
+  });
+
+  it("four concurrent toggles return to the original state in order", async () => {
+    const backend = mockSubtitleVisibilityState(false);
+
+    await Promise.all([
+      toggleSubtitleVisibility(),
+      toggleSubtitleVisibility(),
+      toggleSubtitleVisibility(),
+      toggleSubtitleVisibility(),
+    ]);
+
+    expect(backend.state()).toBe(false);
+    expect(
+      backend
+        .operations()
+        .filter((op) => Array.isArray(op) && op[0] === "command"),
+    ).toEqual([
+      ["command", "set_property", "sub-visibility", "yes"],
+      ["command", "set_property", "sub-visibility", "no"],
+      ["command", "set_property", "sub-visibility", "yes"],
+      ["command", "set_property", "sub-visibility", "no"],
+    ]);
+  });
+
+  it("a failed toggle does not poison later toggles in the chain", async () => {
+    let failNextGet = true;
+    let visible = false;
+    tauriMocks.invoke.mockImplementation((command: string, args?: unknown) => {
+      if (command === "mpv_get_property") {
+        if (failNextGet) {
+          failNextGet = false;
+          return Promise.reject(new Error("ipc down"));
+        }
+        return Promise.resolve(visible);
+      }
+      if (command === "mpv_command") {
+        const cmd = (args as { cmd?: unknown[] } | undefined)?.cmd ?? [];
+        if (cmd[0] === "set_property" && cmd[1] === "sub-visibility") {
+          visible = cmd[2] === "yes";
+        }
+        return Promise.resolve(undefined);
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await expect(toggleSubtitleVisibility()).rejects.toThrow(
+      /get sub-visibility failed: ipc down/,
+    );
+    await expect(toggleSubtitleVisibility()).resolves.toBeUndefined();
+    expect(visible).toBe(true);
   });
 
   it("setAudioDevice / setChapter / setSpeed write their properties", async () => {

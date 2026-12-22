@@ -65,6 +65,13 @@ export const mocks = (() => {
   const defaultInvoke = (command: string): Promise<unknown> => {
     // Literals, not the module-scope constants: `vi.hoisted` runs before the
     // module body, so anything declared below it would be in TDZ here.
+    if (command === "get_mpv_fallback_status") {
+      return Promise.resolve({
+        stage: "notInstalled",
+        engine: "libmpv",
+        pinnedVersion: "test",
+      });
+    }
     return Promise.resolve<unknown>(
       command === "video_surface_retarget_to_main_cmd" ||
         command === "video_surface_retarget_to_pip_cmd"

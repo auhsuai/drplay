@@ -14,6 +14,7 @@ import {
   type PipHandoffResult,
 } from "../../lib/pipWindow";
 import { AudioController } from "../../lib/AudioController";
+import { isLegacyPlayerEngine } from "../../lib/engineMode";
 import { usePlayerStore } from "../../store/playerStore";
 import { commitIsPlaying } from "../../store/playbackCommit";
 import { showErrorToast } from "../../utils/simpleToast";
@@ -26,10 +27,7 @@ import {
 import type { PipController, PipControllerDeps } from "./types";
 import { usePipActionBridge } from "./usePipActionBridge";
 import { usePipState, usePipStatePolling } from "./usePipState";
-import {
-  restoreMainWindowForPip,
-  usePipWindowLivenessPoll,
-} from "./window";
+import { restoreMainWindowForPip, usePipWindowLivenessPoll } from "./window";
 
 export type { PipController, PipControllerDeps } from "./types";
 
@@ -96,6 +94,14 @@ export function usePipController(deps: PipControllerDeps): PipController {
     // outcome that actually failed, instead of guessing from "entry failed".
     let enterHandoff: PipHandoffResult | null = null;
     try {
+      // Why: the legacy mpv.exe sidecar publishes no ACTIVE_SURFACE and has
+      // no retarget entry, so opening the PiP window there can only fail or
+      // strand the video. Guard BEFORE the window is created (covers the
+      // menu item, the Ctrl+P command and PiP toggle).
+      if (await isLegacyPlayerEngine()) {
+        showErrorToast(i18next.t("player.pip.legacy_unavailable"));
+        return;
+      }
       await openPipWindowAndWaitReady();
       publishPipStateRef.current();
       // The retarget needs a LIVE render surface, and that surface only exists

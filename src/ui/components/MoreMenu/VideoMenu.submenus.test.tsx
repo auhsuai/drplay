@@ -1,16 +1,15 @@
 // @vitest-environment jsdom
+import { act, cleanup, fireEvent } from "@testing-library/react";
 import {
-  act,
-  cleanup,
-  fireEvent } from "@testing-library/react";
-import { afterAll,
+  afterAll,
   afterEach,
   beforeAll,
   beforeEach,
   describe,
   expect,
   it,
-  vi } from "vitest";
+  vi,
+} from "vitest";
 import {
   stubPointer,
   renderMenu,
@@ -20,10 +19,12 @@ import {
   rowByLabel,
   hoverArea,
   flyouts,
+  ENTRIES,
   NESTED_ENTRIES,
   setupVideoMenuLayout,
   teardownVideoMenuLayout,
 } from "./VideoMenu.testUtils";
+import { VideoMenu } from "./VideoMenu";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
@@ -32,7 +33,6 @@ vi.mock("../../../lib/nativeMenu", () => nativeMenuMock);
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-
 
 afterEach(() => {
   cleanup();
@@ -80,6 +80,48 @@ describe("VideoMenu submenus (DrPlay style, APG)", () => {
     expect(itemLabels(submenu as HTMLElement)).toEqual([
       "No audio",
       "Commentary",
+    ]);
+  });
+
+  it("an open submenu stays open when the entries prop refreshes the track list", () => {
+    const { props, rerender } = renderMenu();
+    fireEvent.click(rowByLabel(rootMenu(), /Audio/));
+    expect(
+      itemLabels(
+        document.querySelector<HTMLElement>(
+          '[role="menu"][data-submenu="true"]',
+        ) as HTMLElement,
+      ),
+    ).toEqual(["No audio", "Commentary"]);
+
+    const refreshed = ENTRIES.map((entry) =>
+      entry.kind === "item" && entry.id === "menu:audio"
+        ? {
+            ...entry,
+            children: [
+              { kind: "item" as const, id: "menu:audio:no", label: "No audio" },
+              {
+                kind: "item" as const,
+                id: "menu:audio:2",
+                label: "New Commentary",
+              },
+            ],
+          }
+        : entry,
+    );
+    rerender(<VideoMenu {...props} entries={refreshed} />);
+
+    expect(rowByLabel(rootMenu(), /Audio/)).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const submenu = document.querySelector<HTMLElement>(
+      '[role="menu"][data-submenu="true"]',
+    );
+    expect(submenu).not.toBeNull();
+    expect(itemLabels(submenu as HTMLElement)).toEqual([
+      "No audio",
+      "New Commentary",
     ]);
   });
 

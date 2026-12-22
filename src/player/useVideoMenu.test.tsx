@@ -5,7 +5,7 @@
  * area) drive this hook, which builds the SAME menuModel tree and dispatches
  * the picked id through the existing runMenuEntry path.
  */
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlayerCommandContext } from "./commands";
 import type { NativeMenuEntry } from "../lib/nativeMenu";
@@ -27,7 +27,13 @@ const toastMock = vi.hoisted(() => ({
 }));
 vi.mock("../utils/simpleToast", () => toastMock);
 
+const errorLogMock = vi.hoisted(() => ({
+  captureError: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("../utils/errorLog", () => errorLogMock);
+
 import { useVideoMenu, type VideoMenuAnchor } from "./useVideoMenu";
+import { usePlayerStore } from "../store/playerStore";
 import {
   useFullscreenChrome,
   FULLSCREEN_CHROME_HIDE_MS,
@@ -110,6 +116,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
 });
 
@@ -545,5 +552,248 @@ describe("useVideoMenu + useFullscreenChrome", () => {
       vi.advanceTimersByTime(10_000);
     });
     expect(result.current.chrome.chromeVisible).toBe(true);
+  });
+});
+
+describe("useVideoMenu: refreshes while open when the track changes", () => {
+  const snapshotA = {
+    ...snapshotFixture,
+    currentTrackId: "t1",
+    tracks: [{ id: 1, type: "audio", title: "Old Audio", selected: true }],
+  };
+  const snapshotB = {
+    ...snapshotFixture,
+    currentTrackId: "t2",
+    tracks: [{ id: 2, type: "audio", title: "New Audio", selected: true }],
+  };
+  const modelB: NativeMenuEntry[] = [
+    { kind: "item", id: "menu:audio:2", label: "New Audio" },
+  ];
+
+  const track = (id: string) => ({
+    id,
+    title: `Track ${id}`,
+    artist: "",
+    streamUrl: "",
+  });
+
+  beforeEach(() => {
+    errorLogMock.captureError.mockClear();
+    usePlayerStore.setState({
+      currentTrack: null,
+      loadNonce: 0,
+      playbackQueue: [],
+      playMode: "normal",
+    });
+  });
+
+  it("re-snapshots on currentTrack change (auto-advance/PiP Next) and keeps the open section", async () => {
+    modelMock.takeVideoMenuSnapshot
+      .mockResolvedValueOnce(snapshotA)
+      .mockResolvedValueOnce(snapshotB);
+    modelMock.buildContextMenuModel
+      .mockReturnValueOnce(modelFixture)
+      .mockReturnValueOnce(modelB);
+    const onMenuOpenChange = vi.fn();
+    const { result } = renderHook(() =>
+      useVideoMenu({
+        ctx: makeCtx(false),
+        isFullscreen: false,
+        onMenuOpenChange,
+      }),
+    );
+    await actAsync(() => {
+      result.current.open("audio", { kind: "point", x: 1, y: 2 });
+    });
+    expect(result.current.entries).toEqual(modelFixture);
+
+    await actAsync(() => {
+      usePlayerStore.getState().setCurrentTrack(track("t2"));
+    });
+
+    await waitFor(() => {
+      expect(result.current.entries).toEqual(modelB);
+    });
+    expect(result.current.isOpen).toBe(true);
+    expect(modelMock.takeVideoMenuSnapshot).toHaveBeenCalledTimes(2);
+    expect(modelMock.buildContextMenuModel).toHaveBeenNthCalledWith(
+      2,
+      "audio",
+      snapshotB,
+    );
+    // Refresh never reports a close/reopen to the chrome-suspension seam.
+    expect(onMenuOpenChange).toHaveBeenCalledTimes(1);
+    expect(onMenuOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it("re-snapshots on loadNonce and dispatch uses the refreshed snapshot", async () => {
+    modelMock.takeVideoMenuSnapshot
+      .mockResolvedValueOnce(snapshotA)
+      .mockResolvedValueOnce(snapshotB);
+    modelMock.buildContextMenuModel
+      .mockReturnValueOnce(modelFixture)
+      .mockReturnValueOnce(modelB);
+    const { result } = renderHook(() =>
+      useVideoMenu({
+        ctx: makeCtx(false),
+        isFullscreen: false,
+        onMenuOpenChange: vi.fn(),
+      }),
+    );
+    await actAsync(() => {
+      result.current.open("subtitle", { kind: "point", x: 1, y: 2 });
+    });
+
+    await actAsync(() => {
+      usePlayerStore.getState().triggerReload();
+    });
+    await waitFor(() => {
+      expect(result.current.entries).toEqual(modelB);
+    });
+    expect(modelMock.buildContextMenuModel).toHaveBeenNthCalledWith(
+      2,
+      "subtitle",
+      snapshotB,
+    );
+
+    await actAsync(() => {
+      result.current.select("menu:sub:2");
+    });
+    expect(modelMock.runMenuEntry).toHaveBeenCalledWith(
+      "menu:sub:2",
+      expect.anything(),
+      snapshotB,
+    );
+  });
+
+  it("re-snapshots when the playback queue identity changes", async () => {
+    modelMock.takeVideoMenuSnapshot
+      .mockResolvedValueOnce(snapshotA)
+      .mockResolvedValueOnce(snapshotB);
+    modelMock.buildContextMenuModel
+      .mockReturnValueOnce(modelFixture)
+      .mockReturnValueOnce(modelB);
+    const { result } = renderHook(() =>
+      useVideoMenu({
+        ctx: makeCtx(false),
+        isFullscreen: false,
+        onMenuOpenChange: vi.fn(),
+      }),
+    );
+    await actAsync(() => {
+      result.current.open("playlist", { kind: "point", x: 1, y: 2 });
+    });
+
+    await actAsync(() => {
+      usePlayerStore.getState().setPlaybackQueue([track("t2")]);
+    });
+    await waitFor(() => {
+      expect(result.current.entries).toEqual(modelB);
+    });
+    expect(modelMock.buildContextMenuModel).toHaveBeenNthCalledWith(
+      2,
+      "playlist",
+      snapshotB,
+    );
+  });
+
+  it("unsubscribes on close and on unmount", async () => {
+    const { result, unmount } = renderHook(() =>
+      useVideoMenu({
+        ctx: makeCtx(false),
+        isFullscreen: false,
+        onMenuOpenChange: vi.fn(),
+      }),
+    );
+    await actAsync(() => {
+      result.current.open("full", { kind: "point", x: 1, y: 2 });
+    });
+    expect(modelMock.takeVideoMenuSnapshot).toHaveBeenCalledTimes(1);
+
+    await actAsync(() => {
+      result.current.close();
+    });
+    await actAsync(() => {
+      usePlayerStore.getState().setCurrentTrack(track("t2"));
+    });
+    await waitFor(() => {
+      expect(result.current.isOpen).toBe(false);
+    });
+    expect(modelMock.takeVideoMenuSnapshot).toHaveBeenCalledTimes(1);
+    expect(result.current.entries).toEqual([]);
+
+    await actAsync(() => {
+      result.current.open("full", { kind: "point", x: 1, y: 2 });
+    });
+    unmount();
+    usePlayerStore.getState().setCurrentTrack(track("t3"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(modelMock.takeVideoMenuSnapshot).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops a refresh that resolves after close", async () => {
+    let resolveRefresh: ((value: unknown) => void) | undefined;
+    modelMock.takeVideoMenuSnapshot
+      .mockResolvedValueOnce(snapshotA)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveRefresh = resolve;
+        }),
+      );
+    const { result } = renderHook(() =>
+      useVideoMenu({
+        ctx: makeCtx(false),
+        isFullscreen: false,
+        onMenuOpenChange: vi.fn(),
+      }),
+    );
+    await actAsync(() => {
+      result.current.open("full", { kind: "point", x: 1, y: 2 });
+    });
+    await actAsync(() => {
+      usePlayerStore.getState().setCurrentTrack(track("t2"));
+    });
+    await actAsync(() => {
+      result.current.close();
+    });
+    await actAsync(() => {
+      resolveRefresh?.(snapshotB);
+    });
+    expect(result.current.isOpen).toBe(false);
+    expect(result.current.entries).toEqual([]);
+  });
+
+  it("logs a refresh failure and leaves the current menu open", async () => {
+    modelMock.takeVideoMenuSnapshot
+      .mockResolvedValueOnce(snapshotA)
+      .mockRejectedValueOnce(new Error("refresh failed"));
+    const { result } = renderHook(() =>
+      useVideoMenu({
+        ctx: makeCtx(false),
+        isFullscreen: false,
+        onMenuOpenChange: vi.fn(),
+      }),
+    );
+    await actAsync(() => {
+      result.current.open("full", { kind: "point", x: 1, y: 2 });
+    });
+    await actAsync(() => {
+      usePlayerStore.getState().setCurrentTrack(track("t2"));
+    });
+
+    await waitFor(() => {
+      expect(errorLogMock.captureError).toHaveBeenCalledWith(
+        expect.objectContaining({
+          level: "warn",
+          message: expect.stringContaining(
+            "menu-snapshot-failed",
+          ) as unknown as string,
+        }),
+      );
+    });
+    expect(result.current.isOpen).toBe(true);
+    expect(result.current.entries).toEqual(modelFixture);
+    expect(toastMock.showErrorToast).not.toHaveBeenCalled();
   });
 });

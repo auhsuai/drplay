@@ -9,6 +9,18 @@ import {
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./index";
+import {
+  MENU_IDS,
+  runMenuEntry,
+  type VideoMenuSnapshot,
+} from "../player/menuModel";
+import type { PlayerCommandContext } from "../player/commands";
+
+const toastMock = vi.hoisted(() => ({
+  showErrorToast: vi.fn(),
+  showSuccessToast: vi.fn(),
+}));
+vi.mock("../utils/simpleToast", () => toastMock);
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: mocks.invoke,
@@ -466,5 +478,144 @@ describe("enterPip resumes a paused video before handing over", () => {
     await waitFor(() => {
       expect(mocks.openPip).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("PiP engine gate (legacy engine disabled)", () => {
+  function mockEngineStatus(engine: "libmpv" | "legacy" | "unavailable"): void {
+    mocks.invoke.mockImplementation((command: string) => {
+      if (command === "get_mpv_fallback_status") {
+        return Promise.resolve({
+          stage: "notInstalled",
+          engine,
+          pinnedVersion: "test",
+        });
+      }
+      return mocks.defaultInvoke(command);
+    });
+  }
+
+  function commandsCalled(): string[] {
+    return (
+      mocks.invoke.mock.calls as unknown as Array<[string, unknown?]>
+    ).map((call) => call[0]);
+  }
+
+  beforeEach(() => {
+    mocks.emitTo.mockClear();
+    mocks.openPip.mockClear();
+    mocks.requestOwner.mockClear();
+    mocks.closePip.mockClear();
+    mocks.resetInvoke();
+    mocks.listenHandlers.clear();
+    mocks.commandContext.value = null;
+    toastMock.showErrorToast.mockClear();
+    toastMock.showSuccessToast.mockClear();
+    mocks.player.value = {
+      isDownloading: false,
+      isPlaying: true,
+      currentTrack: {
+        id: "video-1",
+        title: "Video",
+        artist: "Artist",
+        streamUrl: "stream",
+        originalName: "movie.mkv",
+      },
+    };
+    mocks.audio.getBufferedImpl = () => bufferedRanges([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  async function renderAndGetContext(): Promise<Record<string, unknown>> {
+    render(<App />);
+    await waitFor(() => {
+      expect(mocks.commandContext.value).not.toBeNull();
+    });
+    const context = mocks.commandContext.value;
+    if (context === null) throw new Error("expected player command context");
+    return context;
+  }
+
+  it("legacy enterPip toasts and never opens the window or retargets", async () => {
+    mockEngineStatus("legacy");
+    const context = await renderAndGetContext();
+
+    await act(async () => {
+      (context["enterPip"] as () => void)();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith(
+        "Picture-in-Picture isn't available with the legacy playback engine.",
+      );
+    });
+    expect(mocks.openPip).not.toHaveBeenCalled();
+    expect(mocks.requestOwner).not.toHaveBeenCalled();
+    expect(mocks.emitTo).not.toHaveBeenCalled();
+    expect(commandsCalled()).not.toContain(RETARGET_TO_PIP);
+    expect(commandsCalled()).not.toContain("mpv_spawn");
+  });
+
+  it("legacy Ctrl+P togglePip is blocked as well", async () => {
+    mockEngineStatus("legacy");
+    const context = await renderAndGetContext();
+
+    await act(async () => {
+      (context["togglePip"] as () => void)();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith(
+        "Picture-in-Picture isn't available with the legacy playback engine.",
+      );
+    });
+    expect(mocks.openPip).not.toHaveBeenCalled();
+    expect(commandsCalled()).not.toContain(RETARGET_TO_PIP);
+  });
+
+  it("legacy menu entry menu:pip is guard-blocked before any PiP window work", async () => {
+    mockEngineStatus("legacy");
+    const context = await renderAndGetContext();
+
+    await act(async () => {
+      await runMenuEntry(
+        MENU_IDS.pip,
+        context as unknown as PlayerCommandContext,
+        {} as VideoMenuSnapshot,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith(
+        "Picture-in-Picture isn't available with the legacy playback engine.",
+      );
+    });
+    expect(mocks.openPip).not.toHaveBeenCalled();
+    expect(commandsCalled()).not.toContain(RETARGET_TO_PIP);
+  });
+
+  it("libmpv engine keeps the normal open path unchanged", async () => {
+    mockEngineStatus("libmpv");
+    const context = await renderAndGetContext();
+
+    await act(async () => {
+      (context["enterPip"] as () => void)();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(mocks.openPip).toHaveBeenCalledTimes(1);
+    });
+    expect(commandsCalled()).toContain(RETARGET_TO_PIP);
+    expect(toastMock.showErrorToast).not.toHaveBeenCalled();
   });
 });

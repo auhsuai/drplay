@@ -17,7 +17,11 @@ import {
 } from "../mpvProtocol";
 import type { StallTruth } from "../mpvPlaybackMachines";
 import { finishPlaybackTimeline, markPlayback } from "../playbackTiming";
-import { parseStallTruth, videoOutputResumeTarget } from "./derive";
+import {
+  classifyVideoTrackPresence,
+  parseStallTruth,
+  videoOutputResumeTarget,
+} from "./derive";
 import { logWarn } from "./log";
 import { MpvAudioControllerPlayback } from "./playback";
 import { buildLoadfileCommand, buildVideoPropertyCommand } from "./protocol";
@@ -172,6 +176,21 @@ export class MpvAudioControllerWatchdogs extends MpvAudioControllerPlayback {
     return true;
   }
 
+  /** Post-await guard for the track-list step: the armed checks plus the live
+   *  VO state (a vo-configured=true push during the await disarms the retry).
+   *  A method because TS narrowing from the earlier `if (this.voConfigured)`
+   *  would make the inline post-await read look always-falsy. */
+  protected videoOutputWatchdogStillPending(
+    trackId: string,
+    attempt: number,
+    epoch: number,
+  ): boolean {
+    return (
+      !this.voConfigured &&
+      this.videoOutputWatchdogStillArmed(trackId, attempt, epoch)
+    );
+  }
+
   /**
    * Video-output watchdog (audio -> video black screen): a video track whose
    * playhead is already advancing but whose VO never configured is exactly
@@ -253,6 +272,46 @@ export class MpvAudioControllerWatchdogs extends MpvAudioControllerPlayback {
     if (this.lastRealTimePos <= 0) return;
     const track = this.lastTrack;
     if (track === null || track.id !== armed.trackId) return;
+    // A file with a video extension can still be audio-only (e.g. an audio
+    // file named .mp4), or vid=no can leave no video track selected. mpv's
+    // track-list is the truth: when it proves no video track is selected this
+    // is an audio-only load — never retry the VO or surface a false
+    // video_output_missing. Unreadable/malformed lists fall back to video.
+    try {
+      const rawTracks = await withStallQueryTimeout(
+        invoke(TAURI_COMMANDS.mpvGetProperty, {
+          prop: MPV_PROPERTIES.trackList,
+        }),
+      );
+      if (
+        !this.videoOutputWatchdogStillPending(
+          armed.trackId,
+          armed.attempt,
+          armed.epoch,
+        )
+      ) {
+        return;
+      }
+      if (classifyVideoTrackPresence(rawTracks) === "absent") {
+        logWarn(
+          `video-output-watchdog: no selected video track for ${armed.trackId} — treating as audio-only, skipping the video-output retry`,
+        );
+        return;
+      }
+    } catch (e: unknown) {
+      logWarn(
+        `video-output-watchdog track-list poll failed: ${describeError(e)}`,
+      );
+      if (
+        !this.videoOutputWatchdogStillPending(
+          armed.trackId,
+          armed.attempt,
+          armed.epoch,
+        )
+      ) {
+        return;
+      }
+    }
     if (this.videoOutputRetryTrackId === armed.trackId) {
       // The one retry is spent and the VO is still not configured: surface
       // a terminal error so the UI shows it instead of black forever.

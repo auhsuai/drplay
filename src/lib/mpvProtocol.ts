@@ -52,6 +52,9 @@ export const MPV_PROPERTIES = {
    *  load tore it down — even though time-pos keeps advancing. There is no
    *  mpv property named "video-out": do not use that name here. */
   voConfigured: "vo-configured",
+  /** mpv manual: array of tracks with `type` and `selected`; used to tell an
+   *  audio-only file with a video extension from a real video with no VO. */
+  trackList: "track-list",
   /** Current video output driver name, or null when no VO is active. */
   currentVo: "current-vo",
   /** mpv boolean: true while a seek/resync is in progress (mpv manual). Drives

@@ -13,6 +13,7 @@ import {
   asBoolean,
   asNumber,
   extractCacheRanges,
+  isRecord,
   maxRangeEnd,
   SEEK_ACK_TOLERANCE_SECS,
   VOLUME_SCALE,
@@ -96,6 +97,31 @@ export function videoOutputResumeTarget(
   // seek at all beats a seek to a frame that ends the track.
   if (ceiling <= 0) return null;
   return Math.min(playhead, ceiling);
+}
+
+/** Whether mpv's `track-list` proves a video track is selected. "unknown"
+ *  (unreadable/malformed/empty list) is the safe fallback: the caller keeps
+ *  treating the load as video so a broken IPC never hides a real black screen.
+ *  A video entry with `selected: false` (vid=no) does not count as present. */
+export type VideoTrackPresence = "present" | "absent" | "unknown";
+
+export function classifyVideoTrackPresence(raw: unknown): VideoTrackPresence {
+  if (!Array.isArray(raw)) return "unknown";
+  let validTracks = 0;
+  let hasSelectedVideo = false;
+  for (const entry of raw) {
+    if (!isRecord(entry)) continue;
+    const type = entry["type"];
+    if (type !== "video" && type !== "audio" && type !== "sub") continue;
+    validTracks += 1;
+    // mpv always sends `selected` as a boolean; a malformed entry missing it
+    // is treated as selected so the fallback stays on the video path.
+    if (type === "video" && entry["selected"] !== false) {
+      hasSelectedVideo = true;
+    }
+  }
+  if (hasSelectedVideo) return "present";
+  return validTracks > 0 ? "absent" : "unknown";
 }
 
 /** Tag every payload with the engine identity (R2.1). Spread keeps the

@@ -158,13 +158,24 @@ export async function setSecondarySubtitle(
   await setProperty(MPV_CONTROL_PROPERTIES.secondarySid, value);
 }
 
-export async function toggleSubtitleVisibility(): Promise<void> {
-  const visible =
-    asBoolean(await getProperty(MPV_CONTROL_PROPERTIES.subVisibility)) ?? false;
-  await setProperty(
-    MPV_CONTROL_PROPERTIES.subVisibility,
-    visible ? MPV_BOOL.no : MPV_BOOL.yes,
-  );
+/** One chain for the read-modify-write toggle: concurrent Shift+V presses must
+ *  read the state the previous write settled, or both see the same value and
+ *  one toggle is lost. The stored tail swallows rejections so one failed call
+ *  never poisons later toggles; the returned promise still rejects. */
+let subtitleVisibilityQueue: Promise<void> = Promise.resolve();
+
+export function toggleSubtitleVisibility(): Promise<void> {
+  const run = subtitleVisibilityQueue.then(async () => {
+    const visible =
+      asBoolean(await getProperty(MPV_CONTROL_PROPERTIES.subVisibility)) ??
+      false;
+    await setProperty(
+      MPV_CONTROL_PROPERTIES.subVisibility,
+      visible ? MPV_BOOL.no : MPV_BOOL.yes,
+    );
+  });
+  subtitleVisibilityQueue = run.catch(() => undefined);
+  return run;
 }
 
 export async function setAudioDevice(name: string): Promise<void> {
