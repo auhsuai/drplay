@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import { Square, SquareCheckBig } from "lucide-react";
-import { useTranslation } from "react-i18next";
 import type { Track } from "../../../../types";
 import type { DriveItem } from "../../../../types";
 import type { SelectionClickModifiers } from "../../../../utils/selectionRange";
@@ -15,17 +14,12 @@ import {
 } from "../listColumnLayout";
 import { useHighlightFlash } from "../../hooks/useHighlightFlash";
 import { useSongCardMetadata } from "../../hooks/useSongCardMetadata";
-import { UnknownValue } from "../../../components/UnknownValue";
 import {
   DEFAULT_LIST_COLUMNS_CONFIG,
   type ListColumnsConfig,
 } from "../../../../utils/listColumnsConfig";
-import {
-  getListFieldDef,
-  getListFieldValue,
-  listFieldTrackClass,
-} from "../listFieldRegistry";
 import { cardStateClass } from "./songCardModel";
+import { SongCardColumns } from "./SongCardColumns";
 import { SongCardMedia } from "./SongCardMedia";
 import { SongCardSubtitle } from "./SongCardSubtitle";
 
@@ -133,7 +127,6 @@ export const SongCard = React.memo(
     filePath,
     columnsConfig = DEFAULT_LIST_COLUMNS_CONFIG,
   }: SongCardProps) {
-    const { t } = useTranslation();
     const cardRef = React.useRef<HTMLDivElement>(null);
     const imgRef = React.useRef<HTMLImageElement>(null);
     const { meta, coverUrl, clearCover, retry } = useSongCardMetadata({
@@ -237,12 +230,6 @@ export const SongCard = React.memo(
     const isRetryablePlaceholder =
       !item.isFolder &&
       (meta.outcome === "transient_failure" || meta.outcome === "circuit_open");
-
-    const modifiedTrack = listFieldTrackClass(
-      getListFieldDef("modified"),
-      "fixed",
-    );
-    const sizeTrack = listFieldTrackClass(getListFieldDef("size"), "fixed");
 
     return (
       <div className="relative w-full">
@@ -352,81 +339,12 @@ export const SongCard = React.memo(
                 needsLogin={needsLogin}
               />
             </div>
-            {/* Configured info columns. Typography matches the filename
-                (text-sm font-medium) with its exact color tokens
-                (text-gray-800 dark:text-gray-200 via titleClass) — one tone
-                dimmer, not a separate secondary style. Tracks come from the
-                shared column grid (listColumnLayout.ts) so this row and the
-                FileListHeader stay pixel-aligned. Hidden columns keep their
-                exact width as an empty placeholder so other columns never
-                shift; virtual-root rows hide all columns (hideColumns). */}
             {!hideColumns && (
-              <>
-                {columnsConfig.optionalColumns.map((slot, slotIndex) => {
-                  if (slot.field === null) return null;
-                  const def = getListFieldDef(slot.field);
-                  const trackClass = listFieldTrackClass(
-                    def,
-                    slotIndex === 0 ? 0 : 1,
-                  );
-                  const cellClass = `${trackClass} text-sm font-medium${
-                    def.align === "right" ? " tabular-nums" : " truncate"
-                  }`;
-                  if (!slot.visible) {
-                    return (
-                      <span
-                        key={`optional-${String(slotIndex)}`}
-                        aria-hidden="true"
-                        data-column-placeholder={slot.field}
-                        className={cellClass}
-                      />
-                    );
-                  }
-                  const value = getListFieldValue(slot.field, {
-                    item,
-                    meta,
-                    t,
-                  });
-                  return (
-                    <UnknownValue
-                      key={`optional-${String(slotIndex)}`}
-                      dataColumn={slot.field}
-                      value={value}
-                      title={value}
-                      className={cellClass}
-                      knownClassName="text-gray-700 dark:text-gray-300"
-                    />
-                  );
-                })}
-                {columnsConfig.modifiedVisible ? (
-                  <UnknownValue
-                    dataColumn="modified"
-                    value={getListFieldValue("modified", { item, meta, t })}
-                    className={`${modifiedTrack} text-sm font-medium tabular-nums`}
-                    knownClassName="text-gray-700 dark:text-gray-300"
-                  />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    data-column-placeholder="modified"
-                    className={`${modifiedTrack} text-sm font-medium tabular-nums`}
-                  />
-                )}
-                {columnsConfig.sizeVisible ? (
-                  <UnknownValue
-                    dataColumn="size"
-                    value={getListFieldValue("size", { item, meta, t })}
-                    className={`${sizeTrack} text-sm font-medium tabular-nums`}
-                    knownClassName="text-gray-700 dark:text-gray-300"
-                  />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    data-column-placeholder="size"
-                    className={`${sizeTrack} text-sm font-medium tabular-nums`}
-                  />
-                )}
-              </>
+              <SongCardColumns
+                item={item}
+                meta={meta}
+                columnsConfig={columnsConfig}
+              />
             )}
             {!hideMenu && (
               // Same fixed actions box as the header's trailing spacer (36px);
