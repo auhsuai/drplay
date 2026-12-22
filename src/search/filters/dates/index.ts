@@ -1,28 +1,20 @@
 import type { DateBox } from "../types";
+import { YEAR_MAX, YEAR_MIN } from "./constants";
+import type {
+  DateComparisonOp,
+  DateParts,
+  DateSpecError,
+  DateSpecResult,
+} from "./types";
 
-export const YEAR_MIN = 1000;
-export const YEAR_MAX = 9999;
-
-export interface DateSpecOk {
-  readonly ok: true;
-  readonly boxes: readonly DateBox[];
-  readonly canonical: string;
-  /** True when every component is an exact single value (full date). */
-  readonly singleDay: boolean;
-  readonly year: number | null;
-  readonly month: number | null;
-  readonly day: number | null;
-}
-
-export interface DateSpecError {
-  readonly ok: false;
-  readonly code: "INVALID_DATE" | "REVERSED_RANGE";
-  readonly suggestion: string | null;
-  /** Offending component text (e.g. `32`, `13`, `09-01`) or null for the whole date. */
-  readonly part: string | null;
-}
-
-export type DateSpecResult = DateSpecOk | DateSpecError;
+export { YEAR_MAX, YEAR_MIN } from "./constants";
+export type {
+  DateComparisonOp,
+  DateParts,
+  DateSpecError,
+  DateSpecOk,
+  DateSpecResult,
+} from "./types";
 
 export function isLeapYear(year: number): boolean {
   return (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
@@ -569,8 +561,6 @@ function boxesBeforeDate(
   return out.filter((box) => boxHasValidDate(box));
 }
 
-export type DateComparisonOp = "=" | "<" | "<=" | ">" | ">=";
-
 export function boxesForDateComparison(
   op: DateComparisonOp,
   input: string,
@@ -595,12 +585,6 @@ export function boxesForDateComparison(
     month: single.month,
     day: single.day,
   };
-}
-
-export interface DateParts {
-  readonly year: number;
-  readonly month: number;
-  readonly day: number;
 }
 
 export function datePartsFromTimestamp(
