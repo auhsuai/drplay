@@ -23,10 +23,6 @@ import {
   type RootFolder,
   type RootSource,
 } from "../../../utils/rootFolders";
-import {
-  buildTrackFromOmniboxTarget,
-  canPlayOmniboxTarget,
-} from "../../../omnibox/omniboxActions";
 import { useAuthStore } from "../../../store/authStore";
 import { isTelegramTrack } from "../../../utils/telegram";
 import { telegramCopyInputForTrack } from "../../../utils/telegramLinks";
@@ -68,7 +64,6 @@ export interface MainContentProps {
 }
 
 export function useMainContentState({
-  onPlay,
   onOpenFolder,
   onBack,
   hasHistory,
@@ -290,13 +285,6 @@ export function useMainContentState({
       return false;
     }
     return handleOmniboxActivate();
-  };
-
-  const handleOmniboxPlay = (): void => {
-    const target = omnibox.target;
-    if (target === null || target.kind !== "drive-file") return;
-    if (!canPlayOmniboxTarget(target)) return;
-    onPlay(buildTrackFromOmniboxTarget(target));
   };
 
   const handleOmniboxAddToRoot = (): void => {
@@ -686,7 +674,6 @@ export function useMainContentState({
     omnibox,
     handleSearchEnter,
     handleOmniboxActivate,
-    handleOmniboxPlay,
     handleOmniboxAddToRoot,
   };
 }

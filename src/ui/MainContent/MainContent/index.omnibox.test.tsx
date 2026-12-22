@@ -9,7 +9,7 @@ import {
 } from "@testing-library/react";
 import en from "../../../locales/en/translation.json";
 import { MainContent } from "./index";
-import type { DriveItem, Track } from "../../../types";
+import type { DriveItem } from "../../../types";
 import { useDriveStore } from "../../../store/driveStore";
 import type { OmniboxOutcome } from "../../../omnibox/resolveOmnibox";
 
@@ -251,8 +251,10 @@ describe("MainContent omnibox", () => {
     ).map((el) => el.getAttribute("data-testid"));
     expect(renderedIds).toEqual(["omnibox-result-row", "song-card"]);
 
-    // No auto-navigation on paste/resolve.
+    // No custom play button and no auto-navigation on paste/resolve.
+    expect(screen.queryByTestId("omnibox-play-button")).toBeNull();
     expect(props.onOpenFolder).not.toHaveBeenCalled();
+    expect(props.onPlay).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: /Album Folder/ }));
     expect(props.onOpenFolder).toHaveBeenCalledWith(
@@ -319,7 +321,7 @@ describe("MainContent omnibox", () => {
     );
   });
 
-  it("file row: play button plays directly with metadata; row click locates without playing", async () => {
+  it("file row: no custom play button; click and Enter locate the parent and highlight without playing", async () => {
     resolverMock.resolve.mockResolvedValue({
       kind: "resolved",
       target: fileTarget,
@@ -335,30 +337,36 @@ describe("MainContent omnibox", () => {
     window.addEventListener("locate-file", locateSpy);
     try {
       render(<MainContent {...props} />);
-      await screen.findByTestId("omnibox-result-row");
+      const row = await screen.findByTestId("omnibox-result-row");
+      expect(screen.queryByTestId("omnibox-play-button")).toBeNull();
+      expect(screen.queryByRole("button", { name: en.player.play })).toBeNull();
+      expect(props.onPlay).not.toHaveBeenCalled();
 
-      fireEvent.click(screen.getByTestId("omnibox-play-button"));
-      expect(props.onPlay).toHaveBeenCalledTimes(1);
-      const played = (props.onPlay.mock.calls[0] as [Track])[0];
-      expect(played).toMatchObject({
-        id: fileTarget.id,
-        title: "Direct Song",
-        originalName: "Direct Song.mp3",
-        size: 4321,
-        modifiedTime: "2026-02-03T04:05:06.000Z",
-        parentId: ROOT_ID,
-        source: "google",
-      });
-      expect(locateSpy).not.toHaveBeenCalled();
-
-      fireEvent.click(screen.getByRole("button", { name: /Direct Song\.mp3/ }));
+      const activate = row.querySelector('[role="button"]') as HTMLElement;
+      expect(activate).not.toBeNull();
+      fireEvent.click(activate);
       expect(locateSpy).toHaveBeenCalledTimes(1);
       expect(
         (locateSpy.mock.calls[0]?.[0] as CustomEvent).detail,
       ).toMatchObject({
         fileId: fileTarget.id,
+        parentId: ROOT_ID,
       });
-      expect(props.onPlay).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(activate, { key: "Enter" });
+      expect(locateSpy).toHaveBeenCalledTimes(2);
+      expect(
+        (locateSpy.mock.calls[1]?.[0] as CustomEvent).detail,
+      ).toMatchObject({
+        fileId: fileTarget.id,
+        parentId: ROOT_ID,
+      });
+
+      const input = screen.getByPlaceholderText(en.omnibox.placeholder);
+      input.focus();
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(locateSpy).toHaveBeenCalledTimes(3);
+      expect(props.onPlay).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("locate-file", locateSpy);
     }
@@ -396,6 +404,7 @@ describe("MainContent omnibox", () => {
     render(<MainContent {...props} />);
     await screen.findByTestId("omnibox-result-row");
 
+    expect(screen.queryByTestId("omnibox-play-button")).toBeNull();
     fireEvent.click(screen.getByTestId("omnibox-add-root-button"));
     await waitFor(() => {
       expect(props.onCommitRoots).toHaveBeenCalledWith([
@@ -418,11 +427,19 @@ describe("MainContent omnibox", () => {
         currentItems: [],
       }),
     );
-    render(<MainContent {...makeProps()} />);
+    const props = makeProps();
+    render(<MainContent {...props} />);
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain(en.omnibox.error_not_found);
     expect(screen.queryByText(en.drive.no_search_results)).toBeNull();
+    expect(screen.queryByTestId("omnibox-play-button")).toBeNull();
+    const row = screen.getByTestId("omnibox-result-row");
+    expect(row.querySelector('[role="button"]')).toBeNull();
+    fireEvent.click(alert);
+    fireEvent.keyDown(alert, { key: "Enter" });
+    expect(props.onOpenFolder).not.toHaveBeenCalled();
+    expect(props.onPlay).not.toHaveBeenCalled();
   });
 
   it("Telegram row activates the existing locate-file path", async () => {
@@ -448,15 +465,31 @@ describe("MainContent omnibox", () => {
     const locateSpy = vi.fn();
     window.addEventListener("locate-file", locateSpy);
     try {
-      render(<MainContent {...makeProps()} />);
+      const props = makeProps();
+      render(<MainContent {...props} />);
       const row = await screen.findByTestId("omnibox-result-row");
       expect(row.textContent).toContain("tg-song.mp3");
-      fireEvent.click(row.querySelector('[role="button"]') as HTMLElement);
+      expect(screen.queryByTestId("omnibox-play-button")).toBeNull();
+      const activate = row.querySelector('[role="button"]') as HTMLElement;
+      fireEvent.click(activate);
       expect(locateSpy).toHaveBeenCalledTimes(1);
       expect((locateSpy.mock.calls[0]?.[0] as CustomEvent).detail).toEqual({
         fileId: "-1001234:42",
         topicId: 7,
       });
+
+      fireEvent.keyDown(activate, { key: "Enter" });
+      expect(locateSpy).toHaveBeenCalledTimes(2);
+      expect((locateSpy.mock.calls[1]?.[0] as CustomEvent).detail).toEqual({
+        fileId: "-1001234:42",
+        topicId: 7,
+      });
+
+      const input = screen.getByPlaceholderText(en.omnibox.placeholder);
+      input.focus();
+      fireEvent.keyDown(input, { key: "Enter" });
+      expect(locateSpy).toHaveBeenCalledTimes(3);
+      expect(props.onPlay).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("locate-file", locateSpy);
     }

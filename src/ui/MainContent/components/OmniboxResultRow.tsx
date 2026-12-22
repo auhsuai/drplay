@@ -1,7 +1,6 @@
-import { CircleAlert, Folder, FolderPlus, Music, Play } from "lucide-react";
+import { CircleAlert, Folder, FolderPlus, Music } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { OMNIBOX_ERROR_I18N_KEYS } from "../../../omnibox/omniboxErrorKeys";
-import { canPlayOmniboxTarget } from "../../../omnibox/omniboxActions";
 import type {
   OmniboxErrorCode,
   OmniboxTarget,
@@ -11,7 +10,6 @@ interface OmniboxResultRowProps {
   target: OmniboxTarget | null;
   errorCode: OmniboxErrorCode | null;
   onActivate: () => void;
-  onPlay: () => void;
   onAddToRoot: () => void;
 }
 
@@ -36,7 +34,6 @@ export function OmniboxResultRow({
   target,
   errorCode,
   onActivate,
-  onPlay,
   onAddToRoot,
 }: OmniboxResultRowProps) {
   const { t } = useTranslation();
@@ -63,7 +60,6 @@ export function OmniboxResultRow({
 
   const displayName = displayNameFor(target);
   const isFolder = target.kind === "drive-folder";
-  const showPlay = canPlayOmniboxTarget(target);
   const showAddToRoot = hasAddRootAction(target);
 
   return (
@@ -119,25 +115,6 @@ export function OmniboxResultRow({
             >
               <FolderPlus className="w-4 h-4" aria-hidden="true" />
               <span>{t("omnibox.add_to_root")}</span>
-            </button>
-          )}
-          {showPlay && (
-            <button
-              type="button"
-              data-testid="omnibox-play-button"
-              aria-label={t("player.play")}
-              title={t("player.play")}
-              onClick={(e) => {
-                e.stopPropagation();
-                onPlay();
-              }}
-              className="p-2 rounded-lg text-gray-500 dark:text-gray-400 hover:bg-brand-primary/10 hover:text-brand-text transition-colors shrink-0"
-            >
-              <Play
-                className="w-4 h-4"
-                fill="currentColor"
-                aria-hidden="true"
-              />
             </button>
           )}
         </div>

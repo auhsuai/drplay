@@ -66,7 +66,6 @@ interface MainContentBodyProps {
   virtualizedListRef: RefObject<VirtualizedSongListHandle | null>;
   omnibox: OmniboxState;
   onOmniboxActivate: () => void;
-  onOmniboxPlay: () => void;
   onOmniboxAddToRoot: () => void;
   onPlay: (track: Track, contextQueue?: Track[]) => void;
   onOpenFolder: (id: string, name: string) => void;
@@ -108,7 +107,6 @@ export function MainContentBody({
   virtualizedListRef,
   omnibox,
   onOmniboxActivate,
-  onOmniboxPlay,
   onOmniboxAddToRoot,
   onPlay,
   onOpenFolder,
@@ -474,7 +472,6 @@ export function MainContentBody({
                   target={omnibox.target}
                   errorCode={omnibox.errorCode}
                   onActivate={onOmniboxActivate}
-                  onPlay={onOmniboxPlay}
                   onAddToRoot={onOmniboxAddToRoot}
                 />
               ) : null}

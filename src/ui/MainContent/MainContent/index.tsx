@@ -90,7 +90,6 @@ export const MainContent = React.memo(function MainContent(
     omnibox,
     handleSearchEnter,
     handleOmniboxActivate,
-    handleOmniboxPlay,
     handleOmniboxAddToRoot,
   } = useMainContentState(props);
 
@@ -194,7 +193,6 @@ export const MainContent = React.memo(function MainContent(
           virtualizedListRef={virtualizedListRef}
           omnibox={omnibox}
           onOmniboxActivate={handleOmniboxActivate}
-          onOmniboxPlay={handleOmniboxPlay}
           onOmniboxAddToRoot={handleOmniboxAddToRoot}
           onPlay={onPlay}
           onOpenFolder={onOpenFolder}

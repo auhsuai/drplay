@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "../../types";
 import { QueueRow } from "./QueueRow";
@@ -113,6 +120,60 @@ describe("QueueRow metadata loaded parity with SongCard (D23)", () => {
       expect(mockedFetch).toHaveBeenCalledTimes(2);
     });
     expect(mockedFetch.mock.calls[1]?.[1]).toBe("tok-2");
+  });
+});
+
+describe("QueueRow click activation regression", () => {
+  beforeEach(() => {
+    mockedFetch.mockReset();
+    mockedFetch.mockResolvedValue(metadata());
+    useAuthStore.setState({ accessToken: "tok" });
+  });
+
+  afterEach(() => {
+    cleanup();
+    useAuthStore.setState({ accessToken: null });
+  });
+
+  it("plain click on a non-current row activates it for play with click modifiers", () => {
+    const onActivate = vi.fn();
+    render(
+      <QueueRow
+        track={TRACK}
+        isCurrent={false}
+        isChecked={false}
+        selectionMode={false}
+        onActivate={onActivate}
+        onToggleSelected={vi.fn()}
+        onRemoveFromQueue={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Song"));
+    expect(onActivate).toHaveBeenCalledTimes(1);
+    expect(onActivate).toHaveBeenCalledWith({
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+    });
+  });
+
+  it("clicking the current row does not activate", () => {
+    const onActivate = vi.fn();
+    render(
+      <QueueRow
+        track={TRACK}
+        isCurrent
+        isChecked={false}
+        selectionMode={false}
+        onActivate={onActivate}
+        onToggleSelected={vi.fn()}
+        onRemoveFromQueue={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("Song"));
+    expect(onActivate).not.toHaveBeenCalled();
   });
 });
 
