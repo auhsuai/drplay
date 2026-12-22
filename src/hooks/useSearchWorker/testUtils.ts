@@ -26,6 +26,7 @@ export const DEFAULT_CTX = {
   rootIds: [ROOT_ID],
   sortField: "relevance" as const,
   sortDir: "desc" as const,
+  filterLanguage: "en" as const,
 };
 
 export function makeFile(
@@ -85,7 +86,10 @@ export function createFakeExecutor(): FakeExecutor {
   };
 }
 
-export function respond(fake: FakeExecutor, response: SearchWorkerResponse): void {
+export function respond(
+  fake: FakeExecutor,
+  response: SearchWorkerResponse,
+): void {
   const listener = fake.responders[0];
   if (listener === undefined)
     throw new Error("no onResponse listener registered");
@@ -136,13 +140,22 @@ export async function flush(ms = 250): Promise<void> {
 
 export function makeContext(
   overrides: Partial<Parameters<typeof useSearchWorker>[2]> = {},
-) {
+): Parameters<typeof useSearchWorker>[2] {
   return {
-    mode: "global" as const,
-    rootIds: ["root"],
-    sortField: "relevance" as const,
-    sortDir: "desc" as const,
-    ...overrides,
+    mode: overrides.mode ?? "global",
+    rootIds: overrides.rootIds ?? ["root"],
+    sortField: overrides.sortField ?? "relevance",
+    sortDir: overrides.sortDir ?? "desc",
+    filterLanguage: overrides.filterLanguage ?? "en",
+    ...(overrides.currentFolderId !== undefined
+      ? { currentFolderId: overrides.currentFolderId }
+      : {}),
+    ...(overrides.rootNames !== undefined
+      ? { rootNames: overrides.rootNames }
+      : {}),
+    ...(overrides.rootSources !== undefined
+      ? { rootSources: overrides.rootSources }
+      : {}),
   };
 }
 

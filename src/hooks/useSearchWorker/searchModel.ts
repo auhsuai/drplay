@@ -1,11 +1,7 @@
 import type { SearchQueryContext } from "../../search/search.worker";
 import { IDENTITY_SEPARATOR } from "./constants";
 type ContextShape = SearchQueryContext;
-import type {
-  SearchStatus,
-  StoredResult,
-  StoredSettlement,
-} from "./types";
+import type { SearchStatus, StoredResult, StoredSettlement } from "./types";
 
 // Cap bookkeeping off the wire, validated here so a malformed frame can never
 // reach the view. Fail closed: an absent, wrong-typed, non-finite or negative
@@ -34,6 +30,20 @@ export function buildRootsKey(rootIds: readonly string[]): string {
   return [...rootIds].sort().join(IDENTITY_SEPARATOR);
 }
 
+export function buildRootMetaKey(
+  rootNames: ContextShape["rootNames"],
+  rootSources: ContextShape["rootSources"],
+): string {
+  const names = Object.entries(rootNames ?? {}).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  const sources = Object.entries(rootSources ?? {}).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  if (names.length === 0 && sources.length === 0) return "";
+  return JSON.stringify({ names, sources });
+}
+
 export function buildSearchIdentity(
   query: string,
   accountEmail: string,
@@ -42,6 +52,8 @@ export function buildSearchIdentity(
   currentFolderId: ContextShape["currentFolderId"],
   sortField: ContextShape["sortField"],
   sortDir: ContextShape["sortDir"],
+  filterLanguage: ContextShape["filterLanguage"] = "en",
+  rootMetaKey = "",
 ): string {
   return [
     query,
@@ -51,6 +63,8 @@ export function buildSearchIdentity(
     currentFolderId ?? "",
     sortField,
     sortDir,
+    filterLanguage,
+    rootMetaKey,
   ].join(IDENTITY_SEPARATOR);
 }
 
@@ -72,6 +86,9 @@ export function buildDispatchFrame(
   sortField: ContextShape["sortField"],
   sortDir: ContextShape["sortDir"],
   postedRootIds: string[],
+  filterLanguage: ContextShape["filterLanguage"] = "en",
+  rootNames?: ContextShape["rootNames"],
+  rootSources?: ContextShape["rootSources"],
 ) {
   return {
     query,
@@ -85,6 +102,9 @@ export function buildDispatchFrame(
       ...(currentFolderId !== undefined ? { currentFolderId } : {}),
       sortField,
       sortDir,
+      filterLanguage,
+      ...(rootNames !== undefined ? { rootNames } : {}),
+      ...(rootSources !== undefined ? { rootSources } : {}),
     },
   };
 }

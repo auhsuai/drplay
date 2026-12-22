@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { handleSearchWorkerMessage, resetSearchWorkerState, type SearchQueryContext } from "./search.worker";
+import {
+  handleSearchWorkerMessage,
+  resetSearchWorkerState,
+  type SearchQueryContext,
+} from "./search.worker";
 import type { TelegramTrackRow } from "../db/db";
 import { makeFile, makeDeps, hitsOf } from "./search.worker.testUtils";
 
@@ -73,6 +77,7 @@ describe("search.worker unified Drive + shared + Telegram", () => {
           rootIds: ["root", "shared-root", "telegram--1001"],
           sortField: "name",
           sortDir: "asc",
+          filterLanguage: "en",
         },
       },
       deps,
@@ -125,6 +130,7 @@ describe("search.worker unified Drive + shared + Telegram", () => {
       rootIds: ["telegram--1001"],
       sortField: "relevance",
       sortDir: "desc",
+      filterLanguage: "en",
     };
     for (const [requestId, query, expectedId] of [
       [601, "alpha", "-1001:1"],
@@ -171,6 +177,7 @@ describe("search.worker unified Drive + shared + Telegram", () => {
           currentFolderId: "telegram--1001",
           sortField: "name",
           sortDir: "asc",
+          filterLanguage: "en",
         },
       },
       deps,
@@ -192,6 +199,7 @@ describe("search.worker unified Drive + shared + Telegram", () => {
           currentFolderId: "telegram--1001",
           sortField: "name",
           sortDir: "asc",
+          filterLanguage: "en",
         },
       },
       deps,
@@ -225,6 +233,7 @@ describe("search.worker unified Drive + shared + Telegram", () => {
           rootIds: ["shared-root"],
           sortField: "relevance",
           sortDir: "desc",
+          filterLanguage: "en",
         },
       },
       deps,
@@ -258,6 +267,7 @@ describe("search.worker unified Drive + shared + Telegram", () => {
     const ctxBase = {
       mode: "global" as const,
       rootIds: ["root", "telegram--1001"],
+      filterLanguage: "en" as const,
     };
     await handleSearchWorkerMessage(
       {
@@ -320,6 +330,7 @@ describe("search.worker unified Drive + shared + Telegram", () => {
           rootIds: ["root", "telegram--1001"],
           sortField: "name",
           sortDir: "asc",
+          filterLanguage: "en",
         },
       },
       deps,

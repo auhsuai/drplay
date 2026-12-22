@@ -12,6 +12,11 @@ import {
   DRIVE_SEARCH_REMOTE_LIMIT,
 } from "../search/driveSearchQuery";
 import { filterHitsToRootScope } from "../search/remoteScope";
+import {
+  hasStructuredFilterConditions,
+  toFilterLanguage,
+} from "../search/filterQuery";
+import type { FilterLanguage } from "../search/filters";
 import type { SearchHit } from "../search/searchEngine";
 
 // Remote (Drive) half of hybrid search (S5): ONE debounced `files.list` per
@@ -58,6 +63,8 @@ export interface UseDriveRemoteSearchOptions {
    * keeps the main hybrid search (files + folders) unchanged.
    */
   foldersOnly?: boolean | undefined;
+  /** App language for detecting structured filter syntax; defaults to "en". */
+  filterLanguage?: FilterLanguage | undefined;
 }
 
 export interface DriveRemoteSearchState {
@@ -141,10 +148,14 @@ function isRemoteSearchEnabled(
   mode: "global" | "recursive" | "folder",
   rootIds: readonly string[],
   account: string,
+  filterLanguage: FilterLanguage,
 ): boolean {
   return (
     token !== null &&
     token !== "" &&
+    // Drive server search only understands name tokens; any valid structured
+    // filter condition disables it so unfiltered remote hits cannot leak in.
+    !hasStructuredFilterConditions(trimmedQuery, filterLanguage) &&
     // GLOBAL ONLY: recursive and folder-only scopes are purely local, so the
     // remote half stays idle (no quota spent) for both of them.
     mode === "global" &&
@@ -211,6 +222,7 @@ export function useDriveRemoteSearch(
   options: UseDriveRemoteSearchOptions,
 ): DriveRemoteSearchState {
   const { token, mode, rootIds, account, foldersOnly = false } = options;
+  const filterLanguage = toFilterLanguage(options.filterLanguage);
   const trimmedQuery = query.trim();
 
   // Content-derived keys: a caller that rebuilds `rootIds` inline on every
@@ -225,8 +237,11 @@ export function useDriveRemoteSearch(
     [rootsKey],
   );
   const identity = useMemo(
-    () => [trimmedQuery, mode, rootsKey, account].join(IDENTITY_SEPARATOR),
-    [trimmedQuery, mode, rootsKey, account],
+    () =>
+      [trimmedQuery, mode, rootsKey, account, filterLanguage].join(
+        IDENTITY_SEPARATOR,
+      ),
+    [trimmedQuery, mode, rootsKey, account, filterLanguage],
   );
 
   const [stored, setStored] = useState<StoredRemoteResult | null>(null);
@@ -265,6 +280,7 @@ export function useDriveRemoteSearch(
     mode,
     rootIds,
     account,
+    filterLanguage,
   );
 
   useEffect(() => {
@@ -404,6 +420,7 @@ export function useDriveRemoteSearch(
     account,
     enabled,
     epochForRender,
+    filterLanguage,
     foldersOnly,
     identity,
     postedRootIds,

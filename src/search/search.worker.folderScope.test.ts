@@ -1,6 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { handleSearchWorkerMessage, isSearchWorkerRequest, resetSearchWorkerState, type SearchWorkerRequest } from "./search.worker";
-import { makeFile, makeDeps, hitsOf, queryFrame } from "./search.worker.testUtils";
+import {
+  handleSearchWorkerMessage,
+  isSearchWorkerRequest,
+  resetSearchWorkerState,
+  type SearchWorkerRequest,
+} from "./search.worker";
+import {
+  makeFile,
+  makeDeps,
+  hitsOf,
+  queryFrame,
+} from "./search.worker.testUtils";
 
 // Worker handler tests run in the vitest node environment: handleSearchWorkerMessage
 // is pure-ish with injectable deps (db/build/query/post), so no real Worker and
@@ -160,6 +170,7 @@ describe("search.worker", () => {
           currentFolderId: "foldA",
           sortField: "relevance",
           sortDir: "desc",
+          filterLanguage: "en",
         },
       },
       deps,

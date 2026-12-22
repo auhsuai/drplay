@@ -6,17 +6,15 @@ import { isRealCacheEntry } from "../../utils/metadata/pipelineHelpers";
 import type {
   DriveFile,
   MetadataCacheRow,
+  PlayCountRow,
+  RecentTrackRow,
   TelegramTrackRow,
 } from "../../db/db";
 import {
   mapTelegramTrackRow,
   TELEGRAM_TRACK_CAPABILITIES,
 } from "../../utils/telegramTrackMapping";
-import {
-  ARTIST_BOOST,
-  NAME_BOOST,
-  TITLE_BOOST,
-} from "./constants";
+import { ARTIST_BOOST, NAME_BOOST, TITLE_BOOST } from "./constants";
 import type { SearchDoc } from "./types";
 
 /**
@@ -50,11 +48,69 @@ export function loadRealMetadata(
   return result;
 }
 
+/** Owner-scoped play history passed to the index builder (Phase 2 filters). */
+export interface SearchHistoryData {
+  readonly playCounts: readonly PlayCountRow[];
+  readonly recentTracks: readonly RecentTrackRow[];
+}
+
+interface HistoryMaps {
+  readonly playCounts: ReadonlyMap<string, number>;
+  readonly recentTracks: ReadonlyMap<string, RecentTrackRow>;
+}
+
+function buildHistoryMaps(history: SearchHistoryData): HistoryMaps {
+  const playCounts = new Map<string, number>();
+  for (const row of history.playCounts) {
+    if (typeof row.id !== "string" || row.id === "") continue;
+    if (
+      typeof row.count === "number" &&
+      Number.isFinite(row.count) &&
+      row.count >= 0
+    ) {
+      playCounts.set(row.id, row.count);
+    }
+  }
+  const recentTracks = new Map<string, RecentTrackRow>();
+  for (const row of history.recentTracks) {
+    if (typeof row.id !== "string" || row.id === "") continue;
+    recentTracks.set(row.id, row);
+  }
+  return { playCounts, recentTracks };
+}
+
+function hasCoverBytes(value: Uint8Array | null | undefined): boolean {
+  return value instanceof Uint8Array && value.byteLength > 0;
+}
+
+function applyHistory(
+  doc: SearchDoc,
+  maps: HistoryMaps,
+  publicId: string,
+  isTelegram: boolean,
+): void {
+  const key = isTelegram ? `telegram:${publicId}` : publicId;
+  const count = maps.playCounts.get(key);
+  const playCount =
+    count !== undefined && Number.isFinite(count) && count >= 0 ? count : 0;
+  doc.playCount = playCount;
+  const recent =
+    maps.recentTracks.get(key) ??
+    (isTelegram ? undefined : maps.recentTracks.get(`shared:${publicId}`));
+  if (recent !== undefined && Number.isFinite(recent.createdAt)) {
+    doc.lastPlayedAt = recent.createdAt;
+  }
+  // No completion flag exists in history; `watched` means "played at least once".
+  doc.watched = playCount > 0 || recent !== undefined;
+}
+
 export function buildSearchIndex(
   files: DriveFile[],
   realMetadata: ReadonlyMap<string, CachedMetadata>,
   telegramTracks: readonly TelegramTrackRow[] = [],
+  history?: SearchHistoryData,
 ): MiniSearch<SearchDoc> {
+  const historyMaps = history === undefined ? null : buildHistoryMaps(history);
   const index = new MiniSearch<SearchDoc>({
     idField: "id",
     fields: ["name", "title", "artist"],
@@ -80,6 +136,16 @@ export function buildSearchIndex(
       "durationSecs",
       "originalName",
       "capabilities",
+      "album",
+      "genre",
+      "year",
+      "bitrate",
+      "bitDepth",
+      "sampleRate",
+      "hasCover",
+      "playCount",
+      "lastPlayedAt",
+      "watched",
     ],
     // v7 API: constructor-level `boost` no longer exists (v6 signature); it
     // lives in SearchOptions — set via `searchOptions` so the name > title >
@@ -112,6 +178,52 @@ export function buildSearchIndex(
       if (meta) {
         doc.title = meta.title;
         doc.artist = meta.artist;
+        const album = meta.album?.trim();
+        if (album !== undefined && album !== "") doc.album = album;
+        const genre = meta.genre?.trim();
+        if (genre !== undefined && genre !== "") doc.genre = genre;
+        if (
+          typeof meta.year === "number" &&
+          Number.isFinite(meta.year) &&
+          meta.year > 0
+        ) {
+          doc.year = meta.year;
+        }
+        if (
+          typeof meta.duration === "number" &&
+          Number.isFinite(meta.duration) &&
+          meta.duration > 0
+        ) {
+          doc.durationSecs = meta.duration;
+        }
+        // music-metadata reports bits per second; filter bitrate unit is kbps.
+        if (
+          typeof meta.bitrate === "number" &&
+          Number.isFinite(meta.bitrate) &&
+          meta.bitrate > 0
+        ) {
+          doc.bitrate = Math.round(meta.bitrate / 1000);
+        }
+        if (
+          typeof meta.bitDepth === "number" &&
+          Number.isFinite(meta.bitDepth) &&
+          meta.bitDepth > 0
+        ) {
+          doc.bitDepth = meta.bitDepth;
+        }
+        if (
+          typeof meta.sampleRate === "number" &&
+          Number.isFinite(meta.sampleRate) &&
+          meta.sampleRate > 0
+        ) {
+          doc.sampleRate = meta.sampleRate;
+        }
+        doc.hasCover =
+          hasCoverBytes(meta.pictureData) ||
+          hasCoverBytes(meta.pictureDataFull);
+      }
+      if (historyMaps !== null) {
+        applyHistory(doc, historyMaps, f.id, false);
       }
     }
     return doc;
@@ -149,6 +261,9 @@ export function buildSearchIndex(
     if (display.size !== undefined) doc.size = display.size;
     if (display.modifiedTime !== undefined)
       doc.modifiedTime = display.modifiedTime;
+    if (historyMaps !== null) {
+      applyHistory(doc, historyMaps, display.id, true);
+    }
     docs.push(doc);
   }
 

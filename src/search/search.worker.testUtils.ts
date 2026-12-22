@@ -1,8 +1,19 @@
 import { vi } from "vitest";
 import { buildSearchIndex, queryIndexWithStats } from "./searchEngine";
 import type { SearchHit } from "./searchEngine";
-import type { SearchQueryContext, SearchWorkerDeps, SearchWorkerRequest, SearchWorkerResponse } from "./search.worker";
-import type { DriveFile, MetadataCacheRow, TelegramTrackRow } from "../db/db";
+import type {
+  SearchQueryContext,
+  SearchWorkerDeps,
+  SearchWorkerRequest,
+  SearchWorkerResponse,
+} from "./search.worker";
+import type {
+  DriveFile,
+  MetadataCacheRow,
+  PlayCountRow,
+  RecentTrackRow,
+  TelegramTrackRow,
+} from "../db/db";
 import type { CachedMetadata } from "../utils/metadata";
 
 export const ROOT_ID = "root";
@@ -12,6 +23,7 @@ export const defaultContext = {
   rootIds: ["root"],
   sortField: "relevance" as const,
   sortDir: "desc" as const,
+  filterLanguage: "en" as const,
 };
 
 export function makeFile(
@@ -46,6 +58,8 @@ export function makeDeps(
     files?: DriveFile[];
     metaRows?: MetadataCacheRow[];
     telegramRows?: TelegramTrackRow[];
+    playCounts?: PlayCountRow[];
+    recentTracks?: RecentTrackRow[];
     buildImpl?: SearchWorkerDeps["build"];
     queryImpl?: SearchWorkerDeps["query"];
   } = {},
@@ -57,7 +71,8 @@ export function makeDeps(
         files: DriveFile[],
         meta: ReadonlyMap<string, CachedMetadata>,
         telegramTracks?: readonly TelegramTrackRow[],
-      ) => buildSearchIndex(files, meta, telegramTracks)),
+        history?: Parameters<typeof buildSearchIndex>[3],
+      ) => buildSearchIndex(files, meta, telegramTracks, history)),
   );
   const querySpy = vi.fn(opts.queryImpl ?? queryIndexWithStats);
   return {
@@ -66,6 +81,12 @@ export function makeDeps(
       metadataCache: { toArray: () => Promise.resolve(opts.metaRows ?? []) },
       telegramTracks: {
         toArray: () => Promise.resolve(opts.telegramRows ?? []),
+      },
+      playCounts: {
+        toArray: () => Promise.resolve(opts.playCounts ?? []),
+      },
+      recentTracks: {
+        toArray: () => Promise.resolve(opts.recentTracks ?? []),
       },
     },
     build: buildSpy,
@@ -87,7 +108,9 @@ export function hitsOf(posts: SearchWorkerResponse[]): SearchHit[] {
   return last;
 }
 
-export function firstResult(posts: SearchWorkerResponse[]): SearchWorkerResponse {
+export function firstResult(
+  posts: SearchWorkerResponse[],
+): SearchWorkerResponse {
   const r = posts[0];
   if (r === undefined) throw new Error("no response posted");
   return r;

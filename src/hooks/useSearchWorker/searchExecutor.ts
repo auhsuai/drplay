@@ -1,5 +1,8 @@
 import { captureError } from "../../utils/errorLog";
-import { buildSearchIndex, queryIndexWithStats } from "../../search/searchEngine";
+import {
+  buildSearchIndex,
+  queryIndexWithStats,
+} from "../../search/searchEngine";
 import {
   handleSearchWorkerMessage,
   isSearchWorkerResponse,
@@ -12,9 +15,12 @@ import type { SearchExecutor } from "./types";
 
 function createWorkerInstance(): Worker | null {
   try {
-    return new Worker(new URL("../../search/search.worker.ts", import.meta.url), {
-      type: "module",
-    });
+    return new Worker(
+      new URL("../../search/search.worker.ts", import.meta.url),
+      {
+        type: "module",
+      },
+    );
   } catch (e: unknown) {
     void captureError({
       level: "error",
@@ -115,6 +121,8 @@ function createInlineExecutor(): SearchExecutor {
       files: db.files,
       metadataCache: db.metadataCache,
       telegramTracks: db.telegramTracks,
+      playCounts: db.playCounts,
+      recentTracks: db.recentTracks,
     },
     build: buildSearchIndex,
     query: queryIndexWithStats,
@@ -152,7 +160,6 @@ export function setSearchExecutorFactoryForTests(
 ): void {
   executorFactory = factory;
 }
-
 
 export function createExecutor(): SearchExecutor {
   return executorFactory();

@@ -23,14 +23,35 @@ const result: StoredResult = {
 
 describe("useSearchWorker searchModel", () => {
   it.each([
-    [{ totalMatches: 5, truncated: true }, { totalMatches: 5, truncated: true }],
-    [{ totalMatches: 5, truncated: false }, { totalMatches: 5, truncated: false }],
-    [{ totalMatches: -1, truncated: true }, { totalMatches: undefined, truncated: false }],
-    [{ totalMatches: 1.5, truncated: true }, { totalMatches: undefined, truncated: false }],
-    [{ totalMatches: Number.NaN, truncated: true }, { totalMatches: undefined, truncated: false }],
-    [{ totalMatches: "5", truncated: true }, { totalMatches: undefined, truncated: false }],
+    [
+      { totalMatches: 5, truncated: true },
+      { totalMatches: 5, truncated: true },
+    ],
+    [
+      { totalMatches: 5, truncated: false },
+      { totalMatches: 5, truncated: false },
+    ],
+    [
+      { totalMatches: -1, truncated: true },
+      { totalMatches: undefined, truncated: false },
+    ],
+    [
+      { totalMatches: 1.5, truncated: true },
+      { totalMatches: undefined, truncated: false },
+    ],
+    [
+      { totalMatches: Number.NaN, truncated: true },
+      { totalMatches: undefined, truncated: false },
+    ],
+    [
+      { totalMatches: "5", truncated: true },
+      { totalMatches: undefined, truncated: false },
+    ],
     [{ truncated: true }, { totalMatches: undefined, truncated: false }],
-    [{ totalMatches: 0, truncated: true }, { totalMatches: 0, truncated: true }],
+    [
+      { totalMatches: 0, truncated: true },
+      { totalMatches: 0, truncated: true },
+    ],
   ])("validates truncation bookkeeping %o", (response, expected) => {
     expect(readTruncation(response)).toEqual(expected);
   });
@@ -43,15 +64,43 @@ describe("useSearchWorker searchModel", () => {
 
   it("builds an identity from all query/scope parts", () => {
     expect(
-      buildSearchIdentity("song", "me@x", "root", "global", "f1", "name", "asc"),
-    ).toBe(
-      ["song", "me@x", "root", "global", "f1", "name", "asc"].join(
-        IDENTITY_SEPARATOR,
+      buildSearchIdentity(
+        "song",
+        "me@x",
+        "root",
+        "global",
+        "f1",
+        "name",
+        "asc",
+        "vi",
+        "meta",
       ),
+    ).toBe(
+      [
+        "song",
+        "me@x",
+        "root",
+        "global",
+        "f1",
+        "name",
+        "asc",
+        "vi",
+        "meta",
+      ].join(IDENTITY_SEPARATOR),
     );
     expect(
-      buildSearchIdentity("song", "me@x", "root", "global", undefined, "name", "asc"),
-    ).toContain(`global${IDENTITY_SEPARATOR}${IDENTITY_SEPARATOR}name`);
+      buildSearchIdentity(
+        "song",
+        "me@x",
+        "root",
+        "global",
+        undefined,
+        "name",
+        "asc",
+      ),
+    ).toContain(
+      `global${IDENTITY_SEPARATOR}${IDENTITY_SEPARATOR}name${IDENTITY_SEPARATOR}asc${IDENTITY_SEPARATOR}en`,
+    );
   });
 
   it("derives posted root ids from the content key", () => {
@@ -62,9 +111,19 @@ describe("useSearchWorker searchModel", () => {
 
   it("builds the dispatch frame and omits undefined currentFolderId", () => {
     expect(
-      buildDispatchFrame("q", 50, "me@x", "global", undefined, "name", "asc", [
-        "r1",
-      ]),
+      buildDispatchFrame(
+        "q",
+        50,
+        "me@x",
+        "global",
+        undefined,
+        "name",
+        "asc",
+        ["r1"],
+        "vi",
+        { r1: "Library" },
+        { r1: "google" },
+      ),
     ).toEqual({
       query: "q",
       limit: 50,
@@ -74,11 +133,23 @@ describe("useSearchWorker searchModel", () => {
         rootIds: ["r1"],
         sortField: "name",
         sortDir: "asc",
+        filterLanguage: "vi",
+        rootNames: { r1: "Library" },
+        rootSources: { r1: "google" },
       },
     });
     expect(
-      buildDispatchFrame("q", 50, "me@x", "recursive", "f1", "name", "asc", [])
-        .context.currentFolderId,
+      buildDispatchFrame(
+        "q",
+        50,
+        "me@x",
+        "recursive",
+        "f1",
+        "name",
+        "asc",
+        [],
+        "en",
+      ).context.currentFolderId,
     ).toBe("f1");
   });
 
@@ -92,7 +163,11 @@ describe("useSearchWorker searchModel", () => {
   it.each([
     ["", null, "idle"],
     ["q", null, "pending"],
-    ["q", { identity: "id-a", epoch: 2, status: "success" as const }, "success"],
+    [
+      "q",
+      { identity: "id-a", epoch: 2, status: "success" as const },
+      "success",
+    ],
     ["q", { identity: "id-a", epoch: 3, status: "error" as const }, "pending"],
     ["q", { identity: "id-b", epoch: 2, status: "error" as const }, "pending"],
   ])("resolves status for query %s", (query, settled, expected) => {

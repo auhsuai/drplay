@@ -1,4 +1,5 @@
 export { buildSearchIndex, loadRealMetadata } from "./buildIndex";
+export type { SearchHistoryData } from "./buildIndex";
 export {
   assertNever,
   matchesNormalized,

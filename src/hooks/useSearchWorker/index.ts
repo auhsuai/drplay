@@ -15,6 +15,7 @@ import {
 import {
   buildDispatchFrame,
   buildPostedRootIds,
+  buildRootMetaKey,
   buildRootsKey,
   buildSearchIdentity,
   readTruncation,
@@ -121,6 +122,10 @@ export function useSearchWorker(
     () => buildRootsKey(context.rootIds),
     [context.rootIds],
   );
+  const rootMetaKey = useMemo(
+    () => buildRootMetaKey(context.rootNames, context.rootSources),
+    [context.rootNames, context.rootSources],
+  );
   const identity = useMemo(
     () =>
       buildSearchIdentity(
@@ -131,6 +136,8 @@ export function useSearchWorker(
         context.currentFolderId,
         context.sortField,
         context.sortDir,
+        context.filterLanguage,
+        rootMetaKey,
       ),
     [
       query,
@@ -140,6 +147,8 @@ export function useSearchWorker(
       context.currentFolderId,
       context.sortField,
       context.sortDir,
+      context.filterLanguage,
+      rootMetaKey,
     ],
   );
 
@@ -343,6 +352,13 @@ export function useSearchWorker(
     db.metadataCache.hook("creating", onFilesChanged);
     db.metadataCache.hook("updating", onFilesChanged);
     db.metadataCache.hook("deleting", onFilesChanged);
+    // Play history (play count / watched / recent filters) is indexed too.
+    db.playCounts.hook("creating", onFilesChanged);
+    db.playCounts.hook("updating", onFilesChanged);
+    db.playCounts.hook("deleting", onFilesChanged);
+    db.recentTracks.hook("creating", onFilesChanged);
+    db.recentTracks.hook("updating", onFilesChanged);
+    db.recentTracks.hook("deleting", onFilesChanged);
     const telegramTracksTable = db.telegramTracks as
       typeof db.telegramTracks | undefined;
     const telegramScansTable = db.telegramScans as
@@ -376,6 +392,12 @@ export function useSearchWorker(
       db.metadataCache.hook("creating").unsubscribe(onFilesChanged);
       db.metadataCache.hook("updating").unsubscribe(onFilesChanged);
       db.metadataCache.hook("deleting").unsubscribe(onFilesChanged);
+      db.playCounts.hook("creating").unsubscribe(onFilesChanged);
+      db.playCounts.hook("updating").unsubscribe(onFilesChanged);
+      db.playCounts.hook("deleting").unsubscribe(onFilesChanged);
+      db.recentTracks.hook("creating").unsubscribe(onFilesChanged);
+      db.recentTracks.hook("updating").unsubscribe(onFilesChanged);
+      db.recentTracks.hook("deleting").unsubscribe(onFilesChanged);
       if (telegramTracksTable) {
         telegramTracksTable.hook("creating").unsubscribe(onFilesChanged);
         telegramTracksTable.hook("updating").unsubscribe(onFilesChanged);
@@ -397,10 +419,7 @@ export function useSearchWorker(
   // Root ids derived from the CONTENT key, not the caller's array identity: a
   // caller that builds the array inline on every render must not make the
   // dispatch effect re-fire (that would bump the requestId per render forever).
-  const postedRootIds = useMemo(
-    () => buildPostedRootIds(rootsKey),
-    [rootsKey],
-  );
+  const postedRootIds = useMemo(() => buildPostedRootIds(rootsKey), [rootsKey]);
 
   // The exact frame posted for this identity. Memoized on its content so the
   // dispatch effect depends on ONE stable object instead of reaching into
@@ -416,6 +435,9 @@ export function useSearchWorker(
         context.sortField,
         context.sortDir,
         postedRootIds,
+        context.filterLanguage,
+        context.rootNames,
+        context.rootSources,
       ),
     [
       query,
@@ -426,6 +448,9 @@ export function useSearchWorker(
       context.currentFolderId,
       context.sortField,
       context.sortDir,
+      context.filterLanguage,
+      context.rootNames,
+      context.rootSources,
     ],
   );
 

@@ -7,6 +7,8 @@ import { useDriveRemoteSearch } from "../../hooks/useDriveRemoteSearch";
 import { mergeSearchHits } from "../../search/mergeSearchHits";
 import { useDriveStore } from "../../store/driveStore";
 import { rootSource } from "../../utils/rootFolders";
+import type { RootSource } from "../../utils/rootFolders";
+import { filterLanguageFromI18n } from "../../search/filterQuery";
 import { useActiveAccountId } from "../../utils/activeAccount";
 import { getValidToken } from "../../utils/apiClient";
 import { showErrorToast } from "../../utils/simpleToast";
@@ -70,7 +72,9 @@ export function useFolderMoveSearch({
   folders: FolderItem[];
   currentFolderId: string;
 }): FolderMoveSearchState {
-  const { t } = useTranslation();
+  const translation = useTranslation();
+  const t = translation.t;
+  const filterLanguage = filterLanguageFromI18n(translation);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchMode, setSearchMode] = useState<SearchMode>("global");
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -86,6 +90,16 @@ export function useFolderMoveSearch({
     () => ownDriveRoots.map((root) => root.id),
     [ownDriveRoots],
   );
+  const rootNames = useMemo<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const root of ownDriveRoots) out[root.id] = root.name;
+    return out;
+  }, [ownDriveRoots]);
+  const rootSources = useMemo<Record<string, RootSource>>(() => {
+    const out: Record<string, RootSource> = {};
+    for (const root of ownDriveRoots) out[root.id] = rootSource(root);
+    return out;
+  }, [ownDriveRoots]);
   const nonOwnRootIds = useMemo(
     () =>
       new Set(
@@ -145,8 +159,18 @@ export function useFolderMoveSearch({
       currentFolderId,
       sortField: "relevance",
       sortDir: "desc",
+      filterLanguage,
+      rootNames,
+      rootSources,
     }),
-    [searchMode, rootIds, currentFolderId],
+    [
+      searchMode,
+      rootIds,
+      currentFolderId,
+      filterLanguage,
+      rootNames,
+      rootSources,
+    ],
   );
 
   const { hits, status } = useSearchWorker(
@@ -164,6 +188,7 @@ export function useFolderMoveSearch({
     rootIds,
     account: accountEmail,
     foldersOnly: true,
+    filterLanguage,
   });
 
   // Folder-only projection BEFORE the merge (files cannot win a local id clash

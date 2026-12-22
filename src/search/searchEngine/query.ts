@@ -1,5 +1,8 @@
 import MiniSearch from "minisearch";
 import { normalizeText } from "../../utils/normalizeText";
+import { evaluateCompiledFilter } from "../filters";
+import { analyzeSearchQuery } from "../filterQuery";
+import { filterableItemFromStoredFields } from "../filterAdapter";
 import { sortByFields } from "../hitSort";
 import type { SearchSortSpec, SortableHitFields } from "../hitSort";
 import { stripExtension } from "../../utils/metadata/pipelineHelpers";
@@ -93,14 +96,23 @@ export function queryIndexWithStats(
   scope?: SearchQueryScope,
   sort?: SearchSortSpec,
 ): SearchQueryResult {
-  const tokens = tokenizeQuery(query);
-  if (tokens.length === 0) return EMPTY_QUERY_RESULT;
+  if (query.trim() === "") return EMPTY_QUERY_RESULT;
 
   // Root scope resolution (B1/B2): a scope is MANDATORY — there is no
   // unscoped global path left, so a caller that forgets it fails closed
   // instead of leaking the whole library. An EMPTY rootIds likewise fails
   // closed (present but zero valid roots).
   if (scope === undefined) return EMPTY_QUERY_RESULT;
+  const analyzed = analyzeSearchQuery(query, scope.filterLanguage ?? "en");
+  // Free-text-only queries keep the EXACT legacy token path (no parser
+  // normalization differences). Structured queries search only free-text
+  // tokens; invalid conditions are ignored while valid ones still filter.
+  const searchText = analyzed.isFreeTextOnly
+    ? tokenizeQuery(query).join(" ")
+    : analyzed.freeText;
+  if (searchText.trim() === "" && !analyzed.hasStructuredConditions) {
+    return EMPTY_QUERY_RESULT;
+  }
   const parentToChildren =
     scope.parentToChildren ?? buildParentToChildren(index);
   const inRootIds =
@@ -220,12 +232,72 @@ export function queryIndexWithStats(
       }
     : (result: { id: unknown }): boolean => inRootIds.has(String(result.id));
 
-  const results = index.search(tokens.join(" "), {
-    combineWith: "AND",
-    prefix: true,
-    fuzzy: FUZZY,
-    filter,
-  });
+  let results: SearchResultLike[] =
+    searchText.trim() === ""
+      ? index.search(MiniSearch.wildcard, { filter })
+      : index.search(searchText, {
+          combineWith: "AND",
+          prefix: true,
+          fuzzy: FUZZY,
+          filter,
+        });
+
+  // Structured filters are evaluated against the INDEXED docs BEFORE sorting
+  // and the limit cap, so filtered-out matches never consume result slots.
+  if (analyzed.hasStructuredConditions) {
+    const rootIds = new Set(scope.rootIds);
+    const parentCache = new Map<string, string | undefined>();
+    const parentIdOf = (id: string): string | undefined => {
+      if (parentCache.has(id)) return parentCache.get(id);
+      const stored = index.getStoredFields(id);
+      const parentId =
+        typeof stored?.parentId === "string" && stored.parentId !== ""
+          ? stored.parentId
+          : undefined;
+      parentCache.set(id, parentId);
+      return parentId;
+    };
+    const rootIdFor = (id: string): string | undefined => {
+      let current: string | undefined = id;
+      const seen = new Set<string>();
+      while (current !== undefined && current !== "") {
+        if (rootIds.has(current)) return current;
+        if (seen.has(current)) return undefined;
+        seen.add(current);
+        current = parentIdOf(current);
+      }
+      return undefined;
+    };
+    let currentFolderSet: Set<string> | null = null;
+    if (
+      scope.currentFolderId !== undefined &&
+      scope.currentFolderId !== "" &&
+      scope.currentFolderId !== VIRTUAL_ROOT_ID
+    ) {
+      currentFolderSet = computeSubtreeIds(
+        parentToChildren,
+        scope.currentFolderId,
+      );
+      currentFolderSet.delete(scope.currentFolderId);
+    }
+    const nowMs = Date.now();
+    results = results.filter((result) => {
+      const id = String(result.id);
+      const stored = index.getStoredFields(result.id);
+      const rootId = rootIdFor(id);
+      const rootSource = rootId ? scope.rootSources?.[rootId] : undefined;
+      const rootName = rootId ? scope.rootNames?.[rootId] : undefined;
+      const item = filterableItemFromStoredFields(stored, id, {
+        inLibrary: inRootIds.has(id),
+        inCurrentFolder: currentFolderSet?.has(id) ?? false,
+        rootId,
+        rootName,
+        ...(rootSource !== undefined ? { source: rootSource } : {}),
+      });
+      return evaluateCompiledFilter(analyzed.structuredFilter, item, { nowMs })
+        .matched;
+    });
+  }
 
   // Default (no sort spec) is relevance — the same folders-first partition as
   // an explicit {field:"relevance"}, so the two paths can never diverge.

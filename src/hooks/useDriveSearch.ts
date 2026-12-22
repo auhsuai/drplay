@@ -10,7 +10,9 @@ import { mergeSearchHits } from "../search/mergeSearchHits";
 import { usePinnedIds } from "./usePinnedIds";
 import { useDriveStore } from "../store/driveStore";
 import { normalizeDriveResourceKey } from "../utils/driveTypes";
+import { rootSource } from "../utils/rootFolders";
 import type { RootSource } from "../utils/rootFolders";
+import { filterLanguageFromI18n } from "../search/filterQuery";
 
 const GLOBAL_SEARCH_LIMIT = 500;
 
@@ -109,7 +111,9 @@ export function useDriveSearch(
   searchSort: SearchSort;
   setSearchSort: (sort: SearchSort) => void;
 } {
-  const { t } = useTranslation();
+  const translation = useTranslation();
+  const t = translation.t;
+  const filterLanguage = filterLanguageFromI18n(translation);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchMode, setSearchMode] = useState<SearchMode>("global");
   const [searchSort, setSearchSort] = useState<SearchSort>(DEFAULT_SORT);
@@ -122,6 +126,16 @@ export function useDriveSearch(
   // context below carries the fresh ids on the next query frame.
   const rootFolders = useDriveStore((state) => state.rootFolders);
   const rootIds = useMemo(() => rootFolders.map((r) => r.id), [rootFolders]);
+  const rootNames = useMemo<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const root of rootFolders) out[root.id] = root.name;
+    return out;
+  }, [rootFolders]);
+  const rootSources = useMemo<Record<string, RootSource>>(() => {
+    const out: Record<string, RootSource> = {};
+    for (const root of rootFolders) out[root.id] = rootSource(root);
+    return out;
+  }, [rootFolders]);
 
   // NO reset on query change (user feedback 2026-10-31, replaces the old I2
   // reset rule): clearing the query only clears the RESULTS — mode AND sort
@@ -143,8 +157,19 @@ export function useDriveSearch(
       ...(currentFolderId !== undefined ? { currentFolderId } : {}),
       sortField: searchSort.field,
       sortDir: searchSort.dir,
+      filterLanguage,
+      rootNames,
+      rootSources,
     }),
-    [searchMode, rootIds, currentFolderId, searchSort],
+    [
+      searchMode,
+      rootIds,
+      currentFolderId,
+      searchSort,
+      filterLanguage,
+      rootNames,
+      rootSources,
+    ],
   );
 
   // Global search: results come from the worker-backed search engine, and
@@ -169,6 +194,7 @@ export function useDriveSearch(
     mode: searchMode,
     rootIds,
     account: account ?? "",
+    filterLanguage,
   });
 
   // The ONLY loading signal the view consumes. Both halves feed the same

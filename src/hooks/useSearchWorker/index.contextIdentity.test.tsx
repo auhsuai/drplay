@@ -6,7 +6,11 @@ import { db } from "../../db/db";
 import { useAuthStore } from "../../store/authStore";
 import { captureError } from "../../utils/errorLog";
 import { resetSearchWorkerState } from "../../search/search.worker";
-import { createSearchExecutor, setSearchExecutorFactoryForTests, useSearchWorker } from "./index";
+import {
+  createSearchExecutor,
+  setSearchExecutorFactoryForTests,
+  useSearchWorker,
+} from "./index";
 
 vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn(),
@@ -19,7 +23,16 @@ vi.mock("../../utils/errorLog", () => ({
 // Fake ONLY timers (never setImmediate) so Dexie chains progress on the real
 // event loop while the debounce/invalidate timers stay controllable — the
 // same pattern as uploadManager.test.ts.
-import { FAKE_TIMERS_TOFAKE, DEFAULT_CTX, makeFile, makeHit, createFakeExecutor, respond, flush, makeContext } from "./testUtils";
+import {
+  FAKE_TIMERS_TOFAKE,
+  DEFAULT_CTX,
+  makeFile,
+  makeHit,
+  createFakeExecutor,
+  respond,
+  flush,
+  makeContext,
+} from "./testUtils";
 
 describe("useSearchWorker", () => {
   beforeEach(async () => {
@@ -36,7 +49,6 @@ describe("useSearchWorker", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-
 
   // ---- Phase A: root context frames + metadata invalidation (B4/I1) ------
 
@@ -62,6 +74,7 @@ describe("useSearchWorker", () => {
       currentFolderId: "folder-A",
       sortField: "name",
       sortDir: "asc",
+      filterLanguage: "vi",
     });
     const view = renderHook(({ q, ctx }) => useSearchWorker(q, 10, ctx), {
       initialProps: { q: "song", ctx: context },
@@ -78,6 +91,7 @@ describe("useSearchWorker", () => {
         currentFolderId: "folder-A",
         sortField: "name",
         sortDir: "asc",
+        filterLanguage: "vi",
       },
     });
     view.unmount();

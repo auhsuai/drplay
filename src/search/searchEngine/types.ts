@@ -1,4 +1,5 @@
 import type { RootCapabilities, RootSource } from "../../utils/rootFolders";
+import type { FilterLanguage } from "../filters";
 
 // Pure functions over MiniSearch (v7), Vietnamese-aware via the shared
 // normalizeText util. Hosted in search.worker.ts via useSearchWorker.
@@ -24,6 +25,18 @@ export interface SearchDoc {
   durationSecs?: number;
   originalName?: string;
   capabilities?: RootCapabilities;
+  // Filter-decoration fields (Phase 2): optional/absent means unknown.
+  album?: string;
+  genre?: string;
+  year?: number;
+  /** Audio bitrate in kbps (filter unit). */
+  bitrate?: number;
+  bitDepth?: number;
+  sampleRate?: number;
+  hasCover?: boolean;
+  playCount?: number;
+  lastPlayedAt?: number;
+  watched?: boolean;
 }
 
 export interface SearchHit {
@@ -77,4 +90,10 @@ export interface SearchQueryScope {
   parentToChildren?: Map<string, Set<string>>;
   /** Precomputed root membership set (cached by the worker). */
   inRootIds?: Set<string>;
+  /** Language for parsing the P1 filter query; defaults to "en". */
+  filterLanguage?: FilterLanguage;
+  /** Configured root id -> display name (for the `root` filter field). */
+  rootNames?: Readonly<Record<string, string>>;
+  /** Configured root id -> source kind (for the `source` filter field). */
+  rootSources?: Readonly<Record<string, RootSource>>;
 }

@@ -232,6 +232,29 @@ describe("useDriveRemoteSearch", () => {
     view.unmount();
   });
 
+  it("R1d. any valid structured filter condition disables remote search (zero requests)", async () => {
+    mockedDriveFetch.mockResolvedValue(jsonResponse(searchBody([])));
+
+    const enStructured = renderRemote("song type:flac");
+    const viStructured = renderRemote("loai:flac", { filterLanguage: "vi" });
+    // In English `loai:flac` is not a valid condition, so the remote gate stays
+    // open for the plain name token (existing free-text behaviour preserved).
+    const enInvalidViAlias = renderRemote("song loai:flac");
+
+    for (const view of [enStructured, viStructured]) {
+      expect(view.result.current.status).toBe("idle");
+    }
+    await waitMs(SETTLE_MS);
+    expect(mockedDriveFetch).toHaveBeenCalledTimes(1);
+    expect(decodedQuery(String(mockedDriveFetch.mock.calls[0]?.[0]))).toContain(
+      "name contains 'song'",
+    );
+    expect(mockedDriveFetch).toHaveBeenCalledTimes(1);
+    enStructured.unmount();
+    viStructured.unmount();
+    enInvalidViAlias.unmount();
+  });
+
   it("R2. a valid query issues ONE allDrives request after the debounce and maps the rows", async () => {
     // Mirror row proves the ancestor chain offline: the hit's parent is a
     // sub-folder the sync has already stored, whose parent is the root.

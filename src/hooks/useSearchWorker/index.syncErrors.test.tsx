@@ -7,7 +7,11 @@ import { useAuthStore } from "../../store/authStore";
 import { captureError } from "../../utils/errorLog";
 import { SYNC_EVENT_NAMES } from "../../utils/proSyncManager";
 import { resetSearchWorkerState } from "../../search/search.worker";
-import { createSearchExecutor, setSearchExecutorFactoryForTests, useSearchWorker } from "./index";
+import {
+  createSearchExecutor,
+  setSearchExecutorFactoryForTests,
+  useSearchWorker,
+} from "./index";
 
 vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn(),
@@ -20,12 +24,25 @@ vi.mock("../../utils/errorLog", () => ({
 // Fake ONLY timers (never setImmediate) so Dexie chains progress on the real
 // event loop while the debounce/invalidate timers stay controllable — the
 // same pattern as uploadManager.test.ts.
-import { FAKE_TIMERS_TOFAKE, DEFAULT_CTX, makeFile, makeHit, createFakeExecutor, respond, flush, flushRefresh, postCount, createRecordingExecutor } from "./testUtils";
+import {
+  FAKE_TIMERS_TOFAKE,
+  DEFAULT_CTX,
+  makeFile,
+  makeHit,
+  createFakeExecutor,
+  respond,
+  flush,
+  flushRefresh,
+  postCount,
+  createRecordingExecutor,
+} from "./testUtils";
 
 describe("useSearchWorker", () => {
   beforeEach(async () => {
     await db.files.clear();
     await db.telegramTracks.clear();
+    await db.playCounts.clear();
+    await db.recentTracks.clear();
     vi.useFakeTimers({ toFake: [...FAKE_TIMERS_TOFAKE] });
     setSearchExecutorFactoryForTests(createSearchExecutor);
     resetSearchWorkerState();
@@ -37,7 +54,6 @@ describe("useSearchWorker", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-
 
   // ---- Phase B2: a FAILED pro-sync must release the refresh gate ----------
 
@@ -73,6 +89,36 @@ describe("useSearchWorker", () => {
     ]);
     // The partial write is visible: the refresh ran against a rebuilt index.
     expect(view.result.current.hits.map((h) => h.id)).toContain("f2");
+    view.unmount();
+  });
+
+  it("52b. playCounts/recentTracks writes invalidate and refresh filtered search results", async () => {
+    await db.files.bulkPut([makeFile("f1", "Anh.mp3")]);
+    const fake = createRecordingExecutor();
+    setSearchExecutorFactoryForTests(() => fake);
+    const view = renderHook(({ q }) => useSearchWorker(q, 10, DEFAULT_CTX), {
+      initialProps: { q: "watched:yes" },
+    });
+    await flush(250);
+    expect(view.result.current.hits).toEqual([]);
+
+    await db.playCounts.put({
+      id: "f1",
+      count: 1,
+      userEmail: "default",
+      track: {} as never,
+    });
+    await flushRefresh();
+    expect(view.result.current.hits.map((h) => h.id)).toEqual(["f1"]);
+
+    await db.recentTracks.put({
+      id: "f1",
+      userEmail: "default",
+      createdAt: Date.now(),
+      track: {} as never,
+    });
+    await flushRefresh();
+    expect(view.result.current.hits.map((h) => h.id)).toEqual(["f1"]);
     view.unmount();
   });
 
@@ -201,6 +247,7 @@ describe("useSearchWorker", () => {
       rootIds: ["telegram--1001"],
       sortField: "relevance" as const,
       sortDir: "desc" as const,
+      filterLanguage: "en" as const,
     };
     const view = renderHook(({ q }) => useSearchWorker(q, 10, TELEGRAM_CTX), {
       initialProps: { q: "tg live" },

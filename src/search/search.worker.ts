@@ -1,7 +1,15 @@
 import type MiniSearch from "minisearch";
 import { db } from "../db/db";
-import type { DriveFile, MetadataCacheRow, TelegramTrackRow } from "../db/db";
+import type {
+  DriveFile,
+  MetadataCacheRow,
+  PlayCountRow,
+  RecentTrackRow,
+  TelegramTrackRow,
+} from "../db/db";
 import type { CachedMetadata } from "../utils/metadata";
+import type { RootSource } from "../utils/rootFolders";
+import type { FilterLanguage } from "./filters";
 import {
   assertNever,
   buildSearchIndex,
@@ -10,7 +18,12 @@ import {
   loadRealMetadata,
   queryIndexWithStats,
 } from "./searchEngine";
-import type { SearchDoc, SearchQueryScope, SearchHit } from "./searchEngine";
+import type {
+  SearchDoc,
+  SearchHistoryData,
+  SearchQueryScope,
+  SearchHit,
+} from "./searchEngine";
 
 // Wire protocol between the search worker and the UI thread (Task 3 consumes
 // these exact names). The index builds LAZILY: 'init' answers 'ready' without
@@ -22,6 +35,11 @@ export interface SearchQueryContext {
   currentFolderId?: string;
   sortField: "relevance" | "name" | "modifiedTime" | "size";
   sortDir: "asc" | "desc";
+  /** App language gates which filter aliases are accepted (en vs vi). */
+  filterLanguage: FilterLanguage;
+  /** Optional root id -> display name / source, for `root` and `source` filters. */
+  rootNames?: Record<string, string>;
+  rootSources?: Record<string, RootSource>;
 }
 
 export type SearchWorkerRequest =
@@ -64,11 +82,14 @@ export interface SearchWorkerDeps {
     files: { toArray(): Promise<DriveFile[]> };
     metadataCache: { toArray(): Promise<MetadataCacheRow[]> };
     telegramTracks?: { toArray(): Promise<TelegramTrackRow[]> };
+    playCounts?: { toArray(): Promise<PlayCountRow[]> };
+    recentTracks?: { toArray(): Promise<RecentTrackRow[]> };
   };
   build: (
     files: DriveFile[],
     meta: ReadonlyMap<string, CachedMetadata>,
     telegramTracks?: readonly TelegramTrackRow[],
+    history?: SearchHistoryData,
   ) => MiniSearch<SearchDoc>;
   /** The stats-returning query. `queryIndex` stays the hits-only wrapper for
    * every other caller; the worker needs the cap bookkeeping to answer with
@@ -191,6 +212,30 @@ function modeRequiresCurrentFolderId(
   }
 }
 
+function isFilterLanguage(value: unknown): value is FilterLanguage {
+  return value === "en" || value === "vi";
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  if (!isPlainObject(value)) return false;
+  return Object.values(value).every((entry) => typeof entry === "string");
+}
+
+function isRootSource(value: unknown): value is RootSource {
+  return value === "google" || value === "telegram" || value === "shared";
+}
+
+function isRootSourceRecord(
+  value: unknown,
+): value is Record<string, RootSource> {
+  if (!isPlainObject(value)) return false;
+  return Object.values(value).every(isRootSource);
+}
+
 export function isSearchWorkerRequest(
   data: unknown,
 ): data is SearchWorkerRequest {
@@ -223,6 +268,9 @@ export function isSearchWorkerRequest(
       currentFolderId?: unknown;
       sortField?: unknown;
       sortDir?: unknown;
+      filterLanguage?: unknown;
+      rootNames?: unknown;
+      rootSources?: unknown;
     };
     if (!isSearchMode(ctx.mode)) return false;
     // Recursive AND folder mode MUST name their folder (fail-closed): a frame
@@ -243,7 +291,10 @@ export function isSearchWorkerRequest(
         ctx.sortField === "name" ||
         ctx.sortField === "modifiedTime" ||
         ctx.sortField === "size") &&
-      (ctx.sortDir === "asc" || ctx.sortDir === "desc")
+      (ctx.sortDir === "asc" || ctx.sortDir === "desc") &&
+      isFilterLanguage(ctx.filterLanguage) &&
+      (ctx.rootNames === undefined || isStringRecord(ctx.rootNames)) &&
+      (ctx.rootSources === undefined || isRootSourceRecord(ctx.rootSources))
     );
   }
   return false;
@@ -295,11 +346,20 @@ async function performRebuild(deps: SearchWorkerDeps): Promise<boolean> {
   const telegramRead = deps.db.telegramTracks
     ? deps.db.telegramTracks.toArray()
     : Promise.resolve<TelegramTrackRow[]>([]);
-  const [files, metaRows, telegramRows] = await Promise.all([
-    deps.db.files.toArray(),
-    deps.db.metadataCache.toArray(),
-    telegramRead,
-  ]);
+  const playCountsRead = deps.db.playCounts
+    ? deps.db.playCounts.toArray()
+    : Promise.resolve<PlayCountRow[]>([]);
+  const recentTracksRead = deps.db.recentTracks
+    ? deps.db.recentTracks.toArray()
+    : Promise.resolve<RecentTrackRow[]>([]);
+  const [files, metaRows, telegramRows, playCounts, recentTracks] =
+    await Promise.all([
+      deps.db.files.toArray(),
+      deps.db.metadataCache.toArray(),
+      telegramRead,
+      playCountsRead,
+      recentTracksRead,
+    ]);
   const realMeta = loadRealMetadata(owner === null ? [] : metaRows, owner);
   if (generation !== rebuildGeneration || owner !== activeOwnerEmail) {
     // An invalidate (or an owner switch) landed while the DB reads were in
@@ -311,7 +371,14 @@ async function performRebuild(deps: SearchWorkerDeps): Promise<boolean> {
     owner === null ? files : files.filter((f) => f.userEmail === owner);
   const ownerTelegramRows =
     owner === null ? [] : telegramRows.filter((row) => row.accountId === owner);
-  searchWorkerState.index = deps.build(ownerRows, realMeta, ownerTelegramRows);
+  const ownerPlayCounts =
+    owner === null ? [] : playCounts.filter((row) => row.userEmail === owner);
+  const ownerRecentTracks =
+    owner === null ? [] : recentTracks.filter((row) => row.userEmail === owner);
+  searchWorkerState.index = deps.build(ownerRows, realMeta, ownerTelegramRows, {
+    playCounts: ownerPlayCounts,
+    recentTracks: ownerRecentTracks,
+  });
   searchWorkerState.stale = false;
   searchWorkerState.indexOwnerEmail = owner;
   // The membership/adjacency cache describes the PREVIOUS index; a new index
@@ -420,6 +487,13 @@ async function handleQuery(
         ? { currentFolderId: context.currentFolderId }
         : {}),
       ...(membership ?? {}),
+      filterLanguage: context.filterLanguage,
+      ...(context.rootNames !== undefined
+        ? { rootNames: context.rootNames }
+        : {}),
+      ...(context.rootSources !== undefined
+        ? { rootSources: context.rootSources }
+        : {}),
     };
     const sortSpec = { field: context.sortField, dir: context.sortDir };
     const result = deps.query(
@@ -507,6 +581,8 @@ if (typeof self !== "undefined" && typeof window === "undefined") {
       files: db.files,
       metadataCache: db.metadataCache,
       telegramTracks: db.telegramTracks,
+      playCounts: db.playCounts,
+      recentTracks: db.recentTracks,
     },
     build: buildSearchIndex,
     query: queryIndexWithStats,
