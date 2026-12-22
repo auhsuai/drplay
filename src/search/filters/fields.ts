@@ -266,7 +266,9 @@ export const ERROR_I18N_KEYS = {
   DIACRITICS_NOT_ALLOWED: "filters.errors.diacritics_not_allowed",
   MISSING_VALUE: "filters.errors.missing_value",
   MISSING_FIELD: "filters.errors.missing_field",
-  INVALID_VALUE: "filters.errors.invalid_value",
+  // The generic invalid-value copy was retired: INVALID_VALUE errors render
+  // either their Did-you-mean suggestion or only the wavy wrong-token mark.
+  INVALID_VALUE: "filters.errors.did_you_mean",
   INVALID_DATE: "filters.errors.invalid_date",
   REVERSED_RANGE: "filters.errors.reversed_range",
   CONTRADICTION: "filters.errors.contradiction",

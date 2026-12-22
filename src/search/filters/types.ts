@@ -90,9 +90,9 @@ export type FilterErrorSeverity = "error";
 export type FilterErrorI18nKey =
   | "filters.errors.unknown_field"
   | "filters.errors.diacritics_not_allowed"
+  | "filters.errors.did_you_mean"
   | "filters.errors.missing_value"
   | "filters.errors.missing_field"
-  | "filters.errors.invalid_value"
   | "filters.errors.invalid_date"
   | "filters.errors.reversed_range"
   | "filters.errors.contradiction"

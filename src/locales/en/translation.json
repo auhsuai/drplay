@@ -1237,7 +1237,6 @@
       "diacritics_not_allowed": "Use no-diacritic aliases",
       "missing_value": "Missing value",
       "missing_field": "Missing field before comparison",
-      "invalid_value": "Invalid value",
       "invalid_date": "Invalid date",
       "reversed_range": "Range is reversed",
       "contradiction": "Conflicting conditions",

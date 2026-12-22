@@ -1237,7 +1237,6 @@
       "diacritics_not_allowed": "Dùng bí danh không dấu",
       "missing_value": "Thiếu giá trị",
       "missing_field": "Thiếu trường trước phép so sánh",
-      "invalid_value": "Giá trị không hợp lệ",
       "invalid_date": "Ngày không hợp lệ",
       "reversed_range": "Khoảng bị ngược",
       "contradiction": "Điều kiện mâu thuẫn",

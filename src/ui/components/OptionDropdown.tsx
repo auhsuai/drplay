@@ -68,6 +68,7 @@ export function OptionDropdown({
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const pendingFocusRef = useRef<number | null>(null);
 
   useClickOutside(
     menuRef,
@@ -76,6 +77,27 @@ export function OptionDropdown({
     },
     isOpen,
   );
+
+  // Keyboard-driven open (ArrowDown/ArrowUp) moves focus onto the first/last
+  // menu row once it has rendered. Pointer/Enter opens keep focus on the
+  // trigger exactly as before.
+  useEffect(() => {
+    if (!isOpen) {
+      pendingFocusRef.current = null;
+      return;
+    }
+    const pending = pendingFocusRef.current;
+    if (pending === null) return;
+    pendingFocusRef.current = null;
+    const buttons = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>(
+        "[data-option-index]",
+      ) ?? [],
+    );
+    if (buttons.length === 0) return;
+    const target = buttons[Math.max(0, Math.min(pending, buttons.length - 1))];
+    target?.focus();
+  }, [isOpen, options.length]);
 
   // Let the surrounding flow stand down its Escape handler while the menu is
   // open, so one press closes only the menu (the menu owns the key).
@@ -122,6 +144,27 @@ export function OptionDropdown({
           if (disabled) return;
           setIsOpen(!isOpen);
         }}
+        onKeyDown={(event) => {
+          if (disabled) return;
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          if (!isOpen) {
+            pendingFocusRef.current =
+              event.key === "ArrowDown" ? 0 : options.length - 1;
+            setIsOpen(true);
+            return;
+          }
+          const buttons = Array.from(
+            menuRef.current?.querySelectorAll<HTMLButtonElement>(
+              "[data-option-index]",
+            ) ?? [],
+          );
+          const target =
+            event.key === "ArrowDown"
+              ? buttons[0]
+              : buttons[buttons.length - 1];
+          target?.focus();
+        }}
         className={`${triggerClassName}${disabled ? " opacity-50 cursor-not-allowed" : ""}`}
       >
         {showTriggerLabel ? (
@@ -143,12 +186,47 @@ export function OptionDropdown({
 
       {isOpen && (
         <div className={menuClassName}>
-          {options.map((option) => (
+          {options.map((option, index) => (
             <button
               key={option.value}
               type="button"
+              data-option-index={index}
+              title={option.label}
               onClick={() => {
                 handleSelect(option.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  handleSelect(option.value);
+                  return;
+                }
+                if (
+                  event.key !== "ArrowDown" &&
+                  event.key !== "ArrowUp" &&
+                  event.key !== "Home" &&
+                  event.key !== "End"
+                ) {
+                  return;
+                }
+                event.preventDefault();
+                const buttons = Array.from(
+                  menuRef.current?.querySelectorAll<HTMLButtonElement>(
+                    "[data-option-index]",
+                  ) ?? [],
+                );
+                if (buttons.length === 0) return;
+                let next = index;
+                if (event.key === "ArrowDown") {
+                  next = (index + 1) % buttons.length;
+                } else if (event.key === "ArrowUp") {
+                  next = (index - 1 + buttons.length) % buttons.length;
+                } else if (event.key === "Home") {
+                  next = 0;
+                } else {
+                  next = buttons.length - 1;
+                }
+                buttons[next]?.focus();
               }}
               className="w-full text-left px-3 py-2 text-sm flex items-center justify-between rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700/50 transition-colors group"
             >

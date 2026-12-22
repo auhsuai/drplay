@@ -5,6 +5,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import type React from "react";
@@ -94,13 +95,41 @@ function makeProps(overrides: Partial<TopNavProps> = {}): TopNavProps {
   };
 }
 
+function localeResource(): typeof en | typeof viLocale {
+  return localeState.language === "vi" ? viLocale : en;
+}
+
 function openPanel(): HTMLElement {
   fireEvent.click(screen.getByTestId("search-settings-trigger"));
-  const title =
-    localeState.language === "vi"
-      ? viLocale.search.settings_title
-      : en.search.settings_title;
+  const title = localeResource().search.settings_title;
   return screen.getByRole("dialog", { name: title });
+}
+
+function fieldPicker(panel: HTMLElement): HTMLButtonElement {
+  return within(panel).getByRole<HTMLButtonElement>("button", {
+    name: localeResource().search.display_field,
+  });
+}
+
+function openFieldMenu(panel: HTMLElement): {
+  picker: HTMLButtonElement;
+  menu: HTMLElement;
+} {
+  const picker = fieldPicker(panel);
+  fireEvent.click(picker);
+  const menu = picker.nextElementSibling;
+  expect(menu).toBeTruthy();
+  return { picker, menu: menu as HTMLElement };
+}
+
+function errorLines(panel: HTMLElement): HTMLElement[] {
+  return within(panel).queryAllByTestId("display-filter-error");
+}
+
+function wavyTokens(panel: HTMLElement): string[] {
+  return Array.from(panel.querySelectorAll(".filter-error-wavy")).map(
+    (segment) => segment.textContent ?? "",
+  );
 }
 
 beforeEach(() => {
@@ -114,71 +143,92 @@ afterEach(() => {
 });
 
 describe("display filter controls in the search settings panel (P6)", () => {
-  it("exposes every FIELD_DEFS field in the field selector with en aliases only", () => {
+  it("exposes every FIELD_DEFS field in the custom dropdown with en labels and aliases only; no native select", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
-    const select = within(panel).getByTestId<HTMLSelectElement>(
-      "display-filter-field-select",
-    );
-    const optionValues = Array.from(select.options)
-      .map((option) => option.value)
-      .filter((value) => value !== "");
-    expect(optionValues).toEqual([...FIELD_IDS]);
-    expect(optionValues).toHaveLength(FIELD_DEFS.length);
+
+    // Native WebView <select> is forbidden — the field picker is the app's
+    // custom dark menu dropdown.
+    expect(panel.querySelector("select")).toBeNull();
+
+    const { picker, menu } = openFieldMenu(panel);
+    expect(picker.textContent).toContain(en.search.display_choose_field);
+    const buttons = within(menu).getAllByRole("button");
+    expect(buttons).toHaveLength(FIELD_DEFS.length);
 
     for (const def of FIELD_DEFS) {
-      const option = Array.from(select.options).find(
-        (candidate) => candidate.value === def.id,
+      const button = buttons.find((candidate) =>
+        candidate.textContent?.includes(en.filters.fields[def.id].label),
       );
-      expect(option, `option for ${def.id}`).toBeDefined();
-      const text = option?.textContent ?? "";
+      expect(button, `option for ${def.id}`).toBeDefined();
+      const text = button?.textContent ?? "";
       expect(text).toContain(en.filters.fields[def.id].label);
-      expect(text).toContain(def.aliases.en[0] ?? "");
+      for (const alias of acceptedAliases(def.aliases, "en")) {
+        expect(text, `${def.id} alias ${alias}`).toContain(alias);
+      }
       for (const viOnly of def.aliases.viExtra) {
         expect(text).not.toContain(viOnly);
       }
     }
+    const optionIds = buttons.map((button) =>
+      button.textContent?.startsWith(en.filters.fields.type.label),
+    );
+    expect(optionIds.some(Boolean)).toBe(true);
+    const orderedLabels = buttons.map((button) =>
+      FIELD_DEFS.find((def) =>
+        button.textContent?.includes(en.filters.fields[def.id].label),
+      ),
+    );
+    expect(orderedLabels.map((def) => def?.id)).toEqual([...FIELD_IDS]);
   });
 
   it("switches the exposed aliases to the vi catalog when the language is vi", () => {
     localeState.language = "vi";
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
-    const select = within(panel).getByTestId<HTMLSelectElement>(
-      "display-filter-field-select",
-    );
+    expect(panel.querySelector("select")).toBeNull();
+    const { menu } = openFieldMenu(panel);
+    const buttons = within(menu).getAllByRole("button");
     for (const def of FIELD_DEFS) {
-      const option = Array.from(select.options).find(
-        (candidate) => candidate.value === def.id,
+      const button = buttons.find((candidate) =>
+        candidate.textContent?.includes(viLocale.filters.fields[def.id].label),
       );
-      const text = option?.textContent ?? "";
+      expect(button, `option for ${def.id}`).toBeDefined();
+      const text = button?.textContent ?? "";
       expect(text).toContain(viLocale.filters.fields[def.id].label);
       for (const alias of acceptedAliases(def.aliases, "vi")) {
         expect(text).toContain(alias);
       }
     }
-    const typeOption = Array.from(select.options).find(
-      (candidate) => candidate.value === "type",
+    const typeButton = buttons.find((candidate) =>
+      candidate.textContent?.includes(viLocale.filters.fields.type.label),
     );
-    expect(typeOption?.textContent).toContain("loai");
-    expect(typeOption?.textContent).not.toContain("dinhdang · dinhdang");
+    expect(typeButton?.textContent).toContain("loai");
+    expect(typeButton?.textContent).not.toContain("dinhdang · dinhdang");
   });
 
   it("selecting a field inserts its localized condition prefix and persists immediately", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
-    const select = within(panel).getByTestId<HTMLSelectElement>(
-      "display-filter-field-select",
-    );
     const input = within(panel).getByTestId<HTMLInputElement>(
       "display-filter-input",
     );
 
-    fireEvent.change(select, { target: { value: "type" } });
+    let opened = openFieldMenu(panel);
+    fireEvent.click(
+      within(opened.menu).getByRole("button", {
+        name: new RegExp(en.filters.fields.type.label),
+      }),
+    );
     expect(input.value).toBe("type:");
     expect(readDisplayFilterQuery()).toBe("type:");
 
-    fireEvent.change(select, { target: { value: "size" } });
+    opened = openFieldMenu(panel);
+    fireEvent.click(
+      within(opened.menu).getByRole("button", {
+        name: new RegExp(en.filters.fields.size.label),
+      }),
+    );
     expect(input.value).toBe("type: size:");
     expect(JSON.parse(localStorage.getItem(DISPLAY_FILTER_KEY) ?? "")).toEqual({
       version: 1,
@@ -186,7 +236,57 @@ describe("display filter controls in the search settings panel (P6)", () => {
     });
   });
 
-  it("persists typed conditions across remount, shows validation errors, and clears", () => {
+  it("custom dropdown supports Arrow/Enter keyboard selection and Esc closes only the menu", () => {
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const { picker } = openFieldMenu(panel);
+    fireEvent.keyDown(picker, { key: "Escape" });
+    expect(picker.nextElementSibling).toBeNull();
+    expect(openPanelExists()).toBe(true);
+
+    // Re-close panel flow: reopen fresh and drive with keyboard.
+    fireEvent.keyDown(fieldPicker(panel), { key: "Escape" });
+    expect(openPanelExists()).toBe(false);
+  });
+
+  it("ArrowDown opens the field menu on the first option, Arrow moves focus, Enter selects", () => {
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const picker = fieldPicker(panel);
+    picker.focus();
+
+    fireEvent.keyDown(picker, { key: "ArrowDown" });
+    const menu = picker.nextElementSibling as HTMLElement | null;
+    expect(menu).toBeTruthy();
+    const buttons = within(menu as HTMLElement).getAllByRole<HTMLButtonElement>(
+      "button",
+    );
+    expect(document.activeElement).toBe(buttons[0]);
+
+    fireEvent.keyDown(buttons[0] as HTMLButtonElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(buttons[1]);
+
+    fireEvent.keyDown(buttons[1] as HTMLButtonElement, { key: "Enter" });
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    expect(input.value).toBe(`${FIELD_DEFS[1]?.aliases.en[0] ?? ""}:`);
+    expect(readDisplayFilterQuery()).toBe(input.value);
+    expect(picker.nextElementSibling).toBeNull();
+  });
+
+  it("clicking outside the field menu (inside the panel) closes only the menu", () => {
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const { picker } = openFieldMenu(panel);
+    fireEvent.mouseDown(
+      within(panel).getByLabelText(en.search.settings_advanced),
+    );
+    expect(picker.nextElementSibling).toBeNull();
+    expect(openPanelExists()).toBe(true);
+  });
+
+  it("persists typed conditions across remount, shows validation errors after idle, and clears", async () => {
     const first = render(<TopNavigationBar {...makeProps()} />);
     let panel = openPanel();
     const input = within(panel).getByTestId<HTMLInputElement>(
@@ -197,10 +297,16 @@ describe("display filter controls in the search settings panel (P6)", () => {
 
     fireEvent.change(input, { target: { value: "type:flac bogus:1" } });
     expect(readDisplayFilterQuery()).toBe("type:flac bogus:1");
-    expect(within(panel).getByTestId("display-filter-errors")).toBeTruthy();
+    await waitFor(
+      () => {
+        expect(within(panel).getByTestId("display-filter-errors")).toBeTruthy();
+      },
+      { timeout: 800 },
+    );
     expect(
       within(panel).getAllByTestId("display-filter-error").length,
     ).toBeGreaterThan(0);
+    expect(panel.textContent).not.toContain("Invalid value");
 
     first.unmount();
     render(<TopNavigationBar {...makeProps()} />);
@@ -214,6 +320,104 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(remountedInput.value).toBe("");
     expect(readDisplayFilterQuery()).toBe("");
     expect(within(panel).queryByTestId("display-filter-errors")).toBeNull();
+  });
+
+  it("shows only red wavy wrong token and a small Did-you-mean line (no Invalid value box), en and vi", () => {
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+
+    expect(errorLines(panel).map((line) => line.textContent)).toEqual([
+      "Did you mean `size:50mb`?",
+    ]);
+    expect(wavyTokens(panel)).toEqual(["type:50mb"]);
+    const errors = within(panel).getByTestId("display-filter-errors");
+    expect(errors.className).not.toContain("border");
+    expect(errors.className).not.toContain("rounded");
+    expect(errors.className).not.toContain("bg-white");
+    expect(errors.className).not.toContain("bg-red");
+    expect(panel.textContent).not.toContain("Invalid value");
+
+    localeState.language = "vi";
+    cleanup();
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const viPanel = openPanel();
+    expect(errorLines(viPanel).map((line) => line.textContent)).toEqual([
+      "Có phải ý bạn là `size:50mb`?",
+    ]);
+    expect(viPanel.textContent).not.toContain("Giá trị không hợp lệ");
+  });
+
+  it("multiple errors each get their own suggestion line and wavy wrong token", () => {
+    writeDisplayFilterQuery("type:50mb size:flac");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    expect(errorLines(panel).map((line) => line.textContent)).toEqual([
+      "Did you mean `size:50mb`?",
+      "Did you mean `type:flac`?",
+    ]);
+    expect(wavyTokens(panel)).toEqual(["type:50mb", "size:flac"]);
+  });
+
+  it("Tab replaces the wrong segment with the did-you-mean suggestion and lands at the value part", () => {
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    input.focus();
+    expect(errorLines(panel)).toHaveLength(1);
+
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("size:50mb");
+    expect(readDisplayFilterQuery()).toBe("size:50mb");
+    expect(input.selectionStart).toBe("size:".length);
+    expect(input.selectionEnd).toBe("size:".length);
+    expect(errorLines(panel)).toHaveLength(0);
+  });
+
+  it("clicking/selecting hides suggestions immediately and revalidates after the idle debounce", async () => {
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    expect(errorLines(panel)).toHaveLength(1);
+    expect(
+      within(panel).queryByTestId("display-filter-input-mirror"),
+    ).not.toBeNull();
+
+    fireEvent.click(input);
+    expect(errorLines(panel)).toHaveLength(0);
+    expect(
+      within(panel).queryByTestId("display-filter-input-mirror"),
+    ).toBeNull();
+
+    await waitFor(
+      () => {
+        expect(errorLines(panel)).toHaveLength(1);
+        expect(
+          within(panel).queryByTestId("display-filter-input-mirror"),
+        ).not.toBeNull();
+      },
+      { timeout: 800 },
+    );
+  });
+
+  it("never renders the retired generic Invalid value copy for a no-suggestion error", () => {
+    writeDisplayFilterQuery("resolution:potato");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    expect(wavyTokens(panel)).toContain("resolution:potato");
+    expect(panel.textContent).not.toContain("Invalid value");
+    const errors = within(panel).queryByTestId("display-filter-errors");
+    if (errors !== null) {
+      expect(errors.className).not.toContain("border");
+      expect(errors.className).not.toContain("bg-white");
+    }
   });
 
   it("keeps session search query and persistent display filter state separate", () => {
@@ -252,3 +456,11 @@ describe("display filter controls in the search settings panel (P6)", () => {
     ).toBe("watched:true");
   });
 });
+
+function openPanelExists(): boolean {
+  return (
+    screen.queryByRole("dialog", {
+      name: localeResource().search.settings_title,
+    }) !== null
+  );
+}

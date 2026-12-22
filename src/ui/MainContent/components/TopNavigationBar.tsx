@@ -10,77 +10,21 @@ import {
   SearchModeIcon,
 } from "../../components/SearchModeDropdown";
 import { filterLanguageFromI18n } from "../../../search/filterQuery";
-import type {
-  FilterError,
-  FilterLanguage,
-  FilterSuggestion,
-} from "../../../search/filters";
+import type { FilterLanguage, FilterSuggestion } from "../../../search/filters";
 import { SearchSettingsPanel } from "./SearchSettingsPanel";
 import { useFilterSearchInput } from "./useFilterSearchInput";
+import {
+  buildFilterErrorSegments,
+  formatFilterErrorText,
+} from "./filterErrorDisplay";
 
 const TEMP_MODE_HOLD_MS = 1400;
 const TEMP_MODE_FADE_MS = 150;
-// Owner-approved 2026-12-22: 400px default that shrinks fluidly to 320px on
-// narrow windows and grows to 440px at lg on focus. The reduced-motion variant
-// drops the width transition.
-const SEARCH_INPUT_WIDTH_CLASSES =
-  "w-[clamp(320px,40vw,400px)] lg:focus:w-[440px]";
+// Owner feedback 2026-12-22: rest at the compact pre-P4 width (w-40/sm:w-56)
+// and animate on focus-within to the 400px target (fluid 320px min / 440px at
+// lg). The reduced-motion variant drops the width transition.
 const SEARCH_FIELD_WIDTH_CLASSES =
-  "w-[clamp(320px,40vw,400px)] lg:focus-within:w-[440px]";
-
-interface ErrorSegment {
-  readonly key: string;
-  readonly text: string;
-  readonly error: boolean;
-}
-
-function buildErrorSegments(
-  inputText: string,
-  errors: readonly FilterError[],
-  showErrors: boolean,
-): readonly ErrorSegment[] {
-  if (!showErrors || errors.length === 0) {
-    return inputText === ""
-      ? []
-      : [{ key: "plain", text: inputText, error: false }];
-  }
-  const spans = errors
-    .map((error) => ({
-      start: Math.max(0, Math.min(error.start, inputText.length)),
-      end: Math.max(0, Math.min(error.end, inputText.length)),
-    }))
-    .filter((span) => span.end > span.start)
-    .sort((a, b) => a.start - b.start || a.end - b.end);
-  const segments: ErrorSegment[] = [];
-  let cursor = 0;
-  let index = 0;
-  for (const span of spans) {
-    if (span.start < cursor) continue;
-    if (span.start > cursor) {
-      segments.push({
-        key: `text-${String(index)}`,
-        text: inputText.slice(cursor, span.start),
-        error: false,
-      });
-      index++;
-    }
-    segments.push({
-      key: `error-${String(index)}`,
-      text: inputText.slice(span.start, span.end),
-      error: true,
-    });
-    index++;
-    cursor = span.end;
-  }
-  if (cursor < inputText.length) {
-    segments.push({
-      key: `text-${String(index)}`,
-      text: inputText.slice(cursor),
-      error: false,
-    });
-  }
-  return segments;
-}
+  "w-40 sm:w-56 focus-within:w-[clamp(320px,40vw,400px)] sm:focus-within:w-[clamp(320px,40vw,400px)] lg:focus-within:w-[440px]";
 
 function suggestionMainText(suggestion: FilterSuggestion): string {
   return suggestion.text;
@@ -91,15 +35,6 @@ function formatCompactCount(count: number, language: FilterLanguage): string {
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(count);
-}
-
-function formatErrorLabel(
-  error: FilterError,
-  t: (key: FilterError["i18nKey"]) => string,
-  formatDidYouMean: (suggestion: string) => string,
-): string {
-  if (error.suggestion !== null) return formatDidYouMean(error.suggestion);
-  return t(error.i18nKey);
 }
 
 interface TempSearchMode {
@@ -239,7 +174,7 @@ export function TopNavigationBar({
   const currentModeLabel =
     searchMode === undefined ? "" : t(SEARCH_MODE_LABEL_KEY[searchMode]);
   const settingsLabel = `${t("search.settings_title")}: ${currentModeLabel}`;
-  const errorSegments = buildErrorSegments(
+  const errorSegments = buildFilterErrorSegments(
     filterInput.inputText,
     filterInput.errors,
     filterInput.showErrors,
@@ -248,17 +183,16 @@ export function TopNavigationBar({
   if (filterInput.showErrors) {
     const seen = new Set<string>();
     for (const error of filterInput.errors) {
-      const text = formatErrorLabel(
+      const text = formatFilterErrorText(
         error,
         (key) => t(key),
         filterInput.formatDidYouMean,
       );
-      if (seen.has(text)) continue;
-      seen.add(text);
-      errorLines.push({
-        key: `${error.code}:${String(error.start)}:${text}`,
-        text,
-      });
+      if (text === null) continue;
+      const key = `${error.code}:${String(error.start)}:${text}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      errorLines.push({ key, text });
     }
   }
 
@@ -372,7 +306,8 @@ export function TopNavigationBar({
             aria-controls={filterInput.listboxId}
             aria-activedescendant={filterInput.activeDescendantId}
             data-testid="search-filter-field"
-            className={`${SEARCH_FIELD_WIDTH_CLASSES} relative flex flex-wrap items-center gap-1 rounded-lg border border-transparent bg-gray-100 py-1.5 pr-8 pl-9 text-sm font-medium transition-all focus-within:ring-2 focus-within:ring-brand-primary/50 motion-reduce:transition-none dark:bg-[#1a1b1e]`}
+            onTransitionEnd={filterInput.syncMirror}
+            className={`${SEARCH_FIELD_WIDTH_CLASSES} search-filter-field relative flex flex-nowrap items-center gap-1 rounded-lg border border-transparent bg-gray-100 py-1.5 pr-8 pl-9 text-sm font-medium transition-[width] duration-200 ease-out focus-within:ring-2 focus-within:ring-brand-primary/50 motion-reduce:transition-none dark:bg-[#1a1b1e]`}
           >
             {searchMode !== undefined && onSelectSearchMode !== undefined ? (
               <>
@@ -388,7 +323,7 @@ export function TopNavigationBar({
                     if (!isSettingsOpen) filterInput.dismissSuggestions();
                     setIsSettingsOpen((open) => !open);
                   }}
-                  className="z-10 absolute left-1 top-0.5 flex items-center justify-center w-7 h-7 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
+                  className="z-10 absolute left-1 top-1/2 -translate-y-1/2 flex items-center justify-center w-7 h-7 rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
                 >
                   {tempMode === null ? (
                     <Settings
@@ -444,7 +379,7 @@ export function TopNavigationBar({
               <span
                 key={chip.id}
                 data-testid="search-filter-chip"
-                className="relative z-[2] inline-flex max-w-full min-w-0 shrink-0 items-center gap-0.5 rounded-md bg-brand-primary/10 py-0.5 pr-0.5 pl-2 text-xs font-medium text-brand-text dark:bg-brand-primary/20"
+                className="relative z-[2] inline-flex min-w-0 shrink items-center gap-0.5 rounded-md bg-brand-primary/10 py-0.5 pr-0.5 pl-2 text-xs font-medium text-brand-text dark:bg-brand-primary/20"
               >
                 <button
                   type="button"
@@ -500,7 +435,7 @@ export function TopNavigationBar({
               onClick={filterInput.handleSelect}
               onChange={filterInput.handleChange}
               onScroll={filterInput.syncMirror}
-              className={`${SEARCH_INPUT_WIDTH_CLASSES} search-filter-input relative z-[2] pl-9 pr-3 py-1.5 text-sm font-medium leading-5 bg-gray-100 dark:bg-[#1a1b1e] text-gray-900 dark:text-gray-100 rounded-lg outline-none focus:ring-2 focus:ring-brand-primary/50 border border-transparent focus:border-transparent transition-all motion-reduce:transition-none placeholder:text-gray-400`}
+              className="search-filter-input relative z-[2] h-5 min-w-0 flex-1 bg-transparent p-0 text-sm font-medium leading-5 text-gray-900 outline-none placeholder:text-gray-400 dark:text-gray-100"
             />
             {filterInput.showErrors &&
             filterInput.errors.length > 0 &&
@@ -531,7 +466,7 @@ export function TopNavigationBar({
                 type="button"
                 onClick={filterInput.clearSearch}
                 aria-label={t("common.clear_search")}
-                className="absolute right-1 top-0.5 z-10 rounded-full p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+                className="absolute right-1 top-1/2 z-10 -translate-y-1/2 rounded-full p-1.5 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
               >
                 <X className="h-3.5 w-3.5" />
               </button>

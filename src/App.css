@@ -320,22 +320,25 @@ html.drplay-cursor-hidden * {
   }
 }
 
-/* Search filter field (P5): the field wrapper owns the visible box + width;
-   the real input stays a direct child (DOM/ref compatibility) and flexes
-   beside the chips. Unlayered so these win over the input's Tailwind utility
-   classes, which remain in place for the existing width/token contract tests. */
+/* Search filter field (owner feedback 2026-12-22): the field wrapper owns the
+   single visible frame + width; the real input stays a direct child (DOM/ref
+   compatibility), flexes beside the chips and paints no box/border/ring/caret
+   frame of its own. Unlayered so these win over any layered utilities. */
 .search-filter-field > .search-filter-input {
   flex: 1 1 6rem;
   width: auto;
   min-width: 4.5rem;
   max-width: 100%;
+  height: 1.25rem;
   padding: 0;
   border: 0;
   border-radius: 0;
   background-color: transparent;
   box-shadow: none;
+  outline: none;
 }
-.search-filter-field > .search-filter-input:focus {
+.search-filter-field > .search-filter-input:focus,
+.search-filter-field > .search-filter-input:focus-visible {
   outline: none;
   box-shadow: none;
 }

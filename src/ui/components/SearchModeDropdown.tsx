@@ -42,8 +42,13 @@ export const SEARCH_MODE_LABEL_KEY = {
 // Mode icon. Recursive keeps the pinned Tabler folders artwork (Phase A spec
 // B5); global is lucide Globe; folder-only is the single lucide Folder, so
 // "folder" reads as ONE folder vs the stacked folders of the recursive scope.
-export function SearchModeIcon({ mode }: { mode: SearchMode }) {
-  const className = "w-4 h-4 text-gray-400";
+export function SearchModeIcon({
+  mode,
+  className = "w-4 h-4 text-gray-400",
+}: {
+  mode: SearchMode;
+  className?: string;
+}) {
   switch (mode) {
     case "global":
       return <Globe className={className} aria-hidden="true" />;

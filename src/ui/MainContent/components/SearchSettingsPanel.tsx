@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef } from "react";
-import type { RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
@@ -37,7 +37,8 @@ export function SearchSettingsPanel({
   const translation = useTranslation();
   const { t } = translation;
   const panelRef = useRef<HTMLDivElement>(null);
-  const modeGroupName = useId();
+  const modeRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [fieldMenuOpen, setFieldMenuOpen] = useState(false);
   const filterInputId = useId();
   const filterLanguage = filterLanguageFromI18n(translation);
   const lookup = useMemo(
@@ -57,6 +58,8 @@ export function SearchSettingsPanel({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // A child dropdown owns this Escape press; its own listener closes it.
+      if (fieldMenuOpen) return;
       event.stopPropagation();
       onClose();
       triggerRef.current?.focus();
@@ -65,7 +68,29 @@ export function SearchSettingsPanel({
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [onClose, triggerRef]);
+  }, [fieldMenuOpen, onClose, triggerRef]);
+
+  const handleModeKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      nextIndex = (index + 1) % SEARCH_MODES.length;
+    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      nextIndex = (index - 1 + SEARCH_MODES.length) % SEARCH_MODES.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = SEARCH_MODES.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextMode = SEARCH_MODES[nextIndex];
+    if (nextMode === undefined) return;
+    onSelectSearchMode(nextMode);
+    modeRefs.current[nextIndex]?.focus();
+  };
 
   return (
     <div
@@ -85,32 +110,43 @@ export function SearchSettingsPanel({
           aria-label={t("search.settings_mode")}
           className="flex flex-col gap-0.5"
         >
-          {SEARCH_MODES.map((mode) => {
+          {SEARCH_MODES.map((mode, index) => {
             const selected = searchMode === mode;
             return (
-              <label
+              <button
                 key={mode}
-                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition-colors ${
+                ref={(element) => {
+                  modeRefs.current[index] = element;
+                }}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                tabIndex={selected ? 0 : -1}
+                data-mode={mode}
+                onClick={() => {
+                  onSelectSearchMode(mode);
+                }}
+                onKeyDown={(event) => {
+                  handleModeKeyDown(event, index);
+                }}
+                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg cursor-pointer transition-colors text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40 ${
                   selected
                     ? "bg-brand-primary/10 text-brand-text font-medium"
                     : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700/50"
                 }`}
               >
-                <input
-                  type="radio"
-                  name={modeGroupName}
-                  value={mode}
-                  checked={selected}
-                  onChange={() => {
-                    onSelectSearchMode(mode);
-                  }}
-                  className="w-3.5 h-3.5 accent-brand-primary"
+                <SearchModeIcon
+                  mode={mode}
+                  className={
+                    selected
+                      ? "w-4 h-4 text-brand-text"
+                      : "w-4 h-4 text-gray-400"
+                  }
                 />
-                <SearchModeIcon mode={mode} />
                 <span className="truncate">
                   {t(SEARCH_MODE_LABEL_KEY[mode])}
                 </span>
-              </label>
+              </button>
             );
           })}
         </div>
@@ -153,9 +189,10 @@ export function SearchSettingsPanel({
         <h3 className={SETTINGS_GROUP_TITLE_CLASS}>
           {t("search.settings_display")}
         </h3>
-        <div data-testid="search-settings-display-slot">
-          <DisplayFilterControls language={filterLanguage} />
-        </div>
+        <DisplayFilterControls
+          language={filterLanguage}
+          onMenuOpenChange={setFieldMenuOpen}
+        />
       </div>
 
       <div data-testid="search-settings-lookup" className="flex flex-col gap-2">

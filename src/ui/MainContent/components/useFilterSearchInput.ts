@@ -18,6 +18,7 @@ import {
   getSuggestions,
   removeChip,
 } from "../../../search/filters";
+import { templateText } from "./filterErrorDisplay";
 import {
   applyErrorSuggestion,
   commitEditorInput,
@@ -87,17 +88,6 @@ export interface FilterSearchInputController {
   readonly clearSearch: () => void;
   readonly formatRemoveLabel: (chipText: string) => string;
   readonly formatDidYouMean: (suggestion: string) => string;
-}
-
-function templateText(
-  template: string,
-  values: Readonly<Record<string, string>>,
-): string {
-  let out = template;
-  for (const [key, value] of Object.entries(values)) {
-    out = out.split(`{{${key}}}`).join(value);
-  }
-  return out;
 }
 
 export function useFilterSearchInput({

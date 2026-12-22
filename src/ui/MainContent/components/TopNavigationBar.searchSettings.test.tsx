@@ -104,7 +104,32 @@ afterEach(() => {
 });
 
 describe("Search settings panel sections (P4)", () => {
-  it("renders mode radios, advanced filter input, isolated display slot and filter lookup", () => {
+  it("DISPLAY heading is directly followed by the real display-filter controls inside the scrollable panel", () => {
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+
+    const section = within(panel).getByTestId(
+      "search-settings-display-section",
+    );
+    const heading = within(section).getByText(en.search.settings_display);
+    expect(heading.tagName).toBe("H3");
+    // No empty "DISPLAY" heading: the controls are the heading's next sibling.
+    const controls = heading.nextElementSibling;
+    expect(controls?.getAttribute("data-testid")).toBe(
+      "search-settings-display-controls",
+    );
+    expect(
+      controls?.querySelector('[data-testid="display-filter-input"]'),
+    ).not.toBeNull();
+    expect(
+      controls?.querySelector('[data-testid="search-settings-display-slot"]'),
+    ).toBeNull();
+    // Panel scrolls so the display section stays reachable.
+    expect(panel.className).toContain("overflow-y-auto");
+    expect(panel.className).toContain("max-h-[80vh]");
+  });
+
+  it("renders mode radios, advanced filter input, display controls and filter lookup", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
 
@@ -119,12 +144,11 @@ describe("Search settings panel sections (P4)", () => {
     expect(within(panel).getByText(en.search.settings_display)).toBeTruthy();
     expect(within(panel).getByText(en.search.settings_lookup)).toBeTruthy();
 
-    const displaySlot = within(panel).getByTestId(
-      "search-settings-display-slot",
+    const displayControls = within(panel).getByTestId(
+      "search-settings-display-controls",
     );
-    // P6 fills the slot with the persistent display-filter controls.
     expect(
-      displaySlot.querySelector('[data-testid="display-filter-input"]'),
+      displayControls.querySelector('[data-testid="display-filter-input"]'),
     ).not.toBeNull();
     expect(within(panel).getByTestId("search-settings-lookup")).toBeTruthy();
   });

@@ -452,6 +452,15 @@ describe("Search filter box errors and did-you-mean (P5)", () => {
     );
   });
 
+  it("never renders the retired generic Invalid value copy in the search box either", () => {
+    render(<StatefulBar initialQuery="resolution:potato " />);
+    expect(document.body.textContent).not.toContain("Invalid value");
+    const wavy = Array.from(
+      document.querySelectorAll(".filter-error-wavy"),
+    ).map((segment) => segment.textContent);
+    expect(wavy).toContain("resolution:potato");
+  });
+
   it("keeps valid conditions and free text working while showing invalid-condition guidance", () => {
     render(<StatefulBar initialQuery="type:flac alpha type:50mb " />);
     expect(filterChipButtons().map((chip) => chip.textContent)).toEqual([
