@@ -11,20 +11,11 @@
  * the primary error-kind source — see classifyEndFileError).
  */
 
-import { normalizeDriveResourceKey } from "../../utils/driveTypes";
-import type { Track } from "../../types";
-import {
-  isTelegramTrack,
-  parseTelegramTrackId,
-  telegramStreamExtension,
-} from "../../utils/telegram";
 import {
   MPV_END_FILE_REASONS,
   MPV_EVENTS,
   MPV_PROPERTIES,
-  PROXY_ORIGIN,
   STALL_QUERY_TIMEOUT_MS,
-  STREAM_PATH,
 } from "./constants";
 import type { MpvRange } from "./payload";
 import {
@@ -91,6 +82,11 @@ export {
 export type { MpvRange } from "./payload";
 export type { EndFileErrorKind } from "./endFileError";
 export { classifyEndFileError } from "./endFileError";
+export {
+  buildProxyStreamUrl,
+  buildTelegramProxyStreamUrl,
+  buildTrackProxyStreamUrl,
+} from "./streamUrl";
 
 /** Shared throttle-clock shape for the engine (one literal, no drift). */
 export function freshThrottleClocks(): {
@@ -98,59 +94,6 @@ export function freshThrottleClocks(): {
   lastProgressEmit: { last: number };
 } {
   return { lastTimeUpdate: { last: 0 }, lastProgressEmit: { last: 0 } };
-}
-
-/** Single source of truth for a track's local stream-proxy URL.
- *
- * The path is `/stream/{capability}/{trackId}`: `capability` is the random
- * per-process segment `stream_proxy_start` returns. It must match the Rust
- * side's `stream_url` construction and is what authorizes the request — the
- * port alone is not a secret. */
-export function buildProxyStreamUrl(
-  trackId: string,
-  port: number,
-  capability: string,
-  resourceKey?: string,
-): string {
-  const base = `${PROXY_ORIGIN}:${String(port)}${STREAM_PATH}${capability}/${trackId}`;
-  const key = normalizeDriveResourceKey(resourceKey);
-  return key === undefined
-    ? base
-    : `${base}?resourceKey=${encodeURIComponent(key)}`;
-}
-
-/** Telegram stream route: `/stream/{capability}/tg/{peerId}/{messageId}`. */
-export function buildTelegramProxyStreamUrl(
-  peerId: string,
-  messageId: number,
-  port: number,
-  capability: string,
-  originalName?: string,
-): string {
-  const base = `${PROXY_ORIGIN}:${String(port)}${STREAM_PATH}${capability}/tg/${peerId}/${String(messageId)}`;
-  const ext = telegramStreamExtension(originalName);
-  return ext === undefined ? base : `${base}?ext=${ext}`;
-}
-
-/** Source-aware local stream URL: Telegram uses the tg route, Drive keeps `/stream/{cap}/{id}`. */
-export function buildTrackProxyStreamUrl(
-  track: Pick<Track, "id" | "originalName" | "resourceKey" | "source">,
-  port: number,
-  capability: string,
-): string {
-  if (isTelegramTrack(track)) {
-    const target = parseTelegramTrackId(track.id);
-    if (target !== null) {
-      return buildTelegramProxyStreamUrl(
-        target.peerId,
-        target.messageId,
-        port,
-        capability,
-        track.originalName,
-      );
-    }
-  }
-  return buildProxyStreamUrl(track.id, port, capability, track.resourceKey);
 }
 
 /** Bound one promisified mpv IPC call to `timeoutMs` (default:
