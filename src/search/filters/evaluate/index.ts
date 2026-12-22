@@ -1,22 +1,17 @@
 import { parseFilter } from "../parser";
 import type {
-  AppliedCondition,
   CompiledFilter,
-  ContainCondition,
   EvaluationOptions,
   FilterEvaluationResult,
   FilterFieldId,
   FilterSetResult,
   FilterableItem,
-  MissingCondition,
   ParsedFilter,
   ParseOptions,
-  TextCondition,
 } from "../types";
-import { isFieldMissing, isFieldUnknown } from "./fieldChecks";
-import { evaluateField } from "./fieldMatching";
-import { normalizedString } from "./itemReaders";
-import { fromBool, triAnd, triNot } from "./tri";
+import { evaluateCondition } from "./conditions";
+import { isFieldUnknown } from "./fieldChecks";
+import { triAnd } from "./tri";
 import type { Tri } from "./tri";
 
 export function isFilterFieldUnknown(
@@ -25,60 +20,6 @@ export function isFilterFieldUnknown(
   nowMs: number = Date.now(),
 ): boolean {
   return isFieldUnknown(item, field, nowMs);
-}
-
-function searchableTexts(item: FilterableItem): string[] {
-  const texts: string[] = [];
-  for (const raw of [item.name, item.title, item.artist, item.album]) {
-    const normalized = normalizedString(raw);
-    if (normalized !== null) texts.push(normalized);
-  }
-  return texts;
-}
-
-function evaluateTextCondition(
-  condition: TextCondition,
-  item: FilterableItem,
-): Tri {
-  const texts = searchableTexts(item);
-  if (texts.length === 0) return "unknown";
-  return fromBool(texts.some((text) => text.includes(condition.text)));
-}
-
-function evaluateContainCondition(
-  condition: ContainCondition,
-  item: FilterableItem,
-): Tri {
-  const texts = searchableTexts(item);
-  if (texts.length === 0) return "unknown";
-  const base = fromBool(texts.some((text) => text.includes(condition.text)));
-  return condition.negated ? triNot(base) : base;
-}
-
-function evaluateMissingCondition(
-  condition: MissingCondition,
-  item: FilterableItem,
-  nowMs: number,
-): Tri {
-  const base = fromBool(isFieldMissing(item, condition.field, nowMs));
-  return condition.negated ? triNot(base) : base;
-}
-
-function evaluateCondition(
-  condition: AppliedCondition,
-  item: FilterableItem,
-  nowMs: number,
-): Tri {
-  switch (condition.type) {
-    case "text":
-      return evaluateTextCondition(condition, item);
-    case "contain":
-      return evaluateContainCondition(condition, item);
-    case "missing":
-      return evaluateMissingCondition(condition, item, nowMs);
-    case "field":
-      return evaluateField(condition, item, nowMs);
-  }
 }
 
 export function compileFilter(parsed: ParsedFilter): CompiledFilter {
