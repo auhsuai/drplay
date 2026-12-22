@@ -78,6 +78,8 @@ export function PremiumCard({
     // that made metadata loads minutes-long). Fetch only for cards that stay
     // mounted 150ms — mirrors SongCard's debounce.
     debounceMs: TRACK_METADATA_DEBOUNCE_MS,
+    // Premium cards render a large square cover: full variant.
+    coverVariant: "full",
     imgRef,
     onMetadata,
     onError,

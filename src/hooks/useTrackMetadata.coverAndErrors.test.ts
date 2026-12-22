@@ -5,7 +5,14 @@ import type { RefObject } from "react";
 import { useTrackMetadata } from "./useTrackMetadata";
 import type { CachedMetadata } from "../utils/metadata";
 import { hasCachedRow } from "../utils/metadata/cache";
-import { mockedFetch, mockedBuildCover, mockedRevokeBlob, makeMetadata, flushMicrotasks, renderTrackMetadata } from "./useTrackMetadata.testUtils";
+import {
+  mockedFetch,
+  mockedBuildCover,
+  mockedRevokeBlob,
+  makeMetadata,
+  flushMicrotasks,
+  renderTrackMetadata,
+} from "./useTrackMetadata.testUtils";
 
 vi.mock("../utils/metadata", () => ({
   getTrackMetadata: vi.fn(),
@@ -15,12 +22,19 @@ vi.mock("../utils/metadata", () => ({
 // deferUntilPlayback, so the probe is never reached — but the partial mock
 // keeps the suite off Dexie entirely (an accidental probe would otherwise run a
 // real IndexedDB query in jsdom instead of failing loudly here).
-const { hasCachedRowMock } = vi.hoisted(() => ({ hasCachedRowMock: vi.fn() }));
+const { hasCachedRowMock, rehydrateFullPictureMock } = vi.hoisted(() => ({
+  hasCachedRowMock: vi.fn(),
+  rehydrateFullPictureMock: vi.fn(),
+}));
 
 vi.mock("../utils/metadata/cache", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("../utils/metadata/cache")>();
-  return { ...actual, hasCachedRow: hasCachedRowMock };
+  return {
+    ...actual,
+    hasCachedRow: hasCachedRowMock,
+    rehydrateFullPictureFromIdb: rehydrateFullPictureMock,
+  };
 });
 
 vi.mock("../utils/coverStore", () => ({
@@ -38,6 +52,8 @@ beforeEach(() => {
   // Default: no persisted row (see the partial mock above).
   vi.mocked(hasCachedRow).mockReset();
   vi.mocked(hasCachedRow).mockResolvedValue(false);
+  rehydrateFullPictureMock.mockReset();
+  rehydrateFullPictureMock.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -321,5 +337,235 @@ describe("useTrackMetadata img cleanup", () => {
     });
     unmount();
     expect(onCleanup).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useTrackMetadata per-surface cover variant", () => {
+  const thumb = new Uint8Array([1]);
+  const full = new Uint8Array([1, 2, 3]);
+
+  it("thumb surface prefers pictureData + pictureFormat even when full exists", async () => {
+    mockedFetch.mockResolvedValue(
+      makeMetadata({
+        pictureData: thumb,
+        pictureDataFull: full,
+        pictureFormat: "image/jpeg",
+        pictureFullFormat: "image/png",
+      }),
+    );
+    const { result } = renderTrackMetadata({ coverVariant: "thumb" });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe("blob:mock-cover");
+    });
+    expect(mockedBuildCover).toHaveBeenCalledWith(thumb, "image/jpeg");
+    expect(rehydrateFullPictureMock).not.toHaveBeenCalled();
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("thumb surface falls back to the full bytes and full format when thumb is absent", async () => {
+    mockedFetch.mockResolvedValue(
+      makeMetadata({
+        pictureData: null,
+        pictureDataFull: full,
+        pictureFormat: "image/jpeg",
+        pictureFullFormat: "image/webp",
+      }),
+    );
+    const { result } = renderTrackMetadata({ coverVariant: "thumb" });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe("blob:mock-cover");
+    });
+    expect(mockedBuildCover).toHaveBeenCalledWith(full, "image/webp");
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("full surface falls back to the thumb format when pictureFullFormat is absent", async () => {
+    mockedFetch.mockResolvedValue(
+      makeMetadata({
+        pictureData: null,
+        pictureDataFull: full,
+        pictureFormat: "image/jpeg",
+      }),
+    );
+    const { result } = renderTrackMetadata({ coverVariant: "full" });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe("blob:mock-cover");
+    });
+    expect(mockedBuildCover).toHaveBeenCalledWith(full, "image/jpeg");
+  });
+
+  it("full surface rehydrates an evicted full from IDB instead of refetching", async () => {
+    mockedFetch.mockResolvedValue(
+      makeMetadata({
+        pictureData: thumb,
+        pictureDataFull: null,
+        pictureFormat: "image/jpeg",
+        pictureFullFormat: "image/png",
+      }),
+    );
+    rehydrateFullPictureMock.mockResolvedValue(full);
+    const { result, onMetadata } = renderTrackMetadata({
+      coverVariant: "full",
+    });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe("blob:mock-cover");
+    });
+    expect(rehydrateFullPictureMock).toHaveBeenCalledTimes(1);
+    expect(rehydrateFullPictureMock).toHaveBeenCalledWith(
+      "file-1",
+      expect.objectContaining({ size: 1024 }),
+    );
+    expect(mockedBuildCover).toHaveBeenCalledWith(full, "image/png");
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+    expect(onMetadata.mock.calls[0]?.[0]).toMatchObject({
+      pictureDataFull: full,
+    });
+  });
+
+  it("full surface with thumb-only metadata triggers exactly one forced refetch", async () => {
+    mockedFetch
+      .mockResolvedValueOnce(
+        makeMetadata({
+          pictureData: thumb,
+          pictureDataFull: null,
+          pictureFormat: "image/jpeg",
+          pictureFullFormat: "image/png",
+        }),
+      )
+      .mockResolvedValue(
+        makeMetadata({
+          pictureData: thumb,
+          pictureDataFull: full,
+          pictureFormat: "image/jpeg",
+          pictureFullFormat: "image/png",
+        }),
+      );
+    const { result } = renderTrackMetadata({ coverVariant: "full" });
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe("blob:mock-cover");
+    });
+    expect(mockedFetch.mock.calls[0]?.[5]).toBe(false);
+    expect(mockedFetch.mock.calls[1]?.[5]).toBe(true);
+    expect(mockedBuildCover).toHaveBeenCalledWith(full, "image/png");
+  });
+
+  it("full surface does not loop when the forced refetch still returns thumb-only", async () => {
+    mockedFetch.mockResolvedValue(
+      makeMetadata({
+        pictureData: thumb,
+        pictureDataFull: null,
+        pictureFormat: "image/jpeg",
+      }),
+    );
+    const { result } = renderTrackMetadata({ coverVariant: "full" });
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe("blob:mock-cover");
+    });
+    await flushMicrotasks();
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+    expect(mockedFetch.mock.calls[0]?.[5]).toBe(false);
+    expect(mockedFetch.mock.calls[1]?.[5]).toBe(true);
+    expect(mockedBuildCover).toHaveBeenCalledWith(thumb, "image/jpeg");
+  });
+
+  it("full surface with no cover bytes never rehydrates or refetches", async () => {
+    mockedFetch.mockResolvedValue(
+      makeMetadata({ pictureData: null, pictureDataFull: null }),
+    );
+    const { result, onMetadata } = renderTrackMetadata({
+      coverVariant: "full",
+    });
+    await waitFor(() => {
+      expect(onMetadata).toHaveBeenCalledTimes(1);
+    });
+    await flushMicrotasks();
+    expect(rehydrateFullPictureMock).not.toHaveBeenCalled();
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+    expect(result.current.coverUrl).toBeNull();
+  });
+
+  it("thumb surface never rehydrates or force-refetches thumb-only metadata", async () => {
+    mockedFetch.mockResolvedValue(
+      makeMetadata({
+        pictureData: thumb,
+        pictureDataFull: null,
+        pictureFormat: "image/jpeg",
+      }),
+    );
+    const { result } = renderTrackMetadata({ coverVariant: "thumb" });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe("blob:mock-cover");
+    });
+    await flushMicrotasks();
+    expect(rehydrateFullPictureMock).not.toHaveBeenCalled();
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("full surface skips the forced refetch while offline and falls back to the thumb", async () => {
+    const originalOnLine = navigator.onLine;
+    Object.defineProperty(navigator, "onLine", {
+      configurable: true,
+      value: false,
+    });
+    try {
+      mockedFetch.mockResolvedValue(
+        makeMetadata({
+          pictureData: thumb,
+          pictureDataFull: null,
+          pictureFormat: "image/jpeg",
+        }),
+      );
+      const { result } = renderTrackMetadata({ coverVariant: "full" });
+      await waitFor(() => {
+        expect(result.current.coverUrl).toBe("blob:mock-cover");
+      });
+      await flushMicrotasks();
+      expect(mockedFetch).toHaveBeenCalledTimes(1);
+      expect(mockedBuildCover).toHaveBeenCalledWith(thumb, "image/jpeg");
+    } finally {
+      Object.defineProperty(navigator, "onLine", {
+        configurable: true,
+        value: originalOnLine,
+      });
+    }
+  });
+
+  it("resets the one-shot refetch guard when the fileId changes", async () => {
+    mockedFetch.mockResolvedValue(
+      makeMetadata({
+        pictureData: thumb,
+        pictureDataFull: null,
+        pictureFormat: "image/jpeg",
+      }),
+    );
+    const onMetadata = vi.fn();
+    const onError = vi.fn();
+    const { rerender } = renderHook(
+      ({ fileId }: { fileId: string }) =>
+        useTrackMetadata({
+          fileId,
+          token: "tok",
+          coverVariant: "full",
+          onMetadata,
+          onError,
+        }),
+      { initialProps: { fileId: "file-1" } },
+    );
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(2);
+    });
+    rerender({ fileId: "file-2" });
+    await waitFor(() => {
+      expect(mockedFetch).toHaveBeenCalledTimes(4);
+    });
+    expect(mockedFetch.mock.calls[1]?.[5]).toBe(true);
+    expect(mockedFetch.mock.calls[2]?.[5]).toBe(false);
+    expect(mockedFetch.mock.calls[3]?.[5]).toBe(true);
   });
 });

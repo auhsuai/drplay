@@ -326,11 +326,11 @@ describe("lruKeys + cache invalidation hardening", () => {
 
     memoryStore.set(metadataRowKey("corrupt-data"), {
       key: metadataRowKey("corrupt-data"),
-      entry: { version: 2, data: {}, ts: Date.now() },
+      entry: { version: 3, data: {}, ts: Date.now() },
     });
     memoryStore.set(metadataRowKey("corrupt-str"), {
       key: metadataRowKey("corrupt-str"),
-      entry: { version: 2, data: "garbage", ts: Date.now() },
+      entry: { version: 3, data: "garbage", ts: Date.now() },
     });
 
     expect(await getCacheEntry(metadataRowKey("corrupt-data"))).toBeUndefined();
@@ -345,7 +345,7 @@ describe("lruKeys + cache invalidation hardening", () => {
     memoryStore.set(metadataRowKey("bad-full-type"), {
       key: metadataRowKey("bad-full-type"),
       entry: {
-        version: 2,
+        version: 3,
         data: makeRealEntry({
           pictureDataFull: { byteLength: "nope" } as unknown as Uint8Array,
         }),
@@ -355,7 +355,7 @@ describe("lruKeys + cache invalidation hardening", () => {
     memoryStore.set(metadataRowKey("bad-full-empty"), {
       key: metadataRowKey("bad-full-empty"),
       entry: {
-        version: 2,
+        version: 3,
         data: makeRealEntry({ pictureDataFull: new Uint8Array(0) }),
         ts: Date.now(),
       },
@@ -364,7 +364,7 @@ describe("lruKeys + cache invalidation hardening", () => {
     memoryStore.set(metadataRowKey("good-full"), {
       key: metadataRowKey("good-full"),
       entry: {
-        version: 2,
+        version: 3,
         data: makeRealEntry({ pictureDataFull: new Uint8Array([1, 2, 3]) }),
         ts: Date.now(),
       },
@@ -433,7 +433,7 @@ describe("setCache score polarity guard (real vs placeholder)", () => {
     // parse (v8) must win — raw-v comparison (9 > 8) would skip forever.
     memoryStore.set(metadataRowKey("polarity-a"), {
       key: metadataRowKey("polarity-a"),
-      entry: { version: 2, data: makeEntry(), ts: Date.now() },
+      entry: { version: 3, data: makeEntry(), ts: Date.now() },
     });
 
     cacheTrackMetadata(
@@ -454,7 +454,7 @@ describe("setCache score polarity guard (real vs placeholder)", () => {
     memoryStore.set(metadataRowKey("polarity-b"), {
       key: metadataRowKey("polarity-b"),
       entry: {
-        version: 2,
+        version: 3,
         data: makeRealEntry({ title: "Real B" }),
         ts: Date.now(),
       },
@@ -495,11 +495,11 @@ describe("account-boundary persisted wipe (wipePersistedMetadataCache)", () => {
     // 1) IDB rows of metadataCache (no userEmail column — shared across users),
     memoryStore.set(metadataRowKey("user-a-song"), {
       key: metadataRowKey("user-a-song"),
-      entry: { version: 2, data: makeEntry(), ts: Date.now() },
+      entry: { version: 3, data: makeEntry(), ts: Date.now() },
     });
     memoryStore.set(metadataRowKey("user-a-other"), {
       key: metadataRowKey("user-a-other"),
-      entry: { version: 2, data: makeRealEntry(), ts: Date.now() },
+      entry: { version: 3, data: makeRealEntry(), ts: Date.now() },
     });
     // 2) the persisted localStorage LRU list,
     localStorage.setItem(
@@ -534,11 +534,11 @@ describe("account-boundary persisted wipe (wipePersistedMetadataCache)", () => {
     const bKey = metadataRowKeyFor("b@example.com", "song-1");
     memoryStore.set(aKey, {
       key: aKey,
-      entry: { version: 2, data: makeEntry(), ts: Date.now() },
+      entry: { version: 3, data: makeEntry(), ts: Date.now() },
     });
     memoryStore.set(bKey, {
       key: bKey,
-      entry: { version: 2, data: makeEntry(), ts: Date.now() },
+      entry: { version: 3, data: makeEntry(), ts: Date.now() },
     });
     localStorage.setItem(METADATA_LRU_KEY, JSON.stringify([aKey, bKey]));
 
@@ -558,7 +558,7 @@ describe("account-boundary persisted wipe (wipePersistedMetadataCache)", () => {
 
     memoryStore.set(metadataRowKey("survivor"), {
       key: metadataRowKey("survivor"),
-      entry: { version: 2, data: makeEntry(), ts: Date.now() },
+      entry: { version: 3, data: makeEntry(), ts: Date.now() },
     });
 
     clearAllMetadataCache();

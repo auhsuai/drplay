@@ -1,12 +1,25 @@
 import { expect, describe, it, vi, beforeEach, afterEach } from "vitest";
 import type { CachedMetadata } from "./metadata";
 import type { MetadataCacheRow } from "../db/db";
-import { cacheTrackMetadata, clearAllMetadataCache, V_PLACEHOLDER } from "./metadata";
+import {
+  cacheTrackMetadata,
+  clearAllMetadataCache,
+  V_PLACEHOLDER,
+} from "./metadata";
 import { REAL_METADATA_VERSION } from "./metadata/constants";
 import { metadataRowKey } from "./metadata/cacheKeys";
 import { captureError } from "./errorLog";
 
-import { memoryStore, makeRealEntry, putCacheRow, buildMp3Fixture, buildM4aFaststart, buildM4aNonFaststart, makeFetchMock, makeRangeIgnoredFetchMock } from "./metadata.testUtils";
+import {
+  memoryStore,
+  makeRealEntry,
+  putCacheRow,
+  buildMp3Fixture,
+  buildM4aFaststart,
+  buildM4aNonFaststart,
+  makeFetchMock,
+  makeRangeIgnoredFetchMock,
+} from "./metadata.testUtils";
 const { filesUpdate, postCoverToCacheMock } = vi.hoisted(() => ({
   filesUpdate: vi.fn(() => 1),
   postCoverToCacheMock: vi.fn(() => Promise.resolve()),
@@ -150,7 +163,7 @@ describe("getTrackMetadata real metadata fetch", () => {
     const row = memoryStore.get(metadataRowKey("mp3-id"));
     expect(row).toBeDefined();
     const data = row?.entry as { version: number; data: CachedMetadata };
-    expect(data.version).toBe(2);
+    expect(data.version).toBe(3);
     expect(data.data.v).toBe(8);
     expect(data.data.title).toBe("Song Title");
   });

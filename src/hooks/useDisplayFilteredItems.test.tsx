@@ -58,7 +58,7 @@ async function seedLibrary(): Promise<void> {
   await db.metadataCache.put({
     key: metadataRowKey("song.flac"),
     entry: {
-      version: 2,
+      version: 3,
       data: {
         title: "Real Song",
         artist: "Artist A",
@@ -211,7 +211,7 @@ describe("display filter applied to Drive browsing", () => {
     await db.metadataCache.put({
       key: metadataRowKey("live.flac"),
       entry: {
-        version: 2,
+        version: 3,
         ts: Date.now(),
         data: {
           title: "Live",

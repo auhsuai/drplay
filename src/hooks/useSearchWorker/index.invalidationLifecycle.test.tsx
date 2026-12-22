@@ -67,7 +67,7 @@ describe("useSearchWorker", () => {
     await db.metadataCache.put({
       key: metadataRowKey("f-meta"),
       entry: {
-        version: 2,
+        version: 3,
         data: {
           title: "New Title",
           artist: "Some Artist",
@@ -111,7 +111,7 @@ describe("useSearchWorker", () => {
     await db.metadataCache.put({
       key: metadataRowKey("f-codec"),
       entry: {
-        version: 2,
+        version: 3,
         data: {
           title: "Clip",
           artist: "Artist",
@@ -142,7 +142,7 @@ describe("useSearchWorker", () => {
     await db.metadataCache.put({
       key: metadataRowKey("f-del"),
       entry: {
-        version: 2,
+        version: 3,
         data: {
           title: "Zed Title",
           artist: null as unknown as string,
@@ -191,7 +191,7 @@ describe("useSearchWorker", () => {
       await db.metadataCache.put({
         key: metadataRowKey("f-c"),
         entry: {
-          version: 2,
+          version: 3,
           data: {
             title: `Coalesce Title v${String(i)}`,
             artist: null as unknown as string,

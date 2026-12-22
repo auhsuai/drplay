@@ -75,7 +75,7 @@ function seedRealMetadata(id: string, title: string, artist: string) {
   return db.metadataCache.put({
     key: metadataRowKey(id),
     entry: {
-      version: 2,
+      version: 3,
       data: {
         title,
         artist,
@@ -281,7 +281,7 @@ describe("useDriveExplorer global search", () => {
     await db.metadataCache.put({
       key: metadataRowKey("f3"),
       entry: {
-        version: 2,
+        version: 3,
         data: {
           title: "02 - xyz",
           artist: "Unknown Artist",

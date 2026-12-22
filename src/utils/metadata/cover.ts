@@ -19,7 +19,7 @@ import type { CachedMetadata } from "./types";
 /**
  * 3b. Cover: compress the embedded picture with ONE decode into two variants —
  * a persisted thumb (≤256px) and a full variant (≤2000px; memory LRU +
- * IDB-persisted when JPEG). A failing picture NEVER drops the text entry —
+ * IDB-persisted up to FULL_PERSIST_MAX_BYTES, any format). A failing picture NEVER drops the text entry —
  * every branch below warns and skips, leaving entry v:8 fully populated.
  * Mutates `entry` (pictureData / pictureFormat / pictureDataFull) exactly as
  * the original inline block did.

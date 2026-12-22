@@ -111,7 +111,7 @@ describe("Phase 8 metadata cache identity (ID + size/md5/modified)", () => {
     expect(r1.enrichmentVersion).toBe(1);
     const row = memoryStore.get(metadataRowKey("id-hit"));
     expect(row?.entry).toMatchObject({
-      version: 2,
+      version: 3,
       data: { md5Checksum: "abcdef", modifiedTime: MODIFIED_A },
     });
 

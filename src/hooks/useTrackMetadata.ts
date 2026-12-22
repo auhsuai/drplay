@@ -9,7 +9,11 @@ import {
 import { getTrackMetadata } from "../utils/metadata";
 import { identityFromFile } from "../utils/metadata/identity";
 import { subscribeMetadataFetchEnabled } from "../utils/metadata/settings";
-import { hasCachedRow, metadataCache } from "../utils/metadata/cache";
+import {
+  hasCachedRow,
+  metadataCache,
+  rehydrateFullPictureFromIdb,
+} from "../utils/metadata/cache";
 import type { CachedMetadata, MetadataFetchPriority } from "../utils/metadata";
 import { METADATA_NETWORK_COOLDOWN_MS } from "../utils/metadata/constants";
 import { buildCoverBlobUrl, revokeCoverBlobUrl } from "../utils/coverStore";
@@ -28,6 +32,51 @@ export const TRACK_METADATA_DEBOUNCE_MS = 150;
 export const METADATA_AUTO_RETRY_DELAY_MS =
   METADATA_NETWORK_COOLDOWN_MS + 1_000;
 export const METADATA_MAX_AUTO_RETRIES = 2;
+
+export type CoverVariant = "thumb" | "full";
+
+export interface CoverSelection {
+  bytes: Uint8Array;
+  format: string | undefined;
+}
+
+/**
+ * Picks the cover bytes + matching MIME for the surface: list rows render a
+ * ≤48px tile (thumb), large surfaces (NowPlaying / PremiumCard) need the full
+ * resolution. Each variant falls back to the other when its own bytes are
+ * missing, and the MIME always follows the bytes actually chosen.
+ */
+export function selectCoverVariant(
+  metadata: Pick<
+    CachedMetadata,
+    "pictureData" | "pictureDataFull" | "pictureFormat" | "pictureFullFormat"
+  >,
+  variant: CoverVariant,
+): CoverSelection | null {
+  const fullFormat = metadata.pictureFullFormat ?? metadata.pictureFormat;
+  if (variant === "thumb") {
+    if (metadata.pictureData) {
+      return { bytes: metadata.pictureData, format: metadata.pictureFormat };
+    }
+    if (metadata.pictureDataFull) {
+      return { bytes: metadata.pictureDataFull, format: fullFormat };
+    }
+    return null;
+  }
+  if (metadata.pictureDataFull) {
+    return { bytes: metadata.pictureDataFull, format: fullFormat };
+  }
+  if (metadata.pictureData) {
+    return { bytes: metadata.pictureData, format: metadata.pictureFormat };
+  }
+  return null;
+}
+
+function isBrowserOffline(): boolean {
+  const onLine: boolean | undefined =
+    typeof navigator === "undefined" ? undefined : navigator.onLine;
+  return onLine === false;
+}
 
 export interface TrackMetadataOptions {
   fileId: string | null | undefined;
@@ -69,6 +118,14 @@ export interface TrackMetadataOptions {
   priority?: MetadataFetchPriority;
   /** Extra dependency: re-fetch when it changes (consumer-specific values the fetch args cannot express). */
   refreshKey?: unknown;
+  /**
+   * Which cover variant this surface renders (default "full").
+   * "thumb" (list rows / player bar / queue): prefer pictureData, fall back to
+   * pictureDataFull. "full" (NowPlaying / PremiumCard): prefer pictureDataFull,
+   * rehydrate it from IDB after an LRU eviction, and force one refetch when
+   * only the thumb is cached; fall back to the thumb when that fails.
+   */
+  coverVariant?: CoverVariant;
   /** The <img> the cover renders into; its src is cleared on cleanup. Captured at setup so the cleanup never reads the (possibly stale) ref (react-hooks/exhaustive-deps ref-cleanup rule). */
   imgRef?: RefObject<HTMLImageElement | null>;
   /**
@@ -110,6 +167,7 @@ export function useTrackMetadata({
   deferUntilPlayback = false,
   priority = "viewport",
   refreshKey,
+  coverVariant = "full",
   imgRef,
   onMetadata,
   onError,
@@ -143,6 +201,12 @@ export function useTrackMetadata({
   // effect cleanup clears the pending timer so an unmounted card never fires.
   const autoRetriesRef = useRef(0);
   const autoRetryFileRef = useRef<string | null | undefined>(undefined);
+  // One-shot guard for the full-cover forced refetch, scoped per fileId and
+  // reset when fileId changes (a new file gets its own single attempt).
+  const coverRefetchRef = useRef<{
+    fileId: string | null;
+    attempted: boolean;
+  }>({ fileId: null, attempted: false });
   // Blob URL last created by THIS hook with buildCoverBlobUrl (null while the
   // cover is a drplay:// GET URL, no cover, or already released). Tracked
   // across effect runs so the hook revokes exactly the URL it owns — never a
@@ -168,14 +232,20 @@ export function useTrackMetadata({
 
     if (!enabled || !fileId) return;
 
-    // A new file gets a fresh auto-retry budget.
+    // A new file gets a fresh auto-retry budget and full-cover refetch guard.
     if (autoRetryFileRef.current !== fileId) {
       autoRetryFileRef.current = fileId;
       autoRetriesRef.current = 0;
     }
+    if (coverRefetchRef.current.fileId !== fileId) {
+      coverRefetchRef.current = { fileId, attempted: false };
+    }
 
     const controller = new AbortController();
     let isMounted = true;
+    // Function (not inline checks) so TypeScript does not narrow the mutable
+    // flags across awaits and flag the second post-await guard as redundant.
+    const isStaleRun = (): boolean => !isMounted || controller.signal.aborted;
     let autoRetryTimerId: ReturnType<typeof setTimeout> | undefined;
 
     // Transient/circuit placeholders are PROVISIONAL: the metadata layer never
@@ -223,27 +293,47 @@ export function useTrackMetadata({
               forceNetwork,
               priority,
             );
-        if (!isMounted || controller.signal.aborted) return;
+        if (isStaleRun()) return;
+        // Full-display surfaces must not silently degrade to the 256px thumb
+        // when the full bytes were evicted from the memory LRU or never
+        // persisted (oversized). Rehydrate from IDB first; if the persisted row
+        // has no full either, force ONE network refetch for this (fileId,
+        // mount) and wait for it instead of painting the thumb twice.
+        let resolvedMetadata = metadata;
+        if (
+          coverVariant === "full" &&
+          resolvedMetadata.pictureDataFull === null &&
+          resolvedMetadata.pictureData !== null
+        ) {
+          const rehydratedFull = await rehydrateFullPictureFromIdb(
+            fileId,
+            identityFromFile({ size, md5Checksum, modifiedTime }),
+          );
+          if (isStaleRun()) return;
+          if (rehydratedFull !== null) {
+            resolvedMetadata = {
+              ...resolvedMetadata,
+              pictureDataFull: rehydratedFull,
+            };
+          } else if (
+            !coverRefetchRef.current.attempted &&
+            !isBrowserOffline()
+          ) {
+            coverRefetchRef.current.attempted = true;
+            forceNetworkRef.current = true;
+            setAttempt((n) => n + 1);
+            return;
+          }
+        }
         // Fix G: the cover renders straight from a blob URL built with the
-        // picture bytes metadata already parsed — full (≤2000px) bytes win
-        // over the 256px thumb; a missing picture keeps the consumer's icon.
+        // variant's picture bytes; a missing picture keeps the consumer's icon.
         // There is no disk-only variant (D20): a cover either rides the parsed
         // bytes or does not exist, so no bytes means no URL.
-        const fullBytes = metadata.pictureDataFull;
-        const coverBytes = fullBytes ?? metadata.pictureData;
+        const cover = selectCoverVariant(resolvedMetadata, coverVariant);
         let nextCoverUrl: string | null;
         let nextHookBlobUrl: string | null = null;
-        if (coverBytes) {
-          // The blob MIME must follow the bytes actually rendered: the full
-          // variant carries its own format (a PNG/WebP original can sit behind
-          // a re-encoded JPEG thumb), while the thumb fallback keeps the
-          // thumb format.
-          nextCoverUrl = buildCoverBlobUrl(
-            coverBytes,
-            fullBytes
-              ? (metadata.pictureFullFormat ?? metadata.pictureFormat)
-              : metadata.pictureFormat,
-          );
+        if (cover) {
+          nextCoverUrl = buildCoverBlobUrl(cover.bytes, cover.format);
           nextHookBlobUrl = nextCoverUrl;
         } else {
           nextCoverUrl = null;
@@ -261,8 +351,8 @@ export function useTrackMetadata({
         ) {
           revokeCoverBlobUrl(previousHookBlobUrl);
         }
-        onMetadata(metadata, nextCoverUrl, controller.signal);
-        scheduleAutoRetryIfProvisional(metadata);
+        onMetadata(resolvedMetadata, nextCoverUrl, controller.signal);
+        scheduleAutoRetryIfProvisional(resolvedMetadata);
       } catch (error) {
         // Deliberate cleanup abort (or an AbortError from the fetch layer) is
         // not an error (MDN AbortController) — stay silent.
@@ -410,6 +500,7 @@ export function useTrackMetadata({
     deferUntilPlayback,
     priority,
     refreshKey,
+    coverVariant,
     attempt,
     imgRef,
     onMetadata,

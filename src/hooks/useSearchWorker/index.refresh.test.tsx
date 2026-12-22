@@ -9,7 +9,11 @@ import { metadataRowKey } from "../../utils/metadata/cacheKeys";
 import { SYNC_EVENT_NAMES } from "../../utils/proSyncManager";
 import { resetSearchWorkerState } from "../../search/search.worker";
 import type { SearchWorkerRequest } from "../../search/search.worker";
-import { createSearchExecutor, setSearchExecutorFactoryForTests, useSearchWorker } from "./index";
+import {
+  createSearchExecutor,
+  setSearchExecutorFactoryForTests,
+  useSearchWorker,
+} from "./index";
 
 vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn(),
@@ -22,7 +26,19 @@ vi.mock("../../utils/errorLog", () => ({
 // Fake ONLY timers (never setImmediate) so Dexie chains progress on the real
 // event loop while the debounce/invalidate timers stay controllable — the
 // same pattern as uploadManager.test.ts.
-import { FAKE_TIMERS_TOFAKE, DEFAULT_CTX, makeFile, makeHit, createFakeExecutor, respond, type FakeWorkerInstance, installFakeWorker, flush, flushRefresh, postCount } from "./testUtils";
+import {
+  FAKE_TIMERS_TOFAKE,
+  DEFAULT_CTX,
+  makeFile,
+  makeHit,
+  createFakeExecutor,
+  respond,
+  type FakeWorkerInstance,
+  installFakeWorker,
+  flush,
+  flushRefresh,
+  postCount,
+} from "./testUtils";
 
 describe("useSearchWorker", () => {
   beforeEach(async () => {
@@ -39,7 +55,6 @@ describe("useSearchWorker", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-
 
   // ---- Phase B: live refresh of the ACTIVE query -------------------------
 
@@ -291,7 +306,7 @@ describe("useSearchWorker", () => {
     await db.metadataCache.put({
       key: metadataRowKey("f-meta-live"),
       entry: {
-        version: 2,
+        version: 3,
         data: {
           title: "New Title",
           artist: "Some Artist",
@@ -317,7 +332,7 @@ describe("useSearchWorker", () => {
     await db.metadataCache.put({
       key: metadataRowKey("f-meta-gone"),
       entry: {
-        version: 2,
+        version: 3,
         data: {
           title: "Zed Title",
           artist: null as unknown as string,

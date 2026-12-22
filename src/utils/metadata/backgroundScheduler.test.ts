@@ -51,7 +51,7 @@ function row(
 ): MetadataCacheRow {
   return {
     key: `metadata_${owner}_${id}`,
-    entry: { version: 2, data, ts },
+    entry: { version: 3, data, ts },
   };
 }
 

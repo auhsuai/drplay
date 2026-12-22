@@ -42,7 +42,9 @@ export const DURATION_TAG_SCAN_BYTES = 256;
 
 export const MAX_LRU_CACHE = 100;
 
-export const CACHE_VERSION = 2;
+// v3: full picture persistence no longer format-gated (PNG/WebP + up to 4MiB);
+// v2 rows re-parse once on the next mount.
+export const CACHE_VERSION = 3;
 export const INFLIGHT_TIMEOUT = 30_000;
 
 // How long a persisted metadata row is trusted as-is before the pipeline
@@ -71,10 +73,13 @@ export const MAX_MEM_CACHE = 1000; // 1000 entries cap; entries may carry pictur
 
 // Full-picture (≤2000px) memory LRU + IDB persistence gate. Thumbnails persist
 // in IDB via cacheTrackMetadata; full pictures live in the LRU and are
-// evicted oldest-first until BOTH caps hold. Small JPEG fulls additionally
-// persist to IDB (cacheTrackMetadata) so a restart can re-seed the LRU.
+// evicted oldest-first until BOTH caps hold. Small fulls (any format, ≤4MiB)
+// additionally persist to IDB (cacheTrackMetadata) so a restart can re-seed the
+// LRU.
 export const FULL_PICTURE_MEM_ENTRIES_MAX = 64;
 export const FULL_PICTURE_MEM_BYTES_MAX = 16 * 1024 * 1024;
-// Byte cap for persisting the full variant to IDB (1MB): large JPEGs are
-// memory-only — re-encoding them would cost more than the sharpness gains.
-export const FULL_PERSIST_MAX_BYTES = 1 * 1024 * 1024;
+// Byte cap for persisting the full variant to IDB (4MiB): a 2000px JPEG q0.8 is
+// typically 0.3–1.5MiB and a ≤2000px PNG original 2–5MiB, so the old 1MiB cap
+// dropped too many full covers after restart. Larger fulls stay memory-only and
+// are refetched on demand by full-display surfaces.
+export const FULL_PERSIST_MAX_BYTES = 4 * 1024 * 1024;

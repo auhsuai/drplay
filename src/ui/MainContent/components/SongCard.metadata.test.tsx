@@ -1,7 +1,22 @@
 // @vitest-environment jsdom
 import { mockedFetch, makeItem, baseProps } from "./songCardTestUtils";
-import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
-import { render, screen, cleanup, waitFor, act, fireEvent } from "@testing-library/react";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  beforeAll,
+} from "vitest";
+import {
+  render,
+  screen,
+  cleanup,
+  waitFor,
+  act,
+  fireEvent,
+} from "@testing-library/react";
 import { SongCard } from "./SongCard";
 import type { MockInstance } from "vitest";
 import type { DriveItem } from "../../../types";
@@ -147,7 +162,6 @@ describe("SongCard metadata fetch", () => {
   });
 });
 
-
 describe("SongCard blob cover URL (picture bytes, no drplay://)", () => {
   // jsdom does NOT implement URL.createObjectURL / revokeObjectURL (both are
   // undefined at runtime) — install observable spies so the blob URL contract
@@ -252,7 +266,7 @@ describe("SongCard blob cover URL (picture bytes, no drplay://)", () => {
     expect(createObjectURLSpy).not.toHaveBeenCalled();
   });
 
-  it("prefers the full-resolution picture (pictureDataFull) over the thumb for the blob", async () => {
+  it("prefers the thumb (pictureData) over the full for the 48px card tile", async () => {
     mockedFetch.mockResolvedValue({
       title: "Fetched Title",
       artist: "Fetched Artist",
@@ -261,19 +275,42 @@ describe("SongCard blob cover URL (picture bytes, no drplay://)", () => {
       pictureData: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
       pictureDataFull: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
       pictureFormat: "image/jpeg",
+      pictureFullFormat: "image/png",
     } as never);
     const { container } = render(<SongCard {...baseProps} item={makeItem()} />);
     const img = await screen.findByAltText("my song.mp3");
 
     expect(img.getAttribute("src")).toMatch(/^blob:/);
-    // The blob must be built from the FULL bytes (8), not the thumb (4) —
-    // the card cover quality fix is about WHICH byte set feeds the blob.
+    // The 48px list tile is a thumb surface: draw the 4-byte thumb, not the
+    // full bytes, and never trigger a full-cover refetch.
+    const blobArg = createObjectURLSpy.mock.calls[0]?.[0] as Blob;
+    expect(blobArg).toBeInstanceOf(Blob);
+    expect(blobArg.size).toBe(4);
+    expect(blobArg.type).toBe("image/jpeg");
+    expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+    expect(mockedFetch).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".lucide-music")).toBeNull();
+  });
+
+  it("falls back to the full bytes when the thumb is absent", async () => {
+    mockedFetch.mockResolvedValue({
+      title: "Fetched Title",
+      artist: "Fetched Artist",
+      duration: 0,
+      size: 0,
+      pictureData: null,
+      pictureDataFull: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+      pictureFormat: "image/jpeg",
+      pictureFullFormat: "image/png",
+    } as never);
+    render(<SongCard {...baseProps} item={makeItem()} />);
+    const img = await screen.findByAltText("my song.mp3");
+
+    expect(img.getAttribute("src")).toMatch(/^blob:/);
     const blobArg = createObjectURLSpy.mock.calls[0]?.[0] as Blob;
     expect(blobArg).toBeInstanceOf(Blob);
     expect(blobArg.size).toBe(8);
-    expect(blobArg.type).toBe("image/jpeg");
-    expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
-    expect(container.querySelector(".lucide-music")).toBeNull();
+    expect(blobArg.type).toBe("image/png");
   });
 
   it("falls back to the thumb bytes when pictureDataFull is null", async () => {
@@ -318,7 +355,6 @@ describe("SongCard blob cover URL (picture bytes, no drplay://)", () => {
     expect(revokeObjectURLSpy).toHaveBeenCalledWith("blob:mock-songcard-cover");
   });
 });
-
 
 // B7: a RETRYABLE placeholder (transient network failure / app-wide circuit
 // rejection) is provisional — the metadata can still arrive without a remount.

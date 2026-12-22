@@ -64,7 +64,7 @@ function cacheRow(
   return {
     key: `${metadataRowPrefix(OWNER)}${id}`,
     entry: {
-      version: 2,
+      version: 3,
       ts: Date.now(),
       data: {
         title: "Cached",

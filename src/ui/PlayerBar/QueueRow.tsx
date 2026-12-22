@@ -152,6 +152,7 @@ export function QueueRow({
     originalName: track.originalName,
     enabled: !!authToken && !isTelegramTrack(track),
     debounceMs: TRACK_METADATA_DEBOUNCE_MS,
+    coverVariant: "thumb",
     imgRef,
     onMetadata,
     onError,

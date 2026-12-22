@@ -121,11 +121,11 @@ describe("library data owner follows activeAccountId", () => {
     await db.metadataCache.bulkPut([
       {
         key: googleKey,
-        entry: { version: 2, ts: Date.now(), data: { v: 5 } },
+        entry: { version: 3, ts: Date.now(), data: { v: 5 } },
       },
       {
         key: telegramKey,
-        entry: { version: 2, ts: Date.now(), data: { v: 5 } },
+        entry: { version: 3, ts: Date.now(), data: { v: 5 } },
       },
     ]);
 

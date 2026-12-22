@@ -73,8 +73,8 @@ export async function readCachedEntry(
 
       let cachedData = cached.data;
       if (cachedData.pictureDataFull) {
-        // Restart path: seed the memory LRU from the persisted full JPEG so
-        // cards render sharp immediately. The mem entry still stays
+        // Restart path: seed the memory LRU from the persisted full picture so
+        // large surfaces render sharp immediately. The mem entry still stays
         // full-free — the LRU is the single owner of full bytes (the seeded
         // value is re-attached by mergeFullPicture below).
         // A corrupt row (isCacheEntry guards only the envelope) must not

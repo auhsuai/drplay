@@ -151,6 +151,7 @@ export function useSongCardMetadata({
     // symmetric with search/display filters when a row exists.
     enabled: !item.isFolder && !!token && !isTelegram,
     debounceMs: TRACK_METADATA_DEBOUNCE_MS,
+    coverVariant: "thumb",
     imgRef,
     onMetadata,
     onError,

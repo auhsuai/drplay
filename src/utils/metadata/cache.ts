@@ -6,7 +6,6 @@ import {
   FULL_PICTURE_MEM_BYTES_MAX,
   FULL_PICTURE_MEM_ENTRIES_MAX,
   FULL_PERSIST_MAX_BYTES,
-  JPEG_MIME,
   MAX_LRU_CACHE,
   MAX_MEM_CACHE,
   METADATA_LRU_KEY,
@@ -253,9 +252,9 @@ export function cacheTrackMetadata(
   // Memory cache NEVER holds full bytes (the dedicated LRU is their owner).
   const stored: CachedMetadata = { ...entry, pictureDataFull: null };
   setMetadataCache(fileId, stored);
-  // IDB persists the full variant ONLY for small JPEGs: after a restart the
-  // persisted bytes seed the LRU so cards render sharp immediately. PNG/WebP
-  // originals and oversized JPEGs stay memory-only so IDB cannot balloon.
+  // IDB persists the full variant for any format up to FULL_PERSIST_MAX_BYTES:
+  // after a restart the persisted bytes seed the LRU so large surfaces render
+  // sharp immediately. Oversized fulls stay memory-only so IDB cannot balloon.
   const idbEntry: CachedMetadata = canPersistFullPicture(entry)
     ? { ...stored, pictureDataFull: entry.pictureDataFull }
     : stored;
@@ -271,11 +270,9 @@ export function cacheTrackMetadata(
 }
 
 function canPersistFullPicture(entry: CachedMetadata): boolean {
-  // The full bytes have their own format (a PNG/WebP original full can sit
-  // behind a re-encoded JPEG thumb): gate on the FULL format, falling back to
-  // pictureFormat only for rows written before pictureFullFormat existed.
+  // Format-agnostic: PNG/WebP originals persist alongside JPEG fulls; only the
+  // byte cap bounds IDB growth.
   return (
-    (entry.pictureFullFormat ?? entry.pictureFormat) === JPEG_MIME &&
     entry.pictureDataFull !== null &&
     entry.pictureDataFull.byteLength <= FULL_PERSIST_MAX_BYTES
   );
@@ -331,6 +328,36 @@ export function mergeFullPicture(
   const full = fullPictureCache.get(fileId);
   if (!full || entry.pictureDataFull === full) return entry;
   return { ...entry, pictureDataFull: full };
+}
+
+/**
+ * Re-reads the persisted full picture for `fileId` and re-seeds the memory LRU.
+ * Used by full-display surfaces after an LRU eviction (the memory entry holds
+ * only the thumb): returns the full bytes, or null when the row is absent,
+ * stale, a different file version, or IDB is unavailable/failed. Never throws.
+ */
+export async function rehydrateFullPictureFromIdb(
+  fileId: string,
+  identity?: MetadataFileIdentity,
+): Promise<Uint8Array | null> {
+  try {
+    const cached = await getCacheEntry(metadataRowKey(fileId));
+    if (!cached) return null;
+    if (identity && !isCacheIdentityMatch(cached.data, identity)) return null;
+    const full = cached.data.pictureDataFull;
+    if (!(full instanceof Uint8Array) || full.byteLength === 0) return null;
+    setFullPictureCache(fileId, full);
+    return full;
+  } catch (e: unknown) {
+    // No IndexedDB realm = nothing persisted to rehydrate. Silent by design,
+    // matching hasCachedRow/readCachedEntry.
+    if (isMissingIndexedDbError(e)) return null;
+    logMeta(
+      "warn",
+      `idb-rehydrate-full-failed (fileId=${fileId}): ${classifyMetaError(e).message}`,
+    );
+    return null;
+  }
 }
 
 let cacheGeneration = 0;

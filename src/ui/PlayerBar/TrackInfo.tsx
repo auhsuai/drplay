@@ -161,6 +161,7 @@ export function TrackInfo({
     // B5: the bar shows the track that is playing — its metadata read goes
     // ahead of every grid card waiting for one of the 3 app-wide slots.
     priority: "playback",
+    coverVariant: "thumb",
     imgRef: coverImgRef,
     onMetadata,
     onError: onCoverError,

@@ -1,6 +1,7 @@
 import { vi } from "vitest";
 import type { CachedMetadata } from "./metadata";
 import type { MetadataCacheRow } from "../db/db";
+import { CACHE_VERSION } from "./metadata/constants";
 
 export const memoryStore = new Map<string, MetadataCacheRow>();
 
@@ -35,7 +36,7 @@ export function makeRealEntry(
 export function putCacheRow(
   key: string,
   data: CachedMetadata,
-  version = 2,
+  version = CACHE_VERSION,
   ts: number = Date.now(),
 ) {
   memoryStore.set(key, { key, entry: { version, data, ts } });

@@ -2,11 +2,21 @@ import { expect, describe, it, vi, beforeEach, afterEach } from "vitest";
 import type { CachedMetadata } from "./metadata";
 import type { MetadataCacheRow } from "../db/db";
 import { clearAllMetadataCache, V_PLACEHOLDER } from "./metadata";
-import { METADATA_CACHE_TTL_MS, REAL_METADATA_VERSION } from "./metadata/constants";
+import {
+  CACHE_VERSION,
+  METADATA_CACHE_TTL_MS,
+  REAL_METADATA_VERSION,
+} from "./metadata/constants";
 import { metadataRowKey, metadataRowKeyFor } from "./metadata/cacheKeys";
 import { USER_EMAIL_KEY } from "./storageKeys";
 import { captureError } from "./errorLog";
-import { memoryStore, makeRealEntry, putCacheRow, buildMp3Fixture, makeFetchMock } from "./metadata.testUtils";
+import {
+  memoryStore,
+  makeRealEntry,
+  putCacheRow,
+  buildMp3Fixture,
+  makeFetchMock,
+} from "./metadata.testUtils";
 const { filesUpdate, postCoverToCacheMock } = vi.hoisted(() => ({
   filesUpdate: vi.fn(() => 1),
   postCoverToCacheMock: vi.fn(() => Promise.resolve()),
@@ -187,7 +197,7 @@ describe("C16 + B8: cache TTL, size guard and stale-while-revalidate", () => {
     putCacheRow(
       metadataRowKey("ttl-fresh"),
       makeRealEntry({ title: "Fresh Title", size: 2048 }),
-      2,
+      CACHE_VERSION,
       Date.now(),
     );
     const { getTrackMetadata } = await fresh();
@@ -202,7 +212,7 @@ describe("C16 + B8: cache TTL, size guard and stale-while-revalidate", () => {
     putCacheRow(
       metadataRowKey("ttl-stale"),
       makeRealEntry({ title: "Old Title", size: 2048 }),
-      2,
+      CACHE_VERSION,
       staleTs,
     );
     const mod = await fresh();

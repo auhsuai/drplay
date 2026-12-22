@@ -1,6 +1,18 @@
 // @vitest-environment jsdom
-import { mockedGetTrackMetadata, makeTrack, renderPlayer, emitFirstAudio, StoreWiredPlayerBar } from "./playerBarTestUtils";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  mockedGetTrackMetadata,
+  makeTrack,
+  renderPlayer,
+  emitFirstAudio,
+  StoreWiredPlayerBar,
+} from "./playerBarTestUtils";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 import { PlayerBar } from "./PlayerBar";
@@ -50,7 +62,7 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
     vi.restoreAllMocks();
   });
 
-  it("renders the cover from the FULL picture bytes in the 48px track box (blob src, object-cover)", async () => {
+  it("renders the cover from the THUMB picture bytes in the 48px track box (blob src, object-cover)", async () => {
     const { container } = renderPlayer();
     // TASK-3: no metadata request until the engine proves audio flows.
     await act(async () => {
@@ -62,10 +74,11 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
 
     expect(img.getAttribute("src")).toBe("blob:mock-playerbar-cover");
     expect(img.className).toContain("object-cover");
-    // The blob must be built from the FULL bytes (8), not the thumb (4).
+    // The 48px track box is a thumb surface: draw the 4-byte thumb, not the
+    // full bytes, and never trigger a full-cover refetch.
     const blobArg = createObjectURLSpy.mock.calls[0]?.[0] as Blob;
     expect(blobArg).toBeInstanceOf(Blob);
-    expect(blobArg.size).toBe(8);
+    expect(blobArg.size).toBe(4);
     expect(blobArg.type).toBe("image/jpeg");
     expect(mockedGetTrackMetadata).toHaveBeenCalledWith(
       "track-1",
@@ -78,6 +91,7 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
       "playback",
     );
     expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+    expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
     expect(container.querySelector("img")).not.toBeNull();
   });
 
@@ -149,7 +163,6 @@ describe("PlayerBar track cover in TrackInfo (full picture, no drplay://)", () =
     expect(screen.queryByAltText("Song")).toBeNull();
   });
 });
-
 
 describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () => {
   const REAL_METADATA = {
@@ -269,7 +282,6 @@ describe("PlayerBar TrackInfo folds fetched tags into the store (tags fix)", () 
     expect(usePlayerStore.getState().currentTrack?.title).toBe("Song");
   });
 });
-
 
 // The play intent commits the new track to the store SYNCHRONOUSLY
 // (usePlayerTrackPlayback), while the previous track's metadata read can still

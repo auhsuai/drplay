@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import {
   afterEach,
   beforeAll,
@@ -24,6 +24,19 @@ vi.mock("../../../utils/metadata", () => ({
 vi.mock("../../../utils/color", () => ({
   getPalette: vi.fn(),
 }));
+
+const { rehydrateFullPictureMock } = vi.hoisted(() => ({
+  rehydrateFullPictureMock: vi.fn(),
+}));
+
+vi.mock("../../../utils/metadata/cache", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/metadata/cache")>();
+  return {
+    ...actual,
+    rehydrateFullPictureFromIdb: rehydrateFullPictureMock,
+  };
+});
 
 vi.mock("../../../utils/errorLog", () => ({
   captureError: vi.fn(),
@@ -138,6 +151,14 @@ function metadataWithPicture(): CachedMetadata {
   };
 }
 
+function metadataWithFullPicture(): CachedMetadata {
+  return {
+    ...metadataWithPicture(),
+    pictureDataFull: new Uint8Array([9, 9, 9, 9, 9, 9]),
+    pictureFullFormat: "image/webp",
+  };
+}
+
 async function flushMicrotasks() {
   await act(async () => {
     await Promise.resolve();
@@ -165,6 +186,8 @@ beforeEach(() => {
   // by one test would leak into the next (clearAllMocks keeps them).
   mockedGetTrackMetadata.mockReset();
   mockedGetPalette.mockReset();
+  rehydrateFullPictureMock.mockReset();
+  rehydrateFullPictureMock.mockResolvedValue(null);
   createObjectURLSpy = vi
     .spyOn(URL, "createObjectURL")
     .mockReturnValue(BLOB_URL);
@@ -178,14 +201,7 @@ afterEach(() => {
 });
 
 describe("useNowPlayingMetadata blob cover URL (picture bytes, no drplay://)", () => {
-  function metadataWithFullPicture(): CachedMetadata {
-    return {
-      ...metadataWithPicture(),
-      pictureDataFull: new Uint8Array([9, 9, 9, 9]),
-    };
-  }
-
-  it("builds the cover from the full picture bytes and passes the blob URL to getPalette", async () => {
+  it("builds the cover from the full picture bytes + full format and passes the blob URL to getPalette", async () => {
     mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockResolvedValue(["rgba(0, 0, 0, 0.8)"]);
 
@@ -193,18 +209,29 @@ describe("useNowPlayingMetadata blob cover URL (picture bytes, no drplay://)", (
     await flushMicrotasks();
 
     expect(result.current.coverUrl).toBe(BLOB_URL);
+    const blobArg = createObjectURLSpy.mock.calls[0]?.[0] as Blob;
+    expect(blobArg.size).toBe(6);
+    expect(blobArg.type).toBe("image/webp");
+    expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
     expect(mockedGetPalette).toHaveBeenCalledTimes(1);
     expect(mockedGetPalette).toHaveBeenCalledWith(BLOB_URL, "dark");
   });
 
-  it("builds the cover from the thumb picture bytes when no full picture exists", async () => {
+  it("thumb-only result triggers one forced refetch then falls back to the thumb bytes", async () => {
     mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
     mockedGetPalette.mockResolvedValue(["rgba(0, 0, 0, 0.8)"]);
 
     const { result } = renderNowPlaying();
-    await flushMicrotasks();
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe(BLOB_URL);
+    });
 
-    expect(result.current.coverUrl).toBe(BLOB_URL);
+    expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(2);
+    expect(mockedGetTrackMetadata.mock.calls[0]?.[5]).toBe(false);
+    expect(mockedGetTrackMetadata.mock.calls[1]?.[5]).toBe(true);
+    const blobArg = createObjectURLSpy.mock.calls[0]?.[0] as Blob;
+    expect(blobArg.size).toBe(4);
+    expect(blobArg.type).toBe("image/png");
     expect(mockedGetPalette).toHaveBeenCalledTimes(1);
     expect(mockedGetPalette).toHaveBeenCalledWith(BLOB_URL, "dark");
   });
@@ -224,7 +251,7 @@ describe("useNowPlayingMetadata blob cover URL (picture bytes, no drplay://)", (
   });
 
   it("creates exactly one blob URL from the picture bytes and revokes it on unmount", async () => {
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockResolvedValue(["rgba(0, 0, 0, 0.8)"]);
 
     const { result, unmount } = renderNowPlaying();
@@ -244,7 +271,7 @@ describe("useNowPlayingMetadata blob cover URL (picture bytes, no drplay://)", (
   });
 
   it("resets the palette when the blob palette decode fails (one attempt only)", async () => {
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockRejectedValue(new Error("Image load error"));
 
     const { result } = renderNowPlaying();
@@ -276,7 +303,7 @@ describe("useNowPlayingMetadata blob cover URL (picture bytes, no drplay://)", (
   });
 
   it("logs a warn via captureError with the module source when palette decoding fails", async () => {
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockRejectedValue(new Error("decode failed"));
 
     const { result } = renderNowPlaying();
@@ -309,7 +336,7 @@ describe("useNowPlayingMetadata blob cover URL (picture bytes, no drplay://)", (
 
 describe("useNowPlayingMetadata — metadata deferred (TASK-3)", () => {
   it("does not fetch on commit; fetches once after first-audio", async () => {
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockResolvedValue(["rgba(0, 0, 0, 0.8)"]);
 
     const { result } = renderHook(() =>
@@ -341,7 +368,7 @@ describe("useNowPlayingMetadata — metadata deferred (TASK-3)", () => {
     // must not wait out the 9s fallback. The engine truth is the proof.
     audioMock.engine.trackId = "file-123";
     audioMock.engine.currentTime = 42;
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockResolvedValue(["rgba(0, 0, 0, 0.8)"]);
 
     const { result } = renderHook(() =>
@@ -354,7 +381,7 @@ describe("useNowPlayingMetadata — metadata deferred (TASK-3)", () => {
   });
 
   it("track switch before first-audio: the old track's metadata is never fetched", async () => {
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockResolvedValue(["rgba(0, 0, 0, 0.8)"]);
 
     const { rerender } = renderHook(
@@ -374,7 +401,7 @@ describe("useNowPlayingMetadata — metadata deferred (TASK-3)", () => {
   });
 
   it("unmount before first-audio: no fetch at all", async () => {
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     const { unmount } = renderHook(() =>
       useNowPlayingMetadata(makeTrack(), "token"),
     );
@@ -401,7 +428,7 @@ describe("useNowPlayingMetadata theme-aware palette", () => {
 
   it("requests the light palette when <html> has class 'light'", async () => {
     document.documentElement.className = "light";
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockImplementation(paletteByMode);
 
     const { result, unmount } = renderNowPlaying();
@@ -415,7 +442,7 @@ describe("useNowPlayingMetadata theme-aware palette", () => {
 
   it("treats a missing theme class as dark (back-compat with the old behavior)", async () => {
     document.documentElement.className = "";
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockImplementation(paletteByMode);
 
     const { result, unmount } = renderNowPlaying();
@@ -428,7 +455,7 @@ describe("useNowPlayingMetadata theme-aware palette", () => {
 
   it("recomputes the palette for the new mode when the theme class toggles while a cover is loaded", async () => {
     document.documentElement.className = "dark";
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockImplementation(paletteByMode);
 
     const { result, unmount } = renderNowPlaying();
@@ -454,7 +481,7 @@ describe("useNowPlayingMetadata theme-aware palette", () => {
     const unique = "blob:observer-cleanup-cover";
     createObjectURLSpy.mockReturnValue(unique);
     document.documentElement.className = "dark";
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     mockedGetPalette.mockImplementation(paletteByMode);
     const callsForCover = () =>
       mockedGetPalette.mock.calls.filter(([url]) => url === unique).length;
@@ -484,7 +511,7 @@ describe("useNowPlayingMetadata theme-aware palette", () => {
     const resolvers: Array<(colors: string[]) => void> = [];
     createObjectURLSpy.mockReturnValue(unique);
     document.documentElement.className = "dark";
-    mockedGetTrackMetadata.mockResolvedValue(metadataWithPicture());
+    mockedGetTrackMetadata.mockResolvedValue(metadataWithFullPicture());
     // Only this track's requests are deferred so their resolve order is
     // controlled; other mounted hooks from earlier tests resolve immediately.
     mockedGetPalette.mockImplementation((url) =>

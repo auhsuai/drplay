@@ -174,6 +174,8 @@ export function useNowPlayingMetadata(
     // B5: same player-surface priority as PlayerBar/TrackInfo — the now-playing
     // track is read before any visible card in the app-wide fetch queue.
     priority: "playback",
+    // NowPlaying renders the large cover: full variant (with rehydrate/refetch).
+    coverVariant: "full",
     // streamUrl is not part of the fetch args but a streamUrl change must
     // re-fetch (session-restore refreshes the URL for the same track id).
     refreshKey: trackStreamUrl,

@@ -43,6 +43,19 @@ vi.mock("../../../utils/errorLog", () => ({
   captureError: vi.fn(),
 }));
 
+const { rehydrateFullPictureMock } = vi.hoisted(() => ({
+  rehydrateFullPictureMock: vi.fn(),
+}));
+
+vi.mock("../../../utils/metadata/cache", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../../../utils/metadata/cache")>();
+  return {
+    ...actual,
+    rehydrateFullPictureFromIdb: rehydrateFullPictureMock,
+  };
+});
+
 import { captureError } from "../../../utils/errorLog";
 
 const mockedFetch = vi.mocked(getTrackMetadata);
@@ -161,6 +174,8 @@ describe("PremiumCard blob cover URL (picture bytes, no drplay://)", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    rehydrateFullPictureMock.mockReset();
+    rehydrateFullPictureMock.mockResolvedValue(null);
     mockedFetch.mockResolvedValue(metadataWithPicture());
     createObjectURLSpy = vi
       .spyOn(URL, "createObjectURL")
@@ -229,7 +244,27 @@ describe("PremiumCard blob cover URL (picture bytes, no drplay://)", () => {
     expect(container.querySelector(".lucide-music")).toBeNull();
   });
 
-  it("falls back to the thumb bytes when pictureDataFull is null", async () => {
+  it("uses the full picture's own format (pictureFullFormat) for the blob MIME", async () => {
+    mockedFetch.mockResolvedValue({
+      title: "Fetched Title",
+      artist: "Fetched Artist",
+      duration: 0,
+      size: 0,
+      pictureData: new Uint8Array([0x89, 0x50, 0x4e, 0x47]),
+      pictureDataFull: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+      pictureFormat: "image/jpeg",
+      pictureFullFormat: "image/webp",
+    } as never);
+    render(<PremiumCard {...baseProps()} />);
+    const img = await screen.findByAltText("Fetched Title");
+
+    expect(img.getAttribute("src")).toMatch(/^blob:/);
+    const blobArg = createObjectURLSpy.mock.calls[0]?.[0] as Blob;
+    expect(blobArg.size).toBe(8);
+    expect(blobArg.type).toBe("image/webp");
+  });
+
+  it("full surface triggers one forced refetch for thumb-only metadata, then falls back to the thumb", async () => {
     mockedFetch.mockResolvedValue({
       title: "Fetched Title",
       artist: "Fetched Artist",
@@ -248,6 +283,9 @@ describe("PremiumCard blob cover URL (picture bytes, no drplay://)", () => {
     expect(blobArg.size).toBe(4);
     expect(blobArg.type).toBe("image/png");
     expect(container.querySelector(".lucide-music")).toBeNull();
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+    expect(mockedFetch.mock.calls[1]?.[5]).toBe(true);
+    expect(rehydrateFullPictureMock).toHaveBeenCalled();
   });
 
   it("creates exactly one blob URL from the picture bytes and revokes it on unmount", async () => {
