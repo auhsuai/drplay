@@ -43,7 +43,9 @@ import { UploadFab } from "./UploadFab";
  * without touching a running job. A newly queued job clears the footer-hide
  * flag, and the existing `requestUploadPanel()` bus (upload menu → "View
  * upload progress", Telegram copy) opens the panel again — centred behind a
- * dimmed backdrop while the FAB is hidden. The badge keeps its original
+ * dimmed backdrop while the FAB is hidden. The footer hide action is only
+ * offered while the panel was opened from the bubble; a panel opened through
+ * the request bus has no FAB click to hide. The badge keeps its original
  * meaning: jobs that still need attention (in flight + failed).
  */
 interface UploadSurfacesProps {
@@ -52,9 +54,15 @@ interface UploadSurfacesProps {
   canUpload?: boolean;
 }
 
+/** Null means closed; otherwise the control that opened the panel. */
+type UploadPanelOpenSource = "fab" | "menu";
+
 export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   const { jobs, activeCount, aggregateBytesPerSec } = useUploads();
-  const [isPanelOpen, setIsPanelOpen] = useState(false);
+  const [openSource, setOpenSource] = useState<UploadPanelOpenSource | null>(
+    null,
+  );
+  const isPanelOpen = openSource !== null;
   const [isDismissed, setIsDismissed] = useState(() =>
     loadUploadFabDismissed(),
   );
@@ -99,7 +107,7 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   useEffect(
     () =>
       subscribeUploadPanelRequest(() => {
-        setIsPanelOpen(true);
+        setOpenSource("menu");
       }),
     [],
   );
@@ -108,7 +116,7 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   const effectiveCorner = effectiveUploadFabCorner(behavior, corner);
 
   const hideFab = () => {
-    setIsPanelOpen(false);
+    setOpenSource(null);
     setIsDismissed(true);
     saveUploadFabDismissed(true);
   };
@@ -120,7 +128,7 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
       <UploadFab
         visible={hasJobs && !isPanelOpen && !isFabHidden}
         onClick={() => {
-          setIsPanelOpen(true);
+          setOpenSource("fab");
         }}
         badge={attentionCount > 0 ? String(attentionCount) : undefined}
         badgeTone={failedOnly ? "danger" : "brand"}
@@ -132,9 +140,10 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
       <UploadPanel
         open={isPanelOpen}
         onClose={() => {
-          setIsPanelOpen(false);
+          setOpenSource(null);
         }}
         onHideFab={hideFab}
+        canHideFab={openSource === "fab"}
         jobs={jobs}
         aggregateBytesPerSec={aggregateBytesPerSec}
         t={t}

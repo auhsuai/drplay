@@ -55,6 +55,8 @@ interface UploadPanelProps {
   onClose: () => void;
   /** Footer action: hides the floating button itself. */
   onHideFab: () => void;
+  /** False when the panel was opened by a menu request rather than the FAB. */
+  canHideFab?: boolean;
   jobs: UploadJob[];
   /** Sum of the per-job engine speeds, 0 while nothing is measured. */
   aggregateBytesPerSec: number;
@@ -69,6 +71,7 @@ export function UploadPanel({
   open,
   onClose,
   onHideFab,
+  canHideFab = true,
   jobs,
   aggregateBytesPerSec,
   t,
@@ -316,7 +319,12 @@ export function UploadPanel({
         )}
       </div>
 
-      <UploadPanelFooter jobs={jobs} onHideFab={onHideFab} t={t} />
+      <UploadPanelFooter
+        jobs={jobs}
+        onHideFab={onHideFab}
+        canHideFab={canHideFab}
+        t={t}
+      />
     </section>
   );
 

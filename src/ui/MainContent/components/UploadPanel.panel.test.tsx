@@ -294,6 +294,18 @@ describe("UploadPanel", () => {
     expect(cancelJob).not.toHaveBeenCalled();
   });
 
+  it("hides the footer hide-FAB action when the panel was opened from a menu request", () => {
+    renderPanel({
+      canHideFab: false,
+      jobs: [job({ id: "run", status: "uploading" })],
+    });
+
+    expect(screen.queryByTestId("upload-panel-hide-fab")).toBeNull();
+    // The rest of the footer keeps working.
+    expect(screen.getByTestId("upload-panel-pause-all")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-cancel-all")).toBeTruthy();
+  });
+
   it("renders the panel centred with a dimmed backdrop when the FAB is hidden", () => {
     const { props } = renderPanel({
       centered: true,

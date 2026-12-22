@@ -18,7 +18,8 @@ type Listener = () => void;
 
 const listeners = new Set<Listener>();
 
-/** Asks every mounted `UploadSurfaces` to open its panel. */
+/** Asks every mounted `UploadSurfaces` to open its panel as a menu/programmatic
+ *  open (not a FAB open, so the footer offers no "hide upload button"). */
 export function requestUploadPanel(): void {
   // Iterate a copy: a listener may unsubscribe while running (panel unmounts).
   for (const listener of [...listeners]) listener();

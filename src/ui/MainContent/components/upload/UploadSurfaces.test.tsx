@@ -54,6 +54,7 @@ vi.mock("../UploadPanel", () => ({
     onHideFab,
     anchorCorner,
     centered,
+    canHideFab = true,
   }: {
     open: boolean;
     jobs: UploadJob[];
@@ -61,6 +62,7 @@ vi.mock("../UploadPanel", () => ({
     onHideFab: () => void;
     anchorCorner?: string;
     centered?: boolean;
+    canHideFab?: boolean;
   }) =>
     open ? (
       <div
@@ -73,11 +75,13 @@ vi.mock("../UploadPanel", () => ({
           data-testid="upload-panel-close-mock"
           onClick={onClose}
         />
-        <button
-          type="button"
-          data-testid="upload-panel-hide-fab-mock"
-          onClick={onHideFab}
-        />
+        {canHideFab && (
+          <button
+            type="button"
+            data-testid="upload-panel-hide-fab-mock"
+            onClick={onHideFab}
+          />
+        )}
         {jobs.map((item) => (
           <span key={item.id} data-testid={`history-${item.id}`}>
             {item.status}
@@ -170,6 +174,66 @@ describe("UploadSurfaces", () => {
     });
 
     expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+  });
+
+  it("offers the footer hide-FAB action when the panel is opened from the bubble", () => {
+    store.jobs = [job({ id: "bad", status: "failed" })];
+    render(<UploadSurfaces t={t} />);
+
+    act(() => {
+      screen.getByTestId("upload-fab").click();
+    });
+
+    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-hide-fab-mock")).toBeTruthy();
+  });
+
+  it("hides the footer hide-FAB action when the panel is opened by a menu request", () => {
+    store.jobs = [job({ id: "bad", status: "failed" })];
+    render(<UploadSurfaces t={t} />);
+
+    act(() => {
+      requestUploadPanel();
+    });
+
+    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+    expect(screen.queryByTestId("upload-panel-hide-fab-mock")).toBeNull();
+  });
+
+  it("tracks the latest opener while the panel stays open and across reopens", () => {
+    store.jobs = [job({ id: "bad", status: "failed" })];
+    render(<UploadSurfaces t={t} />);
+
+    act(() => {
+      screen.getByTestId("upload-fab").click();
+    });
+    expect(screen.getByTestId("upload-panel-hide-fab-mock")).toBeTruthy();
+
+    // A menu request while the FAB-opened panel is still open is the latest opener.
+    act(() => {
+      requestUploadPanel();
+    });
+    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+    expect(screen.queryByTestId("upload-panel-hide-fab-mock")).toBeNull();
+
+    // Closing and reopening from the bubble restores the hide action.
+    act(() => {
+      screen.getByTestId("upload-panel-close-mock").click();
+    });
+    act(() => {
+      screen.getByTestId("upload-fab").click();
+    });
+    expect(screen.getByTestId("upload-panel-hide-fab-mock")).toBeTruthy();
+
+    // Closing and reopening through the menu hides it again.
+    act(() => {
+      screen.getByTestId("upload-panel-close-mock").click();
+    });
+    act(() => {
+      requestUploadPanel();
+    });
+    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+    expect(screen.queryByTestId("upload-panel-hide-fab-mock")).toBeNull();
   });
 
   it("keeps the bubble after a completed upload so the history stays reachable", () => {
