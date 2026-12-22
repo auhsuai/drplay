@@ -17,15 +17,13 @@ import { useLibraryFilterValues } from "../../../../hooks/useLibraryFilterValues
 import { FilterSuggestionList } from "../FilterSuggestionList";
 import { SearchSettingsPanel } from "../SearchSettingsPanel";
 import { useFilterSearchInput } from "../useFilterSearchInput";
-import { prefersReducedMotion } from "../prefersReducedMotion";
 import {
   buildFilterErrorSegments,
   formatFilterErrorText,
   templateText,
 } from "../filterErrorDisplay";
+import { useTempSearchMode } from "./useTempSearchMode";
 
-const TEMP_MODE_HOLD_MS = 1400;
-const TEMP_MODE_FADE_MS = 150;
 const CHIP_STAGGER_MS = 20;
 const CHIP_MAX_STAGGER_STEPS = 5;
 // Owner feedback 2026-12-22: rest at the compact pre-P4 width (w-40/sm:w-56)
@@ -39,13 +37,6 @@ const SEARCH_FIELD_WIDTH_CLASSES =
 // keep their own fixed text-sm/rem sizing and do not scale.
 const SEARCH_FIELD_SIZE_CLASSES =
   "min-h-[34px] focus-within:min-h-[44px] text-[14px] focus-within:text-[18.1176px]";
-
-interface TempSearchMode {
-  readonly mode: SearchMode;
-  readonly phase: "visible" | "fading";
-  readonly reducedMotion: boolean;
-  readonly tick: number;
-}
 
 type ChipDelayStyle = React.CSSProperties & {
   readonly "--search-chip-delay": string;
@@ -134,47 +125,7 @@ export function TopNavigationBar({
   const closeSettings = React.useCallback(() => {
     setIsSettingsOpen(false);
   }, []);
-  const [tempMode, setTempMode] = React.useState<TempSearchMode | null>(null);
-  const previousSearchModeRef = React.useRef<SearchMode | undefined>(
-    searchMode,
-  );
-
-  // Ctrl+D and the panel radios both change the searchMode prop. Mirror that
-  // change as a short gear-button feedback: show the new mode icon at once,
-  // hold ~1.4 s, then fade back over 150 ms. Re-running on the next mode change
-  // clears the old timers, so rapid presses switch straight to the newest icon
-  // with no flicker back to the gear and no queued animations.
-  React.useEffect(() => {
-    if (searchMode === undefined) {
-      previousSearchModeRef.current = undefined;
-      return;
-    }
-    const previous = previousSearchModeRef.current;
-    previousSearchModeRef.current = searchMode;
-    if (previous === undefined || previous === searchMode) return;
-
-    const reducedMotion = prefersReducedMotion();
-    setTempMode((prev) => ({
-      mode: searchMode,
-      phase: "visible",
-      reducedMotion,
-      tick: (prev?.tick ?? 0) + 1,
-    }));
-
-    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
-    const holdTimer = setTimeout(() => {
-      setTempMode((prev) =>
-        prev === null ? null : { ...prev, phase: "fading" },
-      );
-      fadeTimer = setTimeout(() => {
-        setTempMode(null);
-      }, TEMP_MODE_FADE_MS);
-    }, TEMP_MODE_HOLD_MS);
-    return () => {
-      clearTimeout(holdTimer);
-      if (fadeTimer !== null) clearTimeout(fadeTimer);
-    };
-  }, [searchMode]);
+  const tempMode = useTempSearchMode(searchMode);
 
   const currentModeLabel =
     searchMode === undefined ? "" : t(SEARCH_MODE_LABEL_KEY[searchMode]);
