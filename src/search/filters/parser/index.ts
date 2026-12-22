@@ -1,7 +1,6 @@
 ﻿import { normalizeText } from "../../../utils/normalizeText";
 import {
   FIELD_BY_ID,
-  getLanguageAliases,
   lookupFieldAlias,
   lookupOperatorAlias,
   UNKNOWN_TEXT_VALUE,
@@ -13,12 +12,7 @@ import {
   parseSingleFullDate,
 } from "../dates";
 import { consolidateConditions } from "../consolidate";
-import {
-  makeError,
-  tokenPrefixSpan,
-  tokenValueSpan,
-  type ErrorMarkSpan,
-} from "../errors";
+import { tokenPrefixSpan, tokenValueSpan, type ErrorMarkSpan } from "../errors";
 import {
   parseNumericConstraint,
   parseRecentAgeConstraint,
@@ -26,7 +20,6 @@ import {
   stripQuotes,
 } from "../numeric";
 import {
-  canonicalBooleanValue,
   canonicalQualityValue,
   canonicalResolutionValue,
   canonicalScopeValue,
@@ -38,7 +31,22 @@ import {
   quoteCanonicalValue,
   suggestValueReplacement,
 } from "../values";
-import { didYouMean, maxEditDistance } from "../didyoumean";
+import {
+  diacriticAliasBase,
+  didYouMeanAlias,
+  nearestFieldAlias,
+} from "./aliases";
+import {
+  dateErrorMark,
+  emptyOutcome,
+  invalidValueOutcome,
+  isSingleUnknownToken,
+  makeCondition,
+  parseBooleanList,
+  parsedPlausible,
+  tokenError,
+  type TokenParseOutcome,
+} from "./outcome";
 import {
   endsWithWhitespace,
   escapeQuoted,
@@ -50,164 +58,19 @@ import {
 } from "./tokenizer";
 import type {
   AppliedCondition,
-  BooleanFilterValue,
   ContainCondition,
   DateBox,
   FieldConstraint,
   FilterError,
-  FilterErrorCode,
   FilterFieldId,
   FilterLanguage,
   MissingCondition,
-  NormalizedCondition,
   ParsedFilter,
   ParseOptions,
   RawToken,
   ResolutionSpec,
   SourceSpan,
 } from "../types";
-
-/**
- * Builds an error whose wavy underline covers only `mark` (defaults to the
- * whole token) while `suggestion` still replaces the whole token span.
- */
-function tokenError(
-  code: FilterErrorCode,
-  source: SourceSpan,
-  suggestion: string | null,
-  field?: FilterFieldId,
-  mark?: ErrorMarkSpan,
-): FilterError {
-  const span = mark ?? { start: source.start, end: source.end };
-  return makeError(
-    code,
-    source.raw,
-    span.start,
-    span.end,
-    suggestion,
-    field,
-    source.start,
-    source.end,
-  );
-}
-
-/** Marks the offending date component inside the (already trimmed) value. */
-function dateErrorMark(
-  source: SourceSpan,
-  trimmed: string,
-  part: string | null,
-): ErrorMarkSpan {
-  const valueStart = source.end - trimmed.length;
-  if (part !== null && part !== "") {
-    const index = trimmed.indexOf(part);
-    if (index >= 0) {
-      return {
-        start: valueStart + index,
-        end: valueStart + index + part.length,
-      };
-    }
-  }
-  return { start: valueStart, end: source.end };
-}
-
-interface TokenParseOutcome {
-  readonly conditions: readonly AppliedCondition[];
-  readonly errors: readonly FilterError[];
-  /** Field that can absorb a following chained comparator token. */
-  readonly chainedField: FilterFieldId | null;
-}
-
-function emptyOutcome(): TokenParseOutcome {
-  return { conditions: [], errors: [], chainedField: null };
-}
-
-function aliasCandidatesForDidYouMean(
-  language: FilterLanguage,
-): { readonly alias: string; readonly order: number }[] {
-  const aliases = getLanguageAliases(language);
-  const list: { alias: string; order: number }[] = [];
-  let order = 0;
-  for (const entry of aliases.operatorAliasesList) {
-    list.push({ alias: entry.alias, order: order++ });
-  }
-  for (const entry of aliases.fieldAliasesList) {
-    list.push({ alias: entry.alias, order: order++ });
-  }
-  return list;
-}
-
-function didYouMeanAlias(
-  prefix: string,
-  language: FilterLanguage,
-): string | null {
-  const lower = prefix.toLowerCase();
-  const matches = didYouMean(
-    lower,
-    aliasCandidatesForDidYouMean(language).map((c) => ({
-      value: c.alias,
-      label: c.alias,
-      order: c.order,
-    })),
-    maxEditDistance(lower.length),
-  );
-  return matches[0]?.label ?? null;
-}
-
-function diacriticAliasBase(
-  prefix: string,
-  language: FilterLanguage,
-): string | null {
-  const aliases = getLanguageAliases(language);
-  const normalized = normalizeText(prefix.toLowerCase());
-  if (normalized === prefix.toLowerCase()) return null;
-  if (
-    aliases.fields.has(normalized) ||
-    aliases.operators.has(normalized) ||
-    aliases.values.has(normalized)
-  ) {
-    return normalized;
-  }
-  return null;
-}
-
-function makeCondition(
-  field: FilterFieldId,
-  constraint: FieldConstraint,
-  negated: boolean,
-  canonicalValue: string,
-  source: SourceSpan,
-): NormalizedCondition {
-  const def = FIELD_BY_ID[field];
-  const canonical = `${negated ? "-" : ""}${field}:${canonicalValue}`;
-  return {
-    type: "field",
-    field,
-    kind: def.kind,
-    constraint,
-    negated,
-    canonical,
-    source,
-  };
-}
-
-function parseBooleanList(
-  rawValue: string,
-  language: FilterLanguage,
-): { values: BooleanFilterValue[]; canonical: string } | null {
-  const alternatives = splitValueAlternatives(rawValue);
-  if (alternatives.length === 0 || alternatives.some((a) => a === ""))
-    return null;
-  const values: BooleanFilterValue[] = [];
-  for (const alt of alternatives) {
-    const parsed = canonicalBooleanValue(
-      stripQuotes(alt).toLowerCase(),
-      language,
-    );
-    if (parsed === null) return null;
-    if (!values.includes(parsed)) values.push(parsed);
-  }
-  return { values, canonical: values.join("|") };
-}
 
 function parseRecentDateValue(
   field: FilterFieldId,
@@ -667,46 +530,6 @@ function parseFieldValue(
   };
 }
 
-function parsedPlausible(value: string): boolean {
-  return /^[a-z0-9_-]+$/i.test(value);
-}
-
-function isSingleUnknownToken(
-  valueRaw: string,
-  language: FilterLanguage,
-): boolean {
-  const stripped = stripWrappingQuotes(valueRaw);
-  if (stripped.quoted) return false;
-  return isUnknownValue(stripped.text, language);
-}
-
-function invalidValueOutcome(
-  field: FilterFieldId,
-  rawValue: string,
-  source: SourceSpan,
-  language: FilterLanguage,
-  suggestionOverride?: string | null,
-): TokenParseOutcome {
-  const firstAlt = splitValueAlternatives(rawValue)[0] ?? rawValue;
-  const suggestion =
-    suggestionOverride !== undefined
-      ? suggestionOverride
-      : crossFieldSuggestion(field, stripQuotes(firstAlt), language);
-  return {
-    conditions: [],
-    errors: [
-      tokenError(
-        "INVALID_VALUE",
-        source,
-        suggestion,
-        field,
-        tokenValueSpan(source.raw, source.start),
-      ),
-    ],
-    chainedField: null,
-  };
-}
-
 function parseEnumField(
   field: FilterFieldId,
   rawValue: string,
@@ -1047,23 +870,6 @@ function parseConditionToken(
     return parseFieldValue(field, value, negated, source, lower, language);
   }
   return emptyOutcome();
-}
-
-function nearestFieldAlias(
-  raw: string,
-  language: FilterLanguage,
-): string | null {
-  const aliases = getLanguageAliases(language);
-  const matches = didYouMean(
-    raw,
-    aliases.fieldAliasesList.map((entry, order) => ({
-      value: entry.alias,
-      label: entry.alias,
-      order,
-    })),
-    maxEditDistance(raw.length),
-  );
-  return matches[0]?.label ?? null;
 }
 
 function parseFreeTextToken(
