@@ -778,7 +778,12 @@
     "settings_mode": "Chế độ tìm kiếm",
     "settings_advanced": "Bộ lọc nâng cao",
     "settings_display": "Hiển thị",
-    "settings_lookup": "Tra cứu bộ lọc"
+    "settings_lookup": "Tra cứu bộ lọc",
+    "display_filter": "Bộ lọc hiển thị",
+    "display_field": "Thêm trường điều kiện",
+    "display_choose_field": "Chọn trường…",
+    "display_placeholder": "vd: loai:flac dungluong:>10mb",
+    "display_clear": "Xóa bộ lọc hiển thị"
   },
   "omnibox": {
     "placeholder": "Tìm kiếm hoặc dán link",

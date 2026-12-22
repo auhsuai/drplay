@@ -778,7 +778,12 @@
     "settings_mode": "Search mode",
     "settings_advanced": "Advanced filters",
     "settings_display": "Display",
-    "settings_lookup": "Filter reference"
+    "settings_lookup": "Filter reference",
+    "display_filter": "Display filter",
+    "display_field": "Add condition field",
+    "display_choose_field": "Choose field…",
+    "display_placeholder": "e.g. type:flac size:>10mb",
+    "display_clear": "Clear display filter"
   },
   "omnibox": {
     "placeholder": "Search or paste link",

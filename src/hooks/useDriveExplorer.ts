@@ -9,6 +9,7 @@ import {
 import type { SelectionClickModifiers } from "../utils/selectionRange";
 import { applySelectionClick } from "../utils/selectionRange";
 import { useDriveListing } from "./useDriveListing";
+import { useDisplayFilteredItems } from "./useDisplayFilteredItems";
 import { useDriveOnDemandFetch } from "./useDriveOnDemandFetch";
 import { useDriveSearch } from "./useDriveSearch";
 import { useDriveBulkOps } from "./useDriveBulkOps";
@@ -140,19 +141,23 @@ export function useDriveExplorer(
   // whitespace query and claiming "no results" for a listing.
   const hasSearchQuery = searchQuery.trim() !== "";
   const rawFilteredItems = hasSearchQuery ? globalSearchItems : items;
+  // Persistent display filter applies to both folder listings and search
+  // results; search's structured filter stays session-only in the worker.
+  const { items: displayFilteredItems, filterQuery: displayFilterQuery } =
+    useDisplayFilteredItems(rawFilteredItems, currentFolderId);
   // Search results only: nest child folders under parents present in the SAME
   // ranked result set. Grouping happens after ranking and never sorts; the
   // same array order is used for display, pagination and selection ranges.
   const groupedSearchEntries = useMemo(
-    () => (hasSearchQuery ? groupSearchResults(rawFilteredItems) : null),
-    [hasSearchQuery, rawFilteredItems],
+    () => (hasSearchQuery ? groupSearchResults(displayFilteredItems) : null),
+    [hasSearchQuery, displayFilteredItems],
   );
   const filteredItems = useMemo(
     () =>
       groupedSearchEntries === null
-        ? rawFilteredItems
+        ? displayFilteredItems
         : groupedSearchEntries.map((entry) => entry.item),
-    [groupedSearchEntries, rawFilteredItems],
+    [groupedSearchEntries, displayFilteredItems],
   );
   const validIds = useMemo(
     () => new Set(filteredItems.map((i) => i.id)),
@@ -362,6 +367,7 @@ export function useDriveExplorer(
     roots: string;
     account: string;
     searchSort: string;
+    displayFilter: string;
   }>({
     folder: currentFolderId,
     search: searchQuery,
@@ -370,6 +376,7 @@ export function useDriveExplorer(
     roots: rootsKey,
     account: accountEmail,
     searchSort: searchSortKey,
+    displayFilter: displayFilterQuery,
   });
   if (
     prevResetKey.folder !== currentFolderId ||
@@ -378,7 +385,8 @@ export function useDriveExplorer(
     prevResetKey.mode !== searchMode ||
     prevResetKey.roots !== rootsKey ||
     prevResetKey.account !== accountEmail ||
-    prevResetKey.searchSort !== searchSortKey
+    prevResetKey.searchSort !== searchSortKey ||
+    prevResetKey.displayFilter !== displayFilterQuery
   ) {
     setPrevResetKey({
       folder: currentFolderId,
@@ -388,6 +396,7 @@ export function useDriveExplorer(
       roots: rootsKey,
       account: accountEmail,
       searchSort: searchSortKey,
+      displayFilter: displayFilterQuery,
     });
     if (prevResetKey.folder !== currentFolderId) {
       setSearchQuery("");
@@ -416,7 +425,7 @@ export function useDriveExplorer(
   );
   const totalPages =
     searchPages === null
-      ? Math.ceil(rawFilteredItems.length / ITEMS_PER_PAGE)
+      ? Math.ceil(displayFilteredItems.length / ITEMS_PER_PAGE)
       : searchPages.length;
 
   // Clamp when the list shrinks below the current page (e.g. bulk delete
@@ -440,11 +449,11 @@ export function useDriveExplorer(
       const pageEntries = searchPages[safeCurrentPage - 1] ?? [];
       return pageEntries.map((entry) => entry.item);
     }
-    return rawFilteredItems.slice(
+    return displayFilteredItems.slice(
       (safeCurrentPage - 1) * ITEMS_PER_PAGE,
       safeCurrentPage * ITEMS_PER_PAGE,
     );
-  }, [searchPages, rawFilteredItems, safeCurrentPage]);
+  }, [searchPages, displayFilteredItems, safeCurrentPage]);
 
   // Mirror the committed page into the restore record — the only durable place
   // across the tab unmount — so page and offset can never disagree. Reaching

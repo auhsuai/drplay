@@ -12,6 +12,7 @@ import {
 } from "../../components/SearchModeDropdown";
 import { SEARCH_MODES } from "../searchMode";
 import { buildFilterLookup } from "./searchFilterLookup";
+import { DisplayFilterControls } from "./DisplayFilterControls";
 
 interface SearchSettingsPanelProps {
   searchMode: SearchMode;
@@ -145,8 +146,6 @@ export function SearchSettingsPanel({
         </div>
       </div>
 
-      {/* P6 owns the persistent display-filter controls; the slot is the
-          stable mount point and renders no fake state in P4. */}
       <div
         data-testid="search-settings-display-section"
         className="flex flex-col gap-1.5"
@@ -154,7 +153,9 @@ export function SearchSettingsPanel({
         <h3 className={SETTINGS_GROUP_TITLE_CLASS}>
           {t("search.settings_display")}
         </h3>
-        <div data-testid="search-settings-display-slot" />
+        <div data-testid="search-settings-display-slot">
+          <DisplayFilterControls language={filterLanguage} />
+        </div>
       </div>
 
       <div data-testid="search-settings-lookup" className="flex flex-col gap-2">

@@ -122,8 +122,10 @@ describe("Search settings panel sections (P4)", () => {
     const displaySlot = within(panel).getByTestId(
       "search-settings-display-slot",
     );
-    // P4 leaves a clean extension point — no fake display controls/state.
-    expect(displaySlot.childElementCount).toBe(0);
+    // P6 fills the slot with the persistent display-filter controls.
+    expect(
+      displaySlot.querySelector('[data-testid="display-filter-input"]'),
+    ).not.toBeNull();
     expect(within(panel).getByTestId("search-settings-lookup")).toBeTruthy();
   });
 
