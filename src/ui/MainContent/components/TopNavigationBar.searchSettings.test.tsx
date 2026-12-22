@@ -129,7 +129,7 @@ describe("Search settings panel sections (P4)", () => {
     expect(panel.className).toContain("max-h-[80vh]");
   });
 
-  it("renders mode radios, advanced filter input, display controls and filter lookup", () => {
+  it("renders Search mode, Display controls and Filter Reference with no Advanced Filters section", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
 
@@ -138,11 +138,10 @@ describe("Search settings panel sections (P4)", () => {
         name: en.search.settings_mode,
       }),
     ).toBeTruthy();
-    expect(
-      within(panel).getByLabelText(en.search.settings_advanced),
-    ).toBeTruthy();
+    expect(within(panel).getByText(en.search.settings_mode)).toBeTruthy();
     expect(within(panel).getByText(en.search.settings_display)).toBeTruthy();
     expect(within(panel).getByText(en.search.settings_lookup)).toBeTruthy();
+    expect(within(panel).getAllByRole("heading", { level: 3 })).toHaveLength(3);
 
     const displayControls = within(panel).getByTestId(
       "search-settings-display-controls",
@@ -151,61 +150,31 @@ describe("Search settings panel sections (P4)", () => {
       displayControls.querySelector('[data-testid="display-filter-input"]'),
     ).not.toBeNull();
     expect(within(panel).getByTestId("search-settings-lookup")).toBeTruthy();
+
+    expect(within(panel).queryByText(/advanced filters/i)).toBeNull();
+    expect(panel.querySelector("label[for]")).toBeNull();
+    expect(
+      panel.querySelector('[data-testid="advanced-filter-suggestions"]'),
+    ).toBeNull();
   });
 
-  it("advanced filter input is two-way bound to the shared search query and has a clear action", () => {
+  it("does not expose an Advanced Filters input or mutate the shared search query from the panel", () => {
     const onSearchChange = vi.fn();
-    const { rerender } = render(
+    render(
       <TopNavigationBar
-        {...makeProps({ searchQuery: "alpha", onSearchChange })}
+        {...makeProps({ searchQuery: "hello type:flac", onSearchChange })}
       />,
     );
     const panel = openPanel();
-    const filterInput = within(panel).getByLabelText<HTMLInputElement>(
-      en.search.settings_advanced,
-    );
-    expect(filterInput.value).toBe("alpha");
 
-    fireEvent.change(filterInput, {
-      target: { value: "alpha type:flac size:>10mb" },
-    });
-    expect(onSearchChange).toHaveBeenLastCalledWith(
-      "alpha type:flac size:>10mb",
-    );
-
-    fireEvent.click(
-      within(panel).getByRole("button", { name: en.common.clear_search }),
-    );
-    expect(onSearchChange).toHaveBeenLastCalledWith("");
-
-    // Reverse direction: external query changes (search box) flow into the panel.
-    rerender(
-      <TopNavigationBar
-        {...makeProps({ searchQuery: "beta artist:abc", onSearchChange })}
-      />,
-    );
     expect(
-      within(
-        screen.getByRole("dialog", { name: EN_SETTINGS_TITLE }),
-      ).getByLabelText<HTMLInputElement>(en.search.settings_advanced).value,
-    ).toBe("beta artist:abc");
-
-    rerender(
-      <TopNavigationBar {...makeProps({ searchQuery: "", onSearchChange })} />,
-    );
-    const reopenedPanel = screen.getByRole("dialog", {
-      name: EN_SETTINGS_TITLE,
-    });
-    expect(
-      within(reopenedPanel).getByLabelText<HTMLInputElement>(
-        en.search.settings_advanced,
-      ).value,
-    ).toBe("");
-    expect(
-      within(reopenedPanel).queryByRole("button", {
-        name: en.common.clear_search,
+      within(panel).queryByRole("textbox", {
+        name: /advanced filters/i,
       }),
     ).toBeNull();
+    expect(within(panel).queryByText(/advanced filters/i)).toBeNull();
+    expect(within(panel).getByTestId("display-filter-input")).toBeTruthy();
+    expect(onSearchChange).not.toHaveBeenCalled();
   });
 
   it("Escape closes the panel, returns focus to the gear and does not leak to page key handlers", () => {
@@ -215,13 +184,13 @@ describe("Search settings panel sections (P4)", () => {
       render(<TopNavigationBar {...makeProps()} />);
       const trigger = screen.getByTestId("search-settings-trigger");
       const panel = openPanel();
-      const filterInput = within(panel).getByLabelText(
-        en.search.settings_advanced,
+      const displayInput = within(panel).getByTestId<HTMLInputElement>(
+        "display-filter-input",
       );
-      filterInput.focus();
-      expect(document.activeElement).toBe(filterInput);
+      displayInput.focus();
+      expect(document.activeElement).toBe(displayInput);
 
-      fireEvent.keyDown(filterInput, { key: "Escape" });
+      fireEvent.keyDown(displayInput, { key: "Escape" });
 
       expect(
         screen.queryByRole("dialog", { name: EN_SETTINGS_TITLE }),

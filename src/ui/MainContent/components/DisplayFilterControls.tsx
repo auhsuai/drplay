@@ -11,8 +11,8 @@ import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
+  analyzeConditionsOnlyInput,
   applyErrorSuggestion,
-  compileFilterInput,
   FIELD_BY_ID,
   FIELD_DEFS,
   isFilterFieldId,
@@ -55,6 +55,10 @@ export function DisplayFilterControls({
 }: DisplayFilterControlsProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useDisplayFilterQuery();
+  const [draft, setDraft] = useState(query);
+  // Last conditions-only value this control persisted (or adopted from an
+  // external write); keeps our own echo from resetting an in-progress draft.
+  const lastWrittenRef = useRef(query);
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
@@ -64,11 +68,18 @@ export function DisplayFilterControls({
   );
   const [diagnosticsVisible, setDiagnosticsVisible] = useState(true);
 
-  const parsed = useMemo(
-    () => compileFilterInput(query, { language }),
-    [query, language],
+  const analysis = useMemo(
+    () => analyzeConditionsOnlyInput(draft, language),
+    [draft, language],
   );
-  const showErrors = diagnosticsVisible && parsed.errors.length > 0;
+  const showErrors = diagnosticsVisible && analysis.errors.length > 0;
+  const showGuidance = analysis.ignoredText !== "";
+
+  useEffect(() => {
+    if (query === lastWrittenRef.current) return;
+    lastWrittenRef.current = query;
+    setDraft(query);
+  }, [query]);
 
   const clearDiagnosticsTimer = useCallback(() => {
     if (diagnosticsTimerRef.current !== null) {
@@ -86,29 +97,45 @@ export function DisplayFilterControls({
   }, [clearDiagnosticsTimer]);
 
   const hideDiagnosticsAndSchedule = useCallback(
-    (nextQuery: string = query) => {
+    (nextDraft: string) => {
       setDiagnosticsVisible(false);
       clearDiagnosticsTimer();
-      if (compileFilterInput(nextQuery, { language }).errors.length > 0) {
+      const nextAnalysis = analyzeConditionsOnlyInput(nextDraft, language);
+      if (nextAnalysis.errors.length > 0 || nextAnalysis.ignoredText !== "") {
         scheduleRevalidate();
       }
     },
-    [clearDiagnosticsTimer, language, query, scheduleRevalidate],
+    [clearDiagnosticsTimer, language, scheduleRevalidate],
   );
 
   useEffect(() => clearDiagnosticsTimer, [clearDiagnosticsTimer]);
 
+  const applyDraft = useCallback(
+    (nextDraft: string) => {
+      setDraft(nextDraft);
+      const nextAnalysis = analyzeConditionsOnlyInput(nextDraft, language);
+      const conditionsText = nextAnalysis.conditionsText;
+      if (conditionsText === lastWrittenRef.current) return;
+      // Non-empty text with no valid condition (free text, partial tokens,
+      // invalid tokens) must never change the active display filter.
+      if (conditionsText === "" && nextDraft.trim() !== "") return;
+      lastWrittenRef.current = conditionsText;
+      setQuery(conditionsText);
+    },
+    [language, setQuery],
+  );
+
   const applySuggestion = useCallback(
     (nextText: string, cursorPos: number) => {
       pendingSelectionRef.current = { start: cursorPos, end: cursorPos };
-      setQuery(nextText);
+      applyDraft(nextText);
       hideDiagnosticsAndSchedule(nextText);
       inputRef.current?.focus();
     },
-    [hideDiagnosticsAndSchedule, setQuery],
+    [applyDraft, hideDiagnosticsAndSchedule],
   );
   const suggestions = useFilterSuggestionPopup({
-    text: query,
+    text: draft,
     language,
     availableValues,
     inputRef,
@@ -126,7 +153,7 @@ export function DisplayFilterControls({
     if (!showErrors) return [];
     const seen = new Set<string>();
     const lines: { readonly key: string; readonly text: string }[] = [];
-    for (const error of parsed.errors) {
+    for (const error of analysis.errors) {
       const text = formatFilterErrorText(
         error,
         (key) => t(key),
@@ -139,11 +166,11 @@ export function DisplayFilterControls({
       lines.push({ key, text });
     }
     return lines;
-  }, [formatDidYouMean, parsed.errors, showErrors, t]);
+  }, [analysis.errors, formatDidYouMean, showErrors, t]);
 
   const errorSegments = buildFilterErrorSegments(
-    query,
-    parsed.errors,
+    draft,
+    analysis.errors,
     showErrors,
   );
 
@@ -160,7 +187,7 @@ export function DisplayFilterControls({
 
   useLayoutEffect(() => {
     syncMirror();
-  }, [errorSegments, query, showErrors, syncMirror]);
+  }, [draft, errorSegments, showErrors, syncMirror]);
 
   useEffect(() => {
     window.addEventListener("resize", syncMirror);
@@ -179,7 +206,7 @@ export function DisplayFilterControls({
       Math.min(pending.start, max),
       Math.min(pending.end, max),
     );
-  }, [query]);
+  }, [draft]);
 
   const fieldOptions = useMemo(
     () =>
@@ -195,10 +222,10 @@ export function DisplayFilterControls({
     const def = FIELD_BY_ID[rawId];
     const token = `${preferredAlias(def.aliases, language)}:`;
     const next =
-      query.trim() === ""
+      draft.trim() === ""
         ? token
-        : `${query}${/\s$/.test(query) ? "" : " "}${token}`;
-    setQuery(next);
+        : `${draft}${/\s$/.test(draft) ? "" : " "}${token}`;
+    applyDraft(next);
     hideDiagnosticsAndSchedule(next);
     inputRef.current?.focus();
     suggestions.notifyChange(next.length);
@@ -206,14 +233,16 @@ export function DisplayFilterControls({
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     const next = event.target.value;
-    setQuery(next);
+    applyDraft(next);
     hideDiagnosticsAndSchedule(next);
     suggestions.notifyChange(event.target.selectionStart ?? next.length);
   };
 
   const handleSelect = () => {
     suggestions.handleSelect();
-    if (parsed.errors.length > 0) hideDiagnosticsAndSchedule(query);
+    if (analysis.errors.length > 0 || analysis.ignoredText !== "") {
+      hideDiagnosticsAndSchedule(draft);
+    }
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -228,18 +257,18 @@ export function DisplayFilterControls({
       return;
     }
     if (!showErrors) return;
-    const error = parsed.errors.find(
+    const error = analysis.errors.find(
       (candidate) => candidate.suggestion !== null,
     );
     if (error === undefined) return;
-    const applied = applyErrorSuggestion(query, error);
+    const applied = applyErrorSuggestion(draft, error);
     if (applied === null) return;
     event.preventDefault();
     pendingSelectionRef.current = {
       start: applied.cursorPos,
       end: applied.cursorPos,
     };
-    setQuery(applied.value);
+    applyDraft(applied.value);
     hideDiagnosticsAndSchedule(applied.value);
     inputRef.current?.focus();
   };
@@ -271,7 +300,7 @@ export function DisplayFilterControls({
             aria-expanded={suggestions.popupOpen}
             aria-controls={suggestions.listboxId}
             aria-activedescendant={suggestions.activeDescendantId}
-            value={query}
+            value={draft}
             spellCheck={false}
             autoComplete="off"
             aria-label={t("search.display_filter")}
@@ -288,7 +317,7 @@ export function DisplayFilterControls({
             onScroll={syncMirror}
             className="relative z-[2] w-full pl-3 pr-9 py-1.5 text-sm leading-5 bg-gray-100 dark:bg-[#1a1b1e] text-gray-900 dark:text-gray-100 rounded-lg outline-none focus:ring-2 focus:ring-brand-primary/50 transition-all placeholder:text-gray-400"
           />
-          {showErrors && parsed.errors.length > 0 && query !== "" ? (
+          {showErrors && analysis.errors.length > 0 && draft !== "" ? (
             <div
               ref={mirrorRef}
               aria-hidden="true"
@@ -310,11 +339,13 @@ export function DisplayFilterControls({
               )}
             </div>
           ) : null}
-          {query !== "" ? (
+          {draft !== "" ? (
             <button
               type="button"
               data-testid="display-filter-clear"
               onClick={() => {
+                setDraft("");
+                lastWrittenRef.current = "";
                 setQuery("");
                 setDiagnosticsVisible(true);
                 clearDiagnosticsTimer();
@@ -344,6 +375,14 @@ export function DisplayFilterControls({
           ) : null}
         </div>
       </div>
+      {showGuidance ? (
+        <div
+          data-testid="display-filter-guidance"
+          className="px-0.5 text-xs leading-4 text-gray-500 dark:text-gray-400"
+        >
+          {t("filters.errors.condition_only_hint")}
+        </div>
+      ) : null}
       {errorLines.length > 0 ? (
         <div
           role="alert"

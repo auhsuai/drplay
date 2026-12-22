@@ -776,7 +776,6 @@
     "switch_to_global": "Switch to library-wide search",
     "settings_title": "Search settings",
     "settings_mode": "Search mode",
-    "settings_advanced": "Advanced filters",
     "settings_display": "Display",
     "settings_lookup": "Filter reference",
     "display_filter": "Display filter",
@@ -1233,6 +1232,7 @@
     },
     "errors": {
       "did_you_mean": "Did you mean `{{suggestion}}`?",
+      "condition_only_hint": "Filters need field:value, e.g. type:flac",
       "unknown_field": "Unknown field",
       "diacritics_not_allowed": "Use no-diacritic aliases",
       "missing_value": "Missing value",

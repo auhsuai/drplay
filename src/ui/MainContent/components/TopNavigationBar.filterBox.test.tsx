@@ -16,6 +16,7 @@ import { TopNavigationBar } from "./TopNavigationBar";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
 import { db, type DriveFile } from "../../../db/db";
 import { useDriveStore } from "../../../store/driveStore";
+import { readDisplayFilterQuery } from "../../../utils/displayFilter";
 import en from "../../../locales/en/translation.json";
 import viLocale from "../../../locales/vi/translation.json";
 
@@ -154,6 +155,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  localStorage.clear();
   localeState.language = "en";
   useDriveStore.setState({ rootFolders: [] });
 });
@@ -243,30 +245,41 @@ describe("Search filter box chips and two-way panel sync (P5)", () => {
     expect(enInput.value).toBe("");
   });
 
-  it("two-way syncs chips with the search settings panel advanced field", () => {
-    render(<StatefulBar />);
+  it("keeps main search chips/free text independent from the Display filter and has no panel Advanced input", () => {
+    localStorage.clear();
+    render(<StatefulBar initialQuery="type:flac hello" />);
     fireEvent.click(screen.getByTestId("search-settings-trigger"));
     const panel = screen.getByRole("dialog", {
       name: en.search.settings_title,
     });
-    const panelInput = within(panel).getByLabelText<HTMLInputElement>(
-      en.search.settings_advanced,
+    expect(within(panel).queryByText(/advanced filters/i)).toBeNull();
+    expect(
+      within(panel).queryByRole("textbox", { name: /advanced filters/i }),
+    ).toBeNull();
+
+    const displayInput = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
     );
+    fireEvent.change(displayInput, { target: { value: "type:mp3" } });
+    expect(readDisplayFilterQuery()).toBe("type:mp3");
+    expect(filterChipButtons().map((chip) => chip.textContent)).toEqual([
+      "type:flac",
+    ]);
+    expect(searchInput().value).toBe("hello");
 
-    fireEvent.change(panelInput, { target: { value: "type:flac " } });
-    expect(filterChipButtons()).toHaveLength(1);
-    expect(panelInput.value).toBe("type:flac ");
-
-    fireEvent.change(panelInput, { target: { value: "type:flac alpha" } });
-    expect(filterChipButtons()).toHaveLength(1);
-    expect(searchInput().value).toBe("alpha");
-
+    // Removing a main-search chip updates only the session search state.
     fireEvent.click(
       screen.getByRole("button", { name: "Remove filter type:flac" }),
     );
     expect(filterChipButtons()).toHaveLength(0);
-    expect(panelInput.value).toBe("alpha");
-    expect(searchInput().value).toBe("alpha");
+    expect(searchInput().value).toBe("hello");
+    expect(readDisplayFilterQuery()).toBe("type:mp3");
+
+    // Plain text in Display is ignored and never touches the main search.
+    fireEvent.change(displayInput, { target: { value: "world" } });
+    expect(readDisplayFilterQuery()).toBe("type:mp3");
+    expect(displayInput.value).toBe("world");
+    expect(searchInput().value).toBe("hello");
   });
 });
 

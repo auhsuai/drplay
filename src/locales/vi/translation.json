@@ -776,7 +776,6 @@
     "switch_to_global": "Chuyển sang tìm trong toàn bộ thư viện",
     "settings_title": "Cài đặt tìm kiếm",
     "settings_mode": "Chế độ tìm kiếm",
-    "settings_advanced": "Bộ lọc nâng cao",
     "settings_display": "Hiển thị",
     "settings_lookup": "Tra cứu bộ lọc",
     "display_filter": "Bộ lọc hiển thị",
@@ -1233,6 +1232,7 @@
     },
     "errors": {
       "did_you_mean": "Có phải ý bạn là `{{suggestion}}`?",
+      "condition_only_hint": "Bộ lọc cần dạng trường:giá trị, vd: loai:flac",
       "unknown_field": "Không rõ trường",
       "diacritics_not_allowed": "Dùng bí danh không dấu",
       "missing_value": "Thiếu giá trị",

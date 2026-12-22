@@ -356,8 +356,6 @@ export function TopNavigationBar({
                   <SearchSettingsPanel
                     searchMode={searchMode}
                     onSelectSearchMode={onSelectSearchMode}
-                    searchQuery={searchQuery}
-                    onSearchChange={onSearchChange}
                     availableValues={availableValues}
                     triggerRef={settingsTriggerRef}
                     onClose={closeSettings}

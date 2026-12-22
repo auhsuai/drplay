@@ -1,6 +1,7 @@
 import { parseFilter } from "./parser";
 import { parseFilterChips, replaceSpan, serializeChips } from "./chips";
 import type {
+  AppliedCondition,
   FilterChip,
   FilterError,
   FilterLanguage,
@@ -12,6 +13,43 @@ export interface EditorQueryState {
   readonly chips: readonly FilterChip[];
   readonly inputText: string;
   readonly errors: readonly FilterError[];
+}
+
+export interface ConditionsOnlyInputState {
+  readonly conditions: readonly AppliedCondition[];
+  readonly conditionsText: string;
+  readonly errors: readonly FilterError[];
+  /** Plain free-text tokens ignored by conditions-only inputs. */
+  readonly ignoredText: string;
+}
+
+function isStructuredCondition(condition: AppliedCondition): boolean {
+  return condition.type !== "text";
+}
+
+/**
+ * Parses an input that only accepts structured conditions (Display filter /
+ * conditions-only editors). Plain free-text tokens are reported separately and
+ * never become conditions; invalid tokens produce parser errors.
+ */
+export function analyzeConditionsOnlyInput(
+  input: string,
+  language: FilterLanguage,
+): ConditionsOnlyInputState {
+  const parsed = parseFilter(input, { language });
+  const conditions = parsed.conditions.filter(isStructuredCondition);
+  const ignoredText = parsed.conditions
+    .filter((condition) => condition.type === "text")
+    .map((condition) => condition.canonical)
+    .join(" ");
+  return {
+    conditions,
+    conditionsText: conditions
+      .map((condition) => condition.canonical)
+      .join(" "),
+    errors: parsed.errors,
+    ignoredText,
+  };
 }
 
 function removeChipRanges(

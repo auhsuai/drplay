@@ -43,9 +43,14 @@ export {
   serializeEditorQuery,
   commitEditorInput,
   applyErrorSuggestion,
+  analyzeConditionsOnlyInput,
 } from "./editor";
 
-export type { EditorQueryState, AppliedErrorSuggestion } from "./editor";
+export type {
+  ConditionsOnlyInputState,
+  EditorQueryState,
+  AppliedErrorSuggestion,
+} from "./editor";
 
 export { getSuggestions, applySuggestion, MAX_SUGGESTIONS } from "./suggest";
 

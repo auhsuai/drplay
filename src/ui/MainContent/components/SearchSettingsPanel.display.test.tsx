@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -8,7 +9,6 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { useState } from "react";
 import type React from "react";
 import { TopNavigationBar } from "./TopNavigationBar";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
@@ -94,15 +94,6 @@ function makeProps(overrides: Partial<TopNavProps> = {}): TopNavProps {
     searchInputRef: { current: null },
     ...overrides,
   };
-}
-
-function StatefulAdvancedBar() {
-  const [query, setQuery] = useState("");
-  return (
-    <TopNavigationBar
-      {...makeProps({ searchQuery: query, onSearchChange: setQuery })}
-    />
-  );
 }
 
 function localeResource(): typeof en | typeof viLocale {
@@ -217,7 +208,7 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(typeButton?.textContent).not.toContain("dinhdang · dinhdang");
   });
 
-  it("selecting a field inserts its localized condition prefix and persists immediately", () => {
+  it("inserts a field prefix into the draft only and persists once a valid condition is committed", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
     const input = within(panel).getByTestId<HTMLInputElement>(
@@ -231,7 +222,8 @@ describe("display filter controls in the search settings panel (P6)", () => {
       }),
     );
     expect(input.value).toBe("type:");
-    expect(readDisplayFilterQuery()).toBe("type:");
+    expect(readDisplayFilterQuery()).toBe("");
+    expect(localStorage.getItem(DISPLAY_FILTER_KEY)).toBeNull();
 
     opened = openFieldMenu(panel);
     fireEvent.click(
@@ -240,9 +232,13 @@ describe("display filter controls in the search settings panel (P6)", () => {
       }),
     );
     expect(input.value).toBe("type: size:");
+    expect(readDisplayFilterQuery()).toBe("");
+
+    fireEvent.change(input, { target: { value: "type:flac" } });
+    expect(readDisplayFilterQuery()).toBe("type:flac");
     expect(JSON.parse(localStorage.getItem(DISPLAY_FILTER_KEY) ?? "")).toEqual({
       version: 1,
-      query: "type: size:",
+      query: "type:flac",
     });
   });
 
@@ -281,7 +277,7 @@ describe("display filter controls in the search settings panel (P6)", () => {
       "display-filter-input",
     );
     expect(input.value).toBe(`${FIELD_DEFS[1]?.aliases.en[0] ?? ""}:`);
-    expect(readDisplayFilterQuery()).toBe(input.value);
+    expect(readDisplayFilterQuery()).toBe("");
     expect(picker.nextElementSibling).toBeNull();
   });
 
@@ -289,14 +285,13 @@ describe("display filter controls in the search settings panel (P6)", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
     const { picker } = openFieldMenu(panel);
-    fireEvent.mouseDown(
-      within(panel).getByLabelText(en.search.settings_advanced),
-    );
+    fireEvent.mouseDown(within(panel).getByTestId("display-filter-input"));
     expect(picker.nextElementSibling).toBeNull();
     expect(openPanelExists()).toBe(true);
   });
 
-  it("persists typed conditions across remount, shows validation errors after idle, and clears", async () => {
+  it("persists valid conditions only across remount, shows invalid guidance after idle, and clears", () => {
+    vi.useFakeTimers();
     const first = render(<TopNavigationBar {...makeProps()} />);
     let panel = openPanel();
     const input = within(panel).getByTestId<HTMLInputElement>(
@@ -306,13 +301,12 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(readDisplayFilterQuery()).toBe("type:flac");
 
     fireEvent.change(input, { target: { value: "type:flac bogus:1" } });
-    expect(readDisplayFilterQuery()).toBe("type:flac bogus:1");
-    await waitFor(
-      () => {
-        expect(within(panel).getByTestId("display-filter-errors")).toBeTruthy();
-      },
-      { timeout: 800 },
-    );
+    expect(input.value).toBe("type:flac bogus:1");
+    expect(readDisplayFilterQuery()).toBe("type:flac");
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(within(panel).getByTestId("display-filter-errors")).toBeTruthy();
     expect(
       within(panel).getAllByTestId("display-filter-error").length,
     ).toBeGreaterThan(0);
@@ -324,12 +318,14 @@ describe("display filter controls in the search settings panel (P6)", () => {
     const remountedInput = within(panel).getByTestId<HTMLInputElement>(
       "display-filter-input",
     );
-    expect(remountedInput.value).toBe("type:flac bogus:1");
+    expect(remountedInput.value).toBe("type:flac");
+    expect(within(panel).queryByTestId("display-filter-errors")).toBeNull();
 
     fireEvent.click(within(panel).getByTestId("display-filter-clear"));
     expect(remountedInput.value).toBe("");
     expect(readDisplayFilterQuery()).toBe("");
     expect(within(panel).queryByTestId("display-filter-errors")).toBeNull();
+    vi.useRealTimers();
   });
 
   it("shows only red wavy wrong token and a small Did-you-mean line (no Invalid value box), en and vi", () => {
@@ -382,7 +378,7 @@ describe("display filter controls in the search settings panel (P6)", () => {
 
     fireEvent.keyDown(input, { key: "Tab" });
     expect(input.value).toBe("size:50mb");
-    expect(readDisplayFilterQuery()).toBe("size:50mb");
+    expect(readDisplayFilterQuery()).toBe("size:52428800");
     expect(input.selectionStart).toBe("size:".length);
     expect(input.selectionEnd).toBe("size:".length);
     expect(errorLines(panel)).toHaveLength(0);
@@ -430,15 +426,16 @@ describe("display filter controls in the search settings panel (P6)", () => {
     }
   });
 
-  it("keeps session search query and persistent display filter state separate", () => {
+  it("keeps session search query and persistent display filter state separate, with no Advanced Filters input", () => {
     const onSearchChange = vi.fn();
     writeDisplayFilterQuery("artist:abc");
     render(
       <TopNavigationBar
-        {...makeProps({ searchQuery: "song", onSearchChange })}
+        {...makeProps({ searchQuery: "hello type:flac", onSearchChange })}
       />,
     );
     const panel = openPanel();
+    expect(within(panel).queryByText(/advanced filters/i)).toBeNull();
     const displayInput = within(panel).getByTestId<HTMLInputElement>(
       "display-filter-input",
     );
@@ -448,12 +445,11 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(onSearchChange).not.toHaveBeenCalled();
     expect(readDisplayFilterQuery()).toBe("type:flac");
 
-    const advanced = within(panel).getByLabelText<HTMLInputElement>(
-      en.search.settings_advanced,
-    );
-    fireEvent.change(advanced, { target: { value: "artist:session" } });
-    expect(onSearchChange).toHaveBeenLastCalledWith("artist:session");
+    // Plain text in Display neither persists nor touches the main search.
+    fireEvent.change(displayInput, { target: { value: "hello" } });
+    expect(displayInput.value).toBe("hello");
     expect(readDisplayFilterQuery()).toBe("type:flac");
+    expect(onSearchChange).not.toHaveBeenCalled();
     expect(localStorage.getItem("drplay_search_query")).toBeNull();
   });
 
@@ -466,7 +462,7 @@ describe("display filter controls in the search settings panel (P6)", () => {
     ).toBe("watched:true");
   });
 
-  it("shows local suggestions synchronously on the display filter input with highlight, Tab accept and Esc dismiss", () => {
+  it("shows local suggestions synchronously on the display filter input with highlight, Tab accept, commit and Esc dismiss", () => {
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
     const input = within(panel).getByTestId<HTMLInputElement>(
@@ -485,12 +481,17 @@ describe("display filter controls in the search settings panel (P6)", () => {
 
     fireEvent.keyDown(input, { key: "Tab" });
     expect(input.value).toBe("type:");
-    expect(readDisplayFilterQuery()).toBe("type:");
+    expect(readDisplayFilterQuery()).toBe("");
 
     const valueList = within(panel).getByTestId("display-filter-suggestions");
-    expect(
-      within(valueList).getByRole("option", { name: /flac/ }),
-    ).toBeTruthy();
+    const flacOption = within(valueList).getByRole("option", {
+      name: /flac/,
+    });
+    expect(flacOption).toBeTruthy();
+    fireEvent.mouseDown(flacOption);
+    fireEvent.click(flacOption);
+    expect(input.value).toBe("type:flac");
+    expect(readDisplayFilterQuery()).toBe("type:flac");
 
     fireEvent.keyDown(input, { key: "Escape" });
     expect(
@@ -499,37 +500,92 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(openPanelExists()).toBe(true);
   });
 
-  it("shows local suggestions synchronously on the panel advanced input and dismisses Esc before closing the panel", () => {
-    render(<StatefulAdvancedBar />);
+  it("offers field-prefix and vi alias suggestions without applying the pending field token", () => {
+    localeState.language = "vi";
+    render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
-    const advanced = within(panel).getByLabelText<HTMLInputElement>(
-      en.search.settings_advanced,
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
     );
-    advanced.focus();
+    input.focus();
 
-    fireEvent.change(advanced, { target: { value: "siz" } });
-    const list = within(panel).getByTestId("advanced-filter-suggestions");
-    const sizeOption = within(list).getByRole("option", {
-      name: /size:/,
+    fireEvent.change(input, { target: { value: "lo" } });
+    const list = within(panel).getByTestId("display-filter-suggestions");
+    expect(within(list).getByRole("option", { name: /loai:/ })).toBeTruthy();
+
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("loai:");
+    expect(readDisplayFilterQuery()).toBe("");
+
+    fireEvent.change(input, { target: { value: "loai:flac" } });
+    expect(readDisplayFilterQuery()).toBe("type:flac");
+    expect(input.value).toBe("loai:flac");
+  });
+
+  it("updates suggestions per character, caps at 10 rows and supports ArrowDown+Enter commit", () => {
+    vi.useFakeTimers();
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    input.focus();
+
+    fireEvent.change(input, { target: { value: "ty" } });
+    const fieldList = within(panel).getByTestId("display-filter-suggestions");
+    const typeOption = within(fieldList).getByRole("option", {
+      name: /type:/,
     });
     expect(
-      within(sizeOption).getByTestId("filter-suggestion-highlight").textContent,
-    ).toBe("siz");
+      within(typeOption).getByTestId("filter-suggestion-highlight").textContent,
+    ).toBe("ty");
 
-    fireEvent.keyDown(advanced, { key: "Tab" });
-    expect(advanced.value).toBe("size:");
-    const operatorList = within(panel).getByTestId(
-      "advanced-filter-suggestions",
+    fireEvent.change(input, { target: { value: "type:" } });
+    const fullList = within(panel).getByTestId("display-filter-suggestions");
+    const options = within(fullList).getAllByRole("option");
+    expect(options).toHaveLength(10);
+    expect(fullList.className).toContain("overflow-hidden");
+    expect(fullList.className).not.toContain("overflow-y-auto");
+    expect(options[0]?.textContent).toContain("audio");
+    expect(options[1]?.textContent).toContain("video");
+    expect(readDisplayFilterQuery()).toBe("");
+
+    expect(input.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(input.getAttribute("aria-activedescendant")).toBe(options[1]?.id);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(input.value).toBe("type:video");
+    expect(readDisplayFilterQuery()).toBe("type:video");
+    vi.useRealTimers();
+  });
+
+  it("shows concise field-syntax guidance for plain text and relies on existing P1 errors, never generic Invalid value", () => {
+    vi.useFakeTimers();
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
     );
+    fireEvent.change(input, { target: { value: "hello" } });
+    expect(readDisplayFilterQuery()).toBe("");
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
     expect(
-      within(operatorList).getByRole("option", { name: ">=" }),
-    ).toBeTruthy();
+      within(panel).getByTestId("display-filter-guidance").textContent,
+    ).toBe(en.filters.errors.condition_only_hint);
+    expect(panel.textContent).not.toContain("Invalid value");
 
-    fireEvent.keyDown(advanced, { key: "Escape" });
+    fireEvent.change(input, { target: { value: "bogus:1" } });
+    expect(readDisplayFilterQuery()).toBe("");
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
     expect(
-      within(panel).queryByTestId("advanced-filter-suggestions"),
-    ).toBeNull();
-    expect(openPanelExists()).toBe(true);
+      within(panel).getByTestId("display-filter-errors").textContent,
+    ).toContain(en.filters.errors.unknown_field);
+    expect(panel.textContent).not.toContain("Invalid value");
+    vi.useRealTimers();
   });
 });
 

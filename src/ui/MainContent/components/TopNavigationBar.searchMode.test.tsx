@@ -365,9 +365,7 @@ describe("TopNavigationBar search settings gear and mode panel (P4)", () => {
     );
 
     const panel = openSettingsPanel();
-    fireEvent.mouseDown(
-      within(panel).getByLabelText(en.search.settings_advanced),
-    );
+    fireEvent.mouseDown(within(panel).getByTestId("display-filter-input"));
     expect(screen.getByRole("dialog", { name: SETTINGS_TITLE })).toBeTruthy();
 
     fireEvent.mouseDown(document.body);

@@ -240,6 +240,26 @@ describe("display filter applied to Drive browsing", () => {
       expect(ids(view)).not.toContain("song.mp3");
     });
   });
+
+  it("never applies free-text tokens stored in the display filter", async () => {
+    await seedLibrary();
+    writeDisplayFilterQuery("song");
+    const view = renderExplorer();
+    await waitFor(() => {
+      expect(ids(view)).toHaveLength(5);
+    });
+    expect(ids(view)).toContain("song.mp3");
+
+    // A mixed legacy value still applies only its valid structured condition.
+    act(() => {
+      writeDisplayFilterQuery("type:flac song");
+    });
+    await waitFor(() => {
+      const visible = ids(view);
+      expect(visible).toContain("song.flac");
+      expect(visible).not.toContain("song.mp3");
+    });
+  });
 });
 
 describe("display filter applied to Telegram browsing", () => {

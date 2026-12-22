@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import type { DriveFile, TelegramTrackRow } from "../db/db";
 import { db } from "../db/db";
 import { loadRealMetadata } from "../search/searchEngine";
-import { compileFilterInput } from "../search/filters";
+import { analyzeConditionsOnlyInput } from "../search/filters";
+import type { CompiledFilter } from "../search/filters";
 import {
   buildDisplayFilterEvaluation,
   filterDriveItemsByDisplayFilter,
@@ -117,10 +118,10 @@ export function useDisplayFilteredItems(
   const accountId = useActiveAccountId();
   const roots = useDriveStore((state) => state.rootFolders);
 
-  const compiled = useMemo(
-    () => compileFilterInput(query, { language }),
-    [query, language],
-  );
+  const compiled = useMemo<CompiledFilter>(() => {
+    const { conditions, errors } = analyzeConditionsOnlyInput(query, language);
+    return { language, conditions, errors, input: query };
+  }, [query, language]);
   const active = isDisplayFilterActive(compiled);
 
   const rawData = useLiveQuery(async () => {
