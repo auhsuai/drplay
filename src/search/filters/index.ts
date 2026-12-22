@@ -47,7 +47,7 @@ export {
 
 export type { EditorQueryState, AppliedErrorSuggestion } from "./editor";
 
-export { getSuggestions, applySuggestion } from "./suggest";
+export { getSuggestions, applySuggestion, MAX_SUGGESTIONS } from "./suggest";
 
 export { levenshtein, maxEditDistance } from "./didyoumean";
 
@@ -87,6 +87,7 @@ export type {
   RawToken,
   ResolutionSpec,
   SourceSpan,
+  SuggestionHighlight,
   SuggestionKind,
   SuggestionOptions,
   SuggestionResult,

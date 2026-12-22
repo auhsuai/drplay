@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   DriveFile,
   MetadataCacheRow,
@@ -33,7 +33,8 @@ async function readRows<T>(table: unknown): Promise<T[]> {
 /**
  * Library value suggestions for filter fields, scoped to the active account and
  * configured roots. Loads once per account/root set when a field value is
- * actually being suggested (`field:` typed), so keystrokes never scan tables.
+ * actually being suggested (`field:` typed or the settings panel is open), so
+ * keystrokes never scan tables; later toggles reuse the cached snapshot.
  */
 export function useLibraryFilterValues(
   enabled: boolean,
@@ -53,10 +54,23 @@ export function useLibraryFilterValues(
   const [result, setResult] = useState<LibraryFilterValuesResult | undefined>(
     undefined,
   );
+  // Monotonic token: only the latest in-flight load may publish a snapshot.
+  const requestIdRef = useRef(0);
 
   useEffect(() => {
     if (!enabled || typeof indexedDB === "undefined") return;
+    if (
+      result !== undefined &&
+      result.accountId === accountId &&
+      result.rootsKey === rootsKey
+    ) {
+      return;
+    }
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
     let cancelled = false;
+    const isCurrent = (): boolean =>
+      !cancelled && requestIdRef.current === requestId;
     const load = async (): Promise<void> => {
       try {
         const [files, metaRows, telegramTracks, playCounts] = await Promise.all(
@@ -67,6 +81,7 @@ export function useLibraryFilterValues(
             readRows<PlayCountRow>(db.playCounts),
           ],
         );
+        if (!isCurrent()) return;
         const metadata = loadRealMetadata(metaRows, accountId);
         const values = buildAvailableFilterValues({
           accountId,
@@ -76,11 +91,10 @@ export function useLibraryFilterValues(
           playCounts,
           rootFolders,
         });
-        if (!cancelled) {
-          setResult({ accountId, rootsKey, values });
-        }
+        if (!isCurrent()) return;
+        setResult({ accountId, rootsKey, values });
       } catch (err: unknown) {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         void captureError({
           level: "warn",
           source: SOURCE,
@@ -94,7 +108,7 @@ export function useLibraryFilterValues(
     return () => {
       cancelled = true;
     };
-  }, [enabled, accountId, rootsKey, rootFolders]);
+  }, [enabled, accountId, rootsKey, rootFolders, result]);
 
   if (
     result === undefined ||

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import type React from "react";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -468,5 +469,84 @@ describe("Search filter box errors and did-you-mean (P5)", () => {
     ]);
     expect(searchInput().value).toBe("alpha type:50mb ");
     expect(errorLines()[0]?.textContent).toBe("Did you mean `size:50mb`?");
+  });
+});
+
+describe("Search filter box local suggestions are synchronous (owner feedback 2026-12-22)", () => {
+  it("updates suggestions on every character without advancing fake timers", () => {
+    vi.useFakeTimers();
+    render(<StatefulBar />);
+    const input = searchInput();
+    input.focus();
+
+    fireEvent.change(input, { target: { value: "s" } });
+    const first = within(screen.getByRole("listbox"))
+      .getAllByRole("option")
+      .map((option) => option.textContent ?? "");
+    expect(first.some((text) => text.includes("source:"))).toBe(true);
+    expect(first.some((text) => text.includes("size:"))).toBe(true);
+
+    fireEvent.change(input, { target: { value: "si" } });
+    const second = within(screen.getByRole("listbox"))
+      .getAllByRole("option")
+      .map((option) => option.textContent ?? "");
+    expect(second.some((text) => text.includes("size:"))).toBe(true);
+    expect(second.some((text) => text.includes("source:"))).toBe(false);
+
+    fireEvent.change(input, { target: { value: "siz" } });
+    const listbox = screen.getByRole("listbox");
+    const options = within(listbox).getAllByRole("option");
+    expect(options[0]?.textContent).toContain("size:");
+    expect(
+      within(options[0] as HTMLElement).getByTestId(
+        "filter-suggestion-highlight",
+      ).textContent,
+    ).toBe("siz");
+    // No fake timer was advanced between the three character updates.
+  });
+
+  it("caps the list at 10 rows with no scrollbar and highlights matched/corrected chars", async () => {
+    render(<StatefulBar />);
+    const input = searchInput();
+    input.focus();
+    fireEvent.change(input, { target: { value: "type:" } });
+
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getAllByRole("option")).toHaveLength(10);
+    expect(listbox.className).toContain("overflow-hidden");
+    expect(listbox.className).not.toContain("overflow-y-auto");
+    expect(listbox.className).not.toContain("max-h-56");
+
+    fireEvent.change(input, { target: { value: "type:fl" } });
+    const flac = screen.getByRole("option", { name: /flac/ });
+    expect(
+      within(flac).getByTestId("filter-suggestion-highlight").textContent,
+    ).toBe("fl");
+
+    fireEvent.change(input, { target: { value: "type:flc" } });
+    const corrected = screen.getByRole("option", { name: /flac/ });
+    expect(
+      within(corrected).getByTestId("filter-suggestion-highlight").textContent,
+    ).toBe("a");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  });
+
+  it("does not gate suggestions on the diagnostics debounce", async () => {
+    render(<StatefulBar initialQuery="type:50mb " />);
+    const input = searchInput();
+    fireEvent.focus(input);
+    expect(errorLines()).toHaveLength(1);
+
+    fireEvent.change(input, { target: { value: "type:fl" } });
+    // Diagnostics are hidden while the 200ms timer is still pending...
+    expect(errorLines()).toHaveLength(0);
+    // ...but local suggestions are already rendered in the same update.
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: /flac/ })).toBeTruthy();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
   });
 });

@@ -1,9 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
 import { filterLanguageFromI18n } from "../../../search/filterQuery";
+import type { AvailableValuesMap } from "../../../search/filters";
 import { useClickOutside } from "../../../hooks/useClickOutside";
 import { SETTINGS_GROUP_TITLE_CLASS } from "../../Settings/components/SettingsGroupHeader";
 import {
@@ -13,12 +22,15 @@ import {
 import { SEARCH_MODES } from "../searchMode";
 import { buildFilterLookup } from "./searchFilterLookup";
 import { DisplayFilterControls } from "./DisplayFilterControls";
+import { FilterSuggestionList } from "./FilterSuggestionList";
+import { useFilterSuggestionPopup } from "./useFilterSuggestionPopup";
 
 interface SearchSettingsPanelProps {
   searchMode: SearchMode;
   onSelectSearchMode: (mode: SearchMode) => void;
   searchQuery: string;
   onSearchChange: (query: string) => void;
+  availableValues?: AvailableValuesMap | undefined;
   triggerRef: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
 }
@@ -31,20 +43,47 @@ export function SearchSettingsPanel({
   onSelectSearchMode,
   searchQuery,
   onSearchChange,
+  availableValues,
   triggerRef,
   onClose,
 }: SearchSettingsPanelProps) {
   const translation = useTranslation();
   const { t } = translation;
   const panelRef = useRef<HTMLDivElement>(null);
+  const advancedInputRef = useRef<HTMLInputElement>(null);
+  const pendingAdvancedSelectionRef = useRef<{
+    readonly start: number;
+    readonly end: number;
+  } | null>(null);
   const modeRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [fieldMenuOpen, setFieldMenuOpen] = useState(false);
+  const [displaySuggestionsOpen, setDisplaySuggestionsOpen] = useState(false);
+  const [advancedSuggestionsOpen, setAdvancedSuggestionsOpen] = useState(false);
   const filterInputId = useId();
   const filterLanguage = filterLanguageFromI18n(translation);
   const lookup = useMemo(
     () => buildFilterLookup(filterLanguage, t),
     [filterLanguage, t],
   );
+  const applyAdvancedSuggestion = useCallback(
+    (nextText: string, cursorPos: number) => {
+      pendingAdvancedSelectionRef.current = {
+        start: cursorPos,
+        end: cursorPos,
+      };
+      onSearchChange(nextText);
+      advancedInputRef.current?.focus();
+    },
+    [onSearchChange],
+  );
+  const advancedPopup = useFilterSuggestionPopup({
+    text: searchQuery,
+    language: filterLanguage,
+    availableValues,
+    inputRef: advancedInputRef,
+    onApply: applyAdvancedSuggestion,
+    onPopupOpenChange: setAdvancedSuggestionsOpen,
+  });
 
   useClickOutside([panelRef, triggerRef], onClose);
 
@@ -52,14 +91,28 @@ export function SearchSettingsPanel({
     panelRef.current?.focus();
   }, []);
 
+  useLayoutEffect(() => {
+    const pending = pendingAdvancedSelectionRef.current;
+    const input = advancedInputRef.current;
+    if (pending === null || input === null) return;
+    pendingAdvancedSelectionRef.current = null;
+    const max = input.value.length;
+    input.setSelectionRange(
+      Math.min(pending.start, max),
+      Math.min(pending.end, max),
+    );
+  }, [searchQuery]);
+
   // Escape belongs to the panel while it is open; capture + stopPropagation
   // keeps the page-level keyboard handler from also clearing search or
   // exiting selection. Focus returns to the gear trigger (disclosure pattern).
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      // A child dropdown owns this Escape press; its own listener closes it.
-      if (fieldMenuOpen) return;
+      // A child dropdown or open suggestion popup owns this Escape press.
+      if (fieldMenuOpen || displaySuggestionsOpen || advancedSuggestionsOpen) {
+        return;
+      }
       event.stopPropagation();
       onClose();
       triggerRef.current?.focus();
@@ -68,7 +121,13 @@ export function SearchSettingsPanel({
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
     };
-  }, [fieldMenuOpen, onClose, triggerRef]);
+  }, [
+    advancedSuggestionsOpen,
+    displaySuggestionsOpen,
+    fieldMenuOpen,
+    onClose,
+    triggerRef,
+  ]);
 
   const handleModeKeyDown = (
     event: ReactKeyboardEvent<HTMLButtonElement>,
@@ -158,13 +217,34 @@ export function SearchSettingsPanel({
         </label>
         <div className="relative">
           <input
+            ref={advancedInputRef}
             id={filterInputId}
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={advancedPopup.popupOpen}
+            aria-controls={advancedPopup.listboxId}
+            aria-activedescendant={advancedPopup.activeDescendantId}
             value={searchQuery}
             spellCheck={false}
+            autoComplete="off"
             onChange={(event) => {
-              onSearchChange(event.target.value);
+              const next = event.target.value;
+              onSearchChange(next);
+              advancedPopup.notifyChange(
+                event.target.selectionStart ?? next.length,
+              );
             }}
+            onKeyDown={(event) => {
+              advancedPopup.handleKeyDown(event);
+            }}
+            onKeyUp={advancedPopup.syncCursor}
+            onClick={advancedPopup.handleSelect}
+            onSelect={advancedPopup.handleSelect}
+            onFocus={advancedPopup.handleFocus}
+            onBlur={advancedPopup.handleBlur}
+            onCompositionStart={advancedPopup.handleCompositionStart}
+            onCompositionEnd={advancedPopup.handleCompositionEnd}
             className="w-full pl-3 pr-9 py-1.5 text-sm bg-gray-100 dark:bg-[#1a1b1e] text-gray-900 dark:text-gray-100 rounded-lg outline-none focus:ring-2 focus:ring-brand-primary/50 border border-transparent transition-all placeholder:text-gray-400"
           />
           {searchQuery !== "" ? (
@@ -172,12 +252,29 @@ export function SearchSettingsPanel({
               type="button"
               onClick={() => {
                 onSearchChange("");
+                advancedPopup.notifyChange(0);
+                advancedInputRef.current?.focus();
               }}
               aria-label={t("common.clear_search")}
-              className="absolute right-1 top-1/2 -translate-y-1/2 p-1.5 rounded-full text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+              className="absolute right-1 top-1/2 z-10 -translate-y-1/2 p-1.5 rounded-full text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          ) : null}
+          {advancedPopup.popupOpen ? (
+            <div className="absolute top-full right-0 left-0 z-50 mt-1">
+              <FilterSuggestionList
+                listboxId={advancedPopup.listboxId}
+                label={t("filters.suggestions.list_label")}
+                language={filterLanguage}
+                suggestions={advancedPopup.suggestions}
+                activeOptionIndex={advancedPopup.activeOptionIndex}
+                optionId={advancedPopup.optionId}
+                onSetActive={advancedPopup.setActiveOption}
+                onAccept={advancedPopup.acceptSuggestion}
+                testId="advanced-filter-suggestions"
+              />
+            </div>
           ) : null}
         </div>
       </div>
@@ -191,7 +288,9 @@ export function SearchSettingsPanel({
         </h3>
         <DisplayFilterControls
           language={filterLanguage}
+          availableValues={availableValues}
           onMenuOpenChange={setFieldMenuOpen}
+          onSuggestionsOpenChange={setDisplaySuggestionsOpen}
         />
       </div>
 

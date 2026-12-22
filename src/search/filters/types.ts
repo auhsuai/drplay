@@ -288,6 +288,13 @@ export interface FilterSetResult<T> {
 
 export type SuggestionKind = "field" | "operator" | "value" | "correction";
 
+export interface SuggestionHighlight {
+  /** Inclusive start index into `FilterSuggestion.text`. */
+  readonly start: number;
+  /** Exclusive end index into `FilterSuggestion.text`. */
+  readonly end: number;
+}
+
 export interface FilterSuggestion {
   readonly kind: SuggestionKind;
   /** Text that replaces the suggested span. */
@@ -295,6 +302,8 @@ export interface FilterSuggestion {
   readonly label: string;
   readonly i18nKey: string;
   readonly count?: number | undefined;
+  /** Matching or corrected portion of `text`, for UI highlighting. */
+  readonly highlight?: SuggestionHighlight | undefined;
   /** Document order for deterministic tie-breaking. */
   readonly order: number;
 }

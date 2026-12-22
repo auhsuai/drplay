@@ -10,7 +10,8 @@ import {
   SearchModeIcon,
 } from "../../components/SearchModeDropdown";
 import { filterLanguageFromI18n } from "../../../search/filterQuery";
-import type { FilterLanguage, FilterSuggestion } from "../../../search/filters";
+import { useLibraryFilterValues } from "../../../hooks/useLibraryFilterValues";
+import { FilterSuggestionList } from "./FilterSuggestionList";
 import { SearchSettingsPanel } from "./SearchSettingsPanel";
 import { useFilterSearchInput } from "./useFilterSearchInput";
 import {
@@ -25,17 +26,6 @@ const TEMP_MODE_FADE_MS = 150;
 // lg). The reduced-motion variant drops the width transition.
 const SEARCH_FIELD_WIDTH_CLASSES =
   "w-40 sm:w-56 focus-within:w-[clamp(320px,40vw,400px)] sm:focus-within:w-[clamp(320px,40vw,400px)] lg:focus-within:w-[440px]";
-
-function suggestionMainText(suggestion: FilterSuggestion): string {
-  return suggestion.text;
-}
-
-function formatCompactCount(count: number, language: FilterLanguage): string {
-  return new Intl.NumberFormat(language, {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(count);
-}
 
 interface TempSearchMode {
   readonly mode: SearchMode;
@@ -114,6 +104,12 @@ export function TopNavigationBar({
   const filterLanguage = filterLanguageFromI18n(translation);
   const filterFieldRef = React.useRef<HTMLDivElement>(null);
   const filterMirrorRef = React.useRef<HTMLDivElement>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
+  // One shared DB snapshot for the main box, advanced panel input and display
+  // filter input (loaded async once; local suggestions filter it in memory).
+  const availableValues = useLibraryFilterValues(
+    isSettingsOpen || searchQuery.includes(":"),
+  );
   const filterInput = useFilterSearchInput({
     searchQuery,
     onSearchChange,
@@ -123,8 +119,8 @@ export function TopNavigationBar({
     language: filterLanguage,
     t,
     onSearchEnter,
+    availableValues,
   });
-  const [isSettingsOpen, setIsSettingsOpen] = React.useState(false);
   const settingsTriggerRef = React.useRef<HTMLButtonElement>(null);
   const closeSettings = React.useCallback(() => {
     setIsSettingsOpen(false);
@@ -362,6 +358,7 @@ export function TopNavigationBar({
                     onSelectSearchMode={onSelectSearchMode}
                     searchQuery={searchQuery}
                     onSearchChange={onSearchChange}
+                    availableValues={availableValues}
                     triggerRef={settingsTriggerRef}
                     onClose={closeSettings}
                   />
@@ -474,55 +471,17 @@ export function TopNavigationBar({
             {filterInput.popupOpen || errorLines.length > 0 ? (
               <div className="pointer-events-none absolute top-full right-0 left-0 z-40 mt-1 flex flex-col gap-1">
                 {filterInput.popupOpen ? (
-                  <ul
-                    id={filterInput.listboxId}
-                    role="listbox"
-                    aria-label={t("filters.suggestions.list_label")}
-                    data-testid="search-filter-suggestions"
-                    className="pointer-events-auto flex max-h-56 flex-col overflow-y-auto overscroll-contain rounded-xl border border-gray-100 bg-white p-1 text-sm text-gray-900 shadow-xl dark:border-gray-700 dark:bg-[#2a2b2f] dark:text-gray-100"
-                  >
-                    {filterInput.suggestions.map((suggestion, index) => {
-                      const active = index === filterInput.activeOptionIndex;
-                      return (
-                        <li
-                          key={`${suggestion.kind}:${suggestion.text}:${String(index)}`}
-                          id={filterInput.optionId(index)}
-                          role="option"
-                          aria-selected={active}
-                          onMouseDown={(event) => {
-                            event.preventDefault();
-                          }}
-                          onMouseEnter={() => {
-                            filterInput.setActiveOption(index);
-                          }}
-                          onClick={() => {
-                            filterInput.acceptSuggestion(suggestion);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter" || event.key === " ") {
-                              event.preventDefault();
-                              filterInput.acceptSuggestion(suggestion);
-                            }
-                          }}
-                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 ${
-                            active ? "bg-gray-100 dark:bg-gray-700/60" : ""
-                          }`}
-                        >
-                          <span className="truncate">
-                            {suggestionMainText(suggestion)}
-                          </span>
-                          {suggestion.count !== undefined ? (
-                            <span className="shrink-0 text-xs text-gray-400 tabular-nums dark:text-gray-500">
-                              {formatCompactCount(
-                                suggestion.count,
-                                filterLanguage,
-                              )}
-                            </span>
-                          ) : null}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <FilterSuggestionList
+                    listboxId={filterInput.listboxId}
+                    label={t("filters.suggestions.list_label")}
+                    language={filterLanguage}
+                    suggestions={filterInput.suggestions}
+                    activeOptionIndex={filterInput.activeOptionIndex}
+                    optionId={filterInput.optionId}
+                    onSetActive={filterInput.setActiveOption}
+                    onAccept={filterInput.acceptSuggestion}
+                    testId="search-filter-suggestions"
+                  />
                 ) : null}
                 {errorLines.length > 0 ? (
                   <div

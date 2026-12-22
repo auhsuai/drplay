@@ -22,12 +22,18 @@ import { replaceSpan } from "./chips";
 import { tokenizeFilterInput } from "./parser";
 import type {
   AvailableValue,
+  AvailableValuesMap,
+  FieldValueKind,
   FilterFieldId,
   FilterLanguage,
   FilterSuggestion,
+  SuggestionHighlight,
   SuggestionOptions,
   SuggestionResult,
 } from "./types";
+
+/** Short local list: fits on screen without a scrollbar (~8-10 rows). */
+export const MAX_SUGGESTIONS = 10;
 
 export function applySuggestion(
   input: string,
@@ -69,18 +75,24 @@ function preferredOperatorAlias(
 
 interface PrefixEntry {
   readonly alias: string;
+  readonly aliasLower: string;
   readonly colonText: string;
   readonly kind: "field" | "operator";
   readonly order: number;
 }
 
-function prefixEntries(language: FilterLanguage): PrefixEntry[] {
+const prefixEntryCache = new Map<FilterLanguage, readonly PrefixEntry[]>();
+
+function prefixEntries(language: FilterLanguage): readonly PrefixEntry[] {
+  const cached = prefixEntryCache.get(language);
+  if (cached !== undefined) return cached;
   const entries: PrefixEntry[] = [];
   let order = 0;
   for (const def of FIELD_DEFS) {
     const alias = preferredAlias(def.aliases, language);
     entries.push({
       alias,
+      aliasLower: alias.toLowerCase(),
       colonText: `${alias}:`,
       kind: "field",
       order: order++,
@@ -90,12 +102,53 @@ function prefixEntries(language: FilterLanguage): PrefixEntry[] {
     const alias = preferredOperatorAlias(op, language);
     entries.push({
       alias,
+      aliasLower: alias.toLowerCase(),
       colonText: `${alias}:`,
       kind: "operator",
       order: order++,
     });
   }
+  prefixEntryCache.set(language, entries);
   return entries;
+}
+
+function matchHighlight(
+  text: string,
+  start: number,
+  length: number,
+): SuggestionHighlight | undefined {
+  if (length <= 0 || text.length === 0) return undefined;
+  const safeStart = Math.max(0, Math.min(start, text.length - 1));
+  const end = Math.min(text.length, safeStart + length);
+  return end > safeStart ? { start: safeStart, end } : undefined;
+}
+
+/** Highlight the chars that differ between what was typed and the fix. */
+function correctionHighlight(
+  typedLower: string,
+  targetText: string,
+): SuggestionHighlight | undefined {
+  const targetLower = targetText.toLowerCase();
+  const maxPrefix = Math.min(typedLower.length, targetLower.length);
+  let prefix = 0;
+  while (prefix < maxPrefix && typedLower[prefix] === targetLower[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < typedLower.length - prefix &&
+    suffix < targetLower.length - prefix &&
+    typedLower[typedLower.length - 1 - suffix] ===
+      targetLower[targetLower.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const start = prefix;
+  const end = Math.max(start + 1, targetText.length - suffix);
+  return (
+    matchHighlight(targetText, start, end - start) ??
+    matchHighlight(targetText, 0, targetText.length)
+  );
 }
 
 function fieldSuggestionsForPrefix(
@@ -107,11 +160,11 @@ function fieldSuggestionsForPrefix(
   const prefix = prefixRaw.toLowerCase();
   const entries = prefixEntries(language);
   const prefixMatches = entries.filter((e) =>
-    prefix === "" ? false : e.alias.startsWith(prefix),
+    prefix === "" ? false : e.aliasLower.startsWith(prefix),
   );
   prefixMatches.sort((a, b) => {
-    const aExact = a.alias === prefix ? 0 : 1;
-    const bExact = b.alias === prefix ? 0 : 1;
+    const aExact = a.aliasLower === prefix ? 0 : 1;
+    const bExact = b.aliasLower === prefix ? 0 : 1;
     if (aExact !== bExact) return aExact - bExact;
     return a.order - b.order;
   });
@@ -120,6 +173,11 @@ function fieldSuggestionsForPrefix(
   for (const match of prefixMatches) {
     if (seen.has(match.colonText)) continue;
     seen.add(match.colonText);
+    const highlight = matchHighlight(
+      match.colonText,
+      0,
+      Math.min(prefix.length, match.colonText.length),
+    );
     suggestions.push({
       kind: match.kind,
       text: match.colonText,
@@ -128,6 +186,7 @@ function fieldSuggestionsForPrefix(
         match.kind === "field"
           ? SUGGESTION_KEYS.field
           : SUGGESTION_KEYS.operator,
+      ...(highlight !== undefined ? { highlight } : {}),
       order: match.order,
     });
   }
@@ -136,7 +195,7 @@ function fieldSuggestionsForPrefix(
       prefix,
       entries.map((e) => ({
         value: e,
-        label: e.alias,
+        label: e.aliasLower,
         order: e.order,
       })),
       maxEditDistance(prefix.length),
@@ -144,11 +203,16 @@ function fieldSuggestionsForPrefix(
     for (const correction of corrections) {
       if (seen.has(correction.value.colonText)) continue;
       seen.add(correction.value.colonText);
+      const highlight = correctionHighlight(
+        prefix,
+        correction.value.aliasLower,
+      );
       suggestions.push({
         kind: "correction",
         text: correction.value.colonText,
         label: correction.value.alias,
         i18nKey: SUGGESTION_KEYS.correction,
+        ...(highlight !== undefined ? { highlight } : {}),
         order: correction.value.order,
       });
     }
@@ -193,66 +257,129 @@ function canonicalAvailableValue(
 interface ValueEntry {
   readonly value: string;
   readonly label: string;
+  readonly valueLower: string;
+  readonly normValue: string;
   readonly count?: number | undefined;
   readonly order: number;
 }
 
+function isValueFieldKind(kind: FieldValueKind): boolean {
+  return (
+    kind === "enum" ||
+    kind === "extension" ||
+    kind === "boolean" ||
+    kind === "capability" ||
+    kind === "resolution" ||
+    kind === "text"
+  );
+}
+
+function prepareValueEntry(
+  value: string,
+  label: string,
+  order: number,
+  count?: number,
+): ValueEntry {
+  return {
+    value,
+    label,
+    valueLower: value.toLowerCase(),
+    normValue: normalizeText(value),
+    order,
+    ...(count !== undefined ? { count } : {}),
+  };
+}
+
+const knownValueEntryCache = new Map<string, readonly ValueEntry[]>();
+
+function knownValueEntries(
+  field: FilterFieldId,
+  language: FilterLanguage,
+): readonly ValueEntry[] {
+  const key = `${language}:${field}`;
+  const cached = knownValueEntryCache.get(key);
+  if (cached !== undefined) return cached;
+  const def = FIELD_BY_ID[field];
+  const entries: ValueEntry[] = [];
+  if (isValueFieldKind(def.kind) && def.kind !== "text") {
+    const seen = new Set<string>();
+    let order = 0;
+    for (const candidate of knownValueCandidates(field, language)) {
+      const lower = candidate.value.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      entries.push(
+        prepareValueEntry(candidate.value, candidate.label, order++),
+      );
+    }
+  }
+  knownValueEntryCache.set(key, entries);
+  return entries;
+}
+
+const availableValueEntryCache = new WeakMap<
+  AvailableValuesMap,
+  Map<string, readonly ValueEntry[]>
+>();
+
 function valueCandidates(
   field: FilterFieldId,
   language: FilterLanguage,
+  availableValues: AvailableValuesMap | undefined,
   available: readonly AvailableValue[] | undefined,
-): ValueEntry[] {
-  const def = FIELD_BY_ID[field];
+): readonly ValueEntry[] {
+  if (!isValueFieldKind(FIELD_BY_ID[field].kind)) return [];
+  if (available === undefined || available.length === 0) {
+    return knownValueEntries(field, language);
+  }
+  if (availableValues === undefined) {
+    return knownValueEntries(field, language);
+  }
+  const cacheKey = `${language}:${field}`;
+  let perSnapshot = availableValueEntryCache.get(availableValues);
+  if (perSnapshot === undefined) {
+    perSnapshot = new Map();
+    availableValueEntryCache.set(availableValues, perSnapshot);
+  }
+  const cached = perSnapshot.get(cacheKey);
+  if (cached !== undefined) return cached;
+
   const map = new Map<string, ValueEntry>();
-  let order = 0;
-  const isValueField =
-    def.kind === "enum" ||
-    def.kind === "extension" ||
-    def.kind === "boolean" ||
-    def.kind === "capability" ||
-    def.kind === "resolution" ||
-    def.kind === "text";
-  if (!isValueField) return [];
-  if (def.kind !== "text") {
-    for (const candidate of knownValueCandidates(field, language)) {
-      const key = candidate.value.toLowerCase();
-      if (map.has(key)) continue;
-      map.set(key, {
-        value: candidate.value,
-        label: candidate.label,
-        order: order++,
-      });
+  for (const entry of knownValueEntries(field, language)) {
+    map.set(entry.valueLower, entry);
+  }
+  let order = map.size;
+  for (const item of available) {
+    const canonical = canonicalAvailableValue(field, item.value, language);
+    if (canonical === null) continue;
+    const key = canonical.toLowerCase();
+    const existing = map.get(key);
+    if (existing !== undefined) {
+      const count = item.count ?? existing.count;
+      map.set(
+        key,
+        prepareValueEntry(
+          existing.value,
+          item.label ?? existing.label,
+          existing.order,
+          count,
+        ),
+      );
+    } else {
+      map.set(
+        key,
+        prepareValueEntry(
+          canonical,
+          item.label ?? canonical,
+          order++,
+          item.count,
+        ),
+      );
     }
   }
-  if (available !== undefined) {
-    for (const item of available) {
-      const canonical = canonicalAvailableValue(field, item.value, language);
-      if (canonical === null) continue;
-      const key = canonical.toLowerCase();
-      const existing = map.get(key);
-      if (existing !== undefined) {
-        const merged: ValueEntry = {
-          value: existing.value,
-          label: item.label ?? existing.label,
-          order: existing.order,
-          ...(item.count !== undefined
-            ? { count: item.count }
-            : existing.count !== undefined
-              ? { count: existing.count }
-              : {}),
-        };
-        map.set(key, merged);
-      } else {
-        map.set(key, {
-          value: canonical,
-          label: item.label ?? canonical,
-          order: order++,
-          ...(item.count !== undefined ? { count: item.count } : {}),
-        });
-      }
-    }
-  }
-  return [...map.values()];
+  const entries = [...map.values()];
+  perSnapshot.set(cacheKey, entries);
+  return entries;
 }
 
 function operatorSuggestions(
@@ -266,13 +393,17 @@ function operatorSuggestions(
     def.kind === "date" ? DATE_OPERATORS : NUMERIC_OPERATORS;
   const upper = partial.trim();
   const matches = operators.filter((op) => op.startsWith(upper));
-  const suggestions: FilterSuggestion[] = matches.map((op, order) => ({
-    kind: "operator",
-    text: op,
-    label: op,
-    i18nKey: SUGGESTION_KEYS.operator,
-    order,
-  }));
+  const suggestions: FilterSuggestion[] = matches.map((op, order) => {
+    const highlight = matchHighlight(op, 0, upper.length);
+    return {
+      kind: "operator",
+      text: op,
+      label: op,
+      i18nKey: SUGGESTION_KEYS.operator,
+      ...(highlight !== undefined ? { highlight } : {}),
+      order,
+    };
+  });
   return {
     suggestions,
     replaceStart: valueSegmentStart,
@@ -319,51 +450,90 @@ function suggestionsForFieldValue(
     const candidates = valueCandidates(
       field,
       language,
+      availableValues,
       availableValues?.[field],
     );
-    const normPartial = normalizePrefixForValue(partial);
-    const exactRaw = partial.trim().toLowerCase();
-    const matched = candidates.filter((candidate) =>
-      normalizePrefixForValue(candidate.value).startsWith(normPartial),
-    );
-    matched.sort((a, b) => {
-      const aExact = a.value.toLowerCase() === exactRaw ? 0 : 1;
-      const bExact = b.value.toLowerCase() === exactRaw ? 0 : 1;
-      if (aExact !== bExact) return aExact - bExact;
-      const aHasCount = a.count !== undefined ? 0 : 1;
-      const bHasCount = b.count !== undefined ? 0 : 1;
-      if (aHasCount !== bHasCount) return aHasCount - bHasCount;
-      if ((a.count ?? 0) !== (b.count ?? 0))
-        return (b.count ?? 0) - (a.count ?? 0);
-      if (a.count !== undefined || b.count !== undefined) {
-        return a.label.localeCompare(b.label);
+    const rawPartial = partial.trim();
+    const normPartial = normalizePrefixForValue(rawPartial);
+    const exactRaw = rawPartial.toLowerCase();
+    const matched: {
+      readonly entry: ValueEntry;
+      readonly isPrefix: boolean;
+      readonly normIndex: number;
+    }[] = [];
+    for (const entry of candidates) {
+      if (normPartial === "") {
+        matched.push({ entry, isPrefix: true, normIndex: 0 });
+        continue;
       }
-      return a.order - b.order;
+      if (entry.normValue.startsWith(normPartial)) {
+        matched.push({ entry, isPrefix: true, normIndex: 0 });
+        continue;
+      }
+      const normIndex = entry.normValue.indexOf(normPartial);
+      if (normIndex >= 0) {
+        matched.push({ entry, isPrefix: false, normIndex });
+      }
+    }
+    matched.sort((a, b) => {
+      const aExact = a.entry.valueLower === exactRaw ? 0 : 1;
+      const bExact = b.entry.valueLower === exactRaw ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+      if (a.isPrefix !== b.isPrefix) return a.isPrefix ? -1 : 1;
+      const aHasCount = a.entry.count !== undefined ? 0 : 1;
+      const bHasCount = b.entry.count !== undefined ? 0 : 1;
+      if (aHasCount !== bHasCount) return aHasCount - bHasCount;
+      if ((a.entry.count ?? 0) !== (b.entry.count ?? 0)) {
+        return (b.entry.count ?? 0) - (a.entry.count ?? 0);
+      }
+      if (a.entry.count !== undefined || b.entry.count !== undefined) {
+        return a.entry.label.localeCompare(b.entry.label);
+      }
+      return a.entry.order - b.entry.order;
     });
-    const suggestions: FilterSuggestion[] = matched.map((candidate, index) => ({
-      kind: "value",
-      text: candidate.value,
-      label: candidate.label,
-      i18nKey: SUGGESTION_KEYS.value,
-      order: index,
-      ...(candidate.count !== undefined ? { count: candidate.count } : {}),
-    }));
-    if (suggestions.length === 0 && partial.trim() !== "") {
+    const suggestions: FilterSuggestion[] = matched
+      .slice(0, MAX_SUGGESTIONS)
+      .map(({ entry, isPrefix, normIndex }, index) => {
+        let highlight: SuggestionHighlight | undefined;
+        if (rawPartial !== "") {
+          const start = isPrefix
+            ? 0
+            : entry.valueLower.indexOf(exactRaw) >= 0
+              ? entry.valueLower.indexOf(exactRaw)
+              : Math.min(normIndex, Math.max(0, entry.value.length - 1));
+          highlight = matchHighlight(entry.value, start, rawPartial.length);
+        }
+        return {
+          kind: "value",
+          text: entry.value,
+          label: entry.label,
+          i18nKey: SUGGESTION_KEYS.value,
+          order: index,
+          ...(highlight !== undefined ? { highlight } : {}),
+          ...(entry.count !== undefined ? { count: entry.count } : {}),
+        };
+      });
+    if (matched.length === 0 && rawPartial !== "") {
       const corrections = didYouMean(
-        partial.trim(),
+        rawPartial,
         candidates.map((candidate) => ({
           value: candidate.value,
           label: candidate.value,
           order: candidate.order,
         })),
-        maxEditDistance(partial.trim().length),
+        maxEditDistance(rawPartial.length),
       );
       for (const correction of corrections) {
+        const highlight = correctionHighlight(
+          exactRaw,
+          correction.value.toLowerCase(),
+        );
         suggestions.push({
           kind: "correction",
           text: correction.value,
           label: correction.value,
           i18nKey: SUGGESTION_KEYS.correction,
+          ...(highlight !== undefined ? { highlight } : {}),
           order: correction.order,
         });
       }
@@ -400,7 +570,25 @@ function lastSeparatorIndex(text: string): number {
   return last;
 }
 
-export function getSuggestions(
+const missingFieldEntryCache = new Map<
+  FilterLanguage,
+  readonly { readonly alias: string; readonly order: number }[]
+>();
+
+function missingFieldEntries(
+  language: FilterLanguage,
+): readonly { readonly alias: string; readonly order: number }[] {
+  const cached = missingFieldEntryCache.get(language);
+  if (cached !== undefined) return cached;
+  const entries = FIELD_DEFS.map((def, order) => ({
+    alias: preferredAlias(def.aliases, language),
+    order,
+  }));
+  missingFieldEntryCache.set(language, entries);
+  return entries;
+}
+
+function computeSuggestions(
   input: string,
   cursorPos: number,
   options: SuggestionOptions,
@@ -437,16 +625,27 @@ export function getSuggestions(
     const entries = prefixEntries(language);
     const corrections = didYouMean(
       prefixLower,
-      entries.map((e) => ({ value: e, label: e.alias, order: e.order })),
+      entries.map((e) => ({
+        value: e,
+        label: e.aliasLower,
+        order: e.order,
+      })),
       maxEditDistance(prefixLower.length),
     );
-    const suggestions: FilterSuggestion[] = corrections.map((correction) => ({
-      kind: "correction",
-      text: correction.value.colonText,
-      label: correction.value.alias,
-      i18nKey: SUGGESTION_KEYS.correction,
-      order: correction.value.order,
-    }));
+    const suggestions: FilterSuggestion[] = corrections.map((correction) => {
+      const highlight = correctionHighlight(
+        prefixLower,
+        correction.value.aliasLower,
+      );
+      return {
+        kind: "correction",
+        text: correction.value.colonText,
+        label: correction.value.alias,
+        i18nKey: SUGGESTION_KEYS.correction,
+        ...(highlight !== undefined ? { highlight } : {}),
+        order: correction.value.order,
+      };
+    });
     return {
       suggestions,
       replaceStart: fieldStart,
@@ -457,10 +656,7 @@ export function getSuggestions(
 
   if (operator === "missing") {
     const valuePartial = input.slice(valueStart, Math.min(cursor, token.end));
-    const entries = FIELD_DEFS.map((def, order) => ({
-      alias: preferredAlias(def.aliases, language),
-      order,
-    }));
+    const entries = missingFieldEntries(language);
     const partialLower = valuePartial.trim().toLowerCase();
     const seen = new Set<string>();
     const suggestions: FilterSuggestion[] = [];
@@ -474,11 +670,13 @@ export function getSuggestions(
       if (!entry.alias.startsWith(partialLower)) continue;
       if (seen.has(entry.alias)) continue;
       seen.add(entry.alias);
+      const highlight = matchHighlight(entry.alias, 0, partialLower.length);
       suggestions.push({
         kind: "value",
         text: entry.alias,
         label: entry.alias,
         i18nKey: SUGGESTION_KEYS.value,
+        ...(highlight !== undefined ? { highlight } : {}),
         order: entry.order,
       });
     }
@@ -495,11 +693,16 @@ export function getSuggestions(
       for (const correction of corrections) {
         if (seen.has(correction.label)) continue;
         seen.add(correction.label);
+        const highlight = correctionHighlight(
+          partialLower,
+          correction.label.toLowerCase(),
+        );
         suggestions.push({
           kind: "correction",
           text: correction.label,
           label: correction.label,
           i18nKey: SUGGESTION_KEYS.correction,
+          ...(highlight !== undefined ? { highlight } : {}),
           order: correction.order,
         });
       }
@@ -532,4 +735,17 @@ export function getSuggestions(
     segmentStart,
     token.end,
   );
+}
+
+export function getSuggestions(
+  input: string,
+  cursorPos: number,
+  options: SuggestionOptions,
+): SuggestionResult {
+  const result = computeSuggestions(input, cursorPos, options);
+  if (result.suggestions.length <= MAX_SUGGESTIONS) return result;
+  return {
+    ...result,
+    suggestions: result.suggestions.slice(0, MAX_SUGGESTIONS),
+  };
 }

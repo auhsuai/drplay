@@ -19,7 +19,10 @@ import {
   preferredAlias,
 } from "../../../search/filters";
 import { acceptedAliases } from "../../../search/filters/fields";
-import type { FilterLanguage } from "../../../search/filters";
+import type {
+  AvailableValuesMap,
+  FilterLanguage,
+} from "../../../search/filters";
 import { useDisplayFilterQuery } from "../../../hooks/useDisplayFilter";
 import { OptionDropdown } from "../../components/OptionDropdown";
 import {
@@ -27,12 +30,16 @@ import {
   formatFilterErrorText,
   templateText,
 } from "./filterErrorDisplay";
+import { FilterSuggestionList } from "./FilterSuggestionList";
+import { useFilterSuggestionPopup } from "./useFilterSuggestionPopup";
 
 const DIAGNOSTICS_DEBOUNCE_MS = 200;
 
 interface DisplayFilterControlsProps {
   readonly language: FilterLanguage;
+  readonly availableValues?: AvailableValuesMap | undefined;
   readonly onMenuOpenChange?: ((isOpen: boolean) => void) | undefined;
+  readonly onSuggestionsOpenChange?: ((isOpen: boolean) => void) | undefined;
 }
 
 interface PendingSelection {
@@ -42,7 +49,9 @@ interface PendingSelection {
 
 export function DisplayFilterControls({
   language,
+  availableValues,
   onMenuOpenChange,
+  onSuggestionsOpenChange,
 }: DisplayFilterControlsProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useDisplayFilterQuery();
@@ -88,6 +97,24 @@ export function DisplayFilterControls({
   );
 
   useEffect(() => clearDiagnosticsTimer, [clearDiagnosticsTimer]);
+
+  const applySuggestion = useCallback(
+    (nextText: string, cursorPos: number) => {
+      pendingSelectionRef.current = { start: cursorPos, end: cursorPos };
+      setQuery(nextText);
+      hideDiagnosticsAndSchedule(nextText);
+      inputRef.current?.focus();
+    },
+    [hideDiagnosticsAndSchedule, setQuery],
+  );
+  const suggestions = useFilterSuggestionPopup({
+    text: query,
+    language,
+    availableValues,
+    inputRef,
+    onApply: applySuggestion,
+    onPopupOpenChange: onSuggestionsOpenChange,
+  });
 
   const formatDidYouMean = useCallback(
     (suggestion: string) =>
@@ -174,19 +201,23 @@ export function DisplayFilterControls({
     setQuery(next);
     hideDiagnosticsAndSchedule(next);
     inputRef.current?.focus();
+    suggestions.notifyChange(next.length);
   };
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     const next = event.target.value;
     setQuery(next);
     hideDiagnosticsAndSchedule(next);
+    suggestions.notifyChange(event.target.selectionStart ?? next.length);
   };
 
   const handleSelect = () => {
+    suggestions.handleSelect();
     if (parsed.errors.length > 0) hideDiagnosticsAndSchedule(query);
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (suggestions.handleKeyDown(event)) return;
     if (
       event.key !== "Tab" ||
       event.shiftKey ||
@@ -235,6 +266,11 @@ export function DisplayFilterControls({
             id={inputId}
             data-testid="display-filter-input"
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={suggestions.popupOpen}
+            aria-controls={suggestions.listboxId}
+            aria-activedescendant={suggestions.activeDescendantId}
             value={query}
             spellCheck={false}
             autoComplete="off"
@@ -242,6 +278,11 @@ export function DisplayFilterControls({
             placeholder={t("search.display_placeholder")}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
+            onKeyUp={suggestions.syncCursor}
+            onFocus={suggestions.handleFocus}
+            onBlur={suggestions.handleBlur}
+            onCompositionStart={suggestions.handleCompositionStart}
+            onCompositionEnd={suggestions.handleCompositionEnd}
             onClick={handleSelect}
             onSelect={handleSelect}
             onScroll={syncMirror}
@@ -277,6 +318,7 @@ export function DisplayFilterControls({
                 setQuery("");
                 setDiagnosticsVisible(true);
                 clearDiagnosticsTimer();
+                suggestions.notifyChange(0);
                 inputRef.current?.focus();
               }}
               aria-label={t("search.display_clear")}
@@ -284,6 +326,21 @@ export function DisplayFilterControls({
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          ) : null}
+          {suggestions.popupOpen ? (
+            <div className="absolute top-full right-0 left-0 z-50 mt-1">
+              <FilterSuggestionList
+                listboxId={suggestions.listboxId}
+                label={t("filters.suggestions.list_label")}
+                language={language}
+                suggestions={suggestions.suggestions}
+                activeOptionIndex={suggestions.activeOptionIndex}
+                optionId={suggestions.optionId}
+                onSetActive={suggestions.setActiveOption}
+                onAccept={suggestions.acceptSuggestion}
+                testId="display-filter-suggestions"
+              />
+            </div>
           ) : null}
         </div>
       </div>

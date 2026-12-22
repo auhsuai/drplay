@@ -26,6 +26,7 @@ import {
   splitEditorQuery,
 } from "../../../search/filters/editor";
 import type {
+  AvailableValuesMap,
   FilterChip,
   FilterError,
   FilterLanguage,
@@ -33,7 +34,6 @@ import type {
   SuggestionResult,
 } from "../../../search/filters";
 import { useClickOutside } from "../../../hooks/useClickOutside";
-import { useLibraryFilterValues } from "../../../hooks/useLibraryFilterValues";
 import { classifyOmniboxInput } from "../../../omnibox/classifyOmnibox";
 
 const DIAGNOSTICS_DEBOUNCE_MS = 200;
@@ -53,6 +53,7 @@ interface UseFilterSearchInputArgs {
   readonly language: FilterLanguage;
   readonly t: TFunction;
   readonly onSearchEnter?: (() => boolean) | undefined;
+  readonly availableValues?: AvailableValuesMap | undefined;
 }
 
 interface PendingSelection {
@@ -99,6 +100,7 @@ export function useFilterSearchInput({
   language,
   t,
   onSearchEnter,
+  availableValues,
 }: UseFilterSearchInputArgs): FilterSearchInputController {
   const isOmniboxCandidate = useMemo(
     () => classifyOmniboxInput(searchQuery).type !== "search",
@@ -111,10 +113,6 @@ export function useFilterSearchInput({
     return splitEditorQuery(searchQuery, language);
   }, [isOmniboxCandidate, searchQuery, language]);
   const { chips, inputText, errors } = editor;
-
-  const availableValues = useLibraryFilterValues(
-    !isOmniboxCandidate && searchQuery.includes(":"),
-  );
 
   const [cursorPos, setCursorPos] = useState(searchQuery.length);
   const [activeIndex, setActiveIndex] = useState(0);

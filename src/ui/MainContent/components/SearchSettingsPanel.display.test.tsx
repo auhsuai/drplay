@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { useState } from "react";
 import type React from "react";
 import { TopNavigationBar } from "./TopNavigationBar";
 import type { SearchMode } from "../../../hooks/useDriveSearch";
@@ -93,6 +94,15 @@ function makeProps(overrides: Partial<TopNavProps> = {}): TopNavProps {
     searchInputRef: { current: null },
     ...overrides,
   };
+}
+
+function StatefulAdvancedBar() {
+  const [query, setQuery] = useState("");
+  return (
+    <TopNavigationBar
+      {...makeProps({ searchQuery: query, onSearchChange: setQuery })}
+    />
+  );
 }
 
 function localeResource(): typeof en | typeof viLocale {
@@ -454,6 +464,72 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(
       within(panel).getByTestId<HTMLInputElement>("display-filter-input").value,
     ).toBe("watched:true");
+  });
+
+  it("shows local suggestions synchronously on the display filter input with highlight, Tab accept and Esc dismiss", () => {
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    input.focus();
+
+    fireEvent.change(input, { target: { value: "ty" } });
+    const list = within(panel).getByTestId("display-filter-suggestions");
+    const typeOption = within(list).getByRole("option", {
+      name: /type:/,
+    });
+    expect(
+      within(typeOption).getByTestId("filter-suggestion-highlight").textContent,
+    ).toBe("ty");
+
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("type:");
+    expect(readDisplayFilterQuery()).toBe("type:");
+
+    const valueList = within(panel).getByTestId("display-filter-suggestions");
+    expect(
+      within(valueList).getByRole("option", { name: /flac/ }),
+    ).toBeTruthy();
+
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(
+      within(panel).queryByTestId("display-filter-suggestions"),
+    ).toBeNull();
+    expect(openPanelExists()).toBe(true);
+  });
+
+  it("shows local suggestions synchronously on the panel advanced input and dismisses Esc before closing the panel", () => {
+    render(<StatefulAdvancedBar />);
+    const panel = openPanel();
+    const advanced = within(panel).getByLabelText<HTMLInputElement>(
+      en.search.settings_advanced,
+    );
+    advanced.focus();
+
+    fireEvent.change(advanced, { target: { value: "siz" } });
+    const list = within(panel).getByTestId("advanced-filter-suggestions");
+    const sizeOption = within(list).getByRole("option", {
+      name: /size:/,
+    });
+    expect(
+      within(sizeOption).getByTestId("filter-suggestion-highlight").textContent,
+    ).toBe("siz");
+
+    fireEvent.keyDown(advanced, { key: "Tab" });
+    expect(advanced.value).toBe("size:");
+    const operatorList = within(panel).getByTestId(
+      "advanced-filter-suggestions",
+    );
+    expect(
+      within(operatorList).getByRole("option", { name: ">=" }),
+    ).toBeTruthy();
+
+    fireEvent.keyDown(advanced, { key: "Escape" });
+    expect(
+      within(panel).queryByTestId("advanced-filter-suggestions"),
+    ).toBeNull();
+    expect(openPanelExists()).toBe(true);
   });
 });
 
