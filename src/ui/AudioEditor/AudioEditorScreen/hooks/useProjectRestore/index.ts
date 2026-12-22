@@ -7,10 +7,10 @@ import {
 import {
   AUDIO_DOWNLOAD_CHUNK_SIZE,
   SourceDownloadSession,
-} from "../../../../audioEditor/driveDownload";
-import type { Edl, UndoStack } from "../../../../audioEditor/edl";
-import type { EdlClipboard } from "../../../../audioEditor/editing";
-import { getEpisodeStatus } from "../../../../audioEditor/episodeStatus";
+} from "../../../../../audioEditor/driveDownload";
+import type { Edl, UndoStack } from "../../../../../audioEditor/edl";
+import type { EdlClipboard } from "../../../../../audioEditor/editing";
+import { getEpisodeStatus } from "../../../../../audioEditor/episodeStatus";
 import {
   disposeEditor,
   engineConfigure,
@@ -19,33 +19,36 @@ import {
   prepareSource,
   type OpenSourceInfo,
   type SourceMeta,
-} from "../../../../audioEditor/native";
-import { buildEngineConfig } from "../../../../audioEditor/project";
+} from "../../../../../audioEditor/native";
+import { buildEngineConfig } from "../../../../../audioEditor/project";
 import {
   createProjectDocument,
   loadProjectDocument,
   projectDocumentToState,
   ProjectStoreError,
   saveProjectDocument,
-} from "../../../../audioEditor/projectStore";
+} from "../../../../../audioEditor/projectStore";
 import {
   audioEditorWorkspaceId,
   resolveWorkspaceRetentionSeconds,
   type EditorSettings,
-} from "../../../../audioEditor/settings";
+} from "../../../../../audioEditor/settings";
 import type {
   Frame,
   FrameTimelineView,
-} from "../../../../audioEditor/timeline";
-import { captureError } from "../../../../utils/errorLog";
-import { showErrorToast, showInfoToast } from "../../../../utils/simpleToast";
-import type { WaveformSelection } from "../../WaveformLanes";
+} from "../../../../../audioEditor/timeline";
+import { captureError } from "../../../../../utils/errorLog";
+import {
+  showErrorToast,
+  showInfoToast,
+} from "../../../../../utils/simpleToast";
+import type { WaveformSelection } from "../../../WaveformLanes";
 import {
   editableContentSignature,
   errorMessage,
   errorText,
   type PitchSpeedTarget,
-} from "../editorModel";
+} from "../../editorModel";
 import {
   buildRestoredSourceMetaMap,
   computeReimportPercent,
@@ -56,16 +59,16 @@ import {
   restoredWorkspaceName,
   withReimportPercent,
   type ReimportState,
-} from "../projectModel";
-import { isSignalAborted, sourceRefsForEdl } from "../sourceModel";
+} from "../../projectModel";
+import { isSignalAborted, sourceRefsForEdl } from "../../sourceModel";
 import type {
   EnginePollState,
   ExportBaseline,
   RenameTarget,
   ResampleTrackTarget,
   TrackRenameTarget,
-} from "./types";
-import type { RestoreSourceOptions, RestoreSourceOutcome } from "./useSources";
+} from "../types";
+import type { RestoreSourceOptions, RestoreSourceOutcome } from "../useSources";
 const AUTOSAVE_DEBOUNCE_MS = 400;
 export interface UseProjectRestoreInput {
   restoringProjectRef: { current: boolean };
