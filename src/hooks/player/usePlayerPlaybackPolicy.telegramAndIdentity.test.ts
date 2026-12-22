@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { invokeMock, fakeController, installFakeOn, makeTrack, renderPolicy, FORMAT_ERROR } from "./usePlayerPlaybackPolicyTestUtils";
+import {
+  invokeMock,
+  fakeController,
+  installFakeOn,
+  makeTrack,
+  renderPolicy,
+  FORMAT_ERROR,
+} from "./usePlayerPlaybackPolicyTestUtils";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlayMode, Track } from "../../types";
@@ -146,7 +153,7 @@ describe("usePlayerPlaybackPolicy Telegram terminal ended cleanup (D4)", () => {
       fakeController._emit("ended");
     });
 
-    expect(fakeController.playTrack).toHaveBeenCalledWith(tg, 0);
+    expect(fakeController.playTrack.mock.calls[0]).toEqual([tg]);
     expect(clearCalls()).toHaveLength(0);
   });
 

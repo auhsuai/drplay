@@ -259,7 +259,7 @@ describe("usePlayerTrackPlayback — Telegram tracks", () => {
     ]);
   });
 
-  it("uses SW prefetch when the next track is Drive even if current is Telegram", async () => {
+  it("does NOT SW-prefetch a Drive next track: mpv reads the Rust proxy, not the WebView byte cache", async () => {
     const { result } = renderPlayback(null);
     const current = makeTelegramTrack(10);
     const next = makeDriveTrack("drive-next");
@@ -272,7 +272,7 @@ describe("usePlayerTrackPlayback — Telegram tracks", () => {
       await Promise.resolve();
     });
 
-    expect(prefetchTrackInServiceWorker).toHaveBeenCalledWith("drive-next");
+    expect(prefetchTrackInServiceWorker).not.toHaveBeenCalled();
     expect(invokeCalls("telegram_prefetch_track")).toEqual([]);
   });
 

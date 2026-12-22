@@ -1,9 +1,20 @@
 // @vitest-environment jsdom
-import { invokeMock, fakeController, installFakeOn, makeTrack, renderPolicy, FORMAT_ERROR, NETWORK_ERROR } from "./usePlayerPlaybackPolicyTestUtils";
+import {
+  invokeMock,
+  fakeController,
+  installFakeOn,
+  makeTrack,
+  renderPolicy,
+  FORMAT_ERROR,
+  NETWORK_ERROR,
+} from "./usePlayerPlaybackPolicyTestUtils";
 import { act, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePlayerStore } from "../../store/playerStore";
-import { guardAllowsAutoAdvance, resetAdvanceGuard } from "../../utils/playerError";
+import {
+  guardAllowsAutoAdvance,
+  resetAdvanceGuard,
+} from "../../utils/playerError";
 import { __resetPlaybackIntentForTests, beginIntent } from "./playbackIntent";
 
 beforeEach(() => {
@@ -319,7 +330,7 @@ describe("usePlayerPlaybackPolicy auto-advance storm guard (Fix I — queue chá
 });
 
 describe("usePlayerPlaybackPolicy repeat-one ended replay (B16-3)", () => {
-  it("B16-3: ended + repeat-one → replay cùng track từ 0, KHÔNG next", () => {
+  it("B16-3: ended + repeat-one → replay cùng track, KHÔNG ép startTime 0, KHÔNG next", () => {
     const cur = makeTrack();
     usePlayerStore.setState({ currentTrack: cur, playMode: "repeat-one" });
     const { onNextTrack } = renderPolicy();
@@ -329,9 +340,48 @@ describe("usePlayerPlaybackPolicy repeat-one ended replay (B16-3)", () => {
     });
 
     expect(fakeController.playTrack).toHaveBeenCalledTimes(1);
-    expect(fakeController.playTrack).toHaveBeenCalledWith(cur, 0);
+    expect(fakeController.playTrack.mock.calls[0]).toEqual([cur]);
     expect(onNextTrack).not.toHaveBeenCalled();
   });
+
+  it("repeat-one 10 vòng ended → replay đúng track mỗi vòng, không seek-0/startTime (audit #10)", () => {
+    const cur = makeTrack();
+    usePlayerStore.setState({ currentTrack: cur, playMode: "repeat-one" });
+    const { onNextTrack } = renderPolicy();
+
+    for (let loop = 0; loop < 10; loop++) {
+      act(() => {
+        fakeController._emit("ended");
+      });
+    }
+
+    expect(fakeController.playTrack).toHaveBeenCalledTimes(10);
+    for (const call of fakeController.playTrack.mock.calls) {
+      expect(call).toEqual([cur]);
+    }
+    expect(onNextTrack).not.toHaveBeenCalled();
+  });
+
+  it.each(["next", "play", "pause"] as const)(
+    "repeat-one ended while a user '%s' intent is in flight → replay bị từ chối, user intent wins",
+    (kind) => {
+      const cur = makeTrack();
+      usePlayerStore.setState({ currentTrack: cur, playMode: "repeat-one" });
+      const { onNextTrack } = renderPolicy();
+      const user = beginIntent(kind);
+
+      act(() => {
+        fakeController._emit("ended");
+      });
+
+      expect(fakeController.playTrack).not.toHaveBeenCalled();
+      expect(onNextTrack).not.toHaveBeenCalled();
+      expect(user.isCurrent()).toBe(true);
+      expect(user.abortSignal.aborted).toBe(false);
+
+      user.end();
+    },
+  );
 
   it("B16-3 regression: ended + mode thường → next, không replay", () => {
     const cur = makeTrack();

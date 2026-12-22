@@ -147,8 +147,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("usePlayer prefetch defer until first-audio", () => {
-  it("REGRESSION: play track -> ZERO prefetch before first-audio; fires once on first-audio with next id", async () => {
+describe("usePlayer SW prefetch removed for mpv/proxy playback (audit #10)", () => {
+  it("first-audio NEVER sends PREFETCH_TRACK for a Drive next track (mpv reads the Rust proxy)", async () => {
     resetStoreWithQueue([makeTrack("t1"), makeTrack("t2")]);
     const { result } = renderHook(() => usePlayer("test-token"));
 
@@ -164,111 +164,32 @@ describe("usePlayer prefetch defer until first-audio", () => {
 
     await act(async () => {
       emitAudio("first-audio", undefined);
-      await vi.advanceTimersByTimeAsync(0);
+      emitAudio("first-audio", undefined);
+      await vi.advanceTimersByTimeAsync(30000);
     });
-    expect(prefetch).toHaveBeenCalledTimes(1);
-    expect(prefetch).toHaveBeenCalledWith("t2");
+    expect(prefetch).not.toHaveBeenCalled();
   });
 
-  it("track change before signal -> old track NEVER prefetches; new track prefetches on its own signal", async () => {
-    // Note: next-track predicate resolves the track AFTER current in queue
-    // order (skipping broken tracks), in line with handleNextTrack — only the
-    // timing moves. Queues are swapped between plays so each track's expected
-    // next is unambiguous.
-    resetStoreWithQueue([makeTrack("t-old"), makeTrack("t-old-next")]);
+  it("queue changes, track switch and repeat-all wrap never send PREFETCH_TRACK", async () => {
+    resetStoreWithQueue([makeTrack("t-a"), makeTrack("t-b")]);
     const { result } = renderHook(() => usePlayer("test-token"));
 
     await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t-old"), [
-        makeTrack("t-old"),
+      await result.current.handlePlayTrack(makeTrack("t-a"), [
+        makeTrack("t-a"),
       ]);
     });
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
+      emitAudio("first-audio", undefined);
+      await vi.advanceTimersByTimeAsync(0);
     });
-    expect(vi.mocked(prefetchTrackInServiceWorker)).not.toHaveBeenCalled();
 
     act(() => {
       usePlayerStore.setState({
-        playbackQueue: [makeTrack("t-new"), makeTrack("t-next")],
+        playbackQueue: [makeTrack("t-a"), makeTrack("t-b"), makeTrack("t-c")],
+        playMode: "repeat-all",
       });
     });
-    await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t-new"), [
-        makeTrack("t-new"),
-      ]);
-    });
-    await act(async () => {
-      emitAudio("first-audio", undefined);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
-    const prefetch = vi.mocked(prefetchTrackInServiceWorker);
-    expect(prefetch).toHaveBeenCalledTimes(1);
-    expect(prefetch).toHaveBeenCalledWith("t-next");
-    expect(prefetch).not.toHaveBeenCalledWith("t-old-next");
-  });
-
-  it("playback error before signal -> pending prefetch dropped (no late fire)", async () => {
-    resetStoreWithQueue([makeTrack("t-err"), makeTrack("t-next")]);
-    const { result } = renderHook(() => usePlayer("test-token"));
-
-    await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t-err"), [
-        makeTrack("t-err"),
-      ]);
-    });
-    await act(async () => {
-      emitAudio("error", { message: "x", code: "format_error" });
-      await vi.advanceTimersByTimeAsync(20000);
-    });
-    expect(vi.mocked(prefetchTrackInServiceWorker)).not.toHaveBeenCalled();
-  });
-
-  it("double first-audio -> exactly ONE prefetch", async () => {
-    resetStoreWithQueue([makeTrack("t-once"), makeTrack("t-next")]);
-    const { result } = renderHook(() => usePlayer("test-token"));
-
-    await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t-once"), [
-        makeTrack("t-once"),
-      ]);
-    });
-    await act(async () => {
-      emitAudio("first-audio", undefined);
-      emitAudio("first-audio", undefined);
-      await vi.advanceTimersByTimeAsync(20000);
-    });
-    expect(vi.mocked(prefetchTrackInServiceWorker)).toHaveBeenCalledTimes(1);
-  });
-
-  it("queue changes while waiting -> prefetch resolves next track FRESH at fire time", async () => {
-    resetStoreWithQueue([makeTrack("t1"), makeTrack("t2")]);
-    const { result } = renderHook(() => usePlayer("test-token"));
-
-    await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t1"), [makeTrack("t1")]);
-    });
-    // Queue reordered before audio flows — t3 is now the next track.
-    act(() => {
-      usePlayerStore.setState({
-        playbackQueue: [makeTrack("t1"), makeTrack("t3")],
-      });
-    });
-    await act(async () => {
-      emitAudio("first-audio", undefined);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
-    const prefetch = vi.mocked(prefetchTrackInServiceWorker);
-    expect(prefetch).toHaveBeenCalledTimes(1);
-    expect(prefetch).toHaveBeenCalledWith("t3");
-  });
-
-  it("normal mode mid-queue: prefetch the track AFTER current, not the queue head", async () => {
-    resetStoreWithQueue([makeTrack("t-a"), makeTrack("t-b"), makeTrack("t-c")]);
-    const { result } = renderHook(() => usePlayer("test-token"));
-
     await act(async () => {
       await result.current.handlePlayTrack(makeTrack("t-b"), [
         makeTrack("t-b"),
@@ -279,88 +200,10 @@ describe("usePlayer prefetch defer until first-audio", () => {
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    const prefetch = vi.mocked(prefetchTrackInServiceWorker);
-    expect(prefetch).toHaveBeenCalledTimes(1);
-    expect(prefetch).toHaveBeenCalledWith("t-c");
-  });
-
-  it("normal mode last track: no prefetch (no wrap)", async () => {
-    resetStoreWithQueue([makeTrack("t-a"), makeTrack("t-b"), makeTrack("t-c")]);
-    const { result } = renderHook(() => usePlayer("test-token"));
-
-    await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t-c"), [
-        makeTrack("t-c"),
-      ]);
-    });
-    await act(async () => {
-      emitAudio("first-audio", undefined);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
     expect(vi.mocked(prefetchTrackInServiceWorker)).not.toHaveBeenCalled();
   });
 
-  it("repeat-all wrap: last track prefetches queue head", async () => {
-    resetStoreWithQueue([makeTrack("t-a"), makeTrack("t-b"), makeTrack("t-c")]);
-    const { result } = renderHook(() => usePlayer("test-token"));
-
-    await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t-c"), [
-        makeTrack("t-c"),
-      ]);
-    });
-    act(() => {
-      usePlayerStore.setState({ playMode: "repeat-all" });
-    });
-    await act(async () => {
-      emitAudio("first-audio", undefined);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
-    const prefetch = vi.mocked(prefetchTrackInServiceWorker);
-    expect(prefetch).toHaveBeenCalledTimes(1);
-    expect(prefetch).toHaveBeenCalledWith("t-a");
-  });
-
-  it("skips broken next: prefetch the first non-broken track after current", async () => {
-    resetStoreWithQueue([makeTrack("t-a"), makeTrack("t-b"), makeTrack("t-c")]);
-    const { result } = renderHook(() => usePlayer("test-token"));
-
-    await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t-a"), [
-        makeTrack("t-a"),
-      ]);
-    });
-    act(() => {
-      usePlayerStore.setState({ brokenTrackIds: ["t-b"] });
-    });
-    await act(async () => {
-      emitAudio("first-audio", undefined);
-      await vi.advanceTimersByTimeAsync(0);
-    });
-
-    const prefetch = vi.mocked(prefetchTrackInServiceWorker);
-    expect(prefetch).toHaveBeenCalledTimes(1);
-    expect(prefetch).toHaveBeenCalledWith("t-c");
-  });
-
-  it("stuck track (never first-audio) -> NO prefetch, no fallback timer", async () => {
-    resetStoreWithQueue([makeTrack("t-stuck"), makeTrack("t-next")]);
-    const { result } = renderHook(() => usePlayer("test-token"));
-
-    await act(async () => {
-      await result.current.handlePlayTrack(makeTrack("t-stuck"), [
-        makeTrack("t-stuck"),
-      ]);
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(20000);
-    });
-    expect(vi.mocked(prefetchTrackInServiceWorker)).not.toHaveBeenCalled();
-  });
-
-  it("unmount before signal -> never prefetches, listeners cleaned up", async () => {
+  it("stuck track / error / unmount: never prefetches and deferred listeners are cleaned up", async () => {
     resetStoreWithQueue([makeTrack("t-um"), makeTrack("t-next")]);
     const { result, unmount } = renderHook(() => usePlayer("test-token"));
 
@@ -369,8 +212,15 @@ describe("usePlayer prefetch defer until first-audio", () => {
         makeTrack("t-um"),
       ]);
     });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20000);
+    });
+    expect(vi.mocked(prefetchTrackInServiceWorker)).not.toHaveBeenCalled();
+
     unmount();
     await act(async () => {
+      emitAudio("first-audio", undefined);
+      emitAudio("error", { message: "x", code: "format_error" });
       await vi.advanceTimersByTimeAsync(20000);
     });
     expect(vi.mocked(prefetchTrackInServiceWorker)).not.toHaveBeenCalled();

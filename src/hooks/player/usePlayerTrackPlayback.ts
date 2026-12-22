@@ -10,7 +10,6 @@ import {
   buildStreamUrl,
 } from "../../utils/streamPrefetcher";
 import { showErrorToast } from "../../utils/simpleToast";
-import { prefetchTrackInServiceWorker } from "../../utils/swPrefetch";
 import {
   bufferAheadSecs,
   buildTelegramStreamMarker,
@@ -463,18 +462,16 @@ export function usePlayerTrackPlayback(
           },
         });
 
-        // Why: the SW next-track prefetch is a full-file background download
-        // that raced loadfile + metadata for Drive quota inside the critical
-        // first-byte window (empty mpv cache), so it waits for first-audio —
-        // the same signal as the metadata defer above. "Low-priority" here
-        // means timing-deferral past the critical window, not a QoS bit.
-        // Why no timeout fallback (unlike metadata): nothing displayed or
-        // played depends on the prefetch, so firing late into a dead/stuck
-        // session only wastes quota — drop-until-signal is correct and a
-        // stuck track simply never prefetches. The next track is resolved
-        // fresh at fire time because the queue may change while waiting.
-        // An already-fired prefetch is intentionally left running on track
-        // change — there is no cancel protocol down to the SW.
+        // Why: mpv reads the Rust localhost stream proxy (buildTrackProxyStreamUrl),
+        // not a WebView fetch, so the SW byte-cache PREFETCH_TRACK can never be
+        // consumed by playback — it only burned Drive bandwidth/quota. Removed
+        // for Drive tracks (audit #10). Telegram keeps its Rust-side scheduler
+        // prefetch, which the proxy's transfer service does consume; it waits
+        // for first-audio so it never races loadfile + metadata for bandwidth.
+        // The next track is resolved fresh at fire time because the queue may
+        // change while waiting. No timeout fallback: nothing displayed or played
+        // depends on the prefetch, so firing late into a dead/stuck session only
+        // wastes quota.
         onceAfterFirstAudio(metadataAudio, signal, {
           trackId: targetTrack.id,
           onFire: () => {
@@ -486,27 +483,18 @@ export function usePlayerTrackPlayback(
               playMode,
               brokenTrackIds,
             );
-            if (freshNext) {
-              if (isTelegramTrack(freshNext)) {
-                const nextTarget = parseTelegramTrackId(freshNext.id);
-                if (nextTarget !== null) {
-                  void prefetchTelegramTrack(
-                    nextTarget.peerId,
-                    nextTarget.messageId,
-                  ).catch((e: unknown) => {
-                    void logUsePlayer(
-                      "warn",
-                      `telegram-prefetch-fail: ${errMsg(e)}`,
-                    );
-                  });
-                }
-              } else if (freshNext.resourceKey !== undefined) {
-                prefetchTrackInServiceWorker(
-                  freshNext.id,
-                  freshNext.resourceKey,
-                );
-              } else {
-                prefetchTrackInServiceWorker(freshNext.id);
+            if (freshNext && isTelegramTrack(freshNext)) {
+              const nextTarget = parseTelegramTrackId(freshNext.id);
+              if (nextTarget !== null) {
+                void prefetchTelegramTrack(
+                  nextTarget.peerId,
+                  nextTarget.messageId,
+                ).catch((e: unknown) => {
+                  void logUsePlayer(
+                    "warn",
+                    `telegram-prefetch-fail: ${errMsg(e)}`,
+                  );
+                });
               }
             }
           },

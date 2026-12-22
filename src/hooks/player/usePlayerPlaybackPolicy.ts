@@ -139,24 +139,28 @@ export function usePlayerPlaybackPolicy({
         clearTelegramPlaybackIfTrack(usePlayerStore.getState().currentTrack);
         return;
       }
-      // Repeat-one parity: the mpv engine has no loop property and
-      // resolveNextTrack never returns the current track for this mode, so the
-      // ended handler must replay the same track itself (playbackFinished is
-      // true after EOF, so playTrack falls through to a loadfile replace from
-      // 0 instead of the same-track no-op). Read the store, not a prop: the
-      // subscription is memoized and must not close over a stale track/mode.
-      const { playMode, currentTrack: cur } = usePlayerStore.getState();
-      if (playMode === "repeat-one" && cur) {
-        void audio.playTrack(cur, 0);
-        return;
-      }
       // R3.1a: auto-advance is a SYSTEM intent. While a user intent is in
       // flight (e.g. a click awaiting its token), it must not invalidate it —
       // the user's track commits when the token resolves (contract (a),
       // audit B5-4). The controller refuses the handle in that window.
+      // Repeat-one goes through the same gate: a pending user next/play/pause
+      // wins over the replay.
+      const { playMode, currentTrack: cur } = usePlayerStore.getState();
       const intent = beginIntent("auto-advance");
       if (!intent.isCurrent()) return;
       try {
+        // Repeat-one parity: the mpv engine has no loop property and
+        // resolveNextTrack never returns the current track for this mode, so
+        // the ended handler must replay the same track itself (playbackFinished
+        // is true after EOF, so playTrack falls through to a loadfile replace
+        // instead of the same-track no-op). Read the store, not a prop: the
+        // subscription is memoized and must not close over a stale track/mode.
+        // No explicit startTime: forcing 0 made every loop queue a seek-0 +
+        // seek spinner through seekAck; the reload already starts at the head.
+        if (playMode === "repeat-one" && cur) {
+          void audio.playTrack(cur);
+          return;
+        }
         onNextTrackRef.current();
       } finally {
         intent.end();
