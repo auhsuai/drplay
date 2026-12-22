@@ -67,7 +67,10 @@ export class MpvAudioControllerWatchdogs extends MpvAudioControllerPlayback {
       track !== null
         ? buildTrackProxyStreamUrl(track, port, capability)
         : buildProxyStreamUrl(trackId, port, capability);
-    void this.sendCommand(buildLoadfileCommand(streamUrl))
+    void this.sendCommand(
+      buildLoadfileCommand(streamUrl),
+      ++this.loadCommandSeq,
+    )
       .then((reply) => {
         this.session.noteLoadEpoch(reply);
       })
@@ -272,16 +275,21 @@ export class MpvAudioControllerWatchdogs extends MpvAudioControllerPlayback {
       this.lastRealTimePos,
       this.duration,
     );
+    const seq = this.loadRequestSeq;
     try {
       // Off then on, exactly like the user's manual switch to another video
       // and back: `no` tears the stuck VO state down, `auto` (via
       // loadTrack) re-selects the default video track of THIS file.
-      await this.sendCommand(buildVideoPropertyCommand(MPV_VIDEO.off));
-      if (this.session.isStale(armed.epoch)) return;
+      await this.sendCommand(
+        buildVideoPropertyCommand(MPV_VIDEO.off),
+        ++this.loadCommandSeq,
+      );
+      if (this.loadRequestStale(armed.epoch, seq)) return;
       if (this.currentTrackId !== armed.trackId) return;
-      await this.loadTrack(track, resumeAt ?? undefined, armed.epoch);
+      await this.loadTrack(track, resumeAt ?? undefined, armed.epoch, seq);
     } catch (e: unknown) {
-      if (this.session.isStale(armed.epoch)) return;
+      if (this.loadRequestStale(armed.epoch, seq)) return;
+      if (this.currentTrackId !== armed.trackId) return;
       // A failed retry is terminal for this load — surface the bounded
       // error instead of retrying the video output forever.
       this.failVideoOutputMissing();
@@ -354,7 +362,8 @@ export class MpvAudioControllerWatchdogs extends MpvAudioControllerPlayback {
       const resumeAt = this.seekAck.peekResume();
       await this.loadTrack(track, resumeAt ?? undefined, epoch, seq);
     } catch (e: unknown) {
-      if (this.session.isStale(epoch)) return;
+      // A superseded reload's late rejection must not fail the live track.
+      if (this.deadlineSuperseded(epoch, trackId, seq)) return;
       // Why (per 0/6): a failed restart or reload is terminal for this load —
       // surface the bounded error instead of retrying the sidecar forever.
       this.failTerminal("load-deadline-restart-failed", e);

@@ -44,6 +44,11 @@ export abstract class MpvAudioControllerBase {
    *  deadline restart captured the id it belongs to and must never reload a
    *  superseded track over the newcomer (F8-1). */
   protected loadRequestSeq = 0;
+  /** Monotonic order token stamped on each track-setup command batch (video
+   *  + loadfile) so Rust can drop a superseded batch whose FFI task lands
+   *  late. Seeded from wall clock so a WebView reload (new controller) gets a
+   *  strictly greater token than commands of the old controller in flight. */
+  protected loadCommandSeq = Date.now() * 1000;
   /** Why (R2.1): engine load identity paired with `currentTrackId` at
    *  beginTrack — every load the engine begins (switch, retry, deadline
    *  restart) mints a new attempt, so consumers can tell an event of a

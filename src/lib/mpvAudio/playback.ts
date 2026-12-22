@@ -26,8 +26,25 @@ import {
 const SEEK_EOF_GUARD_SECS = 0.5;
 
 export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvents {
-  protected async sendCommand(cmd: string[]): Promise<unknown> {
-    return invoke(TAURI_COMMANDS.mpvCommand, { cmd });
+  protected async sendCommand(
+    cmd: string[],
+    orderSeq?: number,
+  ): Promise<unknown> {
+    return invoke(
+      TAURI_COMMANDS.mpvCommand,
+      orderSeq === undefined ? { cmd } : { cmd, seq: orderSeq },
+    );
+  }
+
+  /** True when this load belongs to a superseded request (a newer load
+   *  request landed while an await was in flight) or a torn-down lifecycle.
+   *  A method, not inline reads, so TypeScript narrowing cannot freeze the
+   *  fields across the awaits. */
+  protected loadRequestStale(epoch: number, requestSeq?: number): boolean {
+    return (
+      this.session.isStale(epoch) ||
+      (requestSeq !== undefined && this.loadRequestSeq !== requestSeq)
+    );
   }
 
   /** Why (F8-1): true when a load-deadline's load was superseded while the
@@ -193,6 +210,10 @@ export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvent
     this.pauseIntent = false;
     // A fresh attempt owns a fresh failure surface (F8-6).
     this.failureSurfacedForAttempt = false;
+    // Request token: a newer track request supersedes this one at every await
+    // boundary. Same-track clicks keep the current token so a deadline
+    // restart for the track they refer to is not cancelled (F8-1).
+    let seq = this.loadRequestSeq;
     try {
       if (this.currentTrackId === track.id && !this.playbackFinished) {
         // Same-track replay: paused -> resume only; playing -> no-op (web parity).
@@ -205,19 +226,22 @@ export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvent
       // an in-flight deadline restart of the previous one. Same-track
       // no-op/resume clicks deliberately do not bump: the restart's reload is
       // still the cure for the track they refer to.
-      this.loadRequestSeq += 1;
+      seq = ++this.loadRequestSeq;
       if (!(await this.session.ensureStarted(epoch))) return;
       // Why: release() mid-start must abort silently — no loadfile into a
-      // shutdown mpv and no state resurrection after the teardown.
-      if (this.session.isStale(epoch)) return;
+      // shutdown mpv and no state resurrection after the teardown. A newer
+      // request superseded this one while the engine started: it owns load.
+      if (this.loadRequestStale(epoch, seq)) return;
       // A user/UI load attempt owns a fresh sidecar-restart budget (the
       // restart-reload below must NOT reset its own budget).
       this.loadRestarts = 0;
-      await this.loadTrack(track, startTime, epoch);
+      await this.loadTrack(track, startTime, epoch, seq);
     } catch (e: unknown) {
       // Why: a command failing because release() tore the engine down is not
-      // a playback failure — release paths are deliberately silent.
-      if (this.session.isStale(epoch)) return;
+      // a playback failure — release paths are deliberately silent. A stale
+      // rejection (the request was superseded while the command was in
+      // flight) is also silent by design: it must not fail the live request.
+      if (this.loadRequestStale(epoch, seq)) return;
       // Why (R2.1): this failure is ABOUT the requested track, which the
       // engine may not have begun yet (loadfile/command rejected) — attribute
       // it to that target so a track-switch failure still surfaces on it.
@@ -235,7 +259,10 @@ export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvent
     requestSeq?: number,
   ): Promise<void> {
     const proxy = await this.session.ensureProxyInfo();
-    if (this.session.isStale(epoch)) return;
+    if (this.loadRequestStale(epoch, requestSeq)) return;
+    // One order token for this attempt's setup commands (video + loadfile):
+    // equal seq is the same batch, a newer attempt has a higher seq.
+    const commandSeq = ++this.loadCommandSeq;
     // Video-output watchdog: reset the VO signal BEFORE the load starts, so
     // a push for the previous load (delivered late, or the previous video's
     // `true`) can never satisfy this one. Reset here — not in beginTrack,
@@ -255,25 +282,24 @@ export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvent
       classifyMediaKind(track.originalName ?? track.title) === MEDIA_KIND_VIDEO
         ? MPV_VIDEO.on
         : MPV_VIDEO.off;
-    await this.sendCommand(buildVideoPropertyCommand(videoValue));
-    if (this.session.isStale(epoch)) return;
+    await this.sendCommand(buildVideoPropertyCommand(videoValue), commandSeq);
+    if (this.loadRequestStale(epoch, requestSeq)) return;
     const reply = await this.sendCommand(
       buildLoadfileCommand(
         // Same localhost Range proxy URL as audio — video needs no new scheme,
         // no token and no Drive URL.
         buildTrackProxyStreamUrl(track, proxy.port, proxy.capability),
       ),
+      commandSeq,
     );
+    // Superseded while the loadfile reply was in flight: the newcomer owns
+    // the engine state and must not be clobbered by this attempt's marks or
+    // beginTrack (F8-1).
+    if (this.loadRequestStale(epoch, requestSeq)) return;
     // Timing: the loadfile command has been accepted by mpv (the reply landed)
     // — this is the last point the app controls before demux/decode.
     markPlayback("loadfile", { trackId: track.id });
     this.session.noteLoadEpoch(reply);
-    if (this.session.isStale(epoch)) return;
-    // Why (F8-1): a deadline restart's reload must not begin the stale track
-    // if a newer load request landed while the loadfile reply was in flight —
-    // the loadfile itself predates the switch, but the newcomer owns the
-    // engine state and must not be superseded by beginTrack(track).
-    if (requestSeq !== undefined && this.loadRequestSeq !== requestSeq) return;
     this.beginTrack(track, startTime);
     // v3 (S2): a new track promotes the spinner immediately — waiting for
     // the 250ms display delay left a no-source gap between first-audio and

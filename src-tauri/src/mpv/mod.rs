@@ -15,6 +15,7 @@
 //! apart (B1/RC-1). Consumers that ignore the fields keep working.
 
 mod handle;
+mod command_order;
 mod ipc;
 mod job;
 mod process;
@@ -23,6 +24,13 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tauri::Manager;
 use tokio::sync::Mutex;
+
+use command_order::CommandOrder;
+
+/// One process-wide FIFO gate for mpv commands (libmpv and legacy share it):
+/// the frontend's sequential `mpv_command` invokes can otherwise execute out
+/// of order on the blocking pool / writer lock, flipping the final loadfile.
+static COMMAND_ORDER: CommandOrder = CommandOrder::new();
 
 use handle::{
     mpv_state, running_ipc_from_state, sidecar_status_from_state, take_labelled, MpvHandle,
@@ -265,7 +273,16 @@ fn require_legacy_engine() -> Result<(), String> {
 /// (`ipc.rs`). For a `loadfile` the epoch already includes that load's bump
 /// by the time this resolves.
 #[tauri::command]
-pub async fn mpv_command(cmd: Vec<String>) -> Result<Value, String> {
+pub async fn mpv_command(cmd: Vec<String>, seq: Option<u64>) -> Result<Value, String> {
+    let Some(_order) = COMMAND_ORDER.acquire(seq).await else {
+        // Superseded track-setup command: the newer batch owns mpv state.
+        // Log only the command name (loadfile URLs carry the proxy capability).
+        log::debug!(
+            "[mpv] dropped superseded command {} (seq={seq:?})",
+            cmd.first().map(String::as_str).unwrap_or("")
+        );
+        return Ok(json!({ "data": Value::Null, "load_epoch": 0 }));
+    };
     if crate::player::is_libmpv_active() {
         return crate::player::command(cmd).await;
     }
