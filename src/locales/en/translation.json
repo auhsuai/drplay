@@ -1069,5 +1069,156 @@
     "confirm": "Sync this data",
     "later": "Later",
     "unknown_time": "Unknown"
+  },
+  "filters": {
+    "fields": {
+      "type": {
+        "label": "Type",
+        "help": "File kind or extension",
+        "example": "type:flac, type:audio"
+      },
+      "source": {
+        "label": "Source",
+        "help": "Library source",
+        "example": "source:drive"
+      },
+      "root": {
+        "label": "Root",
+        "help": "Root folder id or name",
+        "example": "root:My Drive"
+      },
+      "scope": {
+        "label": "Scope",
+        "help": "Library or current folder",
+        "example": "scope:library"
+      },
+      "added": {
+        "label": "Added",
+        "help": "Date added",
+        "example": "added:2026-01-01"
+      },
+      "modified": {
+        "label": "Modified",
+        "help": "Date modified",
+        "example": "modified:>=01/01/2026"
+      },
+      "size": {
+        "label": "Size",
+        "help": "File size (1 KB = 1024 B)",
+        "example": "size:10mb-100mb"
+      },
+      "duration": {
+        "label": "Duration",
+        "help": "Track length",
+        "example": "duration:>3:30"
+      },
+      "bitrate": {
+        "label": "Bitrate",
+        "help": "Audio bitrate in kbps",
+        "example": "bitrate:>=320"
+      },
+      "bitdepth": {
+        "label": "Bit depth",
+        "help": "Audio bit depth in bits",
+        "example": "bitdepth:24"
+      },
+      "samplerate": {
+        "label": "Sample rate",
+        "help": "Audio sample rate",
+        "example": "samplerate:>=44.1khz"
+      },
+      "quality": {
+        "label": "Quality",
+        "help": "Audio quality tag",
+        "example": "quality:flac, quality:lossless"
+      },
+      "resolution": {
+        "label": "Resolution",
+        "help": "Video resolution",
+        "example": "resolution:1080p"
+      },
+      "codec": {
+        "label": "Codec",
+        "help": "Audio or video codec",
+        "example": "codec:hevc"
+      },
+      "watched": {
+        "label": "Watched",
+        "help": "Played or watched flag",
+        "example": "watched:true"
+      },
+      "plays": {
+        "label": "Plays",
+        "help": "Play count",
+        "example": "plays:>5"
+      },
+      "recent": {
+        "label": "Recent",
+        "help": "Last played window or date",
+        "example": "recent:7"
+      },
+      "cover": {
+        "label": "Cover",
+        "help": "Has cover art",
+        "example": "cover:true, missing:cover"
+      },
+      "lyrics": {
+        "label": "Lyrics",
+        "help": "Has lyrics",
+        "example": "lyrics:true, missing:lyrics"
+      },
+      "subtitle": {
+        "label": "Subtitle",
+        "help": "Has subtitles",
+        "example": "subtitle:true"
+      },
+      "duplicate": {
+        "label": "Duplicate",
+        "help": "Duplicate file flag",
+        "example": "duplicate:true"
+      },
+      "artist": {
+        "label": "Artist",
+        "help": "Track artist",
+        "example": "artist:\"Son Tung\""
+      },
+      "album": {
+        "label": "Album",
+        "help": "Track album",
+        "example": "album:album name"
+      },
+      "year": {
+        "label": "Year",
+        "help": "Release year",
+        "example": "year:2020-2026"
+      },
+      "genre": {
+        "label": "Genre",
+        "help": "Track genre",
+        "example": "genre:pop"
+      },
+      "path": {
+        "label": "Path",
+        "help": "File path",
+        "example": "path:album/track"
+      }
+    },
+    "errors": {
+      "unknown_field": "Unknown field",
+      "diacritics_not_allowed": "Use no-diacritic aliases",
+      "missing_value": "Missing value",
+      "missing_field": "Missing field before comparison",
+      "invalid_value": "Invalid value",
+      "invalid_date": "Invalid date",
+      "reversed_range": "Range is reversed",
+      "contradiction": "Conflicting conditions",
+      "unsupported_syntax": "Unsupported syntax"
+    },
+    "suggestions": {
+      "field": "Filter",
+      "operator": "Operator",
+      "value": "Value",
+      "correction": "Did you mean"
+    }
   }
 }

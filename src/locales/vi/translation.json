@@ -1069,5 +1069,156 @@
     "confirm": "Đồng bộ dữ liệu này",
     "later": "Để sau",
     "unknown_time": "Chưa rõ"
+  },
+  "filters": {
+    "fields": {
+      "type": {
+        "label": "Loại",
+        "help": "Loại tệp hoặc phần mở rộng",
+        "example": "loai:flac, loai:audio"
+      },
+      "source": {
+        "label": "Nguồn",
+        "help": "Nguồn thư viện",
+        "example": "nguon:drive"
+      },
+      "root": {
+        "label": "Thư mục gốc",
+        "help": "Id hoặc tên thư mục gốc",
+        "example": "root:My Drive"
+      },
+      "scope": {
+        "label": "Phạm vi",
+        "help": "Thư viện hoặc thư mục hiện tại",
+        "example": "phamvi:library"
+      },
+      "added": {
+        "label": "Ngày thêm",
+        "help": "Ngày thêm tệp",
+        "example": "ngaythem:2026-01-01"
+      },
+      "modified": {
+        "label": "Ngày sửa",
+        "help": "Ngày sửa tệp",
+        "example": "ngaysua:>=01/01/2026"
+      },
+      "size": {
+        "label": "Dung lượng",
+        "help": "Dung lượng tệp (1 KB = 1024 B)",
+        "example": "dungluong:10mb-100mb"
+      },
+      "duration": {
+        "label": "Thời lượng",
+        "help": "Độ dài bài hát",
+        "example": "thoiluong:>3:30"
+      },
+      "bitrate": {
+        "label": "Bitrate",
+        "help": "Bitrate âm thanh (kbps)",
+        "example": "bitrate:>=320"
+      },
+      "bitdepth": {
+        "label": "Độ sâu bit",
+        "help": "Độ sâu bit âm thanh",
+        "example": "bitdepth:24"
+      },
+      "samplerate": {
+        "label": "Tần số lấy mẫu",
+        "help": "Tần số lấy mẫu âm thanh",
+        "example": "samplerate:>=44.1khz"
+      },
+      "quality": {
+        "label": "Chất lượng",
+        "help": "Nhãn chất lượng âm thanh",
+        "example": "chatluong:flac"
+      },
+      "resolution": {
+        "label": "Độ phân giải",
+        "help": "Độ phân giải video",
+        "example": "dophangiai:1080p"
+      },
+      "codec": {
+        "label": "Codec",
+        "help": "Codec âm thanh hoặc video",
+        "example": "codec:hevc"
+      },
+      "watched": {
+        "label": "Đã nghe",
+        "help": "Cờ đã phát hoặc đã xem",
+        "example": "danghe:true"
+      },
+      "plays": {
+        "label": "Số lần nghe",
+        "help": "Số lần phát",
+        "example": "solannghe:>5"
+      },
+      "recent": {
+        "label": "Gần đây",
+        "help": "Khoảng hoặc ngày phát gần nhất",
+        "example": "gannay:7"
+      },
+      "cover": {
+        "label": "Bìa",
+        "help": "Có ảnh bìa",
+        "example": "bia:true, missing:bia"
+      },
+      "lyrics": {
+        "label": "Lời",
+        "help": "Có lời bài hát",
+        "example": "loi:true, missing:loi"
+      },
+      "subtitle": {
+        "label": "Phụ đề",
+        "help": "Có phụ đề",
+        "example": "phude:true"
+      },
+      "duplicate": {
+        "label": "Trùng",
+        "help": "Cờ tệp trùng lặp",
+        "example": "trung:true"
+      },
+      "artist": {
+        "label": "Nghệ sĩ",
+        "help": "Nghệ sĩ của bài hát",
+        "example": "nghesi:\"Son Tung\""
+      },
+      "album": {
+        "label": "Album",
+        "help": "Album của bài hát",
+        "example": "album:album name"
+      },
+      "year": {
+        "label": "Năm",
+        "help": "Năm phát hành",
+        "example": "nam:2020-2026"
+      },
+      "genre": {
+        "label": "Thể loại",
+        "help": "Thể loại bài hát",
+        "example": "theloai:pop"
+      },
+      "path": {
+        "label": "Đường dẫn",
+        "help": "Đường dẫn tệp",
+        "example": "duongdan:album/track"
+      }
+    },
+    "errors": {
+      "unknown_field": "Không rõ trường",
+      "diacritics_not_allowed": "Dùng bí danh không dấu",
+      "missing_value": "Thiếu giá trị",
+      "missing_field": "Thiếu trường trước phép so sánh",
+      "invalid_value": "Giá trị không hợp lệ",
+      "invalid_date": "Ngày không hợp lệ",
+      "reversed_range": "Khoảng bị ngược",
+      "contradiction": "Điều kiện mâu thuẫn",
+      "unsupported_syntax": "Cú pháp không hỗ trợ"
+    },
+    "suggestions": {
+      "field": "Bộ lọc",
+      "operator": "Toán tử",
+      "value": "Giá trị",
+      "correction": "Có phải ý bạn là"
+    }
   }
 }
