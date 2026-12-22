@@ -171,3 +171,96 @@ fn playback_restart_reaches_the_wire_as_a_named_event() {
         }
     );
 }
+
+const FFMPEG_DEMUXER_PREFIX: &str = "ffmpeg/demuxer";
+const APE_ATTACHMENT_WARNING: &str =
+    "ape: Could not find codec parameters for stream 1 (Attachment: none): unknown codec";
+const PROBE_HINT: &str = "Consider increasing analyzeduration (0) and probesize (5000000)";
+
+#[test]
+fn log_filter_suppresses_only_the_benign_ape_attachment_warning_pair() {
+    let mut filter = events::LogFilter::default();
+    assert!(
+        filter.should_suppress(ffi::MPV_LOG_LEVEL_WARN, FFMPEG_DEMUXER_PREFIX, APE_ATTACHMENT_WARNING),
+        "the APE binary-tag attachment warning is benign and must be filtered"
+    );
+    assert!(
+        filter.should_suppress(ffi::MPV_LOG_LEVEL_WARN, FFMPEG_DEMUXER_PREFIX, PROBE_HINT),
+        "its follow-up analyzeduration/probesize hint must be filtered with it"
+    );
+    assert!(
+        !filter.should_suppress(
+            ffi::MPV_LOG_LEVEL_WARN,
+            FFMPEG_DEMUXER_PREFIX,
+            "ape: Invalid APE tag key 'x'."
+        ),
+        "other APE demuxer warnings must still reach the log"
+    );
+}
+
+#[test]
+fn log_filter_keeps_other_formats_errors_and_orphan_probe_hints() {
+    let mut filter = events::LogFilter::default();
+    assert!(
+        !filter.should_suppress(
+            ffi::MPV_LOG_LEVEL_WARN,
+            FFMPEG_DEMUXER_PREFIX,
+            "matroska,webm: Could not find codec parameters for stream 1 (Attachment: none): unknown codec",
+        ),
+        "the same warning from another demuxer must stay visible"
+    );
+    assert!(
+        events::LogFilter::default().should_suppress(
+            ffi::MPV_LOG_LEVEL_WARN,
+            FFMPEG_DEMUXER_PREFIX,
+            "ape: Could not find codec parameters for stream 12 (Attachment: none): unknown codec",
+        ),
+        "any attachment stream index in an APE file is the same benign case"
+    );
+
+    let mut filter = events::LogFilter::default();
+    assert!(
+        !filter.should_suppress(ffi::MPV_LOG_LEVEL_ERROR, FFMPEG_DEMUXER_PREFIX, APE_ATTACHMENT_WARNING),
+        "errors must never be suppressed even if the text matches"
+    );
+
+    let mut filter = events::LogFilter::default();
+    assert!(
+        !filter.should_suppress(ffi::MPV_LOG_LEVEL_WARN, "ffmpeg", APE_ATTACHMENT_WARNING),
+        "only the ffmpeg/demuxer prefix is the demuxer warning"
+    );
+
+    let mut filter = events::LogFilter::default();
+    assert!(
+        !filter.should_suppress(ffi::MPV_LOG_LEVEL_WARN, FFMPEG_DEMUXER_PREFIX, PROBE_HINT),
+        "an orphan probe hint without the preceding APE warning must stay visible"
+    );
+
+    let mut filter = events::LogFilter::default();
+    assert!(filter.should_suppress(ffi::MPV_LOG_LEVEL_WARN, FFMPEG_DEMUXER_PREFIX, APE_ATTACHMENT_WARNING));
+    assert!(
+        filter.should_suppress(
+            ffi::MPV_LOG_LEVEL_WARN,
+            FFMPEG_DEMUXER_PREFIX,
+            "Consider increasing the value for the 'analyzeduration' (0) and 'probesize' (5000000) options",
+        ),
+        "the older FFmpeg probe-hint wording belongs to the same suppressed pair"
+    );
+}
+
+#[test]
+fn log_filter_resets_the_pair_when_another_log_line_intervenes() {
+    let mut filter = events::LogFilter::default();
+    assert!(filter.should_suppress(ffi::MPV_LOG_LEVEL_WARN, FFMPEG_DEMUXER_PREFIX, APE_ATTACHMENT_WARNING));
+    assert!(
+        !filter.should_suppress(
+            ffi::MPV_LOG_LEVEL_WARN,
+            FFMPEG_DEMUXER_PREFIX,
+            "ape: Invalid APE tag key 'x'."
+        )
+    );
+    assert!(
+        !filter.should_suppress(ffi::MPV_LOG_LEVEL_WARN, FFMPEG_DEMUXER_PREFIX, PROBE_HINT),
+        "a hint after an intervening warning is no longer tied to the suppressed APE warning"
+    );
+}

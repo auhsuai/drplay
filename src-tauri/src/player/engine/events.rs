@@ -16,6 +16,7 @@ use crate::mpv::IpcMessage;
 /// every event to the frozen wire shapes and stops on the flag or on a core
 /// shutdown.
 pub(super) fn event_loop(api: Arc<ffi::Api>, handle: SendHandle, core: Arc<WireState>, stop: Arc<AtomicBool>) {
+    let mut log_filter = LogFilter::default();
     loop {
         if stop.load(Ordering::SeqCst) {
             return;
@@ -43,7 +44,7 @@ pub(super) fn event_loop(api: Arc<ffi::Api>, handle: SendHandle, core: Arc<WireS
                 core.emit_close_once();
                 return;
             }
-            ffi::MPV_EVENT_LOG_MESSAGE => dispatch_log(event),
+            ffi::MPV_EVENT_LOG_MESSAGE => dispatch_log(event, &mut log_filter),
             ffi::MPV_EVENT_PROPERTY_CHANGE => dispatch_property(event, &core),
             ffi::MPV_EVENT_END_FILE => dispatch_end_file(&api, event, &core),
             ffi::MPV_EVENT_FILE_LOADED | ffi::MPV_EVENT_PLAYBACK_RESTART => {
@@ -62,9 +63,61 @@ pub(super) fn event_loop(api: Arc<ffi::Api>, handle: SendHandle, core: Arc<WireS
     }
 }
 
+/// FFmpeg demuxer log namespace as reported by mpv's av_log bridge.
+const FFMPEG_DEMUXER_PREFIX: &str = "ffmpeg/demuxer";
+/// Prefix of the APE demuxer's "attachment stream has no codec" warning.
+const APE_ATTACHMENT_WARNING_PREFIX: &str =
+    "ape: Could not find codec parameters for stream ";
+const APE_ATTACHMENT_WARNING_SUFFIX: &str = "(Attachment: none): unknown codec";
+
+/// Filters the one benign FFmpeg warning pair DrPlay expects from APE files
+/// whose APEv2 binary tag (usually cover art) has a filename FFmpeg cannot map
+/// to an image codec: `apetag.c` creates an AVStream with codec_id NONE, so
+/// `avformat_find_stream_info()` logs "Could not find codec parameters ...
+/// (Attachment: none): unknown codec" plus the generic "Consider increasing
+/// analyzeduration/probesize" hint. That attachment never carries packets, so
+/// probing longer cannot find a codec and the audio stream is unaffected. Only
+/// this exact WARN pair under the ffmpeg/demuxer prefix is dropped; every other
+/// demuxer warning or error still reaches the app log.
+#[derive(Default)]
+pub(super) struct LogFilter {
+    ape_attachment_warning_open: bool,
+}
+
+impl LogFilter {
+    pub(super) fn should_suppress(&mut self, log_level: c_int, prefix: &str, text: &str) -> bool {
+        let is_warn = log_level == ffi::MPV_LOG_LEVEL_WARN;
+        let is_demuxer = prefix == FFMPEG_DEMUXER_PREFIX;
+        if is_warn
+            && is_demuxer
+            && text.starts_with(APE_ATTACHMENT_WARNING_PREFIX)
+            && text.ends_with(APE_ATTACHMENT_WARNING_SUFFIX)
+        {
+            self.ape_attachment_warning_open = true;
+            return true;
+        }
+        if is_warn
+            && is_demuxer
+            && self.ape_attachment_warning_open
+            && is_probe_hint(text)
+        {
+            self.ape_attachment_warning_open = false;
+            return true;
+        }
+        self.ape_attachment_warning_open = false;
+        false
+    }
+}
+
+fn is_probe_hint(text: &str) -> bool {
+    text.starts_with("Consider increasing ")
+        && text.contains("analyzeduration")
+        && text.contains("probesize")
+}
+
 /// Warn/error log messages reach the app log; everything below warn was
 /// filtered by `mpv_request_log_messages` already (belt and braces).
-fn dispatch_log(event: &MpvEvent) {
+fn dispatch_log(event: &MpvEvent, log_filter: &mut LogFilter) {
     // SAFETY: LOG_MESSAGE events always carry an mpv_event_log_message*
     // (client.h mpv_event.data contract).
     let message = unsafe { &*(event.data as *const ffi::MpvEventLogMessage) };
@@ -78,6 +131,9 @@ fn dispatch_log(event: &MpvEvent) {
         unsafe { CStr::from_ptr(message.prefix) }.to_string_lossy().into_owned()
     };
     let text = text.trim_end();
+    if log_filter.should_suppress(message.log_level, &prefix, text) {
+        return;
+    }
     match message.log_level {
         ffi::MPV_LOG_LEVEL_FATAL | ffi::MPV_LOG_LEVEL_ERROR => {
             log::error!("[mpv] {prefix}: {text}")
