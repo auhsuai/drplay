@@ -18,15 +18,15 @@ import {
   countFilterConditionTokens,
   getSuggestions,
   removeChip,
-} from "../../../search/filters";
-import { spanTouchesFilterError, templateText } from "./filterErrorDisplay";
-import { useBlockedFieldNotice } from "./useBlockedFieldNotice";
+} from "../../../../search/filters";
+import { spanTouchesFilterError, templateText } from "../filterErrorDisplay";
+import { useBlockedFieldNotice } from "../useBlockedFieldNotice";
 import {
   applyErrorSuggestion,
   commitEditorInput,
   serializeEditorQuery,
   splitEditorQuery,
-} from "../../../search/filters/editor";
+} from "../../../../search/filters/editor";
 import type {
   AvailableValuesMap,
   FilterChip,
@@ -34,10 +34,10 @@ import type {
   FilterLanguage,
   FilterSuggestion,
   SuggestionResult,
-} from "../../../search/filters";
-import { useClickOutside } from "../../../hooks/useClickOutside";
-import { classifyOmniboxInput } from "../../../omnibox/classifyOmnibox";
-import { prefersReducedMotion } from "./prefersReducedMotion";
+} from "../../../../search/filters";
+import { useClickOutside } from "../../../../hooks/useClickOutside";
+import { classifyOmniboxInput } from "../../../../omnibox/classifyOmnibox";
+import { prefersReducedMotion } from "../prefersReducedMotion";
 
 const EMPTY_SUGGESTIONS: SuggestionResult = {
   suggestions: [],
