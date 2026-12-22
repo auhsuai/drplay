@@ -25,6 +25,19 @@ export interface UseMediaControlsOptions {
  */
 const POSITION_UPDATE_INTERVAL_MS = 1000;
 
+/**
+ * Revisions must stay monotonic across WebView reloads: Rust keeps
+ * `applied_revision` for the app process lifetime and drops snapshots with
+ * `revision <= applied`. Wall-clock milliseconds rise across a reload;
+ * scaling by 1000 leaves room for up to 1000 pushes in one millisecond and
+ * stays a safe JS integer until year 2255.
+ */
+const REVISIONS_PER_MILLISECOND = 1000;
+
+function initialRevisionBase(): number {
+  return Date.now() * REVISIONS_PER_MILLISECOND;
+}
+
 type SnapshotPatch = Partial<Omit<MediaControlsSnapshot, "revision">>;
 
 function clampPosition(position: number, duration: number): number {
@@ -107,7 +120,7 @@ export function useMediaControls(options: UseMediaControlsOptions) {
   }, []);
 
   // ---- app -> OS ----
-  const revisionRef = useRef(0);
+  const revisionRef = useRef(initialRevisionBase());
   const snapshotRef = useRef<Omit<MediaControlsSnapshot, "revision">>({
     title: null,
     artist: null,

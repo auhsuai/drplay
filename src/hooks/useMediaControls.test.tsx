@@ -236,14 +236,42 @@ describe("useMediaControls app -> OS snapshots", () => {
     });
     await mount();
 
-    expect(lastSnapshot()).toEqual({
-      revision: 1,
+    const { revision, ...rest } = lastSnapshot();
+    expect(rest).toEqual({
       title: "Title t1",
       artist: "Artist t1",
       duration: null,
       playback: "paused",
       position: 0,
     });
+    expect(Number.isSafeInteger(revision)).toBe(true);
+    expect(revision as number).toBeGreaterThan(0);
+  });
+
+  it("fresh mount after reload sends a revision above the previous session's last", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-22T00:00:00.000Z"));
+    usePlayerStore.setState({
+      currentTrack: makeTrack("t1"),
+      isPlaying: true,
+    });
+    const first = await mount();
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: makeTrack("t2"),
+        isPlaying: true,
+      });
+    });
+    const previousHigh = Math.max(...revisions());
+    first.unmount();
+
+    // A WebView reload happens later while Rust keeps applied_revision.
+    vi.setSystemTime(new Date("2026-12-22T00:00:02.000Z"));
+    bridgeMock.update.mockClear();
+    await mount();
+
+    const freshRevision = lastSnapshot().revision as number;
+    expect(freshRevision).toBeGreaterThan(previousHigh);
   });
 
   it("track đổi → title mới + revision tăng; hết track → stopped/null", async () => {
@@ -252,6 +280,7 @@ describe("useMediaControls app -> OS snapshots", () => {
       isPlaying: false,
     });
     await mount();
+    const base = revisions()[0] ?? Number.NaN;
 
     act(() => {
       usePlayerStore.setState({
@@ -260,7 +289,7 @@ describe("useMediaControls app -> OS snapshots", () => {
       });
     });
     expect(lastSnapshot()).toMatchObject({
-      revision: 2,
+      revision: base + 1,
       title: "Title t2",
       artist: "Artist t2",
       playback: "playing",
@@ -270,14 +299,14 @@ describe("useMediaControls app -> OS snapshots", () => {
       usePlayerStore.setState({ currentTrack: null, isPlaying: false });
     });
     expect(lastSnapshot()).toMatchObject({
-      revision: 3,
+      revision: base + 2,
       title: null,
       artist: null,
       playback: "stopped",
       position: null,
     });
 
-    expect(revisions()).toEqual([1, 2, 3]);
+    expect(revisions()).toEqual([base, base + 1, base + 2]);
   });
 
   it("duration lấy từ audio khi có, fallback restoreDuration", async () => {
