@@ -6,6 +6,20 @@ export interface FilterErrorSegment {
   readonly error: boolean;
 }
 
+/** True when [start, end) overlaps an errored token span (suggestion edits it). */
+export function spanTouchesFilterError(
+  start: number,
+  end: number,
+  errors: readonly FilterError[],
+): boolean {
+  return errors.some((error) => {
+    if (start === end) {
+      return start >= error.replaceStart && start <= error.replaceEnd;
+    }
+    return start < error.replaceEnd && end > error.replaceStart;
+  });
+}
+
 export function templateText(
   template: string,
   values: Readonly<Record<string, string>>,

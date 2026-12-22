@@ -10,7 +10,7 @@ import {
   intersectIntervalSets,
   intervalSetIsEmpty,
 } from "./intervals";
-import { makeError } from "./errors";
+import { makeError, tokenValueSpan } from "./errors";
 import type {
   AppliedCondition,
   BooleanFilterValue,
@@ -178,14 +178,17 @@ export function consolidateConditions(
     const errs: FilterError[] = [];
     for (const c of group) {
       removed.add(c);
+      const mark = tokenValueSpan(c.source.raw, c.source.start);
       errs.push(
         makeError(
           "CONTRADICTION",
           c.source.raw,
-          c.source.start,
-          c.source.end,
+          mark.start,
+          mark.end,
           suggestion,
           field,
+          c.source.start,
+          c.source.end,
         ),
       );
     }

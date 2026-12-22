@@ -102,8 +102,12 @@ export interface FilterError {
   readonly code: FilterErrorCode;
   readonly i18nKey: FilterErrorI18nKey;
   readonly raw: string;
+  /** Exact wrong-part span to underline (never the whole token when narrower). */
   readonly start: number;
   readonly end: number;
+  /** Full token span replaced when applying `suggestion`. */
+  readonly replaceStart: number;
+  readonly replaceEnd: number;
   readonly severity: FilterErrorSeverity;
   readonly suggestion: string | null;
   readonly field?: FilterFieldId | undefined;

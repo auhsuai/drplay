@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import {
   analyzeConditionsOnlyInput,
   applyErrorSuggestion,
+  countFilterConditionTokens,
   FIELD_BY_ID,
   FIELD_DEFS,
   isFilterFieldId,
@@ -22,18 +23,20 @@ import { acceptedAliases } from "../../../search/filters/fields";
 import type {
   AvailableValuesMap,
   FilterLanguage,
+  FilterSuggestion,
+  SuggestionResult,
 } from "../../../search/filters";
 import { useDisplayFilterQuery } from "../../../hooks/useDisplayFilter";
 import { OptionDropdown } from "../../components/OptionDropdown";
 import {
   buildFilterErrorSegments,
   formatFilterErrorText,
+  spanTouchesFilterError,
   templateText,
 } from "./filterErrorDisplay";
 import { FilterSuggestionList } from "./FilterSuggestionList";
+import { useBlockedFieldNotice } from "./useBlockedFieldNotice";
 import { useFilterSuggestionPopup } from "./useFilterSuggestionPopup";
-
-const DIAGNOSTICS_DEBOUNCE_MS = 200;
 
 interface DisplayFilterControlsProps {
   readonly language: FilterLanguage;
@@ -63,52 +66,30 @@ export function DisplayFilterControls({
   const inputRef = useRef<HTMLInputElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const pendingSelectionRef = useRef<PendingSelection | null>(null);
-  const diagnosticsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-  const [diagnosticsVisible, setDiagnosticsVisible] = useState(true);
 
   const analysis = useMemo(
     () => analyzeConditionsOnlyInput(draft, language),
     [draft, language],
   );
-  const showErrors = diagnosticsVisible && analysis.errors.length > 0;
+  // Inline errors persist while the condition is invalid (no debounce, no
+  // click/select auto-hide).
+  const showErrors = analysis.errors.length > 0;
   const showGuidance = analysis.ignoredText !== "";
+  const errorKey = showErrors
+    ? `${draft}|${analysis.errors
+        .map(
+          (error) =>
+            `${error.code}:${String(error.start)}:${String(error.end)}:${error.suggestion ?? ""}`,
+        )
+        .join(";")}`
+    : "";
+  const { blockedNotice, notifyBlocked } = useBlockedFieldNotice(errorKey);
 
   useEffect(() => {
     if (query === lastWrittenRef.current) return;
     lastWrittenRef.current = query;
     setDraft(query);
   }, [query]);
-
-  const clearDiagnosticsTimer = useCallback(() => {
-    if (diagnosticsTimerRef.current !== null) {
-      clearTimeout(diagnosticsTimerRef.current);
-      diagnosticsTimerRef.current = null;
-    }
-  }, []);
-
-  const scheduleRevalidate = useCallback(() => {
-    clearDiagnosticsTimer();
-    diagnosticsTimerRef.current = setTimeout(() => {
-      diagnosticsTimerRef.current = null;
-      setDiagnosticsVisible(true);
-    }, DIAGNOSTICS_DEBOUNCE_MS);
-  }, [clearDiagnosticsTimer]);
-
-  const hideDiagnosticsAndSchedule = useCallback(
-    (nextDraft: string) => {
-      setDiagnosticsVisible(false);
-      clearDiagnosticsTimer();
-      const nextAnalysis = analyzeConditionsOnlyInput(nextDraft, language);
-      if (nextAnalysis.errors.length > 0 || nextAnalysis.ignoredText !== "") {
-        scheduleRevalidate();
-      }
-    },
-    [clearDiagnosticsTimer, language, scheduleRevalidate],
-  );
-
-  useEffect(() => clearDiagnosticsTimer, [clearDiagnosticsTimer]);
 
   const applyDraft = useCallback(
     (nextDraft: string) => {
@@ -129,17 +110,38 @@ export function DisplayFilterControls({
     (nextText: string, cursorPos: number) => {
       pendingSelectionRef.current = { start: cursorPos, end: cursorPos };
       applyDraft(nextText);
-      hideDiagnosticsAndSchedule(nextText);
       inputRef.current?.focus();
     },
-    [applyDraft, hideDiagnosticsAndSchedule],
+    [applyDraft],
   );
+
+  // Suggestions may only edit the errored token while an error is unresolved;
+  // picking a new field/value gets the temporary blocked-field notice instead.
+  const canApplySuggestion = useCallback(
+    (_suggestion: FilterSuggestion, result: SuggestionResult): boolean => {
+      if (analysis.errors.length === 0) return true;
+      if (
+        spanTouchesFilterError(
+          result.replaceStart,
+          result.replaceEnd,
+          analysis.errors,
+        )
+      ) {
+        return true;
+      }
+      notifyBlocked();
+      return false;
+    },
+    [analysis.errors, notifyBlocked],
+  );
+
   const suggestions = useFilterSuggestionPopup({
     text: draft,
     language,
     availableValues,
     inputRef,
     onApply: applySuggestion,
+    canApply: canApplySuggestion,
     onPopupOpenChange: onSuggestionsOpenChange,
   });
 
@@ -167,6 +169,15 @@ export function DisplayFilterControls({
     }
     return lines;
   }, [analysis.errors, formatDidYouMean, showErrors, t]);
+
+  const visibleErrorLines = blockedNotice
+    ? [
+        {
+          key: "blocked-field",
+          text: t("filters.errors.check_highlighted_field"),
+        },
+      ]
+    : errorLines;
 
   const errorSegments = buildFilterErrorSegments(
     draft,
@@ -219,6 +230,10 @@ export function DisplayFilterControls({
 
   const appendField = (rawId: string): void => {
     if (!isFilterFieldId(rawId)) return;
+    if (showErrors) {
+      notifyBlocked();
+      return;
+    }
     const def = FIELD_BY_ID[rawId];
     const token = `${preferredAlias(def.aliases, language)}:`;
     const next =
@@ -226,23 +241,28 @@ export function DisplayFilterControls({
         ? token
         : `${draft}${/\s$/.test(draft) ? "" : " "}${token}`;
     applyDraft(next);
-    hideDiagnosticsAndSchedule(next);
     inputRef.current?.focus();
     suggestions.notifyChange(next.length);
   };
 
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
     const next = event.target.value;
+    // Starting a new field token while an error is unresolved is blocked;
+    // edits/deletions of the invalid token and ignored plain text still work.
+    if (
+      showErrors &&
+      countFilterConditionTokens(next) > countFilterConditionTokens(draft)
+    ) {
+      event.currentTarget.value = draft;
+      notifyBlocked();
+      return;
+    }
     applyDraft(next);
-    hideDiagnosticsAndSchedule(next);
     suggestions.notifyChange(event.target.selectionStart ?? next.length);
   };
 
   const handleSelect = () => {
     suggestions.handleSelect();
-    if (analysis.errors.length > 0 || analysis.ignoredText !== "") {
-      hideDiagnosticsAndSchedule(draft);
-    }
   };
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -269,7 +289,6 @@ export function DisplayFilterControls({
       end: applied.cursorPos,
     };
     applyDraft(applied.value);
-    hideDiagnosticsAndSchedule(applied.value);
     inputRef.current?.focus();
   };
 
@@ -347,16 +366,32 @@ export function DisplayFilterControls({
                 setDraft("");
                 lastWrittenRef.current = "";
                 setQuery("");
-                setDiagnosticsVisible(true);
-                clearDiagnosticsTimer();
                 suggestions.notifyChange(0);
                 inputRef.current?.focus();
               }}
               aria-label={t("search.display_clear")}
-              className="absolute right-1 top-1/2 z-10 -translate-y-1/2 p-1.5 rounded-full text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+              className="absolute right-1 top-[3px] z-10 p-1.5 rounded-full text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          ) : null}
+          {visibleErrorLines.length > 0 ? (
+            <div
+              role="alert"
+              aria-live="polite"
+              data-testid="display-filter-errors"
+              className="mt-1 flex flex-col gap-0.5 text-xs leading-4 text-red-600 dark:text-red-400"
+            >
+              {visibleErrorLines.map((line) => (
+                <div
+                  key={line.key}
+                  data-testid="display-filter-error"
+                  className="break-words"
+                >
+                  {line.text}
+                </div>
+              ))}
+            </div>
           ) : null}
           {suggestions.popupOpen ? (
             <div className="absolute top-full right-0 left-0 z-50 mt-1">
@@ -381,24 +416,6 @@ export function DisplayFilterControls({
           className="px-0.5 text-xs leading-4 text-gray-500 dark:text-gray-400"
         >
           {t("filters.errors.condition_only_hint")}
-        </div>
-      ) : null}
-      {errorLines.length > 0 ? (
-        <div
-          role="alert"
-          aria-live="polite"
-          data-testid="display-filter-errors"
-          className="flex flex-col gap-0.5 px-0.5 text-xs leading-4 text-red-600 dark:text-red-400"
-        >
-          {errorLines.map((line) => (
-            <div
-              key={line.key}
-              data-testid="display-filter-error"
-              className="truncate"
-            >
-              {line.text}
-            </div>
-          ))}
         </div>
       ) : null}
     </div>

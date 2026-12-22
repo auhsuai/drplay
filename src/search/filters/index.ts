@@ -18,7 +18,11 @@ export {
   isFilterFieldId,
 } from "./fields";
 
-export { parseFilter, tokenizeFilterInput } from "./parser";
+export {
+  parseFilter,
+  tokenizeFilterInput,
+  countFilterConditionTokens,
+} from "./parser";
 
 export {
   parseFilterChips,

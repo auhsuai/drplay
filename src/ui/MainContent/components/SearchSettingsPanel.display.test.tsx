@@ -6,7 +6,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
   within,
 } from "@testing-library/react";
 import type React from "react";
@@ -225,21 +224,38 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(readDisplayFilterQuery()).toBe("");
     expect(localStorage.getItem(DISPLAY_FILTER_KEY)).toBeNull();
 
+    // `type:` is an unresolved error (missing value), so picking another field
+    // is blocked (temporary notice, draft stays editable).
     opened = openFieldMenu(panel);
     fireEvent.click(
       within(opened.menu).getByRole("button", {
         name: new RegExp(en.filters.fields.size.label),
       }),
     );
-    expect(input.value).toBe("type: size:");
+    expect(input.value).toBe("type:");
+    expect(errorLines(panel).map((line) => line.textContent)).toEqual([
+      en.filters.errors.check_highlighted_field,
+    ]);
     expect(readDisplayFilterQuery()).toBe("");
 
+    // Editing the invalid token into a valid value persists it and clears the
+    // error, so adding another field is allowed again.
     fireEvent.change(input, { target: { value: "type:flac" } });
     expect(readDisplayFilterQuery()).toBe("type:flac");
     expect(JSON.parse(localStorage.getItem(DISPLAY_FILTER_KEY) ?? "")).toEqual({
       version: 1,
       query: "type:flac",
     });
+    expect(errorLines(panel)).toHaveLength(0);
+
+    opened = openFieldMenu(panel);
+    fireEvent.click(
+      within(opened.menu).getByRole("button", {
+        name: new RegExp(en.filters.fields.size.label),
+      }),
+    );
+    expect(input.value).toBe("type:flac size:");
+    expect(readDisplayFilterQuery()).toBe("type:flac");
   });
 
   it("custom dropdown supports Arrow/Enter keyboard selection and Esc closes only the menu", () => {
@@ -290,8 +306,7 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(openPanelExists()).toBe(true);
   });
 
-  it("persists valid conditions only across remount, shows invalid guidance after idle, and clears", () => {
-    vi.useFakeTimers();
+  it("persists valid conditions only across remount, shows invalid errors immediately, and clears", () => {
     const first = render(<TopNavigationBar {...makeProps()} />);
     let panel = openPanel();
     const input = within(panel).getByTestId<HTMLInputElement>(
@@ -303,9 +318,7 @@ describe("display filter controls in the search settings panel (P6)", () => {
     fireEvent.change(input, { target: { value: "type:flac bogus:1" } });
     expect(input.value).toBe("type:flac bogus:1");
     expect(readDisplayFilterQuery()).toBe("type:flac");
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
+    // No debounce/idle wait: errors render in the same update.
     expect(within(panel).getByTestId("display-filter-errors")).toBeTruthy();
     expect(
       within(panel).getAllByTestId("display-filter-error").length,
@@ -325,7 +338,6 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(remountedInput.value).toBe("");
     expect(readDisplayFilterQuery()).toBe("");
     expect(within(panel).queryByTestId("display-filter-errors")).toBeNull();
-    vi.useRealTimers();
   });
 
   it("shows only red wavy wrong token and a small Did-you-mean line (no Invalid value box), en and vi", () => {
@@ -336,7 +348,7 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(errorLines(panel).map((line) => line.textContent)).toEqual([
       "Did you mean `size:50mb`?",
     ]);
-    expect(wavyTokens(panel)).toEqual(["type:50mb"]);
+    expect(wavyTokens(panel)).toEqual(["50mb"]);
     const errors = within(panel).getByTestId("display-filter-errors");
     expect(errors.className).not.toContain("border");
     expect(errors.className).not.toContain("rounded");
@@ -363,7 +375,7 @@ describe("display filter controls in the search settings panel (P6)", () => {
       "Did you mean `size:50mb`?",
       "Did you mean `type:flac`?",
     ]);
-    expect(wavyTokens(panel)).toEqual(["type:50mb", "size:flac"]);
+    expect(wavyTokens(panel)).toEqual(["50mb", "flac"]);
   });
 
   it("Tab replaces the wrong segment with the did-you-mean suggestion and lands at the value part", () => {
@@ -384,7 +396,8 @@ describe("display filter controls in the search settings panel (P6)", () => {
     expect(errorLines(panel)).toHaveLength(0);
   });
 
-  it("clicking/selecting hides suggestions immediately and revalidates after the idle debounce", async () => {
+  it("keeps the inline error and wavy mark across click/select and idle timers (never auto-hides)", () => {
+    vi.useFakeTimers();
     writeDisplayFilterQuery("type:50mb");
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
@@ -397,27 +410,29 @@ describe("display filter controls in the search settings panel (P6)", () => {
     ).not.toBeNull();
 
     fireEvent.click(input);
-    expect(errorLines(panel)).toHaveLength(0);
+    fireEvent.select(input);
+    fireEvent.keyUp(input);
+    expect(errorLines(panel)).toHaveLength(1);
     expect(
       within(panel).queryByTestId("display-filter-input-mirror"),
-    ).toBeNull();
+    ).not.toBeNull();
 
-    await waitFor(
-      () => {
-        expect(errorLines(panel)).toHaveLength(1);
-        expect(
-          within(panel).queryByTestId("display-filter-input-mirror"),
-        ).not.toBeNull();
-      },
-      { timeout: 800 },
-    );
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(errorLines(panel)).toHaveLength(1);
+    expect(
+      within(panel).queryByTestId("display-filter-input-mirror"),
+    ).not.toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
   });
 
   it("never renders the retired generic Invalid value copy for a no-suggestion error", () => {
     writeDisplayFilterQuery("resolution:potato");
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
-    expect(wavyTokens(panel)).toContain("resolution:potato");
+    expect(wavyTokens(panel)).toContain("potato");
     expect(panel.textContent).not.toContain("Invalid value");
     const errors = within(panel).queryByTestId("display-filter-errors");
     if (errors !== null) {
@@ -560,7 +575,6 @@ describe("display filter controls in the search settings panel (P6)", () => {
   });
 
   it("shows concise field-syntax guidance for plain text and relies on existing P1 errors, never generic Invalid value", () => {
-    vi.useFakeTimers();
     render(<TopNavigationBar {...makeProps()} />);
     const panel = openPanel();
     const input = within(panel).getByTestId<HTMLInputElement>(
@@ -568,9 +582,6 @@ describe("display filter controls in the search settings panel (P6)", () => {
     );
     fireEvent.change(input, { target: { value: "hello" } });
     expect(readDisplayFilterQuery()).toBe("");
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
     expect(
       within(panel).getByTestId("display-filter-guidance").textContent,
     ).toBe(en.filters.errors.condition_only_hint);
@@ -578,13 +589,253 @@ describe("display filter controls in the search settings panel (P6)", () => {
 
     fireEvent.change(input, { target: { value: "bogus:1" } });
     expect(readDisplayFilterQuery()).toBe("");
-    act(() => {
-      vi.advanceTimersByTime(200);
-    });
     expect(
       within(panel).getByTestId("display-filter-errors").textContent,
     ).toContain(en.filters.errors.unknown_field);
     expect(panel.textContent).not.toContain("Invalid value");
+  });
+});
+
+describe("display filter error placement, persistence and blocked fields (owner 2026-12-22)", () => {
+  const BLOCKED_EN = en.filters.errors.check_highlighted_field;
+  const BLOCKED_VI = viLocale.filters.errors.check_highlighted_field;
+
+  it("renders the error line directly under the input (no box/border) and suggestions below the error line", () => {
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "type:flc" } });
+
+    const errors = within(panel).getByTestId("display-filter-errors");
+    expect(errors.parentElement).toBe(input.parentElement);
+    expect(
+      input.compareDocumentPosition(errors) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(errors.className).not.toMatch(/\b(border|rounded|shadow)\b/);
+    expect(errors.className).not.toContain("bg-");
+    expect(errors.className).toContain("text-red-600");
+    const line = within(panel).getByTestId("display-filter-error");
+    expect(line.className).not.toMatch(/border|rounded|bg-|truncate/);
+
+    const suggestions = within(panel).getByTestId("display-filter-suggestions");
+    expect(
+      errors.compareDocumentPosition(suggestions) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const wrapper = suggestions.parentElement;
+    expect(wrapper?.className).toContain("top-full");
+    expect(wrapper?.contains(errors)).toBe(false);
+    expect(wrapper?.parentElement).toBe(input.parentElement);
+  });
+
+  it("renders the missing-value error as a red unboxed line directly under the input, not a boxed bar", () => {
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    fireEvent.change(input, { target: { value: "type:" } });
+    const errors = within(panel).getByTestId("display-filter-errors");
+    expect(errors.textContent).toBe(en.filters.errors.missing_value);
+    expect(errors.className).not.toMatch(/\b(border|rounded|shadow)\b/);
+    expect(errors.className).not.toContain("bg-");
+    expect(errors.parentElement).toBe(input.parentElement);
+    expect(
+      panel.querySelector('[data-testid="search-filter-errors"]'),
+    ).toBeNull();
+  });
+
+  it("blocks adding a new field for exactly 4000ms while the display error exists", () => {
+    vi.useFakeTimers();
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    expect(errorLines(panel)[0]?.textContent).toBe("Did you mean `size:50mb`?");
+
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb" } });
+    expect(input.value).toBe("type:50mb");
+    expect(readDisplayFilterQuery()).toBe("type:50mb");
+    expect(errorLines(panel).map((line) => line.textContent)).toEqual([
+      BLOCKED_EN,
+    ]);
+    expect(wavyTokens(panel)).toEqual(["50mb"]);
+
+    act(() => {
+      vi.advanceTimersByTime(3999);
+    });
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(errorLines(panel)[0]?.textContent).toBe("Did you mean `size:50mb`?");
+    vi.useRealTimers();
+  });
+
+  it("blocks choosing a field from the dropdown and restores the error after 4s", () => {
+    vi.useFakeTimers();
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    const { menu } = openFieldMenu(panel);
+    fireEvent.click(
+      within(menu).getByRole("button", {
+        name: new RegExp(en.filters.fields.size.label),
+      }),
+    );
+    expect(input.value).toBe("type:50mb");
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(errorLines(panel)[0]?.textContent).toBe("Did you mean `size:50mb`?");
+    vi.useRealTimers();
+  });
+
+  it("blocks picking a new-field suggestion by click or Tab while the display error exists", () => {
+    vi.useFakeTimers();
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "type:50mb s" } });
+    const list = within(panel).getByTestId("display-filter-suggestions");
+    const sizeOption = within(list).getByRole("option", { name: /size:/ });
+    fireEvent.mouseDown(sizeOption);
+    fireEvent.click(sizeOption);
+    expect(input.value).toBe("type:50mb s");
+    expect(readDisplayFilterQuery()).toBe("type:50mb");
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("type:50mb s");
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+
+    act(() => {
+      vi.advanceTimersByTime(3999);
+    });
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(errorLines(panel)[0]?.textContent).toBe("Did you mean `size:50mb`?");
+    vi.useRealTimers();
+  });
+
+  it("allows editing/deleting the invalid display token and adding fields once fixed", () => {
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+
+    fireEvent.change(input, { target: { value: "size:50mb" } });
+    expect(input.value).toBe("size:50mb");
+    expect(readDisplayFilterQuery()).toBe("size:52428800");
+    expect(errorLines(panel)).toHaveLength(0);
+
+    fireEvent.change(input, { target: { value: "size:50mb type:flac" } });
+    expect(input.value).toBe("size:50mb type:flac");
+    expect(readDisplayFilterQuery()).toBe("size:52428800 type:flac");
+  });
+
+  it("Tab on a wrong field fixes only the field part and lands at the value part", () => {
+    writeDisplayFilterQuery("siz:10mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    input.focus();
+    expect(wavyTokens(panel)).toEqual(["siz"]);
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("size:10mb");
+    expect(input.selectionStart).toBe("size:".length);
+  });
+
+  it("Tab on an invalid date component replaces the whole token and lands after the field colon", () => {
+    writeDisplayFilterQuery("modified:32/01/2026");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    input.focus();
+    expect(wavyTokens(panel)).toEqual(["32"]);
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("modified:31/01/2026");
+    expect(input.selectionStart).toBe("modified:".length);
+  });
+
+  it("restarts the display blocked-field timer, resets on error change, uses vi copy and cleans up on unmount", () => {
+    vi.useFakeTimers();
+    writeDisplayFilterQuery("type:50mb");
+    const { unmount } = render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb" } });
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb" } });
+    act(() => {
+      vi.advanceTimersByTime(3999);
+    });
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(errorLines(panel)[0]?.textContent).toBe("Did you mean `size:50mb`?");
+
+    // Error change resets the blocked notice immediately.
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb" } });
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+    fireEvent.change(input, { target: { value: "type:500mb" } });
+    expect(errorLines(panel)[0]?.textContent).toBe(
+      "Did you mean `size:500mb`?",
+    );
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb" } });
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_EN);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it("uses the vi blocked-field message in the display input", () => {
+    vi.useFakeTimers();
+    localeState.language = "vi";
+    writeDisplayFilterQuery("type:50mb");
+    render(<TopNavigationBar {...makeProps()} />);
+    const panel = openPanel();
+    const input = within(panel).getByTestId<HTMLInputElement>(
+      "display-filter-input",
+    );
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb" } });
+    expect(errorLines(panel)[0]?.textContent).toBe(BLOCKED_VI);
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(errorLines(panel)[0]?.textContent).toBe(
+      "Có phải ý bạn là `size:50mb`?",
+    );
     vi.useRealTimers();
   });
 });

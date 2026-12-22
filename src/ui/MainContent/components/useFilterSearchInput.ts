@@ -15,10 +15,12 @@ import type {
 import type { TFunction } from "i18next";
 import {
   applySuggestion,
+  countFilterConditionTokens,
   getSuggestions,
   removeChip,
 } from "../../../search/filters";
-import { templateText } from "./filterErrorDisplay";
+import { spanTouchesFilterError, templateText } from "./filterErrorDisplay";
+import { useBlockedFieldNotice } from "./useBlockedFieldNotice";
 import {
   applyErrorSuggestion,
   commitEditorInput,
@@ -36,7 +38,6 @@ import type {
 import { useClickOutside } from "../../../hooks/useClickOutside";
 import { classifyOmniboxInput } from "../../../omnibox/classifyOmnibox";
 
-const DIAGNOSTICS_DEBOUNCE_MS = 200;
 const EMPTY_SUGGESTIONS: SuggestionResult = {
   suggestions: [],
   replaceStart: 0,
@@ -66,6 +67,7 @@ export interface FilterSearchInputController {
   readonly inputText: string;
   readonly errors: readonly FilterError[];
   readonly showErrors: boolean;
+  readonly blockedNotice: boolean;
   readonly suggestions: readonly FilterSuggestion[];
   readonly popupOpen: boolean;
   readonly activeOptionIndex: number;
@@ -120,47 +122,22 @@ export function useFilterSearchInput({
   const [dismissed, setDismissed] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
   const isComposingRef = useRef(false);
-  const [diagnosticsVisible, setDiagnosticsVisible] = useState(true);
-  const diagnosticsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
   const pendingSelectionRef = useRef<PendingSelection | null>(null);
   const rawId = useId();
   const listboxId = useMemo(
     () => `filter-suggestions-${rawId.replace(/:/g, "")}`,
     [rawId],
   );
-
-  const scheduleDiagnosticsRevalidate = useCallback(() => {
-    if (diagnosticsTimerRef.current !== null) {
-      clearTimeout(diagnosticsTimerRef.current);
-    }
-    diagnosticsTimerRef.current = setTimeout(() => {
-      diagnosticsTimerRef.current = null;
-      setDiagnosticsVisible(true);
-    }, DIAGNOSTICS_DEBOUNCE_MS);
-  }, []);
-
-  const hideDiagnosticsAndSchedule = useCallback(
-    (nextQuery: string = searchQuery) => {
-      setDiagnosticsVisible(false);
-      if (
-        classifyOmniboxInput(nextQuery).type === "search" &&
-        splitEditorQuery(nextQuery, language).errors.length > 0
-      ) {
-        scheduleDiagnosticsRevalidate();
-      }
-    },
-    [language, scheduleDiagnosticsRevalidate, searchQuery],
-  );
-
-  useEffect(() => {
-    return () => {
-      if (diagnosticsTimerRef.current !== null) {
-        clearTimeout(diagnosticsTimerRef.current);
-      }
-    };
-  }, []);
+  const errorKey =
+    errors.length === 0
+      ? ""
+      : `${inputText}|${errors
+          .map(
+            (error) =>
+              `${error.code}:${String(error.start)}:${String(error.end)}:${error.suggestion ?? ""}`,
+          )
+          .join(";")}`;
+  const { blockedNotice, notifyBlocked } = useBlockedFieldNotice(errorKey);
 
   const safeCursor = Math.max(0, Math.min(cursorPos, inputText.length));
   const suggestionsResult = useMemo(() => {
@@ -197,11 +174,9 @@ export function useFilterSearchInput({
     (index: number) => `${listboxId}-option-${String(index)}`,
     [listboxId],
   );
-  const showErrors =
-    diagnosticsVisible &&
-    !isComposing &&
-    !isOmniboxCandidate &&
-    errors.length > 0;
+  // Inline errors persist while the condition is invalid: no debounce, no
+  // click/select auto-hide.
+  const showErrors = !isComposing && !isOmniboxCandidate && errors.length > 0;
 
   const syncCursor = useCallback(() => {
     const input = searchInputRef.current;
@@ -265,6 +240,18 @@ export function useFilterSearchInput({
     const composing = isComposingRef.current;
     let nextQuery = serializeEditorQuery(chips, nextText);
     const derived = splitEditorQuery(nextQuery, language);
+    // While an error is unresolved, starting a new filter field/condition is
+    // blocked; edits to the invalid token and plain free text stay allowed.
+    const addsNewField =
+      countFilterConditionTokens(nextText) >
+      countFilterConditionTokens(inputText);
+    const addsChipWhileErrorRemains =
+      derived.chips.length > chips.length && derived.errors.length > 0;
+    if (errors.length > 0 && (addsNewField || addsChipWhileErrorRemains)) {
+      event.currentTarget.value = inputText;
+      notifyBlocked();
+      return;
+    }
     if (derived.chips.length > chips.length) {
       nextQuery = serializeEditorQuery(derived.chips, derived.inputText);
     }
@@ -275,11 +262,23 @@ export function useFilterSearchInput({
       setSuggestionsEnabled(true);
       setDismissed(false);
     }
-    hideDiagnosticsAndSchedule(nextQuery);
   };
 
   const acceptSuggestion = useCallback(
     (suggestion: FilterSuggestion) => {
+      // A suggestion is allowed during an error only when it edits the
+      // errored token itself; picking a new field/value is blocked.
+      if (
+        errors.length > 0 &&
+        !spanTouchesFilterError(
+          suggestionsResult.replaceStart,
+          suggestionsResult.replaceEnd,
+          errors,
+        )
+      ) {
+        notifyBlocked();
+        return;
+      }
       const applied = applySuggestion(inputText, suggestionsResult, suggestion);
       if (suggestion.kind === "value") {
         const committed = commitEditorInput(chips, applied.value, language);
@@ -293,7 +292,6 @@ export function useFilterSearchInput({
           setSuggestionsEnabled(true);
           setDismissed(false);
           setActiveIndex(0);
-          hideDiagnosticsAndSchedule(nextQuery);
           searchInputRef.current?.focus();
           return;
         }
@@ -304,14 +302,14 @@ export function useFilterSearchInput({
       setSuggestionsEnabled(true);
       setDismissed(false);
       setActiveIndex(0);
-      hideDiagnosticsAndSchedule(nextQuery);
       searchInputRef.current?.focus();
     },
     [
       chips,
-      hideDiagnosticsAndSchedule,
+      errors,
       inputText,
       language,
+      notifyBlocked,
       onSearchChange,
       rememberSelection,
       searchInputRef,
@@ -369,6 +367,10 @@ export function useFilterSearchInput({
   const commitCurrentInput = useCallback((): boolean => {
     const committed = commitEditorInput(chips, inputText, language);
     if (committed.chips.length === chips.length) return false;
+    if (errors.length > 0) {
+      notifyBlocked();
+      return false;
+    }
     rememberSelection(committed.inputText.length);
     const nextQuery = serializeEditorQuery(
       committed.chips,
@@ -378,14 +380,14 @@ export function useFilterSearchInput({
     setSuggestionsEnabled(true);
     setDismissed(false);
     setActiveIndex(0);
-    hideDiagnosticsAndSchedule(nextQuery);
     searchInputRef.current?.focus();
     return true;
   }, [
     chips,
-    hideDiagnosticsAndSchedule,
+    errors,
     inputText,
     language,
+    notifyBlocked,
     onSearchChange,
     rememberSelection,
     searchInputRef,
@@ -402,13 +404,11 @@ export function useFilterSearchInput({
     setSuggestionsEnabled(true);
     setDismissed(false);
     setActiveIndex(0);
-    hideDiagnosticsAndSchedule(nextQuery);
     searchInputRef.current?.focus();
     return true;
   }, [
     chips,
     errors,
-    hideDiagnosticsAndSchedule,
     inputText,
     onSearchChange,
     rememberSelection,
@@ -539,7 +539,6 @@ export function useFilterSearchInput({
 
   const handleSelect = () => {
     syncCursor();
-    if (errors.length > 0) hideDiagnosticsAndSchedule(searchQuery);
   };
 
   const handleCompositionStart = () => {
@@ -573,6 +572,7 @@ export function useFilterSearchInput({
     inputText,
     errors,
     showErrors,
+    blockedNotice,
     suggestions,
     popupOpen,
     activeOptionIndex,

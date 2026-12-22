@@ -60,7 +60,7 @@ export function parseFilterChips(
       continue;
     }
     const error = consolidated.errors.find(
-      (e) => e.start === token.start && e.end === token.end,
+      (e) => e.replaceStart === token.start && e.replaceEnd === token.end,
     );
     if (error !== undefined) {
       chips.push(

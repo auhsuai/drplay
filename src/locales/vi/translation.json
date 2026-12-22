@@ -1233,6 +1233,7 @@
     "errors": {
       "did_you_mean": "Có phải ý bạn là `{{suggestion}}`?",
       "condition_only_hint": "Bộ lọc cần dạng trường:giá trị, vd: loai:flac",
+      "check_highlighted_field": "Vui lòng kiểm tra lại trường bị lỗi.",
       "unknown_field": "Không rõ trường",
       "diacritics_not_allowed": "Dùng bí danh không dấu",
       "missing_value": "Thiếu giá trị",

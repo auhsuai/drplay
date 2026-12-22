@@ -13,7 +13,12 @@ import {
   parseSingleFullDate,
 } from "./dates";
 import { consolidateConditions } from "./consolidate";
-import { makeError } from "./errors";
+import {
+  makeError,
+  tokenPrefixSpan,
+  tokenValueSpan,
+  type ErrorMarkSpan,
+} from "./errors";
 import {
   parseNumericConstraint,
   parseRecentAgeConstraint,
@@ -41,6 +46,7 @@ import type {
   DateBox,
   FieldConstraint,
   FilterError,
+  FilterErrorCode,
   FilterFieldId,
   FilterLanguage,
   MissingCondition,
@@ -54,6 +60,49 @@ import type {
 
 function escapeQuoted(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+/**
+ * Builds an error whose wavy underline covers only `mark` (defaults to the
+ * whole token) while `suggestion` still replaces the whole token span.
+ */
+function tokenError(
+  code: FilterErrorCode,
+  source: SourceSpan,
+  suggestion: string | null,
+  field?: FilterFieldId,
+  mark?: ErrorMarkSpan,
+): FilterError {
+  const span = mark ?? { start: source.start, end: source.end };
+  return makeError(
+    code,
+    source.raw,
+    span.start,
+    span.end,
+    suggestion,
+    field,
+    source.start,
+    source.end,
+  );
+}
+
+/** Marks the offending date component inside the (already trimmed) value. */
+function dateErrorMark(
+  source: SourceSpan,
+  trimmed: string,
+  part: string | null,
+): ErrorMarkSpan {
+  const valueStart = source.end - trimmed.length;
+  if (part !== null && part !== "") {
+    const index = trimmed.indexOf(part);
+    if (index >= 0) {
+      return {
+        start: valueStart + index,
+        end: valueStart + index + part.length,
+      };
+    }
+  }
+  return { start: valueStart, end: source.end };
 }
 
 function unescapeQuoted(text: string): string {
@@ -351,6 +400,7 @@ function parseDateAtomic(
       readonly ok: false;
       readonly code: "INVALID_DATE" | "REVERSED_RANGE" | "INVALID_VALUE";
       readonly suggestion: string | null;
+      readonly part: string | null;
     } {
   void language;
   const boxes: DateBox[] = [];
@@ -360,7 +410,12 @@ function parseDateAtomic(
   for (let index = 0; index < alternatives.length; index++) {
     const altRaw = (alternatives[index] ?? "").trim();
     if (altRaw === "") {
-      return { ok: false, code: "INVALID_VALUE", suggestion: null };
+      return {
+        ok: false,
+        code: "INVALID_VALUE",
+        suggestion: null,
+        part: null,
+      };
     }
     let op: string | null = null;
     let rest = altRaw;
@@ -372,7 +427,12 @@ function parseDateAtomic(
       }
     }
     if (op === "!=" && alternatives.length > 1) {
-      return { ok: false, code: "INVALID_VALUE", suggestion: null };
+      return {
+        ok: false,
+        code: "INVALID_VALUE",
+        suggestion: null,
+        part: null,
+      };
     }
     const parsed =
       op === null || op === "=" || op === "!="
@@ -386,7 +446,7 @@ function parseDateAtomic(
         parsed.suggestion === null
           ? null
           : `${field}:${op !== null && op !== "=" && op !== "!=" ? op : ""}${parsed.suggestion}`;
-      return { ok: false, code: parsed.code, suggestion };
+      return { ok: false, code: parsed.code, suggestion, part: parsed.part };
     }
     boxes.push(...parsed.boxes);
     if (op === "!=") {
@@ -421,16 +481,7 @@ function parseDateValueInternal(
   if (trimmed === "") {
     return {
       conditions: [],
-      errors: [
-        makeError(
-          "MISSING_VALUE",
-          source.raw,
-          source.start,
-          source.end,
-          null,
-          field,
-        ),
-      ],
+      errors: [tokenError("MISSING_VALUE", source, null, field)],
       chainedField: null,
     };
   }
@@ -444,13 +495,12 @@ function parseDateValueInternal(
     return {
       conditions: [],
       errors: [
-        makeError(
+        tokenError(
           parsed.code,
-          source.raw,
-          source.start,
-          source.end,
+          source,
           suggestion,
           field,
+          dateErrorMark(source, trimmed, parsed.part),
         ),
       ],
       chainedField: null,
@@ -482,19 +532,11 @@ function parseFieldValue(
   language: FilterLanguage,
 ): TokenParseOutcome {
   const trimmed = valueRaw.trim();
+  const valueMark = tokenValueSpan(source.raw, source.start);
   if (trimmed === "") {
     return {
       conditions: [],
-      errors: [
-        makeError(
-          "MISSING_VALUE",
-          source.raw,
-          source.start,
-          source.end,
-          null,
-          field,
-        ),
-      ],
+      errors: [tokenError("MISSING_VALUE", source, null, field)],
       chainedField: null,
     };
   }
@@ -539,13 +581,12 @@ function parseFieldValue(
           return {
             conditions: [],
             errors: [
-              makeError(
+              tokenError(
                 single.code,
-                source.raw,
-                source.start,
-                source.end,
+                source,
                 suggestion,
                 field,
+                dateErrorMark(source, trimmed, single.part),
               ),
             ],
             chainedField: null,
@@ -557,14 +598,7 @@ function parseFieldValue(
           return {
             conditions: [],
             errors: [
-              makeError(
-                "INVALID_DATE",
-                source.raw,
-                source.start,
-                source.end,
-                null,
-                field,
-              ),
+              tokenError("INVALID_DATE", source, null, field, valueMark),
             ],
             chainedField: null,
           };
@@ -612,16 +646,7 @@ function parseFieldValue(
           : crossFieldSuggestion(field, stripQuotes(trimmed), language);
       return {
         conditions: [],
-        errors: [
-          makeError(
-            parsed.code,
-            source.raw,
-            source.start,
-            source.end,
-            suggestion,
-            field,
-          ),
-        ],
+        errors: [tokenError(parsed.code, source, suggestion, field, valueMark)],
         chainedField: null,
       };
     }
@@ -652,16 +677,7 @@ function parseFieldValue(
           : crossFieldSuggestion(field, stripQuotes(trimmed), language);
       return {
         conditions: [],
-        errors: [
-          makeError(
-            parsed.code,
-            source.raw,
-            source.start,
-            source.end,
-            suggestion,
-            field,
-          ),
-        ],
+        errors: [tokenError(parsed.code, source, suggestion, field, valueMark)],
         chainedField: null,
       };
     }
@@ -699,14 +715,7 @@ function parseFieldValue(
       return {
         conditions: [],
         errors: [
-          makeError(
-            "INVALID_VALUE",
-            source.raw,
-            source.start,
-            source.end,
-            suggestion,
-            field,
-          ),
+          tokenError("INVALID_VALUE", source, suggestion, field, valueMark),
         ],
         chainedField: null,
       };
@@ -829,13 +838,12 @@ function invalidValueOutcome(
   return {
     conditions: [],
     errors: [
-      makeError(
+      tokenError(
         "INVALID_VALUE",
-        source.raw,
-        source.start,
-        source.end,
+        source,
         suggestion,
         field,
+        tokenValueSpan(source.raw, source.start),
       ),
     ],
     chainedField: null,
@@ -939,12 +947,11 @@ function parseAfterBefore(
   if (trimmed === "") {
     return {
       conditions: [],
-      errors: [
-        makeError("MISSING_VALUE", source.raw, source.start, source.end, null),
-      ],
+      errors: [tokenError("MISSING_VALUE", source, null)],
       chainedField: null,
     };
   }
+  const valueMark = tokenValueSpan(source.raw, source.start);
   let targetField: FilterFieldId = "modified";
   let dateText = trimmed;
   const colon = trimmed.indexOf(":");
@@ -957,16 +964,14 @@ function parseAfterBefore(
         nearest !== null && isDateFieldSafe(nearest, language)
           ? `${aliasUsed}:${nearest}:${trimmed.slice(colon + 1)}`
           : null;
+      const valueStart = source.end - trimmed.length;
       return {
         conditions: [],
         errors: [
-          makeError(
-            "INVALID_VALUE",
-            source.raw,
-            source.start,
-            source.end,
-            suggestion,
-          ),
+          tokenError("INVALID_VALUE", source, suggestion, undefined, {
+            start: valueStart,
+            end: valueStart + colon,
+          }),
         ],
         chainedField: null,
       };
@@ -990,12 +995,12 @@ function parseAfterBefore(
     return {
       conditions: [],
       errors: [
-        makeError(
+        tokenError(
           parsed.code,
-          source.raw,
-          source.start,
-          source.end,
+          source,
           suggestion,
+          undefined,
+          dateErrorMark(source, trimmed, parsed.part),
         ),
       ],
       chainedField: null,
@@ -1006,9 +1011,7 @@ function parseAfterBefore(
   if (!boxesResult.ok) {
     return {
       conditions: [],
-      errors: [
-        makeError("INVALID_DATE", source.raw, source.start, source.end, null),
-      ],
+      errors: [tokenError("INVALID_DATE", source, null, undefined, valueMark)],
       chainedField: null,
     };
   }
@@ -1057,6 +1060,7 @@ function parseConditionToken(
   const field = lookupFieldAlias(lower, language);
   const operator = lookupOperatorAlias(lower, language);
 
+  const prefixMark = tokenPrefixSpan(token.raw, token.start);
   if (field === null && operator === null) {
     const diacriticBase = diacriticAliasBase(prefix, language);
     if (diacriticBase !== null) {
@@ -1064,12 +1068,12 @@ function parseConditionToken(
       return {
         conditions: [],
         errors: [
-          makeError(
+          tokenError(
             "DIACRITICS_NOT_ALLOWED",
-            token.raw,
-            token.start,
-            token.end,
+            source,
             negated ? `-${corrected}` : corrected,
+            undefined,
+            prefixMark,
           ),
         ],
         chainedField: null,
@@ -1081,13 +1085,7 @@ function parseConditionToken(
     return {
       conditions: [],
       errors: [
-        makeError(
-          "UNKNOWN_FIELD",
-          token.raw,
-          token.start,
-          token.end,
-          suggestion,
-        ),
+        tokenError("UNKNOWN_FIELD", source, suggestion, undefined, prefixMark),
       ],
       chainedField: null,
     };
@@ -1099,9 +1097,7 @@ function parseConditionToken(
       if (parsedValue.text === "") {
         return {
           conditions: [],
-          errors: [
-            makeError("MISSING_VALUE", token.raw, token.start, token.end, null),
-          ],
+          errors: [tokenError("MISSING_VALUE", source, null)],
           chainedField: null,
         };
       }
@@ -1110,7 +1106,13 @@ function parseConditionToken(
         return {
           conditions: [],
           errors: [
-            makeError("INVALID_VALUE", token.raw, token.start, token.end, null),
+            tokenError(
+              "INVALID_VALUE",
+              source,
+              null,
+              undefined,
+              tokenValueSpan(token.raw, token.start),
+            ),
           ],
           chainedField: null,
         };
@@ -1131,9 +1133,7 @@ function parseConditionToken(
       if (targetText === "") {
         return {
           conditions: [],
-          errors: [
-            makeError("MISSING_VALUE", token.raw, token.start, token.end, null),
-          ],
+          errors: [tokenError("MISSING_VALUE", source, null)],
           chainedField: null,
         };
       }
@@ -1144,17 +1144,29 @@ function parseConditionToken(
           nearestFieldAlias(targetText, language);
         const suggestion =
           nearest === null ? null : `${negated ? "-" : ""}missing:${nearest}`;
+        const valueStart = source.end - value.length;
+        const targetIndex = value.indexOf(targetText);
+        const targetMark: ErrorMarkSpan = {
+          start:
+            targetIndex >= 0
+              ? valueStart + targetIndex
+              : source.end - targetText.length,
+          end:
+            targetIndex >= 0
+              ? valueStart + targetIndex + targetText.length
+              : source.end,
+        };
         return {
           conditions: [],
           errors: [
-            makeError(
+            tokenError(
               targetText.includes(":") || targetText.includes("|")
                 ? "INVALID_VALUE"
                 : "UNKNOWN_FIELD",
-              token.raw,
-              token.start,
-              token.end,
+              source,
               suggestion,
+              undefined,
+              targetMark,
             ),
           ],
           chainedField: null,
@@ -1209,7 +1221,15 @@ function parseFreeTextToken(
     return {
       conditions: [],
       errors: [
-        makeError("INVALID_VALUE", token.raw, token.start, token.end, null),
+        tokenError(
+          "INVALID_VALUE",
+          {
+            raw: token.raw,
+            start: token.start,
+            end: token.end,
+          },
+          null,
+        ),
       ],
       chainedField: null,
     };
@@ -1274,16 +1294,7 @@ function parseChainedToken(
     if (!parsed.ok) {
       return {
         conditions: [],
-        errors: [
-          makeError(
-            parsed.code,
-            token.raw,
-            token.start,
-            token.end,
-            parsed.suggestion,
-            field,
-          ),
-        ],
+        errors: [tokenError(parsed.code, source, parsed.suggestion, field)],
         chainedField: null,
       };
     }
@@ -1306,16 +1317,7 @@ function parseChainedToken(
     if (!parsed.ok) {
       return {
         conditions: [],
-        errors: [
-          makeError(
-            parsed.code,
-            token.raw,
-            token.start,
-            token.end,
-            parsed.suggestion,
-            field,
-          ),
-        ],
+        errors: [tokenError(parsed.code, source, parsed.suggestion, field)],
         chainedField: null,
       };
     }
@@ -1335,22 +1337,30 @@ function parseChainedToken(
   }
   return {
     conditions: [],
-    errors: [
-      makeError(
-        "INVALID_VALUE",
-        token.raw,
-        token.start,
-        token.end,
-        null,
-        field,
-      ),
-    ],
+    errors: [tokenError("INVALID_VALUE", source, null, field)],
     chainedField: null,
   };
 }
 
 function isChainToken(body: string): boolean {
   return /^(<=|>=|!=|=|<|>)/.test(body);
+}
+
+/** True for tokens that start/continue a filter condition (never plain text). */
+export function isFilterConditionToken(token: RawToken): boolean {
+  if (token.quoted || token.raw.startsWith('"')) return false;
+  const { body } = splitLeadingNegation(token.raw);
+  if (isChainToken(body)) return true;
+  return splitFieldValue(body) !== null;
+}
+
+/**
+ * Counts condition tokens (field/operator/chained comparator) in an input.
+ * Used to block starting a NEW field while an unresolved error exists without
+ * blocking free text or edits to the existing token.
+ */
+export function countFilterConditionTokens(input: string): number {
+  return tokenizeFilterInput(input).filter(isFilterConditionToken).length;
 }
 
 export function parseTokens(
@@ -1370,7 +1380,15 @@ export function parseTokens(
     if (isChainToken(body) && !body.startsWith('"')) {
       if (chainedField === null) {
         errors.push(
-          makeError("MISSING_FIELD", token.raw, token.start, token.end, null),
+          tokenError(
+            "MISSING_FIELD",
+            {
+              raw: token.raw,
+              start: token.start,
+              end: token.end,
+            },
+            null,
+          ),
         );
         continue;
       }
@@ -1416,11 +1434,13 @@ export function parseTokens(
     const quotes = (token.raw.match(/(?<!\\)"/g) ?? []).length;
     if (quotes % 2 === 1) {
       errors.push(
-        makeError(
+        tokenError(
           "UNSUPPORTED_SYNTAX",
-          token.raw,
-          token.start,
-          token.end,
+          {
+            raw: token.raw,
+            start: token.start,
+            end: token.end,
+          },
           null,
         ),
       );

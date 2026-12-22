@@ -414,7 +414,7 @@ describe("Search filter box errors and did-you-mean (P5)", () => {
     const wavy = Array.from(
       document.querySelectorAll(".filter-error-wavy"),
     ).map((segment) => segment.textContent);
-    expect(wavy).toEqual(["type:50mb", "size:flac"]);
+    expect(wavy).toEqual(["50mb", "flac"]);
 
     localeState.language = "vi";
     cleanup();
@@ -451,19 +451,32 @@ describe("Search filter box errors and did-you-mean (P5)", () => {
     expect(within(listbox).getByRole("option", { name: /flac/ })).toBeTruthy();
   });
 
-  it("hides error guidance on click/selection and revalidates after the debounce", async () => {
+  it("keeps the inline error and wavy mark across click/select and idle timers (never auto-hides)", () => {
+    vi.useFakeTimers();
     render(<StatefulBar initialQuery="type:50mb " />);
     const input = searchInput();
     expect(errorLines()).toHaveLength(1);
+    expect(
+      document.querySelector('[data-testid="search-input-mirror"]'),
+    ).not.toBeNull();
 
     fireEvent.click(input);
-    expect(errorLines()).toHaveLength(0);
-    await waitFor(
-      () => {
-        expect(errorLines()).toHaveLength(1);
-      },
-      { timeout: 600 },
-    );
+    fireEvent.select(input);
+    fireEvent.keyUp(input);
+    expect(errorLines()).toHaveLength(1);
+    expect(
+      document.querySelector('[data-testid="search-input-mirror"]'),
+    ).not.toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(errorLines()).toHaveLength(1);
+    expect(
+      document.querySelector('[data-testid="search-input-mirror"]'),
+    ).not.toBeNull();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
   });
 
   it("never renders the retired generic Invalid value copy in the search box either", () => {
@@ -472,16 +485,26 @@ describe("Search filter box errors and did-you-mean (P5)", () => {
     const wavy = Array.from(
       document.querySelectorAll(".filter-error-wavy"),
     ).map((segment) => segment.textContent);
-    expect(wavy).toContain("resolution:potato");
+    expect(wavy).toContain("potato");
   });
 
-  it("keeps valid conditions and free text working while showing invalid-condition guidance", () => {
+  it("hides chips while an error exists, keeps free text working, and restores chips once fixed", () => {
     render(<StatefulBar initialQuery="type:flac alpha type:50mb " />);
+    // Chips are temporarily hidden to make room for the inline error.
+    expect(filterChipButtons()).toHaveLength(0);
+    const input = searchInput();
+    expect(input.value).toBe("alpha type:50mb ");
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:50mb`?");
+
+    // Tab applies the did-you-mean suggestion (edits the invalid token only).
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("alpha size:50mb");
+    expect(errorLines()).toHaveLength(0);
+    // Prior chips are shown again with the same state.
     expect(filterChipButtons().map((chip) => chip.textContent)).toEqual([
       "type:flac",
     ]);
-    expect(searchInput().value).toBe("alpha type:50mb ");
-    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:50mb`?");
   });
 });
 
@@ -546,20 +569,290 @@ describe("Search filter box local suggestions are synchronous (owner feedback 20
     });
   });
 
-  it("does not gate suggestions on the diagnostics debounce", async () => {
+  it("renders suggestions and inline errors in the same update with no debounce", async () => {
     render(<StatefulBar initialQuery="type:50mb " />);
     const input = searchInput();
     fireEvent.focus(input);
     expect(errorLines()).toHaveLength(1);
 
     fireEvent.change(input, { target: { value: "type:fl" } });
-    // Diagnostics are hidden while the 200ms timer is still pending...
-    expect(errorLines()).toHaveLength(0);
-    // ...but local suggestions are already rendered in the same update.
+    // Local suggestions and the inline error are both rendered immediately.
+    expect(errorLines()).toHaveLength(1);
+    expect(errorLines()[0]?.textContent).toContain("Did you mean");
     const listbox = screen.getByRole("listbox");
     expect(within(listbox).getByRole("option", { name: /flac/ })).toBeTruthy();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
+  });
+});
+
+describe("Search filter box error placement and persistent inline errors (owner 2026-12-22)", () => {
+  it("renders unboxed red error text inside the box right of the input; suggestions stay below the box", () => {
+    render(<StatefulBar initialQuery="type:50mb " />);
+    const field = screen.getByTestId("search-filter-field");
+    const input = searchInput();
+    const errors = screen.getByTestId("search-filter-errors");
+    expect(field.contains(errors)).toBe(true);
+    expect(errors.parentElement).toBe(field);
+    expect(
+      input.compareDocumentPosition(errors) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(errors.className).not.toMatch(/\b(border|rounded|shadow)\b/);
+    expect(errors.className).not.toContain("bg-");
+    expect(errors.className).toContain("text-red-600");
+    const line = screen.getByTestId("search-filter-error");
+    expect(line.textContent).toBe("Did you mean `size:50mb`?");
+    expect(line.className).not.toMatch(/border|rounded|bg-|truncate/);
+
+    const wavy = Array.from(field.querySelectorAll(".filter-error-wavy")).map(
+      (segment) => segment.textContent,
+    );
+    expect(wavy).toEqual(["50mb"]);
+    expect(
+      document.querySelector('[data-testid="search-input-mirror"]')
+        ?.textContent,
+    ).toBe("type:50mb ");
+
+    // Free text after the errored token is still allowed and opens the
+    // suggestion dropdown below the box without covering the inline error.
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "type:50mb s" } });
+    const listbox = screen.getByRole("listbox", {
+      name: en.filters.suggestions.list_label,
+    });
+    const popupWrapper = listbox.parentElement;
+    expect(popupWrapper?.className).toContain("top-full");
+    expect(popupWrapper?.contains(errors)).toBe(false);
+    expect(screen.getByTestId("search-filter-errors")).toBe(errors);
+    expect(screen.getByTestId("search-filter-error").textContent).toBe(
+      "Did you mean `size:50mb`?",
+    );
+  });
+
+  it("underlines only the wrong part for value, field typo and date errors", () => {
+    const wavyOf = (): (string | null)[] =>
+      Array.from(document.querySelectorAll(".filter-error-wavy")).map(
+        (segment) => segment.textContent,
+      );
+    const first = render(<StatefulBar initialQuery="size:300m " />);
+    expect(wavyOf()).toEqual(["300m"]);
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `duration:300m`?");
+    first.unmount();
+
+    const second = render(<StatefulBar initialQuery="siz:10mb " />);
+    expect(wavyOf()).toEqual(["siz"]);
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:10mb`?");
+    second.unmount();
+
+    render(<StatefulBar initialQuery="modified:32/01/2026 " />);
+    expect(wavyOf()).toEqual(["32"]);
+    expect(errorLines()[0]?.textContent).toBe(
+      "Did you mean `modified:31/01/2026`?",
+    );
+  });
+
+  it("Tab on a wrong field only fixes the field and lands at the value part", () => {
+    render(<StatefulBar initialQuery="siz:10mb " />);
+    const input = searchInput();
+    fireEvent.focus(input);
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:10mb`?");
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("size:10mb");
+    expect(input.selectionStart).toBe("size:".length);
+    expect(errorLines()).toHaveLength(0);
+  });
+});
+
+describe("Search filter box blocked new field while an error exists (owner 2026-12-22)", () => {
+  const BLOCKED_EN = en.filters.errors.check_highlighted_field;
+  const BLOCKED_VI = viLocale.filters.errors.check_highlighted_field;
+
+  function wavyOf(): (string | null)[] {
+    return Array.from(document.querySelectorAll(".filter-error-wavy")).map(
+      (segment) => segment.textContent,
+    );
+  }
+
+  it("blocks space-commit of a new field; message replaces the error line for exactly 4000ms", () => {
+    vi.useFakeTimers();
+    const onSearchChange = vi.fn();
+    render(
+      <StatefulBar initialQuery="type:50mb " onSearchChange={onSearchChange} />,
+    );
+    const input = searchInput();
+    fireEvent.focus(input);
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:50mb`?");
+    const callsBefore = onSearchChange.mock.calls.length;
+
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb " } });
+    expect(input.value).toBe("type:50mb ");
+    expect(onSearchChange.mock.calls.length).toBe(callsBefore);
+    expect(filterChipButtons()).toHaveLength(0);
+    expect(errorLines().map((line) => line.textContent)).toEqual([BLOCKED_EN]);
+    expect(wavyOf()).toEqual(["50mb"]);
+
+    act(() => {
+      vi.advanceTimersByTime(3999);
+    });
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_EN);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:50mb`?");
+    vi.useRealTimers();
+  });
+
+  it("blocks Tab/click on a new-field suggestion while the error exists", () => {
+    vi.useFakeTimers();
+    render(<StatefulBar initialQuery="type:50mb s" />);
+    const input = searchInput();
+    fireEvent.focus(input);
+    expect(screen.getByRole("listbox")).toBeTruthy();
+
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("type:50mb s");
+    expect(filterChipButtons()).toHaveLength(0);
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_EN);
+
+    const option = screen.getByRole("option", { name: /size:/ });
+    fireEvent.mouseDown(option);
+    fireEvent.click(option);
+    expect(input.value).toBe("type:50mb s");
+    expect(filterChipButtons()).toHaveLength(0);
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_EN);
+
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:50mb`?");
+    vi.useRealTimers();
+  });
+
+  it("allows editing/deleting the invalid token and plain free text; adding works after the error is fixed", () => {
+    render(<StatefulBar initialQuery="type:50mb " />);
+    const input = searchInput();
+    fireEvent.focus(input);
+
+    // Free text is not a field: typing it must stay possible.
+    fireEvent.change(input, { target: { value: "type:50mb alpha" } });
+    expect(input.value).toBe("type:50mb alpha");
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:50mb`?");
+
+    // Editing the invalid value is always allowed (still flagged, no
+    // suggestion for this value so only the wavy mark shows).
+    fireEvent.change(input, { target: { value: "type:50mbx" } });
+    expect(input.value).toBe("type:50mbx");
+    expect(wavyOf()).toEqual(["50mbx"]);
+
+    // Deleting removes the error.
+    fireEvent.change(input, { target: { value: "" } });
+    expect(input.value).toBe("");
+    expect(errorLines()).toHaveLength(0);
+    expect(wavyOf()).toEqual([]);
+
+    // Once no error remains, adding a new field works again.
+    fireEvent.change(input, { target: { value: "type:flac size:10mb " } });
+    expect(filterChipButtons().map((chip) => chip.textContent)).toEqual([
+      "type:flac",
+      "size:10485760",
+    ]);
+  });
+
+  it("blocks Tab commit of a valid pending condition while an error exists (even with no suggestion copy)", () => {
+    vi.useFakeTimers();
+    render(<StatefulBar initialQuery="resolution:potato size:10mb" />);
+    const input = searchInput();
+    fireEvent.focus(input);
+    expect(errorLines()).toHaveLength(0);
+    expect(wavyOf()).toEqual(["potato"]);
+
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(filterChipButtons()).toHaveLength(0);
+    expect(input.value).toBe("resolution:potato size:10mb");
+    expect(errorLines().map((line) => line.textContent)).toEqual([BLOCKED_EN]);
+
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(errorLines()).toHaveLength(0);
+    expect(wavyOf()).toEqual(["potato"]);
+    vi.useRealTimers();
+  });
+
+  it("fixing the error with Tab clears it and allows adding a new field", () => {
+    render(<StatefulBar initialQuery="type:50mb " />);
+    const input = searchInput();
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("size:50mb");
+    expect(errorLines()).toHaveLength(0);
+
+    fireEvent.change(input, { target: { value: "size:50mb type:flac " } });
+    expect(filterChipButtons().map((chip) => chip.textContent)).toEqual([
+      "size:52428800",
+      "type:flac",
+    ]);
+  });
+
+  it("restarts the 4s timer on repeated blocked attempts and resets when the error changes", () => {
+    vi.useFakeTimers();
+    render(<StatefulBar initialQuery="type:50mb " />);
+    const input = searchInput();
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb " } });
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_EN);
+
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_EN);
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb " } });
+    act(() => {
+      vi.advanceTimersByTime(3999);
+    });
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_EN);
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:50mb`?");
+
+    // A different error resets the notice immediately and cancels the timer.
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb " } });
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_EN);
+    fireEvent.change(input, { target: { value: "type:500mb" } });
+    expect(input.value).toBe("type:500mb");
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:500mb`?");
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(errorLines()[0]?.textContent).toBe("Did you mean `size:500mb`?");
+    vi.useRealTimers();
+  });
+
+  it("uses the vi blocked-field message and restores the vi error after 4s", () => {
+    vi.useFakeTimers();
+    localeState.language = "vi";
+    render(<StatefulBar initialQuery="type:50mb " />);
+    const input = searchInput();
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb " } });
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_VI);
+    act(() => {
+      vi.advanceTimersByTime(4000);
+    });
+    expect(errorLines()[0]?.textContent).toBe("Có phải ý bạn là `size:50mb`?");
+    vi.useRealTimers();
+  });
+
+  it("cleans up the blocked-field timer on unmount", () => {
+    vi.useFakeTimers();
+    const { unmount } = render(<StatefulBar initialQuery="type:50mb " />);
+    const input = searchInput();
+    const baselineTimers = vi.getTimerCount();
+    fireEvent.change(input, { target: { value: "type:50mb size:10mb " } });
+    expect(errorLines()[0]?.textContent).toBe(BLOCKED_EN);
+    expect(vi.getTimerCount()).toBe(baselineTimers + 1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(baselineTimers);
+    vi.useRealTimers();
   });
 });

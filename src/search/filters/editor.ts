@@ -133,14 +133,18 @@ export function applyErrorSuggestion(
   error: FilterError,
 ): AppliedErrorSuggestion | null {
   if (error.suggestion === null) return null;
+  // The wavy underline marks only the wrong part; the suggestion replaces the
+  // whole token it belongs to.
+  const replaceStart = error.replaceStart;
+  const replaceEnd = error.replaceEnd;
   const replacement = replaceSpan(
     inputText,
-    error.start,
-    error.end,
+    replaceStart,
+    replaceEnd,
     error.suggestion,
   );
-  const start = Math.max(0, Math.min(error.start, inputText.length));
-  const trailingOnly = /^\s*$/.test(inputText.slice(error.end));
+  const start = Math.max(0, Math.min(replaceStart, inputText.length));
+  const trailingOnly = /^\s*$/.test(inputText.slice(replaceEnd));
   // A fix stays editable: trailing whitespace after a corrected last token
   // would otherwise commit it straight into a chip before the user can type
   // the value part.

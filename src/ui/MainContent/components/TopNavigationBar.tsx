@@ -175,6 +175,8 @@ export function TopNavigationBar({
     filterInput.errors,
     filterInput.showErrors,
   );
+  const hasVisibleError =
+    filterInput.showErrors && filterInput.errors.length > 0;
   const errorLines: { readonly key: string; readonly text: string }[] = [];
   if (filterInput.showErrors) {
     const seen = new Set<string>();
@@ -191,6 +193,17 @@ export function TopNavigationBar({
       errorLines.push({ key, text });
     }
   }
+  // While an error is unresolved the chips are hidden so the error text fits
+  // inside the box; the underlying chip state is untouched and re-shown as
+  // soon as the error clears.
+  const visibleErrorLines = filterInput.blockedNotice
+    ? [
+        {
+          key: "blocked-field",
+          text: t("filters.errors.check_highlighted_field"),
+        },
+      ]
+    : errorLines;
 
   // Wheel + drag horizontal scroll — shared with the picker breadcrumb
   // (useHorizontalScroll). Disabled while the selection bar replaces the
@@ -370,40 +383,41 @@ export function TopNavigationBar({
               // that race; an explicit stacking wins it unconditionally.
               <Search className="z-10 w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
             )}
-            {filterInput.chips.map((chip) => (
-              <span
-                key={chip.id}
-                data-testid="search-filter-chip"
-                className="relative z-[2] inline-flex min-w-0 shrink items-center gap-0.5 rounded-md bg-brand-primary/10 py-0.5 pr-0.5 pl-2 text-xs font-medium text-brand-text dark:bg-brand-primary/20"
-              >
-                <button
-                  type="button"
-                  title={chip.text}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                  }}
-                  onClick={() => {
-                    filterInput.editChipById(chip.id);
-                  }}
-                  className="max-w-[12rem] min-w-0 cursor-text truncate rounded-sm hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-primary/50"
+            {!hasVisibleError &&
+              filterInput.chips.map((chip) => (
+                <span
+                  key={chip.id}
+                  data-testid="search-filter-chip"
+                  className="relative z-[2] inline-flex min-w-0 shrink items-center gap-0.5 rounded-md bg-brand-primary/10 py-0.5 pr-0.5 pl-2 text-xs font-medium text-brand-text dark:bg-brand-primary/20"
                 >
-                  {chip.text}
-                </button>
-                <button
-                  type="button"
-                  aria-label={filterInput.formatRemoveLabel(chip.text)}
-                  onMouseDown={(event) => {
-                    event.preventDefault();
-                  }}
-                  onClick={() => {
-                    filterInput.removeChipById(chip.id);
-                  }}
-                  className="rounded-full p-0.5 text-brand-text/80 transition-colors hover:bg-brand-primary/20 hover:text-brand-text"
-                >
-                  <X className="h-3 w-3" aria-hidden="true" />
-                </button>
-              </span>
-            ))}
+                  <button
+                    type="button"
+                    title={chip.text}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                    }}
+                    onClick={() => {
+                      filterInput.editChipById(chip.id);
+                    }}
+                    className="max-w-[12rem] min-w-0 cursor-text truncate rounded-sm hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-brand-primary/50"
+                  >
+                    {chip.text}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={filterInput.formatRemoveLabel(chip.text)}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                    }}
+                    onClick={() => {
+                      filterInput.removeChipById(chip.id);
+                    }}
+                    className="rounded-full p-0.5 text-brand-text/80 transition-colors hover:bg-brand-primary/20 hover:text-brand-text"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
             {/* The outer role=combobox owns the popup state; mirror it on the
                 real textbox too for AT that focuses the input directly. */}
             {/* eslint-disable-next-line jsx-a11y/role-supports-aria-props */}
@@ -456,6 +470,24 @@ export function TopNavigationBar({
                 )}
               </div>
             ) : null}
+            {hasVisibleError && visibleErrorLines.length > 0 ? (
+              <div
+                role="alert"
+                aria-live="polite"
+                data-testid="search-filter-errors"
+                className="pointer-events-none relative z-[2] flex min-w-0 shrink flex-col items-end gap-0.5 text-right text-xs leading-4 text-red-600 dark:text-red-400"
+              >
+                {visibleErrorLines.map((line) => (
+                  <div
+                    key={line.key}
+                    data-testid="search-filter-error"
+                    className="break-words"
+                  >
+                    {line.text}
+                  </div>
+                ))}
+              </div>
+            ) : null}
             {searchQuery && (
               <button
                 type="button"
@@ -466,39 +498,19 @@ export function TopNavigationBar({
                 <X className="h-3.5 w-3.5" />
               </button>
             )}
-            {filterInput.popupOpen || errorLines.length > 0 ? (
-              <div className="pointer-events-none absolute top-full right-0 left-0 z-40 mt-1 flex flex-col gap-1">
-                {filterInput.popupOpen ? (
-                  <FilterSuggestionList
-                    listboxId={filterInput.listboxId}
-                    label={t("filters.suggestions.list_label")}
-                    language={filterLanguage}
-                    suggestions={filterInput.suggestions}
-                    activeOptionIndex={filterInput.activeOptionIndex}
-                    optionId={filterInput.optionId}
-                    onSetActive={filterInput.setActiveOption}
-                    onAccept={filterInput.acceptSuggestion}
-                    testId="search-filter-suggestions"
-                  />
-                ) : null}
-                {errorLines.length > 0 ? (
-                  <div
-                    role="alert"
-                    aria-live="polite"
-                    data-testid="search-filter-errors"
-                    className="pointer-events-none flex flex-col gap-0.5 rounded-lg border border-red-200 bg-white/95 px-2.5 py-1.5 text-xs leading-4 text-red-600 shadow-lg dark:border-red-900/60 dark:bg-[#2a2b2f]/95 dark:text-red-400"
-                  >
-                    {errorLines.map((line) => (
-                      <div
-                        key={line.key}
-                        data-testid="search-filter-error"
-                        className="truncate"
-                      >
-                        {line.text}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
+            {filterInput.popupOpen ? (
+              <div className="pointer-events-none absolute top-full right-0 left-0 z-40 mt-1">
+                <FilterSuggestionList
+                  listboxId={filterInput.listboxId}
+                  label={t("filters.suggestions.list_label")}
+                  language={filterLanguage}
+                  suggestions={filterInput.suggestions}
+                  activeOptionIndex={filterInput.activeOptionIndex}
+                  optionId={filterInput.optionId}
+                  onSetActive={filterInput.setActiveOption}
+                  onAccept={filterInput.acceptSuggestion}
+                  testId="search-filter-suggestions"
+                />
               </div>
             ) : null}
           </div>

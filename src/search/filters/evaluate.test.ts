@@ -565,7 +565,9 @@ describe("compiled and set evaluation", () => {
       code: "UNKNOWN_FIELD",
       raw: "bad:1",
       start: 10,
-      end: 15,
+      end: 13,
+      replaceStart: 10,
+      replaceEnd: 15,
       severity: "error",
     });
   });

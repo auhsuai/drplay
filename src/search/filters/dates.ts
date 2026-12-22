@@ -18,6 +18,8 @@ export interface DateSpecError {
   readonly ok: false;
   readonly code: "INVALID_DATE" | "REVERSED_RANGE";
   readonly suggestion: string | null;
+  /** Offending component text (e.g. `32`, `13`, `09-01`) or null for the whole date. */
+  readonly part: string | null;
 }
 
 export type DateSpecResult = DateSpecOk | DateSpecError;
@@ -265,7 +267,7 @@ function serializeComponent(min: number, max: number, pad: number): string {
 function parseSlashSpec(input: string): DateSpecResult {
   const parts = input.split("/");
   if (parts.length !== 3) {
-    return { ok: false, code: "INVALID_DATE", suggestion: null };
+    return { ok: false, code: "INVALID_DATE", suggestion: null, part: null };
   }
   const [p0, p1, p2] = parts as [string, string, string];
   let dayPart: string;
@@ -281,13 +283,27 @@ function parseSlashSpec(input: string): DateSpecResult {
     yearPart = p2;
   } else {
     // Reject 2-digit years and malformed order.
-    return { ok: false, code: "INVALID_DATE", suggestion: null };
+    const yearCandidate = !isYearPart(p1) ? p2 : null;
+    return {
+      ok: false,
+      code: "INVALID_DATE",
+      suggestion: null,
+      part: yearCandidate,
+    };
   }
   const day = parseComponent(dayPart);
   const month = parseComponent(monthPart);
   const year = parseComponent(yearPart);
   if (day === null || month === null || year === null) {
-    return { ok: false, code: "INVALID_DATE", suggestion: null };
+    const part =
+      day === null
+        ? dayPart
+        : month === null
+          ? monthPart
+          : year === null
+            ? yearPart
+            : null;
+    return { ok: false, code: "INVALID_DATE", suggestion: null, part };
   }
   if (day.reversed || month.reversed || year.reversed) {
     const fixYear = year.reversed
@@ -302,7 +318,8 @@ function parseSlashSpec(input: string): DateSpecResult {
     const suggestion = isYearPart(p0)
       ? `${fixYear}/${fixMonth}/${fixDay}`
       : `${fixDay}/${fixMonth}/${fixYear}`;
-    return { ok: false, code: "REVERSED_RANGE", suggestion };
+    const part = day.reversed ? dayPart : month.reversed ? monthPart : yearPart;
+    return { ok: false, code: "REVERSED_RANGE", suggestion, part };
   }
   if (
     day.min < 1 ||
@@ -336,7 +353,13 @@ function parseSlashSpec(input: string): DateSpecResult {
     const suggestion = isYearPart(p0)
       ? `${cYear}/${cMonth}/${cDay}`
       : `${cDay}/${cMonth}/${cYear}`;
-    return { ok: false, code: "INVALID_DATE", suggestion };
+    const part =
+      year.min < YEAR_MIN || year.max > YEAR_MAX
+        ? yearPart
+        : month.min < 1 || month.max > 12
+          ? monthPart
+          : dayPart;
+    return { ok: false, code: "INVALID_DATE", suggestion, part };
   }
   const box: DateBox = {
     yearMin: year.min,
@@ -361,7 +384,7 @@ function parseSlashSpec(input: string): DateSpecResult {
     const suggestion = isYearPart(p0)
       ? `${cYear}/${cMonth}/${cDay}`
       : `${cDay}/${cMonth}/${cYear}`;
-    return { ok: false, code: "INVALID_DATE", suggestion };
+    return { ok: false, code: "INVALID_DATE", suggestion, part: dayPart };
   }
   const singleDay =
     day.min === day.max && month.min === month.max && year.min === year.max;
@@ -389,7 +412,7 @@ function parseSlashSpec(input: string): DateSpecResult {
 export function parseDateSpec(input: string): DateSpecResult {
   const trimmed = input.trim();
   if (trimmed === "")
-    return { ok: false, code: "INVALID_DATE", suggestion: null };
+    return { ok: false, code: "INVALID_DATE", suggestion: null, part: null };
 
   const iso = ISO_DATE_RE.exec(trimmed);
   if (iso !== null) {
@@ -411,7 +434,13 @@ export function parseDateSpec(input: string): DateSpecResult {
       } else if (year >= YEAR_MIN && year <= YEAR_MAX) {
         suggestion = formatIsoDate(year, 1, 1);
       }
-      return { ok: false, code: "INVALID_DATE", suggestion };
+      const part =
+        year < YEAR_MIN || year > YEAR_MAX
+          ? (iso[1] ?? null)
+          : month < 1 || month > 12
+            ? (iso[2] ?? null)
+            : (iso[3] ?? null);
+      return { ok: false, code: "INVALID_DATE", suggestion, part };
     }
     return {
       ok: true,
@@ -427,12 +456,10 @@ export function parseDateSpec(input: string): DateSpecResult {
   if (trimmed.includes("/")) {
     return parseSlashSpec(trimmed);
   }
-  return { ok: false, code: "INVALID_DATE", suggestion: null };
+  return { ok: false, code: "INVALID_DATE", suggestion: null, part: null };
 }
 
-export function parseSingleFullDate(
-  input: string,
-):
+export function parseSingleFullDate(input: string):
   | {
       readonly ok: true;
       readonly year: number;
@@ -449,7 +476,7 @@ export function parseSingleFullDate(
     parsed.month === null ||
     parsed.day === null
   ) {
-    return { ok: false, code: "INVALID_DATE", suggestion: null };
+    return { ok: false, code: "INVALID_DATE", suggestion: null, part: null };
   }
   return {
     ok: true,

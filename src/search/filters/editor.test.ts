@@ -87,7 +87,7 @@ describe("filter editor query splitting", () => {
       state.errors.map((error) =>
         state.inputText.slice(error.start, error.end),
       ),
-    ).toEqual(["type:50mb", "size:flac"]);
+    ).toEqual(["50mb", "flac"]);
   });
 
   it("treats contradictory conditions as editable input errors, not chips", () => {
@@ -98,6 +98,11 @@ describe("filter editor query splitting", () => {
       "CONTRADICTION",
       "CONTRADICTION",
     ]);
+    expect(
+      state.errors.map((error) =>
+        state.inputText.slice(error.start, error.end),
+      ),
+    ).toEqual([">100mb", "<10mb"]);
   });
 });
 

@@ -28,6 +28,9 @@ interface UseFilterSuggestionPopupArgs {
   readonly availableValues?: AvailableValuesMap | undefined;
   readonly inputRef: RefObject<HTMLInputElement | null>;
   readonly onApply: (nextText: string, cursorPos: number) => void;
+  readonly canApply?:
+    | ((suggestion: FilterSuggestion, result: SuggestionResult) => boolean)
+    | undefined;
   readonly onPopupOpenChange?: ((isOpen: boolean) => void) | undefined;
 }
 
@@ -65,6 +68,7 @@ export function useFilterSuggestionPopup({
   availableValues,
   inputRef,
   onApply,
+  canApply,
   onPopupOpenChange,
 }: UseFilterSuggestionPopupArgs): FilterSuggestionPopupController {
   const [cursorPos, setCursorPos] = useState(text.length);
@@ -131,6 +135,7 @@ export function useFilterSuggestionPopup({
 
   const applyChosen = useCallback(
     (suggestion: FilterSuggestion) => {
+      if (canApply !== undefined && !canApply(suggestion, result)) return;
       const applied = applySuggestion(text, result, suggestion);
       setCursorPos(applied.cursorPos);
       setSuggestionsEnabled(true);
@@ -138,7 +143,7 @@ export function useFilterSuggestionPopup({
       setActiveIndex(0);
       onApply(applied.value, applied.cursorPos);
     },
-    [onApply, result, text],
+    [canApply, onApply, result, text],
   );
 
   const handleKeyDown = useCallback(

@@ -74,7 +74,9 @@ describe("language gating and aliases", () => {
       code: "DIACRITICS_NOT_ALLOWED",
       raw: "loại:flac",
       start: 0,
-      end: 9,
+      end: 4,
+      replaceStart: 0,
+      replaceEnd: 9,
       suggestion: "loai:flac",
       severity: "error",
     });
@@ -435,8 +437,10 @@ describe("enum, boolean, text and special fields", () => {
       suggestion: "size:50mb",
       field: "type",
       raw: "type:50mb",
-      start: 0,
+      start: 5,
       end: 9,
+      replaceStart: 0,
+      replaceEnd: 9,
     });
     const sizeFlac = parseEn("size:flac");
     expect(sizeFlac.errors[0]).toMatchObject({
@@ -579,6 +583,65 @@ describe("enum, boolean, text and special fields", () => {
     expect(parseEn("<100mb").errors[0]?.code).toBe("MISSING_FIELD");
     expect(parseEn("missing:").errors[0]?.code).toBe("MISSING_VALUE");
     expect(parseEn("contain:").errors[0]?.code).toBe("MISSING_VALUE");
+  });
+});
+
+describe("error spans mark only the wrong part (P7 owner feedback)", () => {
+  function marked(input: string, language: "en" | "vi" = "en"): string[] {
+    return parseFilter(input, { language }).errors.map((error) =>
+      input.slice(error.start, error.end),
+    );
+  }
+
+  it("marks only the wrong value part for invalid values", () => {
+    const size = parseEn("size:300m");
+    expect(size.errors).toHaveLength(1);
+    expect(size.errors[0]).toMatchObject({
+      raw: "size:300m",
+      start: 5,
+      end: 9,
+      replaceStart: 0,
+      replaceEnd: 9,
+      suggestion: "duration:300m",
+    });
+    expect(marked("size:300m")).toEqual(["300m"]);
+    expect(marked("type:50mb")).toEqual(["50mb"]);
+    expect(marked("-type:50mb")).toEqual(["50mb"]);
+  });
+
+  it("marks only the wrong field part for field typos, diacritics and missing target", () => {
+    expect(marked("siz:10mb")).toEqual(["siz"]);
+    expect(marked("-siz:10mb")).toEqual(["siz"]);
+    expect(marked("loại:flac", "vi")).toEqual(["loại"]);
+    expect(marked("missing:bogus")).toEqual(["bogus"]);
+  });
+
+  it("marks only the offending date component or reversed component range", () => {
+    expect(marked("modified:32/01/2026")).toEqual(["32"]);
+    expect(marked("modified:01/13/2026")).toEqual(["13"]);
+    expect(marked("modified:29/02/2025")).toEqual(["29"]);
+    expect(marked("modified:2026-13-01")).toEqual(["13"]);
+    expect(marked("modified:2026-02-30")).toEqual(["30"]);
+    expect(marked("modified:09-01/03/2026")).toEqual(["09-01"]);
+    expect(marked("added:after:32/01/2026")).toEqual(["32"]);
+    expect(marked("after:32/01/2026")).toEqual(["32"]);
+  });
+
+  it("marks the offending value/condition segment for contradictions", () => {
+    expect(marked("size:>100mb <10mb")).toEqual([">100mb", "<10mb"]);
+    expect(marked("watched:true watched:false")).toEqual(["true", "false"]);
+    expect(marked("after:2026-02-01 before:2026-01-01")).toEqual([
+      "2026-02-01",
+      "2026-01-01",
+    ]);
+  });
+
+  it("marks each wrong part for multiple errors and keeps full-token replacement spans", () => {
+    expect(marked("type:50mb size:flac")).toEqual(["50mb", "flac"]);
+    const input = "type:50mb";
+    const error = parseEn(input).errors[0];
+    if (error === undefined) throw new Error("expected error");
+    expect(input.slice(error.replaceStart, error.replaceEnd)).toBe("type:50mb");
   });
 });
 
