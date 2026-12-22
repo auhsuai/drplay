@@ -7,7 +7,11 @@ import { useAuthStore } from "../../store/authStore";
 import { captureError } from "../../utils/errorLog";
 import { metadataRowKey } from "../../utils/metadata/cacheKeys";
 import { resetSearchWorkerState } from "../../search/search.worker";
-import { createSearchExecutor, setSearchExecutorFactoryForTests, useSearchWorker } from "./index";
+import {
+  createSearchExecutor,
+  setSearchExecutorFactoryForTests,
+  useSearchWorker,
+} from "./index";
 
 vi.mock("../../utils/errorLog", () => ({
   captureError: vi.fn(),
@@ -20,7 +24,16 @@ vi.mock("../../utils/errorLog", () => ({
 // Fake ONLY timers (never setImmediate) so Dexie chains progress on the real
 // event loop while the debounce/invalidate timers stay controllable — the
 // same pattern as uploadManager.test.ts.
-import { FAKE_TIMERS_TOFAKE, DEFAULT_CTX, makeFile, makeHit, createFakeExecutor, respond, flush, makeContext } from "./testUtils";
+import {
+  FAKE_TIMERS_TOFAKE,
+  DEFAULT_CTX,
+  makeFile,
+  makeHit,
+  createFakeExecutor,
+  respond,
+  flush,
+  makeContext,
+} from "./testUtils";
 
 describe("useSearchWorker", () => {
   beforeEach(async () => {
@@ -37,7 +50,6 @@ describe("useSearchWorker", () => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
-
 
   // ---- Result lifecycle: no resurrection, failure clears (Phase 2) --------
 
@@ -85,6 +97,43 @@ describe("useSearchWorker", () => {
     const hit = view.result.current.hits.find((h) => h.id === "f-meta");
     expect(hit?.title).toBe("New Title");
     expect(hit?.artist).toBe("Some Artist");
+    view.unmount();
+  });
+
+  it("24b. metadataCache put refreshes enriched codec filter results live", async () => {
+    await db.files.bulkPut([makeFile("f-codec", "clip.mkv")]);
+    const view = renderHook(({ q }) => useSearchWorker(q, 10, DEFAULT_CTX), {
+      initialProps: { q: "codec:flac" },
+    });
+    await flush(250);
+    expect(view.result.current.hits).toEqual([]);
+
+    await db.metadataCache.put({
+      key: metadataRowKey("f-codec"),
+      entry: {
+        version: 2,
+        data: {
+          title: "Clip",
+          artist: "Artist",
+          duration: 0,
+          durationEstimated: true,
+          pictureData: null,
+          pictureDataFull: null,
+          v: 8,
+          codec: "flac",
+          enrichmentVersion: 1,
+        },
+        ts: Date.now(),
+      },
+    });
+    await flush(320);
+    // Refined query re-dispatches through the rebuilt index (same trigger as
+    // test 24; structured-only queries have no free-text term to refine).
+    act(() => {
+      view.rerender({ q: "codec:flac " });
+    });
+    await flush(250);
+    expect(view.result.current.hits.map((h) => h.id)).toContain("f-codec");
     view.unmount();
   });
 

@@ -13,6 +13,7 @@ import {
   filterableItemFromTelegramRow,
   fileExtension,
 } from "./filterAdapter";
+import { applyMetadataToFilterableItem } from "./filterableMetadata";
 import type { FilterItemContext } from "./filterAdapter";
 import { evaluateCompiledFilter, IMAGE_EXTENSIONS } from "./filters";
 import type { CompiledFilter, FilterableItem } from "./filters";
@@ -49,47 +50,6 @@ export interface DisplayFilterEvaluation {
 
 function isActive(compiled: CompiledFilter): boolean {
   return compiled.conditions.length > 0;
-}
-
-function finitePositive(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : undefined;
-}
-
-function hasCoverBytes(value: Uint8Array | null | undefined): boolean {
-  return value instanceof Uint8Array && value.byteLength > 0;
-}
-
-function withMetadata(
-  base: FilterableItem,
-  meta: CachedMetadata | undefined,
-): FilterableItem {
-  if (meta === undefined) return base;
-  const title = meta.title.trim();
-  const artist = meta.artist.trim();
-  const album = meta.album?.trim();
-  const genre = meta.genre?.trim();
-  const year = finitePositive(meta.year);
-  const duration = finitePositive(meta.duration);
-  const bitrate = finitePositive(meta.bitrate);
-  const bitDepth = finitePositive(meta.bitDepth);
-  const sampleRate = finitePositive(meta.sampleRate);
-  const hasCover =
-    hasCoverBytes(meta.pictureData) || hasCoverBytes(meta.pictureDataFull);
-  return {
-    ...base,
-    ...(title !== "" ? { title } : {}),
-    ...(artist !== "" ? { artist } : {}),
-    ...(album !== undefined && album !== "" ? { album } : {}),
-    ...(genre !== undefined && genre !== "" ? { genre } : {}),
-    ...(year !== undefined ? { year } : {}),
-    ...(duration !== undefined ? { durationSecs: duration } : {}),
-    ...(bitrate !== undefined ? { bitrate: Math.round(bitrate / 1000) } : {}),
-    ...(bitDepth !== undefined ? { bitDepth } : {}),
-    ...(sampleRate !== undefined ? { sampleRate } : {}),
-    hasCover,
-  };
 }
 
 function withHistory(
@@ -244,7 +204,7 @@ export function buildDisplayFilterEvaluation(
     };
     let item = filterableItemFromDriveFile(file, filterContext);
     if (!file.isFolder) {
-      item = withMetadata(item, data.metadata.get(file.id));
+      item = applyMetadataToFilterableItem(item, data.metadata.get(file.id));
       item = withHistory(
         item,
         file.id,
@@ -305,8 +265,12 @@ export function buildDisplayFilterEvaluation(
       ...(root !== undefined ? { rootName: root.name } : {}),
     });
     const publicId = base.id;
-    const item = withHistory(
+    const enriched = applyMetadataToFilterableItem(
       base,
+      data.metadata.get(publicId) ?? data.metadata.get(`telegram:${publicId}`),
+    );
+    const item = withHistory(
+      enriched,
       publicId,
       true,
       data.playCounts,
@@ -381,6 +345,10 @@ function fallbackFileItem(
     ...(root !== undefined ? { inLibrary: true } : {}),
     inCurrentFolder: evaluation.currentFolderIds.has(item.id),
     ...(item.size !== undefined ? { size: item.size } : {}),
+    ...(item.createdTime !== undefined ? { addedAt: item.createdTime } : {}),
+    ...(residual?.createdTime !== undefined
+      ? { addedAt: residual.createdTime }
+      : {}),
     ...(item.modifiedTime !== undefined
       ? { modifiedTime: item.modifiedTime, modifiedAt: item.modifiedTime }
       : {}),

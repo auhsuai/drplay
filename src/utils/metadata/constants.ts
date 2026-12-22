@@ -10,6 +10,9 @@ export const V_PLACEHOLDER = 9;
 // placeholders stay invisible. Keep V_PLACEHOLDER untouched (tests depend on
 // the exact 9).
 export const REAL_METADATA_VERSION = 8;
+// Header-extraction schema for CachedMetadata. Old rows (no value) still serve
+// their title/cover from cache, and the background scheduler re-enriches them.
+export const METADATA_ENRICHMENT_VERSION = 1;
 export const FRESH_WRITE_WINDOW_MS = 5_000;
 // ID3v2 tag budget (Task B): MP3s carry their cover inside the ID3v2 tag and
 // music-metadata reads the WHOLE tag body up-front (one readToken) — a tag

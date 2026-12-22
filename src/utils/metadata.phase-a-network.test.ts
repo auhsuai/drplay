@@ -4,7 +4,14 @@ import { clearAllMetadataCache, V_PLACEHOLDER } from "./metadata";
 import { METADATA_NETWORK_COOLDOWN_MS } from "./metadata/constants";
 import { captureError } from "./errorLog";
 import { compressCoverVariants, FULL_MAX_SIZE } from "./coverCompress";
-import { memoryStore, buildMp3Fixture, makeJpeg, buildHugeTagMp3, makeFetchMock } from "./metadata.testUtils";
+import {
+  memoryStore,
+  buildMp3Fixture,
+  buildMinimalMkv,
+  makeJpeg,
+  buildHugeTagMp3,
+  makeFetchMock,
+} from "./metadata.testUtils";
 const { filesUpdate, postCoverToCacheMock } = vi.hoisted(() => ({
   filesUpdate: vi.fn(() => 1),
   postCoverToCacheMock: vi.fn(() => Promise.resolve()),
@@ -110,22 +117,21 @@ beforeEach(async () => {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
-describe("Phase A: a video file never enters the AUDIO metadata path", () => {
+describe("Phase 8: video header enrichment vs unsupported containers", () => {
   const fresh = () => import("./metadata");
-  // music-metadata is an AUDIO tag parser. Forcing a container through it
-  // yields no usable artist/title for a movie and costs a head range fetch
-  // per mounted card (SongCard/NowPlaying/TrackInfo all mount). A video row
-  // must therefore be served straight from its filename: no fetch, no
-  // tokenizer, no garbage metadata, no crash.
-  it(".mkv is served a filename-titled placeholder with zero network work", async () => {
+  // Phase 8: parseable containers (MKV/MP4/WebM/MOV/3GP) go through the
+  // range-read header pipeline for codec/resolution/subtitle extraction.
+  // Containers music-metadata cannot parse (.avi/.wmv/...) keep the
+  // zero-network filename-titled placeholder.
+  it(".avi is served a filename-titled placeholder with zero network work", async () => {
     const tokenizersBefore = tokenizerConstructions.length;
     const { mock } = makeFetchMock(new Uint8Array(512).fill(0xde));
     const { getTrackMetadata } = await fresh();
     const r = await getTrackMetadata(
-      "video-mkv",
+      "video-avi",
       "tok",
       2048,
-      "Big Buck Bunny.mkv",
+      "Big Buck Bunny.avi",
     );
     expect(r.v).toBe(V_PLACEHOLDER);
     expect(r.title).toBe("Big Buck Bunny");
@@ -139,16 +145,30 @@ describe("Phase A: a video file never enters the AUDIO metadata path", () => {
     expect(tokenizerConstructions.length).toBe(tokenizersBefore);
     expect(vi.mocked(captureError)).not.toHaveBeenCalled();
   });
-  it(".mp4 (and the Drive-preserved uppercase form) take the same path", async () => {
-    const { mock } = makeFetchMock(new Uint8Array(512).fill(0xde));
+  it(".mkv and .mp4 (uppercase preserved) enter the range-read header pipeline", async () => {
+    const mkv = buildMinimalMkv();
+    makeFetchMock(mkv);
     const { getTrackMetadata } = await fresh();
-    for (const name of ["Clip.mp4", "Clip.MP4", "Clip.mkv"]) {
-      const r = await getTrackMetadata(`video-${name}`, "tok", 2048, name);
-      expect(r.v, name).toBe(V_PLACEHOLDER);
-      expect(r.title, name).toBe("Clip");
-      expect(r.artist, name).toBe("Unknown Artist");
+    const r = await getTrackMetadata(
+      "video-mkv-ok",
+      "tok",
+      mkv.length,
+      "Clip.mkv",
+    );
+    expect(r.v).toBe(8);
+    expect(r.codec).toBe("hevc");
+    expect(r.videoWidth).toBe(1920);
+    expect(r.videoHeight).toBe(1080);
+    // Garbage MP4 bytes: the network path is attempted, then the deterministic
+    // placeholder renders the filename with no crash.
+    const { mock } = makeFetchMock(new Uint8Array(512).fill(0xde));
+    for (const name of ["Clip.mp4", "Clip.MP4"]) {
+      const bad = await getTrackMetadata(`video-${name}`, "tok", 2048, name);
+      expect(bad.v, name).toBe(V_PLACEHOLDER);
+      expect(bad.title, name).toBe("Clip");
+      expect(bad.artist, name).toBe("Unknown Artist");
     }
-    expect(mock).not.toHaveBeenCalled();
+    expect(mock).toHaveBeenCalled();
   });
   it("regression: audio still goes through the real parse", async () => {
     makeFetchMock(buildMp3Fixture("Song Title", "Song Artist", "Song Album"));

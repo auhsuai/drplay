@@ -12,6 +12,7 @@ import {
   filterableItemFromDriveFile,
   filterableItemFromTelegramRow,
 } from "./filterAdapter";
+import { applyMetadataToFilterableItem } from "./filterableMetadata";
 import type { AvailableValuesMap, FilterableItem } from "./filters";
 
 export type FilterValuePlayCountRow = Pick<
@@ -32,16 +33,6 @@ export interface BuildAvailableFilterValuesInput {
   readonly playCounts: readonly FilterValuePlayCountRow[];
   readonly recentTracks?: readonly FilterValueRecentTrackRow[] | undefined;
   readonly rootFolders: readonly RootFolder[];
-}
-
-function hasCoverBytes(value: Uint8Array | null | undefined): boolean {
-  return value instanceof Uint8Array && value.byteLength > 0;
-}
-
-function finitePositive(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : undefined;
 }
 
 function resolveDriveRoot(
@@ -78,33 +69,15 @@ function driveItem(
     ...(root !== undefined ? { rootId: root.id, rootName: root.name } : {}),
   });
   if (file.isFolder) return base;
-  const meta = input.metadata.get(file.id);
-  const cover =
-    meta === undefined
-      ? undefined
-      : hasCoverBytes(meta.pictureData) || hasCoverBytes(meta.pictureDataFull);
-  const duration = finitePositive(meta?.duration);
-  const bitrate = finitePositive(meta?.bitrate);
-  const bitDepth = finitePositive(meta?.bitDepth);
-  const sampleRate = finitePositive(meta?.sampleRate);
-  const year = finitePositive(meta?.year);
-  const album = meta?.album?.trim();
-  const genre = meta?.genre?.trim();
-  const artist = meta?.artist.trim();
+  const enriched = applyMetadataToFilterableItem(
+    base,
+    input.metadata.get(file.id),
+  );
   const playCount = playCounts.get(file.id) ?? 0;
   const recent =
     recentTracks.get(file.id) ?? recentTracks.get(`shared:${file.id}`);
   return {
-    ...base,
-    ...(artist !== undefined && artist !== "" ? { artist } : {}),
-    ...(album !== undefined && album !== "" ? { album } : {}),
-    ...(genre !== undefined && genre !== "" ? { genre } : {}),
-    ...(year !== undefined ? { year } : {}),
-    ...(duration !== undefined ? { durationSecs: duration } : {}),
-    ...(bitrate !== undefined ? { bitrate: Math.round(bitrate / 1000) } : {}),
-    ...(bitDepth !== undefined ? { bitDepth } : {}),
-    ...(sampleRate !== undefined ? { sampleRate } : {}),
-    ...(cover !== undefined ? { hasCover: cover } : {}),
+    ...enriched,
     playCount,
     watched: playCount > 0 || recent !== undefined,
     ...(recent !== undefined ? { lastPlayedAt: recent } : {}),
@@ -173,8 +146,12 @@ export function buildAvailableFilterValues(
     const historyKey = `telegram:${display.id}`;
     const playCount = playCounts.get(historyKey) ?? 0;
     const recent = recentTracks.get(historyKey);
+    const enriched = applyMetadataToFilterableItem(
+      base,
+      input.metadata.get(base.id) ?? input.metadata.get(historyKey),
+    );
     items.push({
-      ...base,
+      ...enriched,
       playCount,
       watched: playCount > 0 || recent !== undefined,
       ...(recent !== undefined ? { lastPlayedAt: recent } : {}),

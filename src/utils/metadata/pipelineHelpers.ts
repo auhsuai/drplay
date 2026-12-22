@@ -26,6 +26,8 @@ const stripExtension = (name: string): string => stripAudioExtension(name);
 export interface RealCacheEntry {
   version: number;
   data: CachedMetadata;
+  /** Row write timestamp (epoch ms); absent on synthetic test entries. */
+  ts?: number;
 }
 
 // Defensive narrowing of the `unknown` metadataCache entry (db.ts:
@@ -58,6 +60,8 @@ function hasEmbeddedDurationTag(
   head: Uint8Array,
   format: AudioFormat,
 ): boolean {
+  // Matroska/WebM carries its Segment Info duration in the head; only MP3 and
+  // unrecognized buffers derive duration from a clamped file size.
   if (format !== "mp3" && format !== "unknown") return true;
   const frameStart = findMpegDataStart(head);
   if (frameStart < 0) return false;

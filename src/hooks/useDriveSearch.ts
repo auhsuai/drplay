@@ -47,9 +47,11 @@ export function mapSearchHitToDriveItem(
     title: hit.title,
     isFolder: hit.isFolder,
     ...(hit.size !== undefined ? { size: hit.size } : {}),
+    ...(hit.createdTime !== undefined ? { createdTime: hit.createdTime } : {}),
     ...(hit.modifiedTime !== undefined
       ? { modifiedTime: hit.modifiedTime }
       : {}),
+    ...(hit.md5Checksum !== undefined ? { md5Checksum: hit.md5Checksum } : {}),
     // Top-level parent (NOT in trackInfo): folder hits must keep
     // trackInfo === undefined, but navigation still needs the real parent to
     // tell a same-folder drill-down from a cross-branch search jump.
@@ -74,8 +76,14 @@ export function mapSearchHitToDriveItem(
           // Same reason as the listing mapper: the search hit IS a Drive row
           // (or the Telegram index row), and the file version it carries is
           // what the chapter cache keys on for Drive.
+          ...(hit.createdTime !== undefined
+            ? { createdTime: hit.createdTime }
+            : {}),
           ...(hit.modifiedTime !== undefined
             ? { modifiedTime: hit.modifiedTime }
+            : {}),
+          ...(hit.md5Checksum !== undefined
+            ? { md5Checksum: hit.md5Checksum }
             : {}),
           originalName: hit.originalName ?? hit.name,
           ...(hit.topicId !== undefined ? { topicId: hit.topicId } : {}),

@@ -6,6 +6,8 @@ import { safeLocalStorageGet, safeLocalStorageSet } from "../storageKeys";
  * same string — one source instead of two copies.
  */
 export const METADATA_FETCH_STORAGE_KEY = "drplay_metadata_fetch_enabled";
+export const METADATA_FETCH_CHANGED_EVENT =
+  "drplay-metadata-fetch-enabled-changed";
 
 // Reader mirrors loadMinimizeToTrayState (appUiState): missing/blocked key
 // (first launch) defaults to fetching ENABLED; only the literal 'true' means
@@ -30,6 +32,14 @@ export function setMetadataFetchEnabled(enabled: boolean): void {
     "metadata-fetch-write",
     "metadataSettings",
   );
+  // Same-window subscriber signal (the DOM storage event only fires in OTHER
+  // windows). A missing window (SSR/tests) is simply a no-op.
+  if (
+    typeof window !== "undefined" &&
+    typeof window.dispatchEvent === "function"
+  ) {
+    window.dispatchEvent(new Event(METADATA_FETCH_CHANGED_EVENT));
+  }
 }
 
 /**
@@ -62,8 +72,13 @@ export function subscribeMetadataFetchEnabled(
     if (event.key !== METADATA_FETCH_STORAGE_KEY) return;
     listener();
   };
+  const handleLocalChange = (): void => {
+    listener();
+  };
   window.addEventListener("storage", handleStorage);
+  window.addEventListener(METADATA_FETCH_CHANGED_EVENT, handleLocalChange);
   return () => {
     window.removeEventListener("storage", handleStorage);
+    window.removeEventListener(METADATA_FETCH_CHANGED_EVENT, handleLocalChange);
   };
 }

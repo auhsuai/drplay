@@ -41,6 +41,10 @@ export type Track = {
    * to cache at all.
    */
   modifiedTime?: string | undefined;
+  /** Drive creation time (feeds the `added:` filter / metadata cache identity). */
+  createdTime?: string | undefined;
+  /** Drive md5 checksum when known (metadata cache identity). */
+  md5Checksum?: string | undefined;
   originalName?: string;
   /**
    * Drive resourceKey for a link-shared file. Carried so stream/download
@@ -92,7 +96,9 @@ export type DriveItem = {
   isFolder: boolean;
   trackInfo?: Track | undefined;
   size?: number | undefined;
+  createdTime?: string | undefined;
   modifiedTime?: string | undefined;
+  md5Checksum?: string | undefined;
   // Real Drive parent id, kept top-level (not in trackInfo) so folder hits
   // from global search can carry it while trackInfo stays undefined for
   // folders. Absent for rows whose parent is unknown.

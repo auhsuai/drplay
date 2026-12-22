@@ -163,7 +163,7 @@ export async function listFolderAudioFiles(
     // Phase A: audio|video union — "add folder to queue" must reach movies
     // too, or a movie folder queues nothing at all.
     getFolderMediaQuery(folderId),
-    "nextPageToken,files(id,name,mimeType,size,modifiedTime,resourceKey)",
+    "nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,md5Checksum,resourceKey)",
     "list folder audio files",
     signal,
   );
@@ -190,7 +190,7 @@ export async function listFolderVideoFiles(
   const files = await fetchAllPages<DriveFileItem>(
     token,
     getFolderVideoQuery(folderId),
-    "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+    "nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,md5Checksum)",
     "list folder video files",
     signal,
   );
@@ -213,7 +213,7 @@ export async function listFolderAllEntries(
   return fetchAllPages<DriveFileItem>(
     token,
     `'${folderId}' in parents and trashed=false`,
-    "nextPageToken,files(id,name,mimeType,size,md5Checksum,shortcutDetails(targetId),capabilities/canDownload,resourceKey)",
+    "nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,md5Checksum,shortcutDetails(targetId),capabilities/canDownload,resourceKey)",
     "list folder entries",
     signal,
   );
@@ -232,7 +232,7 @@ export async function fetchDriveFileById(
   const url = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`);
   url.searchParams.set(
     "fields",
-    "id,name,mimeType,size,modifiedTime,parents,trashed,md5Checksum,shortcutDetails(targetId),capabilities(canDownload,canEdit,canAddChildren,canDelete),resourceKey",
+    "id,name,mimeType,size,createdTime,modifiedTime,parents,trashed,md5Checksum,shortcutDetails(targetId),capabilities(canDownload,canEdit,canAddChildren,canDelete),resourceKey",
   );
   url.searchParams.set("supportsAllDrives", "true");
   const headers =

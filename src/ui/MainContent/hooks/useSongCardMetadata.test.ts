@@ -163,6 +163,40 @@ describe("useSongCardMetadata placeholder lifecycle", () => {
     cleanup();
   });
 
+  it("exposes enriched codec/resolution/subtitle fields and forwards cache identity", async () => {
+    mockedFetch.mockResolvedValue(
+      realMetadata({
+        codec: "hevc",
+        videoWidth: 1920,
+        videoHeight: 1080,
+        hasSubtitle: true,
+      }),
+    );
+    const item = makeItem({
+      modifiedTime: "2025-05-05T00:00:00.000Z",
+      trackInfo: {
+        ...(makeItem().trackInfo as NonNullable<DriveItem["trackInfo"]>),
+        md5Checksum: "abc123",
+        modifiedTime: "2025-05-05T00:00:00.000Z",
+      },
+    });
+    const { result } = renderHook(() =>
+      useSongCardMetadata({ item, token: "tok", imgRef }),
+    );
+    await waitFor(() => {
+      expect(result.current.meta.loaded).toBe(true);
+    });
+    expect(result.current.meta.codec).toBe("hevc");
+    expect(result.current.meta.videoWidth).toBe(1920);
+    expect(result.current.meta.videoHeight).toBe(1080);
+    expect(result.current.meta.hasSubtitle).toBe(true);
+    const call = mockedFetch.mock.calls[0];
+    expect(call?.[7]).toMatchObject({
+      md5Checksum: "abc123",
+      modifiedTime: "2025-05-05T00:00:00.000Z",
+    });
+  });
+
   it("retry() re-runs the fetch for the same mount", async () => {
     mockedFetch.mockResolvedValue(placeholder({ outcome: "unsupported" }));
     const { result } = renderHook(() =>

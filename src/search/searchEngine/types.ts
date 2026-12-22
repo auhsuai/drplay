@@ -15,7 +15,9 @@ export interface SearchDoc {
   parentId: string;
   mimeType: string;
   size?: number;
+  createdTime?: string;
   modifiedTime?: string;
+  md5Checksum?: string;
   resourceKey?: string;
   sourceKind?: RootSource;
   source?: RootSource;
@@ -33,6 +35,10 @@ export interface SearchDoc {
   bitrate?: number;
   bitDepth?: number;
   sampleRate?: number;
+  codec?: string;
+  videoWidth?: number;
+  videoHeight?: number;
+  hasSubtitle?: boolean;
   hasCover?: boolean;
   playCount?: number;
   lastPlayedAt?: number;
@@ -49,7 +55,9 @@ export interface SearchHit {
   parentId: string;
   mimeType: string;
   size?: number;
+  createdTime?: string;
   modifiedTime?: string;
+  md5Checksum?: string;
   resourceKey?: string;
   sourceKind?: RootSource;
   source?: RootSource;

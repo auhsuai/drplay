@@ -208,7 +208,7 @@ describe("display filter evaluation (pure)", () => {
     expect(filteredFileIds("plays:>=3")).toEqual(["song.flac"]);
     expect(filteredFileIds("watched:true")).toEqual(["song.flac", "deep.flac"]);
     expect(filteredFileIds("recent:7")).toEqual(["song.flac"]);
-    // addedAt is unknown in this phase -> explicit date matches nothing.
+    // addedAt is unknown when Drive createdTime is absent -> explicit date matches nothing.
     expect(filteredFileIds("added:2026-01-01")).toEqual([]);
     // Explicit unknown values select files without metadata.
     expect(filteredFileIds("year:unknown")).toEqual([
@@ -216,6 +216,70 @@ describe("display filter evaluation (pure)", () => {
       "deep.flac",
       "onlyMp3.mp3",
     ]);
+  });
+
+  it("filters enriched codec/resolution/subtitle/added metadata symmetrically", () => {
+    const data = makeData();
+    const meta = data.metadata.get("song.flac");
+    if (meta !== undefined) {
+      meta.codec = "flac";
+      meta.videoWidth = 1920;
+      meta.videoHeight = 1080;
+      meta.hasSubtitle = true;
+    }
+    const files = FILES.map((f) =>
+      f.id === "song.flac"
+        ? { ...f, createdTime: "2024-06-07T00:00:00.000Z" }
+        : f,
+    );
+    const evaluateWith = (query: string) => {
+      const compiled = compileFilterInput(query, { language: "en" });
+      const evaluation = buildDisplayFilterEvaluation(
+        { ...data, files, metadata: data.metadata },
+        compiled,
+        { currentFolderId: "root", nowMs: NOW },
+      );
+      return files
+        .filter((f) => !f.isFolder)
+        .map(driveItemFromFile)
+        .filter(
+          (item) =>
+            filterDriveItemsByDisplayFilter([item], evaluation).length > 0,
+        )
+        .map((item) => item.id);
+    };
+    expect(evaluateWith("codec:flac")).toEqual(["song.flac"]);
+    expect(evaluateWith("resolution:1080p")).toEqual(["song.flac"]);
+    expect(evaluateWith("subtitle:true")).toEqual(["song.flac"]);
+    expect(evaluateWith("added:2024-06-07")).toEqual(["song.flac"]);
+    expect(evaluateWith("subtitle:unknown")).not.toContain("song.flac");
+  });
+
+  it("applies cached metadata to Telegram rows in the display filter", () => {
+    const data = makeData();
+    const nextMetadata = new Map(data.metadata);
+    nextMetadata.set("-100:1", {
+      title: "TG Cached",
+      artist: "TG Artist",
+      duration: 120,
+      durationEstimated: false,
+      codec: "flac",
+      bitrate: 960000,
+      bitDepth: 24,
+      sampleRate: 96000,
+      pictureData: null,
+      pictureDataFull: null,
+      v: 8,
+    });
+    const compiled = compileFilterInput("quality:hires codec:flac", {
+      language: "en",
+    });
+    const evaluation = buildDisplayFilterEvaluation(
+      { ...data, metadata: nextMetadata },
+      compiled,
+      { currentFolderId: "telegram--100", nowMs: NOW },
+    );
+    expect([...evaluation.matchedTelegramIds]).toEqual(["-100:1"]);
   });
 
   it("ignores invalid conditions while applying valid ones and exposes errors", () => {

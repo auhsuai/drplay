@@ -193,6 +193,46 @@ describe("display filter applied to Drive browsing", () => {
     });
   });
 
+  it("updates live when metadataCache gains enriched codec/subtitle fields", async () => {
+    await db.files.bulkPut([
+      makeFile("live.flac", "live.flac"),
+      makeFile("other.mp3", "other.mp3"),
+    ]);
+    const view = renderExplorer();
+    await waitFor(() => {
+      expect(ids(view)).toContain("live.flac");
+    });
+    act(() => {
+      writeDisplayFilterQuery("codec:flac");
+    });
+    await waitFor(() => {
+      expect(ids(view)).not.toContain("live.flac");
+    });
+    await db.metadataCache.put({
+      key: metadataRowKey("live.flac"),
+      entry: {
+        version: 2,
+        ts: Date.now(),
+        data: {
+          title: "Live",
+          artist: "Artist",
+          duration: 100,
+          durationEstimated: false,
+          pictureData: null,
+          pictureDataFull: null,
+          v: 8,
+          codec: "flac",
+          hasSubtitle: false,
+          enrichmentVersion: 1,
+        },
+      },
+    });
+    await waitFor(() => {
+      expect(ids(view)).toContain("live.flac");
+      expect(ids(view)).not.toContain("other.mp3");
+    });
+  });
+
   it("persists across a remount and keeps the session search query separate", async () => {
     await seedLibrary();
     writeDisplayFilterQuery("type:flac");

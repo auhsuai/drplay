@@ -209,6 +209,35 @@ describe("SongCard list columns", () => {
     expect(unknownDash?.className).toContain("text-gray-400");
   });
 
+  it("renders enriched codec/resolution/subtitle columns and metadata line fields", async () => {
+    mockedFetch.mockResolvedValue(
+      metadata({
+        artist: "Artist A",
+        codec: "hevc",
+        videoWidth: 1920,
+        videoHeight: 1080,
+        hasSubtitle: true,
+        duration: 125,
+      }),
+    );
+    const config = assignOptionalColumn(
+      configWithMetadata(["codec", "resolution", "subtitle"]),
+      0,
+      "codec",
+    );
+    const { container } = render(
+      <SongCard {...baseProps} item={makeItem()} columnsConfig={config} />,
+    );
+    const codecCell = container.querySelector(
+      '[data-column="codec"]',
+    ) as HTMLElement;
+    await waitFor(() => {
+      expect(codecCell.textContent).toBe("hevc");
+    });
+    const line = await screen.findByTestId("song-card-metadata-line");
+    expect(line.textContent).toBe("1920×1080 · drive.meta_yes");
+  });
+
   it("keeps search file path after the configured metadata line and folder subtitle on folders", async () => {
     const { rerender } = render(
       <SongCard
@@ -268,6 +297,54 @@ describe("SongCard list columns", () => {
       "drive.source_telegram",
     );
     expect(mockedFetch).not.toHaveBeenCalled();
+  });
+
+  it("Telegram rows show cached metadata in columns/metadata line without fetching", async () => {
+    const { metadataCache } = await import("../../../utils/metadata/cache");
+    metadataCache.set("-1001:42", {
+      title: "TG Cached",
+      artist: "TG Artist",
+      duration: 125,
+      durationEstimated: false,
+      pictureData: null,
+      pictureDataFull: null,
+      v: 8,
+      codec: "flac",
+      videoWidth: 1920,
+      videoHeight: 1080,
+      hasSubtitle: true,
+    });
+    try {
+      const telegramItem = makeItem({
+        id: "-1001:42",
+        title: "TG Song",
+        sourceKind: "telegram",
+        trackInfo: {
+          id: "-1001:42",
+          title: "TG Song",
+          artist: "TG Artist",
+          streamUrl: "",
+          source: "telegram",
+          originalName: "tg.mp3",
+          durationSecs: 125,
+        },
+      });
+      let config = configWithMetadata(["resolution", "subtitle"]);
+      config = assignOptionalColumn(config, 0, "codec");
+      const { container } = render(
+        <SongCard {...baseProps} item={telegramItem} columnsConfig={config} />,
+      );
+      await waitFor(() => {
+        expect(
+          container.querySelector('[data-column="codec"]')?.textContent,
+        ).toBe("flac");
+      });
+      const line = await screen.findByTestId("song-card-metadata-line");
+      expect(line.textContent).toBe("1920×1080 · drive.meta_yes");
+      expect(mockedFetch).not.toHaveBeenCalled();
+    } finally {
+      metadataCache.delete("-1001:42");
+    }
   });
 
   it("memo comparator re-renders when config changes", async () => {

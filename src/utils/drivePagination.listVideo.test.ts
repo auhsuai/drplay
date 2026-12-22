@@ -63,7 +63,7 @@ describe("listFolderVideoFiles", () => {
     // size + modifiedTime ARE the cache key; without them every file would look
     // version-less and a re-encode could never invalidate its own row.
     expect(url.searchParams.get("fields")).toBe(
-      "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
+      "nextPageToken,files(id,name,mimeType,size,createdTime,modifiedTime,md5Checksum)",
     );
     expect(url.searchParams.get("orderBy")).toBe("name");
     expect(driveFetchMock.mock.calls[0]?.[1]).toMatchObject({

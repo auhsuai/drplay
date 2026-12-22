@@ -7,6 +7,7 @@ import {
   deferMetadataFetch,
 } from "./player/metadataDefer";
 import { getTrackMetadata } from "../utils/metadata";
+import { identityFromFile } from "../utils/metadata/identity";
 import { subscribeMetadataFetchEnabled } from "../utils/metadata/settings";
 import { hasCachedRow, metadataCache } from "../utils/metadata/cache";
 import type { CachedMetadata, MetadataFetchPriority } from "../utils/metadata";
@@ -35,6 +36,8 @@ export interface TrackMetadataOptions {
   // property that does not declare it).
   token?: string | null | undefined;
   size?: number | undefined;
+  md5Checksum?: string | undefined;
+  modifiedTime?: string | undefined;
   originalName?: string | undefined;
   /** Guard flag: when false the effect does nothing (consumer-side guard, e.g. isFolder / missing token). */
   enabled?: boolean;
@@ -99,6 +102,8 @@ export function useTrackMetadata({
   fileId,
   token,
   size,
+  md5Checksum,
+  modifiedTime,
   originalName,
   enabled = true,
   debounceMs = 0,
@@ -196,15 +201,28 @@ export function useTrackMetadata({
 
     const fetchMetadata = async () => {
       try {
-        const metadata = await getTrackMetadata(
-          fileId,
-          token ?? undefined,
-          size,
-          originalName,
-          controller.signal,
-          forceNetwork,
-          priority,
-        );
+        const hasIdentity =
+          md5Checksum !== undefined || modifiedTime !== undefined;
+        const metadata = hasIdentity
+          ? await getTrackMetadata(
+              fileId,
+              token ?? undefined,
+              size,
+              originalName,
+              controller.signal,
+              forceNetwork,
+              priority,
+              identityFromFile({ size, md5Checksum, modifiedTime }),
+            )
+          : await getTrackMetadata(
+              fileId,
+              token ?? undefined,
+              size,
+              originalName,
+              controller.signal,
+              forceNetwork,
+              priority,
+            );
         if (!isMounted || controller.signal.aborted) return;
         // Fix G: the cover renders straight from a blob URL built with the
         // picture bytes metadata already parsed — full (≤2000px) bytes win
@@ -385,6 +403,8 @@ export function useTrackMetadata({
     fileId,
     token,
     size,
+    md5Checksum,
+    modifiedTime,
     originalName,
     debounceMs,
     deferUntilPlayback,

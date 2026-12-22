@@ -64,7 +64,9 @@ export function toUpsertableFileRow(
     // explicit undefined assignment is illegal for `parents?: readonly string[]`.
     ...(f.parents !== undefined ? { parents: f.parents } : {}),
     size: toSize(f.size),
+    ...(f.createdTime !== undefined ? { createdTime: f.createdTime } : {}),
     modifiedTime: f.modifiedTime,
+    ...(f.md5Checksum !== undefined ? { md5Checksum: f.md5Checksum } : {}),
     trashed: false,
     isFolder,
   };

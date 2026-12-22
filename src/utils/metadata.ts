@@ -8,7 +8,11 @@ export {
   UNKNOWN_ARTIST,
   V_PLACEHOLDER,
 } from "./metadata/constants";
-export type { CachedMetadata, MetadataFetchPriority } from "./metadata/types";
+export type {
+  CachedMetadata,
+  MetadataFetchPriority,
+  MetadataFileIdentity,
+} from "./metadata/types";
 export {
   cacheTrackMetadata,
   clearAllMetadataCache,

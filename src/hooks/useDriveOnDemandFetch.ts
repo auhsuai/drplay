@@ -135,7 +135,7 @@ export function useDriveOnDemandFetch({
           url.searchParams.set("q", q);
           url.searchParams.set(
             "fields",
-            "nextPageToken,files(id,name,mimeType,parents,size,modifiedTime,resourceKey,capabilities(canDownload,canEdit,canAddChildren,canDelete))",
+            "nextPageToken,files(id,name,mimeType,parents,size,createdTime,modifiedTime,md5Checksum,resourceKey,capabilities(canDownload,canEdit,canAddChildren,canDelete))",
           );
           url.searchParams.set("pageSize", String(DRIVE_PAGE_SIZE));
           if (pageToken) url.searchParams.set("pageToken", pageToken);
@@ -207,7 +207,13 @@ export function useDriveOnDemandFetch({
                   mimeType: f.mimeType,
                   ...(f.parents !== undefined ? { parents: f.parents } : {}),
                   size: f.size ? parseInt(f.size, 10) : undefined,
+                  ...(f.createdTime !== undefined
+                    ? { createdTime: f.createdTime }
+                    : {}),
                   modifiedTime: f.modifiedTime,
+                  ...(f.md5Checksum !== undefined
+                    ? { md5Checksum: f.md5Checksum }
+                    : {}),
                   trashed: false,
                   isFolder: f.mimeType === FOLDER_MIME,
                   userEmail: ownerEmail,

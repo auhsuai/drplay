@@ -82,7 +82,7 @@ describe("useDriveOnDemandFetch ? fetch skipping and listing persistence", () =>
       typeof firstCall === "string" ? firstCall : (firstCall?.url ?? ""),
     );
     expect(url.searchParams.get("fields")).toBe(
-      "nextPageToken,files(id,name,mimeType,parents,size,modifiedTime,resourceKey,capabilities(canDownload,canEdit,canAddChildren,canDelete))",
+      "nextPageToken,files(id,name,mimeType,parents,size,createdTime,modifiedTime,md5Checksum,resourceKey,capabilities(canDownload,canEdit,canAddChildren,canDelete))",
     );
   });
 

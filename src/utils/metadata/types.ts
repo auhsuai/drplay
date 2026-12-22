@@ -51,6 +51,13 @@ export type MetadataOutcome =
  */
 export type MetadataFetchPriority = "playback" | "viewport" | "background";
 
+/** File identity used to validate a cached metadata row across re-uploads. */
+export interface MetadataFileIdentity {
+  size?: number | undefined;
+  md5Checksum?: string | undefined;
+  modifiedTime?: string | undefined;
+}
+
 export interface CachedMetadata {
   title: string;
   artist: string;
@@ -89,6 +96,18 @@ export interface CachedMetadata {
   sampleRate?: number;
   bitDepth?: number;
   channels?: number;
+  /** Normalized codec token (e.g. mp3, aac, flac, h264, hevc). */
+  codec?: string;
+  /** Video track pixel dimensions when the container parser exposes them. */
+  videoWidth?: number;
+  videoHeight?: number;
+  /** Present only when the container reliably exposes subtitle tracks. */
+  hasSubtitle?: boolean;
+  /** File identity the row was parsed against (size/md5/modified fallback). */
+  md5Checksum?: string;
+  modifiedTime?: string;
+  /** Header-extraction schema version; old rows lack it and get re-enriched. */
+  enrichmentVersion?: number;
   // Non-faststart m4a (moov after mdat): the file cannot be streamed
   // progressively. Set by fetchPipeline when the box walk detects the
   // layout; usePlayer gates the first user play attempt (the immediately

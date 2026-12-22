@@ -154,6 +154,81 @@ describe("buildAvailableFilterValues", () => {
     );
   });
 
+  it("aggregates enriched codec/subtitle values from Drive and cached Telegram metadata", () => {
+    const files = [
+      file("f1", "Clip.mkv", { mimeType: "video/x-matroska" }),
+      file("f2", "Song.mp3"),
+    ];
+    const metadata = new Map([
+      [
+        "f1",
+        {
+          title: "Clip",
+          artist: "A",
+          duration: 120,
+          durationEstimated: false,
+          codec: "hevc",
+          videoWidth: 1920,
+          videoHeight: 1080,
+          hasSubtitle: true,
+          pictureData: null,
+          pictureDataFull: null,
+          v: 8,
+        },
+      ],
+      [
+        "-100:1",
+        {
+          title: "TG",
+          artist: "TG Artist",
+          duration: 30,
+          durationEstimated: false,
+          codec: "flac",
+          pictureData: null,
+          pictureDataFull: null,
+          v: 8,
+        },
+      ],
+    ]);
+    const telegramTracks: TelegramTrackRow[] = [
+      {
+        accountId: "account-a",
+        peerId: "-100",
+        messageId: 1,
+        title: "TG",
+        performer: "TG Artist",
+        durationSecs: 30,
+        fileName: "tg.flac",
+        fileSize: 100,
+        indexedAt: 1,
+      },
+    ];
+    const values = buildAvailableFilterValues({
+      accountId: "account-a",
+      files,
+      metadata,
+      telegramTracks,
+      playCounts: [],
+      rootFolders: [
+        { id: "root-a", name: "Music" },
+        { id: "telegram--100", name: "TG Root", source: "telegram" },
+      ],
+    });
+    expect(values.codec).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "hevc", count: 1 }),
+        expect.objectContaining({ value: "flac", count: 1 }),
+        expect.objectContaining({ value: "unknown", count: 1 }),
+      ]),
+    );
+    expect(values.subtitle).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "true", count: 1 }),
+        expect.objectContaining({ value: "unknown", count: 2 }),
+      ]),
+    );
+  });
+
   it("uses recent history for recent/unknown counts and leaves folders unknown for history", () => {
     const values = buildAvailableFilterValues({
       accountId: "account-a",

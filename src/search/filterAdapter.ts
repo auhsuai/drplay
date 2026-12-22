@@ -78,6 +78,7 @@ export function filterableItemFromDriveFile(
     isFolder: file.isFolder,
     source: context?.source ?? "google",
     ...(file.size !== undefined ? { size: file.size } : {}),
+    ...(file.createdTime !== undefined ? { addedAt: file.createdTime } : {}),
     ...(file.modifiedTime !== undefined
       ? { modifiedTime: file.modifiedTime, modifiedAt: file.modifiedTime }
       : {}),
@@ -133,6 +134,7 @@ export function filterableItemFromSearchDoc(
     source: context?.source ?? doc.source ?? doc.sourceKind ?? "google",
     ...scopeSpread(context),
     ...(doc.size !== undefined ? { size: doc.size } : {}),
+    ...(doc.createdTime !== undefined ? { addedAt: doc.createdTime } : {}),
     ...(doc.modifiedTime !== undefined
       ? { modifiedTime: doc.modifiedTime, modifiedAt: doc.modifiedTime }
       : {}),
@@ -142,6 +144,12 @@ export function filterableItemFromSearchDoc(
     ...(doc.bitrate !== undefined ? { bitrate: doc.bitrate } : {}),
     ...(doc.bitDepth !== undefined ? { bitDepth: doc.bitDepth } : {}),
     ...(doc.sampleRate !== undefined ? { sampleRate: doc.sampleRate } : {}),
+    ...(doc.codec !== undefined ? { codec: doc.codec } : {}),
+    ...(doc.videoWidth !== undefined ? { videoWidth: doc.videoWidth } : {}),
+    ...(doc.videoHeight !== undefined ? { videoHeight: doc.videoHeight } : {}),
+    ...(typeof doc.hasSubtitle === "boolean"
+      ? { hasSubtitle: doc.hasSubtitle }
+      : {}),
     ...(doc.year !== undefined ? { year: doc.year } : {}),
     ...(doc.genre !== undefined ? { genre: doc.genre } : {}),
     ...(doc.hasCover !== undefined ? { hasCover: doc.hasCover } : {}),
@@ -168,6 +176,7 @@ export function filterableItemFromSearchHit(
     source: context?.source ?? hit.source ?? hit.sourceKind ?? "google",
     ...scopeSpread(context),
     ...(hit.size !== undefined ? { size: hit.size } : {}),
+    ...(hit.createdTime !== undefined ? { addedAt: hit.createdTime } : {}),
     ...(hit.modifiedTime !== undefined
       ? { modifiedTime: hit.modifiedTime, modifiedAt: hit.modifiedTime }
       : {}),
@@ -229,6 +238,9 @@ export function filterableItemFromStoredFields(
     ...(storedNumber(stored, "size") !== undefined
       ? { size: storedNumber(stored, "size") }
       : {}),
+    ...(storedString(stored, "createdTime") !== undefined
+      ? { addedAt: storedString(stored, "createdTime") }
+      : {}),
     ...(storedString(stored, "modifiedTime") !== undefined
       ? {
           modifiedTime: storedString(stored, "modifiedTime"),
@@ -246,6 +258,18 @@ export function filterableItemFromStoredFields(
       : {}),
     ...(storedNumber(stored, "sampleRate") !== undefined
       ? { sampleRate: storedNumber(stored, "sampleRate") }
+      : {}),
+    ...(storedString(stored, "codec") !== undefined
+      ? { codec: storedString(stored, "codec") }
+      : {}),
+    ...(storedNumber(stored, "videoWidth") !== undefined
+      ? { videoWidth: storedNumber(stored, "videoWidth") }
+      : {}),
+    ...(storedNumber(stored, "videoHeight") !== undefined
+      ? { videoHeight: storedNumber(stored, "videoHeight") }
+      : {}),
+    ...(storedBoolean(stored, "hasSubtitle") !== undefined
+      ? { hasSubtitle: storedBoolean(stored, "hasSubtitle") }
       : {}),
     ...(storedString(stored, "album") !== undefined
       ? { album: storedString(stored, "album") }

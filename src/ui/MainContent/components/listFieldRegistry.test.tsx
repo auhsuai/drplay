@@ -74,6 +74,9 @@ describe("list field registry", () => {
         "bitrate",
         "samplerate",
         "bitdepth",
+        "codec",
+        "resolution",
+        "subtitle",
         "quality",
         "type",
         "source",
@@ -136,6 +139,10 @@ describe("list field registry", () => {
         bitrate: 3_200_000,
         sampleRate: 96_000,
         bitDepth: 24,
+        codec: "flac",
+        videoWidth: 1920,
+        videoHeight: 1080,
+        hasSubtitle: true,
       }),
       t,
     } satisfies ListFieldValueContext;
@@ -147,8 +154,26 @@ describe("list field registry", () => {
     expect(getListFieldValue("bitrate", ctx)).toBe("3.2 Mbps");
     expect(getListFieldValue("samplerate", ctx)).toBe("96 kHz");
     expect(getListFieldValue("bitdepth", ctx)).toBe("24-bit");
+    expect(getListFieldValue("codec", ctx)).toBe("flac");
+    expect(getListFieldValue("resolution", ctx)).toBe("1920×1080");
+    expect(getListFieldValue("subtitle", ctx)).toBe("drive.meta_yes");
     expect(getListFieldValue("quality", ctx)).toBe("FLAC Hi-Res");
     expect(getListFieldValue("type", ctx)).toBe("flac");
+  });
+
+  it("renders unknown enriched columns as undefined so UnknownValue shows a dim dash", () => {
+    expect(valueOf("codec")).toBeUndefined();
+    expect(valueOf("resolution")).toBeUndefined();
+    expect(valueOf("subtitle")).toBeUndefined();
+    // Loaded metadata without subtitle support stays unknown (not false).
+    expect(
+      valueOf("subtitle", { meta: meta({ loaded: true, codec: "aac" }) }),
+    ).toBeUndefined();
+    expect(
+      valueOf("subtitle", {
+        meta: meta({ loaded: true, hasSubtitle: false }),
+      }),
+    ).toBe("drive.meta_no");
   });
 
   it("uses legacy/track fallbacks and returns undefined for unknown values", () => {

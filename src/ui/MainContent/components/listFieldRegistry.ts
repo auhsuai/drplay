@@ -1,6 +1,9 @@
 import type { TFunction } from "i18next";
 import type { DriveItem } from "../../../types";
-import { LOSSLESS_EXTENSIONS } from "../../../search/filters/fields";
+import {
+  LOSSLESS_CODECS,
+  LOSSLESS_EXTENSIONS,
+} from "../../../search/filters/fields";
 import { formatDuration } from "../utils/formatDuration";
 import {
   formatModifiedDateValue,
@@ -30,6 +33,9 @@ export const LIST_FIELD_IDS = [
   "bitrate",
   "samplerate",
   "bitdepth",
+  "codec",
+  "resolution",
+  "subtitle",
   "type",
   "source",
   "modified",
@@ -54,6 +60,9 @@ export type ListFieldLabelKey =
   | "filters.fields.bitrate.label"
   | "filters.fields.samplerate.label"
   | "filters.fields.bitdepth.label"
+  | "filters.fields.codec.label"
+  | "filters.fields.resolution.label"
+  | "filters.fields.subtitle.label"
   | "filters.fields.quality.label"
   | "filters.fields.type.label"
   | "filters.fields.source.label"
@@ -71,6 +80,10 @@ export interface ListFieldValueMeta {
   bitrate?: number | undefined;
   sampleRate?: number | undefined;
   bitDepth?: number | undefined;
+  codec?: string | undefined;
+  videoWidth?: number | undefined;
+  videoHeight?: number | undefined;
+  hasSubtitle?: boolean | undefined;
 }
 
 export interface ListFieldHistory {
@@ -157,15 +170,23 @@ function qualityValue({
   meta,
 }: ListFieldValueContext): string | undefined {
   const ext = extensionOf(item);
-  if (ext === undefined) return undefined;
-  const upper = ext.toUpperCase();
-  const lossless = LOSSLESS_EXTENSIONS.includes(ext);
+  const codec = meta.loaded ? nonEmpty(meta.codec)?.toLowerCase() : undefined;
+  const label =
+    ext !== undefined
+      ? ext.toUpperCase()
+      : codec !== undefined
+        ? codec.toUpperCase()
+        : undefined;
+  if (label === undefined) return undefined;
+  const lossless =
+    (ext !== undefined && LOSSLESS_EXTENSIONS.includes(ext)) ||
+    (codec !== undefined && LOSSLESS_CODECS.includes(codec));
   const hires =
     lossless &&
     meta.loaded &&
     ((positiveFinite(meta.bitDepth) ?? 0) > 16 ||
       (positiveFinite(meta.sampleRate) ?? 0) > 48000);
-  return hires ? `${upper} Hi-Res` : upper;
+  return hires ? `${label} Hi-Res` : label;
 }
 
 function sourceValue({ item, t }: ListFieldValueContext): string | undefined {
@@ -259,6 +280,21 @@ export const LIST_FIELD_DEFS: readonly ListFieldDef[] = [
       return depth === undefined ? undefined : `${String(depth)}-bit`;
     },
   ),
+  textField("codec", "filters.fields.codec.label", ({ meta }) =>
+    meta.loaded ? nonEmpty(meta.codec) : undefined,
+  ),
+  textField("resolution", "filters.fields.resolution.label", ({ meta }) => {
+    if (!meta.loaded) return undefined;
+    const width = positiveFinite(meta.videoWidth);
+    const height = positiveFinite(meta.videoHeight);
+    return width === undefined || height === undefined
+      ? undefined
+      : `${String(width)}×${String(height)}`;
+  }),
+  textField("subtitle", "filters.fields.subtitle.label", ({ meta, t }) => {
+    if (!meta.loaded || typeof meta.hasSubtitle !== "boolean") return undefined;
+    return t(meta.hasSubtitle ? "drive.meta_yes" : "drive.meta_no");
+  }),
   textField("type", "filters.fields.type.label", typeValue),
   textField("source", "filters.fields.source.label", sourceValue),
   {

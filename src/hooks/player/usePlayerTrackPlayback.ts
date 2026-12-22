@@ -4,6 +4,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { Track } from "../../types";
 import { recordPlay } from "../../utils/history";
 import { getTrackMetadata, metadataCache } from "../../utils/metadata";
+import { identityFromFile } from "../../utils/metadata/identity";
 import { getValidToken } from "../../utils/apiClient";
 import {
   getPrefetchedStreamUrl,
@@ -433,6 +434,7 @@ export function usePlayerTrackPlayback(
                   // B5: the just-committed track is the playback path — its
                   // range ops must not queue behind grid cards.
                   "playback",
+                  identityFromFile(targetTrack),
                 );
                 if (metadata.duration && !signal.aborted) {
                   setCurrentTrack((prev) =>

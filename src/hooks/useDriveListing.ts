@@ -456,7 +456,13 @@ export function useDriveListing({
         title,
         isFolder: file.isFolder,
         size: file.size,
+        ...(file.createdTime !== undefined
+          ? { createdTime: file.createdTime }
+          : {}),
         modifiedTime: file.modifiedTime,
+        ...(file.md5Checksum !== undefined
+          ? { md5Checksum: file.md5Checksum }
+          : {}),
         // Same top-level parent contract as the search mapper: here it always
         // equals the listed folder, so navigation treats it as a drill-down.
         parentId: file.parentId,
@@ -478,6 +484,12 @@ export function useDriveListing({
               // chapter cache invalidate on a re-encode that keeps the size —
               // no second fetch, no second source of truth.
               modifiedTime: file.modifiedTime,
+              ...(file.createdTime !== undefined
+                ? { createdTime: file.createdTime }
+                : {}),
+              ...(file.md5Checksum !== undefined
+                ? { md5Checksum: file.md5Checksum }
+                : {}),
               originalName: file.name,
               ...(resourceKey !== undefined ? { resourceKey } : {}),
               parentId: file.parentId,

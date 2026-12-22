@@ -15,7 +15,9 @@ export function makeFile(
     mimeType?: string;
     parentId?: string;
     size?: number;
+    createdTime?: string;
     modifiedTime?: string;
+    md5Checksum?: string;
   } = {},
 ): DriveFile {
   return {
@@ -26,7 +28,9 @@ export function makeFile(
     trashed: false,
     isFolder: opts.isFolder ?? false,
     size: opts.size,
+    createdTime: opts.createdTime,
     modifiedTime: opts.modifiedTime,
+    md5Checksum: opts.md5Checksum,
     userEmail: "default", // compound PK part (schema v10)
   };
 }

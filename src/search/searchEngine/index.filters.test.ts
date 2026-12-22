@@ -209,6 +209,81 @@ describe("searchEngine structured filters", () => {
     ).toEqual(["mp3"]);
   });
 
+  it("filters enriched codec/resolution/subtitle/added fields on Drive and Telegram symmetrically", () => {
+    const videoMeta = makeMeta({
+      codec: "hevc",
+      videoWidth: 1920,
+      videoHeight: 1080,
+      hasSubtitle: true,
+    });
+    const telegramMeta = makeMeta({
+      codec: "flac",
+      bitDepth: 24,
+      sampleRate: 96000,
+    });
+    const telegramRows: TelegramTrackRow[] = [
+      {
+        accountId: DEFAULT_OWNER,
+        peerId: "-200",
+        messageId: 9,
+        title: "TG Song",
+        performer: "TG Artist",
+        durationSecs: 60,
+        fileName: "tg.flac",
+        fileSize: 100,
+        indexedAt: 1,
+      },
+    ];
+    const index = buildSearchIndex(
+      [
+        makeFile("clip", "Clip.mkv", {
+          createdTime: "2024-05-06T00:00:00.000Z",
+          mimeType: "video/x-matroska",
+        }),
+        makeFile("plain", "Plain.mp3", {
+          createdTime: "2024-05-07T00:00:00.000Z",
+        }),
+      ],
+      loadRealMetadata(
+        [metaRow("clip", videoMeta), metaRow("-200:9", telegramMeta)],
+        DEFAULT_OWNER,
+      ),
+      telegramRows,
+      { playCounts: [], recentTracks: [] },
+    );
+    const scope: SearchQueryScope = {
+      mode: "global",
+      rootIds: ["root", "telegram--200"],
+      filterLanguage: "en",
+      rootNames: { root: "My Drive", "telegram--200": "TG Root" },
+      rootSources: { root: "google", "telegram--200": "telegram" },
+    };
+    expect(queryIndex(index, "codec:hevc", 10, scope).map((h) => h.id)).toEqual(
+      ["clip"],
+    );
+    expect(
+      queryIndex(index, "resolution:1080p", 10, scope).map((h) => h.id),
+    ).toEqual(["clip"]);
+    expect(
+      queryIndex(index, "subtitle:true", 10, scope).map((h) => h.id),
+    ).toEqual(["clip"]);
+    expect(
+      queryIndex(index, "added:2024-05-06", 10, scope).map((h) => h.id),
+    ).toEqual(["clip"]);
+    expect(queryIndex(index, "codec:flac", 10, scope).map((h) => h.id)).toEqual(
+      ["-200:9"],
+    );
+    expect(
+      queryIndex(index, "quality:hires", 10, scope).map((h) => h.id),
+    ).toEqual(["-200:9"]);
+    // Unknown remains selectable instead of silently dropped from results.
+    expect(
+      queryIndex(index, "subtitle:unknown", 10, scope)
+        .map((h) => h.id)
+        .sort(),
+    ).toEqual(["-200:9", "plain"].sort());
+  });
+
   it("leaves unavailable metadata unknown instead of defaulting to false", () => {
     const index = buildSearchIndex([makeFile("a", "A.mp3")], new Map());
     expect(

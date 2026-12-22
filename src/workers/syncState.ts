@@ -20,7 +20,8 @@ export const DRIVE_CHANGES_URL = `${DRIVE_SYNC_URL}/changes`;
 export const DRIVE_START_PAGE_TOKEN_URL = `${DRIVE_CHANGES_URL}/startPageToken`;
 
 // File projection shared by the files-list and changes fields parameters.
-export const FILES_FIELDS = "id,name,mimeType,parents,size,modifiedTime";
+export const FILES_FIELDS =
+  "id,name,mimeType,parents,size,createdTime,modifiedTime,md5Checksum";
 
 // Bearer token recorded per wire frame ("sync"/"token" messages). Read at
 // fetch time by every fetch/refetch below, so a mid-run rotation (pushToken)

@@ -359,8 +359,12 @@ export function queryIndexWithStats(
         mimeType: typeof stored?.mimeType === "string" ? stored.mimeType : "",
       };
       if (typeof stored?.size === "number") hit.size = stored.size;
+      if (typeof stored?.createdTime === "string")
+        hit.createdTime = stored.createdTime;
       if (typeof stored?.modifiedTime === "string")
         hit.modifiedTime = stored.modifiedTime;
+      if (typeof stored?.md5Checksum === "string")
+        hit.md5Checksum = stored.md5Checksum;
       if (typeof stored?.resourceKey === "string")
         hit.resourceKey = stored.resourceKey;
       if (sourceKind !== undefined) hit.sourceKind = sourceKind;

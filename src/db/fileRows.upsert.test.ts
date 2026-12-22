@@ -113,6 +113,31 @@ describe("upsertFileRows", () => {
     expect(row?.parentId).toBe("folder-X");
   });
 
+  it("persists createdTime/md5Checksum and preserves stored values when a later sync omits them", async () => {
+    await upsertFileRows(
+      [
+        makeRow({
+          id: "meta-id",
+          parents: ["folder-X"],
+          createdTime: "2024-01-01T00:00:00.000Z",
+          md5Checksum: "ABC123",
+        }),
+      ],
+      "user@example.com",
+    );
+    const first = await db.files.get(["user@example.com", "meta-id"]);
+    expect(first?.createdTime).toBe("2024-01-01T00:00:00.000Z");
+    expect(first?.md5Checksum).toBe("ABC123");
+
+    await upsertFileRows(
+      [makeRow({ id: "meta-id", parents: ["folder-X"] })],
+      "user@example.com",
+    );
+    const second = await db.files.get(["user@example.com", "meta-id"]);
+    expect(second?.createdTime).toBe("2024-01-01T00:00:00.000Z");
+    expect(second?.md5Checksum).toBe("ABC123");
+  });
+
   it("skips parentless rows entirely and reports ONE summary warning per call", async () => {
     mockedCaptureError.mockClear();
 

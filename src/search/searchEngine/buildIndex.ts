@@ -83,6 +83,76 @@ function hasCoverBytes(value: Uint8Array | null | undefined): boolean {
   return value instanceof Uint8Array && value.byteLength > 0;
 }
 
+function applyMetadataFields(
+  doc: SearchDoc,
+  meta: CachedMetadata | undefined,
+): void {
+  if (meta === undefined) return;
+  doc.title = meta.title;
+  doc.artist = meta.artist;
+  const album = meta.album?.trim();
+  if (album !== undefined && album !== "") doc.album = album;
+  const genre = meta.genre?.trim();
+  if (genre !== undefined && genre !== "") doc.genre = genre;
+  if (
+    typeof meta.year === "number" &&
+    Number.isFinite(meta.year) &&
+    meta.year > 0
+  ) {
+    doc.year = meta.year;
+  }
+  if (
+    typeof meta.duration === "number" &&
+    Number.isFinite(meta.duration) &&
+    meta.duration > 0
+  ) {
+    doc.durationSecs = meta.duration;
+  }
+  // music-metadata reports bits per second; filter bitrate unit is kbps.
+  if (
+    typeof meta.bitrate === "number" &&
+    Number.isFinite(meta.bitrate) &&
+    meta.bitrate > 0
+  ) {
+    doc.bitrate = Math.round(meta.bitrate / 1000);
+  }
+  if (
+    typeof meta.bitDepth === "number" &&
+    Number.isFinite(meta.bitDepth) &&
+    meta.bitDepth > 0
+  ) {
+    doc.bitDepth = meta.bitDepth;
+  }
+  if (
+    typeof meta.sampleRate === "number" &&
+    Number.isFinite(meta.sampleRate) &&
+    meta.sampleRate > 0
+  ) {
+    doc.sampleRate = meta.sampleRate;
+  }
+  const codec = meta.codec?.trim();
+  if (codec !== undefined && codec !== "") doc.codec = codec;
+  if (
+    typeof meta.videoWidth === "number" &&
+    Number.isFinite(meta.videoWidth) &&
+    meta.videoWidth > 0
+  ) {
+    doc.videoWidth = meta.videoWidth;
+  }
+  if (
+    typeof meta.videoHeight === "number" &&
+    Number.isFinite(meta.videoHeight) &&
+    meta.videoHeight > 0
+  ) {
+    doc.videoHeight = meta.videoHeight;
+  }
+  if (typeof meta.hasSubtitle === "boolean") {
+    doc.hasSubtitle = meta.hasSubtitle;
+  }
+  doc.hasCover =
+    hasCoverBytes(meta.pictureData) || hasCoverBytes(meta.pictureDataFull);
+}
+
 function applyHistory(
   doc: SearchDoc,
   maps: HistoryMaps,
@@ -123,7 +193,9 @@ export function buildSearchIndex(
       "parentId",
       "mimeType",
       "size",
+      "createdTime",
       "modifiedTime",
+      "md5Checksum",
       "title",
       "artist",
       "hitId",
@@ -142,6 +214,10 @@ export function buildSearchIndex(
       "bitrate",
       "bitDepth",
       "sampleRate",
+      "codec",
+      "videoWidth",
+      "videoHeight",
+      "hasSubtitle",
       "hasCover",
       "playCount",
       "lastPlayedAt",
@@ -169,59 +245,14 @@ export function buildSearchIndex(
     };
     // exactOptionalPropertyTypes: only write optional fields when defined.
     if (f.size !== undefined) doc.size = f.size;
+    if (f.createdTime !== undefined) doc.createdTime = f.createdTime;
     if (f.modifiedTime !== undefined) doc.modifiedTime = f.modifiedTime;
+    if (f.md5Checksum !== undefined) doc.md5Checksum = f.md5Checksum;
     if (f.resourceKey !== undefined) doc.resourceKey = f.resourceKey;
     // title/artist come ONLY from real metadata and only for files — folders
     // are never decorated, even if a stray metadata row exists for them.
     if (!f.isFolder) {
-      const meta = realMetadata.get(f.id);
-      if (meta) {
-        doc.title = meta.title;
-        doc.artist = meta.artist;
-        const album = meta.album?.trim();
-        if (album !== undefined && album !== "") doc.album = album;
-        const genre = meta.genre?.trim();
-        if (genre !== undefined && genre !== "") doc.genre = genre;
-        if (
-          typeof meta.year === "number" &&
-          Number.isFinite(meta.year) &&
-          meta.year > 0
-        ) {
-          doc.year = meta.year;
-        }
-        if (
-          typeof meta.duration === "number" &&
-          Number.isFinite(meta.duration) &&
-          meta.duration > 0
-        ) {
-          doc.durationSecs = meta.duration;
-        }
-        // music-metadata reports bits per second; filter bitrate unit is kbps.
-        if (
-          typeof meta.bitrate === "number" &&
-          Number.isFinite(meta.bitrate) &&
-          meta.bitrate > 0
-        ) {
-          doc.bitrate = Math.round(meta.bitrate / 1000);
-        }
-        if (
-          typeof meta.bitDepth === "number" &&
-          Number.isFinite(meta.bitDepth) &&
-          meta.bitDepth > 0
-        ) {
-          doc.bitDepth = meta.bitDepth;
-        }
-        if (
-          typeof meta.sampleRate === "number" &&
-          Number.isFinite(meta.sampleRate) &&
-          meta.sampleRate > 0
-        ) {
-          doc.sampleRate = meta.sampleRate;
-        }
-        doc.hasCover =
-          hasCoverBytes(meta.pictureData) ||
-          hasCoverBytes(meta.pictureDataFull);
-      }
+      applyMetadataFields(doc, realMetadata.get(f.id));
       if (historyMaps !== null) {
         applyHistory(doc, historyMaps, f.id, false);
       }
@@ -261,6 +292,7 @@ export function buildSearchIndex(
     if (display.size !== undefined) doc.size = display.size;
     if (display.modifiedTime !== undefined)
       doc.modifiedTime = display.modifiedTime;
+    applyMetadataFields(doc, realMetadata.get(display.id));
     if (historyMaps !== null) {
       applyHistory(doc, historyMaps, display.id, true);
     }

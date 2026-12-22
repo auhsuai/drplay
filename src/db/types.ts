@@ -7,7 +7,11 @@ export interface DriveFile {
   mimeType: string;
   parentId: string; // The primary parent ID
   size?: number | undefined;
+  /** Drive creation time (feeds the `added:` filter). Optional, unindexed. */
+  createdTime?: string | undefined;
   modifiedTime?: string | undefined;
+  /** Drive md5 checksum when available (metadata cache identity). */
+  md5Checksum?: string | undefined;
   trashed: boolean;
   isFolder: boolean;
   metadata?: unknown; // For future ID3 tag caching

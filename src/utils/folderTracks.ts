@@ -118,6 +118,12 @@ export async function collectFolderTracks(
         // serving the previous file's ranges. Absent stays legal (the field is
         // optional), and the cache collapses that onto its single "unknown" key.
         modifiedTime: entry.modifiedTime,
+        ...(entry.createdTime !== undefined
+          ? { createdTime: entry.createdTime }
+          : {}),
+        ...(entry.md5Checksum !== undefined
+          ? { md5Checksum: entry.md5Checksum }
+          : {}),
         originalName: entry.name,
         ...(entry.resourceKey !== undefined && entry.resourceKey.trim() !== ""
           ? { resourceKey: entry.resourceKey.trim() }

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { RefObject } from "react";
 import type { DriveItem } from "../../../types";
 import type { CachedMetadata } from "../../../utils/metadata";
@@ -7,6 +7,8 @@ import {
   useTrackMetadata,
   TRACK_METADATA_DEBOUNCE_MS,
 } from "../../../hooks/useTrackMetadata";
+import { getMemCacheEntry } from "../../../utils/metadata/cache";
+import { readCachedEntry } from "../../../utils/metadata/parse";
 import { isTelegramDriveItem } from "../../../utils/telegram";
 
 const SONG_CARD_MODULE = "SongCard";
@@ -33,7 +35,58 @@ export type SongCardMeta = {
   bitrate?: number | undefined;
   sampleRate?: number | undefined;
   bitDepth?: number | undefined;
+  codec?: string | undefined;
+  videoWidth?: number | undefined;
+  videoHeight?: number | undefined;
+  hasSubtitle?: boolean | undefined;
 };
+
+function buildSongCardMeta(metadata: CachedMetadata): SongCardMeta {
+  // A placeholder is an entry at/past V_PLACEHOLDER (v:9); every real parse
+  // carries v:8. Legacy/partial fixtures without a `v` are treated as real
+  // (the previous behavior), since only the placeholder marker means "this is
+  // not usable metadata".
+  const isPlaceholder =
+    typeof metadata.v === "number" && metadata.v >= V_PLACEHOLDER;
+  const real = !isPlaceholder;
+  return {
+    artist: metadata.artist || null,
+    duration: metadata.duration || 0,
+    durationEstimated: metadata.durationEstimated,
+    loaded: real,
+    outcome: metadata.outcome,
+    album: real ? metadata.album : undefined,
+    genre: real ? metadata.genre : undefined,
+    year: real ? metadata.year : undefined,
+    bitrate: real ? metadata.bitrate : undefined,
+    sampleRate: real ? metadata.sampleRate : undefined,
+    bitDepth: real ? metadata.bitDepth : undefined,
+    codec: real ? metadata.codec : undefined,
+    videoWidth: real ? metadata.videoWidth : undefined,
+    videoHeight: real ? metadata.videoHeight : undefined,
+    hasSubtitle: real ? metadata.hasSubtitle : undefined,
+  };
+}
+
+function sameSongCardMeta(a: SongCardMeta, b: SongCardMeta): boolean {
+  return (
+    a.artist === b.artist &&
+    a.duration === b.duration &&
+    a.durationEstimated === b.durationEstimated &&
+    a.loaded === b.loaded &&
+    a.outcome === b.outcome &&
+    a.album === b.album &&
+    a.genre === b.genre &&
+    a.year === b.year &&
+    a.bitrate === b.bitrate &&
+    a.sampleRate === b.sampleRate &&
+    a.bitDepth === b.bitDepth &&
+    a.codec === b.codec &&
+    a.videoWidth === b.videoWidth &&
+    a.videoHeight === b.videoHeight &&
+    a.hasSubtitle === b.hasSubtitle
+  );
+}
 
 /**
  * SongCard-specific adapter over the shared useTrackMetadata lifecycle:
@@ -66,44 +119,8 @@ export function useSongCardMetadata({
 
   const onMetadata = useCallback(
     (metadata: CachedMetadata) => {
-      // A placeholder is an entry at/past V_PLACEHOLDER (v:9); every real
-      // parse carries v:8. Legacy/partial fixtures without a `v` are treated
-      // as real (the previous behavior), since only the placeholder marker
-      // means "this is not usable metadata".
-      const isPlaceholder =
-        typeof metadata.v === "number" && metadata.v >= V_PLACEHOLDER;
-      const real = !isPlaceholder;
-      const newMeta: SongCardMeta = {
-        artist: metadata.artist || null,
-        duration: metadata.duration || 0,
-        durationEstimated: metadata.durationEstimated,
-        loaded: real,
-        outcome: metadata.outcome,
-        album: real ? metadata.album : undefined,
-        genre: real ? metadata.genre : undefined,
-        year: real ? metadata.year : undefined,
-        bitrate: real ? metadata.bitrate : undefined,
-        sampleRate: real ? metadata.sampleRate : undefined,
-        bitDepth: real ? metadata.bitDepth : undefined,
-      };
-      setMeta((prev) => {
-        if (
-          newMeta.artist === prev.artist &&
-          newMeta.duration === prev.duration &&
-          newMeta.durationEstimated === prev.durationEstimated &&
-          newMeta.loaded === prev.loaded &&
-          newMeta.outcome === prev.outcome &&
-          newMeta.album === prev.album &&
-          newMeta.genre === prev.genre &&
-          newMeta.year === prev.year &&
-          newMeta.bitrate === prev.bitrate &&
-          newMeta.sampleRate === prev.sampleRate &&
-          newMeta.bitDepth === prev.bitDepth
-        ) {
-          return prev;
-        }
-        return newMeta;
-      });
+      const newMeta = buildSongCardMeta(metadata);
+      setMeta((prev) => (sameSongCardMeta(prev, newMeta) ? prev : newMeta));
     },
     // Deliberately no [item.title]: nothing in this hook reads the title
     // anymore, and SongCard's display name comes from the listing item.
@@ -121,18 +138,50 @@ export function useSongCardMetadata({
     [item.id],
   );
 
+  const isTelegram = isTelegramDriveItem(item);
   const { coverUrl, setCoverUrl, retry } = useTrackMetadata({
     fileId: item.id,
     token,
     size: item.trackInfo?.size,
+    md5Checksum: item.trackInfo?.md5Checksum,
+    modifiedTime: item.trackInfo?.modifiedTime ?? item.modifiedTime,
     originalName: item.trackInfo?.originalName,
-    // Telegram tracks have no Drive metadata path.
-    enabled: !item.isFolder && !!token && !isTelegramDriveItem(item),
+    // Telegram tracks have no Drive metadata fetch path; cached metadata is
+    // read below (cache-only, no network) so columns/metadata line stay
+    // symmetric with search/display filters when a row exists.
+    enabled: !item.isFolder && !!token && !isTelegram,
     debounceMs: TRACK_METADATA_DEBOUNCE_MS,
     imgRef,
     onMetadata,
     onError,
   });
+
+  useEffect(() => {
+    if (!isTelegram || item.isFolder) return;
+    let cancelled = false;
+    const apply = (metadata: CachedMetadata | undefined): void => {
+      if (metadata === undefined || cancelled) return;
+      const newMeta = buildSongCardMeta(metadata);
+      setMeta((prev) => (sameSongCardMeta(prev, newMeta) ? prev : newMeta));
+    };
+    const mem = getMemCacheEntry(item.id, item.trackInfo?.size);
+    if (mem !== undefined) {
+      apply(mem);
+      return;
+    }
+    if (typeof indexedDB === "undefined") return;
+    void readCachedEntry(item.id, false, item.trackInfo?.size).then(
+      (lookup) => {
+        if (lookup !== null) apply(lookup.entry);
+      },
+      () => {
+        // readCachedEntry degrades to a miss internally; nothing to surface.
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [isTelegram, item.id, item.isFolder, item.trackInfo?.size]);
 
   const clearCover = useCallback(() => {
     setCoverUrl(null);

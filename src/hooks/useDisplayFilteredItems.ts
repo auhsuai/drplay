@@ -240,6 +240,12 @@ function trackToDriveItem(track: Track): DriveItem {
     title: track.title,
     isFolder: false,
     ...(track.size !== undefined ? { size: track.size } : {}),
+    ...(track.createdTime !== undefined
+      ? { createdTime: track.createdTime }
+      : {}),
+    ...(track.md5Checksum !== undefined
+      ? { md5Checksum: track.md5Checksum }
+      : {}),
     ...(track.modifiedTime !== undefined
       ? { modifiedTime: track.modifiedTime }
       : {}),

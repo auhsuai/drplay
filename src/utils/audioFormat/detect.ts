@@ -1,5 +1,5 @@
 export type AudioFormat =
-  "mp3" | "flac" | "ogg" | "opus" | "m4a" | "wav" | "aac" | "unknown";
+  "mp3" | "flac" | "ogg" | "opus" | "m4a" | "wav" | "aac" | "mkv" | "unknown";
 
 // Canonical extension (no leading dot) -> MIME map, mirroring every entry in
 // audioQuery.PLAYABLE_AUDIO_EXTENSIONS. public/sw.js carries an independent
@@ -29,6 +29,7 @@ export const AUDIO_EXTENSION_TO_MIME = {
 const FLAC_MAGIC = 0x664c6143; // 'fLaC'
 const OGG_MAGIC = 0x4f676753; // 'OggS'
 const RIFF_MAGIC = 0x52494646; // 'RIFF'
+const EBML_MAGIC = 0x1a45dfa3; // EBML header (Matroska/WebM)
 const OGG_HEADER_LEN = 27;
 const OGG_PAGE1_MARKER_SCAN = 96;
 
@@ -95,6 +96,7 @@ export function detectFormat(head: Uint8Array, fileName?: string): AudioFormat {
     return "mp3";
   }
   if (u32 === FLAC_MAGIC) return "flac";
+  if (u32 === EBML_MAGIC) return "mkv";
   if (u32 === OGG_MAGIC) {
     const codec = oggPageOneCodec(head, 0);
     // Generic OggS with no identifiable codec marker: fall back to the

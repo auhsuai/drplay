@@ -16,6 +16,7 @@ import { SyncRestorePrompt } from "../ui/SyncRestorePrompt";
 import type { TabKey } from "../types";
 import type { useAppBootstrap } from "./useAppBootstrap";
 import type { useAppPlayerSurface } from "./useAppPlayerSurface";
+import { useBackgroundMetadataEnrichment } from "../hooks/useBackgroundMetadataEnrichment";
 
 export interface AppShellProps {
   app: ReturnType<typeof useAppBootstrap>;
@@ -97,6 +98,17 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
     videoMenu,
     stableOpenVideoMenuAtPoint,
   } = player;
+
+  // Phase 8: low-priority background header enrichment for library files that
+  // are missing/stale metadata. Mounted at app level so it is independent of
+  // the active tab; it never blocks playback or visible-card fetches.
+  // Phase 8: low-priority background header enrichment for library files that
+  // are missing/stale metadata. Mounted at app level so it is independent of
+  // the active tab; it never blocks playback or visible-card fetches.
+  useBackgroundMetadataEnrichment({
+    token: accessToken,
+    enabled: isLoggedIn && isAuthHydrated,
+  });
 
   return (
     // drplay-host-clear (S4): while the video host is visible this root's

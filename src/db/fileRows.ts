@@ -104,7 +104,13 @@ export async function upsertFileRowsInTransaction(
       mimeType: row.mimeType,
       parentId,
       size: row.size,
+      ...(row.createdTime !== undefined
+        ? { createdTime: row.createdTime }
+        : {}),
       modifiedTime: row.modifiedTime,
+      ...(row.md5Checksum !== undefined
+        ? { md5Checksum: row.md5Checksum }
+        : {}),
       trashed: row.trashed,
       isFolder: row.isFolder,
       metadata: row.metadata,
@@ -143,6 +149,8 @@ export async function upsertFileRowsInTransaction(
       row.capabilities = existing?.capabilities;
     }
     if (row.resourceKey === undefined) row.resourceKey = existing?.resourceKey;
+    if (row.createdTime === undefined) row.createdTime = existing?.createdTime;
+    if (row.md5Checksum === undefined) row.md5Checksum = existing?.md5Checksum;
   });
 
   await db.files.bulkPut(ownedRows);

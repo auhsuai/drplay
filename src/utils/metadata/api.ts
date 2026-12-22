@@ -3,7 +3,11 @@ import { raceWithAbortSignal } from "../apiClientShared";
 import { getMemCacheEntry, mergeFullPicture } from "./cache";
 import { INFLIGHT_TIMEOUT, META_MODULE } from "./constants";
 import { getTrackMetadataImpl } from "./fetchPipeline";
-import type { CachedMetadata, MetadataFetchPriority } from "./types";
+import type {
+  CachedMetadata,
+  MetadataFetchPriority,
+  MetadataFileIdentity,
+} from "./types";
 
 // In-flight dedupe entry. The shared work is bound to the entry's OWN
 // AbortController — never to a caller's signal: one consumer unmounting must
@@ -26,8 +30,13 @@ const inflightMetadata = new Map<string, InflightEntry>();
 // fileId (fetchPipeline — A2 removed the pin and made the mem read
 // size-aware), so every later caller — real size included — was served that
 // placeholder until a clear/forceNetwork. Same args still dedupe.
-function inflightKey(fileId: string, size?: number, name?: string): string {
-  return `${fileId}|${String(size ?? 0)}|${name ?? ""}`;
+function inflightKey(
+  fileId: string,
+  size?: number,
+  name?: string,
+  identity?: MetadataFileIdentity,
+): string {
+  return `${fileId}|${String(size ?? 0)}|${name ?? ""}|${identity?.md5Checksum ?? ""}|${identity?.modifiedTime ?? ""}`;
 }
 
 // Keys whose persisted row was STALE and whose background revalidation is
@@ -49,8 +58,9 @@ function scheduleStaleRevalidate(
   token: string | undefined,
   size: number | undefined,
   name: string | undefined,
+  identity: MetadataFileIdentity | undefined,
 ): void {
-  const key = inflightKey(fileId, size, name);
+  const key = inflightKey(fileId, size, name, identity);
   if (staleRevalidating.has(key)) return;
   staleRevalidating.add(key);
   // B5: nobody is waiting on a revalidation of an entry the caller already
@@ -63,6 +73,7 @@ function scheduleStaleRevalidate(
     undefined,
     true,
     "background",
+    identity,
   ).then(
     () => {
       staleRevalidating.delete(key);
@@ -95,6 +106,7 @@ export async function getTrackMetadata(
    * work nobody waits on. Order only — cache/cooldown rules are unchanged.
    */
   priority: MetadataFetchPriority = "viewport",
+  identity?: MetadataFileIdentity,
 ): Promise<CachedMetadata> {
   if (!forceNetwork) {
     // fileId with no cached entry is undefined at runtime — guard it.
@@ -102,11 +114,11 @@ export async function getTrackMetadata(
     // a caller that knows the real size is never served another version's tags
     // (re-upload under the same id). Unknown size (undefined/0) still reads
     // whatever is cached.
-    const cached = getMemCacheEntry(fileId, size);
+    const cached = getMemCacheEntry(fileId, size, identity);
     if (cached) return mergeFullPicture(fileId, cached);
   }
 
-  const key = inflightKey(fileId, size, name);
+  const key = inflightKey(fileId, size, name, identity);
 
   if (!forceNetwork) {
     const existing = inflightMetadata.get(key);
@@ -143,9 +155,10 @@ export async function getTrackMetadata(
       if (inflightMetadata.has(key) && inflightMetadata.get(key) !== owner) {
         return;
       }
-      scheduleStaleRevalidate(fileId, token, size, name);
+      scheduleStaleRevalidate(fileId, token, size, name, identity);
     },
     priority,
+    identity,
   );
   const entry: InflightEntry = { promise, controller, refs: 1 };
   owner = entry;

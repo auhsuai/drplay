@@ -7,8 +7,9 @@ import {
 } from "./cache";
 import { metadataRowKey } from "./cacheKeys";
 import { METADATA_CACHE_TTL_MS } from "./constants";
+import { isCacheIdentityMatch } from "./identity";
 import { logMetaWarn } from "./pipelineHelpers";
-import type { CachedMetadata } from "./types";
+import type { CachedMetadata, MetadataFileIdentity } from "./types";
 
 /**
  * Result of a persisted-cache lookup.
@@ -48,6 +49,7 @@ export async function readCachedEntry(
   fileId: string,
   forceNetwork: boolean,
   size?: number,
+  identity?: MetadataFileIdentity,
 ): Promise<CachedMetadataLookup | null> {
   // 1. IDB Check
   if (!forceNetwork) {
@@ -57,11 +59,15 @@ export async function readCachedEntry(
       const cached = await getCacheEntry(metadataRowKey(fileId));
       if (!cached) return null;
 
-      // Size guard (C16). Checked BEFORE the mem/LRU seeding below so a row
-      // for another version of the file cannot leak into this session's
-      // in-memory layers either. `size > 0` only: a caller that does not know
-      // the size (0/undefined) must still be served whatever is cached.
-      if (size !== undefined && size > 0 && cached.data.size !== size) {
+      // Identity guard (C16 + Phase 8): size/md5/modifiedTime must match the
+      // file version the caller describes. Checked BEFORE the mem/LRU seeding
+      // below so a row for another version cannot leak into this session's
+      // in-memory layers either.
+      const expected: MetadataFileIdentity = { ...identity };
+      if (expected.size === undefined && size !== undefined) {
+        expected.size = size;
+      }
+      if (!isCacheIdentityMatch(cached.data, expected)) {
         return null;
       }
 

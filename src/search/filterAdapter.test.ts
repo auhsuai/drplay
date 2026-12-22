@@ -64,6 +64,15 @@ describe("filterAdapter", () => {
     expect(item.hasCover).toBeUndefined();
     expect(item.hasLyrics).toBeUndefined();
     expect(item.path).toBeUndefined();
+    const dated = filterableItemFromDriveFile(
+      {
+        ...file,
+        createdTime: "2023-02-03T00:00:00.000Z",
+        md5Checksum: "abc",
+      },
+      { source: "google" },
+    );
+    expect(dated.addedAt).toBe("2023-02-03T00:00:00.000Z");
   });
 
   it("maps Telegram rows with telegram source and public id", () => {
@@ -98,6 +107,10 @@ describe("filterAdapter", () => {
       bitrate: 900,
       bitDepth: 24,
       sampleRate: 96000,
+      codec: "flac",
+      videoWidth: 1920,
+      videoHeight: 1080,
+      hasSubtitle: true,
       durationSecs: 200,
       hasCover: true,
       playCount: 2,
@@ -105,6 +118,7 @@ describe("filterAdapter", () => {
       watched: true,
       source: "google",
       size: 10,
+      createdTime: "2024-02-02T00:00:00.000Z",
       modifiedTime: "2024-01-01T00:00:00.000Z",
     };
     const item = filterableItemFromSearchDoc(doc, { inLibrary: true });
@@ -118,6 +132,11 @@ describe("filterAdapter", () => {
       bitrate: 900,
       bitDepth: 24,
       sampleRate: 96000,
+      codec: "flac",
+      videoWidth: 1920,
+      videoHeight: 1080,
+      hasSubtitle: true,
+      addedAt: "2024-02-02T00:00:00.000Z",
       durationSecs: 200,
       hasCover: true,
       playCount: 2,
@@ -135,6 +154,7 @@ describe("filterAdapter", () => {
       artist: null,
       parentId: "root",
       mimeType: "video/mp4",
+      createdTime: "2024-04-04T00:00:00.000Z",
       durationSecs: 90,
     };
     const hitItem = filterableItemFromSearchHit(hit, {
@@ -147,6 +167,7 @@ describe("filterAdapter", () => {
       extension: "mp4",
       mediaKind: "video",
       source: "shared",
+      addedAt: "2024-04-04T00:00:00.000Z",
       durationSecs: 90,
       inLibrary: true,
     });
@@ -162,6 +183,11 @@ describe("filterAdapter", () => {
         playCount: 5,
         watched: true,
         sourceKind: "telegram",
+        createdTime: "2024-03-03T00:00:00.000Z",
+        codec: "flac",
+        videoWidth: 1280,
+        videoHeight: 720,
+        hasSubtitle: false,
       },
       "stored-1",
       { inLibrary: true },
@@ -174,6 +200,11 @@ describe("filterAdapter", () => {
       playCount: 5,
       watched: true,
       source: "telegram",
+      addedAt: "2024-03-03T00:00:00.000Z",
+      codec: "flac",
+      videoWidth: 1280,
+      videoHeight: 720,
+      hasSubtitle: false,
     });
     const empty = filterableItemFromStoredFields(undefined, "x");
     expect(empty.id).toBe("x");

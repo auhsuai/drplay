@@ -24,14 +24,21 @@ import {
   FALLBACK_AUDIO_FILENAME,
   HEAD_TAG_FETCH_BYTES,
   LARGE_FILE_THRESHOLD,
+  METADATA_ENRICHMENT_VERSION,
   METADATA_NETWORK_COOLDOWN_MS,
   META_MODULE,
   REAL_METADATA_VERSION,
   TAG_BUDGET_MAX,
   UNKNOWN_ARTIST,
 } from "../constants";
+import { extractHeaderFields, isExtractableVideoName } from "../enrichment";
+import { normalizeMd5Checksum, normalizeModifiedTime } from "../identity";
 import { processCovers } from "../cover";
-import type { CachedMetadata, MetadataFetchPriority } from "../types";
+import type {
+  CachedMetadata,
+  MetadataFetchPriority,
+  MetadataFileIdentity,
+} from "../types";
 import { createAuthRefresh } from "./authRefresh";
 import {
   cooldownMsFor,
@@ -80,43 +87,48 @@ async function getTrackMetadataImpl(
    * goes before visible cards, which go before background revalidation.
    */
   priority: MetadataFetchPriority = "viewport",
+  identity?: MetadataFileIdentity,
 ): Promise<CachedMetadata> {
   const rangePriority = toRangePriority(priority);
+  const knownSize = _size ?? identity?.size;
   // fileId with no cached entry is undefined at runtime — guard it.
   // Size-aware (A2): the same guard shape as api.getTrackMetadata — an entry
   // stored for a different byte size cannot describe this version of the file.
-  const memEntry = getMemCacheEntry(fileId, _size);
+  const memEntry = getMemCacheEntry(fileId, knownSize, identity);
   if (!forceNetwork && memEntry) {
     return mergeFullPicture(fileId, memEntry);
   }
 
   const safeName = name ?? FALLBACK_AUDIO_FILENAME;
 
-  // `_size` (NOT the guarded `size` below) is passed through: the size guard
-  // must run for any caller that knows the file size, including the ones that
-  // are served straight from this cache read before the size<=0 placeholder
-  // path.
-  const cached = await readCachedEntry(fileId, forceNetwork, _size);
+  // `knownSize` (NOT the guarded `size` below) is passed through: the identity
+  // guard must run for any caller that knows the file size/version, including
+  // the ones served straight from this cache read before the size<=0 path.
+  const cached = await readCachedEntry(
+    fileId,
+    forceNetwork,
+    knownSize,
+    identity,
+  );
   if (cached) {
     if (cached.stale) onStaleEntry?.(fileId);
     return cached.entry;
   }
 
-  // Phase A: a VIDEO file is not an audio-metadata problem, so it never
-  // reaches the pipeline below. music-metadata is an AUDIO tag parser — for
-  // .mkv/.mp4 it produces no usable artist/title, and getting there costs a
-  // blind 1.5MB head range fetch per mounted card (SongCard / NowPlaying /
-  // TrackInfo all mount for the same fileId). Return the filename as the
-  // title instead: zero network, zero tokenizer, and a video row can neither
-  // crash the UI nor display a garbage artist. Pinned in the memory cache
-  // like any other placeholder, so the decision is made once per fileId.
-  if (classifyMediaKind(safeName) === MEDIA_KIND_VIDEO) {
-    const videoEntry = makePlaceholder(safeName, _size, "unsupported");
+  // Phase 8: containers music-metadata cannot parse (.avi/.wmv/...) keep the
+  // zero-network unsupported placeholder. Parseable video containers (mp4/mkv/
+  // webm/mov/3gp) proceed to the range-read header pipeline below to extract
+  // codec/resolution/subtitle presence without faking values.
+  if (
+    classifyMediaKind(safeName) === MEDIA_KIND_VIDEO &&
+    !isExtractableVideoName(safeName)
+  ) {
+    const videoEntry = makePlaceholder(safeName, knownSize, "unsupported");
     setMetadataCache(fileId, videoEntry);
     return videoEntry;
   }
 
-  const size = _size ?? 0;
+  const size = knownSize ?? 0;
   if (size <= 0) {
     // Size unknown: a range fetch is impossible — placeholder without touching
     // the network (Drive does not report a size for this file).
@@ -391,6 +403,7 @@ async function getTrackMetadataImpl(
       (!isLargeFile || hasEmbeddedTag || cbrDuration !== null);
     const trustedDuration = hasEmbeddedTag ? parsedDuration : cbrDuration;
 
+    const headerFields = extractHeaderFields(metadata);
     const entry: CachedMetadata = {
       title: metadata.common.title ?? stripExtension(safeName),
       artist: metadata.common.artist ?? UNKNOWN_ARTIST,
@@ -401,6 +414,7 @@ async function getTrackMetadataImpl(
       pictureDataFull: null,
       v: REAL_METADATA_VERSION,
       size,
+      enrichmentVersion: METADATA_ENRICHMENT_VERSION,
       // Phase A6: a REAL entry is never provisional. "partial" marks a
       // successful text parse whose cover was degraded by the fetch budget —
       // it must WIN over "no_metadata" (C15): a file that carries no tags AND
@@ -421,6 +435,37 @@ async function getTrackMetadataImpl(
     ) {
       entry.bitrate = metadata.format.bitrate;
     }
+    if (headerFields.genre !== undefined) entry.genre = headerFields.genre;
+    if (headerFields.year !== undefined) entry.year = headerFields.year;
+    if (headerFields.trackNumber !== undefined) {
+      entry.trackNumber = headerFields.trackNumber;
+    }
+    if (headerFields.albumArtist !== undefined) {
+      entry.albumArtist = headerFields.albumArtist;
+    }
+    if (headerFields.sampleRate !== undefined) {
+      entry.sampleRate = headerFields.sampleRate;
+    }
+    if (headerFields.bitDepth !== undefined) {
+      entry.bitDepth = headerFields.bitDepth;
+    }
+    if (headerFields.channels !== undefined) {
+      entry.channels = headerFields.channels;
+    }
+    if (headerFields.codec !== undefined) entry.codec = headerFields.codec;
+    if (headerFields.videoWidth !== undefined) {
+      entry.videoWidth = headerFields.videoWidth;
+    }
+    if (headerFields.videoHeight !== undefined) {
+      entry.videoHeight = headerFields.videoHeight;
+    }
+    if (headerFields.hasSubtitle !== undefined) {
+      entry.hasSubtitle = headerFields.hasSubtitle;
+    }
+    const md5 = normalizeMd5Checksum(identity?.md5Checksum);
+    if (md5 !== undefined) entry.md5Checksum = md5;
+    const modifiedTime = normalizeModifiedTime(identity?.modifiedTime);
+    if (modifiedTime !== undefined) entry.modifiedTime = modifiedTime;
 
     // 3b. Cover: compress the embedded picture into a persisted thumb (≤256px)
     //    and a full variant (≤2000px; memory LRU + IDB-persisted when JPEG).

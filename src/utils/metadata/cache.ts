@@ -15,7 +15,8 @@ import {
 } from "./constants";
 import { metadataRowKey, metadataRowPrefix } from "./cacheKeys";
 import { clearNetworkCooldown } from "./cooldown";
-import type { CacheEntry, CachedMetadata } from "./types";
+import { isCacheIdentityMatch } from "./identity";
+import type { CacheEntry, CachedMetadata, MetadataFileIdentity } from "./types";
 
 // 6 điểm log trong file dùng chung một shape { level, source: META_MODULE,
 // message } — gom về đây để source chỉ được khai một chỗ; message do
@@ -218,15 +219,15 @@ const memCacheKeys: string[] = [];
 export function getMemCacheEntry(
   fileId: string,
   size?: number,
+  identity?: MetadataFileIdentity,
 ): CachedMetadata | undefined {
   const entry = metadataCache.get(fileId);
   if (!entry) return undefined;
-  if (
-    size !== undefined &&
-    size > 0 &&
-    entry.size !== undefined &&
-    entry.size !== size
-  ) {
+  const expected: MetadataFileIdentity = { ...identity };
+  if (expected.size === undefined && size !== undefined) {
+    expected.size = size;
+  }
+  if (!isCacheIdentityMatch(entry, expected, { requireSize: false })) {
     return undefined;
   }
   return entry;
