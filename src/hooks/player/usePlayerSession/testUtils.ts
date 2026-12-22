@@ -1,27 +1,27 @@
 import { act, renderHook } from "@testing-library/react";
 import { vi } from "vitest";
-import { get, set } from "../../db/kv";
-import { getValidToken } from "../../utils/apiClient";
+import { get, set } from "../../../db/kv";
+import { getValidToken } from "../../../utils/apiClient";
 import {
   getPrefetchedStreamUrl,
   buildStreamUrl,
-} from "../../utils/streamPrefetcher";
-import { captureError } from "../../utils/errorLog";
-import { usePlayerSession } from "./usePlayerSession";
-import type { Track } from "../../types";
-import type { EngineBootSnapshot } from "../../lib/mpvAudio/types";
+} from "../../../utils/streamPrefetcher";
+import { captureError } from "../../../utils/errorLog";
+import { usePlayerSession } from "./index";
+import type { Track } from "../../../types";
+import type { EngineBootSnapshot } from "../../../lib/mpvAudio/types";
 
-vi.mock("../../db/kv", () => ({
+vi.mock("../../../db/kv", () => ({
   get: vi.fn(),
   set: vi.fn(() => Promise.resolve()),
   del: vi.fn(() => Promise.resolve()),
 }));
 
-vi.mock("../../utils/apiClient", () => ({
+vi.mock("../../../utils/apiClient", () => ({
   getValidToken: vi.fn(),
 }));
 
-vi.mock("../../utils/streamPrefetcher", () => ({
+vi.mock("../../../utils/streamPrefetcher", () => ({
   getPrefetchedStreamUrl: vi.fn(),
   DRIVE_STREAM_PREFIX: "/drive-stream/",
   buildStreamUrl: vi.fn(
@@ -30,7 +30,7 @@ vi.mock("../../utils/streamPrefetcher", () => ({
   ),
 }));
 
-vi.mock("../../utils/errorLog", () => ({
+vi.mock("../../../utils/errorLog", () => ({
   captureError: vi.fn(),
 }));
 
@@ -45,7 +45,7 @@ const recordWatchPositionMock = vi.hoisted(() =>
 
 export { recordWatchPositionMock };
 
-vi.mock("../../utils/history", () => ({
+vi.mock("../../../utils/history", () => ({
   recordWatchPosition: recordWatchPositionMock,
 }));
 
@@ -70,7 +70,7 @@ const audioMock = vi.hoisted(() => ({
 
 export { audioMock };
 
-vi.mock("../../lib/AudioController", () => ({
+vi.mock("../../../lib/AudioController", () => ({
   AudioController: { getInstance: () => audioMock },
 }));
 
@@ -90,7 +90,7 @@ const storeSubscribeMock = vi.hoisted(() =>
 
 export { storeSubscribeMock };
 
-vi.mock("../../store/playerStore", () => ({
+vi.mock("../../../store/playerStore", () => ({
   usePlayerStore: {
     getState: vi.fn(() => ({ currentTrack: null })),
     subscribe: storeSubscribeMock,

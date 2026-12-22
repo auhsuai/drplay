@@ -12,13 +12,13 @@ import {
   makeTrack,
   makeHook,
   flushMicrotasks,
-} from "./usePlayerSessionTestUtils";
+} from "./testUtils";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearRestoreResume, consumeRestoreResume } from "./restoreResume";
-import { usePlayerStore } from "../../store/playerStore";
-import { useAuthStore } from "../../store/authStore";
-import type { Track } from "../../types";
+import { clearRestoreResume, consumeRestoreResume } from "../restoreResume";
+import { usePlayerStore } from "../../../store/playerStore";
+import { useAuthStore } from "../../../store/authStore";
+import type { Track } from "../../../types";
 
 beforeEach(() => {
   vi.clearAllMocks();

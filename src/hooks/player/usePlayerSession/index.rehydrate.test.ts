@@ -11,13 +11,13 @@ import {
   mockedKvSet,
   makeTrack,
   makeHook,
-} from "./usePlayerSessionTestUtils";
+} from "./testUtils";
 import { act, cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clearRestoreResume, consumeRestoreResume } from "./restoreResume";
-import { usePlayerStore } from "../../store/playerStore";
-import { useAuthStore } from "../../store/authStore";
-import { onPlayerUi } from "../../player/playerUiBus";
+import { clearRestoreResume, consumeRestoreResume } from "../restoreResume";
+import { usePlayerStore } from "../../../store/playerStore";
+import { useAuthStore } from "../../../store/authStore";
+import { onPlayerUi } from "../../../player/playerUiBus";
 
 const snapshotBase = {
   conn: 7,

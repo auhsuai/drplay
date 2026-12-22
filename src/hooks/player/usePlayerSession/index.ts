@@ -1,15 +1,15 @@
 import { useEffect, useRef } from "react";
-import type { Track, PlayMode } from "../../types";
+import type { Track, PlayMode } from "../../../types";
 import {
   getActiveAccountId,
   useActiveAccountId,
-} from "../../utils/activeAccount";
-import { getValidToken } from "../../utils/apiClient";
+} from "../../../utils/activeAccount";
+import { getValidToken } from "../../../utils/apiClient";
 import {
   getPrefetchedStreamUrl,
   buildStreamUrl,
-} from "../../utils/streamPrefetcher";
-import { captureError } from "../../utils/errorLog";
+} from "../../../utils/streamPrefetcher";
+import { captureError } from "../../../utils/errorLog";
 import {
   readAudioSettings,
   readPlayMode,
@@ -18,33 +18,33 @@ import {
   writeAudioSettings,
   writeSession,
   type StoredAudioSettings,
-} from "../../utils/playerPersistence";
+} from "../../../utils/playerPersistence";
 import {
   classifyPlayerError,
   ensureQueueItemId,
   isAbortError,
   sameTrack,
-} from "./utils";
-import { PLAYER_STOP_EVENT } from "./usePlayerLifecycle";
-import { usePlayerStore } from "../../store/playerStore";
-import { AudioController } from "../../lib/AudioController";
-import type { EngineBootSnapshot } from "../../lib/mpvAudio";
+} from "../utils";
+import { PLAYER_STOP_EVENT } from "../usePlayerLifecycle";
+import { usePlayerStore } from "../../../store/playerStore";
+import { AudioController } from "../../../lib/AudioController";
+import type { EngineBootSnapshot } from "../../../lib/mpvAudio";
 import {
   isEngineSnapshotActive,
   trackIdFromEnginePath,
-} from "../../lib/mpvAudio/bootRehydrate";
-import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
-import { shuffleQueueWithCurrent } from "./usePlayerQueue";
-import { armRestoreResume, clearRestoreResume } from "./restoreResume";
-import { recordWatchPosition } from "../../utils/history";
-import { DEFAULT_USER_EMAIL } from "../../utils/storageKeys";
-import { commitIsPlaying } from "../../store/playbackCommit";
-import { emitPlayerUi } from "../../player/playerUiBus";
+} from "../../../lib/mpvAudio/bootRehydrate";
+import { isForeignTrackEvent } from "../../../lib/audioNativeEvents";
+import { shuffleQueueWithCurrent } from "../usePlayerQueue";
+import { armRestoreResume, clearRestoreResume } from "../restoreResume";
+import { recordWatchPosition } from "../../../utils/history";
+import { DEFAULT_USER_EMAIL } from "../../../utils/storageKeys";
+import { commitIsPlaying } from "../../../store/playbackCommit";
+import { emitPlayerUi } from "../../../player/playerUiBus";
 import {
   buildTelegramStreamMarker,
   isTelegramTrack,
   parseTelegramTrackId,
-} from "../../utils/telegram";
+} from "../../../utils/telegram";
 
 const PLAYER_SESSION_MODULE = "usePlayerSession";
 const SAVE_THROTTLE_MS = 5000;

@@ -10,15 +10,15 @@ import {
   makeTrack,
   makeHook,
   flushMicrotasks,
-} from "./usePlayerSessionTestUtils";
+} from "./testUtils";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { usePlayerSession, savePlayerSessionNow } from "./usePlayerSession";
-import { PLAYER_STOP_EVENT } from "./usePlayerLifecycle";
-import { clearRestoreResume, consumeRestoreResume } from "./restoreResume";
-import { usePlayerStore } from "../../store/playerStore";
-import { useAuthStore } from "../../store/authStore";
-import type { Track } from "../../types";
+import { usePlayerSession, savePlayerSessionNow } from "./index";
+import { PLAYER_STOP_EVENT } from "../usePlayerLifecycle";
+import { clearRestoreResume, consumeRestoreResume } from "../restoreResume";
+import { usePlayerStore } from "../../../store/playerStore";
+import { useAuthStore } from "../../../store/authStore";
+import type { Track } from "../../../types";
 
 beforeEach(() => {
   vi.clearAllMocks();
