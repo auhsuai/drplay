@@ -32,6 +32,26 @@ describe("RetentionNoticeDialog", () => {
     expect(onClose).toHaveBeenLastCalledWith(false);
   });
 
+  it("portals its full-window backdrop to document.body above transformed editor ancestors", () => {
+    const { container } = render(
+      <div
+        data-testid="transformed-editor"
+        style={{ transform: "translate3d(0, 0, 0)" }}
+      >
+        <RetentionNoticeDialog onClose={vi.fn()} />
+      </div>,
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Workspace cleanup notice",
+    });
+    const backdrop = dialog.parentElement as HTMLElement;
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    const tokens = backdrop.className.split(/\s+/);
+    expect(tokens).toEqual(expect.arrayContaining(["fixed", "inset-0"]));
+    expect(tokens).not.toContain("pointer-events-none");
+  });
+
   it("persists the Don't show again checkbox on both OK and Cancel", () => {
     const onClose = vi.fn();
     render(<RetentionNoticeDialog onClose={onClose} />);

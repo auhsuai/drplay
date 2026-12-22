@@ -168,6 +168,28 @@ describe("UploadConflictDialog — visibility", () => {
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
   });
 
+  it("portals its full-window backdrop to document.body above transformed tab ancestors", () => {
+    const { container } = render(
+      <div
+        data-testid="transformed-tab"
+        style={{ transform: "translate3d(0, 0, 0)" }}
+      >
+        <UploadConflictDialog />
+      </div>,
+    );
+    submit("batch-1", [item("u1")]);
+
+    const dialog = screen.getByRole("dialog");
+    const backdrop = dialog.parentElement as HTMLElement;
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    const tokens = backdrop.className.split(/\s+/);
+    expect(tokens).toEqual(
+      expect.arrayContaining(["fixed", "inset-0", "z-[9999]"]),
+    );
+    expect(tokens).not.toContain("pointer-events-none");
+  });
+
   it("uses singular copy for a one-file batch and shows the identical badge only when identical", () => {
     render(<UploadConflictDialog />);
     submit("batch-1", [item("u1", { fileName: "same.mp3", identical: true })]);

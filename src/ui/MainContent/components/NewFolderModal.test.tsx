@@ -159,6 +159,34 @@ describe("NewFolderModal APG dialog semantics (P2-04-4)", () => {
     expect(screen.getByRole("button", { name: "common.close" })).toBeTruthy();
   });
 
+  it("portals its full-window backdrop to document.body above transformed tab ancestors", () => {
+    const onClose = vi.fn();
+    const { container } = render(
+      <div
+        data-testid="transformed-tab"
+        style={{ transform: "translate3d(0, 0, 0)" }}
+      >
+        <NewFolderModal {...baseProps({ onClose })} />
+      </div>,
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "drive.new_folder_title",
+    });
+    const backdrop = dialog.parentElement as HTMLElement;
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    const tokens = backdrop.className.split(/\s+/);
+    expect(tokens).toEqual(
+      expect.arrayContaining(["fixed", "inset-0", "z-[9999]"]),
+    );
+    expect(tokens).not.toContain("pointer-events-none");
+
+    fireEvent.click(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("moves focus into the dialog on open and back to the invoker on close", () => {
     function Harness() {
       const [open, setOpen] = useState(false);

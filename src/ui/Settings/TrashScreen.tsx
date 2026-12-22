@@ -12,6 +12,7 @@ import {
 } from "../../utils/selectionShortcuts";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { ModalPortal } from "../components/ModalPortal";
 import { TrashItemsContent } from "./Trash/TrashItemsContent";
 import { TrashActionBar } from "./Trash/TrashActionBar";
 import {
@@ -481,74 +482,76 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
 
   return (
     <>
-      <div
-        className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-        role="presentation"
-        onClick={(e) => {
-          // Only close when the backdrop itself (not the dialog) is clicked.
-          if (e.target === e.currentTarget) onClose();
-        }}
-      >
+      <ModalPortal>
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="trash-title"
-          className="bg-white dark:bg-[#121212] w-full max-w-2xl h-[70vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+          role="presentation"
+          onClick={(e) => {
+            // Only close when the backdrop itself (not the dialog) is clicked.
+            if (e.target === e.currentTarget) onClose();
+          }}
         >
-          {/* Header — title + the 30-day note, Close on the right */}
-          <div className="px-6 py-4 flex items-start justify-between shrink-0 bg-gray-50/50 dark:bg-[#1a1b1e]/50">
-            <div className="min-w-0">
-              <h1
-                id="trash-title"
-                className="text-lg font-bold text-gray-900 dark:text-white"
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="trash-title"
+            className="bg-white dark:bg-[#121212] w-full max-w-2xl h-[70vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          >
+            {/* Header — title + the 30-day note, Close on the right */}
+            <div className="px-6 py-4 flex items-start justify-between shrink-0 bg-gray-50/50 dark:bg-[#1a1b1e]/50">
+              <div className="min-w-0">
+                <h1
+                  id="trash-title"
+                  className="text-lg font-bold text-gray-900 dark:text-white"
+                >
+                  {t("settings.trash")}
+                </h1>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {t("settings.trash_warning")}
+                </p>
+              </div>
+              <button
+                ref={closeButtonRef}
+                onClick={onClose}
+                aria-label={t("common.close")}
+                className="p-2 text-gray-400 hover:text-gray-900 dark:hover:text-white rounded-full transition-colors"
               >
-                {t("settings.trash")}
-              </h1>
-              <p className="text-xs text-gray-500 mt-0.5">
-                {t("settings.trash_warning")}
-              </p>
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            <button
-              ref={closeButtonRef}
-              onClick={onClose}
-              aria-label={t("common.close")}
-              className="p-2 text-gray-400 hover:text-gray-900 dark:hover:text-white rounded-full transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
+
+            {/* List */}
+            <TrashItemsContent
+              items={sortedItems}
+              isLoading={isLoading}
+              selectedIds={selectedIds}
+              restoringIds={restoringIds}
+              deletingIds={deletingIds}
+              allSelected={allSelected}
+              someSelected={someSelected}
+              sortKey={sortKey}
+              sortDirection={sortDirection}
+              onSortChange={handleSortChange}
+              onToggleItem={toggleItem}
+              onToggleAll={toggleAll}
+              onRestore={handleRestore}
+              onDelete={handleDelete}
+            />
+
+            {/* Footer */}
+            <TrashActionBar
+              selectedCount={selectedIds.size}
+              itemCount={items.length}
+              isBulkActioning={isBulkActioning}
+              isEmptying={isEmptying}
+              onBulkRestore={handleBulkRestore}
+              onBulkDelete={handleBulkDelete}
+              onEmptyTrash={handleEmptyTrash}
+              onClose={onClose}
+            />
           </div>
-
-          {/* List */}
-          <TrashItemsContent
-            items={sortedItems}
-            isLoading={isLoading}
-            selectedIds={selectedIds}
-            restoringIds={restoringIds}
-            deletingIds={deletingIds}
-            allSelected={allSelected}
-            someSelected={someSelected}
-            sortKey={sortKey}
-            sortDirection={sortDirection}
-            onSortChange={handleSortChange}
-            onToggleItem={toggleItem}
-            onToggleAll={toggleAll}
-            onRestore={handleRestore}
-            onDelete={handleDelete}
-          />
-
-          {/* Footer */}
-          <TrashActionBar
-            selectedCount={selectedIds.size}
-            itemCount={items.length}
-            isBulkActioning={isBulkActioning}
-            isEmptying={isEmptying}
-            onBulkRestore={handleBulkRestore}
-            onBulkDelete={handleBulkDelete}
-            onEmptyTrash={handleEmptyTrash}
-            onClose={onClose}
-          />
         </div>
-      </div>
+      </ModalPortal>
 
       {/* In-app confirmation for every destructive action: window.confirm is
           dead in the packaged app (see PendingConfirm). The message text is the

@@ -1,12 +1,27 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Profiler, useState } from "react";
 import { FolderSelectionScreen } from "./FolderSelectionScreen";
 import en from "../../locales/en/translation.json";
 import { db } from "../../db/db";
-import { fixtureState, installListFolderChildrenMock, backButton, deferredCallAt, renderScreen, DIALOG_FOCUSABLE_SELECTOR, type NavFrame } from "./FolderSelectionScreen.testUtils";
+import {
+  fixtureState,
+  installListFolderChildrenMock,
+  backButton,
+  deferredCallAt,
+  renderScreen,
+  DIALOG_FOCUSABLE_SELECTOR,
+  type NavFrame,
+} from "./FolderSelectionScreen.testUtils";
 
 vi.mock("react-i18next", () => {
   // Resolve keys against the real en resources so assertions read the
@@ -187,6 +202,36 @@ describe("FolderSelectionScreen APG dialog semantics (P2-10-1)", () => {
     const title = document.getElementById("folder-selection-title");
     expect(title).not.toBeNull();
     if (title) expect(dialog.contains(title)).toBe(true);
+  });
+
+  it("portals its full-window backdrop to document.body so transformed tab ancestors cannot clip it", () => {
+    const onCancel = vi.fn();
+    const { container } = render(
+      <div
+        data-testid="transformed-tab"
+        style={{ transform: "translate3d(0, 0, 0)" }}
+      >
+        <FolderSelectionScreen
+          token="test-token"
+          onSelectFolder={vi.fn()}
+          onCancel={onCancel}
+          initialFolderId="folderB"
+          initialFolderHistory={[{ id: "root", name: "My Drive" }]}
+        />
+      </div>,
+    );
+    const dialog = screen.getByRole("dialog");
+    const backdrop = dialog.parentElement as HTMLElement;
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    const tokens = backdrop.className.split(/\s+/);
+    expect(tokens).toEqual(expect.arrayContaining(["fixed", "inset-0"]));
+    expect(tokens).not.toContain("pointer-events-none");
+
+    fireEvent.click(dialog);
+    expect(onCancel).not.toHaveBeenCalled();
+    fireEvent.click(backdrop);
+    expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
   it("moves focus into the dialog on mount and restores the invoker on unmount", () => {

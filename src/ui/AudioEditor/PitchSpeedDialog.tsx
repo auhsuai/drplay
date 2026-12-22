@@ -8,6 +8,7 @@ import {
   type ClipPitchSpeedSettings,
 } from "../../audioEditor/editing";
 import { SWITCH_TRACK_CLASS } from "../Settings/components/SettingsGroupHeader";
+import { ModalPortal } from "../components/ModalPortal";
 
 interface PitchSpeedDialogProps {
   clipLabel: string;
@@ -98,178 +99,180 @@ export function PitchSpeedDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Pitch and speed"
-        className="w-80 rounded-xl border p-5 shadow-2xl"
-        style={{
-          background: colors.panelBackground,
-          borderColor: colors.border,
-        }}
-      >
-        <div className="flex items-start justify-between gap-2 mb-4">
-          <div className="min-w-0">
-            <h2
-              className="text-base font-semibold"
-              style={{ color: colors.textPrimary }}
+    <ModalPortal>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pitch and speed"
+          className="w-80 rounded-xl border p-5 shadow-2xl"
+          style={{
+            background: colors.panelBackground,
+            borderColor: colors.border,
+          }}
+        >
+          <div className="flex items-start justify-between gap-2 mb-4">
+            <div className="min-w-0">
+              <h2
+                className="text-base font-semibold"
+                style={{ color: colors.textPrimary }}
+              >
+                Pitch and speed
+              </h2>
+              <p
+                className="text-xs truncate mt-0.5"
+                style={{ color: colors.textSecondary }}
+              >
+                {clipLabel}
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-label="Close"
+              onClick={onClose}
+              className="p-1.5 rounded-lg transition-colors hover:bg-white/10 shrink-0"
+              style={{ color: colors.textSecondary }}
             >
-              Pitch and speed
-            </h2>
+              <X className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="pitch-speed-semitones"
+                className={FIELD_LABEL_CLASS}
+                style={{ color: colors.textSecondary }}
+              >
+                Semitones
+              </label>
+              <input
+                id="pitch-speed-semitones"
+                ref={firstInputRef}
+                type="number"
+                step={1}
+                value={semitones}
+                onChange={(event) => {
+                  setSemitones(event.target.value);
+                  setError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    submit();
+                  }
+                }}
+                className={INPUT_CLASS}
+                style={inputStyle}
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="pitch-speed-cents"
+                className={FIELD_LABEL_CLASS}
+                style={{ color: colors.textSecondary }}
+              >
+                Cents
+              </label>
+              <input
+                id="pitch-speed-cents"
+                type="number"
+                step={1}
+                value={cents}
+                onChange={(event) => {
+                  setCents(event.target.value);
+                  setError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    submit();
+                  }
+                }}
+                className={INPUT_CLASS}
+                style={inputStyle}
+              />
+            </div>
+            <div className="col-span-2">
+              <label
+                htmlFor="pitch-speed-percent"
+                className={FIELD_LABEL_CLASS}
+                style={{ color: colors.textSecondary }}
+              >
+                Speed %
+              </label>
+              <input
+                id="pitch-speed-percent"
+                type="number"
+                min={MIN_CLIP_SPEED_PERCENT}
+                max={MAX_CLIP_SPEED_PERCENT}
+                step={0.001}
+                value={speedPercent}
+                onChange={(event) => {
+                  setSpeedPercent(event.target.value);
+                  setError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    submit();
+                  }
+                }}
+                className={INPUT_CLASS}
+                style={inputStyle}
+              />
+            </div>
+          </div>
+
+          <label className="mt-4 flex items-center justify-between gap-4 cursor-pointer">
+            <span className="text-sm" style={{ color: colors.textPrimary }}>
+              Optimize for voice
+            </span>
+            <span className="relative inline-flex items-center">
+              <input
+                type="checkbox"
+                className="sr-only peer"
+                checked={formantCompensation}
+                onChange={(event) => {
+                  setFormantCompensation(event.target.checked);
+                }}
+              />
+              <span className={SWITCH_TRACK_CLASS} />
+            </span>
+          </label>
+
+          {error ? (
             <p
-              className="text-xs truncate mt-0.5"
-              style={{ color: colors.textSecondary }}
+              role="alert"
+              className="mt-3 text-xs"
+              style={{ color: colors.snapGuide }}
             >
-              {clipLabel}
+              {error}
             </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="p-1.5 rounded-lg transition-colors hover:bg-white/10 shrink-0"
-            style={{ color: colors.textSecondary }}
-          >
-            <X className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
+          ) : null}
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor="pitch-speed-semitones"
-              className={FIELD_LABEL_CLASS}
-              style={{ color: colors.textSecondary }}
+          <div className="mt-5 flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3 py-1.5 rounded-lg text-sm font-medium border"
+              style={{
+                color: colors.textPrimary,
+                borderColor: colors.border,
+              }}
             >
-              Semitones
-            </label>
-            <input
-              id="pitch-speed-semitones"
-              ref={firstInputRef}
-              type="number"
-              step={1}
-              value={semitones}
-              onChange={(event) => {
-                setSemitones(event.target.value);
-                setError(null);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  submit();
-                }
-              }}
-              className={INPUT_CLASS}
-              style={inputStyle}
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="pitch-speed-cents"
-              className={FIELD_LABEL_CLASS}
-              style={{ color: colors.textSecondary }}
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={submit}
+              className="px-3 py-1.5 rounded-lg text-sm font-medium bg-brand-primary hover:bg-brand-hover text-white transition-colors"
             >
-              Cents
-            </label>
-            <input
-              id="pitch-speed-cents"
-              type="number"
-              step={1}
-              value={cents}
-              onChange={(event) => {
-                setCents(event.target.value);
-                setError(null);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  submit();
-                }
-              }}
-              className={INPUT_CLASS}
-              style={inputStyle}
-            />
+              Done
+            </button>
           </div>
-          <div className="col-span-2">
-            <label
-              htmlFor="pitch-speed-percent"
-              className={FIELD_LABEL_CLASS}
-              style={{ color: colors.textSecondary }}
-            >
-              Speed %
-            </label>
-            <input
-              id="pitch-speed-percent"
-              type="number"
-              min={MIN_CLIP_SPEED_PERCENT}
-              max={MAX_CLIP_SPEED_PERCENT}
-              step={0.001}
-              value={speedPercent}
-              onChange={(event) => {
-                setSpeedPercent(event.target.value);
-                setError(null);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  submit();
-                }
-              }}
-              className={INPUT_CLASS}
-              style={inputStyle}
-            />
-          </div>
-        </div>
-
-        <label className="mt-4 flex items-center justify-between gap-4 cursor-pointer">
-          <span className="text-sm" style={{ color: colors.textPrimary }}>
-            Optimize for voice
-          </span>
-          <span className="relative inline-flex items-center">
-            <input
-              type="checkbox"
-              className="sr-only peer"
-              checked={formantCompensation}
-              onChange={(event) => {
-                setFormantCompensation(event.target.checked);
-              }}
-            />
-            <span className={SWITCH_TRACK_CLASS} />
-          </span>
-        </label>
-
-        {error ? (
-          <p
-            role="alert"
-            className="mt-3 text-xs"
-            style={{ color: colors.snapGuide }}
-          >
-            {error}
-          </p>
-        ) : null}
-
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 py-1.5 rounded-lg text-sm font-medium border"
-            style={{
-              color: colors.textPrimary,
-              borderColor: colors.border,
-            }}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={submit}
-            className="px-3 py-1.5 rounded-lg text-sm font-medium bg-brand-primary hover:bg-brand-hover text-white transition-colors"
-          >
-            Done
-          </button>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

@@ -3,6 +3,7 @@ import type { RefObject } from "react";
 import { ArrowLeft, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { FolderDialogHeader } from "../components/FolderDialogHeader";
+import { ModalPortal } from "../components/ModalPortal";
 import { ROOT_FOLDER_ID, VIRTUAL_ROOT_ID } from "../../utils/driveConstants";
 import { ROOT_FOLDER_KEY } from "../../utils/storageKeys";
 import { getActiveAccountId } from "../../utils/activeAccount";
@@ -311,106 +312,110 @@ function FolderSelectionDialog({
   }, []);
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-      role="presentation"
-      onClick={(e) => {
-        // Only close when the backdrop itself (not the dialog) is clicked.
-        if (e.target === e.currentTarget && onCancel) onCancel();
-      }}
-    >
+    <ModalPortal>
       <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="folder-selection-title"
-        tabIndex={-1}
-        className="bg-white dark:bg-[#121212] w-full max-w-3xl h-[75vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+        role="presentation"
+        onClick={(e) => {
+          // Only close when the backdrop itself (not the dialog) is clicked.
+          if (e.target === e.currentTarget && onCancel) onCancel();
+        }}
       >
-        {/* Header */}
-        <FolderDialogHeader
-          titleId="folder-selection-title"
-          title={title || t("folder_selection.select_root")}
-          subtitle={subtitle || t("folder_selection.select_music_folder")}
-          onCancel={onCancel}
-        />
-
-        {/* Toolbar / Breadcrumb / Search */}
-        <div className="px-6 py-3 flex items-center gap-2 shrink-0 bg-gray-50/50 dark:bg-[#1a1b1e]/50">
-          <button
-            onClick={() => {
-              void handleBack();
-            }}
-            disabled={
-              folderHistory.length === 0 &&
-              (currentFolderId === ROOT_FOLDER_ID ||
-                currentFolderId === VIRTUAL_ROOT_ID ||
-                (!allowEscapeRoot && currentFolderId === resolvedAppRoot))
-            }
-            className="p-1.5 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 disabled:opacity-30 transition-colors shrink-0"
-          >
-            <ArrowLeft className="w-4 h-4 text-gray-700 dark:text-gray-300" />
-          </button>
-
-          <FolderBreadcrumb
-            folderHistory={folderHistory}
-            currentFolderName={currentFolderName}
-            onBreadcrumbClick={handleBreadcrumbClick}
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="folder-selection-title"
+          tabIndex={-1}
+          className="bg-white dark:bg-[#121212] w-full max-w-3xl h-[75vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        >
+          {/* Header */}
+          <FolderDialogHeader
+            titleId="folder-selection-title"
+            title={title || t("folder_selection.select_root")}
+            subtitle={subtitle || t("folder_selection.select_music_folder")}
+            onCancel={onCancel}
           />
 
-          <FolderSearchInput
-            value={searchQuery}
-            onChange={setSearchQuery}
-            inputRef={searchInputRef}
-            searchMode={searchModesEnabled ? searchMode : undefined}
-            onSelectSearchMode={searchModesEnabled ? setSearchMode : undefined}
-            onSearchModeOpenChange={
-              searchModesEnabled ? setIsSearchModeMenuOpen : undefined
-            }
-          />
-        </div>
-
-        {/* Folder List */}
-        <FolderGrid
-          isLoading={
-            debugForceLoading ? true : debugForceEmpty ? false : isLoading
-          }
-          isSearchingApi={isSearchingApi}
-          searchQuery={searchQuery}
-          filteredFolders={debugForceEmpty ? [] : filteredFolders}
-          apiSearchResults={apiSearchResults}
-          onOpenFolder={handleOpenFolder}
-          unifiedSearch={searchModesEnabled}
-        />
-
-        {/* Footer Actions */}
-        <div className="px-6 py-4 flex items-center justify-end gap-3 shrink-0">
-          {onCancel && (
+          {/* Toolbar / Breadcrumb / Search */}
+          <div className="px-6 py-3 flex items-center gap-2 shrink-0 bg-gray-50/50 dark:bg-[#1a1b1e]/50">
             <button
-              onClick={onCancel}
-              className="px-5 py-2.5 rounded-xl text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
-            >
-              {t("folder_selection.cancel")}
-            </button>
-          )}
-          <button
-            onClick={() => {
-              if (currentFolderId === VIRTUAL_ROOT_ID) return;
-              if (onSelectFolderWithName) {
-                onSelectFolderWithName(currentFolderId, currentFolderName);
-                return;
+              onClick={() => {
+                void handleBack();
+              }}
+              disabled={
+                folderHistory.length === 0 &&
+                (currentFolderId === ROOT_FOLDER_ID ||
+                  currentFolderId === VIRTUAL_ROOT_ID ||
+                  (!allowEscapeRoot && currentFolderId === resolvedAppRoot))
               }
-              onSelectFolder(currentFolderId);
-            }}
-            disabled={currentFolderId === VIRTUAL_ROOT_ID}
-            className="flex items-center gap-2 bg-brand-primary hover:bg-brand-hover text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all transform active:scale-[0.98] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <Check className="w-4 h-4" />
-            {t("folder_selection.choose_folder")}
-          </button>
+              className="p-1.5 rounded-full hover:bg-gray-200 dark:hover:bg-gray-800 disabled:opacity-30 transition-colors shrink-0"
+            >
+              <ArrowLeft className="w-4 h-4 text-gray-700 dark:text-gray-300" />
+            </button>
+
+            <FolderBreadcrumb
+              folderHistory={folderHistory}
+              currentFolderName={currentFolderName}
+              onBreadcrumbClick={handleBreadcrumbClick}
+            />
+
+            <FolderSearchInput
+              value={searchQuery}
+              onChange={setSearchQuery}
+              inputRef={searchInputRef}
+              searchMode={searchModesEnabled ? searchMode : undefined}
+              onSelectSearchMode={
+                searchModesEnabled ? setSearchMode : undefined
+              }
+              onSearchModeOpenChange={
+                searchModesEnabled ? setIsSearchModeMenuOpen : undefined
+              }
+            />
+          </div>
+
+          {/* Folder List */}
+          <FolderGrid
+            isLoading={
+              debugForceLoading ? true : debugForceEmpty ? false : isLoading
+            }
+            isSearchingApi={isSearchingApi}
+            searchQuery={searchQuery}
+            filteredFolders={debugForceEmpty ? [] : filteredFolders}
+            apiSearchResults={apiSearchResults}
+            onOpenFolder={handleOpenFolder}
+            unifiedSearch={searchModesEnabled}
+          />
+
+          {/* Footer Actions */}
+          <div className="px-6 py-4 flex items-center justify-end gap-3 shrink-0">
+            {onCancel && (
+              <button
+                onClick={onCancel}
+                className="px-5 py-2.5 rounded-xl text-sm font-medium text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors"
+              >
+                {t("folder_selection.cancel")}
+              </button>
+            )}
+            <button
+              onClick={() => {
+                if (currentFolderId === VIRTUAL_ROOT_ID) return;
+                if (onSelectFolderWithName) {
+                  onSelectFolderWithName(currentFolderId, currentFolderName);
+                  return;
+                }
+                onSelectFolder(currentFolderId);
+              }}
+              disabled={currentFolderId === VIRTUAL_ROOT_ID}
+              className="flex items-center gap-2 bg-brand-primary hover:bg-brand-hover text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all transform active:scale-[0.98] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Check className="w-4 h-4" />
+              {t("folder_selection.choose_folder")}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }
 

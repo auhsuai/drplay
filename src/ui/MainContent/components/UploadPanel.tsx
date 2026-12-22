@@ -9,6 +9,10 @@ import {
   uploadPanelAnchor,
   type UploadFabCorner,
 } from "../../../utils/uploadFabPosition";
+import {
+  MODAL_BACKDROP_CLASS,
+  ModalPortal,
+} from "../../components/ModalPortal";
 import { UploadPanelBody } from "./upload/UploadPanelBody";
 import { UploadPanelFooter } from "./upload/UploadPanelFooter";
 import {
@@ -319,15 +323,17 @@ export function UploadPanel({
   if (!centered) return panel;
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
-      role="presentation"
-      data-testid="upload-panel-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      {panel}
-    </div>
+    <ModalPortal>
+      <div
+        className={`${MODAL_BACKDROP_CLASS} px-4`}
+        role="presentation"
+        data-testid="upload-panel-backdrop"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onClose();
+        }}
+      >
+        {panel}
+      </div>
+    </ModalPortal>
   );
 }

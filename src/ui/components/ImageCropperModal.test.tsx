@@ -70,12 +70,38 @@ describe("ImageCropperModal WAI-ARIA APG dialog semantics", () => {
   });
 
   it('exposes role="dialog" aria-modal="true" aria-labelledby pointing to visible title', () => {
-    const { container } = render(<ImageCropperModal {...baseProps()} />);
-    const dialog = container.querySelector('[role="dialog"]');
+    render(<ImageCropperModal {...baseProps()} />);
+    const dialog = screen.getByRole("dialog");
     expect(dialog).not.toBeNull();
-    expect(dialog?.getAttribute("aria-modal")).toBe("true");
-    expect(dialog?.getAttribute("aria-labelledby")).toBe("cropper-title");
-    expect(container.querySelector("#cropper-title")).not.toBeNull();
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.getAttribute("aria-labelledby")).toBe("cropper-title");
+    expect(document.getElementById("cropper-title")).not.toBeNull();
+  });
+
+  it("portals its full-window backdrop to document.body above transformed tab ancestors", () => {
+    const onClose = vi.fn();
+    const { container } = render(
+      <div
+        data-testid="transformed-tab"
+        style={{ transform: "translate3d(0, 0, 0)" }}
+      >
+        <ImageCropperModal {...baseProps({ onClose })} />
+      </div>,
+    );
+    const dialog = screen.getByRole("dialog");
+    const backdrop = dialog.parentElement as HTMLElement;
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    const tokens = backdrop.className.split(/\s+/);
+    expect(tokens).toEqual(
+      expect.arrayContaining(["fixed", "inset-0", "z-[9999]"]),
+    );
+    expect(tokens).not.toContain("pointer-events-none");
+
+    fireEvent.click(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("names the icon-only close button via aria-label", () => {
@@ -91,10 +117,8 @@ describe("ImageCropperModal WAI-ARIA APG dialog semantics", () => {
   });
 
   it("moves focus into the dialog on open", () => {
-    const { container } = render(<ImageCropperModal {...baseProps()} />);
-    expect(document.activeElement).toBe(
-      container.querySelector('[role="dialog"]'),
-    );
+    render(<ImageCropperModal {...baseProps()} />);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
   });
 
   it("restores focus to the trigger element on unmount", () => {
@@ -130,10 +154,9 @@ describe("ImageCropperModal WAI-ARIA APG dialog semantics", () => {
   });
 
   it("traps Shift+Tab from the dialog container (tabIndex -1) to the last control", () => {
-    const { container } = render(<ImageCropperModal {...baseProps()} />);
-    const dialog = container.querySelector<HTMLElement>('[role="dialog"]');
-    expect(dialog).not.toBeNull();
-    dialog?.focus();
+    render(<ImageCropperModal {...baseProps()} />);
+    const dialog = screen.getByRole("dialog");
+    dialog.focus();
 
     fireEvent.keyDown(window, { key: "Tab", shiftKey: true });
 
@@ -164,12 +187,10 @@ describe("ImageCropperModal close guards while processing", () => {
 
   it("blocks overlay, X and Cancel from closing while save is processing", () => {
     const onClose = vi.fn();
-    const { container } = render(
-      <ImageCropperModal {...baseProps({ onClose })} />,
-    );
+    render(<ImageCropperModal {...baseProps({ onClose })} />);
     startSave();
 
-    const overlay = container.querySelector(".fixed.inset-0") as HTMLElement;
+    const overlay = document.querySelector(".fixed.inset-0") as HTMLElement;
     expect(overlay).not.toBeNull();
     fireEvent.click(overlay);
     expect(onClose).not.toHaveBeenCalled();

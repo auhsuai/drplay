@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { MODAL_BACKDROP_CLASS, ModalPortal } from "./ModalPortal";
 
 /** One second per tick: the countdown is a "read this before you click" guard. */
 const COUNTDOWN_TICK_MS = 1000;
@@ -145,75 +146,77 @@ export function ConfirmDialog({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
-      role="presentation"
-      onClick={(e) => {
-        // Only close when the backdrop itself (not the dialog) is clicked.
-        if (
-          e.target === e.currentTarget &&
-          !isOperating &&
-          !countdownGatesClose
-        )
-          onClose();
-      }}
-    >
+    <ModalPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="bg-white dark:bg-[#1a1b1e] rounded-2xl p-6 w-full max-w-md shadow-2xl flex flex-col gap-5 animate-in zoom-in-95 duration-200"
+        className={`${MODAL_BACKDROP_CLASS} px-4`}
+        role="presentation"
+        onClick={(e) => {
+          // Only close when the backdrop itself (not the dialog) is clicked.
+          if (
+            e.target === e.currentTarget &&
+            !isOperating &&
+            !countdownGatesClose
+          )
+            onClose();
+        }}
       >
-        <div className="flex items-center justify-between">
-          <h3
-            id={titleId}
-            className="text-lg font-bold text-gray-900 dark:text-white"
-          >
-            {title}
-          </h3>
-          <button
-            onClick={onClose}
-            disabled={isOperating || countdownGatesClose}
-            aria-label={t("common.close")}
-            className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors disabled:opacity-50"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          className="bg-white dark:bg-[#1a1b1e] rounded-2xl p-6 w-full max-w-md shadow-2xl flex flex-col gap-5 animate-in zoom-in-95 duration-200"
+        >
+          <div className="flex items-center justify-between">
+            <h3
+              id={titleId}
+              className="text-lg font-bold text-gray-900 dark:text-white"
+            >
+              {title}
+            </h3>
+            <button
+              onClick={onClose}
+              disabled={isOperating || countdownGatesClose}
+              aria-label={t("common.close")}
+              className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors disabled:opacity-50"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
 
-        <div className="text-gray-500 dark:text-gray-400 text-sm">{body}</div>
+          <div className="text-gray-500 dark:text-gray-400 text-sm">{body}</div>
 
-        {errorMessage && (
-          <p role="alert" className="text-sm text-red-500">
-            {errorMessage}
-          </p>
-        )}
+          {errorMessage && (
+            <p role="alert" className="text-sm text-red-500">
+              {errorMessage}
+            </p>
+          )}
 
-        <div className="flex items-center justify-end gap-3 mt-2">
-          <button
-            ref={cancelRef}
-            onClick={onClose}
-            disabled={isOperating || countdownGatesClose}
-            className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors disabled:opacity-50"
-          >
-            {cancelLabel}
-          </button>
-          <button
-            onClick={() => {
-              if (!isOperating && !isCounting) onConfirm();
-            }}
-            disabled={isOperating || isCounting}
-            className={`${CONFIRM_BUTTON_BASE_CLASS} ${CONFIRM_BUTTON_VARIANT_CLASS[confirmVariant]}`}
-          >
-            {isOperating && <LoaderCircle className="w-4 h-4 animate-spin" />}
-            {/* The number itself is the only visual the delay adds; at zero the
+          <div className="flex items-center justify-end gap-3 mt-2">
+            <button
+              ref={cancelRef}
+              onClick={onClose}
+              disabled={isOperating || countdownGatesClose}
+              className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors disabled:opacity-50"
+            >
+              {cancelLabel}
+            </button>
+            <button
+              onClick={() => {
+                if (!isOperating && !isCounting) onConfirm();
+              }}
+              disabled={isOperating || isCounting}
+              className={`${CONFIRM_BUTTON_BASE_CLASS} ${CONFIRM_BUTTON_VARIANT_CLASS[confirmVariant]}`}
+            >
+              {isOperating && <LoaderCircle className="w-4 h-4 animate-spin" />}
+              {/* The number itself is the only visual the delay adds; at zero the
                 label is byte-identical to the pre-countdown one. */}
-            {isCounting
-              ? `${confirmLabel} (${String(remaining)})`
-              : confirmLabel}
-          </button>
+              {isCounting
+                ? `${confirmLabel} (${String(remaining)})`
+                : confirmLabel}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

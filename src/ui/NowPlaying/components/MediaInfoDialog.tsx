@@ -8,6 +8,10 @@ import {
 } from "../../../lib/mpvControl";
 import { describeError } from "../../../lib/mpvProtocol";
 import { formatTrackLabel } from "../../../player/menuModel";
+import {
+  MODAL_BACKDROP_CLASS,
+  ModalPortal,
+} from "../../components/ModalPortal";
 
 interface MediaInfoDialogProps {
   open: boolean;
@@ -179,132 +183,134 @@ export function MediaInfoDialog({ open, onClose }: MediaInfoDialogProps) {
     info?.audioTracks.find((track) => track.selected)?.channels ?? null;
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
-      role="presentation"
-      data-testid="media-info-backdrop"
-      onClick={(e) => {
-        // Only close when the backdrop itself (not the dialog) is clicked.
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <ModalPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={DIALOG_TITLE_ID}
-        data-testid="media-info-dialog"
-        ref={dialogRef}
-        tabIndex={-1}
-        className="w-full max-w-lg max-h-[80vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl p-6 animate-in zoom-in-95 duration-200 outline-none"
+        className={`${MODAL_BACKDROP_CLASS} px-4`}
+        role="presentation"
+        data-testid="media-info-backdrop"
+        onClick={(e) => {
+          // Only close when the backdrop itself (not the dialog) is clicked.
+          if (e.target === e.currentTarget) onClose();
+        }}
       >
-        <div className="flex items-center justify-between mb-4">
-          <h3
-            id={DIALOG_TITLE_ID}
-            className="text-lg font-bold text-gray-900 dark:text-white"
-          >
-            {t("player.media_info.title")}
-          </h3>
-          <button
-            type="button"
-            data-testid="media-info-close"
-            aria-label={t("common.close")}
-            onClick={onClose}
-            className="p-1 rounded-full text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors active:scale-95"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={DIALOG_TITLE_ID}
+          data-testid="media-info-dialog"
+          ref={dialogRef}
+          tabIndex={-1}
+          className="w-full max-w-lg max-h-[80vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl p-6 animate-in zoom-in-95 duration-200 outline-none"
+        >
+          <div className="flex items-center justify-between mb-4">
+            <h3
+              id={DIALOG_TITLE_ID}
+              className="text-lg font-bold text-gray-900 dark:text-white"
+            >
+              {t("player.media_info.title")}
+            </h3>
+            <button
+              type="button"
+              data-testid="media-info-close"
+              aria-label={t("common.close")}
+              onClick={onClose}
+              className="p-1 rounded-full text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors active:scale-95"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
 
-        {error !== null ? (
-          <p
-            data-testid="media-info-error"
-            className="flex items-start gap-2 text-sm text-red-500"
-          >
-            <CircleAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
-            {error}
-          </p>
-        ) : info === null ? (
-          <p
-            data-testid="media-info-loading"
-            className="text-sm text-gray-500 dark:text-gray-400"
-          >
-            {t("player.media_info.loading")}
-          </p>
-        ) : (
-          <dl className="space-y-3 text-sm">
-            <InfoRow
-              testId="media-info-file"
-              label={t("player.media_info.file")}
-              value={info.path ?? info.title ?? NO_VALUE}
-            />
-            <InfoRow
-              testId="media-info-duration"
-              label={t("player.media_info.duration")}
-              value={formatDuration(info.duration) ?? NO_VALUE}
-            />
-            <InfoRow
-              testId="media-info-video"
-              label={t("player.media_info.video")}
-              value={joinedValue([
-                info.videoCodec,
-                formatResolution(info.width, info.height),
-                formatFps(info.fps),
-                info.pixelFormat,
-              ])}
-            />
-            <InfoRow
-              testId="media-info-audio"
-              label={t("player.media_info.audio")}
-              value={joinedValue([
-                info.audioCodec,
-                selectedAudioChannels !== null
-                  ? `${String(selectedAudioChannels)} ch`
-                  : null,
-              ])}
-            />
-            <InfoRow
-              testId="media-info-hwdec"
-              label={t("player.media_info.hwdec")}
-              value={info.hwdec ?? NO_VALUE}
-            />
-            <InfoRow
-              testId="media-info-output"
-              label={t("player.media_info.output")}
-              value={info.videoOutput ?? NO_VALUE}
-            />
-            <InfoRow
-              testId="media-info-bitrate"
-              label={t("player.media_info.bitrate")}
-              value={
-                formatBitrate(info.videoBitrate ?? info.audioBitrate) ??
-                NO_VALUE
-              }
-            />
-            <div className="flex gap-3">
-              <dt className="w-32 shrink-0 text-gray-500 dark:text-gray-400">
-                {t("player.media_info.tracks")}
-              </dt>
-              <dd
-                data-testid="media-info-tracks"
-                className="text-gray-900 dark:text-white"
-              >
-                {rows.length === 0 ? (
+          {error !== null ? (
+            <p
+              data-testid="media-info-error"
+              className="flex items-start gap-2 text-sm text-red-500"
+            >
+              <CircleAlert className="w-4 h-4 shrink-0 mt-0.5" aria-hidden />
+              {error}
+            </p>
+          ) : info === null ? (
+            <p
+              data-testid="media-info-loading"
+              className="text-sm text-gray-500 dark:text-gray-400"
+            >
+              {t("player.media_info.loading")}
+            </p>
+          ) : (
+            <dl className="space-y-3 text-sm">
+              <InfoRow
+                testId="media-info-file"
+                label={t("player.media_info.file")}
+                value={info.path ?? info.title ?? NO_VALUE}
+              />
+              <InfoRow
+                testId="media-info-duration"
+                label={t("player.media_info.duration")}
+                value={formatDuration(info.duration) ?? NO_VALUE}
+              />
+              <InfoRow
+                testId="media-info-video"
+                label={t("player.media_info.video")}
+                value={joinedValue([
+                  info.videoCodec,
+                  formatResolution(info.width, info.height),
+                  formatFps(info.fps),
+                  info.pixelFormat,
+                ])}
+              />
+              <InfoRow
+                testId="media-info-audio"
+                label={t("player.media_info.audio")}
+                value={joinedValue([
+                  info.audioCodec,
+                  selectedAudioChannels !== null
+                    ? `${String(selectedAudioChannels)} ch`
+                    : null,
+                ])}
+              />
+              <InfoRow
+                testId="media-info-hwdec"
+                label={t("player.media_info.hwdec")}
+                value={info.hwdec ?? NO_VALUE}
+              />
+              <InfoRow
+                testId="media-info-output"
+                label={t("player.media_info.output")}
+                value={info.videoOutput ?? NO_VALUE}
+              />
+              <InfoRow
+                testId="media-info-bitrate"
+                label={t("player.media_info.bitrate")}
+                value={
+                  formatBitrate(info.videoBitrate ?? info.audioBitrate) ??
                   NO_VALUE
-                ) : (
-                  <ul className="space-y-1">
-                    {rows.map(({ track, fallback }) => (
-                      <li key={`${track.type}-${String(track.id)}`}>
-                        {track.selected ? "✓ " : ""}
-                        {formatTrackLabel(track, fallback)}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </dd>
-            </div>
-          </dl>
-        )}
+                }
+              />
+              <div className="flex gap-3">
+                <dt className="w-32 shrink-0 text-gray-500 dark:text-gray-400">
+                  {t("player.media_info.tracks")}
+                </dt>
+                <dd
+                  data-testid="media-info-tracks"
+                  className="text-gray-900 dark:text-white"
+                >
+                  {rows.length === 0 ? (
+                    NO_VALUE
+                  ) : (
+                    <ul className="space-y-1">
+                      {rows.map(({ track, fallback }) => (
+                        <li key={`${track.type}-${String(track.id)}`}>
+                          {track.selected ? "✓ " : ""}
+                          {formatTrackLabel(track, fallback)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </dd>
+              </div>
+            </dl>
+          )}
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

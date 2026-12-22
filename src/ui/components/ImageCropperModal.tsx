@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { X } from "lucide-react";
 import { showErrorToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
+import { MODAL_BACKDROP_CLASS, ModalPortal } from "./ModalPortal";
 
 const CROPPER_MODULE = "ImageCropperModal";
 
@@ -124,109 +125,111 @@ export function ImageCropperModal({
   const zoomPercent = ((zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)) * 100;
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 animate-in fade-in duration-200"
-      role="presentation"
-      onClick={(e) => {
-        // Only close when the backdrop itself (not the dialog) is clicked.
-        if (e.target === e.currentTarget) handleOverlayClick();
-      }}
-    >
+    <ModalPortal>
       <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cropper-title"
-        tabIndex={-1}
-        className="bg-white dark:bg-[#202124] rounded-2xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col animate-in duration-200"
+        className={`${MODAL_BACKDROP_CLASS} p-4 animate-in fade-in duration-200`}
+        role="presentation"
+        onClick={(e) => {
+          // Only close when the backdrop itself (not the dialog) is clicked.
+          if (e.target === e.currentTarget) handleOverlayClick();
+        }}
       >
-        <div className="flex items-center justify-between p-4 border-b border-gray-100 dark:border-gray-800">
-          <h3
-            id="cropper-title"
-            className="text-lg font-bold text-gray-900 dark:text-white"
-          >
-            {t("playlist.adjust_cover")}
-          </h3>
-          <button
-            onClick={onClose}
-            disabled={isProcessing}
-            aria-label={t("playlist.close")}
-            className="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="relative w-full h-[400px] bg-black">
-          <Cropper
-            image={imageSrc}
-            crop={crop}
-            zoom={zoom}
-            aspect={1}
-            onCropChange={setCrop}
-            onCropComplete={onCropComplete}
-            onZoomChange={setZoom}
-            objectFit="cover"
-            zoomSpeed={WHEEL_ZOOM_SPEED}
-          />
-        </div>
-
-        <div className="p-4 space-y-4">
-          <div>
-            <label className="text-xs font-medium text-gray-500 dark:text-gray-400 block mb-2 uppercase tracking-wider">
-              {t("playlist.zoom")}
-            </label>
-            <div className="relative flex h-4 items-center group/zoom">
-              <input
-                type="range"
-                value={zoom}
-                min={ZOOM_MIN}
-                max={ZOOM_MAX}
-                step={ZOOM_STEP}
-                aria-label={t("playlist.zoom")}
-                onChange={(e) => {
-                  setZoom(Number(e.target.value));
-                }}
-                className="peer absolute inset-0 appearance-none opacity-0 cursor-pointer"
-              />
-              <div className="relative w-full h-1 bg-gray-300 dark:bg-[#2A2A2A] transition-[height] group-hover/zoom:h-1.5 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-primary/60 peer-focus-visible:rounded-full pointer-events-none">
-                <div className="absolute inset-0 overflow-hidden pointer-events-none">
-                  <div
-                    className="absolute left-0 h-full bg-brand-primary transform-gpu will-change-[width]"
-                    style={{ width: `${String(zoomPercent)}%` }}
-                  ></div>
-                </div>
-                <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 bg-white rounded-full shadow shrink-0 pointer-events-none"
-                  style={{
-                    left: `clamp(${String(THUMB_HALF_PX)}px, ${String(zoomPercent)}%, calc(100% - ${String(THUMB_HALF_PX)}px))`,
-                  }}
-                ></div>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-3 pt-2">
+        <div
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cropper-title"
+          tabIndex={-1}
+          className="bg-white dark:bg-[#202124] rounded-2xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col animate-in duration-200"
+        >
+          <div className="flex items-center justify-between p-4 border-b border-gray-100 dark:border-gray-800">
+            <h3
+              id="cropper-title"
+              className="text-lg font-bold text-gray-900 dark:text-white"
+            >
+              {t("playlist.adjust_cover")}
+            </h3>
             <button
               onClick={onClose}
               disabled={isProcessing}
-              className="px-5 py-2.5 rounded-xl text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors"
+              aria-label={t("playlist.close")}
+              className="p-1 text-gray-500 hover:text-gray-900 dark:hover:text-white rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
             >
-              {t("menu.cancel")}
+              <X className="w-5 h-5" />
             </button>
-            <button
-              onClick={() => {
-                void handleSave();
-              }}
-              disabled={isProcessing}
-              className="px-5 py-2.5 rounded-xl text-sm font-medium bg-brand-primary hover:bg-brand-hover text-white shadow-md shadow-brand-primary/20 transition-all active:scale-95 disabled:opacity-50"
-            >
-              {isProcessing ? t("menu.saving") : t("menu.save")}
-            </button>
+          </div>
+
+          <div className="relative w-full h-[400px] bg-black">
+            <Cropper
+              image={imageSrc}
+              crop={crop}
+              zoom={zoom}
+              aspect={1}
+              onCropChange={setCrop}
+              onCropComplete={onCropComplete}
+              onZoomChange={setZoom}
+              objectFit="cover"
+              zoomSpeed={WHEEL_ZOOM_SPEED}
+            />
+          </div>
+
+          <div className="p-4 space-y-4">
+            <div>
+              <label className="text-xs font-medium text-gray-500 dark:text-gray-400 block mb-2 uppercase tracking-wider">
+                {t("playlist.zoom")}
+              </label>
+              <div className="relative flex h-4 items-center group/zoom">
+                <input
+                  type="range"
+                  value={zoom}
+                  min={ZOOM_MIN}
+                  max={ZOOM_MAX}
+                  step={ZOOM_STEP}
+                  aria-label={t("playlist.zoom")}
+                  onChange={(e) => {
+                    setZoom(Number(e.target.value));
+                  }}
+                  className="peer absolute inset-0 appearance-none opacity-0 cursor-pointer"
+                />
+                <div className="relative w-full h-1 bg-gray-300 dark:bg-[#2A2A2A] transition-[height] group-hover/zoom:h-1.5 peer-focus-visible:ring-2 peer-focus-visible:ring-brand-primary/60 peer-focus-visible:rounded-full pointer-events-none">
+                  <div className="absolute inset-0 overflow-hidden pointer-events-none">
+                    <div
+                      className="absolute left-0 h-full bg-brand-primary transform-gpu will-change-[width]"
+                      style={{ width: `${String(zoomPercent)}%` }}
+                    ></div>
+                  </div>
+                  <div
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 bg-white rounded-full shadow shrink-0 pointer-events-none"
+                    style={{
+                      left: `clamp(${String(THUMB_HALF_PX)}px, ${String(zoomPercent)}%, calc(100% - ${String(THUMB_HALF_PX)}px))`,
+                    }}
+                  ></div>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                onClick={onClose}
+                disabled={isProcessing}
+                className="px-5 py-2.5 rounded-xl text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors"
+              >
+                {t("menu.cancel")}
+              </button>
+              <button
+                onClick={() => {
+                  void handleSave();
+                }}
+                disabled={isProcessing}
+                className="px-5 py-2.5 rounded-xl text-sm font-medium bg-brand-primary hover:bg-brand-hover text-white shadow-md shadow-brand-primary/20 transition-all active:scale-95 disabled:opacity-50"
+              >
+                {isProcessing ? t("menu.saving") : t("menu.save")}
+              </button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }
 

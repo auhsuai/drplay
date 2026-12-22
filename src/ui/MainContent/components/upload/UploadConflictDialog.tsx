@@ -12,6 +12,10 @@ import { useTranslation } from "react-i18next";
 
 import { captureError } from "../../../../utils/errorLog";
 import {
+  MODAL_BACKDROP_CLASS,
+  ModalPortal,
+} from "../../../components/ModalPortal";
+import {
   applyChoiceToAllRemaining,
   dismissActiveBatch,
   getUploadConflictSnapshot,
@@ -185,115 +189,117 @@ function UploadConflictDialogContent({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
-      role="presentation"
-      onClick={handleBackdropClick}
-    >
+    <ModalPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={countId}
-        className="bg-white dark:bg-[#1a1b1e] rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col gap-5 animate-in zoom-in-95 duration-200"
+        className={`${MODAL_BACKDROP_CLASS} px-4`}
+        role="presentation"
+        onClick={handleBackdropClick}
       >
-        <div className="flex items-start justify-between gap-4">
-          <h3
-            id={titleId}
-            className="text-lg font-bold text-gray-900 dark:text-white"
-          >
-            {t("upload.conflict.title")}
-          </h3>
-          <button
-            type="button"
-            data-testid="upload-conflict-close"
-            onClick={dismiss}
-            aria-label={t("common.close")}
-            className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <p id={countId} className="text-sm text-gray-600 dark:text-gray-300">
-          {t("upload.conflict.count", { count: totalCount })}
-          {" · "}
-          {t("upload.conflict.remaining", { count: pendingCount })}
-        </p>
-
-        <div className="rounded-xl border border-gray-200 dark:border-[#2a2b2f] bg-gray-50 dark:bg-[#222327] p-4 flex flex-col gap-3">
-          <div>
-            <div className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
-              {t("upload.conflict.current_label")}
-            </div>
-            <div className="text-sm font-semibold text-gray-900 dark:text-white break-all">
-              {current.fileName}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
-              {t("upload.conflict.existing_label")}
-            </div>
-            <div className="text-sm text-gray-800 dark:text-gray-200 break-all">
-              {current.existingName}
-            </div>
-          </div>
-          {current.identical && (
-            <div
-              role="status"
-              data-testid="upload-conflict-identical"
-              className="self-start rounded-full bg-amber-100 dark:bg-amber-950/60 px-3 py-1 text-xs font-medium text-amber-800 dark:text-amber-300"
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          aria-describedby={countId}
+          className="bg-white dark:bg-[#1a1b1e] rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col gap-5 animate-in zoom-in-95 duration-200"
+        >
+          <div className="flex items-start justify-between gap-4">
+            <h3
+              id={titleId}
+              className="text-lg font-bold text-gray-900 dark:text-white"
             >
-              {t("upload.conflict.identical")}
+              {t("upload.conflict.title")}
+            </h3>
+            <button
+              type="button"
+              data-testid="upload-conflict-close"
+              onClick={dismiss}
+              aria-label={t("common.close")}
+              className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <p id={countId} className="text-sm text-gray-600 dark:text-gray-300">
+            {t("upload.conflict.count", { count: totalCount })}
+            {" · "}
+            {t("upload.conflict.remaining", { count: pendingCount })}
+          </p>
+
+          <div className="rounded-xl border border-gray-200 dark:border-[#2a2b2f] bg-gray-50 dark:bg-[#222327] p-4 flex flex-col gap-3">
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                {t("upload.conflict.current_label")}
+              </div>
+              <div className="text-sm font-semibold text-gray-900 dark:text-white break-all">
+                {current.fileName}
+              </div>
             </div>
-          )}
-        </div>
-
-        <div className="flex flex-col gap-2">
-          {ACTIONS.map((action) => {
-            const descId = `${baseId}-${action.choice}-desc`;
-            return (
-              <button
-                key={action.choice}
-                ref={action.choice === "skip" ? skipRef : undefined}
-                type="button"
-                data-testid={action.testId}
-                aria-label={t(action.labelKey)}
-                aria-describedby={descId}
-                onClick={() => {
-                  handleChoice(action.choice);
-                }}
-                className="w-full text-left px-4 py-3 rounded-xl border border-gray-200 dark:border-[#2a2b2f] hover:bg-gray-50 dark:hover:bg-[#2a2b2f] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+            <div>
+              <div className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                {t("upload.conflict.existing_label")}
+              </div>
+              <div className="text-sm text-gray-800 dark:text-gray-200 break-all">
+                {current.existingName}
+              </div>
+            </div>
+            {current.identical && (
+              <div
+                role="status"
+                data-testid="upload-conflict-identical"
+                className="self-start rounded-full bg-amber-100 dark:bg-amber-950/60 px-3 py-1 text-xs font-medium text-amber-800 dark:text-amber-300"
               >
-                <span className="block text-sm font-semibold text-gray-900 dark:text-white">
-                  {t(action.labelKey)}
-                </span>
-                <span
-                  id={descId}
-                  className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5"
-                >
-                  {t(action.descKey)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+                {t("upload.conflict.identical")}
+              </div>
+            )}
+          </div>
 
-        <label className="flex items-start gap-2.5 text-sm text-gray-700 dark:text-gray-300 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={applyAll}
-            onChange={(e) => {
-              setApplyAllForBatch({
-                batchId: batch.batchId,
-                checked: e.target.checked,
-              });
-            }}
-            className="mt-0.5 h-4 w-4 rounded border-gray-300 accent-brand-primary"
-          />
-          <span>{t("upload.conflict.apply_all")}</span>
-        </label>
+          <div className="flex flex-col gap-2">
+            {ACTIONS.map((action) => {
+              const descId = `${baseId}-${action.choice}-desc`;
+              return (
+                <button
+                  key={action.choice}
+                  ref={action.choice === "skip" ? skipRef : undefined}
+                  type="button"
+                  data-testid={action.testId}
+                  aria-label={t(action.labelKey)}
+                  aria-describedby={descId}
+                  onClick={() => {
+                    handleChoice(action.choice);
+                  }}
+                  className="w-full text-left px-4 py-3 rounded-xl border border-gray-200 dark:border-[#2a2b2f] hover:bg-gray-50 dark:hover:bg-[#2a2b2f] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+                >
+                  <span className="block text-sm font-semibold text-gray-900 dark:text-white">
+                    {t(action.labelKey)}
+                  </span>
+                  <span
+                    id={descId}
+                    className="block text-xs text-gray-500 dark:text-gray-400 mt-0.5"
+                  >
+                    {t(action.descKey)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <label className="flex items-start gap-2.5 text-sm text-gray-700 dark:text-gray-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={applyAll}
+              onChange={(e) => {
+                setApplyAllForBatch({
+                  batchId: batch.batchId,
+                  checked: e.target.checked,
+                });
+              }}
+              className="mt-0.5 h-4 w-4 rounded border-gray-300 accent-brand-primary"
+            />
+            <span>{t("upload.conflict.apply_all")}</span>
+          </label>
+        </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

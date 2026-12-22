@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Playlist } from "../../utils/playlists";
+import { MODAL_BACKDROP_CLASS, ModalPortal } from "../components/ModalPortal";
 
 interface PlaylistDeleteConfirmModalProps {
   // Non-null = open. The playlist shown is the one the menu targeted.
@@ -68,48 +69,50 @@ export function PlaylistDeleteConfirmModal({
   if (playlist === null) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
-      role="presentation"
-      onClick={(e) => {
-        // Only close when the backdrop itself (not the dialog) is clicked.
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <ModalPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="playlist-delete-title"
-        className="bg-white dark:bg-[#1a1b1e] rounded-2xl p-6 w-full max-w-sm shadow-2xl flex flex-col gap-5 animate-in zoom-in-95 duration-200"
+        className={`${MODAL_BACKDROP_CLASS} px-4`}
+        role="presentation"
+        onClick={(e) => {
+          // Only close when the backdrop itself (not the dialog) is clicked.
+          if (e.target === e.currentTarget) onClose();
+        }}
       >
-        <div className="flex flex-col gap-2">
-          <h3
-            id="playlist-delete-title"
-            className="text-lg font-bold text-gray-900 dark:text-white"
-          >
-            {t("confirm_delete_playlist")}
-          </h3>
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            {playlist.name}
-          </p>
-        </div>
-        <div className="flex items-center justify-end gap-3 mt-2">
-          <button
-            ref={cancelRef}
-            onClick={onClose}
-            className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
-          >
-            {t("menu.cancel")}
-          </button>
-          <button
-            onClick={onConfirm}
-            className="px-5 py-2.5 text-sm font-medium text-white bg-red-500 hover:bg-red-600 rounded-xl shadow-md transition-all flex items-center gap-2"
-          >
-            <Trash2 className="w-4 h-4" />
-            <span>{t("drive.delete")}</span>
-          </button>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="playlist-delete-title"
+          className="bg-white dark:bg-[#1a1b1e] rounded-2xl p-6 w-full max-w-sm shadow-2xl flex flex-col gap-5 animate-in zoom-in-95 duration-200"
+        >
+          <div className="flex flex-col gap-2">
+            <h3
+              id="playlist-delete-title"
+              className="text-lg font-bold text-gray-900 dark:text-white"
+            >
+              {t("confirm_delete_playlist")}
+            </h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              {playlist.name}
+            </p>
+          </div>
+          <div className="flex items-center justify-end gap-3 mt-2">
+            <button
+              ref={cancelRef}
+              onClick={onClose}
+              className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+            >
+              {t("menu.cancel")}
+            </button>
+            <button
+              onClick={onConfirm}
+              className="px-5 py-2.5 text-sm font-medium text-white bg-red-500 hover:bg-red-600 rounded-xl shadow-md transition-all flex items-center gap-2"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>{t("drive.delete")}</span>
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </ModalPortal>
   );
 }

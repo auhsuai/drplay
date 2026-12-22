@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
-import { copy, MB, job, expandDetails, renderPanel } from "./testUtils";
+import {
+  copy,
+  MB,
+  job,
+  expandDetails,
+  renderPanel,
+  t,
+  type PanelProps,
+} from "./testUtils";
 // UploadPanel: one row per job, a live bar, per-job controls, and closing the
 // panel NEVER stops the transfer (both FABs reopen it while the queue keeps
 // draining). P8 also pinned the panel to a non-modal `role="region"`, made the
 // bars meaningful (only while bytes move), and added the armed "Cancel all".
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { UploadPanel } from "./UploadPanel";
 import {
   cancelJob,
   pauseJob,
@@ -335,6 +344,41 @@ describe("UploadPanel", () => {
     expect(props.onClose).toHaveBeenCalledTimes(1);
     expect(props.onHideFab).not.toHaveBeenCalled();
     expect(cancelJob).not.toHaveBeenCalled();
+  });
+
+  it("portals the centred backdrop to document.body so transformed tab ancestors cannot clip it", () => {
+    const props: PanelProps = {
+      open: true,
+      onClose: vi.fn(),
+      onHideFab: vi.fn(),
+      jobs: [job({ id: "run" })],
+      aggregateBytesPerSec: 0,
+      t,
+      centered: true,
+    };
+    const { container } = render(
+      <div
+        data-testid="transformed-tab"
+        style={{ transform: "translate3d(0, 0, 0)" }}
+      >
+        <UploadPanel {...props} />
+      </div>,
+    );
+
+    const backdrop = screen.getByTestId("upload-panel-backdrop");
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(
+      container.querySelector('[data-testid="upload-panel-backdrop"]'),
+    ).toBeNull();
+    const tokens = backdrop.className.split(/\s+/);
+    expect(tokens).toEqual(
+      expect.arrayContaining(["fixed", "inset-0", "z-[9999]"]),
+    );
+    expect(tokens).not.toContain("pointer-events-none");
+    expect(backdrop.contains(screen.getByTestId("upload-panel"))).toBe(true);
+
+    fireEvent.click(backdrop);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
   });
 
   it("keeps summary, collapsed rows and the footer inside the centred panel", () => {

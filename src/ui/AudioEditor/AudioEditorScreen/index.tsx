@@ -1,4 +1,5 @@
 import { Download, LayoutDashboard, Settings } from "lucide-react";
+import { ModalPortal } from "../../components/ModalPortal";
 import {
   setTrackMutedCommand,
   setTrackSoloCommand,
@@ -257,121 +258,125 @@ export function AudioEditorScreen({ onExport, token }: AudioEditorScreenProps) {
       ) : null}
 
       {trackRenameTarget ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Rename track"
-            className="w-72 rounded-xl border p-4 shadow-2xl"
-            style={{
-              background: colors.panelBackground,
-              borderColor: colors.border,
-            }}
-          >
-            <label
-              htmlFor="editor-rename-track-input"
-              className="block text-xs mb-1"
-              style={{ color: colors.textSecondary }}
-            >
-              Track name
-            </label>
-            <input
-              id="editor-rename-track-input"
-              ref={trackRenameInputRef}
+        <ModalPortal>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+            <div
+              role="dialog"
+              aria-modal="true"
               aria-label="Rename track"
-              spellCheck={false}
-              value={trackRenameTarget.value}
-              onChange={(event) => {
-                setTrackRenameTarget({
-                  trackId: trackRenameTarget.trackId,
-                  value: event.target.value,
-                });
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  commitTrackRename();
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  setTrackRenameTarget(null);
-                }
-              }}
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              className="w-72 rounded-xl border p-4 shadow-2xl"
               style={{
-                background: colors.appBackground,
-                color: colors.textPrimary,
-                border: `1px solid ${colors.border}`,
+                background: colors.panelBackground,
+                borderColor: colors.border,
               }}
-            />
-            <p
-              className="mt-2 text-[11px]"
-              style={{ color: colors.textSecondary }}
             >
-              Enter to save · Esc to cancel
-            </p>
+              <label
+                htmlFor="editor-rename-track-input"
+                className="block text-xs mb-1"
+                style={{ color: colors.textSecondary }}
+              >
+                Track name
+              </label>
+              <input
+                id="editor-rename-track-input"
+                ref={trackRenameInputRef}
+                aria-label="Rename track"
+                spellCheck={false}
+                value={trackRenameTarget.value}
+                onChange={(event) => {
+                  setTrackRenameTarget({
+                    trackId: trackRenameTarget.trackId,
+                    value: event.target.value,
+                  });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    commitTrackRename();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    setTrackRenameTarget(null);
+                  }
+                }}
+                className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+                style={{
+                  background: colors.appBackground,
+                  color: colors.textPrimary,
+                  border: `1px solid ${colors.border}`,
+                }}
+              />
+              <p
+                className="mt-2 text-[11px]"
+                style={{ color: colors.textSecondary }}
+              >
+                Enter to save · Esc to cancel
+              </p>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       ) : null}
 
       <UploadConflictDialog />
 
       {renameTarget ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Rename clip"
-            className="w-72 rounded-xl border p-4 shadow-2xl"
-            style={{
-              background: colors.panelBackground,
-              borderColor: colors.border,
-            }}
-          >
-            <label
-              htmlFor="editor-rename-clip-input"
-              className="block text-xs mb-1"
-              style={{ color: colors.textSecondary }}
-            >
-              Clip name
-            </label>
-            <input
-              id="editor-rename-clip-input"
-              ref={renameInputRef}
+        <ModalPortal>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+            <div
+              role="dialog"
+              aria-modal="true"
               aria-label="Rename clip"
-              spellCheck={false}
-              value={renameTarget.value}
-              onChange={(event) => {
-                setRenameTarget({
-                  clipId: renameTarget.clipId,
-                  value: event.target.value,
-                });
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  commitRename();
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  setRenameTarget(null);
-                }
-              }}
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              className="w-72 rounded-xl border p-4 shadow-2xl"
               style={{
-                background: colors.appBackground,
-                color: colors.textPrimary,
-                border: `1px solid ${colors.border}`,
+                background: colors.panelBackground,
+                borderColor: colors.border,
               }}
-            />
-            <p
-              className="mt-2 text-[11px]"
-              style={{ color: colors.textSecondary }}
             >
-              Enter to save · Esc to cancel
-            </p>
+              <label
+                htmlFor="editor-rename-clip-input"
+                className="block text-xs mb-1"
+                style={{ color: colors.textSecondary }}
+              >
+                Clip name
+              </label>
+              <input
+                id="editor-rename-clip-input"
+                ref={renameInputRef}
+                aria-label="Rename clip"
+                spellCheck={false}
+                value={renameTarget.value}
+                onChange={(event) => {
+                  setRenameTarget({
+                    clipId: renameTarget.clipId,
+                    value: event.target.value,
+                  });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    commitRename();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    setRenameTarget(null);
+                  }
+                }}
+                className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+                style={{
+                  background: colors.appBackground,
+                  color: colors.textPrimary,
+                  border: `1px solid ${colors.border}`,
+                }}
+              />
+              <p
+                className="mt-2 text-[11px]"
+                style={{ color: colors.textSecondary }}
+              >
+                Enter to save · Esc to cancel
+              </p>
+            </div>
           </div>
-        </div>
+        </ModalPortal>
       ) : null}
     </main>
   );

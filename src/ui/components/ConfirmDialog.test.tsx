@@ -56,6 +56,41 @@ describe("ConfirmDialog", () => {
     expect(screen.getByText(BODY)).toBeTruthy();
   });
 
+  it("portals its full-window backdrop to document.body above transformed tab ancestors", () => {
+    const props: ConfirmDialogProps = {
+      isOpen: true,
+      title: TITLE,
+      body: BODY,
+      confirmLabel: "Confirm",
+      cancelLabel: "Cancel",
+      onClose: vi.fn(),
+      onConfirm: vi.fn(),
+      isOperating: false,
+    };
+    const { container } = render(
+      <div
+        data-testid="transformed-tab"
+        style={{ transform: "translate3d(0, 0, 0)" }}
+      >
+        <ConfirmDialog {...props} />
+      </div>,
+    );
+    const dialog = screen.getByRole("dialog", { name: TITLE });
+    const backdrop = backdropOf(dialog);
+    expect(backdrop.parentElement).toBe(document.body);
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
+    const tokens = backdrop.className.split(/\s+/);
+    expect(tokens).toEqual(
+      expect.arrayContaining(["fixed", "inset-0", "z-[9999]"]),
+    );
+    expect(tokens).not.toContain("pointer-events-none");
+
+    fireEvent.click(dialog);
+    expect(props.onClose).not.toHaveBeenCalled();
+    fireEvent.click(backdrop);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the commit error when one is provided", () => {
     renderDialog({ errorMessage: "Couldn't save your root folders." });
 

@@ -1,6 +1,7 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { ModalPortal } from "../ModalPortal";
 import { FolderDialogHeader } from "../FolderDialogHeader";
 import { SegmentRow } from "../SegmentRow";
 import { Skeleton } from "../Skeleton";
@@ -71,124 +72,126 @@ export function SkipSegmentsDialog(): React.JSX.Element | null {
         });
 
   return (
-    <div
-      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
-      role="presentation"
-      data-testid="skip-segments-backdrop"
-      onClick={(e) => {
-        // Only close when the backdrop itself (not the panel) is clicked.
-        if (e.target === e.currentTarget && !isBusy) handleClose();
-      }}
-    >
+    <ModalPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={TITLE_ID}
-        data-testid="skip-segments-dialog"
-        tabIndex={-1}
-        className="bg-white dark:bg-[#121212] w-full max-w-3xl h-[75vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
-      >
-        <FolderDialogHeader
-          titleId={TITLE_ID}
-          title={t("skip_segments.dialog.title")}
-          subtitle={subtitle}
-          onCancel={handleClose}
-        />
-
-        <div className="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-5">
-          <SkeletonTransition
-            loading={isLoading}
-            data-testid="skip-segments-dialog-transition"
-            skeleton={
-              <div className="space-y-2" aria-hidden="true">
-                {Array.from({ length: LOADING_ROWS }).map((_, index) => (
-                  <Skeleton key={index} className="h-4 w-2/3 rounded" />
-                ))}
-              </div>
-            }
-          >
-            {segments.length === 0 ? (
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                {t("skip_segments.dialog.empty")}
-              </p>
-            ) : (
-              <div className="flex flex-col editor-stagger-rows">
-                {segments.map((segment) => (
-                  <SegmentRow
-                    key={segment.id}
-                    segment={segment}
-                    categoryLabel={categoryLabel(segment.category)}
-                    enabledLabel={t("skip_segments.dialog.enabled")}
-                    editLabel={t("skip_segments.dialog.edit")}
-                    deleteLabel={t("common.delete")}
-                    disabled={isBusy}
-                    suppressedByChapter={suppressedIds.has(segment.id)}
-                    suppressedLabel={t(
-                      "skip_segments.dialog.suppressed_by_chapter",
-                    )}
-                    onToggle={handleToggle}
-                    onEdit={handleStartEditing}
-                    onDelete={setDeleteTarget}
-                  />
-                ))}
-              </div>
-            )}
-          </SkeletonTransition>
-
-          <SegmentForm
-            t={t}
-            editingId={editingId}
-            startText={startText}
-            setStartText={setStartText}
-            endText={endText}
-            setEndText={setEndText}
-            startInputRef={startInputRef}
-            isBusy={isBusy}
-            audio={audio}
-            category={category}
-            setCategory={setCategory}
-            labelText={labelText}
-            setLabelText={setLabelText}
-            handleSave={handleSave}
-            handleUseCurrent={handleUseCurrent}
-          />
-        </div>
-
-        <div className="px-6 py-4 flex items-center justify-between gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={handleClose}
-            disabled={isBusy}
-            className={SECONDARY_BUTTON_CLASS}
-          >
-            {t("skip_segments.dialog.cancel")}
-          </button>
-          <button
-            type="button"
-            data-testid="skip-segments-save"
-            onClick={handleSave}
-            disabled={isBusy}
-            className={PRIMARY_BUTTON_CLASS}
-          >
-            {t("skip_segments.dialog.save")}
-          </button>
-        </div>
-      </div>
-
-      {/* Reused AS-IS from ConfirmDialog: destructive styling, Escape capture
-          and focus return all belong to that component. */}
-      <ConfirmDialog
-        isOpen={deleteTarget !== null}
-        title={t("skip_segments.dialog.delete_title")}
-        body={t("skip_segments.dialog.delete_body")}
-        confirmLabel={t("common.delete")}
-        cancelLabel={t("skip_segments.dialog.cancel")}
-        onClose={() => {
-          if (!isBusy) setDeleteTarget(null);
+        className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+        role="presentation"
+        data-testid="skip-segments-backdrop"
+        onClick={(e) => {
+          // Only close when the backdrop itself (not the panel) is clicked.
+          if (e.target === e.currentTarget && !isBusy) handleClose();
         }}
-        onConfirm={handleDeleteConfirmed}
-        isOperating={isBusy}
-      />
-    </div>
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={TITLE_ID}
+          data-testid="skip-segments-dialog"
+          tabIndex={-1}
+          className="bg-white dark:bg-[#121212] w-full max-w-3xl h-[75vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        >
+          <FolderDialogHeader
+            titleId={TITLE_ID}
+            title={t("skip_segments.dialog.title")}
+            subtitle={subtitle}
+            onCancel={handleClose}
+          />
+
+          <div className="flex-1 overflow-y-auto px-6 py-4 flex flex-col gap-5">
+            <SkeletonTransition
+              loading={isLoading}
+              data-testid="skip-segments-dialog-transition"
+              skeleton={
+                <div className="space-y-2" aria-hidden="true">
+                  {Array.from({ length: LOADING_ROWS }).map((_, index) => (
+                    <Skeleton key={index} className="h-4 w-2/3 rounded" />
+                  ))}
+                </div>
+              }
+            >
+              {segments.length === 0 ? (
+                <p className="text-sm text-gray-500 dark:text-gray-400">
+                  {t("skip_segments.dialog.empty")}
+                </p>
+              ) : (
+                <div className="flex flex-col editor-stagger-rows">
+                  {segments.map((segment) => (
+                    <SegmentRow
+                      key={segment.id}
+                      segment={segment}
+                      categoryLabel={categoryLabel(segment.category)}
+                      enabledLabel={t("skip_segments.dialog.enabled")}
+                      editLabel={t("skip_segments.dialog.edit")}
+                      deleteLabel={t("common.delete")}
+                      disabled={isBusy}
+                      suppressedByChapter={suppressedIds.has(segment.id)}
+                      suppressedLabel={t(
+                        "skip_segments.dialog.suppressed_by_chapter",
+                      )}
+                      onToggle={handleToggle}
+                      onEdit={handleStartEditing}
+                      onDelete={setDeleteTarget}
+                    />
+                  ))}
+                </div>
+              )}
+            </SkeletonTransition>
+
+            <SegmentForm
+              t={t}
+              editingId={editingId}
+              startText={startText}
+              setStartText={setStartText}
+              endText={endText}
+              setEndText={setEndText}
+              startInputRef={startInputRef}
+              isBusy={isBusy}
+              audio={audio}
+              category={category}
+              setCategory={setCategory}
+              labelText={labelText}
+              setLabelText={setLabelText}
+              handleSave={handleSave}
+              handleUseCurrent={handleUseCurrent}
+            />
+          </div>
+
+          <div className="px-6 py-4 flex items-center justify-between gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={handleClose}
+              disabled={isBusy}
+              className={SECONDARY_BUTTON_CLASS}
+            >
+              {t("skip_segments.dialog.cancel")}
+            </button>
+            <button
+              type="button"
+              data-testid="skip-segments-save"
+              onClick={handleSave}
+              disabled={isBusy}
+              className={PRIMARY_BUTTON_CLASS}
+            >
+              {t("skip_segments.dialog.save")}
+            </button>
+          </div>
+        </div>
+
+        {/* Reused AS-IS from ConfirmDialog: destructive styling, Escape capture
+          and focus return all belong to that component. */}
+        <ConfirmDialog
+          isOpen={deleteTarget !== null}
+          title={t("skip_segments.dialog.delete_title")}
+          body={t("skip_segments.dialog.delete_body")}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("skip_segments.dialog.cancel")}
+          onClose={() => {
+            if (!isBusy) setDeleteTarget(null);
+          }}
+          onConfirm={handleDeleteConfirmed}
+          isOperating={isBusy}
+        />
+      </div>
+    </ModalPortal>
   );
 }

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { X, LoaderCircle, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -15,6 +14,10 @@ import { formatBytes } from "../../../utils/formatBytes";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import { captureError } from "../../../utils/errorLog";
 import { SkeletonTransition } from "../../components/SkeletonTransition";
+import {
+  MODAL_BACKDROP_CLASS,
+  ModalPortal,
+} from "../../components/ModalPortal";
 
 const CACHE_MANAGER_MODULE = "CacheManagerModal";
 
@@ -213,158 +216,158 @@ export function CacheManagerModal({ open, onClose }: CacheManagerModalProps) {
     }
   };
 
-  // Rendered through a portal into document.body so the overlay escapes the
-  // SettingsTab scroll container — backdrop-blur otherwise only applies inside
-  // the scroll container and the PlayerBar (outside <main>) stays unblurred.
-  return createPortal(
-    <div
-      data-testid="cache-manager-overlay"
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
-      role="presentation"
-      onClick={(e) => {
-        // Only close when the backdrop itself (not the dialog) is clicked.
-        if (e.target === e.currentTarget && !clearing) onClose();
-      }}
-    >
+  // Rendered through the shared body portal so the overlay escapes the
+  // Settings tab's transformed panel and covers the whole window.
+  return (
+    <ModalPortal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="cache-manager-title"
-        data-testid="cache-manager-modal"
-        className="bg-white dark:bg-[#202124] rounded-2xl p-6 w-full max-w-md shadow-2xl flex flex-col gap-5"
+        data-testid="cache-manager-overlay"
+        className={`${MODAL_BACKDROP_CLASS} px-4`}
+        role="presentation"
+        onClick={(e) => {
+          // Only close when the backdrop itself (not the dialog) is clicked.
+          if (e.target === e.currentTarget && !clearing) onClose();
+        }}
       >
-        <div className="flex items-center justify-between">
-          <h3
-            id="cache-manager-title"
-            className="text-lg font-bold text-gray-900 dark:text-white"
-          >
-            {t("settings.clear_cache")}
-          </h3>
-          <button
-            onClick={onClose}
-            disabled={clearing}
-            aria-label={t("settings.close")}
-            className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors disabled:opacity-50"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="flex flex-col">
-          {CATEGORY_IDS.map((id) => (
-            <div
-              key={id}
-              className="flex items-center justify-between gap-3 py-2.5 select-none"
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cache-manager-title"
+          data-testid="cache-manager-modal"
+          className="bg-white dark:bg-[#202124] rounded-2xl p-6 w-full max-w-md shadow-2xl flex flex-col gap-5"
+        >
+          <div className="flex items-center justify-between">
+            <h3
+              id="cache-manager-title"
+              className="text-lg font-bold text-gray-900 dark:text-white"
             >
-              {/* Only the checkbox and its text toggle the row: the label is
+              {t("settings.clear_cache")}
+            </h3>
+            <button
+              onClick={onClose}
+              disabled={clearing}
+              aria-label={t("settings.close")}
+              className="text-gray-400 hover:text-gray-900 dark:hover:text-white p-1 rounded-full transition-colors disabled:opacity-50"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex flex-col">
+            {CATEGORY_IDS.map((id) => (
+              <div
+                key={id}
+                className="flex items-center justify-between gap-3 py-2.5 select-none"
+              >
+                {/* Only the checkbox and its text toggle the row: the label is
                   scoped to them, so the empty space and the size column are
                   inert. */}
-              <label className="flex items-center gap-3 min-w-0 cursor-pointer">
-                <span className="relative inline-flex shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={selected.has(id)}
-                    onChange={() => {
-                      toggleCategory(id);
-                    }}
-                    className="peer appearance-none w-4 h-4 rounded border-2 border-gray-400 dark:border-gray-500 bg-white dark:bg-[#2a2b2f] checked:bg-brand-primary checked:border-brand-primary cursor-pointer transition-colors"
-                  />
-                  <Check
-                    className="absolute inset-0 m-auto w-3 h-3 text-white opacity-0 peer-checked:opacity-100 pointer-events-none"
-                    strokeWidth={3}
-                  />
-                </span>
-                <span className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate">
-                  {t(`cache.label.${id}`, CACHE_CATEGORY_LABELS[id])}
-                </span>
-              </label>
-              <SkeletonTransition
-                loading={sizes[id] === null}
-                className="w-20 h-5 shrink-0 flex items-center justify-end"
-                skeletonClassName="h-full flex items-center justify-end"
-                data-testid="cache-size-transition"
-                skeleton={
-                  // Skeleton bar sized to the size column (80px = w-20) inside
-                  // a fixed h-5 slot (text-sm line height = 20px): the column
-                  // keeps its exact width AND height in both states, so nothing
-                  // visibly jumps when sizes load.
-                  <span
-                    data-testid="size-placeholder"
-                    className="w-20 h-3.5 rounded bg-gray-200 dark:bg-[#2a2b2f] animate-pulse motion-reduce:animate-none"
-                    role="status"
-                    aria-label={t("loading")}
-                  />
-                }
-              >
-                {sizes[id] !== null ? (
-                  <span className="w-20 text-sm leading-none text-right whitespace-nowrap text-gray-500 dark:text-gray-400">
-                    {formatBytes(sizes[id])}
+                <label className="flex items-center gap-3 min-w-0 cursor-pointer">
+                  <span className="relative inline-flex shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(id)}
+                      onChange={() => {
+                        toggleCategory(id);
+                      }}
+                      className="peer appearance-none w-4 h-4 rounded border-2 border-gray-400 dark:border-gray-500 bg-white dark:bg-[#2a2b2f] checked:bg-brand-primary checked:border-brand-primary cursor-pointer transition-colors"
+                    />
+                    <Check
+                      className="absolute inset-0 m-auto w-3 h-3 text-white opacity-0 peer-checked:opacity-100 pointer-events-none"
+                      strokeWidth={3}
+                    />
                   </span>
-                ) : null}
-              </SkeletonTransition>
-            </div>
-          ))}
+                  <span className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate">
+                    {t(`cache.label.${id}`, CACHE_CATEGORY_LABELS[id])}
+                  </span>
+                </label>
+                <SkeletonTransition
+                  loading={sizes[id] === null}
+                  className="w-20 h-5 shrink-0 flex items-center justify-end"
+                  skeletonClassName="h-full flex items-center justify-end"
+                  data-testid="cache-size-transition"
+                  skeleton={
+                    // Skeleton bar sized to the size column (80px = w-20) inside
+                    // a fixed h-5 slot (text-sm line height = 20px): the column
+                    // keeps its exact width AND height in both states, so nothing
+                    // visibly jumps when sizes load.
+                    <span
+                      data-testid="size-placeholder"
+                      className="w-20 h-3.5 rounded bg-gray-200 dark:bg-[#2a2b2f] animate-pulse motion-reduce:animate-none"
+                      role="status"
+                      aria-label={t("loading")}
+                    />
+                  }
+                >
+                  {sizes[id] !== null ? (
+                    <span className="w-20 text-sm leading-none text-right whitespace-nowrap text-gray-500 dark:text-gray-400">
+                      {formatBytes(sizes[id])}
+                    </span>
+                  ) : null}
+                </SkeletonTransition>
+              </div>
+            ))}
 
-          {/* Optional mpv.exe fallback engine. Rendered ONLY when it is
+            {/* Optional mpv.exe fallback engine. Rendered ONLY when it is
               installed: on a machine without it there is nothing to remove, so
               the row would be a dead control. `undefined` while the status read
               is in flight keeps it hidden (no flash-then-disappear). It is
               unchecked by default — deleting an installed binary is opt-in,
               unlike the cache rows which default to checked. */}
-          {typeof fallbackSize === "number" ? (
-            <div
-              key={FALLBACK_ENGINE_ID}
-              className="flex items-center justify-between gap-3 py-2.5 select-none"
-            >
-              <label className="flex items-center gap-3 min-w-0 cursor-pointer">
-                <span className="relative inline-flex shrink-0">
-                  <input
-                    type="checkbox"
-                    data-testid="fallback-engine-checkbox"
-                    checked={removeFallback}
-                    onChange={() => {
-                      setRemoveFallback((prev) => !prev);
-                    }}
-                    className="peer appearance-none w-4 h-4 rounded border-2 border-gray-400 dark:border-gray-500 bg-white dark:bg-[#2a2b2f] checked:bg-brand-primary checked:border-brand-primary cursor-pointer transition-colors"
-                  />
-                  <Check
-                    className="absolute inset-0 m-auto w-3 h-3 text-white opacity-0 peer-checked:opacity-100 pointer-events-none"
-                    strokeWidth={3}
-                  />
+            {typeof fallbackSize === "number" ? (
+              <div
+                key={FALLBACK_ENGINE_ID}
+                className="flex items-center justify-between gap-3 py-2.5 select-none"
+              >
+                <label className="flex items-center gap-3 min-w-0 cursor-pointer">
+                  <span className="relative inline-flex shrink-0">
+                    <input
+                      type="checkbox"
+                      data-testid="fallback-engine-checkbox"
+                      checked={removeFallback}
+                      onChange={() => {
+                        setRemoveFallback((prev) => !prev);
+                      }}
+                      className="peer appearance-none w-4 h-4 rounded border-2 border-gray-400 dark:border-gray-500 bg-white dark:bg-[#2a2b2f] checked:bg-brand-primary checked:border-brand-primary cursor-pointer transition-colors"
+                    />
+                    <Check
+                      className="absolute inset-0 m-auto w-3 h-3 text-white opacity-0 peer-checked:opacity-100 pointer-events-none"
+                      strokeWidth={3}
+                    />
+                  </span>
+                  <span className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate">
+                    {t(FALLBACK_LABEL_KEY)}
+                  </span>
+                </label>
+                <span className="w-20 h-5 shrink-0 flex items-center justify-end text-sm leading-none text-right whitespace-nowrap text-gray-500 dark:text-gray-400">
+                  {formatBytes(fallbackSize)}
                 </span>
-                <span className="text-sm font-medium text-gray-800 dark:text-gray-200 truncate">
-                  {t(FALLBACK_LABEL_KEY)}
-                </span>
-              </label>
-              <span className="w-20 h-5 shrink-0 flex items-center justify-end text-sm leading-none text-right whitespace-nowrap text-gray-500 dark:text-gray-400">
-                {formatBytes(fallbackSize)}
-              </span>
-            </div>
-          ) : null}
-        </div>
+              </div>
+            ) : null}
+          </div>
 
-        <div className="flex items-center justify-end gap-3 mt-2">
-          <button
-            ref={cancelRef}
-            onClick={onClose}
-            disabled={clearing}
-            className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors disabled:opacity-50"
-          >
-            {t("menu.cancel")}
-          </button>
-          <button
-            onClick={() => {
-              void handleClear();
-            }}
-            disabled={(selected.size === 0 && !removeFallback) || clearing}
-            className="px-5 py-2.5 text-sm font-medium text-white bg-brand-primary hover:bg-brand-hover rounded-xl transition-all shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-          >
-            {clearing && <LoaderCircle className="w-4 h-4 animate-spin" />}
-            {t("settings.clear_cache_btn")}
-          </button>
+          <div className="flex items-center justify-end gap-3 mt-2">
+            <button
+              ref={cancelRef}
+              onClick={onClose}
+              disabled={clearing}
+              className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors disabled:opacity-50"
+            >
+              {t("menu.cancel")}
+            </button>
+            <button
+              onClick={() => {
+                void handleClear();
+              }}
+              disabled={(selected.size === 0 && !removeFallback) || clearing}
+              className="px-5 py-2.5 text-sm font-medium text-white bg-brand-primary hover:bg-brand-hover rounded-xl transition-all shadow-sm active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+            >
+              {clearing && <LoaderCircle className="w-4 h-4 animate-spin" />}
+              {t("settings.clear_cache_btn")}
+            </button>
+          </div>
         </div>
       </div>
-    </div>,
-    document.body,
+    </ModalPortal>
   );
 }
