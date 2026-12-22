@@ -591,7 +591,7 @@ describe("UploadPanel", () => {
     expect(panel.className).toContain("max-w-[calc(100%_-_2rem)]");
   });
 
-  it("shows compact waiting / active / failed counts beside the overall progress", () => {
+  it("shows compact waiting / active / failed counts on the summary row", () => {
     renderPanel({
       jobs: [
         job({ id: "wait-1", status: "queued", uploaded: 0, total: 1000 }),
@@ -602,9 +602,11 @@ describe("UploadPanel", () => {
       ],
     });
 
-    const stats = screen.getByTestId("upload-panel-stats");
-    expect(stats.textContent).toContain("2");
-    expect(stats.textContent).toContain("1");
+    const row = screen.getByTestId("upload-panel-count").parentElement;
+    expect(row).not.toBeNull();
+    expect(screen.getByTestId("upload-stat-waiting").parentElement).toBe(row);
+    expect(screen.getByTestId("upload-stat-active").parentElement).toBe(row);
+    expect(screen.getByTestId("upload-stat-failed").parentElement).toBe(row);
     expect(screen.getByTestId("upload-stat-waiting").textContent).toContain(
       "2",
     );
@@ -617,13 +619,56 @@ describe("UploadPanel", () => {
       en.upload.status.uploading,
     );
     expect(screen.getByTestId("upload-stat-failed").getAttribute("title")).toBe(
-      en.upload.status.failed,
+      copy("upload.group_failed", { count: 1 }),
     );
     // Overall progress over 1500 of 5000 bytes stays present while bytes move.
     expect(
       screen.getByTestId("upload-panel-progress").getAttribute("aria-valuenow"),
     ).toBe("30");
   });
+
+  it.each([
+    ["anchored", false],
+    ["centred", true],
+  ] as const)(
+    "puts the failed count inline right after the summary text on the same wrapping row (%s form)",
+    (_form, centered) => {
+      renderPanel({
+        centered,
+        jobs: [
+          job({ id: "bad-1", status: "failed" }),
+          job({ id: "bad-2", status: "failed" }),
+          job({ id: "bad-3", status: "failed" }),
+          job({ id: "bad-4", status: "failed" }),
+        ],
+      });
+
+      const count = screen.getByTestId("upload-panel-count");
+      const row = count.parentElement;
+      expect(row).not.toBeNull();
+      const tokens = (row?.className ?? "").split(/\s+/);
+      expect(tokens).toContain("flex-wrap");
+      expect(tokens).toContain("shrink-0");
+      expect(tokens).not.toContain("h-6");
+      expect(tokens).not.toContain("overflow-hidden");
+
+      const failed = screen.getByTestId("upload-stat-failed");
+      expect(failed.parentElement).toBe(row);
+      expect(
+        count.compareDocumentPosition(failed) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(count.textContent).toBe(
+        copy("upload.count", { done: 0, count: 4 }),
+      );
+      expect(failed.textContent).toContain("4");
+      expect(failed.getAttribute("title")).toBe("4 failed");
+      expect(failed.getAttribute("aria-label")).toBe("4 failed");
+      expect(failed.className).toContain("text-red-600");
+      expect(failed.className).toContain("dark:text-red-400");
+      expect(failed.querySelector("svg.lucide-circle-alert")).not.toBeNull();
+    },
+  );
 
   it("renders queue actions as icon buttons with tooltips and accessible labels", () => {
     renderPanel({

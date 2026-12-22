@@ -6,7 +6,13 @@ import { copy, MB, job, expandDetails, renderPanel } from "./testUtils";
 // bars meaningful (only while bytes move), and added the armed "Cancel all".
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen } from "@testing-library/react";
-import { cancelJob, clearFinishedJobs, pauseJob, resumeJob, type UploadJob } from "../../../utils/uploadQueue";
+import {
+  cancelJob,
+  clearFinishedJobs,
+  pauseJob,
+  resumeJob,
+  type UploadJob,
+} from "../../../utils/uploadQueue";
 import en from "../../../locales/en/translation.json";
 
 describe("UploadPanel - collapse when finished (P10)", () => {
@@ -98,19 +104,20 @@ describe("UploadPanel - collapse when finished (P10)", () => {
     expect(rows()).toHaveLength(2);
   });
 
-  it("locks the header count line against flex shrink when details expand the panel", () => {
+  it("keeps the header summary row from flex shrink and lets it wrap when details expand the panel", () => {
     // The panel is a max-height flex column. Expanding 11 rows makes the body's
     // content taller than the panel, so the column has negative free space and
-    // shrinks its children. The count line is the only fixed-height sibling with
-    // `overflow-hidden` (automatic min-height 0), so without `shrink-0` flexbox
-    // crushes it to a sliver and clips the text under the title.
+    // shrinks its children. The summary row keeps `shrink-0` and now wraps via
+    // `flex-wrap` instead of the old fixed-height clipped line.
     renderPanel({ jobs: elevenSucceeded() });
 
     const countLine = screen.getByTestId("upload-panel-count").parentElement;
     expect(countLine).not.toBeNull();
-    expect(countLine?.className).toContain("h-6");
-    expect(countLine?.className).toContain("overflow-hidden");
-    expect(countLine?.className).toContain("shrink-0");
+    const tokens = (countLine?.className ?? "").split(/\s+/);
+    expect(tokens).toContain("flex-wrap");
+    expect(tokens).toContain("shrink-0");
+    expect(tokens).not.toContain("h-6");
+    expect(tokens).not.toContain("overflow-hidden");
 
     expandDetails();
     expect(screen.getByTestId("upload-panel-count").parentElement).toBe(
@@ -149,7 +156,6 @@ describe("UploadPanel - collapse when finished (P10)", () => {
     expect(screen.getByTestId("upload-panel-clear-finished")).toBeTruthy();
   });
 });
-
 
 // "Uploaded 1 files" was the visible bug: the English copy has a singular form
 // for exactly one file, and i18next only picks it when the call passes `count`.
@@ -204,7 +210,6 @@ describe("UploadPanel - plural copy (P11)", () => {
     );
   });
 });
-
 
 describe("UploadPanel - Pause all / Resume all", () => {
   it("shows Pause all while an active job exists and pauses only active jobs", () => {
@@ -286,7 +291,6 @@ describe("UploadPanel - Pause all / Resume all", () => {
     expect(screen.queryByTestId("upload-panel-resume-all")).toBeNull();
   });
 });
-
 
 describe("UploadPanel - skipped jobs (Slice 3)", () => {
   it("renders a skipped row as neutral history with no controls or error", () => {

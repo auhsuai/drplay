@@ -143,7 +143,7 @@ export function UploadPanel({
     (job) => job.status === "uploading",
   ).length;
   const failedNowCount = jobs.filter((job) => job.status === "failed").length;
-  const hasStats = waitingCount > 0 || activeNowCount > 0 || failedNowCount > 0;
+  const failedLabel = t("upload.group_failed", { count: failedNowCount });
   const anchor = uploadPanelAnchor(anchorCorner);
   const anchorClass = anchor.horizontal === "right" ? "right-4" : "left-4";
   // Bytes still owed by jobs that are not finished: a cancelled or failed row
@@ -198,17 +198,64 @@ export function UploadPanel({
         </button>
       </div>
 
-      {/* Height is locked to one 1.5rem line: the speed and the time left come
-          and go, and a wrapping meta block used to shove the whole list down
-          mid-upload. The bar zone below reserves its 3px the same way, so the
-          list never jumps when the aggregate bar appears or disappears. */}
-      <div className="flex items-center gap-x-3 h-6 shrink-0 px-4 overflow-hidden text-sm text-gray-600 dark:text-gray-300">
+      {/* Summary line: the count and state chips share one wrapping row (the
+          failed chip sits right after the count); the bar zone still reserves
+          its 3px below. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-h-6 shrink-0 px-4 text-sm text-gray-600 dark:text-gray-300">
         <span
           data-testid="upload-panel-count"
           className="shrink-0 whitespace-nowrap"
         >
           {t("upload.count", { done: doneCount, count: jobs.length })}
         </span>
+        {failedNowCount > 0 && (
+          <>
+            <span
+              aria-hidden="true"
+              className="shrink-0 text-gray-400 dark:text-gray-500"
+            >
+              ·
+            </span>
+            <span
+              data-testid="upload-stat-failed"
+              title={failedLabel}
+              aria-label={failedLabel}
+              className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums text-xs text-red-600 dark:text-red-400"
+            >
+              <CircleAlert aria-hidden="true" className="w-3.5 h-3.5" />
+              {failedNowCount}
+              <span className="sr-only">{failedLabel}</span>
+            </span>
+          </>
+        )}
+        {waitingCount > 0 && (
+          <span
+            data-testid="upload-stat-waiting"
+            title={t("upload.status.queued")}
+            className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums text-xs"
+          >
+            <Clock
+              aria-hidden="true"
+              className="w-3.5 h-3.5 text-gray-500 dark:text-gray-400"
+            />
+            {waitingCount}
+            <span className="sr-only">{t("upload.status.queued")}</span>
+          </span>
+        )}
+        {activeNowCount > 0 && (
+          <span
+            data-testid="upload-stat-active"
+            title={t("upload.status.uploading")}
+            className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums text-xs"
+          >
+            <LoaderCircle
+              aria-hidden="true"
+              className="w-3.5 h-3.5 text-brand-primary"
+            />
+            {activeNowCount}
+            <span className="sr-only">{t("upload.status.uploading")}</span>
+          </span>
+        )}
         {aggregateBytesPerSec > 0 && (
           <span
             data-testid="upload-panel-speed"
@@ -241,53 +288,6 @@ export function UploadPanel({
           />
         )}
       </div>
-
-      {hasStats && (
-        <div
-          data-testid="upload-panel-stats"
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-1.5 pb-0.5 text-xs text-gray-600 dark:text-gray-300"
-        >
-          {waitingCount > 0 && (
-            <span
-              data-testid="upload-stat-waiting"
-              title={t("upload.status.queued")}
-              className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums"
-            >
-              <Clock
-                aria-hidden="true"
-                className="w-3.5 h-3.5 text-gray-500 dark:text-gray-400"
-              />
-              {waitingCount}
-              <span className="sr-only">{t("upload.status.queued")}</span>
-            </span>
-          )}
-          {activeNowCount > 0 && (
-            <span
-              data-testid="upload-stat-active"
-              title={t("upload.status.uploading")}
-              className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums"
-            >
-              <LoaderCircle
-                aria-hidden="true"
-                className="w-3.5 h-3.5 text-brand-primary"
-              />
-              {activeNowCount}
-              <span className="sr-only">{t("upload.status.uploading")}</span>
-            </span>
-          )}
-          {failedNowCount > 0 && (
-            <span
-              data-testid="upload-stat-failed"
-              title={t("upload.status.failed")}
-              className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums text-red-600 dark:text-red-400"
-            >
-              <CircleAlert aria-hidden="true" className="w-3.5 h-3.5" />
-              {failedNowCount}
-              <span className="sr-only">{t("upload.status.failed")}</span>
-            </span>
-          )}
-        </div>
-      )}
 
       <div
         data-testid="upload-panel-live"
