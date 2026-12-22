@@ -9,7 +9,6 @@ import {
 } from "react";
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import type {
-  ChipPanelState,
   FilterSearchInputController,
   PendingSelection,
   UseFilterSearchInputArgs,
@@ -37,12 +36,12 @@ import type {
   SuggestionResult,
 } from "../../../../search/filters";
 import { useClickOutside } from "../../../../hooks/useClickOutside";
-import { prefersReducedMotion } from "../prefersReducedMotion";
 import {
   buildErrorKey,
   deriveEditorQuery,
   isOmniboxInput,
 } from "./editorState";
+import { useChipPanel } from "./useChipPanel";
 
 const EMPTY_SUGGESTIONS: SuggestionResult = {
   suggestions: [],
@@ -78,11 +77,7 @@ export function useFilterSearchInput({
   const [dismissed, setDismissed] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
   const isComposingRef = useRef(false);
-  const [chipPanel, setChipPanel] = useState<ChipPanelState>(() => ({
-    collapsed: false,
-    animation: "none",
-    reducedMotion: prefersReducedMotion(),
-  }));
+  const { chipPanel, collapseChips, toggleChips } = useChipPanel();
   const pendingSelectionRef = useRef<PendingSelection | null>(null);
   const rawId = useId();
   const listboxId = useMemo(
@@ -130,32 +125,6 @@ export function useFilterSearchInput({
   // Inline errors persist while the condition is invalid: no debounce, no
   // click/select auto-hide.
   const showErrors = !isComposing && !isOmniboxCandidate && errors.length > 0;
-
-  const collapseChips = useCallback(() => {
-    const reducedMotion = prefersReducedMotion();
-    setChipPanel((previous) =>
-      previous.collapsed
-        ? previous
-        : {
-            collapsed: true,
-            animation: reducedMotion ? "none" : "exit",
-            reducedMotion,
-          },
-    );
-  }, []);
-
-  const toggleChips = useCallback(() => {
-    const reducedMotion = prefersReducedMotion();
-    setChipPanel((previous) =>
-      previous.collapsed
-        ? { collapsed: false, animation: "enter", reducedMotion }
-        : {
-            collapsed: true,
-            animation: reducedMotion ? "none" : "exit",
-            reducedMotion,
-          },
-    );
-  }, []);
 
   const syncCursor = useCallback(() => {
     const input = searchInputRef.current;
