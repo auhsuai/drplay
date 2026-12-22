@@ -19,6 +19,8 @@ export interface UploadFabSnapResult {
 }
 
 export const UPLOAD_FAB_STORAGE_KEY = "drplay.uploadFab.corner";
+/** Whether the user dismissed the floating upload control (panel + bubble). */
+export const UPLOAD_FAB_DISMISSED_STORAGE_KEY = "drplay.uploadFab.dismissed";
 /** The button is a 48px circle (w-12 h-12). */
 export const UPLOAD_FAB_SIZE_PX = 48;
 /** Minimum gap to the content-area edges, matching the download FAB. */
@@ -99,6 +101,62 @@ export function uploadFabCornerPosition(
     size,
     margin,
   );
+}
+
+/** True while the user has dismissed the floating upload control. */
+export function loadUploadFabDismissed(): boolean {
+  try {
+    const raw = localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY);
+    if (raw === null) return false;
+    if (raw === "1") return true;
+    console.warn("[uploadFabPosition] invalid stored dismissal; showing", {
+      key: UPLOAD_FAB_DISMISSED_STORAGE_KEY,
+      reason: "invalid-value",
+    });
+    return false;
+  } catch (error) {
+    console.warn(
+      "[uploadFabPosition] failed to read stored dismissal; showing",
+      {
+        key: UPLOAD_FAB_DISMISSED_STORAGE_KEY,
+        reason: describeStorageError(error),
+      },
+    );
+    return false;
+  }
+}
+
+/** Persist dismissal; removing the key means "visible" (the default). */
+export function saveUploadFabDismissed(dismissed: boolean): void {
+  try {
+    if (dismissed) {
+      localStorage.setItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY, "1");
+    } else {
+      localStorage.removeItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY);
+    }
+  } catch (error) {
+    console.warn("[uploadFabPosition] failed to save dismissal", {
+      key: UPLOAD_FAB_DISMISSED_STORAGE_KEY,
+      reason: describeStorageError(error),
+    });
+  }
+}
+
+/**
+ * Where the popover anchors relative to the bubble: the corner side keeps
+ * the popover on screen and the vertical edge always grows upward toward the
+ * screen centre.
+ */
+export interface UploadPanelAnchor {
+  horizontal: "left" | "right";
+  vertical: "bottom";
+}
+
+export function uploadPanelAnchor(corner: UploadFabCorner): UploadPanelAnchor {
+  return {
+    horizontal: corner === "bottom-right" ? "right" : "left",
+    vertical: "bottom",
+  };
 }
 
 /**

@@ -475,4 +475,90 @@ describe("UploadPanel", () => {
       copy("upload.title_done", { done: 1, count: 1 }),
     );
   });
+
+  it("anchors the popover toward the screen centre based on the bubble corner", () => {
+    const { rerender } = renderPanel({
+      jobs: [job({ id: "run", status: "uploading" })],
+    });
+    let panel = screen.getByTestId("upload-panel");
+    expect(panel.className).toContain("left-4");
+    expect(panel.className).toContain("bottom-4");
+    expect(panel.className).not.toContain("right-4");
+
+    rerender({ anchorCorner: "bottom-right" });
+    panel = screen.getByTestId("upload-panel");
+    expect(panel.className).toContain("right-4");
+    expect(panel.className).toContain("bottom-4");
+    expect(panel.className).not.toContain("left-4");
+    // Never wider than the content column minus the 16px margins.
+    expect(panel.className).toContain("max-w-[calc(100%_-_2rem)]");
+  });
+
+  it("shows compact waiting / active / failed counts beside the overall progress", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "wait-1", status: "queued", uploaded: 0, total: 1000 }),
+        job({ id: "wait-2", status: "queued", uploaded: 0, total: 1000 }),
+        job({ id: "run", status: "uploading", uploaded: 500, total: 1000 }),
+        job({ id: "bad", status: "failed", uploaded: 0, total: 1000 }),
+        job({ id: "ok", status: "succeeded", uploaded: 1000, total: 1000 }),
+      ],
+    });
+
+    const stats = screen.getByTestId("upload-panel-stats");
+    expect(stats.textContent).toContain("2");
+    expect(stats.textContent).toContain("1");
+    expect(screen.getByTestId("upload-stat-waiting").textContent).toContain(
+      "2",
+    );
+    expect(screen.getByTestId("upload-stat-active").textContent).toContain("1");
+    expect(screen.getByTestId("upload-stat-failed").textContent).toContain("1");
+    expect(
+      screen.getByTestId("upload-stat-waiting").getAttribute("title"),
+    ).toBe(en.upload.status.queued);
+    expect(screen.getByTestId("upload-stat-active").getAttribute("title")).toBe(
+      en.upload.status.uploading,
+    );
+    expect(screen.getByTestId("upload-stat-failed").getAttribute("title")).toBe(
+      en.upload.status.failed,
+    );
+    // Overall progress over 1500 of 5000 bytes stays present while bytes move.
+    expect(
+      screen.getByTestId("upload-panel-progress").getAttribute("aria-valuenow"),
+    ).toBe("30");
+  });
+
+  it("renders queue actions as icon buttons with tooltips and accessible labels", () => {
+    renderPanel({
+      jobs: [
+        job({ id: "run", status: "uploading" }),
+        job({ id: "hold", status: "paused" }),
+        job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+        job({ id: "bad", status: "failed" }),
+      ],
+    });
+
+    const cases: Array<[string, string]> = [
+      ["upload-panel-pause-all", en.upload.pause_all],
+      ["upload-panel-resume-all", en.upload.resume_all],
+      ["upload-panel-cancel-all", en.upload.cancel_all],
+      ["upload-panel-clear-finished", en.upload.clear_finished],
+      ["upload-panel-retry-all", en.upload.retry_all],
+      ["upload-panel-footer-close", en.common.close],
+    ];
+    for (const [testId, label] of cases) {
+      const button = screen.getByTestId(testId);
+      expect(button.getAttribute("aria-label")).toBe(label);
+      expect(button.getAttribute("title")).toBe(label);
+      expect(button.querySelector("svg")).not.toBeNull();
+      // The short text stays available to screen readers without widening the row.
+      expect(button.querySelector(".sr-only")?.textContent).toBe(label);
+    }
+    expect(
+      within(screen.getByTestId("upload-panel-cancel-all")).getByText(
+        en.upload.cancel_all,
+        { selector: "span" },
+      ).className,
+    ).toContain("sr-only");
+  });
 });

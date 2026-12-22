@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { TFunction } from "i18next";
-import { Upload, X } from "lucide-react";
+import { CircleAlert, Clock, LoaderCircle, Upload, X } from "lucide-react";
 
 import { formatBytes } from "../../../utils/formatBytes";
 import type { UploadJob } from "../../../utils/uploadQueue";
 import { formatUploadEta } from "../../../utils/uploadThroughput";
+import {
+  uploadPanelAnchor,
+  type UploadFabCorner,
+} from "../../../utils/uploadFabPosition";
 import { UploadPanelBody } from "./upload/UploadPanelBody";
 import { UploadPanelFooter } from "./upload/UploadPanelFooter";
 import {
@@ -46,6 +50,8 @@ interface UploadPanelProps {
   /** Sum of the per-job engine speeds, 0 while nothing is measured. */
   aggregateBytesPerSec: number;
   t: TFunction;
+  /** Corner the floating bubble rests at; the popover opens toward centre. */
+  anchorCorner?: UploadFabCorner;
 }
 
 export function UploadPanel({
@@ -54,6 +60,7 @@ export function UploadPanel({
   jobs,
   aggregateBytesPerSec,
   t,
+  anchorCorner = "bottom-left",
 }: UploadPanelProps) {
   // Esc closes the panel (same capture-phase handler as DownloadPanel, so no
   // layer behind it reacts to the same press).
@@ -122,6 +129,14 @@ export function UploadPanel({
   if (!open) return null;
 
   const doneCount = jobs.filter((job) => job.status === "succeeded").length;
+  const waitingCount = jobs.filter((job) => job.status === "queued").length;
+  const activeNowCount = jobs.filter(
+    (job) => job.status === "uploading",
+  ).length;
+  const failedNowCount = jobs.filter((job) => job.status === "failed").length;
+  const hasStats = waitingCount > 0 || activeNowCount > 0 || failedNowCount > 0;
+  const anchor = uploadPanelAnchor(anchorCorner);
+  const anchorClass = anchor.horizontal === "right" ? "right-4" : "left-4";
   // Bytes still owed by jobs that are not finished: a cancelled or failed row
   // no longer contributes to "time left".
   const remainingBytes = jobs.reduce((sum, job) => {
@@ -144,10 +159,14 @@ export function UploadPanel({
       role="region"
       aria-label={t("upload.title")}
       data-testid="upload-panel"
-      className="absolute left-4 bottom-4 z-40 w-[min(92vw,26rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl border border-gray-200 dark:border-white/10 overflow-hidden"
+      data-anchor={anchorCorner}
+      className={`absolute ${anchorClass} bottom-4 z-40 w-[min(88vw,24rem)] max-w-[calc(100%_-_2rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl border border-gray-200 dark:border-white/10 overflow-hidden`}
     >
       <div className="flex items-center gap-2 px-4 pt-3 pb-1">
-        <Upload className="w-5 h-5 shrink-0 text-brand-primary" />
+        <Upload
+          className="w-5 h-5 shrink-0 text-brand-primary"
+          aria-hidden="true"
+        />
         <h2
           data-testid="upload-panel-title"
           className="flex-1 min-w-0 truncate text-lg font-bold text-gray-900 dark:text-white"
@@ -158,10 +177,11 @@ export function UploadPanel({
           type="button"
           data-testid="upload-panel-close"
           aria-label={t("common.close")}
+          title={t("common.close")}
           onClick={onClose}
-          className="p-1 rounded-full text-gray-400 hover:text-gray-900 dark:hover:text-white transition-colors shrink-0"
+          className="inline-flex items-center justify-center w-9 h-9 shrink-0 rounded-full text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40"
         >
-          <X className="w-5 h-5" />
+          <X className="w-5 h-5" aria-hidden="true" />
         </button>
       </div>
 
@@ -208,6 +228,53 @@ export function UploadPanel({
           />
         )}
       </div>
+
+      {hasStats && (
+        <div
+          data-testid="upload-panel-stats"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pt-1.5 pb-0.5 text-xs text-gray-600 dark:text-gray-300"
+        >
+          {waitingCount > 0 && (
+            <span
+              data-testid="upload-stat-waiting"
+              title={t("upload.status.queued")}
+              className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums"
+            >
+              <Clock
+                aria-hidden="true"
+                className="w-3.5 h-3.5 text-gray-500 dark:text-gray-400"
+              />
+              {waitingCount}
+              <span className="sr-only">{t("upload.status.queued")}</span>
+            </span>
+          )}
+          {activeNowCount > 0 && (
+            <span
+              data-testid="upload-stat-active"
+              title={t("upload.status.uploading")}
+              className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums"
+            >
+              <LoaderCircle
+                aria-hidden="true"
+                className="w-3.5 h-3.5 text-brand-primary"
+              />
+              {activeNowCount}
+              <span className="sr-only">{t("upload.status.uploading")}</span>
+            </span>
+          )}
+          {failedNowCount > 0 && (
+            <span
+              data-testid="upload-stat-failed"
+              title={t("upload.status.failed")}
+              className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums text-red-600 dark:text-red-400"
+            >
+              <CircleAlert aria-hidden="true" className="w-3.5 h-3.5" />
+              {failedNowCount}
+              <span className="sr-only">{t("upload.status.failed")}</span>
+            </span>
+          )}
+        </div>
+      )}
 
       <div
         data-testid="upload-panel-live"

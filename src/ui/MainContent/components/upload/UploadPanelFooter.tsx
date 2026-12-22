@@ -1,5 +1,13 @@
 import type { TFunction } from "i18next";
-import { Pause, Play, RotateCcw } from "lucide-react";
+import {
+  Ban,
+  ListX,
+  Pause,
+  Play,
+  RotateCcw,
+  TriangleAlert,
+  X,
+} from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -20,12 +28,15 @@ import {
  * The upload panel's footer (P10): the queue-wide actions, split out of
  * `UploadPanel.tsx` so the panel stays inside the 350-line budget.
  *
- * Moved, not rewritten. Left to right: "Cancel all" (armed in place, red),
- * "Clear completed" (plain), "Retry all" (brand), "Close". "Cancel all" keeps
- * the panel's original two-step contract — cancelling throws away the bytes
- * already sent, so a single stray click must not end a transfer — and its arming
- * state moved with it, keyed by the SET of cancellable ids, so a job finishing
- * while the button is armed still disarms it.
+ * Icon-only controls with tooltips (`title`), `aria-label`, and an `sr-only`
+ * label so the visible row stays compact without losing an accessible name.
+ * Left to right: "Cancel all" (armed in place, red, two-step), "Clear
+ * completed" (plain), "Retry all" (brand), "Close" (dismisses the floating
+ * control; uploads keep running). "Cancel all" keeps the panel's original
+ * two-step contract — cancelling throws away the bytes already sent, so a
+ * single stray click must not end a transfer — and its arming state moved
+ * with it, keyed by the SET of cancellable ids, so a job finishing while the
+ * button is armed still disarms it.
  *
  * "Clear completed" is deliberately NOT red: it removes rows that have nothing
  * left to do (uploaded, cancelled or skipped), never a job that still owes
@@ -36,6 +47,9 @@ interface UploadPanelFooterProps {
   onClose: () => void;
   t: TFunction;
 }
+
+const ICON_BUTTON_CLASS =
+  "inline-flex items-center justify-center w-9 h-9 rounded-full transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/40";
 
 export function UploadPanelFooter({
   jobs,
@@ -74,6 +88,9 @@ export function UploadPanelFooter({
 
   const failed = jobs.filter((job) => job.status === "failed");
   const hasFinished = jobs.some((job) => isFinishedStatus(job.status));
+  const cancelAllLabel = isCancelAllArmed
+    ? t("upload.cancel_all_confirm")
+    : t("upload.cancel_all");
 
   const handleCancelAll = () => {
     if (!isCancelAllArmed) {
@@ -85,20 +102,21 @@ export function UploadPanelFooter({
   };
 
   return (
-    <div className="flex items-center gap-3 px-4 py-3 border-t border-gray-200 dark:border-white/10">
-      <div className="mr-auto flex items-center gap-1">
+    <div className="flex items-center gap-2 px-4 py-2.5 border-t border-gray-200 dark:border-white/10">
+      <div className="mr-auto flex items-center gap-2">
         {active.length > 0 && (
           <button
             type="button"
             data-testid="upload-panel-pause-all"
             aria-label={t("upload.pause_all")}
+            title={t("upload.pause_all")}
             onClick={() => {
               for (const job of active) void pauseJob(job.id);
             }}
-            className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+            className={`${ICON_BUTTON_CLASS} text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f]`}
           >
             <Pause className="w-4 h-4" aria-hidden="true" />
-            {t("upload.pause_all")}
+            <span className="sr-only">{t("upload.pause_all")}</span>
           </button>
         )}
         {paused.length > 0 && (
@@ -106,24 +124,23 @@ export function UploadPanelFooter({
             type="button"
             data-testid="upload-panel-resume-all"
             aria-label={t("upload.resume_all")}
+            title={t("upload.resume_all")}
             onClick={() => {
               for (const job of paused) void resumeJob(job.id);
             }}
-            className="flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+            className={`${ICON_BUTTON_CLASS} text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f]`}
           >
             <Play className="w-4 h-4" aria-hidden="true" />
-            {t("upload.resume_all")}
+            <span className="sr-only">{t("upload.resume_all")}</span>
           </button>
         )}
         {cancelable.length > 0 && (
           <button
             type="button"
             data-testid="upload-panel-cancel-all"
-            aria-label={
-              isCancelAllArmed
-                ? t("upload.cancel_all_confirm")
-                : t("upload.cancel_all")
-            }
+            aria-label={cancelAllLabel}
+            title={cancelAllLabel}
+            data-armed={isCancelAllArmed ? "true" : "false"}
             onClick={handleCancelAll}
             onBlur={() => {
               setArmedKey(null);
@@ -133,21 +150,31 @@ export function UploadPanelFooter({
               // closes the panel — that contract is unchanged).
               if (e.key === "Escape") setArmedKey(null);
             }}
-            className="px-3 py-2 text-sm font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10 rounded-xl transition-colors"
+            className={`${ICON_BUTTON_CLASS} ${
+              isCancelAllArmed
+                ? "bg-red-50 dark:bg-red-500/10 text-red-600 dark:text-red-400 ring-2 ring-red-500/60"
+                : "text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/10"
+            }`}
           >
-            {isCancelAllArmed
-              ? t("upload.cancel_all_confirm")
-              : t("upload.cancel_all")}
+            {isCancelAllArmed ? (
+              <TriangleAlert className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Ban className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span className="sr-only">{cancelAllLabel}</span>
           </button>
         )}
         {hasFinished && (
           <button
             type="button"
             data-testid="upload-panel-clear-finished"
+            aria-label={t("upload.clear_finished")}
+            title={t("upload.clear_finished")}
             onClick={clearFinishedJobs}
-            className="px-3 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+            className={`${ICON_BUTTON_CLASS} text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f]`}
           >
-            {t("upload.clear_finished")}
+            <ListX className="w-4 h-4" aria-hidden="true" />
+            <span className="sr-only">{t("upload.clear_finished")}</span>
           </button>
         )}
       </div>
@@ -156,22 +183,26 @@ export function UploadPanelFooter({
           type="button"
           data-testid="upload-panel-retry-all"
           aria-label={t("upload.retry_all")}
+          title={t("upload.retry_all")}
           onClick={() => {
             for (const job of failed) void retryJob(job);
           }}
-          className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+          className={`${ICON_BUTTON_CLASS} text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f]`}
         >
-          <RotateCcw className="w-4 h-4" />
-          {t("upload.retry_all")}
+          <RotateCcw className="w-4 h-4" aria-hidden="true" />
+          <span className="sr-only">{t("upload.retry_all")}</span>
         </button>
       )}
       <button
         type="button"
+        data-testid="upload-panel-footer-close"
         aria-label={t("common.close")}
+        title={t("common.close")}
         onClick={onClose}
-        className="px-5 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
+        className={`${ICON_BUTTON_CLASS} text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f]`}
       >
-        {t("common.close")}
+        <X className="w-4 h-4" aria-hidden="true" />
+        <span className="sr-only">{t("common.close")}</span>
       </button>
     </div>
   );

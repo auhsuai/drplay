@@ -10,6 +10,13 @@ import {
  * A press shorter than 5px is a click; past that the button moves freely,
  * clamped inside the content area. The caller decides what to do with the
  * dropped position (keep it, or snap to a corner).
+ *
+ * Two move modes:
+ * - "state" (default): calls `onDragMove` on every pointermove so the caller
+ *   can position the button through React state (DownloadFab).
+ * - "transform": writes `translate3d` straight to the button node, with the
+ *   container rect cached at pointerdown. No React render and no layout read
+ *   per move, which keeps dragging smooth in WebView2 (UploadFab).
  */
 export const FAB_DRAG_CLICK_THRESHOLD_PX = 5;
 
@@ -39,12 +46,16 @@ export interface UseFabPointerDragOptions {
   onClick: () => void;
   /** Starting top-left in content-area coordinates for a new drag. */
   getOrigin: (container: HTMLElement, rect: DOMRect) => FabPosition;
-  onDragMove: (position: FabPosition) => void;
+  onDragMove?: (position: FabPosition) => void;
   onDragEnd: (position: FabPosition, container: FabContainerSize) => void;
   /** Called when pointercancel / lost capture aborts an active drag. */
   onDragCancel?: () => void;
   /** Ignore the browser's synthetic click right after a drag ends. */
   suppressClickAfterDrag?: boolean;
+  /** See the header: React-state moves vs direct translate3d writes. */
+  dragMode?: "state" | "transform";
+  /** When false, any in-flight drag session is dropped (e.g. bubble hidden). */
+  enabled?: boolean;
 }
 
 function describePointerError(error: unknown): string {
@@ -66,6 +77,8 @@ export function useFabPointerDrag({
   onDragEnd,
   onDragCancel,
   suppressClickAfterDrag = false,
+  dragMode = "state",
+  enabled = true,
 }: UseFabPointerDragOptions) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const dragRef = useRef<DragSession | null>(null);
@@ -88,7 +101,17 @@ export function useFabPointerDrag({
     [],
   );
 
+  // Hiding the bubble aborts any in-flight drag.
+  useEffect(() => {
+    if (enabled) return;
+    dragRef.current = null;
+    suppressClickRef.current = false;
+  }, [enabled]);
+
   const handlePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    // Primary pointer only: right/middle clicks and secondary touches must
+    // not start a drag or steal capture from a context menu.
+    if (typeof e.button === "number" && e.button !== 0) return;
     const button = buttonRef.current;
     if (!button) return;
     const container = button.offsetParent as HTMLElement | null;
@@ -108,6 +131,11 @@ export function useFabPointerDrag({
       containerWidth: rect.width,
       containerHeight: rect.height,
     };
+    if (dragMode === "transform") {
+      // A new grab interrupts any in-flight snap transition.
+      button.style.transition = "none";
+      button.style.transform = "";
+    }
     // jsdom has no active pointer to capture; a real browser does, so moves
     // outside the button still reach these handlers there.
     if (typeof button.setPointerCapture !== "function") return;
@@ -142,7 +170,11 @@ export function useFabPointerDrag({
       return;
     }
     drag.dragged = true;
-    const rect = container.getBoundingClientRect();
+    // Transform mode reuses the pointerdown rect: no layout read per move.
+    const rect =
+      dragMode === "transform"
+        ? { width: drag.containerWidth, height: drag.containerHeight }
+        : container.getBoundingClientRect();
     const clamped = clampFabPosition(
       drag.originX + dx,
       drag.originY + dy,
@@ -155,7 +187,13 @@ export function useFabPointerDrag({
     drag.lastY = clamped.y;
     drag.containerWidth = rect.width;
     drag.containerHeight = rect.height;
-    onDragMove(clamped);
+    if (dragMode === "transform") {
+      const offsetX = clamped.x - drag.originX;
+      const offsetY = clamped.y - drag.originY;
+      button.style.transform = `translate3d(${String(offsetX)}px, ${String(offsetY)}px, 0)`;
+    } else {
+      onDragMove?.(clamped);
+    }
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -175,9 +213,17 @@ export function useFabPointerDrag({
   };
 
   const handlePointerCancel = () => {
-    if (!dragRef.current) return;
+    const drag = dragRef.current;
+    if (!drag) return;
     dragRef.current = null;
     suppressClickRef.current = false;
+    if (dragMode === "transform") {
+      const button = buttonRef.current;
+      if (button) {
+        button.style.transition = "";
+        button.style.transform = "";
+      }
+    }
     onDragCancel?.();
   };
 

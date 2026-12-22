@@ -2,14 +2,19 @@
 // Floating upload bubble: click opens the panel, drag moves it freely then
 // snaps to the nearest bottom corner and persists that corner under its own
 // localStorage key. A pointercancel / lost capture reverts to the saved corner.
+// During a drag the button moves with an inline translate3d transform (no
+// layout reads or React state updates per pointermove).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, cleanup, screen } from "@testing-library/react";
 import { UploadFab } from "./UploadFab";
+import type { UploadFabCorner } from "../../../../utils/uploadFabPosition";
 
 const UPLOAD_KEY = "drplay.uploadFab.corner";
 const DOWNLOAD_KEY = "drplay.downloadFab.position";
 const BADGE_CLASS =
   "absolute -top-1.5 -right-1.5 rounded-full bg-brand-primary text-white text-[10px] leading-none font-semibold px-1.5 py-1 pointer-events-none";
+const DANGER_BADGE_CLASS =
+  "absolute -top-1.5 -right-1.5 rounded-full bg-red-600 text-white text-[10px] leading-none font-semibold px-1.5 py-1 pointer-events-none";
 
 function mockContainerRect(button: HTMLElement, width = 800, height = 600) {
   const container = button.parentElement;
@@ -32,7 +37,14 @@ function mockContainerRect(button: HTMLElement, width = 800, height = 600) {
   return container;
 }
 
-function renderFab(overrides?: Partial<{ visible: boolean }>) {
+function renderFab(
+  overrides?: Partial<{
+    visible: boolean;
+    badgeTone: "brand" | "danger";
+    corner: UploadFabCorner;
+    onCornerChange: (corner: UploadFabCorner) => void;
+  }>,
+) {
   const onClick = vi.fn();
   const view = render(
     <div style={{ position: "relative" }}>
@@ -40,7 +52,10 @@ function renderFab(overrides?: Partial<{ visible: boolean }>) {
         visible={overrides?.visible ?? true}
         onClick={onClick}
         badge="3"
+        badgeTone={overrides?.badgeTone}
         label="Uploads"
+        corner={overrides?.corner}
+        onCornerChange={overrides?.onCornerChange}
       />
     </div>,
   );
@@ -77,6 +92,67 @@ describe("UploadFab", () => {
 
     const badge = screen.getByText("3");
     expect(badge.className).toBe(BADGE_CLASS);
+    expect(button.getAttribute("title")).toBe("Uploads");
+  });
+
+  it("paints the badge red when the only remaining attention is failures", () => {
+    renderFab({ badgeTone: "danger" });
+    expect(screen.getByText("3").className).toBe(DANGER_BADGE_CLASS);
+  });
+
+  it("calls onCornerChange when a drag snaps to the other corner", () => {
+    const onCornerChange = vi.fn();
+    renderFab({ corner: "bottom-left", onCornerChange });
+    const button = screen.getByTestId("upload-fab");
+    mockContainerRect(button, 800, 600);
+
+    fireEvent.pointerDown(button, {
+      pointerId: 1,
+      button: 0,
+      clientX: 100,
+      clientY: 500,
+    });
+    fireEvent.pointerMove(button, {
+      pointerId: 1,
+      clientX: 600,
+      clientY: 500,
+    });
+    fireEvent.pointerUp(button, {
+      pointerId: 1,
+      clientX: 600,
+      clientY: 500,
+    });
+
+    expect(onCornerChange).toHaveBeenCalledTimes(1);
+    expect(onCornerChange).toHaveBeenCalledWith("bottom-right");
+  });
+
+  it("renders a controlled corner and still uses the 5px click threshold", () => {
+    const { onClick } = renderFab({ corner: "bottom-right" });
+    const button = screen.getByTestId("upload-fab");
+    expect(button.style.right).toBe("16px");
+    expect(button.style.bottom).toBe("16px");
+    expect(button.style.left).toBe("");
+    mockContainerRect(button, 800, 600);
+
+    fireEvent.pointerDown(button, {
+      pointerId: 1,
+      button: 0,
+      clientX: 700,
+      clientY: 500,
+    });
+    fireEvent.pointerMove(button, {
+      pointerId: 1,
+      clientX: 704,
+      clientY: 500,
+    });
+    expect(button.style.transform).toBe("");
+    fireEvent.pointerUp(button, {
+      pointerId: 1,
+      clientX: 704,
+      clientY: 500,
+    });
+    expect(onClick).toHaveBeenCalledTimes(1);
   });
 
   it("defaults to the bottom-left corner and restores a persisted bottom-right corner", () => {
@@ -135,12 +211,15 @@ describe("UploadFab", () => {
     mockContainerRect(button, 800, 600);
 
     // Default bottom-left origin: (16, 536). Move +500,-100 => (516, 436).
+    // The button stays anchored at its corner and only its transform moves.
     fireEvent.pointerDown(button, { pointerId: 1, clientX: 100, clientY: 500 });
     fireEvent.pointerMove(button, { pointerId: 1, clientX: 600, clientY: 400 });
 
-    // Mid-drag: free position, not snapped, and not persisted yet.
-    expect(button.style.left).toBe("516px");
-    expect(button.style.top).toBe("436px");
+    // Mid-drag: free position via translate3d, not snapped, not persisted yet.
+    expect(button.style.left).toBe("16px");
+    expect(button.style.bottom).toBe("16px");
+    expect(button.style.transform).toContain("translate3d(500px, -100px");
+    expect(button.style.top).toBe("");
     expect(localStorage.getItem(UPLOAD_KEY)).toBeNull();
 
     fireEvent.pointerUp(button, { pointerId: 1, clientX: 600, clientY: 400 });
@@ -163,8 +242,8 @@ describe("UploadFab", () => {
     // Origin bottom-right: (736, 536). Move -500,0 => (236, 536).
     fireEvent.pointerDown(button, { pointerId: 1, clientX: 700, clientY: 500 });
     fireEvent.pointerMove(button, { pointerId: 1, clientX: 200, clientY: 500 });
-    expect(button.style.left).toBe("236px");
-    expect(button.style.top).toBe("536px");
+    expect(button.style.right).toBe("16px");
+    expect(button.style.transform).toContain("translate3d(-500px, 0px");
     fireEvent.pointerUp(button, { pointerId: 1, clientX: 200, clientY: 500 });
 
     expect(onClick).not.toHaveBeenCalled();
@@ -184,8 +263,8 @@ describe("UploadFab", () => {
       clientX: 5000,
       clientY: 5000,
     });
-    expect(button.style.left).toBe("736px");
-    expect(button.style.top).toBe("536px");
+    // Clamped drop: x=736, y=536 => offset from bottom-left origin (16,536).
+    expect(button.style.transform).toContain("translate3d(720px, 0px");
 
     fireEvent.pointerUp(button, { pointerId: 1, clientX: 5000, clientY: 5000 });
     expect(button.style.right).toBe("16px");
@@ -201,13 +280,13 @@ describe("UploadFab", () => {
 
     fireEvent.pointerDown(button, { pointerId: 1, clientX: 700, clientY: 500 });
     fireEvent.pointerMove(button, { pointerId: 1, clientX: 100, clientY: 100 });
-    expect(button.style.left).toBe("136px");
-    expect(button.style.top).toBe("136px");
+    expect(button.style.transform).toContain("translate3d(-600px, -400px");
 
     fireEvent.pointerCancel(button, { pointerId: 1 });
 
     expect(button.style.right).toBe("16px");
     expect(button.style.bottom).toBe("16px");
+    expect(button.style.transform).toBe("");
     expect(localStorage.getItem(UPLOAD_KEY)).toBe("bottom-right");
     expect(onClick).not.toHaveBeenCalled();
   });
@@ -219,12 +298,13 @@ describe("UploadFab", () => {
 
     fireEvent.pointerDown(button, { pointerId: 1, clientX: 100, clientY: 500 });
     fireEvent.pointerMove(button, { pointerId: 1, clientX: 600, clientY: 400 });
-    expect(button.style.left).toBe("516px");
+    expect(button.style.transform).toContain("translate3d(500px, -100px");
 
     fireEvent.lostPointerCapture(button, { pointerId: 1 });
 
     expect(button.style.left).toBe("16px");
     expect(button.style.bottom).toBe("16px");
+    expect(button.style.transform).toBe("");
     expect(localStorage.getItem(UPLOAD_KEY)).toBeNull();
     expect(onClick).not.toHaveBeenCalled();
   });
@@ -290,7 +370,7 @@ describe("UploadFab", () => {
 
     fireEvent.pointerDown(button, { pointerId: 1, clientX: 700, clientY: 500 });
     fireEvent.pointerMove(button, { pointerId: 1, clientX: 100, clientY: 100 });
-    expect(button.style.left).toBe("136px");
+    expect(button.style.transform).toContain("translate3d(-600px, -400px");
 
     rerender(
       <div style={{ position: "relative" }}>

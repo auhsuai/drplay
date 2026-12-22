@@ -151,6 +151,7 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
               type="button"
               data-testid={`upload-job-${job.id}-pause`}
               aria-label={t("upload.pause")}
+              title={t("upload.pause")}
               onClick={() => {
                 void pauseJob(job.id);
               }}
@@ -164,6 +165,7 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
               type="button"
               data-testid={`upload-job-${job.id}-resume`}
               aria-label={t("upload.resume")}
+              title={t("upload.resume")}
               onClick={() => {
                 void resumeJob(job.id);
               }}
@@ -177,6 +179,7 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
               type="button"
               data-testid={`upload-job-${job.id}-retry`}
               aria-label={t("upload.retry")}
+              title={t("upload.retry")}
               onClick={() => {
                 void retryJob(job);
               }}
@@ -192,6 +195,7 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
               type="button"
               data-testid={`upload-job-${job.id}-cancel`}
               aria-label={t("upload.cancel")}
+              title={t("upload.cancel")}
               onClick={() => {
                 void cancelJob(job.id);
               }}

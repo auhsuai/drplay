@@ -3,13 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DOWNLOAD_FAB_STORAGE_KEY } from "./downloadFabPosition";
 import {
   DEFAULT_UPLOAD_FAB_CORNER,
+  UPLOAD_FAB_DISMISSED_STORAGE_KEY,
   UPLOAD_FAB_MARGIN_PX,
   UPLOAD_FAB_SIZE_PX,
   UPLOAD_FAB_STORAGE_KEY,
   loadUploadFabCorner,
+  loadUploadFabDismissed,
   saveUploadFabCorner,
+  saveUploadFabDismissed,
   snapUploadFabCorner,
   uploadFabCornerPosition,
+  uploadPanelAnchor,
 } from "./uploadFabPosition";
 
 describe("upload FAB corner persistence", () => {
@@ -144,6 +148,75 @@ describe("uploadFabCornerPosition", () => {
     expect(uploadFabCornerPosition("bottom-right", 40, 40)).toEqual({
       x: 16,
       y: 16,
+    });
+  });
+});
+
+describe("upload FAB dismissed persistence", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("has its own storage key and defaults to visible", () => {
+    expect(UPLOAD_FAB_DISMISSED_STORAGE_KEY).toBe("drplay.uploadFab.dismissed");
+    expect(UPLOAD_FAB_DISMISSED_STORAGE_KEY).not.toBe(UPLOAD_FAB_STORAGE_KEY);
+    expect(loadUploadFabDismissed()).toBe(false);
+  });
+
+  it("round-trips dismissed and visible through localStorage", () => {
+    saveUploadFabDismissed(true);
+    expect(loadUploadFabDismissed()).toBe(true);
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBe("1");
+
+    saveUploadFabDismissed(false);
+    expect(loadUploadFabDismissed()).toBe(false);
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
+  });
+
+  it("falls back to visible for invalid values and storage errors", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    localStorage.setItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY, "maybe");
+    expect(loadUploadFabDismissed()).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("uploadFabPosition"),
+      expect.objectContaining({ key: UPLOAD_FAB_DISMISSED_STORAGE_KEY }),
+    );
+
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("Access denied", "SecurityError");
+    });
+    expect(loadUploadFabDismissed()).toBe(false);
+  });
+
+  it("never throws when saving dismissed fails", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    expect(() => {
+      saveUploadFabDismissed(true);
+    }).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("uploadFabPosition"),
+      expect.objectContaining({ key: UPLOAD_FAB_DISMISSED_STORAGE_KEY }),
+    );
+  });
+});
+
+describe("uploadPanelAnchor", () => {
+  it("opens up and toward the centre: left corner anchors left, right corner anchors right", () => {
+    expect(uploadPanelAnchor("bottom-left")).toEqual({
+      horizontal: "left",
+      vertical: "bottom",
+    });
+    expect(uploadPanelAnchor("bottom-right")).toEqual({
+      horizontal: "right",
+      vertical: "bottom",
     });
   });
 });

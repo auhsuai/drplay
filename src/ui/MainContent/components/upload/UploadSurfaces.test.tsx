@@ -18,6 +18,10 @@ import {
   resetUploadPanelRequestForTests,
 } from "../../../../utils/uploadPanelRequest";
 import { UploadSurfaces } from "./UploadSurfaces";
+import {
+  UPLOAD_FAB_DISMISSED_STORAGE_KEY,
+  UPLOAD_FAB_STORAGE_KEY,
+} from "../../../../utils/uploadFabPosition";
 
 vi.mock("../../../../utils/errorLog", () => ({
   captureError: vi.fn(() => Promise.resolve()),
@@ -46,13 +50,15 @@ vi.mock("../UploadPanel", () => ({
     open,
     jobs,
     onClose,
+    anchorCorner,
   }: {
     open: boolean;
     jobs: UploadJob[];
     onClose: () => void;
+    anchorCorner?: string;
   }) =>
     open ? (
-      <div data-testid="upload-panel-open">
+      <div data-testid="upload-panel-open" data-anchor={anchorCorner}>
         <button
           type="button"
           data-testid="upload-panel-close-mock"
@@ -94,12 +100,14 @@ beforeEach(() => {
   store.aggregateBytesPerSec = 0;
   resetUploadPanelRequestForTests();
   resetUploadConflictCoordinatorForTests();
+  localStorage.clear();
 });
 
 afterEach(() => {
   cleanup();
   resetUploadPanelRequestForTests();
   resetUploadConflictCoordinatorForTests();
+  localStorage.clear();
 });
 
 describe("UploadSurfaces", () => {
@@ -161,13 +169,13 @@ describe("UploadSurfaces", () => {
     expect(screen.getByTestId("upload-fab")).toBeTruthy();
   });
 
-  it("reopens the panel with the finished history after it was closed", () => {
+  it("close dismisses the floating control without losing jobs, and reopens via requestUploadPanel", () => {
     store.jobs = [
       job({ id: "done", status: "succeeded", uploaded: 1000 }),
       job({ id: "bad", status: "failed" }),
     ];
     store.activeCount = 0;
-    render(<UploadSurfaces t={t} />);
+    const { rerender } = render(<UploadSurfaces t={t} />);
 
     act(() => {
       screen.getByTestId("upload-fab").click();
@@ -179,15 +187,71 @@ describe("UploadSurfaces", () => {
       screen.getByTestId("upload-panel-close-mock").click();
     });
     expect(screen.queryByTestId("upload-panel-open")).toBeNull();
-    // Switching the panel off must not lose the finished rows or their entry.
-    expect(screen.getByTestId("upload-fab")).toBeTruthy();
+    // Closing hides both the panel and the bubble and remembers the dismissal.
+    expect(screen.queryByTestId("upload-fab")).toBeNull();
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBe("1");
+    // The queue still holds every row; closing never cancels or clears them.
+    expect(store.jobs).toHaveLength(2);
 
+    // Existing way back: the upload menu's "View upload progress" request.
     act(() => {
-      screen.getByTestId("upload-fab").click();
+      requestUploadPanel();
     });
     expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
     expect(screen.getByTestId("history-done").textContent).toBe("succeeded");
     expect(screen.getByTestId("history-bad").textContent).toBe("failed");
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
+
+    // Dismiss again, then a newly queued upload brings the bubble back.
+    act(() => {
+      screen.getByTestId("upload-panel-close-mock").click();
+    });
+    expect(screen.queryByTestId("upload-fab")).toBeNull();
+    store.jobs = [
+      ...store.jobs,
+      job({ id: "new-run", status: "uploading", uploaded: 0 }),
+    ];
+    store.activeCount = 1;
+    rerender(<UploadSurfaces t={t} />);
+    expect(screen.getByTestId("upload-fab")).toBeTruthy();
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
+  });
+
+  it("respects a persisted dismissal on mount while keeping an obvious way back", () => {
+    localStorage.setItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY, "1");
+    store.jobs = [job({ id: "run", status: "uploading" })];
+    store.activeCount = 1;
+    render(<UploadSurfaces t={t} />);
+    expect(screen.queryByTestId("upload-fab")).toBeNull();
+
+    act(() => {
+      requestUploadPanel();
+    });
+    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
+  });
+
+  it("passes the persisted corner and narrow-badge counts to the floating surfaces", () => {
+    localStorage.setItem(UPLOAD_FAB_STORAGE_KEY, "bottom-right");
+    store.jobs = [
+      job({ id: "run", status: "uploading" }),
+      job({ id: "bad", status: "failed" }),
+      job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+    ];
+    store.activeCount = 1;
+    render(<UploadSurfaces t={t} />);
+
+    const fab = screen.getByTestId("upload-fab");
+    expect(fab.textContent).toContain("2");
+    expect(fab.style.right).toBe("16px");
+    expect(fab.style.left).toBe("");
+
+    act(() => {
+      fab.click();
+    });
+    expect(screen.getByTestId("upload-panel-open").dataset.anchor).toBe(
+      "bottom-right",
+    );
   });
 
   it("hides the bubble once every finished job has been cleared", () => {
