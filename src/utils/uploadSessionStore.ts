@@ -32,7 +32,16 @@ export const UPLOAD_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** The statuses a restart may try to continue: a `failed` row is a decision for
  *  the user (P6), not something to re-queue silently. */
-const RESUMABLE_STATUSES = ["uploading", "paused"] as const;
+const RESUMABLE_STATUSES = ["queued", "uploading", "paused"] as const;
+
+/** Every status a restart restores as a queue entry: live work plus failed
+ *  rows (restored as `failed` with their reason, never auto-uploaded). */
+const RESTORABLE_STATUSES = [
+  "queued",
+  "uploading",
+  "paused",
+  "failed",
+] as const;
 
 function describe(err: unknown): string {
   return err instanceof Error || err instanceof DOMException
@@ -93,6 +102,24 @@ export async function patchUploadSession(
   }
 }
 
+/** One persisted queue entry by id for the current account, if any. Used by
+ *  the retry path to recover the write-only session URI without putting it in
+ *  UI state. Never throws. */
+export async function getUploadSession(
+  uploadId: string,
+): Promise<UploadSessionRow | undefined> {
+  try {
+    return await db.uploadSessions.get(keyOf(uploadId));
+  } catch (err: unknown) {
+    void captureError({
+      level: "warn",
+      source: LOG_SOURCE,
+      message: `upload-session-get-failed:${describe(err)}`,
+    });
+    return undefined;
+  }
+}
+
 /** Drops one row (the upload finished, was cancelled, or can never resume). */
 export async function deleteUploadSession(uploadId: string): Promise<void> {
   try {
@@ -131,6 +158,35 @@ export async function listResumableUploadSessions(): Promise<
       level: "warn",
       source: LOG_SOURCE,
       message: `upload-session-list-failed:${describe(err)}`,
+    });
+    return [];
+  }
+}
+
+/**
+ * Every entry of the current account a restart restores (queued, uploading,
+ * paused and failed), newest first. Same TTL filter as the resumable read.
+ */
+export async function listRestorableUploadSessions(): Promise<
+  UploadSessionRow[]
+> {
+  try {
+    const cutoff = Date.now() - UPLOAD_SESSION_TTL_MS;
+    const rows = await db.uploadSessions
+      .where("status")
+      .anyOf([...RESTORABLE_STATUSES])
+      .toArray();
+    return rows
+      .filter(
+        (row) =>
+          row.userEmail === getActiveAccountId() && row.updatedAt > cutoff,
+      )
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (err: unknown) {
+    void captureError({
+      level: "warn",
+      source: LOG_SOURCE,
+      message: `upload-session-list-restorable-failed:${describe(err)}`,
     });
     return [];
   }

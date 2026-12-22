@@ -7,15 +7,21 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { TFunction } from "i18next";
 import { UploadPanel } from "./UploadPanel";
-import { cancelJob, clearFinishedJobs, enqueueUploads, pauseJob, resumeJob, type UploadJob } from "../../../utils/uploadQueue";
+import {
+  cancelJob,
+  clearFinishedJobs,
+  pauseJob,
+  resumeJob,
+  retryJob,
+  type UploadJob,
+} from "../../../utils/uploadQueue";
 import en from "../../../locales/en/translation.json";
 
 vi.mock("../../../utils/uploadQueue", () => ({
   pauseJob: vi.fn(() => Promise.resolve(true)),
   resumeJob: vi.fn(() => Promise.resolve(true)),
   cancelJob: vi.fn(() => Promise.resolve(true)),
-  enqueueUploads: vi.fn(() => []),
-  retryTelegramCopyJob: vi.fn(),
+  retryJob: vi.fn(() => Promise.resolve()),
   clearFinishedJobs: vi.fn(),
 }));
 
@@ -68,7 +74,10 @@ export const t = ((key: string, options?: Record<string, unknown>) => {
 
 /** Same resolution + interpolation as the stub above, for expected strings in
  *  assertions (throws instead of echoing the key, so a typo is loud). */
-export function copy(key: string, options: Record<string, number> = {}): string {
+export function copy(
+  key: string,
+  options: Record<string, number> = {},
+): string {
   const template = resolveTemplate(key, options);
   if (template === undefined) throw new Error(`missing copy: ${key}`);
   return interpolate(template, options);
@@ -123,7 +132,7 @@ beforeEach(() => {
   vi.mocked(pauseJob).mockClear();
   vi.mocked(resumeJob).mockClear();
   vi.mocked(cancelJob).mockClear();
-  vi.mocked(enqueueUploads).mockClear();
+  vi.mocked(retryJob).mockClear();
   vi.mocked(clearFinishedJobs).mockClear();
 });
 

@@ -309,9 +309,11 @@ async fn a_conflict_whose_file_is_gone_is_a_clear_error() {
 }
 
 #[tokio::test]
-async fn a_conflict_whose_file_is_too_small_is_never_called_complete() {
+async fn a_stub_left_by_an_interrupted_attempt_is_overwritten_in_place() {
     // The dangerous shape: an interrupted attempt left a stub with the id we
-    // own. Reporting it as done would silently lose the rest of the file.
+    // own. Reporting it as done would silently lose the rest of the file; a new
+    // create answers 409 forever. The fix reuses the stub id via resumable PATCH
+    // from byte 0, so the file is completed in place with no duplicate.
     let dir = temp_dir("idem-conflict-stub");
     let size = 600 * 1_024u64;
     let path = fixture(&dir, "song.mp3", size);
@@ -327,7 +329,7 @@ async fn a_conflict_whose_file_is_too_small_is_never_called_complete() {
     let control = Arc::new(UploadControl::new());
     let (_, mut record) = recorder();
 
-    let error = upload_file_with_tuning(
+    let result = upload_file_with_tuning(
         &transport,
         None,
         &req,
@@ -336,12 +338,23 @@ async fn a_conflict_whose_file_is_too_small_is_never_called_complete() {
         &fast_tuning(),
     )
     .await
-    .expect_err("a file holding no bytes of this upload is not a finished upload");
+    .expect("the partial stub must be completed in place, never called complete or duplicated");
 
-    assert!(
-        matches!(error, UploadError::InvalidResponse { .. }),
-        "the size must be checked before the file is reported: {error:?}"
+    assert_eq!(result.file_id, GENERATED_ID);
+    assert_eq!(result.size, size);
+    assert_eq!(
+        transport.initiations.load(Ordering::SeqCst),
+        2,
+        "one create (409), then one PATCH session on the same id"
     );
-    assert!(transport.put_calls().is_empty());
+    assert_eq!(
+        transport.initiate_replace_ids(),
+        vec![None, Some(GENERATED_ID.to_string())],
+        "the recovery session must PATCH the stub file id"
+    );
+    let calls = transport.put_calls();
+    assert_eq!(calls[0].start, 0, "the in-place overwrite starts at byte 0: {calls:?}");
+    assert_eq!(transport.received_bytes(), pattern(size as usize));
+    assert_eq!(transport.violation(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }

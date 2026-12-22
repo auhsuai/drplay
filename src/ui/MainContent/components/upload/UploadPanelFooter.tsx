@@ -5,17 +5,15 @@ import { useEffect, useState } from "react";
 import {
   cancelJob,
   clearFinishedJobs,
-  enqueueUploads,
   pauseJob,
   resumeJob,
-  retryTelegramCopyJob,
+  retryJob,
   type UploadJob,
 } from "../../../../utils/uploadQueue";
 import {
   CANCEL_ALL_CONFIRM_MS,
   isCancelableStatus,
   isFinishedStatus,
-  retryInput,
 } from "./uploadPanelModel";
 
 /**
@@ -159,13 +157,7 @@ export function UploadPanelFooter({
           data-testid="upload-panel-retry-all"
           aria-label={t("upload.retry_all")}
           onClick={() => {
-            for (const job of failed) {
-              if (job.kind === "telegramCopy") {
-                retryTelegramCopyJob(job);
-              } else {
-                enqueueUploads([retryInput(job)], job.parentId);
-              }
-            }
+            for (const job of failed) void retryJob(job);
           }}
           className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] rounded-xl transition-colors"
         >

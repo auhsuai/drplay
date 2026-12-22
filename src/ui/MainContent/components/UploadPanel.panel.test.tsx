@@ -6,7 +6,12 @@ import { copy, MB, job, expandDetails, renderPanel } from "./testUtils";
 // bars meaningful (only while bytes move), and added the armed "Cancel all".
 import { describe, expect, it, vi } from "vitest";
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { cancelJob, enqueueUploads, pauseJob, resumeJob } from "../../../utils/uploadQueue";
+import {
+  cancelJob,
+  pauseJob,
+  resumeJob,
+  retryJob,
+} from "../../../utils/uploadQueue";
 import en from "../../../locales/en/translation.json";
 
 describe("UploadPanel", () => {
@@ -147,24 +152,9 @@ describe("UploadPanel", () => {
 
     fireEvent.click(screen.getByTestId("upload-job-bad-retry"));
 
-    // Retry re-queues the SAME file, handing the Drive id back so a second
-    // creation cannot happen — and the batch/folder shape back so the retry is
-    // not silently split into a new batch (P9).
-    expect(enqueueUploads).toHaveBeenCalledWith(
-      [
-        {
-          filePath: failed.filePath,
-          fileName: failed.fileName,
-          mimeType: failed.mimeType,
-          totalSize: failed.totalSize,
-          clientGeneratedId: undefined,
-          batchId: "b1",
-          folderName: "Album",
-          relativePath: "Album/a.mp3",
-        },
-      ],
-      "FOLDER-1",
-    );
+    // Retry goes through the queue so it can recover the write-only session URI
+    // from the persisted row (same upload id / Drive file id).
+    expect(retryJob).toHaveBeenCalledWith(failed);
   });
 
   it("retries every failed job through the same input mapping (batch kept)", () => {
@@ -188,31 +178,10 @@ describe("UploadPanel", () => {
 
     fireEvent.click(screen.getByTestId("upload-panel-retry-all"));
 
-    // One enqueue call per failed row, each carrying its OWN pick identity —
-    // `retry_all` shares `retryInput` with the per-row retry, so it cannot drift.
-    expect(enqueueUploads).toHaveBeenCalledTimes(2);
-    expect(enqueueUploads).toHaveBeenNthCalledWith(
-      1,
-      [
-        expect.objectContaining({
-          batchId: "b1",
-          folderName: "Album",
-          relativePath: "Album/a.mp3",
-        }),
-      ],
-      "FOLDER-1",
-    );
-    expect(enqueueUploads).toHaveBeenNthCalledWith(
-      2,
-      [
-        expect.objectContaining({
-          batchId: "b2",
-          folderName: undefined,
-          relativePath: "b.mp3",
-        }),
-      ],
-      "FOLDER-1",
-    );
+    // One queue retry per failed row (each keeps its own persisted row).
+    expect(retryJob).toHaveBeenCalledTimes(2);
+    expect(retryJob).toHaveBeenNthCalledWith(1, first);
+    expect(retryJob).toHaveBeenNthCalledWith(2, second);
   });
 
   it("pauses a running job, resumes a paused one and cancels the rest", () => {

@@ -1,3 +1,4 @@
+import type { UploadSessionRow } from "../db/db";
 import { captureError } from "./errorLog";
 import type { UploadJob } from "./uploadJobTypes";
 // P12d: the queue already imports this module (`adoptUploadSession`), so this is
@@ -29,8 +30,10 @@ import { getActiveAccountId } from "./activeAccount";
 //   every 200 ms tick, which is both slow and pointless: the engine re-reads the
 //   authoritative offset from the session anyway.
 //
-// A job with no session URI (a brand-new upload that has not reached the
-// engine's `session` stage yet) touches Dexie not at all.
+// Durable queue: every entry is also written at enqueue time (without a session
+// URI) so waiting/paused/failed-before-session entries survive a restart. The
+// row is then updated on every status transition; only the URI itself is
+// learned from the engine's `session` stage.
 
 const LOG_SOURCE = "uploadSessionPersist";
 
@@ -51,6 +54,75 @@ const lastWriteAt = new Map<string, number>();
 export function adoptUploadSession(uploadId: string, sessionUri: string): void {
   if (sessionUri.length === 0) return;
   sessionUris.set(uploadId, sessionUri);
+}
+
+type PersistedStatus = UploadSessionRow["status"];
+
+/** Full row for a live queue entry. `sessionUri` is only included when the
+ *  engine (or a restore) has already supplied one; the URI is never logged. */
+function rowFromJob(
+  job: UploadJob,
+  status: PersistedStatus,
+  now: number,
+): UploadSessionRow {
+  const sessionUri = sessionUris.get(job.id) ?? job.resumeSessionUri;
+  const failed = status === "failed" && job.error !== undefined;
+  return {
+    uploadId: job.id,
+    userEmail: getActiveAccountId(),
+    filePath: job.filePath,
+    parentId: job.parentId,
+    fileName: job.fileName,
+    mimeType: job.mimeType,
+    totalSize: job.totalSize,
+    chunkSize: job.chunkSize ?? 0,
+    ...(sessionUri !== undefined && sessionUri.length > 0
+      ? { sessionUri }
+      : {}),
+    uploadedBytes: clampBytes(job.uploaded, job.totalSize),
+    status,
+    // P6: the Drive id this upload owns rides along with the queue entry, so a
+    // retry hands it back instead of minting a second file.
+    fileId: job.fileId,
+    // P9: the pick batch + folder-upload shape ride along so a restored job is
+    // grouped exactly like the pick that created it.
+    batchId: job.batchId,
+    folderName: job.folderName,
+    relativePath: job.relativePath,
+    // Slice 2: conflict-resolution fields survive a restart with the session.
+    replaceFileId: job.replaceFileId,
+    effectiveFileName: job.effectiveFileName,
+    conflictAction: job.conflictAction,
+    ...(job.kind === "telegramCopy" && job.copy !== undefined
+      ? {
+          kind: "telegramCopy" as const,
+          telegramPeerId: job.copy.peerId,
+          telegramMessageId: job.copy.messageId,
+          telegramAccountId: job.copy.accountId,
+        }
+      : {}),
+    ...(failed
+      ? {
+          errorCode: job.error?.code,
+          errorMessage: job.error?.message,
+          retryAfterSecs: job.error?.retryAfterSecs,
+        }
+      : {}),
+    updatedAt: now,
+  };
+}
+
+/** Persists a freshly enqueued (or restored) entry immediately, before any
+ *  upload starts. Waiting jobs keep their row with `status: "queued"`. */
+export function persistQueuedUpload(job: UploadJob): void {
+  if (!hasUploadJob(job.id)) return;
+  const status: PersistedStatus =
+    job.status === "failed"
+      ? "failed"
+      : job.status === "paused"
+        ? "paused"
+        : "queued";
+  void putUploadSession(rowFromJob(job, status, Date.now()));
 }
 
 /**
@@ -77,42 +149,12 @@ export function noteUploadSession(
   // The job is gone from the queue, so the event is stale: drop it on the floor.
   if (!hasUploadJob(job.id)) return;
   sessionUris.set(job.id, sessionUri);
+  job.resumeSessionUri = sessionUri;
   const now = Date.now();
   lastWriteAt.set(job.id, now);
   void putUploadSession({
-    uploadId: job.id,
-    userEmail: getActiveAccountId(),
-    filePath: job.filePath,
-    parentId: job.parentId,
-    fileName: job.fileName,
-    mimeType: job.mimeType,
-    totalSize: job.totalSize,
-    chunkSize: job.chunkSize ?? 0,
-    sessionUri,
+    ...rowFromJob(job, "uploading", now),
     uploadedBytes: clampBytes(job.uploaded, total),
-    status: "uploading",
-    // P6: the Drive id this upload owns rides along with the session, so a retry
-    // after a restart hands it back instead of minting a second file. Not a
-    // credential: the URI above never leaves this function in a log or a message.
-    fileId: job.fileId,
-    // P9: the pick batch + folder-upload shape ride along with the session, so a
-    // restored job is grouped exactly like the pick that created it.
-    batchId: job.batchId,
-    folderName: job.folderName,
-    relativePath: job.relativePath,
-    // Slice 2: conflict-resolution fields survive a restart with the session.
-    replaceFileId: job.replaceFileId,
-    effectiveFileName: job.effectiveFileName,
-    conflictAction: job.conflictAction,
-    ...(job.kind === "telegramCopy" && job.copy !== undefined
-      ? {
-          kind: "telegramCopy" as const,
-          telegramPeerId: job.copy.peerId,
-          telegramMessageId: job.copy.messageId,
-          telegramAccountId: job.copy.accountId,
-        }
-      : {}),
-    updatedAt: now,
   });
 }
 
@@ -135,20 +177,24 @@ export function noteUploadProgress(job: UploadJob): void {
 }
 
 /**
- * Status change on an upload that owns a session: pause (flushing the byte
- * counter immediately — a crash while paused must not lose the last window),
- * resume, or failure.
+ * Status change on any queued entry: pause, resume, or failure. A full upsert
+ * is used because the row now exists from enqueue time (even with no session
+ * URI yet), and it must drop stale error fields when the job moves back to a
+ * live state. An expired session is forgotten here so a later retry starts a
+ * fresh session instead of hammering a dead URI forever.
  */
 export function noteUploadStatus(
   job: UploadJob,
   status: "uploading" | "paused" | "failed",
 ): void {
-  if (!sessionUris.has(job.id)) return;
-  lastWriteAt.set(job.id, Date.now());
-  void patchUploadSession(job.id, {
-    status,
-    uploadedBytes: clampBytes(job.uploaded, job.totalSize),
-  });
+  if (!hasUploadJob(job.id)) return;
+  if (status === "failed" && job.error?.code === "session_expired") {
+    sessionUris.delete(job.id);
+    job.resumeSessionUri = undefined;
+  }
+  const now = Date.now();
+  lastWriteAt.set(job.id, now);
+  void putUploadSession(rowFromJob(job, status, now));
 }
 
 /**
@@ -157,9 +203,10 @@ export function noteUploadStatus(
  * only trace left is the upload id.
  */
 export function forgetUploadSession(uploadId: string): void {
-  const had = sessionUris.delete(uploadId);
+  // Stale event after logout teardown: the job is gone, so do not touch Dexie.
+  if (!hasUploadJob(uploadId)) return;
+  sessionUris.delete(uploadId);
   lastWriteAt.delete(uploadId);
-  if (!had) return;
   void deleteUploadSession(uploadId);
 }
 

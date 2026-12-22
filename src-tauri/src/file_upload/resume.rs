@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use super::control::{sleep_with_cancel, UploadControl};
 use super::engine::with_request_guard;
-use super::idempotency::{ensure_file_id, resolve_created_file};
+use super::idempotency::{ensure_file_id, resolve_created_file, ExistingFile};
 use super::retry::{upload_backoff_delay_ms, UploadTuning};
 use super::transport::{refresh_token, UploadTokenSource, UploadTransport};
 use super::types::{
@@ -39,8 +39,6 @@ pub(crate) struct SessionStart {
     pub(crate) session_uri: String,
     /// First byte the server still wants. `0` for a session created now.
     pub(crate) offset: u64,
-    /// This session came from the frontend, so it must not be replaced.
-    pub(crate) resumed: bool,
 }
 
 /// The answer to "where does this upload start?".
@@ -83,7 +81,6 @@ pub(crate) async fn begin(
         ResumeAnswer::Offset(offset) => Ok(Begin::Start(SessionStart {
             session_uri: uri,
             offset,
-            resumed: true,
         })),
         ResumeAnswer::Complete(file) => Ok(Begin::Complete(file)),
     }
@@ -118,7 +115,6 @@ pub(crate) async fn new_session(
                 return Ok(Begin::Start(SessionStart {
                     session_uri,
                     offset: 0,
-                    resumed: false,
                 }));
             }
             Ok(InitiateOutcome::AlreadyExists { file_id }) => {
@@ -128,7 +124,7 @@ pub(crate) async fn new_session(
                             "a replace upload answered as an already-existing creation".to_string(),
                     });
                 }
-                let file = resolve_created_file(
+                match resolve_created_file(
                     transport,
                     token_source,
                     current,
@@ -137,8 +133,19 @@ pub(crate) async fn new_session(
                     tuning,
                     &file_id,
                 )
-                .await?;
-                return Ok(Begin::Complete(file));
+                .await?
+                {
+                    ExistingFile::Complete(file) => return Ok(Begin::Complete(file)),
+                    ExistingFile::IncompleteStub { file_id } => {
+                        // A previous attempt created a partial stub under the id
+                        // we own. Continuing the old create would answer 409
+                        // forever; a resumable PATCH to that same id overwrites
+                        // its content from byte 0, so the file is completed in
+                        // place and no duplicate is created.
+                        current.replace_file_id = Some(file_id);
+                        continue;
+                    }
+                }
             }
             Err(UploadError::Auth { .. }) if !*token_refreshed => {
                 refresh_token(token_source, current, token_refreshed).await?;

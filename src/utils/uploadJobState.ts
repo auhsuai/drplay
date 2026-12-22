@@ -70,6 +70,7 @@ export function applyUploadProgress(
     if (typeof event.fileId === "string" && event.fileId.length > 0) {
       job.fileId = event.fileId;
     }
+    job.resumeSessionUri = event.sessionUri;
     noteUploadSession(job, event.sessionUri, event.total);
   } else if (event.stage === "finalizing") {
     // Every byte is with Drive: the byte counters are final even though the
@@ -140,6 +141,8 @@ export function failJob(job: UploadJob, error: UploadJobError): void {
   void captureError({
     level: "warn",
     source: LOG_SOURCE,
-    message: `upload-failed (${error.code}): ${job.fileName}`,
+    // Include the concrete status/reason (already sanitised by the engine /
+    // errorLog) instead of a generic `(server)` line. Never the session URI.
+    message: `upload-failed (${error.code}): ${job.fileName}${error.message ? `: ${error.message}` : ""}`,
   });
 }

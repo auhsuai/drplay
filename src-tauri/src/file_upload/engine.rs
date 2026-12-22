@@ -133,7 +133,6 @@ pub(crate) async fn upload_with_source(
     if current.replace_file_id.is_some() {
         current.client_generated_id = None;
     }
-    let replace_target = current.replace_file_id.clone();
     let mut token_refreshed = false;
     let mut throttle = ProgressThrottle::new();
     on_progress(uploading_event(&req.upload_id, 0, total, None, false));
@@ -151,19 +150,27 @@ pub(crate) async fn upload_with_source(
         control,
         tuning,
     )
-    .await?
+    .await
     {
-        resume::Begin::Complete(file) => {
+        Ok(resume::Begin::Complete(file)) => {
             return finish_upload(
                 &req.upload_id,
                 file,
                 total,
                 None,
                 on_progress,
-                replace_target.as_deref(),
+                current.replace_file_id.as_deref(),
             )
         }
-        resume::Begin::Start(start) => Some(start),
+        Ok(resume::Begin::Start(start)) => Some(start),
+        // A persisted session that has expired (404) is restarted from byte 0
+        // with a fresh session; the pre-generated file id keeps the restart
+        // idempotent (409 adoption or in-place PATCH of a partial stub).
+        Err(UploadError::SessionExpired) => {
+            current.resume_session_uri = None;
+            None
+        }
+        Err(error) => return Err(error),
     };
 
     for file_attempt in 1..=tuning.max_file_attempts {
@@ -191,13 +198,12 @@ pub(crate) async fn upload_with_source(
                         total,
                         None,
                         on_progress,
-                        replace_target.as_deref(),
+                        current.replace_file_id.as_deref(),
                     )
                 }
                 resume::Begin::Start(start) => start,
             },
         };
-        let resumed = start.resumed;
         // Reported before the first chunk: the UI persists this URI so the
         // upload can be resumed after a restart, and refreshes the shifted
         // offset when it is a resumed one. The pre-generated id rides along so
@@ -255,7 +261,7 @@ pub(crate) async fn upload_with_source(
                         total,
                         Some(&mut throttle),
                         on_progress,
-                        replace_target.as_deref(),
+                        current.replace_file_id.as_deref(),
                     )
                 }
                 Ok(ChunkOutcome::Incomplete { next_offset }) => {
@@ -294,11 +300,12 @@ pub(crate) async fn upload_with_source(
                     }
                 }
                 Err(UploadError::SessionExpired) => {
-                    // A session the frontend handed back is never replaced by a
-                    // fresh one: the file is already partly on Drive, so
-                    // starting over would upload it a second time. That
-                    // decision belongs to the caller.
-                    if resumed || file_attempt >= tuning.max_file_attempts {
+                    // Drive expires idle sessions after a week (404/410). Both a
+                    // fresh and a resumed session restart from byte 0 within the
+                    // bounded file-attempt budget; the pre-generated id keeps it
+                    // duplicate-free (409 adoption or in-place stub PATCH).
+                    current.resume_session_uri = None;
+                    if file_attempt >= tuning.max_file_attempts {
                         return Err(UploadError::SessionExpired);
                     }
                     // Out to the file loop: a fresh session from byte 0.

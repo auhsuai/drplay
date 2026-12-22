@@ -195,6 +195,9 @@ describe("uploadSessionPersist — a job dropped by logout writes nothing", () =
     const oldJob = getUploadJob(oldId);
     if (!oldJob) throw new Error("job disappeared");
     discardAllUploads();
+    // Logout cleanup wipes the old account's rows; durable enqueue rows are
+    // gone with it, and the guard must not block the next account's job.
+    await db.uploadSessions.clear();
 
     const newId = await enqueueOne("b.mp3");
     const newJob = getUploadJob(newId);

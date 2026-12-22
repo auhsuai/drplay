@@ -115,6 +115,9 @@ export interface UploadFileInput {
   conflictAction?: UploadConflictAction | undefined;
   kind?: UploadJobKind | undefined;
   copy?: TelegramCopyJobData | undefined;
+  /** Error carried by a restored `failed` row so the entry comes back failed
+   *  with its reason instead of being dropped or silently retried. */
+  initialError?: UploadJobError | undefined;
 }
 
 export interface UploadJob {

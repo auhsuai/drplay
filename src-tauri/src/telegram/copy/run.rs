@@ -396,9 +396,11 @@ pub async fn run_copy_with_tunings<T: TransferTransport, U: UploadTransport>(
                     sessions.remove(&key, now_ms);
                 }
                 UploadError::SessionExpired => {
-                    // A dead session is gone on Drive too; do not hand it back
-                    // to the next start.
-                    sessions.remove(&key, now_ms);
+                    // Keep the entry: it still carries the owned Drive file id
+                    // (`client_generated_id`), so a retry can reuse the same
+                    // file (409 adoption or in-place stub PATCH) instead of
+                    // minting a duplicate. The expired URI is simply re-queried
+                    // and restarted from byte 0 by the engine.
                 }
                 _ => {
                     // Keep the persisted session (if one was created) so a

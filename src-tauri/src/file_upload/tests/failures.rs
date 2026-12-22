@@ -287,6 +287,63 @@ async fn a_401_without_a_refresh_source_is_a_clear_auth_error() {
 }
 
 #[tokio::test]
+async fn request_timeout_408_is_retried_like_a_server_error() {
+    let dir = temp_dir("retry-408");
+    let size = 256 * 1_024u64;
+    let path = fixture(&dir, "song.mp3", size);
+    let req = request(&path, size);
+    let transport = FakeTransport::new(size).with_script(vec![Step::Status(408)]);
+    let control = Arc::new(UploadControl::new());
+    let (_seen, mut record) = recorder();
+
+    upload_file_with_tuning(
+        &transport,
+        None,
+        &req,
+        &control,
+        &mut record,
+        &fast_tuning(),
+    )
+    .await
+    .expect("a 408 Request Timeout must be retried");
+
+    assert_eq!(transport.put_calls().len(), 2, "one 408 then the real chunk");
+    assert_eq!(transport.received_bytes(), pattern(size as usize));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn permission_403_is_terminal_and_not_retried() {
+    let dir = temp_dir("forbidden-403");
+    let size = 256 * 1_024u64;
+    let path = fixture(&dir, "song.mp3", size);
+    let req = request(&path, size);
+    let transport = FakeTransport::new(size).with_script(vec![Step::Status(403)]);
+    let control = Arc::new(UploadControl::new());
+    let (_seen, mut record) = recorder();
+
+    let error = upload_file_with_tuning(
+        &transport,
+        None,
+        &req,
+        &control,
+        &mut record,
+        &fast_tuning(),
+    )
+    .await
+    .expect_err("a permission refusal must surface, not retry forever");
+
+    assert!(
+        matches!(error, UploadError::Server { status: 403, .. }),
+        "{error:?}"
+    );
+    assert!(!error.is_retryable());
+    assert_eq!(transport.put_calls().len(), 1, "no blind retry of a 403");
+    assert!(upload_error_message(&error).starts_with("server: the server answered with HTTP 403"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn conflict_409_is_not_retried() {
     let dir = temp_dir("conflict");
     let size = 512 * 1_024u64;

@@ -76,13 +76,24 @@ pub(crate) async fn ensure_file_id(
     }
 }
 
-/// Read back the file a `409` says already exists, and prove it is complete.
+/// What the `409` read-back told us about the file the pre-generated id names.
+pub(crate) enum ExistingFile {
+    /// Every byte of this upload is already on Drive: report it as done.
+    Complete(UploadResult),
+    /// The id names a partial stub left by an interrupted attempt. It must not
+    /// be called complete, but it can be overwritten in place (resumable PATCH)
+    /// from byte 0, so no second file is ever created.
+    IncompleteStub { file_id: String },
+}
+
+/// Read back the file a `409` says already exists, and prove whether it is a
+/// complete upload or a partial stub.
 ///
 /// The retry policy is the ordinary one (network / 5xx / 429, one 401 refresh):
 /// a read that fails transiently must not be reported as "the upload failed",
 /// because the bytes are on Drive either way. A read that succeeds but describes
-/// a file of the wrong size is terminal: it is a stub from an interrupted
-/// attempt, and calling it a finished upload would lose the file.
+/// a file of the wrong size is an interrupted-attempt stub: never complete, but
+/// reusable as the target of a fresh resumable session.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn resolve_created_file(
     transport: &dyn UploadTransport,
@@ -92,7 +103,7 @@ pub(crate) async fn resolve_created_file(
     control: &Arc<UploadControl>,
     tuning: &UploadTuning,
     file_id: &str,
-) -> Result<UploadResult, UploadError> {
+) -> Result<ExistingFile, UploadError> {
     let total = current.total_size;
     let mut attempt: u32 = 0;
     loop {
@@ -101,7 +112,7 @@ pub(crate) async fn resolve_created_file(
         }
         let call = with_request_guard(tuning.request_guard, transport.get_file(file_id, &current.token));
         match call.await {
-            Ok(file) => return verify_existing(file, total, file_id),
+            Ok(file) => return Ok(classify_existing(file, total, file_id)),
             Err(UploadError::Auth { .. }) if !*token_refreshed => {
                 refresh_token(token_source, current, token_refreshed).await?;
             }
@@ -118,23 +129,14 @@ pub(crate) async fn resolve_created_file(
     }
 }
 
-/// The file the id names holds every byte, or this is not a finished upload.
-///
-/// `size == 0` is treated as "Drive did not say", not as an empty file: the
-/// read-back asks for `size` explicitly, so a zero means the answer is unusable
-/// and the upload must not be declared done on it.
-fn verify_existing(
-    file: UploadResult,
-    total: u64,
-    file_id: &str,
-) -> Result<UploadResult, UploadError> {
-    if file.size != total {
-        return Err(UploadError::InvalidResponse {
-            detail: format!(
-                "Drive already holds the file id {file_id} with {} of the {total} bytes this upload carries",
-                file.size
-            ),
-        });
+/// The file the id names holds every byte → complete; anything smaller is a
+/// stub that must be overwritten, never reported as done.
+fn classify_existing(file: UploadResult, total: u64, file_id: &str) -> ExistingFile {
+    if file.size == total {
+        ExistingFile::Complete(file)
+    } else {
+        ExistingFile::IncompleteStub {
+            file_id: file_id.to_string(),
+        }
     }
-    Ok(file)
 }

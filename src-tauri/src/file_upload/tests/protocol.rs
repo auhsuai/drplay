@@ -197,6 +197,16 @@ fn error_codes_are_stable_slugs() {
         detail: None
     }
     .is_retryable());
+    assert!(UploadError::Server {
+        status: 408,
+        detail: None
+    }
+    .is_retryable());
+    assert!(!UploadError::Server {
+        status: 403,
+        detail: None
+    }
+    .is_retryable());
     assert!(!UploadError::Server {
         status: 400,
         detail: None

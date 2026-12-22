@@ -2,10 +2,21 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../../db/db";
-import { applyChoiceToAllRemaining, dismissActiveBatch, getPendingConflictCount, getUploadConflictSnapshot, resolveUploadConflict } from "../uploadConflictCoordinator";
-import { enqueueUploads, getUploadJob, resetUploadsForTests } from "../uploadQueue";
+import {
+  applyChoiceToAllRemaining,
+  dismissActiveBatch,
+  getPendingConflictCount,
+  getUploadConflictSnapshot,
+  resolveUploadConflict,
+} from "../uploadConflictCoordinator";
+import {
+  enqueueUploads,
+  getUploadJob,
+  resetUploadsForTests,
+} from "../uploadQueue";
 import { resetUploadSessionPersistForTests } from "../uploadSessionPersist";
 import { setUploadConflictMode, setUploadStreams } from "../uploadSettings";
+import { DEFAULT_USER_EMAIL } from "../storageKeys";
 import { SIZE, file, entry, flush } from "./uploadConflictFlow.testUtils";
 
 const {
@@ -174,7 +185,13 @@ describe("upload conflict preflight — no conflict / modes", () => {
       error: undefined,
     });
     expect(calls.start.map((req) => req.uploadId)).toEqual([ids[1]]);
-    expect(await db.uploadSessions.count()).toBe(0);
+    // The skipped entry's row is dropped; the live entry keeps its durable row.
+    expect(
+      await db.uploadSessions.get([DEFAULT_USER_EMAIL, ids[0] ?? ""]),
+    ).toBeUndefined();
+    expect(
+      await db.uploadSessions.get([DEFAULT_USER_EMAIL, ids[1] ?? ""]),
+    ).toMatchObject({ status: "uploading" });
   });
 
   it("an already-resolved skip job skips immediately without lookup or invoke", async () => {

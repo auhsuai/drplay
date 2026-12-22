@@ -3,8 +3,18 @@ import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../db/db";
 import { DEFAULT_USER_EMAIL } from "./storageKeys";
-import { UPLOAD_SESSION_PERSIST_MS, resetUploadSessionPersistForTests } from "./uploadSessionPersist";
-import { enqueueUploads, getUploadJobs, pauseJob, resetUploadsForTests, resumeJob, subscribeUploads } from "./uploadQueue";
+import {
+  UPLOAD_SESSION_PERSIST_MS,
+  resetUploadSessionPersistForTests,
+} from "./uploadSessionPersist";
+import {
+  enqueueUploads,
+  getUploadJobs,
+  pauseJob,
+  resetUploadsForTests,
+  resumeJob,
+  subscribeUploads,
+} from "./uploadQueue";
 import { setUploadStreams } from "./uploadSettings";
 import { UPLOAD_EVENT_COALESCE_MS } from "./uploadEvents";
 import { file, settle } from "./uploadQueue.testUtils";
@@ -332,8 +342,11 @@ describe("uploadQueue — resumable session persistence (P5b)", () => {
     await settle();
 
     expect(calls.start[0]?.resumeSessionUri).toBe(SESSION_URI);
-    // Nothing to persist yet: the row already exists from the restore.
-    expect(await db.uploadSessions.count()).toBe(0);
+    // Durable queue: the restored entry keeps its persisted row/session.
+    expect(await db.uploadSessions.count()).toBe(1);
+    expect(await db.uploadSessions.toArray()).toEqual([
+      expect.objectContaining({ sessionUri: SESSION_URI, status: "uploading" }),
+    ]);
   });
 
   it("omits resumeSessionUri for a brand-new upload", async () => {

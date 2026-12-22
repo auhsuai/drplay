@@ -223,8 +223,10 @@ export interface UploadSessionRow {
   mimeType: string;
   totalSize: number;
   chunkSize: number;
-  /** Resumable session URI — a write credential. NEVER log or surface in UI. */
-  sessionUri: string;
+  /** Resumable session URI — a write credential. NEVER log or surface in UI.
+   *  Absent for a queue entry that has not reached the engine's session stage
+   *  yet (waiting/paused queued, or failed before a session existed). */
+  sessionUri?: string | undefined;
   /**
    * The Drive file id this upload owns (P6), minted by Rust (`files.generateIds`)
    * and reported on the `session` stage. Persisted so a retry hands it back
@@ -263,7 +265,13 @@ export interface UploadSessionRow {
   telegramMessageId?: number | undefined;
   telegramAccountId?: string | undefined;
   uploadedBytes: number;
-  status: "uploading" | "paused" | "failed";
+  /** `queued` is a waiting entry that has not been handed a stream yet. */
+  status: "queued" | "uploading" | "paused" | "failed";
+  /** Why the last attempt failed (survives a restart so the failed row is
+   *  restored with its reason). Plain code/prose, never the session URI. */
+  errorCode?: string | undefined;
+  errorMessage?: string | undefined;
+  retryAfterSecs?: number | undefined;
   updatedAt: number;
 }
 

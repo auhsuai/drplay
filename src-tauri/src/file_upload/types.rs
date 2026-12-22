@@ -229,7 +229,10 @@ impl UploadError {
     pub fn is_retryable(&self) -> bool {
         match self {
             Self::Network { .. } | Self::RateLimited { .. } => true,
-            Self::Server { status, .. } => (500..=599).contains(status),
+            // 408 Request Timeout is the transient server-side twin of a socket
+            // timeout; 5xx is Drive being overloaded. Other 4xx (permission,
+            // quota, malformed request) are terminal.
+            Self::Server { status, .. } => *status == 408 || (500..=599).contains(status),
             _ => false,
         }
     }

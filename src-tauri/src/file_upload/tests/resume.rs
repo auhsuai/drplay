@@ -167,27 +167,23 @@ async fn resuming_a_finished_session_sends_no_bytes() {
 }
 
 // ---------------------------------------------------------------------------
-// 3. An expired session is reported, never silently replaced
+// 3. An expired session restarts cleanly from byte 0 (same owned id)
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn resuming_an_expired_session_reports_it_without_restarting() {
+async fn an_expired_resumed_session_restarts_from_zero_with_the_same_id() {
     let dir = temp_dir("resume-expired");
     let size = 700 * 1_024u64;
     let path = fixture(&dir, "song.mp3", size);
-    let req = resume_request(&path, size, RESUME_URI);
-    // A raw 404 from the transport (the real one maps it to `SessionExpired`
-    // already; the engine must not depend on that mapping being present).
-    let transport = FakeTransport::new(size)
-        .with_held(100_000)
-        .with_default(Step::Transport(UploadError::Server {
-            status: 404,
-            detail: None,
-        }));
+    let mut req = resume_request(&path, size, RESUME_URI);
+    req.client_generated_id = Some("owned-file-id".to_string());
+    // The status query to the persisted session answers 404 (expired after a
+    // week). The fresh session that follows gets the default AcceptAll steps.
+    let transport = FakeTransport::new(size).with_script(vec![Step::Status(404)]);
     let control = Arc::new(UploadControl::new());
     let (_, mut record) = recorder();
 
-    let error = upload_file_with_tuning(
+    let result = upload_file_with_tuning(
         &transport,
         None,
         &req,
@@ -196,22 +192,26 @@ async fn resuming_an_expired_session_reports_it_without_restarting() {
         &fast_tuning(),
     )
     .await
-    .expect_err("a lost session must not be papered over with a new one");
+    .expect("an expired session restarts from byte 0 instead of failing");
 
-    assert!(
-        matches!(error, UploadError::SessionExpired),
-        "a 404 on resume means the session is gone: {error:?}"
-    );
-    assert!(
-        transport.put_calls().is_empty(),
-        "no byte may be sent to a dead session: {:?}",
-        transport.put_calls()
-    );
+    assert_eq!(result.size, size);
     assert_eq!(
         transport.initiations.load(Ordering::SeqCst),
-        0,
-        "starting over is the caller's decision, not the engine's"
+        1,
+        "a fresh session must be created after the 404"
     );
+    let calls = transport.put_calls();
+    assert_eq!(
+        calls[0].start, 0,
+        "the fresh session starts at byte 0: {calls:?}"
+    );
+    assert_eq!(transport.received_bytes(), pattern(size as usize));
+    assert_eq!(
+        transport.initiate_ids(),
+        vec![Some("owned-file-id".to_string())],
+        "the fresh creation must carry the same owned file id so the stub is adopted/overwritten, not duplicated"
+    );
+    assert_eq!(transport.violation(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

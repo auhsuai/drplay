@@ -16,10 +16,9 @@ import { formatBytes } from "../../../../utils/formatBytes";
 import { uploadErrorKey } from "../../../../utils/uploadErrors";
 import {
   cancelJob,
-  enqueueUploads,
   pauseJob,
   resumeJob,
-  retryTelegramCopyJob,
+  retryJob,
   type UploadJob,
   type UploadJobStatus,
 } from "../../../../utils/uploadQueue";
@@ -27,7 +26,6 @@ import { iconForMime } from "./uploadFileIcon";
 import {
   isFinalizing,
   percentOf,
-  retryInput,
   showsRowProgress,
   showsSentOfTotal,
 } from "./uploadPanelModel";
@@ -180,11 +178,7 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
               data-testid={`upload-job-${job.id}-retry`}
               aria-label={t("upload.retry")}
               onClick={() => {
-                if (job.kind === "telegramCopy") {
-                  retryTelegramCopyJob(job);
-                } else {
-                  enqueueUploads([retryInput(job)], job.parentId);
-                }
+                void retryJob(job);
               }}
               className="p-1 rounded-full text-gray-400 hover:text-brand-primary hover:bg-gray-100 dark:hover:bg-[#2a2b2f] transition-colors shrink-0"
             >
@@ -213,6 +207,7 @@ export function UploadJobRow({ job, t }: UploadJobRowProps) {
         <p
           data-testid={`upload-job-${job.id}-error`}
           role="alert"
+          title={job.error?.message}
           className="flex items-start gap-1 px-3 pb-2 -mt-1 text-xs text-red-600 dark:text-red-400"
         >
           <CircleAlert

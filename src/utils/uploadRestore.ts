@@ -10,9 +10,11 @@ import {
 } from "./uploadQueue";
 import {
   deleteUploadSession,
-  listResumableUploadSessions,
+  listRestorableUploadSessions,
   pruneExpiredUploadSessions,
 } from "./uploadSessionStore";
+import type { UploadJobError } from "./uploadJobTypes";
+import { UPLOAD_ERROR_CODES } from "./uploadJobConstants";
 
 // Restore the uploads a previous run left unfinished (P5b) — the read side of
 // the session table.
@@ -114,7 +116,7 @@ export async function restorePendingUploads(): Promise<number> {
   }
 
   const pruned = await pruneExpiredUploadSessions();
-  const rows = await listResumableUploadSessions();
+  const rows = await listRestorableUploadSessions();
   if (rows.length === 0) return 0;
 
   let restored = 0;
@@ -122,6 +124,8 @@ export async function restorePendingUploads(): Promise<number> {
     // Already queued in this session (second call, or a job that started before
     // the restore finished): nothing to do.
     if (getUploadJob(row.uploadId)) continue;
+    const initialError =
+      row.status === "failed" ? restoredError(row) : undefined;
 
     if (row.kind === "telegramCopy") {
       if (
@@ -132,11 +136,24 @@ export async function restorePendingUploads(): Promise<number> {
         await deleteUploadSession(row.uploadId);
         continue;
       }
-      enqueueRestoredCopy(row, {
-        peerId: row.telegramPeerId,
-        messageId: row.telegramMessageId,
-        accountId: row.telegramAccountId,
-      });
+      enqueueRestoredCopy(
+        row,
+        {
+          peerId: row.telegramPeerId,
+          messageId: row.telegramMessageId,
+          accountId: row.telegramAccountId,
+        },
+        initialError,
+      );
+      restored += 1;
+      continue;
+    }
+
+    // A failed entry is restored as-is with its reason: it is the user's
+    // decision to retry, and no byte may be sent automatically. Do not probe
+    // the source here; retry will surface a gone file as the same visible error.
+    if (initialError !== undefined) {
+      enqueueRestored(row, initialError);
       restored += 1;
       continue;
     }
@@ -172,8 +189,26 @@ export async function restorePendingUploads(): Promise<number> {
   return restored;
 }
 
+/** A restored failed row's error, or a generic server error if the old row
+ *  predates persisted error fields. Unknown codes collapse to `server` so the
+ *  job vocabulary stays closed. */
+function restoredError(row: UploadSessionRow): UploadJobError {
+  const raw = row.errorCode ?? "";
+  const code = (UPLOAD_ERROR_CODES as readonly string[]).includes(raw)
+    ? (raw as UploadJobError["code"])
+    : "server";
+  return {
+    code,
+    message: row.errorMessage ?? `${code}: restored failed upload`,
+    retryAfterSecs: row.retryAfterSecs,
+  };
+}
+
 /** Re-queues one row under its original upload id, continuing its session. */
-function enqueueRestored(row: UploadSessionRow): void {
+function enqueueRestored(
+  row: UploadSessionRow,
+  initialError?: UploadJobError,
+): void {
   enqueueUploads(
     [
       {
@@ -204,6 +239,7 @@ function enqueueRestored(row: UploadSessionRow): void {
         replaceFileId: row.replaceFileId,
         effectiveFileName: row.effectiveFileName,
         conflictAction: row.conflictAction,
+        initialError,
       },
     ],
     row.parentId,
@@ -214,6 +250,7 @@ function enqueueRestored(row: UploadSessionRow): void {
 function enqueueRestoredCopy(
   row: UploadSessionRow,
   copy: { peerId: string; messageId: number; accountId: string },
+  initialError?: UploadJobError,
 ): void {
   enqueueTelegramCopies(
     [
@@ -233,6 +270,7 @@ function enqueueRestoredCopy(
         replaceFileId: row.replaceFileId,
         effectiveFileName: row.effectiveFileName,
         conflictAction: row.conflictAction,
+        initialError,
       },
     ],
     row.parentId,

@@ -13,8 +13,7 @@ vi.mock("../../../../utils/uploadQueue", () => ({
   pauseJob: vi.fn(() => Promise.resolve(true)),
   resumeJob: vi.fn(() => Promise.resolve(true)),
   cancelJob: vi.fn(() => Promise.resolve(true)),
-  enqueueUploads: vi.fn(() => []),
-  retryTelegramCopyJob: vi.fn(),
+  retryJob: vi.fn(() => Promise.resolve()),
   clearFinishedJobs: vi.fn(),
 }));
 

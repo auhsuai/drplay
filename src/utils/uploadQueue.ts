@@ -44,8 +44,10 @@ import {
 import { resetPathGatesForTests } from "./uploadPathGate";
 import {
   adoptUploadSession,
+  persistQueuedUpload,
   resetUploadSessionPersistForTests,
 } from "./uploadSessionPersist";
+import { getUploadSession } from "./uploadSessionStore";
 import { getUploadStreams } from "./uploadSettings";
 import { runUploadJob } from "./uploadRunJob";
 import { runTelegramCopyJob } from "./telegramCopyRunJob";
@@ -214,15 +216,28 @@ export function enqueueUploads(
   for (const input of files) {
     const id = input.uploadId ?? newUploadId();
     const invalid = validateFileInput(input);
-    const job = createUploadJob(id, input, parentId, invalid, batchId);
+    const job = createUploadJob(
+      id,
+      input,
+      parentId,
+      invalid ?? input.initialError ?? null,
+      batchId,
+    );
     // Memory-only echo of the stored URI: a pause/failure right after a restore
     // must update THAT row before the engine re-reports the session.
     if (input.resumeSessionUri) {
       adoptUploadSession(id, input.resumeSessionUri);
     }
+    // A retry re-enqueues under the same id: replace the terminal job in place
+    // without adding a second order entry or a duplicate row in the panel.
+    const existed = jobs.has(id);
     jobs.set(id, job);
-    order.push(id);
+    if (!existed) order.push(id);
+    pendingPreflight.delete(id);
     ids.push(id);
+    // Durable queue: every entry (waiting included) is on disk before any
+    // upload starts, so a crash/hot-reload restores the whole queue.
+    persistQueuedUpload(job);
     if (invalid) {
       void captureError({
         level: "warn",
@@ -264,6 +279,7 @@ export interface TelegramCopyInput {
   replaceFileId?: string | undefined;
   effectiveFileName?: string | undefined;
   conflictAction?: UploadConflictAction | undefined;
+  initialError?: UploadJob["error"] | undefined;
 }
 
 /** Queues Telegram -> Google Drive copy jobs in the shared transfer queue. */
@@ -280,6 +296,7 @@ export function enqueueTelegramCopies(
     const id = input.copyId ?? newUploadId();
     const accountId = input.accountId ?? getActiveGoogleAccountId();
     const totalSize = input.totalSize ?? 0;
+    const initialError = input.initialError;
     const job: UploadJob = {
       id,
       filePath: "",
@@ -287,13 +304,13 @@ export function enqueueTelegramCopies(
       fileName: input.fileName,
       mimeType: input.mimeType ?? "",
       totalSize,
-      status: input.startPaused ? "paused" : "queued",
+      status: initialError ? "failed" : input.startPaused ? "paused" : "queued",
       uploaded: input.uploaded ?? 0,
       total: totalSize,
       batchId: input.batchId ?? batchId,
       relativePath: input.fileName,
       speedBytesPerSec: undefined,
-      error: undefined,
+      error: initialError,
       chunkSize: input.chunkSize,
       resumeSessionUri: input.resumeSessionUri,
       fileId: undefined,
@@ -306,9 +323,12 @@ export function enqueueTelegramCopies(
     if (input.resumeSessionUri) {
       adoptUploadSession(id, input.resumeSessionUri);
     }
+    const existed = jobs.has(id);
     jobs.set(id, job);
-    order.push(id);
+    if (!existed) order.push(id);
+    pendingPreflight.delete(id);
     ids.push(id);
+    persistQueuedUpload(job);
     const preflight = classifyTelegramCopyPreflight(job);
     if (preflight === "skip") {
       markSkipped(job);
@@ -325,19 +345,25 @@ export function enqueueTelegramCopies(
   return ids;
 }
 
-/** Retries a settled copy job under a fresh queue id (Rust resumes its own
- *  persisted copy session by metadata key). */
-export function retryTelegramCopyJob(job: UploadJob): void {
+/** Retries a settled copy job under its existing id (Rust resumes its own
+ *  persisted copy session by metadata key; the persisted row restores the
+ *  resume marker that skips duplicate preflight). */
+export async function retryTelegramCopyJob(job: UploadJob): Promise<void> {
   if (job.kind !== "telegramCopy" || job.copy === undefined) return;
+  const row = await getUploadSession(job.id);
   enqueueTelegramCopies(
     [
       {
+        copyId: job.id,
         peerId: job.copy.peerId,
         messageId: job.copy.messageId,
         accountId: job.copy.accountId,
         fileName: job.fileName,
         mimeType: job.mimeType,
         totalSize: job.totalSize,
+        chunkSize: row?.chunkSize,
+        uploaded: row?.uploadedBytes,
+        resumeSessionUri: row?.sessionUri,
         replaceFileId: job.replaceFileId,
         effectiveFileName: job.effectiveFileName,
         conflictAction: job.conflictAction,
@@ -539,13 +565,27 @@ export function discardAllUploads(): void {
   if (hadJobs) notifyUploadsNow();
 }
 
-/** Retries any settled job through its own queue (copy or upload). */
-export function retryJob(job: UploadJob): void {
+/** Retries any settled job through its own queue (copy or upload). The stored
+ *  row supplies the write-only session URI so the retry resumes the existing
+ *  resumable session (and the same upload id / Drive file id), never minting a
+ *  second file. */
+export async function retryJob(job: UploadJob): Promise<void> {
   if (job.kind === "telegramCopy") {
-    retryTelegramCopyJob(job);
+    await retryTelegramCopyJob(job);
     return;
   }
-  enqueueUploads([retryInput(job)], job.parentId);
+  const row = await getUploadSession(job.id);
+  const input = retryInput(job);
+  input.uploadId = job.id;
+  if (row) {
+    if (row.sessionUri) input.resumeSessionUri = row.sessionUri;
+    if (row.fileId !== undefined && input.clientGeneratedId === undefined) {
+      input.clientGeneratedId = row.fileId;
+    }
+    if (row.chunkSize > 0) input.chunkSize = row.chunkSize;
+    if (row.uploadedBytes > 0) input.uploaded = row.uploadedBytes;
+  }
+  enqueueUploads([input], job.parentId);
 }
 
 export { subscribeUploads };
