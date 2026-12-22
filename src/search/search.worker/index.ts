@@ -1,4 +1,3 @@
-import type MiniSearch from "minisearch";
 import { db } from "../../db/db";
 import type {
   PlayCountRow,
@@ -7,19 +6,24 @@ import type {
 } from "../../db/db";
 import {
   buildSearchIndex,
-  buildParentToChildren,
-  computeRootMembership,
   loadRealMetadata,
   queryIndexWithStats,
 } from "../searchEngine";
-import type { SearchDoc, SearchQueryScope } from "../searchEngine";
+import type { SearchQueryScope } from "../searchEngine";
+import {
+  resetMembershipCache,
+  resolveMembership,
+  searchWorkerRuntime,
+  searchWorkerState,
+} from "./state";
 import { failClosedQueryRequestId, isSearchWorkerRequest } from "./wireGuards";
-import type {
-  SearchWorkerDeps,
-  SearchWorkerRequest,
-  SearchWorkerState,
-} from "./types";
+import type { SearchWorkerDeps, SearchWorkerRequest } from "./types";
 
+export {
+  createSearchWorkerState,
+  resetSearchWorkerState,
+  searchWorkerState,
+} from "./state";
 export { isSearchWorkerRequest, isSearchWorkerResponse } from "./wireGuards";
 
 export type {
@@ -29,78 +33,6 @@ export type {
   SearchWorkerResponse,
   SearchWorkerState,
 } from "./types";
-
-export function createSearchWorkerState(): SearchWorkerState {
-  return {
-    index: null,
-    stale: true,
-    rebuildPromise: null,
-    indexOwnerEmail: null,
-  };
-}
-
-export const searchWorkerState: SearchWorkerState = createSearchWorkerState();
-
-// Bumped on every invalidate so an in-flight rebuild can detect that its DB
-// snapshot predates the invalidation and must not publish a stale index.
-let rebuildGeneration = 0;
-
-// The account the current index was built for. The worker realm has no
-// localStorage, so the owner rides on every query frame (same pattern as the
-// sync worker's "userEmail on the wire frame"); a change forces a rebuild
-// scoped to the new owner before anything is served.
-let activeOwnerEmail: string | null = null;
-
-// Root-membership cache (B1.3): the O(n) BFS over the whole index reruns only
-// when the owner, the root set, or the index generation changes — NOT on
-// every keystroke. Signature = owner + sorted root ids.
-let membershipCache: {
-  signature: string;
-  parentToChildren: Map<string, Set<string>>;
-  inRootIds: Set<string>;
-} | null = null;
-
-function membershipSignature(ownerEmail: string, rootIds: string[]): string {
-  return `${ownerEmail}|${[...rootIds].sort().join("|")}`;
-}
-
-function resetMembershipCache(): void {
-  membershipCache = null;
-}
-
-// Resolves (or reuses) the cached membership artifacts for this query frame.
-// rootIds are deduped/sorted by the signature; an EMPTY list yields an empty
-// membership (fail closed — the caller answers [] without touching the
-// index) without paying for a BFS.
-function resolveMembership(
-  index: MiniSearch<SearchDoc>,
-  ownerEmail: string,
-  rootIds: string[],
-): {
-  parentToChildren: Map<string, Set<string>>;
-  inRootIds: Set<string>;
-} | null {
-  if (rootIds.length === 0) return null;
-  const signature = membershipSignature(ownerEmail, rootIds);
-  if (membershipCache && membershipCache.signature === signature) {
-    return membershipCache;
-  }
-  const parentToChildren = buildParentToChildren(index);
-  const inRootIds = computeRootMembership(index, parentToChildren, rootIds);
-  membershipCache = { signature, parentToChildren, inRootIds };
-  return membershipCache;
-}
-
-// Test seam: wipes the module-level index state between test cases.
-export function resetSearchWorkerState(): void {
-  searchWorkerState.index = null;
-  searchWorkerState.stale = true;
-  searchWorkerState.rebuildPromise = null;
-  searchWorkerState.indexOwnerEmail = null;
-  rebuildGeneration = 0;
-  activeOwnerEmail = null;
-  resetMembershipCache();
-}
 
 // Classified error surfacing: every failure posts {type:'error'} with the
 // failing phase in the message so the main thread can log with context.
@@ -113,15 +45,16 @@ function errorMessage(prefix: string, err: unknown): string {
 //
 // Per-user scoping (schema v10): the DB read stays whole-table, but the index
 // only ever sees the ACTIVE owner's rows — the email rides on every query
-// frame (activeOwnerEmail above) because the worker realm has no localStorage.
+// frame (searchWorkerRuntime.activeOwnerEmail above) because the worker realm
+// has no localStorage.
 // This is the single filter point shared by the real worker and the inline
 // executor. Metadata rows are scoped the SAME way (C11): they are keyed
 // `metadata_<email>_<fileId>`, so loadRealMetadata() only accepts the active
 // owner's prefix — a rebuild for user A can never decorate A's files with user
 // B's parsed titles/covers. With no owner (`null`) it decorates nothing.
 async function performRebuild(deps: SearchWorkerDeps): Promise<boolean> {
-  const generation = rebuildGeneration;
-  const owner = activeOwnerEmail;
+  const generation = searchWorkerRuntime.rebuildGeneration;
+  const owner = searchWorkerRuntime.activeOwnerEmail;
   const telegramRead = deps.db.telegramTracks
     ? deps.db.telegramTracks.toArray()
     : Promise.resolve<TelegramTrackRow[]>([]);
@@ -140,7 +73,10 @@ async function performRebuild(deps: SearchWorkerDeps): Promise<boolean> {
       recentTracksRead,
     ]);
   const realMeta = loadRealMetadata(owner === null ? [] : metaRows, owner);
-  if (generation !== rebuildGeneration || owner !== activeOwnerEmail) {
+  if (
+    generation !== searchWorkerRuntime.rebuildGeneration ||
+    owner !== searchWorkerRuntime.activeOwnerEmail
+  ) {
     // An invalidate (or an owner switch) landed while the DB reads were in
     // flight: this snapshot is already stale, so don't publish it — the next
     // query rebuilds fresh.
@@ -198,7 +134,7 @@ function isIndexUsableFor(userEmail: string): boolean {
     st.index !== null &&
     !st.stale &&
     st.indexOwnerEmail === userEmail &&
-    activeOwnerEmail === userEmail
+    searchWorkerRuntime.activeOwnerEmail === userEmail
   );
 }
 
@@ -234,7 +170,7 @@ async function handleQuery(
     if (isIndexUsableFor(msg.userEmail)) break;
     // Owner mismatch is permanent for THIS request (the frame belongs to the
     // previous account): answer empty, never retry against the new owner.
-    if (activeOwnerEmail !== msg.userEmail) {
+    if (searchWorkerRuntime.activeOwnerEmail !== msg.userEmail) {
       deps.post({ type: "results", requestId: msg.requestId, hits: [] });
       return;
     }
@@ -319,20 +255,20 @@ export async function handleSearchWorkerMessage(
       return;
     case "invalidate":
       searchWorkerState.stale = true;
-      rebuildGeneration++;
+      searchWorkerRuntime.rebuildGeneration++;
       // The cached membership describes the OLD index — any index change
       // (file added/removed/moved) invalidates it together with the index.
       resetMembershipCache();
       return;
     case "query":
-      if (msg.userEmail !== activeOwnerEmail) {
+      if (msg.userEmail !== searchWorkerRuntime.activeOwnerEmail) {
         // Account switch: the current index belongs to the previous owner, so
         // it must not serve this (or any) query. Force a fresh scoped rebuild
         // and abort any in-flight rebuild that would publish the old owner's
         // snapshot (same generation guard as invalidate).
-        activeOwnerEmail = msg.userEmail;
+        searchWorkerRuntime.activeOwnerEmail = msg.userEmail;
         searchWorkerState.stale = true;
-        rebuildGeneration++;
+        searchWorkerRuntime.rebuildGeneration++;
         resetMembershipCache();
       }
       await handleQuery(msg, deps);
