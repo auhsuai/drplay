@@ -129,7 +129,7 @@ windows-core = "0.62"
 # generated `D3D11CreateDevice` binding is gated on it, and Dxgi_Common
 # because `CreateSurface`/`CreateTexture2D`/`D3D11_TEXTURE2D_DESC` are.
 # Features only — the crate version and the graph are unchanged.
-windows = { version = "0.62", features = ["Foundation", "Media", "Win32_Foundation", "Win32_System_WinRT", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_Storage_FileSystem"] }
+windows = { version = "0.62", features = ["Foundation", "Media", "Win32_Foundation", "Win32_System_WinRT", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_Storage_FileSystem", "Win32_Devices_Display"] }
 # Orphan guarantee for the mpv sidecar: Windows Job Object with
 # KILL_ON_JOB_CLOSE (see src/mpv/job.rs). Pinned to 0.59 to reuse the
 # version already in Cargo.lock (no new graph nodes). Win32_UI_WindowsAndMessaging

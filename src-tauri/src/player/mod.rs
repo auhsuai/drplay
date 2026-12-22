@@ -12,7 +12,8 @@ mod engine_mode;
 mod events;
 mod ffi;
 mod lifecycle;
-mod options;
+pub(crate) mod options;
+pub(crate) mod pacing;
 mod render;
 mod surface;
 #[cfg(test)]

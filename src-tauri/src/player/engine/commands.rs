@@ -103,6 +103,42 @@ impl Engine {
         Ok(CommandReply { data, load_epoch: self.core.load_epoch() })
     }
 
+    /// Set one mpv property from its option-string form (pacing policy uses
+    /// this for `video-sync` / `display-fps-override`). Same `ffi_lock` read
+    /// guard + running check as every other FFI call.
+    pub(crate) fn set_property_string(
+        &self,
+        property: &str,
+        value: &str,
+    ) -> Result<(), EngineError> {
+        let _guard = self.lock_read();
+        self.ensure_running()?;
+        let command = format!("set_property {property}");
+        let name = CString::new(property).map_err(|_nul| EngineError::Command {
+            command: command.clone(),
+            code: ffi::MPV_ERROR_INVALID_PARAMETER,
+            message: "property name contains a NUL byte".to_string(),
+        })?;
+        let value = CString::new(value).map_err(|_nul| EngineError::Command {
+            command: command.clone(),
+            code: ffi::MPV_ERROR_INVALID_PARAMETER,
+            message: "property value contains a NUL byte".to_string(),
+        })?;
+        // SAFETY: both strings are NUL-terminated; the handle is live and the
+        // read guard excludes teardown.
+        let code = unsafe {
+            (self.api.set_property_string)(self.handle.0, name.as_ptr(), value.as_ptr())
+        };
+        if code < 0 {
+            return Err(EngineError::Command {
+                command,
+                code,
+                message: mpv_error_message(&self.api, code),
+            });
+        }
+        Ok(())
+    }
+
     /// Read one mpv property as JSON (MPV_FORMAT_NODE -> serde_json::Value).
     pub(crate) fn get_property(&self, property: &str) -> Result<Value, EngineError> {
         let _guard = self.lock_read();

@@ -126,6 +126,21 @@ pub(crate) fn mpv_flags(
         format!("--input-ipc-server={pipe_name}"),
         "--gapless-audio=yes".to_string(),
         "--prefetch-playlist=no".to_string(),
+        // Display-sync pacing (same values as the libmpv engine options):
+        // resample audio to the real monitor refresh supplied at runtime via
+        // display-fps-override; no GPU interpolation; keep audio pitch natural.
+        format!(
+            "--video-sync={}",
+            crate::player::pacing::VIDEO_SYNC_DISPLAY_RESAMPLE
+        ),
+        format!(
+            "--interpolation={}",
+            crate::player::pacing::INTERPOLATION_DISABLED
+        ),
+        format!(
+            "--audio-pitch-correction={}",
+            crate::player::pacing::AUDIO_PITCH_CORRECTION_ENABLED
+        ),
         // Only meaningful WITHOUT the stream cache: with --cache=yes the mpv
         // manual says this one "is mostly ignored (--cache-secs will override
         // this. Technically, the maximum of both options is used)". The floor,

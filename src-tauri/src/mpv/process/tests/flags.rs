@@ -13,6 +13,9 @@ fn flags_match_the_chosen_engine_config() {
         "--idle=yes",
         "--gapless-audio=yes",
         "--prefetch-playlist=no",
+        "--video-sync=display-resample",
+        "--interpolation=no",
+        "--audio-pitch-correction=yes",
         "--demuxer-readahead-secs=30",
         "--cache-secs=60",
         "--cache-pause-wait=0.2",
@@ -33,6 +36,28 @@ fn flags_match_the_chosen_engine_config() {
         !flags.iter().any(|flag| flag.starts_with("--log-file")),
         "no log file must be requested when no log path is given"
     );
+}
+
+#[test]
+fn both_engines_receive_the_same_pacing_values() {
+    let flags = mpv_flags(r"\\.\pipe\drplay-mpv-test", None, None);
+    let expected = [
+        ("video-sync", "display-resample"),
+        ("interpolation", "no"),
+        ("audio-pitch-correction", "yes"),
+    ];
+    for (name, value) in expected {
+        let flag = format!("--{name}={value}");
+        assert_eq!(
+            flags.iter().filter(|candidate| candidate.as_str() == flag).count(),
+            1,
+            "sidecar must carry exactly one {flag}, got: {flags:?}"
+        );
+        assert!(
+            crate::player::options::ENGINE_OPTIONS.contains(&(name, value)),
+            "libmpv engine must carry the same pacing option {name}={value}"
+        );
+    }
 }
 
 /// Video is enabled PER TRACK over IPC (`set_property video`), never by a

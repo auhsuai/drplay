@@ -6,14 +6,19 @@ use std::ffi::CString;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
 
 use super::super::ffi;
 use super::super::options;
+use super::super::pacing::{
+    self, EffectivePacing, PacingCommand, PacingEvent, PacingPlan, PacingPolicy,
+};
 use super::super::render::{
     RenderHost, RenderSurface, RENDER_INITIAL_HEIGHT, RENDER_INITIAL_WIDTH, RENDER_READY_TIMEOUT,
 };
-use super::events::{event_loop, join_with_timeout, mpv_error_message};
+use super::events::{event_loop, join_with_timeout, mpv_error_message, PacingLoop};
 use super::{Engine, EngineError, SendHandle, WireState, EVENT_THREAD_NAME};
 use crate::mpv::EventSink;
 
@@ -41,6 +46,12 @@ const LOG_LEVEL_ENV: &str = "DRPLAY_MPV_LOG_LEVEL";
 /// or a diagnostic run never needs a rebuild.
 fn requested_log_level() -> String {
     std::env::var(LOG_LEVEL_ENV).unwrap_or_else(|_| REQUESTED_LOG_LEVEL.to_string())
+}
+
+struct InitialPacing {
+    policy: PacingPolicy,
+    last_hwnd: Option<usize>,
+    last_probe_error: Option<String>,
 }
 
 impl Engine {
@@ -116,7 +127,8 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
     /// Options -> initialize -> render context -> log messages -> observations
     /// -> event thread. Every failure names the exact option/property/step
     /// that failed. `hwnd` attaches the S3 composition pipeline (main window).
-    fn setup_player(&self, dll: &Path, hwnd: Option<usize>) -> Result<(), EngineError> {
+    fn setup_player(self: &Arc<Self>, dll: &Path, hwnd: Option<usize>) -> Result<(), EngineError> {
+        let mut pacing_option_failed = false;
         for &(name, value) in options::ENGINE_OPTIONS {
             let name_c = CString::new(name).expect("static option name is NUL-free");
             let value_c = CString::new(value).expect("static option value is NUL-free");
@@ -125,10 +137,21 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
                 (self.api.set_option_string)(self.handle.0, name_c.as_ptr(), value_c.as_ptr())
             };
             if code < 0 {
+                let message = mpv_error_message(&self.api, code);
+                let is_pacing_option = pacing::PACING_ENGINE_OPTIONS
+                    .iter()
+                    .any(|(pacing_name, _)| *pacing_name == name);
+                if is_pacing_option {
+                    log::warn!(
+                        "[player][pacing] module=player::pacing option {name}={value} rejected at init (code {code}, {message}); falling back to video-sync=audio"
+                    );
+                    pacing_option_failed = true;
+                    continue;
+                }
                 return Err(EngineError::Option {
                     name: name.to_string(),
                     code,
-                    message: mpv_error_message(&self.api, code),
+                    message,
                 });
             }
         }
@@ -140,6 +163,7 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
                 message: mpv_error_message(&self.api, code),
             });
         }
+        let initial_pacing = self.initialize_pacing(hwnd, pacing_option_failed);
         // S2: the GL render context is created (and waited for) BEFORE the
         // engine is handed out. Video initialization then always finds the
         // render context ready, so no window-creating VO can ever be picked.
@@ -184,6 +208,17 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
         }
         // The event thread starts LAST: it consumes the queue only once every
         // observation is registered, so no change can be missed or reordered.
+        let pacing_loop = if hwnd.is_some() {
+            Some(PacingLoop {
+                engine: Arc::downgrade(self),
+                policy: initial_pacing.policy,
+                last_hwnd: initial_pacing.last_hwnd,
+                last_probe_error: initial_pacing.last_probe_error,
+                next_poll: Instant::now() + pacing::PACING_POLL_INTERVAL,
+            })
+        } else {
+            None
+        };
         let thread = {
             let api = Arc::clone(&self.api);
             let core = Arc::clone(&self.core);
@@ -191,13 +226,122 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
             let handle = self.handle;
             std::thread::Builder::new()
                 .name(EVENT_THREAD_NAME.to_string())
-                .spawn(move || event_loop(api, handle, core, stop))
+                .spawn(move || event_loop(api, handle, core, stop, pacing_loop))
                 .map_err(|spawn_error| EngineError::EventThread {
                     message: format!("cannot spawn the event thread: {spawn_error}"),
                 })?
         };
         *self.event_thread.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(thread);
         Ok(())
+    }
+
+    /// Initial pacing: detect the monitor refresh, apply the matching
+    /// `video-sync` / `display-fps-override` properties, verify the effective
+    /// mpv values and log them. Any failure falls back to `video-sync=audio`.
+    fn initialize_pacing(&self, hwnd: Option<usize>, options_failed: bool) -> InitialPacing {
+        let (detected, probe_error) = probe_initial_refresh(hwnd);
+        let mut policy = PacingPolicy::new();
+        let initial_event = if options_failed {
+            PacingEvent::Unknown
+        } else {
+            match detected {
+                Some(fps) => PacingEvent::RefreshChanged(Some(fps)),
+                None => PacingEvent::Unknown,
+            }
+        };
+        let commands = policy.apply(initial_event);
+        let applied = apply_pacing_commands(self, &commands, &mut policy);
+        if options_failed {
+            log::warn!(
+                "[player][pacing] module=player::pacing pacing options rejected at init; forcing video-sync=audio"
+            );
+            let fallback = policy.force_audio_fallback();
+            apply_pacing_commands(self, &fallback, &mut policy);
+            if let Err(reason) = verify_pacing(self, &policy.plan(), detected) {
+                log::warn!(
+                    "[player][pacing] module=player::pacing fallback verification failed at init: {reason}"
+                );
+            }
+        } else if !applied {
+            if let Err(reason) = verify_pacing(self, &policy.plan(), detected) {
+                log::warn!(
+                    "[player][pacing] module=player::pacing fallback verification failed at init: {reason}"
+                );
+            }
+        } else {
+            match verify_pacing(self, &policy.plan(), detected) {
+                Ok(()) => {}
+                Err(reason) => {
+                    log::warn!(
+                        "[player][pacing] module=player::pacing verification failed at init: {reason}; falling back to video-sync=audio"
+                    );
+                    let fallback = policy.force_audio_fallback();
+                    apply_pacing_commands(self, &fallback, &mut policy);
+                    if let Err(fallback_reason) =
+                        verify_pacing(self, &policy.plan(), detected)
+                    {
+                        log::warn!(
+                            "[player][pacing] module=player::pacing fallback verification failed at init: {fallback_reason}"
+                        );
+                    }
+                }
+            }
+        }
+        log_effective_pacing(self, &policy.plan(), detected);
+        InitialPacing { policy, last_hwnd: hwnd, last_probe_error: probe_error }
+    }
+
+    /// Query the effective pacing values from mpv for verification and logging.
+    pub(super) fn read_effective_pacing(
+        &self,
+        detected_fps: Option<f64>,
+    ) -> Result<EffectivePacing, String> {
+        let video_sync = self.read_mpv_choice(pacing::VIDEO_SYNC_PROPERTY)?;
+        let interpolation = self.read_mpv_choice(pacing::INTERPOLATION_PROPERTY)?;
+        let audio_pitch_correction = self.read_mpv_choice(pacing::AUDIO_PITCH_PROPERTY)?;
+        let override_raw = self
+            .get_property(pacing::DISPLAY_FPS_OVERRIDE_PROPERTY)
+            .map_err(|error| {
+                format!(
+                    "get_property({}) failed: {error}",
+                    pacing::DISPLAY_FPS_OVERRIDE_PROPERTY
+                )
+            })?;
+        let override_value = match &override_raw {
+            Value::Null => None,
+            other => Some(pacing::value_as_f64(other).ok_or_else(|| {
+                format!(
+                    "get_property({}) returned non-numeric value {other:?}",
+                    pacing::DISPLAY_FPS_OVERRIDE_PROPERTY
+                )
+            })?),
+        };
+        let override_fps = override_value.filter(|fps| *fps > 0.0);
+        let mpv_display_fps = match self.get_property(pacing::DISPLAY_FPS_PROPERTY) {
+            Ok(value) => pacing::value_as_f64(&value).filter(|fps| *fps > 0.0),
+            Err(error) => {
+                log::debug!(
+                    "[player][pacing] module=player::pacing mpv display-fps unavailable: {error}"
+                );
+                None
+            }
+        };
+        Ok(EffectivePacing {
+            video_sync,
+            interpolation,
+            audio_pitch_correction,
+            display_fps: detected_fps,
+            mpv_display_fps,
+            override_fps,
+        })
+    }
+
+    fn read_mpv_choice(&self, property: &str) -> Result<String, String> {
+        let value = self
+            .get_property(property)
+            .map_err(|error| format!("get_property({property}) failed: {error}"))?;
+        pacing::normalize_mpv_choice(&value)
+            .ok_or_else(|| format!("get_property({property}) returned unexpected value {value:?}"))
     }
 
     /// Destroy the raw handle of an engine whose setup failed. No event
@@ -323,5 +467,113 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
             self.core.conn()
         );
         Ok(())
+    }
+}
+
+fn probe_initial_refresh(hwnd: Option<usize>) -> (Option<f64>, Option<String>) {
+    let Some(raw_hwnd) = hwnd else {
+        log::info!(
+            "[player][pacing] module=player::pacing no window handle (headless engine); using video-sync=audio with no display-fps-override"
+        );
+        return (None, None);
+    };
+    match pacing::detect_refresh_rate(raw_hwnd) {
+        Ok(fps) => (Some(fps), None),
+        Err(reason) => {
+            log::warn!(
+                "[player][pacing] module=player::pacing hwnd={raw_hwnd} refresh detection failed: {reason}; falling back to video-sync=audio"
+            );
+            (None, Some(reason))
+        }
+    }
+}
+
+fn verify_pacing(
+    engine: &Engine,
+    plan: &PacingPlan,
+    detected: Option<f64>,
+) -> Result<(), String> {
+    let effective = engine
+        .read_effective_pacing(detected)
+        .map_err(|error| format!("effective values query failed: {error}"))?;
+    if effective.video_sync != plan.video_sync {
+        return Err(format!(
+            "effective video-sync={} expected {}",
+            effective.video_sync, plan.video_sync
+        ));
+    }
+    if effective.interpolation != pacing::INTERPOLATION_DISABLED {
+        return Err(format!(
+            "effective interpolation={} expected {}",
+            effective.interpolation,
+            pacing::INTERPOLATION_DISABLED
+        ));
+    }
+    if effective.audio_pitch_correction != pacing::AUDIO_PITCH_CORRECTION_ENABLED {
+        return Err(format!(
+            "effective audio-pitch-correction={} expected {}",
+            effective.audio_pitch_correction,
+            pacing::AUDIO_PITCH_CORRECTION_ENABLED
+        ));
+    }
+    match (plan.override_fps, effective.override_fps) {
+        (Some(expected), Some(actual))
+            if (expected - actual).abs() <= pacing::REFRESH_EPSILON_HZ => {}
+        (None, None) => {}
+        (expected, actual) => {
+            return Err(format!(
+                "effective display-fps-override={actual:?} expected {expected:?}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Apply pacing commands; a failed set falls back to `video-sync=audio`
+/// without failing the engine. Returns false when a command failed.
+pub(super) fn apply_pacing_commands(
+    engine: &Engine,
+    commands: &[PacingCommand],
+    policy: &mut PacingPolicy,
+) -> bool {
+    for command in commands {
+        let (name, value) = command.name_value();
+        if let Err(error) = engine.set_property_string(name, value) {
+            log::warn!(
+                "[player][pacing] module=player::pacing set_property {name}={value} failed: {error}; falling back to video-sync=audio"
+            );
+            let fallback = policy.force_audio_fallback();
+            for fallback_command in &fallback {
+                let (fallback_name, fallback_value) = fallback_command.name_value();
+                if let Err(fallback_error) =
+                    engine.set_property_string(fallback_name, fallback_value)
+                {
+                    log::warn!(
+                        "[player][pacing] module=player::pacing fallback set_property {fallback_name}={fallback_value} failed: {fallback_error}"
+                    );
+                }
+            }
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn log_effective_pacing(
+    engine: &Engine,
+    plan: &PacingPlan,
+    detected_fps: Option<f64>,
+) {
+    match engine.read_effective_pacing(detected_fps) {
+        Ok(effective) => log::info!("[player][pacing] {}", effective.log_line()),
+        Err(error) => {
+            log::warn!(
+                "[player][pacing] module=player::pacing query effective values failed: {error}"
+            );
+            log::info!(
+                "[player][pacing] {}",
+                EffectivePacing::from_plan(plan, detected_fps).log_line()
+            );
+        }
     }
 }

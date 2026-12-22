@@ -33,6 +33,12 @@ pub(crate) const ENGINE_OPTIONS: &[(&str, &str)] = &[
     ("idle", "yes"),
     ("gapless-audio", "yes"),
     ("prefetch-playlist", "no"),
+    // Display-sync pacing: software-resample to the real monitor refresh
+    // (supplied at runtime via display-fps-override by player::pacing, no
+    // fixed rate), no GPU interpolation, natural pitch during tiny rate changes.
+    ("video-sync", super::pacing::VIDEO_SYNC_DISPLAY_RESAMPLE),
+    ("interpolation", super::pacing::INTERPOLATION_DISABLED),
+    ("audio-pitch-correction", super::pacing::AUDIO_PITCH_CORRECTION_ENABLED),
     // Only meaningful WITHOUT the stream cache: the mpv manual says that when
     // the cache is enabled "--demuxer-readahead-secs ... is mostly ignored
     // (--cache-secs will override this. Technically, the maximum of both
@@ -108,6 +114,9 @@ mod tests {
             ("idle", "yes"),
             ("gapless-audio", "yes"),
             ("prefetch-playlist", "no"),
+            ("video-sync", "display-resample"),
+            ("interpolation", "no"),
+            ("audio-pitch-correction", "yes"),
             ("demuxer-readahead-secs", "30"),
             ("cache-secs", "60"),
             ("cache-pause-wait", "0.2"),
@@ -152,6 +161,22 @@ mod tests {
             .find(|(key, _)| *key == name)
             .map(|(_, value)| *value)
             .unwrap_or_else(|| panic!("{name} must be part of ENGINE_OPTIONS"))
+    }
+
+    #[test]
+    fn pacing_options_do_not_pin_a_fixed_refresh_rate() {
+        for forbidden in ["display-fps", "display-fps-override"] {
+            assert!(
+                !ENGINE_OPTIONS.iter().any(|(name, _)| *name == forbidden),
+                "{forbidden} must be driven at runtime from the detected monitor refresh, not pinned in options"
+            );
+        }
+        assert_eq!(option("video-sync"), "display-resample");
+        assert_eq!(option("interpolation"), "no");
+        assert_eq!(option("audio-pitch-correction"), "yes");
+        for name in ["video-sync", "interpolation", "audio-pitch-correction"] {
+            assert_ne!(option(name), "60", "{name} must not hardcode a refresh rate");
+        }
     }
 
     /// Parse mpv's `<bytesize>` spelling (`8MiB`, `1GiB`, or plain digits).

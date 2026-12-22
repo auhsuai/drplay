@@ -69,6 +69,16 @@ impl RenderSurface {
         Ok(surface)
     }
 
+    /// HWND of the last acknowledged presentation target (the creation HWND
+    /// until the first successful retarget). Used by the pacing poller to find
+    /// the monitor currently hosting the video surface.
+    pub(crate) fn current_target_hwnd(&self) -> Option<usize> {
+        *self
+            .target_hwnd
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// Wait (bounded) for the render context to be created and the update
     /// callback installed. `Err` = setup failed. The caller must still call
     /// `shutdown` before destroying the mpv handle (the thread may be stuck

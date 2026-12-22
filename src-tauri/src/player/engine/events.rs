@@ -1,6 +1,6 @@
 use std::ffi::{c_int, CStr};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -8,19 +8,39 @@ use serde_json::Value;
 
 use super::super::events;
 use super::super::ffi::{self, MpvEvent, MpvNode};
-use super::{EngineError, SendHandle, WireState, EVENT_WAIT_TIMEOUT_SECS};
+use super::super::pacing::{self, PacingEvent, PacingPolicy};
+use super::lifecycle::{apply_pacing_commands, log_effective_pacing};
+use super::{Engine, EngineError, SendHandle, WireState, EVENT_WAIT_TIMEOUT_SECS};
 use crate::mpv::IpcMessage;
+
+/// Pacing poller state owned by the engine event thread. The event loop
+/// already wakes at least once per second, so it doubles as the low-frequency
+/// refresh detector without a second thread or render-thread work.
+pub(super) struct PacingLoop {
+    pub(super) engine: Weak<Engine>,
+    pub(super) policy: PacingPolicy,
+    pub(super) last_hwnd: Option<usize>,
+    pub(super) last_probe_error: Option<String>,
+    pub(super) next_poll: Instant,
+}
 
 /// The engine's single event consumer. Owns `mpv_wait_event` for the whole
 /// handle lifetime (client.h: only one thread may call it per handle), maps
 /// every event to the frozen wire shapes and stops on the flag or on a core
 /// shutdown.
-pub(super) fn event_loop(api: Arc<ffi::Api>, handle: SendHandle, core: Arc<WireState>, stop: Arc<AtomicBool>) {
+pub(super) fn event_loop(
+    api: Arc<ffi::Api>,
+    handle: SendHandle,
+    core: Arc<WireState>,
+    stop: Arc<AtomicBool>,
+    mut pacing: Option<PacingLoop>,
+) {
     let mut log_filter = LogFilter::default();
     loop {
         if stop.load(Ordering::SeqCst) {
             return;
         }
+        maybe_poll_pacing(&mut pacing);
         // SAFETY: this thread is the only mpv_wait_event caller on the handle.
         // The returned event is valid until the next wait_event call, so every
         // branch below copies out what it needs before looping.
@@ -59,6 +79,75 @@ pub(super) fn event_loop(api: Arc<ffi::Api>, handle: SendHandle, core: Arc<WireS
                 // Other events (seek, ...) are not part of the frozen wire
                 // contract; the frontend ignores them.
             }
+        }
+    }
+}
+
+/// Poll the monitor hosting the active presentation target every
+/// `PACING_POLL_INTERVAL`. Coalescing and change detection live in
+/// `PacingPolicy`; unchanged refreshes emit no commands and no log line.
+fn maybe_poll_pacing(pacing: &mut Option<PacingLoop>) {
+    let Some(pacing) = pacing.as_mut() else {
+        return;
+    };
+    let now = Instant::now();
+    if now < pacing.next_poll {
+        return;
+    }
+    pacing.next_poll = now + pacing::PACING_POLL_INTERVAL;
+    let Some(engine) = pacing.engine.upgrade() else {
+        return;
+    };
+    let Some(hwnd) = engine.current_target_hwnd() else {
+        let commands = pacing.policy.apply(PacingEvent::Unknown);
+        if !commands.is_empty() {
+            log::info!(
+                "[player][pacing] module=player::pacing no active surface window handle; falling back to video-sync=audio"
+            );
+            apply_pacing_commands(&engine, &commands, &mut pacing.policy);
+            log_effective_pacing(&engine, &pacing.policy.plan(), None);
+        }
+        pacing.last_hwnd = None;
+        pacing.last_probe_error = None;
+        return;
+    };
+    match pacing::detect_refresh_rate(hwnd) {
+        Ok(fps) => {
+            pacing.last_probe_error = None;
+            let event = if pacing.last_hwnd == Some(hwnd) {
+                PacingEvent::RefreshChanged(Some(fps))
+            } else {
+                PacingEvent::MonitorMoved(Some(fps))
+            };
+            let commands = pacing.policy.apply(event);
+            if !commands.is_empty() {
+                apply_pacing_commands(&engine, &commands, &mut pacing.policy);
+                log_effective_pacing(&engine, &pacing.policy.plan(), Some(fps));
+            }
+            pacing.last_hwnd = Some(hwnd);
+        }
+        Err(reason) => {
+            if pacing.last_probe_error.as_deref() != Some(reason.as_str()) {
+                log::warn!(
+                    "[player][pacing] module=player::pacing hwnd={hwnd} refresh detection failed: {reason}; falling back to video-sync=audio"
+                );
+                pacing.last_probe_error = Some(reason);
+            } else {
+                log::debug!(
+                    "[player][pacing] module=player::pacing hwnd={hwnd} refresh detection still failing: {reason}"
+                );
+            }
+            let event = if pacing.last_hwnd == Some(hwnd) {
+                PacingEvent::RefreshChanged(None)
+            } else {
+                PacingEvent::MonitorMoved(None)
+            };
+            let commands = pacing.policy.apply(event);
+            if !commands.is_empty() {
+                apply_pacing_commands(&engine, &commands, &mut pacing.policy);
+                log_effective_pacing(&engine, &pacing.policy.plan(), None);
+            }
+            pacing.last_hwnd = Some(hwnd);
         }
     }
 }

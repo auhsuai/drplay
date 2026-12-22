@@ -22,6 +22,73 @@ fn engine_001_dll_loads_and_reports_the_expected_api_version() {
     assert!(version >= ffi::API_VERSION_MIN);
 }
 
+// --- BUGFIX ticket 37: playback pacing options -------------------------------
+
+/// The libmpv build accepts the pacing options, a headless engine (no window)
+/// never assumes a display rate and falls back to audio with no override, and
+/// a runtime fractional override + display-resample are accepted and readable.
+#[test]
+fn pacing_options_are_effective_in_libmpv_and_fallback_to_audio_without_a_window() {
+    let _serial = serial();
+    if !engine_available() {
+        return;
+    }
+    let (sink, _collected) = collector();
+    let engine = Engine::create(sink).expect("engine must create with a render context");
+    assert_eq!(
+        engine.get_property("video-sync").expect("video-sync readable"),
+        Value::String("audio".to_string()),
+        "no window/display must fall back to video-sync=audio, never a fixed refresh"
+    );
+    assert_eq!(
+        crate::player::pacing::normalize_mpv_choice(
+            &engine.get_property("interpolation").expect("interpolation readable")
+        )
+        .as_deref(),
+        Some("no"),
+        "interpolation must stay explicitly off"
+    );
+    assert_eq!(
+        crate::player::pacing::normalize_mpv_choice(
+            &engine
+                .get_property("audio-pitch-correction")
+                .expect("audio-pitch-correction readable")
+        )
+        .as_deref(),
+        Some("yes"),
+        "audio pitch correction must stay explicitly on"
+    );
+    let cleared = engine
+        .get_property("display-fps-override")
+        .expect("display-fps-override readable");
+    assert!(
+        cleared.as_f64().unwrap_or(0.0).abs() < 0.001,
+        "fallback must clear display-fps-override, got {cleared:?}"
+    );
+
+    engine
+        .set_property_string("display-fps-override", "59.94")
+        .expect("libmpv must accept display-fps-override");
+    engine
+        .set_property_string("video-sync", "display-resample")
+        .expect("libmpv must accept video-sync=display-resample");
+    assert_eq!(
+        engine.get_property("video-sync").expect("video-sync readable"),
+        Value::String("display-resample".to_string())
+    );
+    let applied = engine
+        .get_property("display-fps-override")
+        .expect("overridden fps readable")
+        .as_f64()
+        .expect("overridden fps numeric");
+    assert!(
+        (applied - 59.94).abs() <= crate::player::pacing::REFRESH_EPSILON_HZ,
+        "fractional override must round-trip, got {applied}"
+    );
+
+    engine.destroy(true).expect("cleanup destroy");
+}
+
 // --- ENGINE-006 / 007 -------------------------------------------------------
 
 /// Create -> destroy -> create again, twice, with no event-thread

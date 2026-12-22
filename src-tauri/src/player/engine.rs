@@ -68,6 +68,14 @@ impl Engine {
         self.core.conn()
     }
 
+    /// HWND of the last acknowledged presentation target, used by the pacing
+    /// poller to query the monitor currently hosting the video surface.
+    pub(crate) fn current_target_hwnd(&self) -> Option<usize> {
+        self.render
+            .get()
+            .and_then(|surface| surface.current_target_hwnd())
+    }
+
     /// Register a teardown step (S2 render-context free). Runs under the write
     /// guard, before `mpv_destroy`, on the destroying thread.
     pub(crate) fn add_teardown_hook(&self, hook: TeardownHook) {
