@@ -3,9 +3,9 @@ import {
   handleSearchWorkerMessage,
   resetSearchWorkerState,
   type SearchQueryContext,
-} from "./search.worker";
-import type { TelegramTrackRow } from "../db/db";
-import { makeFile, makeDeps, hitsOf } from "./search.worker.testUtils";
+} from "./index";
+import type { TelegramTrackRow } from "../../db/db";
+import { makeFile, makeDeps, hitsOf } from "./testUtils";
 
 // Worker handler tests run in the vitest node environment: handleSearchWorkerMessage
 // is pure-ish with injectable deps (db/build/query/post), so no real Worker and

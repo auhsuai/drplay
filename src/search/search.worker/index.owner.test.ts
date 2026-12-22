@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { handleSearchWorkerMessage, resetSearchWorkerState, searchWorkerState } from "./search.worker";
-import type { DriveFile } from "../db/db";
-import { defaultContext, makeFile, makeDeps, hitsOf } from "./search.worker.testUtils";
+import {
+  handleSearchWorkerMessage,
+  resetSearchWorkerState,
+  searchWorkerState,
+} from "./index";
+import type { DriveFile } from "../../db/db";
+import { defaultContext, makeFile, makeDeps, hitsOf } from "./testUtils";
 
 // Worker handler tests run in the vitest node environment: handleSearchWorkerMessage
 // is pure-ish with injectable deps (db/build/query/post), so no real Worker and

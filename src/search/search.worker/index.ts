@@ -1,15 +1,15 @@
 import type MiniSearch from "minisearch";
-import { db } from "../db/db";
+import { db } from "../../db/db";
 import type {
   DriveFile,
   MetadataCacheRow,
   PlayCountRow,
   RecentTrackRow,
   TelegramTrackRow,
-} from "../db/db";
-import type { CachedMetadata } from "../utils/metadata";
-import type { RootSource } from "../utils/rootFolders";
-import type { FilterLanguage } from "./filters";
+} from "../../db/db";
+import type { CachedMetadata } from "../../utils/metadata";
+import type { RootSource } from "../../utils/rootFolders";
+import type { FilterLanguage } from "../filters";
 import {
   assertNever,
   buildSearchIndex,
@@ -17,13 +17,13 @@ import {
   computeRootMembership,
   loadRealMetadata,
   queryIndexWithStats,
-} from "./searchEngine";
+} from "../searchEngine";
 import type {
   SearchDoc,
   SearchHistoryData,
   SearchQueryScope,
   SearchHit,
-} from "./searchEngine";
+} from "../searchEngine";
 
 // Wire protocol between the search worker and the UI thread (Task 3 consumes
 // these exact names). The index builds LAZILY: 'init' answers 'ready' without

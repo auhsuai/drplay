@@ -1,20 +1,20 @@
 import { vi } from "vitest";
-import { buildSearchIndex, queryIndexWithStats } from "./searchEngine";
-import type { SearchHit } from "./searchEngine";
+import { buildSearchIndex, queryIndexWithStats } from "../searchEngine";
+import type { SearchHit } from "../searchEngine";
 import type {
   SearchQueryContext,
   SearchWorkerDeps,
   SearchWorkerRequest,
   SearchWorkerResponse,
-} from "./search.worker";
+} from "./index";
 import type {
   DriveFile,
   MetadataCacheRow,
   PlayCountRow,
   RecentTrackRow,
   TelegramTrackRow,
-} from "../db/db";
-import type { CachedMetadata } from "../utils/metadata";
+} from "../../db/db";
+import type { CachedMetadata } from "../../utils/metadata";
 
 export const ROOT_ID = "root";
 

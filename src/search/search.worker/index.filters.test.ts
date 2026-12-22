@@ -4,14 +4,9 @@ import {
   isSearchWorkerRequest,
   resetSearchWorkerState,
   type SearchQueryContext,
-} from "./search.worker";
-import type { PlayCountRow, RecentTrackRow } from "../db/db";
-import {
-  hitsOf,
-  makeDeps,
-  makeFile,
-  queryFrame,
-} from "./search.worker.testUtils";
+} from "./index";
+import type { PlayCountRow, RecentTrackRow } from "../../db/db";
+import { hitsOf, makeDeps, makeFile, queryFrame } from "./testUtils";
 
 function context(over: Partial<SearchQueryContext> = {}): SearchQueryContext {
   return {

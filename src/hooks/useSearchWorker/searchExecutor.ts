@@ -16,7 +16,7 @@ import type { SearchExecutor } from "./types";
 function createWorkerInstance(): Worker | null {
   try {
     return new Worker(
-      new URL("../../search/search.worker.ts", import.meta.url),
+      new URL("../../search/search.worker/index.ts", import.meta.url),
       {
         type: "module",
       },
