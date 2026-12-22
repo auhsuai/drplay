@@ -5,7 +5,15 @@ import { handleWorkerMessage, refreshTokenAndRetry } from "./proSync.worker";
 import type { SyncRetryState } from "./proSync.worker";
 import { syncRetryDeps } from "./tokenRefresh";
 import { captureError } from "../utils/errorLog";
-import { FIXTURE_EMAIL, START_PAGE_TOKEN_KEY_LOCAL, audioFileRow, resetSyncTables, stubSelfWithTokenReply, stubSelfWithRefreshFailedReply, stubFullSyncRoutes } from "./proSyncWorker.testUtils";
+import {
+  FIXTURE_EMAIL,
+  START_PAGE_TOKEN_KEY_LOCAL,
+  audioFileRow,
+  resetSyncTables,
+  stubSelfWithTokenReply,
+  stubSelfWithRefreshFailedReply,
+  stubFullSyncRoutes,
+} from "./proSyncWorker.testUtils";
 
 vi.mock("../utils/errorLog", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../utils/errorLog")>()),
@@ -118,7 +126,18 @@ describe("parentless-skip telemetry (intentional skip, not a failure)", () => {
       .filter((entry) => entry.message.includes("kind=parentless-skip"));
   }
 
-  it("delta: emits ONE parentless-skip telemetry line, posts SYNC_COMPLETE and still advances the checkpoint", async () => {
+  function dbFileRowsParentlessLogs(): Array<{ message: string }> {
+    return vi
+      .mocked(captureError)
+      .mock.calls.map((call) => call[0])
+      .filter(
+        (entry) =>
+          entry.source === "db/fileRows" &&
+          entry.message.includes("parentless-rows-skipped"),
+      );
+  }
+
+  it("delta: defers a parentless change without warning, posts SYNC_COMPLETE and still advances the checkpoint", async () => {
     await resetSyncTables();
     vi.mocked(captureError).mockClear();
     await db.syncState.put({
@@ -170,9 +189,234 @@ describe("parentless-skip telemetry (intentional skip, not a failure)", () => {
       expect.objectContaining({ value: "start-s07-next" }),
     );
 
-    const logs = parentlessSkipLogs();
-    expect(logs).toHaveLength(1);
-    expect(logs[0]?.message).toContain("skippedParentlessCount=1");
+    // A parentless delta change is deferred into the durable pending list, not
+    // declared dead: no skip warning yet and no duplicate db/fileRows warning.
+    expect(parentlessSkipLogs()).toHaveLength(0);
+    expect(dbFileRowsParentlessLogs()).toHaveLength(0);
+  });
+
+  it("delta: a deferred parentless change is re-delivered and indexed once its parent becomes available", async () => {
+    await resetSyncTables();
+    vi.mocked(captureError).mockClear();
+    await db.syncState.put({
+      key: START_PAGE_TOKEN_KEY_LOCAL,
+      value: "start-p1",
+    });
+    const posted = stubSelfWithTokenReply("fresh-token");
+    const fetchMock = vi.fn().mockImplementation((input: string) => {
+      const url = new URL(input);
+      if (url.pathname.endsWith("/changes")) {
+        if (url.searchParams.get("pageToken") === "start-p1") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                changes: [
+                  {
+                    fileId: "p1",
+                    file: {
+                      id: "p1",
+                      name: "orphan.mp3",
+                      mimeType: "audio/mpeg",
+                    },
+                  },
+                ],
+                newStartPageToken: "start-p1-next",
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              changes: [],
+              newStartPageToken: "start-p1-next",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.pathname.endsWith("/files/p1")) {
+        // Drive propagation caught up: the file now proves its parent.
+        return Promise.resolve(
+          new Response(JSON.stringify({ parents: ["folder-1"] }), {
+            status: 200,
+          }),
+        );
+      }
+      return Promise.resolve(new Response("{}", { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await handleWorkerMessage({
+      data: { type: "sync", token: "tok-p1", userEmail: FIXTURE_EMAIL },
+    } as MessageEvent);
+
+    expect(await db.files.get([FIXTURE_EMAIL, "p1"])).toBeUndefined();
+    expect(await db.syncState.get(START_PAGE_TOKEN_KEY_LOCAL)).toEqual(
+      expect.objectContaining({ value: "start-p1-next" }),
+    );
+    expect(posted).toContainEqual({ type: "SYNC_COMPLETE" });
+    expect(parentlessSkipLogs()).toHaveLength(0);
+    expect(dbFileRowsParentlessLogs()).toHaveLength(0);
+
+    // Next poll resolves the durable pending change (window advanced, so the
+    // change itself is never re-delivered by Drive).
+    await handleWorkerMessage({
+      data: { type: "sync", token: "tok-p1", userEmail: FIXTURE_EMAIL },
+    } as MessageEvent);
+
+    expect(await db.files.get([FIXTURE_EMAIL, "p1"])).toMatchObject({
+      name: "orphan.mp3",
+      parentId: "folder-1",
+    });
+    expect(parentlessSkipLogs()).toHaveLength(0);
+    expect(dbFileRowsParentlessLogs()).toHaveLength(0);
+  });
+
+  it("delta: a parentless change for an already indexed row keeps the existing parent and applies the update", async () => {
+    await resetSyncTables();
+    vi.mocked(captureError).mockClear();
+    await db.files.put({
+      id: "p2",
+      name: "old-name.mp3",
+      mimeType: "audio/mpeg",
+      parentId: "folder-old",
+      size: 1,
+      trashed: false,
+      isFolder: false,
+      userEmail: FIXTURE_EMAIL,
+    });
+    await db.syncState.put({
+      key: START_PAGE_TOKEN_KEY_LOCAL,
+      value: "start-p2",
+    });
+    const posted = stubSelfWithTokenReply("fresh-token");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            changes: [
+              {
+                fileId: "p2",
+                file: {
+                  id: "p2",
+                  name: "renamed.mp3",
+                  mimeType: "audio/mpeg",
+                },
+              },
+            ],
+            newStartPageToken: "start-p2-next",
+          }),
+          { status: 200 },
+        ),
+      ),
+    );
+
+    await handleWorkerMessage({
+      data: { type: "sync", token: "tok-p2", userEmail: FIXTURE_EMAIL },
+    } as MessageEvent);
+
+    expect(await db.files.get([FIXTURE_EMAIL, "p2"])).toMatchObject({
+      name: "renamed.mp3",
+      parentId: "folder-old",
+    });
+    expect(posted).toContainEqual({ type: "SYNC_COMPLETE" });
+    expect(parentlessSkipLogs()).toHaveLength(0);
+    expect(dbFileRowsParentlessLogs()).toHaveLength(0);
+  });
+
+  it("delta: a provably dead pending parentless change is recorded once and never re-warned", async () => {
+    await resetSyncTables();
+    vi.mocked(captureError).mockClear();
+    await db.syncState.put({
+      key: START_PAGE_TOKEN_KEY_LOCAL,
+      value: "start-p3",
+    });
+    const posted = stubSelfWithTokenReply("fresh-token");
+    let fileLookupCount = 0;
+    const fetchMock = vi.fn().mockImplementation((input: string) => {
+      const url = new URL(input);
+      if (url.pathname.endsWith("/changes")) {
+        if (url.searchParams.get("pageToken") === "start-p3") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                changes: [
+                  {
+                    fileId: "p3",
+                    file: {
+                      id: "p3",
+                      name: "shared-only.mp3",
+                      mimeType: "audio/mpeg",
+                    },
+                  },
+                ],
+                newStartPageToken: "start-p3-next",
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              changes: [],
+              newStartPageToken: "start-p3-next",
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.pathname.endsWith("/files/p3")) {
+        fileLookupCount += 1;
+        // Drive answers authoritatively: the file has no provable parent.
+        return Promise.resolve(
+          new Response(JSON.stringify({ parents: [] }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response("{}", { status: 404 }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await handleWorkerMessage({
+      data: { type: "sync", token: "tok-p3", userEmail: FIXTURE_EMAIL },
+    } as MessageEvent);
+
+    const keys = await db.syncState.toCollection().primaryKeys();
+    const pendingKey = keys.find((key) => key !== START_PAGE_TOKEN_KEY_LOCAL);
+    expect(pendingKey).toBeDefined();
+    const pendingRow = await db.syncState.get(pendingKey as string);
+    const aged = JSON.parse(JSON.stringify(pendingRow?.value)) as Array<{
+      firstSeenAt: number;
+    }>;
+    for (const entry of aged) {
+      entry.firstSeenAt = Date.now() - 60 * 60 * 1000;
+    }
+    await db.syncState.put({ key: pendingKey as string, value: aged });
+
+    await handleWorkerMessage({
+      data: { type: "sync", token: "tok-p3", userEmail: FIXTURE_EMAIL },
+    } as MessageEvent);
+
+    expect(await db.files.get([FIXTURE_EMAIL, "p3"])).toBeUndefined();
+    expect(await db.syncState.get(pendingKey as string)).toBeUndefined();
+    expect(parentlessSkipLogs()).toHaveLength(1);
+    expect(parentlessSkipLogs()[0]?.message).toContain(
+      "skippedParentlessCount=1",
+    );
+    expect(dbFileRowsParentlessLogs()).toHaveLength(0);
+    expect(posted).toContainEqual({ type: "SYNC_COMPLETE" });
+
+    // Third poll: the dead entry is gone, so no repeat warning or lookup.
+    await handleWorkerMessage({
+      data: { type: "sync", token: "tok-p3", userEmail: FIXTURE_EMAIL },
+    } as MessageEvent);
+
+    expect(fileLookupCount).toBe(1);
+    expect(parentlessSkipLogs()).toHaveLength(1);
+    expect(dbFileRowsParentlessLogs()).toHaveLength(0);
   });
 
   it("full-sync: emits ONE parentless-skip telemetry line per page and still completes", async () => {

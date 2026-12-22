@@ -1,5 +1,6 @@
 import { db } from "../db/db";
-import { upsertFileRows } from "../db/fileRows";
+import { canonicalParent, upsertFileRows } from "../db/fileRows";
+import type { UpsertableFileRow } from "../db/fileRows";
 import { isPlayableMediaFile } from "../utils/mediaKind";
 import { FOLDER_MIME } from "../utils/driveApi";
 import { parseDriveJson } from "./driveFetch";
@@ -9,6 +10,7 @@ import { logWorkerError, WorkerAbortError } from "./workerError";
 import {
   buildOwnerRow,
   DRIVE_CHANGES_URL,
+  DRIVE_FILES_URL,
   fetchDriveWithAuthRetry,
   FILES_FIELDS,
   hasCurrentToken,
@@ -16,6 +18,143 @@ import {
   syncRetry,
 } from "./syncState";
 import { performFullSync } from "./fullSync";
+
+// Durable deferral for delta changes whose payload omits parents. Drive can
+// omit `parents` transiently while a shared folder propagates, and the change
+// can be followed by an authoritative `files.get` with the real parents later
+// — but the delta cursor must still advance, otherwise one permanently
+// parentless shared item would stall the whole sync window forever. Entries
+// live in syncState per owner and are dropped after one terminal skip warning
+// or once resolved.
+const PARENTLESS_PENDING_KEY_PREFIX = "deltaParentlessPending:";
+const PARENTLESS_PENDING_TTL_MS = 10 * 60 * 1000;
+
+interface PendingParentlessChange {
+  row: UpsertableFileRow;
+  firstSeenAt: number;
+}
+
+type PendingResolution = "resolved" | "pending" | "dead";
+
+function pendingParentlessKey(ownerEmail: string): string {
+  return PARENTLESS_PENDING_KEY_PREFIX + ownerEmail;
+}
+
+function isPendingParentlessEntry(
+  value: unknown,
+): value is PendingParentlessChange {
+  if (typeof value !== "object" || value === null) return false;
+  const entry = value as { row?: unknown; firstSeenAt?: unknown };
+  if (typeof entry.firstSeenAt !== "number") return false;
+  if (!Number.isFinite(entry.firstSeenAt)) return false;
+  if (typeof entry.row !== "object" || entry.row === null) return false;
+  const row = entry.row as {
+    id?: unknown;
+    name?: unknown;
+    mimeType?: unknown;
+    isFolder?: unknown;
+  };
+  return (
+    typeof row.id === "string" &&
+    row.id.length > 0 &&
+    typeof row.name === "string" &&
+    typeof row.mimeType === "string" &&
+    typeof row.isFolder === "boolean"
+  );
+}
+
+function readPendingParentless(value: unknown): PendingParentlessChange[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isPendingParentlessEntry);
+}
+
+async function loadPendingParentless(
+  ownerEmail: string,
+): Promise<PendingParentlessChange[]> {
+  const stored = await db.syncState.get(pendingParentlessKey(ownerEmail));
+  return readPendingParentless(stored?.value);
+}
+
+async function savePendingParentless(
+  ownerEmail: string,
+  pending: readonly PendingParentlessChange[],
+): Promise<void> {
+  const key = pendingParentlessKey(ownerEmail);
+  if (pending.length === 0) {
+    await db.syncState.delete(key);
+    return;
+  }
+  await db.syncState.put({ key, value: pending });
+}
+
+function deferPendingChange(
+  pending: PendingParentlessChange[],
+  row: UpsertableFileRow,
+  now: number,
+): void {
+  const existing = pending.find((entry) => entry.row.id === row.id);
+  if (existing !== undefined) {
+    // Keep the original firstSeenAt so repeated parentless changes cannot
+    // extend the deferral window forever.
+    existing.row = row;
+    return;
+  }
+  pending.push({ row, firstSeenAt: now });
+}
+
+function removePendingChange(
+  pending: PendingParentlessChange[],
+  fileId: string,
+): boolean {
+  const index = pending.findIndex((entry) => entry.row.id === fileId);
+  if (index === -1) return false;
+  pending.splice(index, 1);
+  return true;
+}
+
+async function resolvePendingChange(
+  entry: PendingParentlessChange,
+  ownerEmail: string,
+  now: number,
+): Promise<PendingResolution> {
+  const url = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(entry.row.id)}`);
+  url.searchParams.append("fields", "parents,trashed");
+  const res = await fetchDriveWithAuthRetry(
+    "delta-sync/parent-lookup",
+    "delta-sync/parent-lookup",
+    url,
+  );
+  if (!res.ok) {
+    if (res.status === 404) return "dead";
+    logWorkerError(
+      "proSync/delta-sync/parent-lookup",
+      { phase: "resolvePending", status: res.status },
+      new Error(`Failed to resolve pending parent (${String(res.status)})`),
+      "warn",
+    );
+    return "pending";
+  }
+  const data = await parseDriveJson<{ parents?: unknown; trashed?: unknown }>(
+    "delta-sync/parent-lookup",
+    res,
+  );
+  if (data.trashed === true) return "dead";
+  const parents = Array.isArray(data.parents)
+    ? data.parents.filter(
+        (parent): parent is string => typeof parent === "string",
+      )
+    : [];
+  const parentId = canonicalParent(parents);
+  if (parentId !== undefined) {
+    await upsertFileRows([entry.row], ownerEmail, [parentId]);
+    return "resolved";
+  }
+  // Drive answered with no usable parent: within the propagation window the
+  // parent may still appear, past it the item is permanently unlocatable.
+  return now - entry.firstSeenAt >= PARENTLESS_PENDING_TTL_MS
+    ? "dead"
+    : "pending";
+}
 
 export async function performDeltaSync(
   startPageToken: string,
@@ -27,13 +166,8 @@ export async function performDeltaSync(
   // Files skipped because they lack a usable id, accumulated across all pages
   // of this delta run and reported as one summary line at the end.
   let skippedDeltaFiles = 0;
-  // Changes whose row was DELIBERATELY not written because no source proved its
-  // parent (see fileRows.canonicalParent — no fake parent, no root fallback).
-  // This is an intentional skip, NOT a failure: it must not set changesFailed,
-  // because a parentless change is deterministically parentless, so replaying
-  // the window would re-deliver the same file and the cursor would never
-  // advance (a permanent delta stall). It IS reported, once per run, so a
-  // consumed-but-unwritten change is never invisible.
+  // Parentless changes that stayed unprovable past the deferral window (or
+  // were proven gone) — reported ONCE per entry, never per replay.
   let skippedParentlessChanges = 0;
   // Set when at least one change of this run could NOT be applied to the
   // mirror (malformed removal, file missing a usable name, or a Dexie
@@ -45,7 +179,67 @@ export async function performDeltaSync(
   // counts only (no tokens, no file metadata beyond the ids already logged).
   let unappliedChanges = 0;
 
+  let pendingParentless: PendingParentlessChange[];
   try {
+    pendingParentless = await loadPendingParentless(ownerEmail);
+  } catch (err) {
+    logWorkerError(
+      "proSync/delta-sync",
+      { phase: "loadParentlessPending" },
+      err,
+      "error",
+    );
+    self.postMessage({ type: "SYNC_ERROR" });
+    return;
+  }
+  let pendingParentlessDirty = false;
+  let pendingParentlessMutations = 0;
+
+  try {
+    // Retry durable parentless changes from earlier windows before fetching
+    // new ones. A missing parent is not proof of death: Drive can omit
+    // `parents` transiently while a shared folder propagates.
+    try {
+      const resolutionTime = Date.now();
+      const stillPending: PendingParentlessChange[] = [];
+      let pendingListChanged = false;
+      let resolvedPendingCount = 0;
+      for (const entry of pendingParentless) {
+        const outcome = await resolvePendingChange(
+          entry,
+          ownerEmail,
+          resolutionTime,
+        );
+        if (outcome === "pending") {
+          stillPending.push(entry);
+          continue;
+        }
+        pendingListChanged = true;
+        if (outcome === "resolved") resolvedPendingCount += 1;
+        else skippedParentlessChanges += 1;
+      }
+      if (pendingListChanged) {
+        await savePendingParentless(ownerEmail, stillPending);
+        pendingParentless = stillPending;
+      }
+      if (resolvedPendingCount > 0) {
+        self.postMessage({ type: "SYNC_PROGRESS" });
+      }
+    } catch (err) {
+      if (err instanceof WorkerAbortError) return;
+      logWorkerError(
+        "proSync/delta-sync",
+        {
+          phase: "resolveParentlessPending",
+          pendingCount: pendingParentless.length,
+        },
+        err,
+        "error",
+      );
+      self.postMessage({ type: "SYNC_ERROR" });
+      return;
+    }
+
     do {
       const url = new URL(DRIVE_CHANGES_URL);
       url.searchParams.append("pageToken", pageToken);
@@ -133,6 +327,10 @@ export async function performDeltaSync(
             // Delete by THIS run's owner key — the compound [userEmail+id]
             // primary key only addresses rows of the account being synced.
             await db.files.delete([ownerEmail, removedId]);
+            if (removePendingChange(pendingParentless, removedId)) {
+              pendingParentlessDirty = true;
+              pendingParentlessMutations += 1;
+            }
             hasValidChanges = true;
           } else if (change.file) {
             const file = change.file;
@@ -201,13 +399,38 @@ export async function performDeltaSync(
               // Per-change helper call keeps the one-bad-change isolation of
               // the previous per-change put (a batched page-wide upsert would
               // let one poisoned row abort its valid siblings).
-              // The result is inspected only for telemetry: the change IS
-              // consumed either way, so hasValidChanges stays true below.
-              const { skippedParentlessCount } = await upsertFileRows(
-                [buildOwnerRow(file, isFolder, ownerEmail)],
-                ownerEmail,
-              );
-              skippedParentlessChanges += skippedParentlessCount;
+              const row = buildOwnerRow(file, isFolder, ownerEmail);
+              if (canonicalParent(row.parents) !== undefined) {
+                await upsertFileRows([row], ownerEmail);
+                if (removePendingChange(pendingParentless, file.id)) {
+                  pendingParentlessDirty = true;
+                  pendingParentlessMutations += 1;
+                }
+              } else {
+                // No parent in the change payload. The existing mirror row may
+                // still prove the parent (updates often omit it) — keep it and
+                // apply the change instead of losing the update.
+                const existing = await db.files.get([ownerEmail, file.id]);
+                const existingParent = existing?.parentId;
+                if (
+                  existingParent !== undefined &&
+                  existingParent.trim() !== ""
+                ) {
+                  await upsertFileRows([row], ownerEmail, [existingParent]);
+                  if (removePendingChange(pendingParentless, file.id)) {
+                    pendingParentlessDirty = true;
+                    pendingParentlessMutations += 1;
+                  }
+                } else {
+                  // Defer durably (cursor still advances) and retry against
+                  // Drive metadata on later runs; never call upsertFileRows
+                  // with a parentless row, so db/fileRows does not emit its
+                  // own duplicate parentless warning.
+                  deferPendingChange(pendingParentless, row, Date.now());
+                  pendingParentlessDirty = true;
+                  pendingParentlessMutations += 1;
+                }
+              }
               hasValidChanges = true;
             } else {
               // Unsupported (non-folder, non-playable) — e.g. an mp3 renamed
@@ -217,6 +440,10 @@ export async function performDeltaSync(
               // so another account's row with the same Drive id is untouched.
               // A missing row is a successful no-op (Dexie delete resolves).
               await db.files.delete([ownerEmail, file.id]);
+              if (removePendingChange(pendingParentless, file.id)) {
+                pendingParentlessDirty = true;
+                pendingParentlessMutations += 1;
+              }
               hasValidChanges = true;
             }
           }
@@ -245,6 +472,27 @@ export async function performDeltaSync(
         self.postMessage({ type: "SYNC_PROGRESS" });
       }
     } while (pageToken);
+
+    // Persist deferred parentless changes BEFORE the checkpoint can advance:
+    // if the deferral cannot be stored, the window must be replayed rather
+    // than consumed and lost.
+    if (pendingParentlessDirty) {
+      try {
+        await savePendingParentless(ownerEmail, pendingParentless);
+      } catch (err) {
+        logWorkerError(
+          "proSync/delta-sync",
+          {
+            phase: "saveParentlessPending",
+            pendingCount: pendingParentless.length,
+          },
+          err,
+          "error",
+        );
+        changesFailed = true;
+        unappliedChanges += pendingParentlessMutations;
+      }
+    }
 
     // One summary line per delta run (not per skipped file) so a library with
     // missing-id files is never silently incomplete.
