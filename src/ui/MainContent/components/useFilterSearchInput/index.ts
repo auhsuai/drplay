@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, KeyboardEvent as ReactKeyboardEvent } from "react";
 import type {
   FilterSearchInputController,
@@ -41,6 +33,7 @@ import {
   isOmniboxInput,
 } from "./editorState";
 import { useChipPanel } from "./useChipPanel";
+import { useMirrorSync } from "./useMirrorSync";
 import { usePendingSelection } from "./usePendingSelection";
 
 const EMPTY_SUGGESTIONS: SuggestionResult = {
@@ -126,35 +119,16 @@ export function useFilterSearchInput({
   // click/select auto-hide.
   const showErrors = !isComposing && !isOmniboxCandidate && errors.length > 0;
 
-  const syncMirror = useCallback(() => {
-    const input = searchInputRef.current;
-    const mirror = mirrorRef.current;
-    if (input === null || mirror === null) return;
-    mirror.style.left = `${String(input.offsetLeft)}px`;
-    mirror.style.top = `${String(input.offsetTop)}px`;
-    mirror.style.width = `${String(input.clientWidth)}px`;
-    mirror.style.height = `${String(input.clientHeight)}px`;
-    mirror.scrollLeft = input.scrollLeft;
-  }, [mirrorRef, searchInputRef]);
-
-  useLayoutEffect(() => {
-    syncMirror();
-  }, [
-    syncMirror,
+  const { syncMirror } = useMirrorSync({
+    searchInputRef,
+    mirrorRef,
     inputText,
-    chips.length,
+    chipsCount: chips.length,
     errors,
     showErrors,
     searchQuery,
-    chipPanel.collapsed,
-  ]);
-
-  useEffect(() => {
-    window.addEventListener("resize", syncMirror);
-    return () => {
-      window.removeEventListener("resize", syncMirror);
-    };
-  }, [syncMirror]);
+    chipPanelCollapsed: chipPanel.collapsed,
+  });
 
   useClickOutside(
     fieldRef,
