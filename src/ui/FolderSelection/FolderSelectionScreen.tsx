@@ -14,6 +14,7 @@ import { FolderGrid } from "./FolderGrid";
 import { FolderBreadcrumb } from "./FolderBreadcrumb";
 import { FolderSearchInput } from "./FolderSearchInput";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
+import { useDisplayFilteredFolders } from "../../hooks/useDisplayFilteredItems";
 import type { SearchMode } from "../../hooks/useDriveSearch";
 import type { FolderItem } from "./folderSelectionHelpers";
 
@@ -156,6 +157,14 @@ function FolderSelectionDialog({
     handleBreadcrumbClick,
     searchInputRef,
   } = picker;
+  const visibleFilteredFolders = useDisplayFilteredFolders(
+    filteredFolders,
+    currentFolderId,
+  );
+  const visibleApiSearchResults = useDisplayFilteredFolders(
+    apiSearchResults,
+    currentFolderId,
+  );
 
   // Announce this picker's presence to ancestor views (see flag contract
   // above). Every instance (bulk-move, per-row move, setup gates) sets it —
@@ -381,8 +390,8 @@ function FolderSelectionDialog({
             }
             isSearchingApi={isSearchingApi}
             searchQuery={searchQuery}
-            filteredFolders={debugForceEmpty ? [] : filteredFolders}
-            apiSearchResults={apiSearchResults}
+            filteredFolders={debugForceEmpty ? [] : visibleFilteredFolders}
+            apiSearchResults={debugForceEmpty ? [] : visibleApiSearchResults}
             onOpenFolder={handleOpenFolder}
             unifiedSearch={searchModesEnabled}
           />

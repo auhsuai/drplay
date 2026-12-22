@@ -28,10 +28,11 @@ import {
 } from "../listColumnLayout";
 import { useHighlightFlash } from "../../hooks/useHighlightFlash";
 import { useSongCardMetadata } from "../../hooks/useSongCardMetadata";
+import { UnknownValue } from "../../../components/UnknownValue";
 import {
   cardStateClass,
-  formatModifiedDate,
-  formatSize,
+  formatModifiedDateValue,
+  formatSizeValue,
 } from "./songCardModel";
 
 interface SongCardProps {
@@ -487,16 +488,16 @@ export const SongCard = React.memo(
                 meaningless placeholders. */}
             {!hideColumns && (
               <>
-                <span
-                  className={`${LIST_DATE_TRACK} text-sm font-medium text-gray-700 dark:text-gray-300 tabular-nums`}
-                >
-                  {formatModifiedDate(item.modifiedTime)}
-                </span>
-                <span
-                  className={`${LIST_SIZE_TRACK} text-sm font-medium text-gray-700 dark:text-gray-300 tabular-nums`}
-                >
-                  {formatSize(item.size)}
-                </span>
+                <UnknownValue
+                  value={formatModifiedDateValue(item.modifiedTime)}
+                  className={`${LIST_DATE_TRACK} text-sm font-medium tabular-nums`}
+                  knownClassName="text-gray-700 dark:text-gray-300"
+                />
+                <UnknownValue
+                  value={formatSizeValue(item.size)}
+                  className={`${LIST_SIZE_TRACK} text-sm font-medium tabular-nums`}
+                  knownClassName="text-gray-700 dark:text-gray-300"
+                />
               </>
             )}
             {!hideMenu && (

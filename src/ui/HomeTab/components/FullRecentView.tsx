@@ -9,6 +9,7 @@ import { SongCard } from "../../MainContent/components/SongCard";
 import { FileListHeader } from "../../MainContent/components/FileListHeader";
 import { useWatchBarProgress } from "../../MainContent/hooks/watchBarProgress";
 import { usePinnedIds } from "../../../hooks/usePinnedIds";
+import { useDisplayFilteredTracks } from "../../../hooks/useDisplayFilteredItems";
 import { useSearchFilePaths } from "../../../hooks/useSearchFilePaths";
 import { matchesNormalized } from "../../../search/searchEngine";
 import {
@@ -153,6 +154,7 @@ export function FullRecentView({
   title?: string;
 }) {
   const { t } = useTranslation();
+  const visibleRecent = useDisplayFilteredTracks(recent, "");
   // One live pins read for the whole Recent/Recently Added list; rows receive
   // only the boolean, never a liveQuery subscription of their own.
   const pinnedIds = usePinnedIds();
@@ -183,18 +185,18 @@ export function FullRecentView({
   }, []);
 
   useEffect(() => {
-    if (recent.length > 0) prefetchVisibleTracks(recent);
-  }, [recent]);
+    if (visibleRecent.length > 0) prefetchVisibleTracks(visibleRecent);
+  }, [visibleRecent]);
 
   const isSearchActive = searchQuery.trim() !== "";
   const filteredItems = useMemo(() => {
-    // Why: search filters first, then sort runs over the filtered subset so
-    // the two never interfere (e.g. "size" cannot re-introduce filtered-out
-    // tracks, and "modifiedTime" still sees a monotonic recency order).
-    // matchesNormalized is diacritics-insensitive ("noi" finds "Nỗi buồn")
-    // but returns false for an empty query by contract, so guard the old
-    // "empty query → unfiltered recent" behavior explicitly.
-    const filtered = recent
+    // Why: display filter runs first, then the local search and sort run over
+    // the visible subset so the two never interfere (e.g. "size" cannot
+    // re-introduce hidden tracks, and "modifiedTime" still sees a monotonic
+    // recency order). matchesNormalized is diacritics-insensitive ("noi"
+    // finds "Nỗi buồn") but returns false for an empty query by contract, so
+    // guard the old "empty query → unfiltered recent" behavior explicitly.
+    const filtered = visibleRecent
       .filter((item) => !removedIds.includes(item.id))
       .filter(
         (item) =>
@@ -202,7 +204,7 @@ export function FullRecentView({
           matchesNormalized(recentDisplayName(item), searchQuery),
       );
     return sortRecentTracks(filtered, sortOption);
-  }, [recent, searchQuery, sortOption, removedIds, isSearchActive]);
+  }, [visibleRecent, searchQuery, sortOption, removedIds, isSearchActive]);
   // Containing-folder paths for search file rows only; display-only and
   // never changes the filter/sort order above.
   const filePathsById = useSearchFilePaths(

@@ -11,6 +11,7 @@ import type { Playlist } from "../../utils/playlists";
 import { updatePlaylist } from "../../utils/playlists";
 import { captureError } from "../../utils/errorLog";
 import { showErrorToast } from "../../utils/simpleToast";
+import { trackIdentityKey } from "../../utils/trackIdentity";
 import { applyArrangeDrop, resolveArrangeDrop } from "./arrangeReorder";
 import { PLAYLIST_VIEW_MODULE } from "./usePlaylistData";
 
@@ -28,6 +29,7 @@ export interface ArrangeDragState {
   insertionIndex: number | null;
   captureEl: HTMLElement;
   tracksSnapshot: Track[];
+  rawTracksSnapshot: Track[];
   selectedSnapshot: Set<string>;
 }
 
@@ -39,9 +41,35 @@ export interface ArrangeDragPreview {
 interface UsePlaylistArrangeOptions {
   playlistId: string;
   tracks: Track[];
+  /** Full playlist order when the display filter hides some rows. */
+  rawTracks?: Track[] | undefined;
   selected: Set<string>;
   setPlaylist: Dispatch<SetStateAction<Playlist | null>>;
   exitSelection: () => void;
+}
+
+// Reapplies a reorder of the visible subset onto the full playlist so hidden
+// tracks are never dropped when Arrange mode persists.
+function mergeVisibleOrderIntoRaw(
+  rawTracks: Track[],
+  visibleSnapshot: Track[],
+  nextVisible: Track[],
+): Track[] {
+  if (rawTracks.length === visibleSnapshot.length) return nextVisible;
+  const visibleKeys = new Set(visibleSnapshot.map(trackIdentityKey));
+  const queues = new Map<string, Track[]>();
+  for (const track of nextVisible) {
+    const key = trackIdentityKey(track);
+    const queue = queues.get(key);
+    if (queue === undefined) queues.set(key, [track]);
+    else queue.push(track);
+  }
+  return rawTracks.map((raw) => {
+    const key = trackIdentityKey(raw);
+    if (!visibleKeys.has(key)) return raw;
+    const replacement = queues.get(key)?.shift();
+    return replacement ?? raw;
+  });
 }
 
 interface UsePlaylistArrangeResult {
@@ -62,6 +90,7 @@ interface UsePlaylistArrangeResult {
 export function usePlaylistArrange({
   playlistId,
   tracks,
+  rawTracks,
   selected,
   setPlaylist,
   exitSelection,
@@ -167,7 +196,12 @@ export function usePlaylistArrange({
     // Same reference → the drop resolves to the current order (dropped inside
     // the group's own region, §9.2): no mutation, no persist, arrange stays.
     if (next === drag.tracksSnapshot) return;
-    void persistArrangeOrder(drag.tracksSnapshot, next);
+    const nextRaw = mergeVisibleOrderIntoRaw(
+      drag.rawTracksSnapshot,
+      drag.tracksSnapshot,
+      next,
+    );
+    void persistArrangeOrder(drag.rawTracksSnapshot, nextRaw);
   };
 
   const handleRowPointerDown = (
@@ -191,6 +225,7 @@ export function usePlaylistArrange({
       insertionIndex: null,
       captureEl: event.currentTarget,
       tracksSnapshot: tracks,
+      rawTracksSnapshot: rawTracks ?? tracks,
       selectedSnapshot: selected,
     };
     dragRef.current = drag;

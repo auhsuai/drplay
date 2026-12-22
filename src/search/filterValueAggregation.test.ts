@@ -135,6 +135,59 @@ describe("buildAvailableFilterValues", () => {
     expect(values.watched).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ value: "true", count: 2 }),
+        expect.objectContaining({ value: "false", count: 2 }),
+      ]),
+    );
+    expect(values.watched).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ value: "unknown" })]),
+    );
+    expect(values.plays).toBeUndefined();
+    expect(values.year).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "unknown", count: 4 }),
+      ]),
+    );
+    expect(values.artist).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "unknown", count: 1 }),
+      ]),
+    );
+  });
+
+  it("uses recent history for recent/unknown counts and leaves folders unknown for history", () => {
+    const values = buildAvailableFilterValues({
+      accountId: "account-a",
+      files: [
+        file("f1", "One.mp3"),
+        file("folder", "Folder", { isFolder: true }),
+      ],
+      metadata: new Map(),
+      telegramTracks: [],
+      playCounts: [],
+      recentTracks: [
+        {
+          id: "f1",
+          userEmail: "account-a",
+          createdAt: 1_700_000_000_000,
+        },
+      ],
+      rootFolders: [{ id: "root-a", name: "Music" }],
+    });
+    // The played file is known for recent; the folder has no history field.
+    expect(values.recent).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "unknown", count: 1 }),
+      ]),
+    );
+    expect(values.watched).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "true", count: 1 }),
+        expect.objectContaining({ value: "unknown", count: 1 }),
+      ]),
+    );
+    expect(values.plays).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "unknown", count: 1 }),
       ]),
     );
   });

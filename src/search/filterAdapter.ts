@@ -1,4 +1,4 @@
-import { IMAGE_EXTENSIONS } from "./filters";
+import { FIELD_IDS, IMAGE_EXTENSIONS, isFilterFieldUnknown } from "./filters";
 import type {
   AvailableValue,
   AvailableValuesMap,
@@ -79,7 +79,7 @@ export function filterableItemFromDriveFile(
     source: context?.source ?? "google",
     ...(file.size !== undefined ? { size: file.size } : {}),
     ...(file.modifiedTime !== undefined
-      ? { modifiedTime: file.modifiedTime }
+      ? { modifiedTime: file.modifiedTime, modifiedAt: file.modifiedTime }
       : {}),
     ...scopeSpread(context),
   };
@@ -110,7 +110,7 @@ export function filterableItemFromTelegramRow(
     durationSecs: display.durationSecs,
     ...(display.size !== undefined ? { size: display.size } : {}),
     ...(display.modifiedTime !== undefined
-      ? { modifiedTime: display.modifiedTime }
+      ? { modifiedTime: display.modifiedTime, modifiedAt: display.modifiedTime }
       : {}),
   };
 }
@@ -134,7 +134,7 @@ export function filterableItemFromSearchDoc(
     ...scopeSpread(context),
     ...(doc.size !== undefined ? { size: doc.size } : {}),
     ...(doc.modifiedTime !== undefined
-      ? { modifiedTime: doc.modifiedTime }
+      ? { modifiedTime: doc.modifiedTime, modifiedAt: doc.modifiedTime }
       : {}),
     ...(doc.durationSecs !== undefined
       ? { durationSecs: doc.durationSecs }
@@ -169,7 +169,7 @@ export function filterableItemFromSearchHit(
     ...scopeSpread(context),
     ...(hit.size !== undefined ? { size: hit.size } : {}),
     ...(hit.modifiedTime !== undefined
-      ? { modifiedTime: hit.modifiedTime }
+      ? { modifiedTime: hit.modifiedTime, modifiedAt: hit.modifiedTime }
       : {}),
     ...(hit.durationSecs !== undefined
       ? { durationSecs: hit.durationSecs }
@@ -230,7 +230,10 @@ export function filterableItemFromStoredFields(
       ? { size: storedNumber(stored, "size") }
       : {}),
     ...(storedString(stored, "modifiedTime") !== undefined
-      ? { modifiedTime: storedString(stored, "modifiedTime") }
+      ? {
+          modifiedTime: storedString(stored, "modifiedTime"),
+          modifiedAt: storedString(stored, "modifiedTime"),
+        }
       : {}),
     ...(storedNumber(stored, "durationSecs") !== undefined
       ? { durationSecs: storedNumber(stored, "durationSecs") }
@@ -273,17 +276,19 @@ export function filterableItemFromStoredFields(
 function bump(
   map: Map<string, AvailableValue>,
   value: string,
+  count = 1,
   label?: string,
 ): void {
+  if (count <= 0) return;
   const existing = map.get(value);
   if (existing === undefined) {
     map.set(value, {
       value,
       ...(label !== undefined ? { label } : {}),
-      count: 1,
+      count,
     });
   } else {
-    map.set(value, { ...existing, count: (existing.count ?? 0) + 1 });
+    map.set(value, { ...existing, count: (existing.count ?? 0) + count });
   }
 }
 
@@ -295,16 +300,23 @@ function sourceToken(source: string | null | undefined): string | undefined {
   return undefined;
 }
 
-function boolToken(value: boolean | null | undefined): string {
-  return value === true ? "true" : value === false ? "false" : "unknown";
+function bumpBoolean(
+  map: Map<string, AvailableValue>,
+  value: boolean | null | undefined,
+): void {
+  if (value === true) bump(map, "true");
+  else if (value === false) bump(map, "false");
 }
 
 /**
  * Collects available filter values with item counts from the current result
- * set so the suggestion engine can offer real values later.
+ * set so the suggestion engine can offer real values later. Explicit unknown
+ * counts use the same evaluator predicate as filtering, so a missing value
+ * (unknown) stays distinct from a known false/zero value.
  */
 export function collectAvailableFilterValues(
   items: readonly FilterableItem[],
+  nowMs: number = Date.now(),
 ): AvailableValuesMap {
   const type = new Map<string, AvailableValue>();
   const source = new Map<string, AvailableValue>();
@@ -319,6 +331,23 @@ export function collectAvailableFilterValues(
   const lyrics = new Map<string, AvailableValue>();
   const subtitle = new Map<string, AvailableValue>();
   const duplicate = new Map<string, AvailableValue>();
+  const knownMaps: Partial<Record<FilterFieldId, Map<string, AvailableValue>>> =
+    {
+      type,
+      source,
+      root,
+      scope,
+      codec,
+      artist,
+      album,
+      genre,
+      watched,
+      cover,
+      lyrics,
+      subtitle,
+      duplicate,
+    };
+  const unknownCounts = new Map<FilterFieldId, number>();
 
   for (const item of items) {
     if (item.isFolder === true) {
@@ -350,34 +379,34 @@ export function collectAvailableFilterValues(
     const genreValue = nonEmptyString(item.genre);
     if (genreValue !== undefined) bump(genre, genreValue);
 
-    bump(watched, boolToken(item.watched));
-    bump(cover, boolToken(item.hasCover));
-    bump(lyrics, boolToken(item.hasLyrics));
-    bump(subtitle, boolToken(item.hasSubtitle));
-    const dup =
-      item.duplicateCount === null || item.duplicateCount === undefined
-        ? null
-        : item.duplicateCount > 1;
-    bump(duplicate, boolToken(dup));
+    bumpBoolean(watched, item.watched);
+    bumpBoolean(cover, item.hasCover);
+    bumpBoolean(lyrics, item.hasLyrics);
+    bumpBoolean(subtitle, item.hasSubtitle);
+    if (
+      typeof item.duplicateCount === "number" &&
+      Number.isFinite(item.duplicateCount)
+    ) {
+      bump(duplicate, item.duplicateCount > 1 ? "true" : "false");
+    }
+    for (const field of FIELD_IDS) {
+      if (isFilterFieldUnknown(item, field, nowMs)) {
+        unknownCounts.set(field, (unknownCounts.get(field) ?? 0) + 1);
+      }
+    }
   }
 
-  const toList = (map: Map<string, AvailableValue>) => [...map.values()];
   const result: Partial<Record<FilterFieldId, readonly AvailableValue[]>> = {};
-  const assign = (id: FilterFieldId, map: Map<string, AvailableValue>) => {
-    if (map.size > 0) result[id] = toList(map);
-  };
-  assign("type", type);
-  assign("source", source);
-  assign("root", root);
-  assign("scope", scope);
-  assign("codec", codec);
-  assign("artist", artist);
-  assign("album", album);
-  assign("genre", genre);
-  assign("watched", watched);
-  assign("cover", cover);
-  assign("lyrics", lyrics);
-  assign("subtitle", subtitle);
-  assign("duplicate", duplicate);
+  for (const field of FIELD_IDS) {
+    const map = knownMaps[field];
+    const unknownCount = unknownCounts.get(field) ?? 0;
+    if (unknownCount > 0) {
+      const target = map ?? new Map<string, AvailableValue>();
+      bump(target, "unknown", unknownCount);
+      result[field] = [...target.values()];
+    } else if (map !== undefined && map.size > 0) {
+      result[field] = [...map.values()];
+    }
+  }
   return result;
 }

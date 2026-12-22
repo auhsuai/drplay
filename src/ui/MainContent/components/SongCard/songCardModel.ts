@@ -1,4 +1,5 @@
 import { formatBytes } from "../../../../utils/formatBytes";
+import { UNKNOWN_VALUE_DASH } from "../../../../utils/unknownValue";
 import {
   ACCENT_CARD_TINT,
   ACCENT_CARD_TINT_HOVER,
@@ -28,22 +29,30 @@ export function cardStateClass(
 // DriveItem.size is the listing's parsed byte count (number | undefined);
 // folders and missing values have none. Malformed values fall back to "—"
 // instead of formatBytes' "0 B" (same policy as TrashItemRow.formatSize).
-export function formatSize(size?: number): string {
-  if (size === undefined || !Number.isFinite(size)) return "—";
+export function formatSizeValue(size?: number): string | undefined {
+  if (size === undefined || !Number.isFinite(size)) return undefined;
   return formatBytes(size);
 }
 
+export function formatSize(size?: number): string {
+  return formatSizeValue(size) ?? UNKNOWN_VALUE_DASH;
+}
+
 // Real modifiedTime in the Date column: locale date for every row (folders
-// included), "—" for missing/malformed — never a fabricated date (same
+// included), undefined for missing/malformed — never a fabricated date (same
 // policy as TrashItemRow.formatDeletedDate). Zero-padded day/month
 // (01/01/2025, not 1/1/2025); the locale still owns the field order.
-export function formatModifiedDate(raw?: string): string {
-  if (raw === undefined || raw === "") return "—";
+export function formatModifiedDateValue(raw?: string): string | undefined {
+  if (raw === undefined || raw === "") return undefined;
   const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return "—";
+  if (Number.isNaN(date.getTime())) return undefined;
   return date.toLocaleDateString(undefined, {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
   });
+}
+
+export function formatModifiedDate(raw?: string): string {
+  return formatModifiedDateValue(raw) ?? UNKNOWN_VALUE_DASH;
 }

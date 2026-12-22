@@ -29,6 +29,15 @@ export function lookupValueAlias(
   return getLanguageAliases(language).values.get(raw.toLowerCase()) ?? null;
 }
 
+const UNKNOWN_VALUE_LABELS: Readonly<Record<FilterLanguage, string>> = {
+  en: "Unknown",
+  vi: "Chưa rõ",
+};
+
+export function unknownValueLabel(language: FilterLanguage): string {
+  return UNKNOWN_VALUE_LABELS[language];
+}
+
 export function isUnknownValue(raw: string, language: FilterLanguage): boolean {
   return lookupValueAlias(raw, language) === "unknown";
 }

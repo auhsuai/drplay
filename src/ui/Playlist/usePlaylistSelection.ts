@@ -61,6 +61,33 @@ export function usePlaylistSelection({
     () => tracks.map((track) => trackIdentityKey(track)),
     [tracks],
   );
+  const orderedKey = orderedIds.join("\u0000");
+  // A live display-filter change can hide an already selected row; prune the
+  // selection during render so hidden items are never counted or removed.
+  const [lastOrderedKey, setLastOrderedKey] = useState(orderedKey);
+  if (lastOrderedKey !== orderedKey) {
+    setLastOrderedKey(orderedKey);
+    const visible = new Set(orderedIds);
+    setSelected((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      for (const id of prev) {
+        if (!visible.has(id)) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (visible.has(id)) next.add(id);
+      }
+      return next;
+    });
+    setSelectionAnchorId((prev) =>
+      prev !== null && !visible.has(prev) ? null : prev,
+    );
+  }
 
   // Latest-value mirror for the click handler. The handler stays identity
   // stable (callback props of the memo-friendly list) and still reads the

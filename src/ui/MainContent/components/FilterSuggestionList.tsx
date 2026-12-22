@@ -9,7 +9,9 @@ export function FilterSuggestionText({
   suggestion,
 }: FilterSuggestionTextProps) {
   const highlight = suggestion.highlight;
-  const text = suggestion.text;
+  // Value suggestions may localize their display label ("Unknown"/"Chưa rõ")
+  // while still inserting the canonical token (`text`).
+  const text = suggestion.kind === "value" ? suggestion.label : suggestion.text;
   if (
     highlight === undefined ||
     highlight.end <= highlight.start ||

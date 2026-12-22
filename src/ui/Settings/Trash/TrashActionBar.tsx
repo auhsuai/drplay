@@ -4,6 +4,8 @@ import { useTranslation } from "react-i18next";
 export interface TrashActionBarProps {
   selectedCount: number;
   itemCount: number;
+  /** True when any trash row exists (including rows hidden by display filter). */
+  hasAnyItems?: boolean | undefined;
   isBulkActioning: boolean;
   isEmptying: boolean;
   onBulkRestore: () => Promise<void>;
@@ -18,6 +20,7 @@ export interface TrashActionBarProps {
 export function TrashActionBar({
   selectedCount,
   itemCount,
+  hasAnyItems,
   isBulkActioning,
   isEmptying,
   onBulkRestore,
@@ -85,7 +88,7 @@ export function TrashActionBar({
             </button>
             <button
               onClick={onEmptyTrash}
-              disabled={itemCount === 0 || isEmptying}
+              disabled={!(hasAnyItems ?? itemCount > 0) || isEmptying}
               className="flex items-center justify-center gap-2 bg-red-500 hover:bg-red-600 text-white px-5 py-2.5 rounded-xl text-sm font-medium transition-all transform active:scale-[0.98] shadow-sm disabled:opacity-50 disabled:cursor-not-allowed w-full sm:w-auto"
             >
               {isEmptying ? (

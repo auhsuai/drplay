@@ -3,6 +3,7 @@ import type {
   DriveFile,
   MetadataCacheRow,
   PlayCountRow,
+  RecentTrackRow,
   TelegramTrackRow,
 } from "../db/db";
 import { db } from "../db/db";
@@ -73,14 +74,14 @@ export function useLibraryFilterValues(
       !cancelled && requestIdRef.current === requestId;
     const load = async (): Promise<void> => {
       try {
-        const [files, metaRows, telegramTracks, playCounts] = await Promise.all(
-          [
+        const [files, metaRows, telegramTracks, playCounts, recentTracks] =
+          await Promise.all([
             readRows<DriveFile>(db.files),
             readRows<MetadataCacheRow>(db.metadataCache),
             readRows<TelegramTrackRow>(db.telegramTracks),
             readRows<PlayCountRow>(db.playCounts),
-          ],
-        );
+            readRows<RecentTrackRow>(db.recentTracks),
+          ]);
         if (!isCurrent()) return;
         const metadata = loadRealMetadata(metaRows, accountId);
         const values = buildAvailableFilterValues({
@@ -89,6 +90,7 @@ export function useLibraryFilterValues(
           metadata,
           telegramTracks,
           playCounts,
+          recentTracks,
           rootFolders,
         });
         if (!isCurrent()) return;

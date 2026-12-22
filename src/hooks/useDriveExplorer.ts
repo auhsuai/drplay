@@ -143,8 +143,11 @@ export function useDriveExplorer(
   const rawFilteredItems = hasSearchQuery ? globalSearchItems : items;
   // Persistent display filter applies to both folder listings and search
   // results; search's structured filter stays session-only in the worker.
-  const { items: displayFilteredItems, filterQuery: displayFilterQuery } =
-    useDisplayFilteredItems(rawFilteredItems, currentFolderId);
+  const {
+    items: displayFilteredItems,
+    filterQuery: displayFilterQuery,
+    filterActive: displayFilterActive,
+  } = useDisplayFilteredItems(rawFilteredItems, currentFolderId);
   // Search results only: nest child folders under parents present in the SAME
   // ranked result set. Grouping happens after ranking and never sorts; the
   // same array order is used for display, pagination and selection ranges.
@@ -517,6 +520,7 @@ export function useDriveExplorer(
     totalPages,
     currentItems,
     filteredItems,
+    displayFilterActive,
     isSelectionMode,
     setIsSelectionMode,
     selectedIds,

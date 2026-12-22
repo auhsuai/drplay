@@ -278,6 +278,14 @@ function isFieldUnknown(
   }
 }
 
+export function isFilterFieldUnknown(
+  item: FilterableItem,
+  field: FilterFieldId,
+  nowMs: number = Date.now(),
+): boolean {
+  return isFieldUnknown(item, field, nowMs);
+}
+
 function isFieldMissing(
   item: FilterableItem,
   field: FilterFieldId,

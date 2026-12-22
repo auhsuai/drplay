@@ -245,6 +245,7 @@ export interface FilterableItem {
   readonly inCurrentFolder?: boolean | undefined;
   readonly currentFolderId?: string | null | undefined;
   readonly size?: number | null | undefined;
+  readonly modifiedTime?: string | null | undefined;
   readonly modifiedAt?: number | string | Date | null | undefined;
   readonly addedAt?: number | string | Date | null | undefined;
   readonly durationSecs?: number | null | undefined;

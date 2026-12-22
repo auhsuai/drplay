@@ -274,6 +274,146 @@ describe("display filter evaluation (pure)", () => {
       true,
     );
   });
+
+  it("filters modified dates on Drive and Telegram while added stays unknown", () => {
+    const data = makeData();
+    const firstTelegram = TELEGRAM_TRACKS[0];
+    const secondTelegram = TELEGRAM_TRACKS[1];
+    if (firstTelegram === undefined || secondTelegram === undefined) {
+      throw new Error("missing telegram rows");
+    }
+    const telegramTracks = [
+      { ...firstTelegram, modifiedTime: "2025-01-02T00:00:00.000Z" },
+      secondTelegram,
+    ];
+    const compiled = compileFilterInput("modified:2025-01-02", {
+      language: "en",
+    });
+    const evaluation = buildDisplayFilterEvaluation(
+      { ...data, telegramTracks },
+      compiled,
+      { currentFolderId: "root", nowMs: NOW },
+    );
+    const drive = evaluation.driveItems.get("song.mp3");
+    const tg = evaluation.telegramItems.get("-100:1");
+    expect(drive?.modifiedAt).toBe("2025-01-02T00:00:00.000Z");
+    expect(tg?.modifiedAt).toBe("2025-01-02T00:00:00.000Z");
+    if (drive === undefined || tg === undefined) throw new Error("missing");
+    expect(
+      evaluateCompiledFilter(compiled, drive, { nowMs: NOW }).matched,
+    ).toBe(true);
+    expect(evaluateCompiledFilter(compiled, tg, { nowMs: NOW }).matched).toBe(
+      true,
+    );
+    const added = compileFilterInput("added:unknown", { language: "en" });
+    expect(evaluateCompiledFilter(added, drive, { nowMs: NOW }).matched).toBe(
+      true,
+    );
+    expect(evaluateCompiledFilter(added, tg, { nowMs: NOW }).matched).toBe(
+      true,
+    );
+  });
+
+  it("keeps known false/zero distinct from unknown and matches explicit unknown on both sources", () => {
+    const data = makeData();
+    const metaWithNoCover: NonNullable<ReturnType<typeof METADATA.get>> = {
+      title: "Mp3",
+      artist: "Known Artist",
+      duration: 100,
+      durationEstimated: false,
+      pictureData: null,
+      pictureDataFull: null,
+      v: 5,
+    };
+    const metadata = new Map(data.metadata);
+    metadata.set("song.mp3", metaWithNoCover);
+    const firstTelegram = TELEGRAM_TRACKS[0];
+    const secondTelegram = TELEGRAM_TRACKS[1];
+    if (firstTelegram === undefined || secondTelegram === undefined) {
+      throw new Error("missing telegram rows");
+    }
+    const telegram = [{ ...firstTelegram, performer: "" }, secondTelegram];
+    const augmented: DisplayFilterData = {
+      ...data,
+      metadata,
+      telegramTracks: telegram,
+    };
+    const compile = (query: string) =>
+      compileFilterInput(query, { language: "en" });
+    const evaluation = buildDisplayFilterEvaluation(
+      augmented,
+      compile("artist:unknown"),
+      { currentFolderId: "root", nowMs: NOW },
+    );
+    const driveUnknown = evaluation.driveItems.get("song.flac");
+    const driveKnown = evaluation.driveItems.get("song.mp3");
+    const tgUnknown = evaluation.telegramItems.get("-100:1");
+    const tgKnown = evaluation.telegramItems.get("-100:2");
+    if (
+      driveUnknown === undefined ||
+      driveKnown === undefined ||
+      tgUnknown === undefined ||
+      tgKnown === undefined
+    ) {
+      throw new Error("missing items");
+    }
+    expect(
+      evaluateCompiledFilter(compile("artist:unknown"), driveUnknown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(false);
+    expect(
+      evaluateCompiledFilter(compile("artist:unknown"), driveKnown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(false);
+    expect(
+      evaluateCompiledFilter(compile("artist:unknown"), tgUnknown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(true);
+    expect(
+      evaluateCompiledFilter(compile("artist:unknown"), tgKnown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(false);
+    // A known false cover is not unknown; no-metadata files stay unknown.
+    expect(
+      evaluateCompiledFilter(compile("cover:unknown"), driveKnown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(false);
+    expect(
+      evaluateCompiledFilter(compile("cover:false"), driveKnown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(true);
+    expect(
+      evaluateCompiledFilter(compile("cover:unknown"), driveUnknown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(false);
+    expect(
+      evaluateCompiledFilter(compile("plays:unknown"), driveUnknown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(false);
+    expect(
+      evaluateCompiledFilter(compile("plays:0"), driveKnown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(true);
+    expect(
+      evaluateCompiledFilter(compile("watched:false"), tgKnown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(true);
+    expect(
+      evaluateCompiledFilter(compile("watched:unknown"), tgKnown, {
+        nowMs: NOW,
+      }).matched,
+    ).toBe(false);
+  });
 });
 
 describe("display filter on Telegram listing", () => {

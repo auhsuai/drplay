@@ -12,6 +12,7 @@ import { showErrorToast } from "../../utils/simpleToast";
 import { MoreMenu } from "../components/MoreMenu";
 import { PinBadge } from "../components/PinBadge";
 import { usePinnedIds } from "../../hooks/usePinnedIds";
+import { useDisplayFilteredTracks } from "../../hooks/useDisplayFilteredItems";
 import { prefetchVisibleTracks } from "../../utils/streamPrefetcher";
 import { captureError } from "../../utils/errorLog";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
@@ -28,6 +29,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
   const { t } = useTranslation();
   const [favorites, setFavorites] = useState<Track[]>([]);
   const scrollRef = useRef<HTMLElement>(null);
+  const visibleFavorites = useDisplayFilteredTracks(favorites, "");
   // One live pins read for the whole liked list, never per row.
   const pinnedIds = usePinnedIds();
 
@@ -61,8 +63,8 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
   };
 
   useEffect(() => {
-    if (favorites.length > 0) prefetchVisibleTracks(favorites);
-  }, [favorites]);
+    if (visibleFavorites.length > 0) prefetchVisibleTracks(visibleFavorites);
+  }, [visibleFavorites]);
 
   // DEV-only debug trigger (Ctrl+Shift+D panel → "Empty states"): forces the
   // empty state by clearing the loaded favorites. onDebugEvent no-ops in
@@ -79,17 +81,17 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
   // list, gated by the Liked / media toggles) as My Drive and the Home views.
   const watchEntries = useMemo(
     () =>
-      favorites.map((track) => ({
+      visibleFavorites.map((track) => ({
         id: track.id,
         name: track.originalName ?? track.title,
       })),
-    [favorites],
+    [visibleFavorites],
   );
   const watchProgressById = useWatchBarProgress("liked", watchEntries);
 
   // eslint-disable-next-line react-hooks/incompatible-library -- the react-hooks compiler cannot analyze @tanstack/react-virtual's internals; the options object is a plain data bag and the hook result is used normally below.
   const rowVirtualizer = useVirtualizer({
-    count: favorites.length,
+    count: visibleFavorites.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 64,
     overscan: 3,
@@ -128,7 +130,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
               {t("liked_songs.title")}
             </h1>
             <p className="text-sm font-medium opacity-80">
-              {t("song", { count: favorites.length })}
+              {t("song", { count: visibleFavorites.length })}
             </p>
           </div>
         </div>
@@ -138,14 +140,14 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
       <div className="px-8 py-6 flex-shrink-0">
         <button
           onClick={() => {
-            if (favorites.length > 0) {
-              const first = favorites[0];
+            if (visibleFavorites.length > 0) {
+              const first = visibleFavorites[0];
               if (first === undefined) return;
-              onPlay(first, favorites, 0);
+              onPlay(first, visibleFavorites, 0);
             }
           }}
           className="w-14 h-14 bg-brand-primary hover:bg-blue-600 rounded-full flex items-center justify-center text-white shadow-lg transition-transform hover:scale-105 active:scale-95 disabled:opacity-50"
-          disabled={favorites.length === 0}
+          disabled={visibleFavorites.length === 0}
           aria-label={t("player.play")}
         >
           <Play className="w-6 h-6 ml-1" fill="currentColor" />
@@ -154,7 +156,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
 
       {/* Track List */}
       <div className="px-8 pb-24 flex-1 min-h-0">
-        {favorites.length === 0 ? (
+        {visibleFavorites.length === 0 ? (
           <div className="text-gray-500 dark:text-gray-400 text-center py-20">
             <Music className="w-16 h-16 mx-auto mb-4 opacity-50" />
             <h3 className="text-xl font-medium mb-2">
@@ -184,7 +186,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
               }}
             >
               {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                const track = favorites[virtualRow.index];
+                const track = visibleFavorites[virtualRow.index];
                 if (track === undefined) return null;
                 const percent = watchProgressById.get(track.id);
                 return (
@@ -202,7 +204,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                       role="button"
                       tabIndex={0}
                       onClick={() => {
-                        onPlay(track, favorites, virtualRow.index);
+                        onPlay(track, visibleFavorites, virtualRow.index);
                       }}
                       onKeyDown={(e) => {
                         // Nested controls own their keys: Enter/Space on the
@@ -210,7 +212,7 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                         if (e.target !== e.currentTarget) return;
                         if (e.key === "Enter" || e.key === " ") {
                           e.preventDefault();
-                          onPlay(track, favorites, virtualRow.index);
+                          onPlay(track, visibleFavorites, virtualRow.index);
                         }
                       }}
                       onContextMenu={(e) => {

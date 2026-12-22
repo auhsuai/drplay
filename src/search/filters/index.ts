@@ -39,6 +39,7 @@ export {
   evaluateCompiledFilter,
   evaluateFilter,
   evaluateFilterSet,
+  isFilterFieldUnknown,
   matchesItem,
 } from "./evaluate";
 

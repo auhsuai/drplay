@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Track } from "../../types";
 import type { UserProfile } from "../../types";
+import type { FolderVisitEntry } from "../../utils/history";
 import { Clock, Sparkles, Folder, Repeat, PlusCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { HomeSection, SectionSkeleton } from "./components/HomeSection";
@@ -9,6 +10,11 @@ import { FullRecentView } from "./components/FullRecentView";
 import { RecentFolderCard } from "./RecentFolderCard";
 import { useHomeData } from "./useHomeData";
 import { toPlaybackTrack } from "./recentView";
+import type { RecentItem } from "./recentView";
+import {
+  useDisplayFilteredFolders,
+  useDisplayFilteredTracks,
+} from "../../hooks/useDisplayFilteredItems";
 import { usePinnedIds } from "../../hooks/usePinnedIds";
 import { useResponsiveItems } from "../../hooks/useResponsiveItems";
 import { useDriveStore } from "../../store/driveStore";
@@ -19,6 +25,10 @@ import {
   SkeletonRowList,
 } from "../components/Skeleton";
 import { SkeletonTransition } from "../components/SkeletonTransition";
+
+const EMPTY_RECENT: RecentItem[] = [];
+const EMPTY_TRACKS: Track[] = [];
+const EMPTY_FOLDERS: FolderVisitEntry[] = [];
 
 export function HomeTab({
   onPlay,
@@ -53,6 +63,20 @@ export function HomeTab({
     greeting,
     subtitle,
   } = useHomeData(token);
+  const visibleRecent = useDisplayFilteredTracks(recent ?? EMPTY_RECENT, "");
+  const visibleHeavy = useDisplayFilteredTracks(heavy ?? EMPTY_TRACKS, "");
+  const visibleDiscover = useDisplayFilteredTracks(
+    discover ?? EMPTY_TRACKS,
+    "",
+  );
+  const visibleRecentlyAdded = useDisplayFilteredTracks(
+    recentlyAdded ?? EMPTY_RECENT,
+    "",
+  );
+  const visibleMostVisitedFolders = useDisplayFilteredFolders(
+    mostVisitedFolders ?? EMPTY_FOLDERS,
+    "",
+  );
   const [showFullRecent, setShowFullRecent] = useState(false);
   // One live pins read for the Jump Back In folder cards; each card receives a
   // boolean instead of subscribing to the pin table itself.
@@ -137,15 +161,10 @@ export function HomeTab({
       ? "recently-added"
       : "home";
 
-  const quickAccess = (recent ?? []).slice(0, visibleCount);
-  const discoverItems =
-    (discover ?? []).length > 0 ? (discover ?? []).slice(0, visibleCount) : [];
-  const heavyItems =
-    (heavy ?? []).length > 0 ? (heavy ?? []).slice(0, visibleCount) : [];
-  const recentlyAddedItems =
-    (recentlyAdded ?? []).length > 0
-      ? (recentlyAdded ?? []).slice(0, visibleCount)
-      : [];
+  const quickAccess = visibleRecent.slice(0, visibleCount);
+  const discoverItems = visibleDiscover.slice(0, visibleCount);
+  const heavyItems = visibleHeavy.slice(0, visibleCount);
+  const recentlyAddedItems = visibleRecentlyAdded.slice(0, visibleCount);
 
   return (
     <SkeletonTransition
@@ -158,7 +177,7 @@ export function HomeTab({
     >
       {showFullRecent ? (
         <FullRecentView
-          recent={recent ?? []}
+          recent={recent ?? EMPTY_RECENT}
           onBack={() => {
             setShowFullRecent(false);
           }}
@@ -169,7 +188,7 @@ export function HomeTab({
         />
       ) : showFullRecentlyAdded ? (
         <FullRecentView
-          recent={recentlyAdded ?? []}
+          recent={recentlyAdded ?? EMPTY_RECENT}
           title={t("home.recently_added")}
           onBack={() => {
             setShowFullRecentlyAdded(false);
@@ -231,7 +250,7 @@ export function HomeTab({
                     token={token}
                     isOverlay={(_track, index) =>
                       index === visibleCount - 1 &&
-                      (recent?.length ?? 0) > visibleCount
+                      visibleRecent.length > visibleCount
                     }
                     onOverlayClick={() => {
                       setShowFullRecent(true);
@@ -252,7 +271,7 @@ export function HomeTab({
                 </SectionSkeleton>
               }
             >
-              {recentlyAdded !== null && recentlyAdded.length > 0 ? (
+              {recentlyAdded !== null && visibleRecentlyAdded.length > 0 ? (
                 <HomeSection
                   icon={PlusCircle}
                   title={t("home.recently_added")}
@@ -271,7 +290,7 @@ export function HomeTab({
                     token={token}
                     isOverlay={(_track, index) =>
                       index === visibleCount - 1 &&
-                      recentlyAdded.length >= visibleCount
+                      visibleRecentlyAdded.length >= visibleCount
                     }
                     onOverlayClick={() => {
                       setShowFullRecentlyAdded(true);
@@ -296,10 +315,11 @@ export function HomeTab({
                 </SectionSkeleton>
               }
             >
-              {mostVisitedFolders !== null && mostVisitedFolders.length > 0 ? (
+              {mostVisitedFolders !== null &&
+              visibleMostVisitedFolders.length > 0 ? (
                 <HomeSection icon={Folder} title={t("home.jump_back_in")}>
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 editor-stagger-rows">
-                    {mostVisitedFolders.map((folder) => (
+                    {visibleMostVisitedFolders.map((folder) => (
                       <RecentFolderCard
                         key={folder.id}
                         folder={folder}

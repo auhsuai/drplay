@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ReactNode } from "react";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { db, type DriveFile, type TelegramTrackRow } from "../db/db";
 import { metadataRowKey } from "../utils/metadata/cacheKeys";
 import { useDriveExplorer } from "./useDriveExplorer";
+import {
+  DisplayFilterProvider,
+  useDisplayFilteredFolders,
+  useDisplayFilteredTracks,
+} from "./useDisplayFilteredItems";
 import { useDriveStore } from "../store/driveStore";
 import { resetSearchWorkerState } from "../search/search.worker";
 import { writeDisplayFilterQuery } from "../utils/displayFilter";
@@ -340,6 +346,65 @@ describe("display filter applied to Telegram browsing", () => {
     });
   });
 
+  it("filters Telegram tracks with explicit unknown artist and keeps explicit unknown working", async () => {
+    await db.telegramTracks.bulkPut([
+      {
+        ...telegramRow(1, "no-artist.flac"),
+        performer: "",
+      },
+      {
+        ...telegramRow(2, "known.mp3"),
+        performer: "Known Artist",
+      },
+    ]);
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          {
+            id: TG_ROOT,
+            name: "TG Channel",
+            source: "telegram",
+            telegramPeerId: PEER,
+          },
+        ],
+        myDriveScroll: null,
+      });
+    });
+    writeDisplayFilterQuery("artist:unknown");
+    const tracks: Track[] = [
+      {
+        id: `${PEER}:1`,
+        title: "No Artist",
+        artist: "",
+        streamUrl: "",
+        source: "telegram",
+        originalName: "no-artist.flac",
+      },
+      {
+        id: `${PEER}:2`,
+        title: "Known",
+        artist: "Known Artist",
+        streamUrl: "",
+        source: "telegram",
+        originalName: "known.mp3",
+      },
+    ];
+    const view = renderHook(() => useDisplayFilteredTracks(tracks, TG_ROOT));
+    await waitFor(() => {
+      expect(view.result.current.map((track) => track.id)).toEqual([
+        `${PEER}:1`,
+      ]);
+    });
+    act(() => {
+      writeDisplayFilterQuery("artist:Known");
+    });
+    await waitFor(() => {
+      expect(view.result.current.map((track) => track.id)).toEqual([
+        `${PEER}:2`,
+      ]);
+    });
+  });
+
   it("filters flat Telegram track listings live", async () => {
     await db.telegramTracks.bulkPut([
       telegramRow(1, "good.flac"),
@@ -364,6 +429,97 @@ describe("display filter applied to Telegram browsing", () => {
       const visible = ids(view);
       expect(visible).toHaveLength(1);
       expect(visible[0]).toBe(`${PEER}:1`);
+    });
+  });
+});
+
+describe("display filter applied to flat lists and folder pickers", () => {
+  it("filters recent/liked/playlist flat tracks live without touching search", async () => {
+    await seedLibrary();
+    writeDisplayFilterQuery("type:flac");
+    const tracks: Track[] = [
+      {
+        id: "song.mp3",
+        title: "Mp3",
+        artist: "",
+        streamUrl: "",
+        originalName: "song.mp3",
+      },
+      {
+        id: "song.flac",
+        title: "Flac",
+        artist: "",
+        streamUrl: "",
+        originalName: "song.flac",
+      },
+    ];
+    const view = renderHook(() => useDisplayFilteredTracks(tracks, ""));
+    await waitFor(() => {
+      expect(view.result.current.map((track) => track.id)).toEqual([
+        "song.flac",
+      ]);
+    });
+    act(() => {
+      writeDisplayFilterQuery("");
+    });
+    await waitFor(() => {
+      expect(view.result.current.map((track) => track.id)).toEqual([
+        "song.mp3",
+        "song.flac",
+      ]);
+    });
+  });
+
+  it("shares the display filter snapshot through DisplayFilterProvider", async () => {
+    await seedLibrary();
+    writeDisplayFilterQuery("type:flac");
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <DisplayFilterProvider>{children}</DisplayFilterProvider>
+    );
+    const view = renderHook(
+      () =>
+        useDisplayFilteredTracks(
+          [
+            {
+              id: "song.mp3",
+              title: "Mp3",
+              artist: "",
+              streamUrl: "",
+              originalName: "song.mp3",
+            },
+            {
+              id: "song.flac",
+              title: "Flac",
+              artist: "",
+              streamUrl: "",
+              originalName: "song.flac",
+            },
+          ],
+          "",
+        ),
+      { wrapper },
+    );
+    await waitFor(() => {
+      expect(view.result.current.map((track) => track.id)).toEqual([
+        "song.flac",
+      ]);
+    });
+  });
+
+  it("filters folder picker rows while keeping ancestor/unloaded folders", async () => {
+    await seedLibrary();
+    writeDisplayFilterQuery("type:flac");
+    const folders = [
+      { id: "albumA", name: "albumA" },
+      { id: "noMatch", name: "noMatch" },
+      { id: "unloaded", name: "unloaded" },
+    ];
+    const view = renderHook(() => useDisplayFilteredFolders(folders, ROOT_ID));
+    await waitFor(() => {
+      const kept = view.result.current.map((folder) => folder.id);
+      expect(kept).toContain("albumA");
+      expect(kept).toContain("unloaded");
+      expect(kept).not.toContain("noMatch");
     });
   });
 });

@@ -122,6 +122,7 @@ export function queryIndexWithStats(
       : computeRootMembership(index, parentToChildren, scope.rootIds));
   if (inRootIds.size === 0) return EMPTY_QUERY_RESULT;
   let filterIds: Set<string> | null = null;
+  let topicFolderIds: Set<string> | null = null;
   const topicFolder = parseTelegramTopicFolderId(scope.currentFolderId ?? "");
   if (
     topicFolder !== null &&
@@ -143,6 +144,7 @@ export function queryIndexWithStats(
     }
     if (topicIds.size === 0) return EMPTY_QUERY_RESULT;
     filterIds = topicIds;
+    topicFolderIds = topicIds;
   } else
     switch (scope.mode) {
       case "global": {
@@ -269,7 +271,11 @@ export function queryIndexWithStats(
       return undefined;
     };
     let currentFolderSet: Set<string> | null = null;
-    if (
+    if (topicFolderIds !== null) {
+      // A Telegram topic is a synthetic folder whose direct children are the
+      // indexed tracks carrying its topicId; mirror the display evaluator.
+      currentFolderSet = topicFolderIds;
+    } else if (
       scope.currentFolderId !== undefined &&
       scope.currentFolderId !== "" &&
       scope.currentFolderId !== VIRTUAL_ROOT_ID

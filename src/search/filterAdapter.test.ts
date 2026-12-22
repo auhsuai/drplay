@@ -221,6 +221,59 @@ describe("filterAdapter", () => {
       ]),
     );
   });
+
+  it("counts unknown values with the evaluator predicate while keeping false/zero known", () => {
+    const base = filterableItemFromDriveFile(makeFile("a", "A.mp3"), {
+      source: "google",
+      rootId: "root",
+      rootName: "Library",
+      inLibrary: true,
+    });
+    const known = {
+      ...filterableItemFromDriveFile(makeFile("b", "B.flac"), {
+        source: "google",
+        rootId: "root",
+        rootName: "Library",
+        inLibrary: true,
+      }),
+      artist: "Known Artist",
+      year: 2024,
+      watched: false,
+      playCount: 0,
+      hasCover: false,
+    };
+    const values = collectAvailableFilterValues([base, known]);
+    expect(values.artist).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "Known Artist", count: 1 }),
+        expect.objectContaining({ value: "unknown", count: 1 }),
+      ]),
+    );
+    expect(values.year).toEqual([
+      expect.objectContaining({ value: "unknown", count: 1 }),
+    ]);
+    expect(values.watched).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "false", count: 1 }),
+        expect.objectContaining({ value: "unknown", count: 1 }),
+      ]),
+    );
+    expect(values.cover).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "false", count: 1 }),
+        expect.objectContaining({ value: "unknown", count: 1 }),
+      ]),
+    );
+    // scope is known for library items (known-empty is not unknown).
+    expect(values.scope).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "library", count: 2 }),
+      ]),
+    );
+    expect(values.scope).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ value: "unknown" })]),
+    );
+  });
 });
 
 function makeFile(id: string, name: string): DriveFile {

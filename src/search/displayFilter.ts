@@ -382,7 +382,7 @@ function fallbackFileItem(
     inCurrentFolder: evaluation.currentFolderIds.has(item.id),
     ...(item.size !== undefined ? { size: item.size } : {}),
     ...(item.modifiedTime !== undefined
-      ? { modifiedTime: item.modifiedTime }
+      ? { modifiedTime: item.modifiedTime, modifiedAt: item.modifiedTime }
       : {}),
     ...(residual?.durationSecs !== undefined
       ? { durationSecs: residual.durationSecs }

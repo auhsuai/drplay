@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSuggestions, MAX_SUGGESTIONS } from "./suggest";
+import { applySuggestion, getSuggestions, MAX_SUGGESTIONS } from "./suggest";
 import type { AvailableValuesMap } from "./types";
 
 const EN = { language: "en" as const };
@@ -85,6 +85,84 @@ describe("local filter suggestions (fast in-memory list)", () => {
     const known = getSuggestions("type:", 5, EN);
     expect(known.suggestions).toHaveLength(10);
     expect(known.suggestions[0]?.text).toBe("audio");
+  });
+
+  it("offers a localized selectable unknown group that inserts the canonical token", () => {
+    const available: AvailableValuesMap = {
+      artist: [
+        { value: "Artist A", count: 2 },
+        { value: "unknown", count: 5 },
+      ],
+      size: [{ value: "unknown", count: 3 }],
+    };
+    const en = getSuggestions("artist:", "artist:".length, {
+      language: "en",
+      availableValues: available,
+    });
+    expect(en.suggestions[0]).toMatchObject({
+      kind: "value",
+      text: "unknown",
+      label: "Unknown",
+      count: 5,
+    });
+    const enSuggestion = en.suggestions[0];
+    if (enSuggestion === undefined) throw new Error("expected suggestion");
+    expect(applySuggestion("artist:", en, enSuggestion).value).toBe(
+      "artist:unknown",
+    );
+
+    const vi = getSuggestions("artist:", "artist:".length, {
+      language: "vi",
+      availableValues: available,
+    });
+    expect(vi.suggestions[0]).toMatchObject({
+      kind: "value",
+      text: "unknown",
+      label: "Chưa rõ",
+      count: 5,
+    });
+    const viPartial = getSuggestions("artist:chua", "artist:chua".length, {
+      language: "vi",
+      availableValues: available,
+    });
+    expect(viPartial.suggestions.map((s) => s.text)).toContain("unknown");
+
+    const numeric = getSuggestions("size:", "size:".length, {
+      language: "en",
+      availableValues: available,
+    });
+    expect(numeric.suggestions).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "value",
+          text: "unknown",
+          label: "Unknown",
+          count: 3,
+        }),
+      ]),
+    );
+    const unknownNumeric = numeric.suggestions.find(
+      (s) => s.text === "unknown",
+    );
+    if (unknownNumeric === undefined) throw new Error("expected unknown");
+    expect(applySuggestion("size:", numeric, unknownNumeric).value).toBe(
+      "size:unknown",
+    );
+
+    const ten = getSuggestions("artist:", "artist:".length, {
+      language: "en",
+      availableValues: {
+        artist: [
+          ...Array.from({ length: 12 }, (_, i) => ({
+            value: `Artist ${String(i)}`,
+            count: 20 - i,
+          })),
+          { value: "unknown", count: 99 },
+        ],
+      },
+    });
+    expect(ten.suggestions).toHaveLength(MAX_SUGGESTIONS);
+    expect(ten.suggestions[0]?.text).toBe("unknown");
   });
 
   it("highlights the matched prefix for fields/operators and the corrected chars for typos", () => {

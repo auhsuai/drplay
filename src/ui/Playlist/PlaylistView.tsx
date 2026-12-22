@@ -10,6 +10,7 @@ import { showErrorToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
 import { Skeleton, SkeletonRowList } from "../components/Skeleton";
 import { SkeletonTransition } from "../components/SkeletonTransition";
+import { useDisplayFilteredTracks } from "../../hooks/useDisplayFilteredItems";
 import { PLAYLIST_VIEW_MODULE, usePlaylistData } from "./usePlaylistData";
 import { usePlaylistSelection } from "./usePlaylistSelection";
 import { usePlaylistArrange } from "./usePlaylistArrange";
@@ -31,6 +32,8 @@ interface PlaylistViewProps {
   onPlay: (track: Track, contextQueue?: Track[]) => void;
   currentTrack?: Track | null;
 }
+
+const EMPTY_TRACKS: Track[] = [];
 
 // Loading skeleton mirrors the loaded header geometry (px-8 pt-20 pb-8, 192px
 // cover, 20px/48px/20px title stack) and PlaylistTrackList's 60px row pitch so
@@ -79,7 +82,8 @@ export function PlaylistView({
   const [isCropperOpen, setIsCropperOpen] = useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLElement>(null);
-  const tracks = playlist?.tracks ?? [];
+  const rawTracks = playlist?.tracks ?? EMPTY_TRACKS;
+  const tracks = useDisplayFilteredTracks(rawTracks, "");
 
   // Selection resets arrange mode on exit; the ref defers to the arrange hook
   // below without creating a hook-order cycle between the two.
@@ -119,6 +123,7 @@ export function PlaylistView({
   } = usePlaylistArrange({
     playlistId,
     tracks,
+    rawTracks,
     selected,
     setPlaylist,
     exitSelection,
@@ -310,7 +315,7 @@ export function PlaylistView({
                   {playlist.name}
                 </h1>
                 <div className="flex items-center gap-4 text-sm text-gray-600 dark:text-gray-300 font-medium">
-                  <span>{t("song", { count: playlist.tracks.length })}</span>
+                  <span>{t("song", { count: tracks.length })}</span>
                 </div>
               </div>
             </div>

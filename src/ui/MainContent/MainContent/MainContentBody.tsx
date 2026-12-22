@@ -359,10 +359,15 @@ export function MainContentBody({
   // The notice only makes sense for an ACTIVE search with a known total: a
   // missing total means the frame did not report one, and inventing a number
   // would be worse than saying nothing.
+  // The worker's total counts pre-display-filter matches; while a persistent
+  // display filter is active that figure would leak a hidden count.
+  const displayFilterActiveField = explorer.displayFilterActive as
+    boolean | undefined;
   const isSearchTruncated =
     hasSearchQuery &&
     searchTruncatedField === true &&
-    typeof searchTotalMatchesField === "number";
+    typeof searchTotalMatchesField === "number" &&
+    displayFilterActiveField !== true;
 
   const bodyView = resolveMainBodyView({
     activeTab,

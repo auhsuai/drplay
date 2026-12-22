@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { createContext, createElement, useContext, useMemo } from "react";
+import type { ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useTranslation } from "react-i18next";
 import type { DriveFile, TelegramTrackRow } from "../db/db";
@@ -14,11 +15,12 @@ import {
   type DisplayFilterEvaluation,
 } from "../search/displayFilter";
 import { filterLanguageFromI18n } from "../search/filterQuery";
-import type { DriveItem } from "../types";
+import type { DriveItem, Track } from "../types";
 import { useActiveAccountId } from "../utils/activeAccount";
 import { captureError } from "../utils/errorLog";
 import { metadataRowPrefix } from "../utils/metadata/cacheKeys";
 import type { CachedMetadata } from "../utils/metadata";
+import type { RootFolder, RootSource } from "../utils/rootFolders";
 import { useDriveStore } from "../store/driveStore";
 import { useDisplayFilterQuery } from "./useDisplayFilter";
 
@@ -32,6 +34,19 @@ interface DisplayFilterRawData {
   readonly recentTracks: ReadonlyMap<string, number>;
   readonly telegramTracks: readonly TelegramTrackRow[];
 }
+
+interface DisplayFilterSharedState {
+  readonly accountId: string;
+  readonly roots: readonly RootFolder[];
+  readonly query: string;
+  readonly compiled: CompiledFilter;
+  readonly active: boolean;
+  readonly rawData: DisplayFilterRawData | null | undefined;
+}
+
+const DisplayFilterContext = createContext<DisplayFilterSharedState | null>(
+  null,
+);
 
 function classifyError(err: unknown): string {
   return err instanceof Error ? err.name : "unknown";
@@ -102,16 +117,7 @@ async function loadDisplayFilterRawData(
   }
 }
 
-/**
- * Applies the persistent display filter to a listing or search result set.
- * Evaluates only when the compiled filter has at least one valid condition;
- * while the async local context is pending/failed the unfiltered list is
- * returned, so a first frame never wrongly hides rows.
- */
-export function useDisplayFilteredItems(
-  items: readonly DriveItem[],
-  currentFolderId: string,
-): { readonly items: DriveItem[]; readonly filterQuery: string } {
+function useDisplayFilterState(enabled: boolean): DisplayFilterSharedState {
   const translation = useTranslation();
   const language = filterLanguageFromI18n(translation);
   const [query] = useDisplayFilterQuery();
@@ -125,22 +131,185 @@ export function useDisplayFilteredItems(
   const active = isDisplayFilterActive(compiled);
 
   const rawData = useLiveQuery(async () => {
-    if (!active) return null;
+    if (!enabled || !active) return null;
     return loadDisplayFilterRawData(accountId);
-  }, [active, accountId]);
+  }, [enabled, active, accountId]);
 
-  const evaluation = useMemo<DisplayFilterEvaluation | null>(() => {
-    if (!active) return null;
-    if (rawData === null || rawData === undefined) return null;
-    if (rawData.accountId !== accountId) return null;
-    const data: DisplayFilterData = { ...rawData, roots };
-    return buildDisplayFilterEvaluation(data, compiled, { currentFolderId });
-  }, [active, rawData, accountId, roots, compiled, currentFolderId]);
+  return useMemo(
+    () => ({
+      accountId,
+      roots,
+      query,
+      compiled,
+      active,
+      rawData,
+    }),
+    [accountId, roots, query, compiled, active, rawData],
+  );
+}
 
+/**
+ * Shares one lazy DB snapshot for the persistent display filter across every
+ * mounted listing. The DB is only read while an active filter exists.
+ */
+export function DisplayFilterProvider({
+  children,
+}: {
+  readonly children: ReactNode;
+}) {
+  const state = useDisplayFilterState(true);
+  return createElement(
+    DisplayFilterContext.Provider,
+    { value: state },
+    children,
+  );
+}
+
+function useDisplayFilterContextState(): DisplayFilterSharedState {
+  const shared = useContext(DisplayFilterContext);
+  const local = useDisplayFilterState(shared === null);
+  return shared ?? local;
+}
+
+function buildEvaluation(
+  state: DisplayFilterSharedState,
+  currentFolderId: string,
+): DisplayFilterEvaluation | null {
+  if (!state.active) return null;
+  const rawData = state.rawData;
+  if (rawData === null || rawData === undefined) return null;
+  if (rawData.accountId !== state.accountId) return null;
+  const data: DisplayFilterData = { ...rawData, roots: state.roots };
+  return buildDisplayFilterEvaluation(data, state.compiled, {
+    currentFolderId,
+  });
+}
+
+function useEvaluationFromState(
+  state: DisplayFilterSharedState,
+  currentFolderId: string,
+): DisplayFilterEvaluation | null {
+  return useMemo(
+    () => buildEvaluation(state, currentFolderId),
+    [state, currentFolderId],
+  );
+}
+
+/**
+ * Memoized display-filter evaluation for one listing scope. Returns null while
+ * the filter is inactive, the local snapshot is pending, or a load failed so
+ * callers render the unfiltered list instead of wrongly hiding rows.
+ */
+export function useDisplayFilterEvaluation(
+  currentFolderId: string,
+): DisplayFilterEvaluation | null {
+  const state = useDisplayFilterContextState();
+  return useEvaluationFromState(state, currentFolderId);
+}
+
+/**
+ * Applies the persistent display filter to a listing or search result set.
+ * Evaluates only when the compiled filter has at least one valid condition;
+ * while the async local context is pending/failed the unfiltered list is
+ * returned, so a first frame never wrongly hides rows.
+ */
+export function useDisplayFilteredItems(
+  items: readonly DriveItem[],
+  currentFolderId: string,
+): {
+  readonly items: DriveItem[];
+  readonly filterQuery: string;
+  readonly filterActive: boolean;
+} {
+  const state = useDisplayFilterContextState();
+  const evaluation = useEvaluationFromState(state, currentFolderId);
   const filteredItems = useMemo(() => {
     if (evaluation === null) return [...items];
     return filterDriveItemsByDisplayFilter(items, evaluation);
   }, [items, evaluation]);
+  return {
+    items: filteredItems,
+    filterQuery: state.query,
+    filterActive: state.active,
+  };
+}
 
-  return { items: filteredItems, filterQuery: query };
+function trackToDriveItem(track: Track): DriveItem {
+  return {
+    id: track.id,
+    title: track.title,
+    isFolder: false,
+    ...(track.size !== undefined ? { size: track.size } : {}),
+    ...(track.modifiedTime !== undefined
+      ? { modifiedTime: track.modifiedTime }
+      : {}),
+    ...(track.parentId !== undefined ? { parentId: track.parentId } : {}),
+    ...(track.source !== undefined ? { sourceKind: track.source } : {}),
+    trackInfo: track,
+  };
+}
+
+/** Applies the persistent display filter to a flat list of tracks. */
+export function useDisplayFilteredTracks<T extends Track>(
+  tracks: readonly T[],
+  currentFolderId = "",
+): T[] {
+  const state = useDisplayFilterContextState();
+  const evaluation = useEvaluationFromState(state, currentFolderId);
+  return useMemo(() => {
+    if (evaluation === null) return [...tracks];
+    const wrapped = tracks.map((track) => ({
+      track,
+      item: trackToDriveItem(track),
+    }));
+    const kept = new Set(
+      filterDriveItemsByDisplayFilter(
+        wrapped.map((entry) => entry.item),
+        evaluation,
+      ),
+    );
+    return wrapped
+      .filter((entry) => kept.has(entry.item))
+      .map((entry) => entry.track);
+  }, [tracks, evaluation]);
+}
+
+export interface DisplayFilterFolderLike {
+  readonly id: string;
+  readonly name: string;
+  readonly parentId?: string | undefined;
+  readonly sourceKind?: RootSource | undefined;
+}
+
+/** Applies the persistent display filter to folder listings/pickers. */
+export function useDisplayFilteredFolders<T extends DisplayFilterFolderLike>(
+  folders: readonly T[],
+  currentFolderId = "",
+): T[] {
+  const state = useDisplayFilterContextState();
+  const evaluation = useEvaluationFromState(state, currentFolderId);
+  return useMemo(() => {
+    if (evaluation === null) return [...folders];
+    const wrapped = folders.map((folder) => ({
+      folder,
+      item: {
+        id: folder.id,
+        title: folder.name,
+        isFolder: true,
+        ...(folder.parentId !== undefined ? { parentId: folder.parentId } : {}),
+        ...(folder.sourceKind !== undefined
+          ? { sourceKind: folder.sourceKind }
+          : {}),
+      } satisfies DriveItem,
+    }));
+    const kept = new Set(
+      filterDriveItemsByDisplayFilter(
+        wrapped.map((entry) => entry.item),
+        evaluation,
+      ),
+    );
+    return wrapped
+      .filter((entry) => kept.has(entry.item))
+      .map((entry) => entry.folder);
+  }, [folders, evaluation]);
 }

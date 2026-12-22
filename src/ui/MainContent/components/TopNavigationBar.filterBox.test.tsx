@@ -1075,4 +1075,19 @@ describe("Search filter chips collapse to count badge (owner feedback 2026-12-22
     ).toBe(true);
     expect(vi.getTimerCount()).toBe(baselineTimers);
   });
+
+  it("selects the Unknown group from search box suggestions and inserts the canonical token", async () => {
+    await db.files.bulkPut([makeFile("f1", "A.mp3")]);
+    render(<StatefulBar />);
+    const input = searchInput();
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "artist:" } });
+    const option = await screen.findByRole("option", { name: /Unknown/ });
+    fireEvent.click(option);
+    await waitFor(() => {
+      expect(filterChipButtons().map((chip) => chip.textContent)).toContain(
+        "artist:unknown",
+      );
+    });
+  });
 });

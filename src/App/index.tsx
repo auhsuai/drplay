@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { resolveMyDriveRelanding } from "./appTabNavigation";
 import { AppShell } from "./AppShell";
+import { DisplayFilterProvider } from "../hooks/useDisplayFilteredItems";
 import { useAppBootstrap } from "./useAppBootstrap";
 import { useAppLifecycle } from "./useAppLifecycle";
 import { useAppPlayerSurface } from "./useAppPlayerSurface";
@@ -49,7 +50,11 @@ function App() {
     ],
   );
 
-  return <AppShell app={app} player={player} onTabChange={handleTabChange} />;
+  return (
+    <DisplayFilterProvider>
+      <AppShell app={app} player={player} onTabChange={handleTabChange} />
+    </DisplayFilterProvider>
+  );
 }
 
 export default App;

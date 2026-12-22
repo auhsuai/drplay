@@ -10,9 +10,11 @@ import type {
   MetadataCacheRow,
   PlayCountRow,
   RecentTrackRow,
+  TelegramTrackRow,
 } from "../../db/db";
 import type { CachedMetadata } from "../../utils/metadata";
 import { DEFAULT_OWNER, FOLDER_MIME, makeFile } from "./index.testUtils";
+import { telegramTopicFolderId } from "../../utils/telegramTrackMapping";
 
 const META_VERSION = 2;
 
@@ -242,6 +244,126 @@ describe("searchEngine structured filters", () => {
     expect(
       queryIndex(index, "recent:7", 10, GLOBAL_SCOPE).map((h) => h.id),
     ).toEqual(["played"]);
+  });
+
+  it("matches modified dates and explicit unknown values symmetrically on Drive and Telegram", () => {
+    const telegramRows: TelegramTrackRow[] = [
+      {
+        accountId: DEFAULT_OWNER,
+        peerId: "-100",
+        messageId: 1,
+        title: "TG Unknown",
+        performer: "",
+        durationSecs: 60,
+        fileName: "tg-unknown.flac",
+        fileSize: 100,
+        indexedAt: 1,
+        modifiedTime: "2025-01-02T00:00:00.000Z",
+      },
+      {
+        accountId: DEFAULT_OWNER,
+        peerId: "-100",
+        messageId: 2,
+        title: "TG Known",
+        performer: "TG Artist",
+        durationSecs: 60,
+        fileName: "tg-known.mp3",
+        fileSize: 100,
+        indexedAt: 1,
+        modifiedTime: "2024-01-02T00:00:00.000Z",
+      },
+    ];
+    const index = buildSearchIndex(
+      [
+        makeFile("drive", "Drive.mp3", {
+          modifiedTime: "2025-01-02T00:00:00.000Z",
+        }),
+      ],
+      loadRealMetadata(
+        [
+          metaRow(
+            "drive",
+            makeMeta({ artist: "Drive Artist", year: 2020, duration: 90 }),
+          ),
+        ],
+        DEFAULT_OWNER,
+      ),
+      telegramRows,
+      { playCounts: [], recentTracks: [] },
+    );
+    const scope: SearchQueryScope = {
+      mode: "global",
+      rootIds: ["root", "telegram--100"],
+      filterLanguage: "en",
+      rootNames: { root: "My Drive", "telegram--100": "TG Root" },
+      rootSources: { root: "google", "telegram--100": "telegram" },
+    };
+    expect(
+      queryIndex(index, "modified:2025-01-02", 10, scope)
+        .map((hit) => hit.id)
+        .sort(),
+    ).toEqual(["-100:1", "drive"].sort());
+    expect(
+      queryIndex(index, "artist:unknown", 10, scope).map((hit) => hit.id),
+    ).toEqual(["-100:1"]);
+    expect(
+      queryIndex(index, "year:unknown", 10, scope)
+        .map((hit) => hit.id)
+        .sort(),
+    ).toEqual(["-100:1", "-100:2"].sort());
+    expect(queryIndex(index, "watched:unknown", 10, scope)).toEqual([]);
+    expect(queryIndex(index, "plays:0", 10, scope)).toHaveLength(3);
+    expect(queryIndex(index, "watched:false", 10, scope)).toHaveLength(3);
+  });
+
+  it("treats a Telegram topic folder as the current folder for scope:folder", () => {
+    const telegramRows: TelegramTrackRow[] = [
+      {
+        accountId: DEFAULT_OWNER,
+        peerId: "-100",
+        messageId: 1,
+        title: "Topic one",
+        performer: "Artist",
+        durationSecs: 60,
+        fileName: "one.flac",
+        fileSize: 100,
+        indexedAt: 1,
+        topicId: 7,
+      },
+      {
+        accountId: DEFAULT_OWNER,
+        peerId: "-100",
+        messageId: 2,
+        title: "Topic two",
+        performer: "Artist",
+        durationSecs: 60,
+        fileName: "two.mp3",
+        fileSize: 100,
+        indexedAt: 1,
+        topicId: 8,
+      },
+    ];
+    const index = buildSearchIndex([], new Map(), telegramRows, {
+      playCounts: [],
+      recentTracks: [],
+    });
+    const scope = {
+      mode: "folder" as const,
+      rootIds: ["telegram--100"],
+      currentFolderId: telegramTopicFolderId("-100", 7),
+      filterLanguage: "en" as const,
+      rootNames: { "telegram--100": "TG Root" },
+      rootSources: { "telegram--100": "telegram" as const },
+    };
+    expect(
+      queryIndex(index, "scope:folder", 10, scope).map((hit) => hit.id),
+    ).toEqual(["-100:1"]);
+    expect(
+      queryIndex(index, "scope:folder", 10, {
+        ...scope,
+        currentFolderId: telegramTopicFolderId("-100", 9),
+      }),
+    ).toEqual([]);
   });
 
   it("filters by root, scope and source via query context", () => {

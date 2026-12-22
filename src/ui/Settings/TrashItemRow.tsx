@@ -11,6 +11,7 @@ import { useTranslation } from "react-i18next";
 import { FOLDER_MIME } from "../../utils/driveApi";
 import { formatBytes } from "../../utils/formatBytes";
 import { isVideoFile } from "../../utils/audioQuery";
+import { UnknownValue } from "../components/UnknownValue";
 import type { SelectionClickModifiers } from "../../utils/selectionRange";
 
 // getTrashedFiles requests size/modifiedTime/trashedTime/appProperties and
@@ -41,24 +42,24 @@ interface TrashItemRowProps {
 }
 
 // Drive returns sizes as strings (int64); folders have none. Malformed values
-// fall back to "—" instead of formatBytes' "0 B".
-function formatSize(size?: string): string {
-  if (size === undefined || size === "") return "—";
+// fall back to unknown instead of formatBytes' "0 B".
+function formatSizeValue(size?: string): string | undefined {
+  if (size === undefined || size === "") return undefined;
   const bytes = Number(size);
-  if (!Number.isFinite(bytes)) return "—";
+  if (!Number.isFinite(bytes)) return undefined;
   return formatBytes(bytes);
 }
 
 // Exact-when-available deleted date: deletedAt (appProperties timestamp) →
 // trashedTime (shared drives only) → modifiedTime (approximation, NOT the
-// trashed time) → "—" when nothing is available. Never fabricate a date.
-// Zero-padded day/month for app-wide consistency with the My Drive Date
+// trashed time) → undefined when nothing is available. Never fabricate a
+// date. Zero-padded day/month for app-wide consistency with the My Drive Date
 // column (01/01/2025, not 1/1/2025); the locale still owns the field order.
-function formatDeletedDate(item: TrashItemData): string {
+function formatDeletedDateValue(item: TrashItemData): string | undefined {
   const raw = item.deletedAt ?? item.trashedTime ?? item.modifiedTime;
-  if (raw === undefined || raw === "") return "—";
+  if (raw === undefined || raw === "") return undefined;
   const date = new Date(raw);
-  if (Number.isNaN(date.getTime())) return "—";
+  if (Number.isNaN(date.getTime())) return undefined;
   return date.toLocaleDateString(undefined, {
     day: "2-digit",
     month: "2-digit",
@@ -162,12 +163,16 @@ export function TrashItemRow({
       >
         {item.name}
       </p>
-      <span className="hidden sm:block w-24 shrink-0 text-xs text-gray-500 tabular-nums">
-        {formatDeletedDate(item)}
-      </span>
-      <span className="w-16 shrink-0 text-right text-xs text-gray-500 tabular-nums">
-        {formatSize(item.size)}
-      </span>
+      <UnknownValue
+        value={formatDeletedDateValue(item)}
+        className="hidden sm:block w-24 shrink-0 text-xs tabular-nums"
+        knownClassName="text-gray-500 dark:text-gray-400"
+      />
+      <UnknownValue
+        value={formatSizeValue(item.size)}
+        className="w-16 shrink-0 text-right text-xs tabular-nums"
+        knownClassName="text-gray-500 dark:text-gray-400"
+      />
       {/* Revealed on hover or keyboard focus; touch devices use the checkbox
           + bulk toolbar instead (no hover available). */}
       <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">

@@ -1,4 +1,9 @@
-import type { DriveFile, PlayCountRow, TelegramTrackRow } from "../db/db";
+import type {
+  DriveFile,
+  PlayCountRow,
+  RecentTrackRow,
+  TelegramTrackRow,
+} from "../db/db";
 import type { CachedMetadata } from "../utils/metadata";
 import { rootSource, type RootFolder } from "../utils/rootFolders";
 import { mapTelegramTrackRow } from "../utils/telegramTrackMapping";
@@ -14,12 +19,18 @@ export type FilterValuePlayCountRow = Pick<
   "id" | "count" | "userEmail"
 >;
 
+export type FilterValueRecentTrackRow = Pick<
+  RecentTrackRow,
+  "id" | "createdAt" | "userEmail"
+>;
+
 export interface BuildAvailableFilterValuesInput {
   readonly accountId: string;
   readonly files: readonly DriveFile[];
   readonly metadata: ReadonlyMap<string, CachedMetadata>;
   readonly telegramTracks: readonly TelegramTrackRow[];
   readonly playCounts: readonly FilterValuePlayCountRow[];
+  readonly recentTracks?: readonly FilterValueRecentTrackRow[] | undefined;
   readonly rootFolders: readonly RootFolder[];
 }
 
@@ -58,14 +69,16 @@ function driveItem(
   input: BuildAvailableFilterValuesInput,
   root: RootFolder | undefined,
   playCounts: ReadonlyMap<string, number>,
+  recentTracks: ReadonlyMap<string, number>,
 ): FilterableItem {
   const source = root === undefined ? "google" : rootSource(root);
   const base = filterableItemFromDriveFile(file, {
     source,
+    inLibrary: root !== undefined,
     ...(root !== undefined ? { rootId: root.id, rootName: root.name } : {}),
   });
+  if (file.isFolder) return base;
   const meta = input.metadata.get(file.id);
-  const playCount = playCounts.get(file.id);
   const cover =
     meta === undefined
       ? undefined
@@ -78,6 +91,9 @@ function driveItem(
   const album = meta?.album?.trim();
   const genre = meta?.genre?.trim();
   const artist = meta?.artist.trim();
+  const playCount = playCounts.get(file.id) ?? 0;
+  const recent =
+    recentTracks.get(file.id) ?? recentTracks.get(`shared:${file.id}`);
   return {
     ...base,
     ...(artist !== undefined && artist !== "" ? { artist } : {}),
@@ -89,7 +105,9 @@ function driveItem(
     ...(bitDepth !== undefined ? { bitDepth } : {}),
     ...(sampleRate !== undefined ? { sampleRate } : {}),
     ...(cover !== undefined ? { hasCover: cover } : {}),
-    ...(playCount !== undefined ? { playCount, watched: playCount > 0 } : {}),
+    playCount,
+    watched: playCount > 0 || recent !== undefined,
+    ...(recent !== undefined ? { lastPlayedAt: recent } : {}),
   };
 }
 
@@ -114,12 +132,24 @@ export function buildAvailableFilterValues(
       playCounts.set(row.id, row.count);
     }
   }
+  const recentTracks = new Map<string, number>();
+  for (const row of input.recentTracks ?? []) {
+    if (row.userEmail !== input.accountId) continue;
+    if (
+      typeof row.id === "string" &&
+      row.id !== "" &&
+      typeof row.createdAt === "number" &&
+      Number.isFinite(row.createdAt)
+    ) {
+      recentTracks.set(row.id, row.createdAt);
+    }
+  }
 
   const items: FilterableItem[] = [];
   for (const file of ownerFiles) {
     const root = resolveDriveRoot(file, input.rootFolders, rootById, fileById);
     if (input.rootFolders.length > 0 && root === undefined) continue;
-    items.push(driveItem(file, input, root, playCounts));
+    items.push(driveItem(file, input, root, playCounts, recentTracks));
   }
 
   for (const row of input.telegramTracks) {
@@ -137,12 +167,17 @@ export function buildAvailableFilterValues(
     if (input.rootFolders.length > 0 && root === undefined) continue;
     const base = filterableItemFromTelegramRow(row, {
       source: "telegram",
+      inLibrary: root !== undefined,
       ...(root !== undefined ? { rootId: root.id, rootName: root.name } : {}),
     });
-    const playCount = playCounts.get(`telegram:${display.id}`);
+    const historyKey = `telegram:${display.id}`;
+    const playCount = playCounts.get(historyKey) ?? 0;
+    const recent = recentTracks.get(historyKey);
     items.push({
       ...base,
-      ...(playCount !== undefined ? { playCount, watched: playCount > 0 } : {}),
+      playCount,
+      watched: playCount > 0 || recent !== undefined,
+      ...(recent !== undefined ? { lastPlayedAt: recent } : {}),
     });
   }
 

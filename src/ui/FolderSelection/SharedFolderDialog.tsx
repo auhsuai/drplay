@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { Check, Folder, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +12,7 @@ import {
   type ResolvedFolder,
 } from "../../audioEditor/folderResolver";
 import { captureError } from "../../utils/errorLog";
+import { useDisplayFilteredFolders } from "../../hooks/useDisplayFilteredItems";
 import type { RootFolder } from "../../utils/rootFolders";
 import {
   listSharedWithMeFolders,
@@ -264,11 +265,20 @@ export function SharedFolderDialog({
       : selectedPathFolder !== null
         ? toSharedRoot(selectedPathFolder)
         : null;
+  const sharedPathItems = useMemo(
+    () =>
+      pathFolders.map((folder) => ({
+        ...folder,
+        sourceKind: "shared" as const,
+      })),
+    [pathFolders],
+  );
+  const displayFilteredFolders = useDisplayFilteredFolders(sharedPathItems, "");
   const trimmedQuery = searchQuery.trim().toLowerCase();
   const visiblePathFolders =
     trimmedQuery === ""
-      ? pathFolders
-      : pathFolders.filter((folder) =>
+      ? displayFilteredFolders
+      : displayFilteredFolders.filter((folder) =>
           folder.name.toLowerCase().includes(trimmedQuery),
         );
   const linkErrorText =

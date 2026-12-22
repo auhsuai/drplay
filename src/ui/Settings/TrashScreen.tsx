@@ -1,7 +1,13 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { restoreFile, permanentlyDeleteFile } from "../../utils/driveApi";
+import {
+  restoreFile,
+  permanentlyDeleteFile,
+  FOLDER_MIME,
+} from "../../utils/driveApi";
+import type { DriveItem } from "../../types";
+import { useDisplayFilteredItems } from "../../hooks/useDisplayFilteredItems";
 import { showErrorToast, showSuccessToast } from "../../utils/simpleToast";
 import { captureError } from "../../utils/errorLog";
 import { applySelectionClick } from "../../utils/selectionRange";
@@ -60,6 +66,40 @@ const withMembership = (
 export function TrashScreen({ token, onClose }: TrashScreenProps) {
   const { t } = useTranslation();
   const { items, setItems, isLoading, setIsLoading } = useTrashedFiles(token);
+  const displayDriveItems = useMemo<DriveItem[]>(
+    () =>
+      items.map((item) => {
+        const bytes =
+          item.size !== undefined && item.size !== ""
+            ? Number(item.size)
+            : undefined;
+        return {
+          id: item.id,
+          title: item.name,
+          isFolder: item.mimeType === FOLDER_MIME,
+          ...(bytes !== undefined && Number.isFinite(bytes)
+            ? { size: bytes }
+            : {}),
+          ...(item.modifiedTime !== undefined
+            ? { modifiedTime: item.modifiedTime }
+            : {}),
+          sourceKind: "google",
+        };
+      }),
+    [items],
+  );
+  const { items: filteredDisplayItems } = useDisplayFilteredItems(
+    displayDriveItems,
+    "",
+  );
+  const visibleIdSet = useMemo(
+    () => new Set(filteredDisplayItems.map((item) => item.id)),
+    [filteredDisplayItems],
+  );
+  const visibleItems = useMemo(
+    () => items.filter((item) => visibleIdSet.has(item.id)),
+    [items, visibleIdSet],
+  );
   const [isEmptying, setIsEmptying] = useState(false);
   // A Set, not a single slot: two restores/deletes can be in flight at once,
   // and one completing must not clear the other's spinner/disabled state.
@@ -99,14 +139,24 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
   // button must still run the action exactly once (state updates alone are
   // not visible to a second click in the same tick).
   const confirmInFlightRef = useRef(false);
-  const allSelected = items.length > 0 && selectedIds.size === items.length;
-  const someSelected = selectedIds.size > 0 && !allSelected;
 
   // Copy-on-sort (sortTrashedItems never mutates the hook's state array).
   // Folders stay grouped first inside the comparator. The rendered row order
   // is also the order every Shift range walks and Ctrl+A selects, so it is
-  // derived before the keyboard and selection handlers.
-  const sortedItems = sortTrashedItems(items, sortKey, sortDirection);
+  // derived before the keyboard and selection handlers. The display filter
+  // runs first so hidden rows are neither counted nor selectable.
+  const sortedItems = sortTrashedItems(visibleItems, sortKey, sortDirection);
+  const visibleSelectedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const id of selectedIds) {
+      if (visibleIdSet.has(id)) ids.add(id);
+    }
+    return ids;
+  }, [selectedIds, visibleIdSet]);
+  const allSelected =
+    sortedItems.length > 0 &&
+    sortedItems.every((item) => visibleSelectedIds.has(item.id));
+  const someSelected = visibleSelectedIds.size > 0 && !allSelected;
 
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -301,10 +351,10 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
   };
 
   const handleBulkRestore = async () => {
-    if (selectedIds.size === 0) return;
+    if (visibleSelectedIds.size === 0) return;
     setIsBulkActioning(true);
     try {
-      const ids = Array.from(selectedIds);
+      const ids = Array.from(visibleSelectedIds);
       const { succeededIds, failedCount } = await runBulkOperation(
         ids.map((id) => () => restoreFile(token, id)),
         ids,
@@ -336,7 +386,7 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
   const performBulkDelete = async () => {
     setIsBulkActioning(true);
     try {
-      const ids = Array.from(selectedIds);
+      const ids = Array.from(visibleSelectedIds);
       const { succeededIds, failedCount } = await runBulkOperation(
         ids.map((id) => () => permanentlyDeleteFile(token, id)),
         ids,
@@ -365,7 +415,7 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
   };
 
   const handleBulkDelete = () => {
-    if (selectedIds.size === 0 || isBulkActioning) return;
+    if (visibleSelectedIds.size === 0 || isBulkActioning) return;
     setPendingConfirm({ kind: "bulk-delete" });
   };
 
@@ -463,7 +513,7 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
       setSelectionAnchorId(null);
       return;
     }
-    setSelectedIds(new Set(items.map((item) => item.id)));
+    setSelectedIds(new Set(sortedItems.map((item) => item.id)));
     // Select-all anchors the FIRST displayed row so a following Shift+click
     // extends from the top of the visible list.
     setSelectionAnchorId(sortedItems[0]?.id ?? null);
@@ -524,7 +574,7 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
             <TrashItemsContent
               items={sortedItems}
               isLoading={isLoading}
-              selectedIds={selectedIds}
+              selectedIds={visibleSelectedIds}
               restoringIds={restoringIds}
               deletingIds={deletingIds}
               allSelected={allSelected}
@@ -540,8 +590,9 @@ export function TrashScreen({ token, onClose }: TrashScreenProps) {
 
             {/* Footer */}
             <TrashActionBar
-              selectedCount={selectedIds.size}
-              itemCount={items.length}
+              selectedCount={visibleSelectedIds.size}
+              itemCount={sortedItems.length}
+              hasAnyItems={items.length > 0}
               isBulkActioning={isBulkActioning}
               isEmptying={isEmptying}
               onBulkRestore={handleBulkRestore}

@@ -14,8 +14,10 @@ import {
   canonicalScopeValue,
   canonicalSourceValue,
   canonicalTypeValue,
+  isUnknownValue,
   knownValueCandidates,
   parseResolutionValue,
+  unknownValueLabel,
 } from "./values";
 import { didYouMean, maxEditDistance } from "./didyoumean";
 import { replaceSpan } from "./chips";
@@ -230,6 +232,7 @@ function canonicalAvailableValue(
   raw: string,
   language: FilterLanguage,
 ): string | null {
+  if (isUnknownValue(raw, language)) return "unknown";
   switch (field) {
     case "type":
       return canonicalTypeValue(raw, language);
@@ -258,7 +261,9 @@ interface ValueEntry {
   readonly value: string;
   readonly label: string;
   readonly valueLower: string;
+  readonly labelLower: string;
   readonly normValue: string;
+  readonly normAliases: readonly string[];
   readonly count?: number | undefined;
   readonly order: number;
 }
@@ -280,11 +285,19 @@ function prepareValueEntry(
   order: number,
   count?: number,
 ): ValueEntry {
+  const normValue = normalizeText(value);
+  const labelNorm = normalizeText(label);
+  const normAliases =
+    labelNorm !== "" && labelNorm !== normValue
+      ? [normValue, labelNorm]
+      : [normValue];
   return {
     value,
     label,
     valueLower: value.toLowerCase(),
-    normValue: normalizeText(value),
+    labelLower: label.toLowerCase(),
+    normValue,
+    normAliases,
     order,
     ...(count !== undefined ? { count } : {}),
   };
@@ -309,7 +322,13 @@ function knownValueEntries(
       if (seen.has(lower)) continue;
       seen.add(lower);
       entries.push(
-        prepareValueEntry(candidate.value, candidate.label, order++),
+        prepareValueEntry(
+          candidate.value,
+          candidate.value === "unknown"
+            ? unknownValueLabel(language)
+            : candidate.label,
+          order++,
+        ),
       );
     }
   }
@@ -354,27 +373,18 @@ function valueCandidates(
     if (canonical === null) continue;
     const key = canonical.toLowerCase();
     const existing = map.get(key);
+    const label =
+      canonical === "unknown"
+        ? unknownValueLabel(language)
+        : (item.label ?? existing?.label ?? canonical);
     if (existing !== undefined) {
       const count = item.count ?? existing.count;
       map.set(
         key,
-        prepareValueEntry(
-          existing.value,
-          item.label ?? existing.label,
-          existing.order,
-          count,
-        ),
+        prepareValueEntry(existing.value, label, existing.order, count),
       );
     } else {
-      map.set(
-        key,
-        prepareValueEntry(
-          canonical,
-          item.label ?? canonical,
-          order++,
-          item.count,
-        ),
-      );
+      map.set(key, prepareValueEntry(canonical, label, order++, item.count));
     }
   }
   const entries = [...map.values()];
@@ -428,6 +438,52 @@ function normalizePrefixForValue(raw: string): string {
   return normalizeText(raw.trim());
 }
 
+function unknownNumericSuggestion(
+  field: FilterFieldId,
+  partial: string,
+  language: FilterLanguage,
+  availableValues: SuggestionOptions["availableValues"],
+  order: number,
+): FilterSuggestion[] {
+  const entry = availableValues?.[field]?.find(
+    (candidate) => candidate.value === "unknown",
+  );
+  if (entry === undefined || (entry.count ?? 1) <= 0) return [];
+  const label = unknownValueLabel(language);
+  const rawPartial = partial.trim();
+  const exactRaw = rawPartial.toLowerCase();
+  let highlight: SuggestionHighlight | undefined;
+  if (rawPartial !== "") {
+    const normPartial = normalizePrefixForValue(rawPartial);
+    const labelNorm = normalizeText(label);
+    const valueNorm = normalizeText("unknown");
+    if (!labelNorm.includes(normPartial) && !valueNorm.includes(normPartial)) {
+      return [];
+    }
+    const displayLower = label.toLowerCase();
+    const exactIndex = displayLower.indexOf(exactRaw);
+    const start =
+      exactIndex >= 0
+        ? exactIndex
+        : Math.min(
+            Math.max(labelNorm.indexOf(normPartial), 0),
+            Math.max(0, label.length - 1),
+          );
+    highlight = matchHighlight(label, start, rawPartial.length);
+  }
+  return [
+    {
+      kind: "value",
+      text: "unknown",
+      label,
+      i18nKey: SUGGESTION_KEYS.value,
+      order,
+      ...(highlight !== undefined ? { highlight } : {}),
+      ...(entry.count !== undefined ? { count: entry.count } : {}),
+    },
+  ];
+}
+
 function suggestionsForFieldValue(
   field: FilterFieldId,
   partial: string,
@@ -444,7 +500,21 @@ function suggestionsForFieldValue(
     def.kind === "date" ||
     def.kind === "recent"
   ) {
-    return operatorSuggestions(field, partial, segmentStart, replaceEnd);
+    const ops = operatorSuggestions(field, partial, segmentStart, replaceEnd);
+    const unknown = unknownNumericSuggestion(
+      field,
+      partial,
+      language,
+      availableValues,
+      ops.suggestions.length,
+    );
+    const suggestions = [...ops.suggestions, ...unknown];
+    return {
+      suggestions,
+      replaceStart: segmentStart,
+      replaceEnd,
+      cursorPosAfter: segmentStart + (suggestions[0]?.text.length ?? 0),
+    };
   }
   {
     const candidates = valueCandidates(
@@ -466,18 +536,34 @@ function suggestionsForFieldValue(
         matched.push({ entry, isPrefix: true, normIndex: 0 });
         continue;
       }
-      if (entry.normValue.startsWith(normPartial)) {
-        matched.push({ entry, isPrefix: true, normIndex: 0 });
-        continue;
+      let isPrefix = false;
+      let normIndex = -1;
+      for (const alias of entry.normAliases) {
+        if (alias.startsWith(normPartial)) {
+          isPrefix = true;
+          normIndex = 0;
+          break;
+        }
+        const index = alias.indexOf(normPartial);
+        if (index >= 0 && (normIndex < 0 || index < normIndex)) {
+          normIndex = index;
+        }
       }
-      const normIndex = entry.normValue.indexOf(normPartial);
-      if (normIndex >= 0) {
+      if (isPrefix) {
+        matched.push({ entry, isPrefix: true, normIndex: 0 });
+      } else if (normIndex >= 0) {
         matched.push({ entry, isPrefix: false, normIndex });
       }
     }
     matched.sort((a, b) => {
-      const aExact = a.entry.valueLower === exactRaw ? 0 : 1;
-      const bExact = b.entry.valueLower === exactRaw ? 0 : 1;
+      const aExact =
+        a.entry.valueLower === exactRaw || a.entry.labelLower === exactRaw
+          ? 0
+          : 1;
+      const bExact =
+        b.entry.valueLower === exactRaw || b.entry.labelLower === exactRaw
+          ? 0
+          : 1;
       if (aExact !== bExact) return aExact - bExact;
       if (a.isPrefix !== b.isPrefix) return a.isPrefix ? -1 : 1;
       const aHasCount = a.entry.count !== undefined ? 0 : 1;
@@ -496,12 +582,13 @@ function suggestionsForFieldValue(
       .map(({ entry, isPrefix, normIndex }, index) => {
         let highlight: SuggestionHighlight | undefined;
         if (rawPartial !== "") {
+          const exactIndex = entry.labelLower.indexOf(exactRaw);
           const start = isPrefix
             ? 0
-            : entry.valueLower.indexOf(exactRaw) >= 0
-              ? entry.valueLower.indexOf(exactRaw)
-              : Math.min(normIndex, Math.max(0, entry.value.length - 1));
-          highlight = matchHighlight(entry.value, start, rawPartial.length);
+            : exactIndex >= 0
+              ? exactIndex
+              : Math.min(normIndex, Math.max(0, entry.label.length - 1));
+          highlight = matchHighlight(entry.label, start, rawPartial.length);
         }
         return {
           kind: "value",
@@ -545,7 +632,6 @@ function suggestionsForFieldValue(
       cursorPosAfter: segmentStart + (suggestions[0]?.text.length ?? 0),
     };
   }
-  return emptyResult(segmentStart, replaceEnd);
 }
 
 function lastSeparatorIndex(text: string): number {
