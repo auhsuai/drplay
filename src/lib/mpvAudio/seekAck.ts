@@ -19,7 +19,8 @@ export interface SeekAckPort {
   requestSpinner(): void;
   /** The engine's single IPC path — one absolute seek. */
   sendSeek(target: number): Promise<unknown>;
-  /** A rejected seek cannot ack (the filter was already dropped): log it. */
+  /** A rejected seek cannot ack (the filter was already dropped): log it,
+   *  roll the optimistic clock back and settle only a seek-opened spinner. */
   onSeekFailed(error: unknown): void;
 }
 
@@ -43,9 +44,14 @@ export class SeekAckController {
     this.port = port;
   }
 
-  /** Start one seek: drop the previous filter, snap, arm the failsafe, ask
-   *  for the spinner, then send. */
+  /** Start one user seek: it supersedes any queued resume (a later
+   *  file-loaded must not seek back), then arm the seek window. */
   public request(target: number): void {
+    this.pending = null;
+    this.arm(target);
+  }
+
+  private arm(target: number): void {
     this.clear();
     this.target = target;
     this.port.snapToTarget(target);
@@ -89,12 +95,13 @@ export class SeekAckController {
     return this.pending;
   }
 
-  /** file-loaded: apply the queued resume as a real seek, at most once. */
+  /** file-loaded: apply the queued resume as a real seek, at most once.
+   *  A user seek already consumed it (pending = null) — do nothing then. */
   public flushPending(): void {
     if (this.pending === null) return;
     const target = this.pending;
     this.pending = null;
-    this.request(target);
+    this.arm(target);
   }
 
   /** Drop the filter + its failsafe (ack / new track keep the queue). */

@@ -116,6 +116,13 @@ export class BufferingTracker {
     this.state = "idle";
   }
 
+  /** A rejected seek cannot ack: settle only the spinner session that seek
+   *  opened — a startup loader keeps its confirmed-start dismissal rules. */
+  settleSeek(): void {
+    if (this.session !== "seek") return;
+    this.settle();
+  }
+
   /**
    * mpv's genuine paused-for-cache signal. `true` sustained for
    * SPINNER_DELAY_MS promotes pending/idle to shown (it skips the remaining

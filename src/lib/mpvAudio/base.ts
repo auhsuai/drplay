@@ -214,6 +214,13 @@ export abstract class MpvAudioControllerBase {
       sendSeek: (target) => this.sendCommand(buildSeekCommand(target)),
       onSeekFailed: (error) => {
         logWarn(`seek-failed: ${describeError(error)}`);
+        // The optimistic snap never acked: put the clock/UI back on the last
+        // real position. The interpolator base stays reset (set by the snap)
+        // until the next real time-pos push resyncs it.
+        this.currentTime = this.lastRealTimePos;
+        this.playbackTimers.forceNextTimeUpdate();
+        this.emitTimeupdate(this.lastRealTimePos);
+        this.buffering.settleSeek();
       },
     });
     this.reconciler = new StallReconciler(

@@ -21,6 +21,10 @@ import {
   buildVideoPropertyCommand,
 } from "./protocol";
 
+/** Keep a seek target at least this far before the known end so an exact-EOF
+ *  target cannot make mpv report end-file/eof and auto-advance. */
+const SEEK_EOF_GUARD_SECS = 0.5;
+
 export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvents {
   protected async sendCommand(cmd: string[]): Promise<unknown> {
     return invoke(TAURI_COMMANDS.mpvCommand, { cmd });
@@ -316,6 +320,12 @@ export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvent
       logWarn(`seek dropped: no active track, requested=${String(time)}s`);
       return;
     }
-    this.seekAck.request(time);
+    // Clamp only with a known duration: duration 0 means no EOF edge yet, and
+    // clamping then would turn every early seek into seek(0).
+    const target =
+      this.duration > 0
+        ? Math.min(time, Math.max(0, this.duration - SEEK_EOF_GUARD_SECS))
+        : time;
+    this.seekAck.request(target);
   }
 }
