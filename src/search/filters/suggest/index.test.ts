@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { applySuggestion, getSuggestions, MAX_SUGGESTIONS } from "./suggest";
-import type { AvailableValuesMap } from "./types";
+import { applySuggestion, getSuggestions, MAX_SUGGESTIONS } from ".";
+import type { AvailableValuesMap } from "../types";
 
 const EN = { language: "en" as const };
 const VI = { language: "vi" as const };

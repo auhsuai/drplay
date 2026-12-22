@@ -1,4 +1,4 @@
-import { normalizeText } from "../../utils/normalizeText";
+import { normalizeText } from "../../../utils/normalizeText";
 import {
   FIELD_BY_ID,
   FIELD_DEFS,
@@ -6,7 +6,7 @@ import {
   preferredAlias,
   lookupFieldAlias,
   lookupOperatorAlias,
-} from "./fields";
+} from "../fields";
 import {
   canonicalBooleanValue,
   canonicalQualityValue,
@@ -18,10 +18,10 @@ import {
   knownValueCandidates,
   parseResolutionValue,
   unknownValueLabel,
-} from "./values";
-import { didYouMean, maxEditDistance } from "./didyoumean";
-import { replaceSpan } from "./chips";
-import { tokenizeFilterInput } from "./parser";
+} from "../values";
+import { didYouMean, maxEditDistance } from "../didyoumean";
+import { replaceSpan } from "../chips";
+import { tokenizeFilterInput } from "../parser";
 import type {
   AvailableValue,
   AvailableValuesMap,
@@ -32,7 +32,7 @@ import type {
   SuggestionHighlight,
   SuggestionOptions,
   SuggestionResult,
-} from "./types";
+} from "../types";
 
 /** Short local list: fits on screen without a scrollbar (~8-10 rows). */
 export const MAX_SUGGESTIONS = 10;
