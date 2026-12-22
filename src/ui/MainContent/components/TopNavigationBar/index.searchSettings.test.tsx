@@ -9,11 +9,11 @@ import {
   within,
 } from "@testing-library/react";
 import type React from "react";
-import { TopNavigationBar } from "./TopNavigationBar";
-import type { SearchMode } from "../../../hooks/useDriveSearch";
-import { FIELD_DEFS } from "../../../search/filters";
-import en from "../../../locales/en/translation.json";
-import viLocale from "../../../locales/vi/translation.json";
+import { TopNavigationBar } from "./index";
+import type { SearchMode } from "../../../../hooks/useDriveSearch";
+import { FIELD_DEFS } from "../../../../search/filters";
+import en from "../../../../locales/en/translation.json";
+import viLocale from "../../../../locales/vi/translation.json";
 
 const localeState = vi.hoisted((): { language: "en" | "vi" } => ({
   language: "en",

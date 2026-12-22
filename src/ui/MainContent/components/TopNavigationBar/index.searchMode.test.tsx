@@ -8,9 +8,9 @@ import {
   within,
 } from "@testing-library/react";
 import type React from "react";
-import { TopNavigationBar } from "./TopNavigationBar";
-import type { SearchMode } from "../../../hooks/useDriveSearch";
-import en from "../../../locales/en/translation.json";
+import { TopNavigationBar } from "./index";
+import type { SearchMode } from "../../../../hooks/useDriveSearch";
+import en from "../../../../locales/en/translation.json";
 
 // P4 search settings gear: the old search-mode dropdown in the left gutter is
 // now a gear button that opens the search settings panel (mode radios,

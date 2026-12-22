@@ -1,25 +1,28 @@
 import React from "react";
 import { ArrowLeft, X, Search, FolderPlus, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { MY_DRIVE_TAB, VIRTUAL_ROOT_NAME } from "../../../utils/driveConstants";
-import { useHorizontalScroll } from "../../../hooks/useHorizontalScroll";
-import type { SearchMode } from "../../../hooks/useDriveSearch";
-import { UploadButton } from "../../components/UploadButton";
+import {
+  MY_DRIVE_TAB,
+  VIRTUAL_ROOT_NAME,
+} from "../../../../utils/driveConstants";
+import { useHorizontalScroll } from "../../../../hooks/useHorizontalScroll";
+import type { SearchMode } from "../../../../hooks/useDriveSearch";
+import { UploadButton } from "../../../components/UploadButton";
 import {
   SEARCH_MODE_LABEL_KEY,
   SearchModeIcon,
-} from "../../components/SearchModeDropdown";
-import { filterLanguageFromI18n } from "../../../search/filterQuery";
-import { useLibraryFilterValues } from "../../../hooks/useLibraryFilterValues";
-import { FilterSuggestionList } from "./FilterSuggestionList";
-import { SearchSettingsPanel } from "./SearchSettingsPanel";
-import { useFilterSearchInput } from "./useFilterSearchInput";
-import { prefersReducedMotion } from "./prefersReducedMotion";
+} from "../../../components/SearchModeDropdown";
+import { filterLanguageFromI18n } from "../../../../search/filterQuery";
+import { useLibraryFilterValues } from "../../../../hooks/useLibraryFilterValues";
+import { FilterSuggestionList } from "../FilterSuggestionList";
+import { SearchSettingsPanel } from "../SearchSettingsPanel";
+import { useFilterSearchInput } from "../useFilterSearchInput";
+import { prefersReducedMotion } from "../prefersReducedMotion";
 import {
   buildFilterErrorSegments,
   formatFilterErrorText,
   templateText,
-} from "./filterErrorDisplay";
+} from "../filterErrorDisplay";
 
 const TEMP_MODE_HOLD_MS = 1400;
 const TEMP_MODE_FADE_MS = 150;

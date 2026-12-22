@@ -2,12 +2,12 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import type React from "react";
-import { TopNavigationBar } from "./TopNavigationBar";
-import en from "../../../locales/en/translation.json";
+import { TopNavigationBar } from "./index";
+import en from "../../../../locales/en/translation.json";
 import {
   VIRTUAL_ROOT_ID,
   VIRTUAL_ROOT_NAME,
-} from "../../../utils/driveConstants";
+} from "../../../../utils/driveConstants";
 
 // scope: TopNavigationBar's own remaining responsibilities. The sort dropdown
 // used to live in this toolbar and was then removed app-wide (both My Drive

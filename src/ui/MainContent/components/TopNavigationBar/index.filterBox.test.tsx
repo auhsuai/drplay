@@ -12,13 +12,13 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { TopNavigationBar } from "./TopNavigationBar";
-import type { SearchMode } from "../../../hooks/useDriveSearch";
-import { db, type DriveFile } from "../../../db/db";
-import { useDriveStore } from "../../../store/driveStore";
-import { readDisplayFilterQuery } from "../../../utils/displayFilter";
-import en from "../../../locales/en/translation.json";
-import viLocale from "../../../locales/vi/translation.json";
+import { TopNavigationBar } from "./index";
+import type { SearchMode } from "../../../../hooks/useDriveSearch";
+import { db, type DriveFile } from "../../../../db/db";
+import { useDriveStore } from "../../../../store/driveStore";
+import { readDisplayFilterQuery } from "../../../../utils/displayFilter";
+import en from "../../../../locales/en/translation.json";
+import viLocale from "../../../../locales/vi/translation.json";
 
 const localeState = vi.hoisted((): { language: "en" | "vi" } => ({
   language: "en",

@@ -2,8 +2,8 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import type React from "react";
-import { TopNavigationBar } from "./TopNavigationBar";
-import { useHorizontalScroll } from "../../../hooks/useHorizontalScroll";
+import { TopNavigationBar } from "./index";
+import { useHorizontalScroll } from "../../../../hooks/useHorizontalScroll";
 
 // react-i18next has no initialized instance in the node test env (i18n.ts
 // touches localStorage at import time), so we stub useTranslation to return
