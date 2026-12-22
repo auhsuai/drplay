@@ -37,8 +37,12 @@ import type {
   SuggestionResult,
 } from "../../../../search/filters";
 import { useClickOutside } from "../../../../hooks/useClickOutside";
-import { classifyOmniboxInput } from "../../../../omnibox/classifyOmnibox";
 import { prefersReducedMotion } from "../prefersReducedMotion";
+import {
+  buildErrorKey,
+  deriveEditorQuery,
+  isOmniboxInput,
+} from "./editorState";
 
 const EMPTY_SUGGESTIONS: SuggestionResult = {
   suggestions: [],
@@ -59,15 +63,13 @@ export function useFilterSearchInput({
   availableValues,
 }: UseFilterSearchInputArgs): FilterSearchInputController {
   const isOmniboxCandidate = useMemo(
-    () => classifyOmniboxInput(searchQuery).type !== "search",
+    () => isOmniboxInput(searchQuery),
     [searchQuery],
   );
-  const editor = useMemo(() => {
-    if (isOmniboxCandidate) {
-      return { chips: [], inputText: searchQuery, errors: [] };
-    }
-    return splitEditorQuery(searchQuery, language);
-  }, [isOmniboxCandidate, searchQuery, language]);
+  const editor = useMemo(
+    () => deriveEditorQuery(isOmniboxCandidate, searchQuery, language),
+    [isOmniboxCandidate, searchQuery, language],
+  );
   const { chips, inputText, errors } = editor;
 
   const [cursorPos, setCursorPos] = useState(searchQuery.length);
@@ -87,15 +89,7 @@ export function useFilterSearchInput({
     () => `filter-suggestions-${rawId.replace(/:/g, "")}`,
     [rawId],
   );
-  const errorKey =
-    errors.length === 0
-      ? ""
-      : `${inputText}|${errors
-          .map(
-            (error) =>
-              `${error.code}:${String(error.start)}:${String(error.end)}:${error.suggestion ?? ""}`,
-          )
-          .join(";")}`;
+  const errorKey = buildErrorKey(inputText, errors);
   const { blockedNotice, notifyBlocked } = useBlockedFieldNotice(errorKey);
 
   const safeCursor = Math.max(0, Math.min(cursorPos, inputText.length));
