@@ -5,7 +5,6 @@ import type { DriveItem } from "../../../../types";
 import type { SelectionClickModifiers } from "../../../../utils/selectionRange";
 import { MoreMenu } from "../../../components/MoreMenu";
 import type { MoreMenuVariant } from "../../../components/MoreMenu";
-import { canActOnSharedItem } from "../../../../utils/rootPermissions";
 import {
   LIST_ACTIONS_TRACK,
   LIST_GAP,
@@ -19,6 +18,7 @@ import {
   type ListColumnsConfig,
 } from "../../../../utils/listColumnsConfig";
 import { cardStateClass } from "./songCardModel";
+import { createSongCardActivation } from "./songCardActivation";
 import { SongCardColumns } from "./SongCardColumns";
 import { SongCardMedia } from "./SongCardMedia";
 import { SongCardSubtitle } from "./SongCardSubtitle";
@@ -158,66 +158,18 @@ export const SongCard = React.memo(
       ? item.title
       : (item.trackInfo?.originalName ?? item.title);
 
-    const handleCardActivate = () => {
-      if (needsLogin) return;
-      if (isSelectionMode) {
-        onToggleSelection?.(item.id);
-        return;
-      }
-      if (item.isFolder) {
-        // Folders keep the breadcrumb name from the listing; only the
-        // parentId plumbing is special here. Two-arg call when the parent is
-        // unknown preserves the drill-down path exactly.
-        if (item.parentId !== undefined) {
-          onOpenFolder(item.id, item.title, item.parentId);
-        } else {
-          onOpenFolder(item.id, item.title);
-        }
-        return;
-      }
-      const track = item.trackInfo;
-      if (!track) return;
-      // Shared context: play/download requires an explicit canDownload grant.
-      if (!canActOnSharedItem(item, "canDownload", sharedContext)) return;
-      // The queue entry keeps the full filename as its display title so the
-      // player bar reads like the Drive row it was started from; ID3 only
-      // fills the artist.
-      onPlay({
-        ...track,
-        title: track.originalName || track.title,
-        artist: meta.artist || track.artist,
+    const { handleCardKeyDown, handleCardClick, handleCardMouseDown } =
+      createSongCardActivation({
+        item,
+        needsLogin,
+        isSelectionMode,
+        sharedContext,
+        metaArtist: meta.artist,
+        onPlay,
+        onOpenFolder,
+        onToggleSelection,
+        onSelectionClick,
       });
-    };
-
-    const handleCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (needsLogin) return;
-      if (e.target !== e.currentTarget) return;
-      if (e.key !== "Enter" && e.key !== " ") return;
-      e.preventDefault();
-      handleCardActivate();
-    };
-
-    // Mouse path: Ctrl/Shift are a multi-select gesture resolved by the listing
-    // (the ONE entry point is useDriveExplorer.handleSelectionClick, which owns
-    // the anchor and the range math). A consumed click must never play/open.
-    const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
-      if (needsLogin) return;
-      const consumed = onSelectionClick?.(item.id, {
-        ctrlKey: e.ctrlKey,
-        metaKey: e.metaKey,
-        shiftKey: e.shiftKey,
-      });
-      if (consumed === true) return;
-      handleCardActivate();
-    };
-
-    // Shift+click would otherwise paint a text selection across the row (the
-    // filename is real text). preventDefault on mousedown cancels ONLY that
-    // default: the click event still fires, and the list's focus tracking uses
-    // pointerdown/capture, which mousedown never touches.
-    const handleCardMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-      if (e.shiftKey) e.preventDefault();
-    };
 
     // B7/S9: a RETRYABLE placeholder — a transient network failure or an
     // app-wide circuit-breaker rejection — is PROVISIONAL: the metadata layer
