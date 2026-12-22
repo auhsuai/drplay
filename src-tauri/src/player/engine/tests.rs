@@ -248,6 +248,145 @@ fn log_filter_keeps_other_formats_errors_and_orphan_probe_hints() {
     );
 }
 
+const FFMPEG_VIDEO_PREFIX: &str = "ffmpeg/video";
+const AV1_UNSUPPORTED: &str =
+    "av1: Your platform doesn't support hardware accelerated AV1 decoding.";
+
+#[test]
+fn log_filter_aggregates_hwdec_failures_and_emits_one_summary_per_load() {
+    let mut filter = events::LogFilter::default();
+    let failures = [
+        (ffi::MPV_LOG_LEVEL_ERROR, FFMPEG_VIDEO_PREFIX, AV1_UNSUPPORTED),
+        (ffi::MPV_LOG_LEVEL_ERROR, FFMPEG_VIDEO_PREFIX, "Failed to get pixel format."),
+        (
+            ffi::MPV_LOG_LEVEL_WARN,
+            FFMPEG_VIDEO_PREFIX,
+            "Failed setup for format cuda: hwaccel initialisation returned error.",
+        ),
+        (ffi::MPV_LOG_LEVEL_WARN, "vd", "Failed to allocate hw frames"),
+        (
+            ffi::MPV_LOG_LEVEL_ERROR,
+            "vd",
+            "Error while decoding frame (hardware decoding)!",
+        ),
+        (
+            ffi::MPV_LOG_LEVEL_WARN,
+            "vd",
+            "Attempting next decoding method after failure of nvdec (av1 10-bit).",
+        ),
+        (ffi::MPV_LOG_LEVEL_WARN, "vd", "Falling back to software decoding."),
+    ];
+    for (level, prefix, text) in failures {
+        assert!(
+            filter.should_suppress(level, prefix, text),
+            "hardware-decode failure line must be suppressed: {text}"
+        );
+    }
+    let summary = filter
+        .on_load_boundary(events::LoadBoundary::FileLoaded)
+        .expect("one summary after the hardware-decode failure burst");
+    for expected in [
+        "module=player::decode",
+        "hwdec=\"fallback to software\"",
+        "codec=av1",
+        "suppressed=7",
+        &format!("reason=\"{AV1_UNSUPPORTED}\""),
+    ] {
+        assert!(summary.contains(expected), "summary={summary} expected {expected}");
+    }
+    assert!(
+        filter.on_load_boundary(events::LoadBoundary::EndFile).is_none(),
+        "at most one summary line per media load"
+    );
+}
+
+#[test]
+fn log_filter_resets_hwdec_aggregation_at_media_load_boundaries() {
+    let mut filter = events::LogFilter::default();
+    assert!(filter.on_load_boundary(events::LoadBoundary::StartFile).is_none());
+    assert!(filter.should_suppress(
+        ffi::MPV_LOG_LEVEL_ERROR,
+        FFMPEG_VIDEO_PREFIX,
+        AV1_UNSUPPORTED
+    ));
+    assert!(filter.should_suppress(
+        ffi::MPV_LOG_LEVEL_ERROR,
+        FFMPEG_VIDEO_PREFIX,
+        AV1_UNSUPPORTED
+    ));
+    let first = filter
+        .on_load_boundary(events::LoadBoundary::EndFile)
+        .expect("first load summary");
+    assert!(first.contains("codec=av1") && first.contains("suppressed=2"), "first={first}");
+
+    assert!(filter.on_load_boundary(events::LoadBoundary::StartFile).is_none());
+    assert!(filter.should_suppress(
+        ffi::MPV_LOG_LEVEL_WARN,
+        "vd",
+        "Attempting next decoding method after failure of d3d11va (hevc 10-bit)."
+    ));
+    let second = filter
+        .on_load_boundary(events::LoadBoundary::FileLoaded)
+        .expect("second load summary");
+    assert!(second.contains("codec=hevc") && second.contains("suppressed=1"), "second={second}");
+    assert!(
+        !second.contains("av1"),
+        "previous load's codec/state must not leak into the next load: {second}"
+    );
+}
+
+#[test]
+fn log_filter_summarizes_startup_hwdec_failure_once_at_first_boundary() {
+    let mut filter = events::LogFilter::default();
+    assert!(filter.should_suppress(
+        ffi::MPV_LOG_LEVEL_ERROR,
+        FFMPEG_VIDEO_PREFIX,
+        "vp9: Failed to get pixel format."
+    ));
+    let summary = filter
+        .on_load_boundary(events::LoadBoundary::StartFile)
+        .expect("startup failure is still summarized once");
+    assert!(summary.contains("codec=vp9"), "summary={summary}");
+    assert!(filter.on_load_boundary(events::LoadBoundary::EndFile).is_none());
+}
+
+#[test]
+fn log_filter_keeps_genuine_non_hwdec_and_software_errors_visible() {
+    let mut filter = events::LogFilter::default();
+    let genuine = [
+        (
+            ffi::MPV_LOG_LEVEL_ERROR,
+            FFMPEG_VIDEO_PREFIX,
+            "Error while decoding frame!",
+        ),
+        (
+            ffi::MPV_LOG_LEVEL_ERROR,
+            FFMPEG_VIDEO_PREFIX,
+            "Failed to open codec for stream.",
+        ),
+        (
+            ffi::MPV_LOG_LEVEL_WARN,
+            FFMPEG_VIDEO_PREFIX,
+            "av1: Failed to parse packet header.",
+        ),
+        (
+            ffi::MPV_LOG_LEVEL_ERROR,
+            FFMPEG_DEMUXER_PREFIX,
+            "Invalid data found when processing input",
+        ),
+    ];
+    for (level, prefix, text) in genuine {
+        assert!(
+            !filter.should_suppress(level, prefix, text),
+            "genuine non-hwdec log must stay visible: {text}"
+        );
+    }
+    assert!(
+        filter.on_load_boundary(events::LoadBoundary::EndFile).is_none(),
+        "non-hwdec lines must not create an hwdec fallback summary"
+    );
+}
+
 #[test]
 fn log_filter_resets_the_pair_when_another_log_line_intervenes() {
     let mut filter = events::LogFilter::default();

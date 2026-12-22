@@ -14,6 +14,7 @@ mod ffi;
 mod lifecycle;
 pub(crate) mod options;
 pub(crate) mod pacing;
+pub(crate) mod stats;
 mod render;
 mod surface;
 #[cfg(test)]

@@ -89,6 +89,65 @@ fn pacing_options_are_effective_in_libmpv_and_fallback_to_audio_without_a_window
     engine.destroy(true).expect("cleanup destroy");
 }
 
+// --- BUGFIX ticket 37 (Phase 3): hwdec fallback + decode stats properties ---
+
+/// The bundled libmpv accepts `hwdec-software-fallback=yes` at init (engine
+/// creation applies ENGINE_OPTIONS and fails on any rejected option), keeps
+/// `hwdec=auto-safe` as the policy, and exposes every decode-stats property we
+/// poll (either a live value or at most "property unavailable" when idle —
+/// never "property not found"). This pins the runtime seam used by
+/// `player::engine::events::maybe_poll_stats`.
+#[test]
+fn hwdec_software_fallback_option_and_decode_stats_properties_are_readable() {
+    let _serial = serial();
+    if !engine_available() {
+        return;
+    }
+    let (sink, _collected) = collector();
+    let engine = Engine::create(sink).expect("engine must accept hwdec-software-fallback=yes");
+    let fallback = engine
+        .get_property("hwdec-software-fallback")
+        .expect("hwdec-software-fallback property must be readable");
+    eprintln!("hwdec-software-fallback={fallback:?}");
+    assert!(
+        fallback == Value::String("yes".to_string()) || fallback == Value::Bool(true),
+        "effective fallback must be yes/true, got {fallback:?}"
+    );
+    let hwdec = engine.get_property("hwdec").expect("hwdec readable");
+    let hwdec_has_auto_safe = hwdec == Value::String("auto-safe".to_string())
+        || hwdec
+            .as_array()
+            .is_some_and(|values| values.iter().any(|v| v == "auto-safe"));
+    assert!(
+        hwdec_has_auto_safe,
+        "hwdec policy must stay auto-safe (no global hardware disable), got {hwdec:?}"
+    );
+    for property in [
+        "vo-configured",
+        "pause",
+        "frame-drop-count",
+        "decoder-frame-drop-count",
+        "mistimed-frame-count",
+        "vo-delayed-frame-count",
+        "display-sync-active",
+        "estimated-display-fps",
+        "hwdec-current",
+    ] {
+        match engine.get_property(property) {
+            Ok(value) => eprintln!("stats property {property}={value:?}"),
+            Err(error) => {
+                let message = error.to_string();
+                eprintln!("stats property {property} unavailable: {message}");
+                assert!(
+                    message.contains("unavailable"),
+                    "stats property {property} must be a known mpv property, got: {message}"
+                );
+            }
+        }
+    }
+    engine.destroy(true).expect("cleanup destroy");
+}
+
 // --- ENGINE-006 / 007 -------------------------------------------------------
 
 /// Create -> destroy -> create again, twice, with no event-thread

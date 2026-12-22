@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::super::events;
 use super::super::ffi::{self, MpvEvent, MpvNode};
 use super::super::pacing::{self, PacingEvent, PacingPolicy};
+use super::super::stats::{self, PropertyMap, StatsPoller};
 use super::lifecycle::{apply_pacing_commands, log_effective_pacing};
 use super::{Engine, EngineError, SendHandle, WireState, EVENT_WAIT_TIMEOUT_SECS};
 use crate::mpv::IpcMessage;
@@ -24,6 +25,13 @@ pub(super) struct PacingLoop {
     pub(super) next_poll: Instant,
 }
 
+/// Periodic dropped-frame/decode-stats poller owned by the engine event
+/// thread (same pattern as `PacingLoop`: no second thread, no render work).
+pub(super) struct StatsLoop {
+    pub(super) engine: Weak<Engine>,
+    pub(super) poller: StatsPoller,
+}
+
 /// The engine's single event consumer. Owns `mpv_wait_event` for the whole
 /// handle lifetime (client.h: only one thread may call it per handle), maps
 /// every event to the frozen wire shapes and stops on the flag or on a core
@@ -34,13 +42,16 @@ pub(super) fn event_loop(
     core: Arc<WireState>,
     stop: Arc<AtomicBool>,
     mut pacing: Option<PacingLoop>,
+    mut stats: StatsLoop,
 ) {
     let mut log_filter = LogFilter::default();
     loop {
         if stop.load(Ordering::SeqCst) {
+            emit_decode_summary(log_filter.flush_pending());
             return;
         }
         maybe_poll_pacing(&mut pacing);
+        maybe_poll_stats(&mut stats);
         // SAFETY: this thread is the only mpv_wait_event caller on the handle.
         // The returned event is valid until the next wait_event call, so every
         // branch below copies out what it needs before looping.
@@ -60,14 +71,29 @@ pub(super) fn event_loop(
                 // teardown was commanded), and stop accepting commands so the
                 // next `mpv_spawn` replaces this engine instead of reusing a
                 // dead one (the sidecar's dead-process reap, mirrored).
+                emit_decode_summary(log_filter.flush_pending());
                 stop.store(true, Ordering::SeqCst);
                 core.emit_close_once();
                 return;
             }
             ffi::MPV_EVENT_LOG_MESSAGE => dispatch_log(event, &mut log_filter),
             ffi::MPV_EVENT_PROPERTY_CHANGE => dispatch_property(event, &core),
-            ffi::MPV_EVENT_END_FILE => dispatch_end_file(&api, event, &core),
-            ffi::MPV_EVENT_FILE_LOADED | ffi::MPV_EVENT_PLAYBACK_RESTART => {
+            ffi::MPV_EVENT_START_FILE => {
+                emit_decode_summary(log_filter.on_load_boundary(LoadBoundary::StartFile));
+                stats.poller.reset_for_load(Instant::now());
+            }
+            ffi::MPV_EVENT_END_FILE => {
+                dispatch_end_file(&api, event, &core);
+                emit_decode_summary(log_filter.on_load_boundary(LoadBoundary::EndFile));
+                if let Some(line) = stats.poller.final_line_and_reset() {
+                    log::info!("[player][stats] {line}");
+                }
+            }
+            ffi::MPV_EVENT_FILE_LOADED => {
+                emit_decode_summary(log_filter.on_load_boundary(LoadBoundary::FileLoaded));
+                core.emit(named_event_message(event_name(&api, event.event_id)));
+            }
+            ffi::MPV_EVENT_PLAYBACK_RESTART => {
                 // Why: the frontend needs BOTH names — `file-loaded` closes the
                 // load window, `playback-restart` is the only proof that mpv's
                 // playback chain is up (it fires once the output chain is
@@ -81,6 +107,48 @@ pub(super) fn event_loop(
             }
         }
     }
+}
+
+/// Best-effort decode/drop counters every `STATS_POLL_INTERVAL` while video
+/// playback is active. Missing/unavailable properties render as `n/a`; query
+/// failures are logged once at debug per property per media load, never
+/// spamming every tick and never failing the event thread.
+fn maybe_poll_stats(stats: &mut StatsLoop) {
+    let now = Instant::now();
+    if !stats.poller.is_due(now) {
+        return;
+    }
+    let Some(engine) = stats.engine.upgrade() else {
+        return;
+    };
+    if !engine.is_alive() {
+        return;
+    }
+    let mut properties = PropertyMap::new();
+    for property in [stats::VO_CONFIGURED_PROPERTY, stats::PAUSE_PROPERTY]
+        .into_iter()
+        .chain(stats::STATS_PROPERTIES.iter().copied())
+    {
+        match engine.get_property(property) {
+            Ok(value) => {
+                properties.insert(property, value);
+            }
+            Err(error) => {
+                if stats.poller.should_log_query_failure(property) {
+                    log::debug!(
+                        "[player][stats] module={} get_property {property} failed: {error}",
+                        stats::STATS_MODULE
+                    );
+                }
+            }
+        }
+    }
+    if !stats::should_log_stats_sample(&properties) {
+        return;
+    }
+    let line = stats::format_stats_line(&properties, false);
+    stats.poller.record_sample(properties);
+    log::info!("[player][stats] {line}");
 }
 
 /// Poll the monitor hosting the active presentation target every
@@ -154,10 +222,62 @@ fn maybe_poll_pacing(pacing: &mut Option<PacingLoop>) {
 
 /// FFmpeg demuxer log namespace as reported by mpv's av_log bridge.
 const FFMPEG_DEMUXER_PREFIX: &str = "ffmpeg/demuxer";
+/// FFmpeg video namespace: hardware-decode init/pixel-format failures land here.
+const FFMPEG_VIDEO_PREFIX: &str = "ffmpeg/video";
 /// Prefix of the APE demuxer's "attachment stream has no codec" warning.
 const APE_ATTACHMENT_WARNING_PREFIX: &str =
     "ape: Could not find codec parameters for stream ";
 const APE_ATTACHMENT_WARNING_SUFFIX: &str = "(Attachment: none): unknown codec";
+
+/// Log module tag for the single fallback summary line per media load.
+const HWDEC_FALLBACK_SUMMARY_MODULE: &str = "player::decode";
+/// Known codec tokens used to label a fallback summary from mpv/FFmpeg text
+/// (`av1: ...`, `(av1 10-bit)`); first matching token wins.
+const KNOWN_CODEC_TOKENS: &[&str] = &[
+    "av1",
+    "hevc",
+    "h264",
+    "vp9",
+    "vp8",
+    "vc1",
+    "mpeg2video",
+    "mpeg4",
+    "prores",
+    "ffv1",
+];
+/// Hardware-decode failure/fallback lines emitted by mpv's `vd_lavc.c` and
+/// FFmpeg's video bridge. These are symptoms of mpv's own automatic fallback
+/// (the frame is decoded by software), so repeated per-attempt lines are
+/// aggregated into one info summary instead of flooding warn/error.
+const HWDEC_FAILURE_PATTERNS: &[&str] = &[
+    "Device does not support decoding ",
+    "Your platform doesn't support hardware accelerated ",
+    "Failed to get pixel format",
+    "Error while decoding frame (hardware decoding)",
+    "Failed to allocate hw frames",
+    "hwaccel initialisation returned error",
+    "Attempting next decoding method after failure of ",
+    "Falling back to software decoding",
+];
+/// Bound on the stored first-failure text so the summary line stays readable.
+const MAX_HWDEC_REASON_CHARS: usize = 160;
+
+/// Media-load boundary at which hwdec-failure aggregation is summarized and
+/// reset. `FileLoaded` flushes pre-load failures while keeping the one-summary
+/// guard for the same media load; `StartFile`/`EndFile` begin a new load.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LoadBoundary {
+    StartFile,
+    FileLoaded,
+    EndFile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HwdecFallbackAggregate {
+    codec: Option<String>,
+    reason: String,
+    suppressed: u64,
+}
 
 /// Filters the one benign FFmpeg warning pair DrPlay expects from APE files
 /// whose APEv2 binary tag (usually cover art) has a filename FFmpeg cannot map
@@ -168,13 +288,23 @@ const APE_ATTACHMENT_WARNING_SUFFIX: &str = "(Attachment: none): unknown codec";
 /// probing longer cannot find a codec and the audio stream is unaffected. Only
 /// this exact WARN pair under the ffmpeg/demuxer prefix is dropped; every other
 /// demuxer warning or error still reaches the app log.
+///
+/// Also aggregates repeated hardware-decode failure/fallback lines per media
+/// load (e.g. AV1 on Pascal where NVDEC has no AV1 decoder) and produces one
+/// info summary line instead of per-attempt warn/error spam.
 #[derive(Default)]
 pub(super) struct LogFilter {
     ape_attachment_warning_open: bool,
+    hwdec: Option<HwdecFallbackAggregate>,
+    hwdec_summary_emitted: bool,
 }
 
 impl LogFilter {
     pub(super) fn should_suppress(&mut self, log_level: c_int, prefix: &str, text: &str) -> bool {
+        if is_hwdec_failure_line(log_level, prefix, text) {
+            self.record_hwdec_failure(text);
+            return true;
+        }
         let is_warn = log_level == ffi::MPV_LOG_LEVEL_WARN;
         let is_demuxer = prefix == FFMPEG_DEMUXER_PREFIX;
         if is_warn
@@ -195,6 +325,125 @@ impl LogFilter {
         }
         self.ape_attachment_warning_open = false;
         false
+    }
+
+    fn record_hwdec_failure(&mut self, text: &str) {
+        if self.hwdec_summary_emitted {
+            return; // this media load already emitted its one summary
+        }
+        let aggregate = self.hwdec.get_or_insert_with(|| HwdecFallbackAggregate {
+            codec: extract_codec(text),
+            reason: normalize_hwdec_reason(text),
+            suppressed: 0,
+        });
+        if aggregate.codec.is_none() {
+            aggregate.codec = extract_codec(text);
+        }
+        aggregate.suppressed += 1;
+    }
+
+    /// Advance across a media-load boundary and return the pending summary
+    /// line (at most one per media load). The caller logs it at info level.
+    pub(super) fn on_load_boundary(&mut self, boundary: LoadBoundary) -> Option<String> {
+        let summary = self.take_pending_summary();
+        match boundary {
+            LoadBoundary::StartFile | LoadBoundary::EndFile => {
+                self.hwdec_summary_emitted = false;
+            }
+            LoadBoundary::FileLoaded => {}
+        }
+        summary
+    }
+
+    /// Flush a still-pending summary when the engine is shutting down.
+    pub(super) fn flush_pending(&mut self) -> Option<String> {
+        self.take_pending_summary()
+    }
+
+    fn take_pending_summary(&mut self) -> Option<String> {
+        let aggregate = self.hwdec.take()?;
+        if self.hwdec_summary_emitted {
+            return None;
+        }
+        self.hwdec_summary_emitted = true;
+        Some(format_hwdec_summary(&aggregate))
+    }
+}
+
+fn is_hwdec_failure_line(log_level: c_int, prefix: &str, text: &str) -> bool {
+    let is_reported_level = log_level == ffi::MPV_LOG_LEVEL_FATAL
+        || log_level == ffi::MPV_LOG_LEVEL_ERROR
+        || log_level == ffi::MPV_LOG_LEVEL_WARN;
+    if !is_reported_level || !is_video_decode_log_prefix(prefix) {
+        return false;
+    }
+    HWDEC_FAILURE_PATTERNS
+        .iter()
+        .any(|pattern| text.contains(pattern))
+}
+
+fn is_video_decode_log_prefix(prefix: &str) -> bool {
+    prefix.is_empty()
+        || prefix == "ffmpeg"
+        || prefix.starts_with(FFMPEG_VIDEO_PREFIX)
+        || prefix == "vd"
+        || prefix.starts_with("vd/")
+        || prefix.starts_with("vd-")
+}
+
+fn extract_codec(text: &str) -> Option<String> {
+    let lowercase = text.to_ascii_lowercase();
+    let mut token = String::new();
+    for character in lowercase.chars().chain(std::iter::once(' ')) {
+        if character.is_ascii_alphanumeric() {
+            token.push(character);
+        } else if !token.is_empty() {
+            if KNOWN_CODEC_TOKENS.contains(&token.as_str()) {
+                return Some(token);
+            }
+            token.clear();
+        }
+    }
+    None
+}
+
+fn normalize_hwdec_reason(text: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|character| {
+            if character == '"' {
+                '\''
+            } else if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.chars().count() <= MAX_HWDEC_REASON_CHARS {
+        return normalized;
+    }
+    normalized
+        .chars()
+        .take(MAX_HWDEC_REASON_CHARS)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
+fn format_hwdec_summary(aggregate: &HwdecFallbackAggregate) -> String {
+    format!(
+        "module={HWDEC_FALLBACK_SUMMARY_MODULE} hwdec=\"fallback to software\" codec={} suppressed={} reason=\"{}\"",
+        aggregate.codec.as_deref().unwrap_or("unknown"),
+        aggregate.suppressed,
+        aggregate.reason
+    )
+}
+
+fn emit_decode_summary(summary: Option<String>) {
+    if let Some(summary) = summary {
+        log::info!("[player][decode] {summary}");
     }
 }
 

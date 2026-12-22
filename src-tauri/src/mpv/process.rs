@@ -115,6 +115,12 @@ pub(crate) fn mpv_flags(
     let mut flags = vec![
         format!("--vo={MPV_VIDEO_OUTPUT}"),
         format!("--hwdec={MPV_HWDEC}"),
+        // First failed hardware frame falls back to software (mpv default: 3),
+        // matching the libmpv engine; see player::options.
+        format!(
+            "--hwdec-software-fallback={}",
+            crate::player::options::HWDEC_SOFTWARE_FALLBACK
+        ),
         "--no-terminal".to_string(),
         // Never read the user's %APPDATA%\mpv\mpv.conf / watch-later state:
         // e.g. a stray `pause=yes` would freeze every track drplay loads.

@@ -18,7 +18,8 @@ use super::super::pacing::{
 use super::super::render::{
     RenderHost, RenderSurface, RENDER_INITIAL_HEIGHT, RENDER_INITIAL_WIDTH, RENDER_READY_TIMEOUT,
 };
-use super::events::{event_loop, join_with_timeout, mpv_error_message, PacingLoop};
+use super::super::stats::StatsPoller;
+use super::events::{event_loop, join_with_timeout, mpv_error_message, PacingLoop, StatsLoop};
 use super::{Engine, EngineError, SendHandle, WireState, EVENT_THREAD_NAME};
 use crate::mpv::EventSink;
 
@@ -219,6 +220,10 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
         } else {
             None
         };
+        let stats_loop = StatsLoop {
+            engine: Arc::downgrade(self),
+            poller: StatsPoller::new(Instant::now()),
+        };
         let thread = {
             let api = Arc::clone(&self.api);
             let core = Arc::clone(&self.core);
@@ -226,7 +231,9 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
             let handle = self.handle;
             std::thread::Builder::new()
                 .name(EVENT_THREAD_NAME.to_string())
-                .spawn(move || event_loop(api, handle, core, stop, pacing_loop))
+                .spawn(move || {
+                    event_loop(api, handle, core, stop, pacing_loop, stats_loop)
+                })
                 .map_err(|spawn_error| EngineError::EventThread {
                     message: format!("cannot spawn the event thread: {spawn_error}"),
                 })?

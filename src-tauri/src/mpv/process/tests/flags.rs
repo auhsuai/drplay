@@ -7,6 +7,7 @@ fn flags_match_the_chosen_engine_config() {
     let flags = mpv_flags(pipe, None, None);
     let expected_static = [
         "--hwdec=auto-safe",
+        "--hwdec-software-fallback=yes",
         "--no-terminal",
         "--no-config",
         "--load-scripts=no",
@@ -105,15 +106,52 @@ fn flags_request_hwdec_auto_safe_as_a_soft_policy() {
     for with_host in [None, Some(918_992)] {
         let flags = mpv_flags(pipe, None, with_host);
         assert_eq!(
-            flags.iter().filter(|flag| flag.starts_with("--hwdec")).count(),
+            flags.iter().filter(|flag| flag.starts_with("--hwdec=")).count(),
             1,
-            "exactly one --hwdec flag must exist (host={with_host:?}), got: {flags:?}"
+            "exactly one --hwdec= policy flag must exist (host={with_host:?}), got: {flags:?}"
         );
         assert!(
             flags.contains(&format!("--hwdec={MPV_HWDEC}")),
             "hwdec must be the soft auto-safe policy (host={with_host:?}), got: {flags:?}"
         );
     }
+}
+
+/// BUGFIX ticket 37 (Phase 3): both engines must ask mpv to fall back to
+/// software on the FIRST failed hardware frame (`yes` == 1) instead of the
+/// default 3, while keeping `hwdec=auto-safe` so supported codecs (H.264/HEVC
+/// on Pascal) stay hardware-decoded. The libmpv option list and the legacy
+/// sidecar flags must carry the same value.
+#[test]
+fn both_engines_use_first_frame_hwdec_fallback_while_keeping_auto_safe() {
+    let flags = mpv_flags(r"\\.\pipe\drplay-mpv-test", None, None);
+    let fallback_flags: Vec<&String> = flags
+        .iter()
+        .filter(|flag| flag.starts_with("--hwdec-software-fallback="))
+        .collect();
+    assert_eq!(
+        fallback_flags.len(),
+        1,
+        "exactly one --hwdec-software-fallback flag must exist, got: {flags:?}"
+    );
+    assert_eq!(
+        fallback_flags[0].as_str(),
+        "--hwdec-software-fallback=yes",
+        "fallback must trigger on the first failed hardware frame"
+    );
+    assert!(
+        crate::player::options::ENGINE_OPTIONS
+            .contains(&("hwdec-software-fallback", "yes")),
+        "libmpv engine must carry the same hwdec-software-fallback=yes option"
+    );
+    assert!(
+        crate::player::options::ENGINE_OPTIONS.contains(&("hwdec", "auto-safe")),
+        "libmpv engine must keep hwdec=auto-safe (no global hardware disable)"
+    );
+    assert!(
+        flags.contains(&"--hwdec=auto-safe".to_string()),
+        "legacy sidecar must keep --hwdec=auto-safe (no global hardware disable)"
+    );
 }
 
 #[test]

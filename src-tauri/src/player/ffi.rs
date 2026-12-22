@@ -45,6 +45,8 @@ pub(crate) type MpvEventId = c_int;
 pub(crate) const MPV_EVENT_NONE: MpvEventId = 0;
 pub(crate) const MPV_EVENT_SHUTDOWN: MpvEventId = 1;
 pub(crate) const MPV_EVENT_LOG_MESSAGE: MpvEventId = 2;
+/// A new file starts loading; used as the decode-log aggregation boundary.
+pub(crate) const MPV_EVENT_START_FILE: MpvEventId = 6;
 pub(crate) const MPV_EVENT_END_FILE: MpvEventId = 7;
 pub(crate) const MPV_EVENT_FILE_LOADED: MpvEventId = 8;
 /// client.h `MPV_EVENT_PLAYBACK_RESTART = 21`: "There was a discontinuity of

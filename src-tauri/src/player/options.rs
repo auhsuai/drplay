@@ -19,11 +19,18 @@
 //! Applied with `mpv_set_option_string` BEFORE `mpv_initialize` (client.h
 //! requires the player-operation-mode option at that point).
 
+/// Fall back to software decoding on the FIRST failed hardware frame (`yes`
+/// == 1) instead of mpv's default of 3 failed frames. Keeps spam low on
+/// codecs the GPU cannot decode (e.g. AV1 on Pascal) while leaving
+/// `hwdec=auto-safe` in charge of choosing hardware for supported codecs.
+pub(crate) const HWDEC_SOFTWARE_FALLBACK: &str = "yes";
+
 /// The exact option set, in application order.
 pub(crate) const ENGINE_OPTIONS: &[(&str, &str)] = &[
     // The render context is the video output (see the module docs above).
     ("vo", "libmpv"),
     ("hwdec", "auto-safe"),
+    ("hwdec-software-fallback", HWDEC_SOFTWARE_FALLBACK),
     ("terminal", "no"),
     // Never read the user's %APPDATA%\mpv\mpv.conf / watch-later state: e.g. a
     // stray `pause=yes` would freeze every track drplay loads.
@@ -108,6 +115,7 @@ mod tests {
         let expected: &[(&str, &str)] = &[
             ("vo", "libmpv"),
             ("hwdec", "auto-safe"),
+            ("hwdec-software-fallback", "yes"),
             ("terminal", "no"),
             ("config", "no"),
             ("load-scripts", "no"),
