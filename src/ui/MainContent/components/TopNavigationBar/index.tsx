@@ -1,34 +1,14 @@
 import React from "react";
-import { X, FolderPlus } from "lucide-react";
+import { FolderPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SearchMode } from "../../../../hooks/useDriveSearch";
 import { UploadButton } from "../../../components/UploadButton";
-import { SEARCH_MODE_LABEL_KEY } from "../../../components/SearchModeDropdown";
 import { filterLanguageFromI18n } from "../../../../search/filterQuery";
 import { useLibraryFilterValues } from "../../../../hooks/useLibraryFilterValues";
-import { FilterSuggestionList } from "../FilterSuggestionList";
 import { useFilterSearchInput } from "../useFilterSearchInput";
-import {
-  buildFilterErrorSegments,
-  formatFilterErrorText,
-  templateText,
-} from "../filterErrorDisplay";
 import { useTempSearchMode } from "./useTempSearchMode";
 import { BreadcrumbBar } from "./BreadcrumbBar";
-import { SearchFilterChips } from "./SearchFilterChips";
-import { SearchSettingsTrigger } from "./SearchSettingsTrigger";
-
-// Owner feedback 2026-12-22: rest at the compact pre-P4 width (w-40/sm:w-56)
-// and animate on focus-within to the 400px target (fluid 320px min / 440px at
-// lg). The reduced-motion variant drops the width transition.
-const SEARCH_FIELD_WIDTH_CLASSES =
-  "w-40 sm:w-56 focus-within:w-[clamp(320px,40vw,400px)] sm:focus-within:w-[clamp(320px,40vw,400px)] lg:focus-within:w-[440px]";
-// Rest height 34px = old single-input frame; focus height 44px = the removed
-// outer frame. Font size grows by the same ratio (14px * 44/34) and every
-// inner length is em-based, so the whole box scales together. Panel/dropdowns
-// keep their own fixed text-sm/rem sizing and do not scale.
-const SEARCH_FIELD_SIZE_CLASSES =
-  "min-h-[34px] focus-within:min-h-[44px] text-[14px] focus-within:text-[18.1176px]";
+import { SearchField } from "./SearchField";
 
 interface TopNavigationBarProps {
   isSelectionMode: boolean;
@@ -115,58 +95,6 @@ export function TopNavigationBar({
   }, []);
   const tempMode = useTempSearchMode(searchMode);
 
-  const currentModeLabel =
-    searchMode === undefined ? "" : t(SEARCH_MODE_LABEL_KEY[searchMode]);
-  const settingsLabel = `${t("search.settings_title")}: ${currentModeLabel}`;
-  const errorSegments = buildFilterErrorSegments(
-    filterInput.inputText,
-    filterInput.errors,
-    filterInput.showErrors,
-  );
-  const hasVisibleError =
-    filterInput.showErrors && filterInput.errors.length > 0;
-  const errorLines: { readonly key: string; readonly text: string }[] = [];
-  if (filterInput.showErrors) {
-    const seen = new Set<string>();
-    for (const error of filterInput.errors) {
-      const text = formatFilterErrorText(
-        error,
-        (key) => t(key),
-        filterInput.formatDidYouMean,
-      );
-      if (text === null) continue;
-      const key = `${error.code}:${String(error.start)}:${text}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      errorLines.push({ key, text });
-    }
-  }
-  const chipCount = filterInput.chips.length;
-  const showChipsUi = !hasVisibleError && chipCount > 0;
-  const chipCountLabel = templateText(t("filters.chips.count_label"), {
-    count: String(chipCount),
-  });
-  // While an error is unresolved the chips are hidden so the error text fits
-  // inside the box; the underlying chip state is untouched and re-shown as
-  // soon as the error clears.
-  const visibleErrorLines = filterInput.blockedNotice
-    ? [
-        {
-          key: "blocked-field",
-          text: t("filters.errors.check_highlighted_field"),
-        },
-      ]
-    : errorLines;
-
-  // Search settings gear (P4): replacing the old mode dropdown, the left
-  // gutter now shows a gear that opens the search settings panel (mode,
-  // advanced filters, display slot, filter reference). The trigger keeps the
-  // old ~28px footprint and z-10 gutter stacking (the "icon vanishes when the
-  // input gets focus/Ctrl+F" regression), and its accessible name/title always
-  // carries the CURRENT mode. A mode change (Ctrl+D or panel selection) briefly
-  // swaps the gear for that mode's icon before fading back. The decorative
-  // magnifier survives only for callers that do not wire the mode props.
-
   return (
     // Visual-only -2px nudge (relative + -top-0.5, not a negative margin):
     // the toolbar paints 2px higher while normal flow is untouched, so the
@@ -187,134 +115,25 @@ export function TopNavigationBar({
         <div className="flex items-center gap-3 shrink-0">
           {sourceFilterBar}
           {/* Search Input */}
-          <div
-            ref={filterFieldRef}
-            role="combobox"
-            tabIndex={-1}
-            aria-haspopup="listbox"
-            aria-expanded={filterInput.popupOpen}
-            aria-controls={filterInput.listboxId}
-            aria-activedescendant={filterInput.activeDescendantId}
-            data-testid="search-filter-field"
-            onTransitionEnd={filterInput.syncMirror}
-            className={`${SEARCH_FIELD_WIDTH_CLASSES} ${SEARCH_FIELD_SIZE_CLASSES} search-filter-field relative flex flex-nowrap items-center gap-[0.285714em] rounded-[0.571429em] border-[length:0.071429em] border-transparent bg-gray-100 py-[0.428571em] pr-[2.285714em] pl-[2.571429em] font-medium transition-[width,min-height,font-size] duration-200 ease-out focus-within:ring-2 focus-within:ring-brand-primary/50 motion-reduce:transition-none dark:bg-[#1a1b1e]`}
-          >
-            <SearchSettingsTrigger
-              searchMode={searchMode}
-              onSelectSearchMode={onSelectSearchMode}
-              isSettingsOpen={isSettingsOpen}
-              onToggleSettings={() => {
-                if (!isSettingsOpen) filterInput.dismissSuggestions();
-                setIsSettingsOpen((open) => !open);
-              }}
-              settingsTriggerRef={settingsTriggerRef}
-              tempMode={tempMode}
-              settingsLabel={settingsLabel}
-              availableValues={availableValues}
-              closeSettings={closeSettings}
-            />
-            <SearchFilterChips
-              filterInput={filterInput}
-              chipCount={chipCount}
-              showChipsUi={showChipsUi}
-              chipCountLabel={chipCountLabel}
-            />
-            {/* The outer role=combobox owns the popup state; mirror it on the
-                real textbox too for AT that focuses the input directly. */}
-            {/* eslint-disable-next-line jsx-a11y/role-supports-aria-props */}
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder={t("omnibox.placeholder")}
-              aria-label={t("omnibox.placeholder")}
-              spellCheck={false}
-              autoComplete="off"
-              value={filterInput.inputText}
-              aria-autocomplete="list"
-              aria-haspopup="listbox"
-              aria-expanded={filterInput.popupOpen}
-              aria-controls={filterInput.listboxId}
-              aria-activedescendant={filterInput.activeDescendantId}
-              onCompositionStart={filterInput.handleCompositionStart}
-              onCompositionEnd={filterInput.handleCompositionEnd}
-              onKeyDown={filterInput.handleKeyDown}
-              onKeyUp={filterInput.handleKeyUp}
-              onFocus={filterInput.handleFocus}
-              onBlur={filterInput.handleBlur}
-              onSelect={filterInput.handleSelect}
-              onClick={filterInput.handleSelect}
-              onChange={filterInput.handleChange}
-              onScroll={filterInput.syncMirror}
-              className="search-filter-input relative z-[2] h-[1.428571em] min-w-0 flex-1 bg-transparent p-0 text-[1em] font-medium leading-[1.428571em] text-gray-900 outline-none placeholder:text-gray-400 dark:text-gray-100"
-            />
-            {filterInput.showErrors &&
-            filterInput.errors.length > 0 &&
-            filterInput.inputText !== "" ? (
-              <div
-                ref={filterMirrorRef}
-                aria-hidden="true"
-                data-testid="search-input-mirror"
-                className="search-filter-mirror pointer-events-none absolute z-[1] overflow-hidden whitespace-pre text-[1em] leading-[1.428571em] font-medium text-transparent select-none"
-                style={{ left: 0, top: 0, width: 0, height: 0 }}
-              >
-                {errorSegments.map((segment) =>
-                  segment.error ? (
-                    <span
-                      key={segment.key}
-                      className="filter-error-wavy underline decoration-wavy decoration-red-500 decoration-1 underline-offset-2"
-                    >
-                      {segment.text}
-                    </span>
-                  ) : (
-                    <span key={segment.key}>{segment.text}</span>
-                  ),
-                )}
-              </div>
-            ) : null}
-            {hasVisibleError && visibleErrorLines.length > 0 ? (
-              <div
-                role="alert"
-                aria-live="polite"
-                data-testid="search-filter-errors"
-                className="pointer-events-none relative z-[2] flex min-w-0 shrink flex-col items-end gap-[0.166667em] text-right text-[0.857143em] leading-[1.333333em] text-red-600 dark:text-red-400"
-              >
-                {visibleErrorLines.map((line) => (
-                  <div
-                    key={line.key}
-                    data-testid="search-filter-error"
-                    className="break-words"
-                  >
-                    {line.text}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={filterInput.clearSearch}
-                aria-label={t("common.clear_search")}
-                className="absolute right-[0.285714em] top-1/2 z-10 -translate-y-1/2 rounded-full p-[0.428571em] text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-              >
-                <X className="h-[1em] w-[1em]" />
-              </button>
-            )}
-            {filterInput.popupOpen ? (
-              <div className="pointer-events-none absolute top-full right-0 left-0 z-40 mt-1">
-                <FilterSuggestionList
-                  listboxId={filterInput.listboxId}
-                  label={t("filters.suggestions.list_label")}
-                  language={filterLanguage}
-                  suggestions={filterInput.suggestions}
-                  activeOptionIndex={filterInput.activeOptionIndex}
-                  optionId={filterInput.optionId}
-                  onSetActive={filterInput.setActiveOption}
-                  onAccept={filterInput.acceptSuggestion}
-                  testId="search-filter-suggestions"
-                />
-              </div>
-            ) : null}
-          </div>
+          <SearchField
+            filterFieldRef={filterFieldRef}
+            filterMirrorRef={filterMirrorRef}
+            searchInputRef={searchInputRef}
+            filterInput={filterInput}
+            filterLanguage={filterLanguage}
+            searchQuery={searchQuery}
+            searchMode={searchMode}
+            onSelectSearchMode={onSelectSearchMode}
+            isSettingsOpen={isSettingsOpen}
+            onToggleSettings={() => {
+              if (!isSettingsOpen) filterInput.dismissSuggestions();
+              setIsSettingsOpen((open) => !open);
+            }}
+            settingsTriggerRef={settingsTriggerRef}
+            tempMode={tempMode}
+            availableValues={availableValues}
+            closeSettings={closeSettings}
+          />
 
           {/* Sorting lives in the FileListHeader column row now — the old
               SortDropdown was removed app-wide (My Drive and the Recent full

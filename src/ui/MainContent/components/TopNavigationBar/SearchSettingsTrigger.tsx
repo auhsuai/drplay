@@ -29,6 +29,14 @@ export function SearchSettingsTrigger({
   availableValues,
   closeSettings,
 }: SearchSettingsTriggerProps) {
+  // Search settings gear (P4): replacing the old mode dropdown, the left
+  // gutter now shows a gear that opens the search settings panel (mode,
+  // advanced filters, display slot, filter reference). The trigger keeps the
+  // old ~28px footprint and z-10 gutter stacking (the "icon vanishes when the
+  // input gets focus/Ctrl+F" regression), and its accessible name/title always
+  // carries the CURRENT mode. A mode change (Ctrl+D or panel selection) briefly
+  // swaps the gear for that mode's icon before fading back. The decorative
+  // magnifier survives only for callers that do not wire the mode props.
   return (
     <>
       {searchMode !== undefined && onSelectSearchMode !== undefined ? (
