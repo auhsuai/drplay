@@ -20,6 +20,12 @@ pub(crate) const VO_DELAYED_FRAME_COUNT_PROPERTY: &str = "vo-delayed-frame-count
 pub(crate) const DISPLAY_SYNC_ACTIVE_PROPERTY: &str = "display-sync-active";
 pub(crate) const ESTIMATED_DISPLAY_FPS_PROPERTY: &str = "estimated-display-fps";
 pub(crate) const HWDEC_CURRENT_PROPERTY: &str = "hwdec-current";
+pub(crate) const AVSYNC_PROPERTY: &str = "avsync";
+pub(crate) const TOTAL_AVSYNC_CHANGE_PROPERTY: &str = "total-avsync-change";
+pub(crate) const AUDIO_DELAY_PROPERTY: &str = "audio-delay";
+pub(crate) const AUDIO_SPEED_CORRECTION_PROPERTY: &str = "audio-speed-correction";
+pub(crate) const VIDEO_SPEED_CORRECTION_PROPERTY: &str = "video-speed-correction";
+pub(crate) const VSYNC_RATIO_PROPERTY: &str = "vsync-ratio";
 
 /// Properties reported on every stats info line, in display order.
 pub(crate) const STATS_PROPERTIES: &[&str] = &[
@@ -30,6 +36,12 @@ pub(crate) const STATS_PROPERTIES: &[&str] = &[
     DISPLAY_SYNC_ACTIVE_PROPERTY,
     ESTIMATED_DISPLAY_FPS_PROPERTY,
     HWDEC_CURRENT_PROPERTY,
+    AVSYNC_PROPERTY,
+    TOTAL_AVSYNC_CHANGE_PROPERTY,
+    AUDIO_DELAY_PROPERTY,
+    AUDIO_SPEED_CORRECTION_PROPERTY,
+    VIDEO_SPEED_CORRECTION_PROPERTY,
+    VSYNC_RATIO_PROPERTY,
 ];
 
 pub(crate) type PropertyMap = BTreeMap<&'static str, Value>;
@@ -142,15 +154,9 @@ fn format_number(number: &serde_json::Number) -> String {
 
 fn format_f64(value: f64) -> String {
     let rounded = (value * 1000.0).round() / 1000.0;
-    let mut text = format!("{rounded:.3}");
-    while text.ends_with('0') {
-        text.pop();
-    }
-    if text.ends_with('.') {
-        text.pop();
-    }
-    if text == "-0" {
-        "0".to_string()
+    let text = format!("{rounded:.3}");
+    if text == "-0.000" {
+        "0.000".to_string()
     } else {
         text
     }
@@ -174,6 +180,12 @@ mod tests {
             ("display-sync-active", serde_json::json!(true)),
             ("estimated-display-fps", serde_json::json!(59.94)),
             ("hwdec-current", serde_json::json!("no")),
+            ("avsync", serde_json::json!(0.0)),
+            ("total-avsync-change", serde_json::json!(0.0)),
+            ("audio-delay", serde_json::json!(0.0)),
+            ("audio-speed-correction", serde_json::json!(1.0)),
+            ("video-speed-correction", serde_json::json!(1.0)),
+            ("vsync-ratio", serde_json::json!(1.0)),
         ]);
         let line = format_stats_line(&properties, false);
         for expected in [
@@ -183,8 +195,14 @@ mod tests {
             "mistimed-frame-count=0",
             "vo-delayed-frame-count=0",
             "display-sync-active=true",
-            "estimated-display-fps=59.94",
+            "estimated-display-fps=59.940",
             "hwdec-current=no",
+            "avsync=0.000",
+            "total-avsync-change=0.000",
+            "audio-delay=0.000",
+            "audio-speed-correction=1.000",
+            "video-speed-correction=1.000",
+            "vsync-ratio=1.000",
         ] {
             assert!(line.contains(expected), "line={line} expected {expected}");
         }
@@ -202,6 +220,11 @@ mod tests {
             ("hwdec-current", serde_json::json!("d3d11va")),
             ("mistimed-frame-count", Value::Null),
             ("vo-delayed-frame-count", serde_json::json!("")),
+            ("avsync", serde_json::json!(-0.0256)),
+            ("total-avsync-change", serde_json::json!(-0.004)),
+            ("audio-delay", serde_json::json!(-0.05)),
+            ("audio-speed-correction", serde_json::json!(1.0002)),
+            ("vsync-ratio", serde_json::json!(1.041666)),
         ]);
         let line = format_stats_line(&properties, false);
         for expected in [
@@ -210,11 +233,41 @@ mod tests {
             "mistimed-frame-count=n/a",
             "vo-delayed-frame-count=n/a",
             "display-sync-active=false",
-            "estimated-display-fps=60",
+            "estimated-display-fps=60.000",
             "hwdec-current=d3d11va",
+            "avsync=-0.026",
+            "total-avsync-change=-0.004",
+            "audio-delay=-0.050",
+            "audio-speed-correction=1.000",
+            "video-speed-correction=n/a",
+            "vsync-ratio=1.042",
         ] {
             assert!(line.contains(expected), "line={line} expected {expected}");
         }
+    }
+
+    #[test]
+    fn format_stats_line_signs_and_rounds_avsync_values_to_three_decimals() {
+        let properties = sample(vec![
+            ("avsync", serde_json::json!(0.01234)),
+            ("total-avsync-change", serde_json::json!(-0.0001)),
+            ("audio-delay", serde_json::json!(-0.0)),
+            ("audio-speed-correction", serde_json::json!(0.9996)),
+            ("video-speed-correction", serde_json::json!(1.0004)),
+            ("vsync-ratio", serde_json::json!(1.23456)),
+        ]);
+        let line = format_stats_line(&properties, false);
+        for expected in [
+            "avsync=0.012",
+            "total-avsync-change=0.000",
+            "audio-delay=0.000",
+            "audio-speed-correction=1.000",
+            "video-speed-correction=1.000",
+            "vsync-ratio=1.235",
+        ] {
+            assert!(line.contains(expected), "line={line} expected {expected}");
+        }
+        assert!(!line.contains("-0.000"), "negative zero must render as 0.000: {line}");
     }
 
     #[test]

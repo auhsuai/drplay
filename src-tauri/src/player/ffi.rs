@@ -161,8 +161,6 @@ pub(crate) struct Api {
     pub(crate) destroy: unsafe extern "C" fn(*mut MpvHandle),
     pub(crate) set_option_string:
         unsafe extern "C" fn(*mut MpvHandle, *const c_char, *const c_char) -> c_int,
-    pub(crate) set_property_string:
-        unsafe extern "C" fn(*mut MpvHandle, *const c_char, *const c_char) -> c_int,
     pub(crate) set_property:
         unsafe extern "C" fn(*mut MpvHandle, *const c_char, MpvFormat, *mut c_void) -> c_int,
     pub(crate) get_property:
@@ -229,10 +227,6 @@ impl Api {
             destroy: resolve!("mpv_terminate_destroy", unsafe extern "C" fn(*mut MpvHandle)),
             set_option_string: resolve!(
                 "mpv_set_option_string",
-                unsafe extern "C" fn(*mut MpvHandle, *const c_char, *const c_char) -> c_int
-            ),
-            set_property_string: resolve!(
-                "mpv_set_property_string",
                 unsafe extern "C" fn(*mut MpvHandle, *const c_char, *const c_char) -> c_int
             ),
             set_property: resolve!(

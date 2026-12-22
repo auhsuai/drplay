@@ -8,9 +8,9 @@ use serde_json::Value;
 
 use super::super::events;
 use super::super::ffi::{self, MpvEvent, MpvNode};
-use super::super::pacing::{self, PacingEvent, PacingPolicy};
+use super::super::pacing::{self, PacingPlan};
 use super::super::stats::{self, PropertyMap, StatsPoller};
-use super::lifecycle::{apply_pacing_commands, log_effective_pacing};
+use super::lifecycle::log_effective_pacing;
 use super::{Engine, EngineError, SendHandle, WireState, EVENT_WAIT_TIMEOUT_SECS};
 use crate::mpv::IpcMessage;
 
@@ -19,8 +19,8 @@ use crate::mpv::IpcMessage;
 /// refresh detector without a second thread or render-thread work.
 pub(super) struct PacingLoop {
     pub(super) engine: Weak<Engine>,
-    pub(super) policy: PacingPolicy,
     pub(super) last_hwnd: Option<usize>,
+    pub(super) last_detected_fps: Option<f64>,
     pub(super) last_probe_error: Option<String>,
     pub(super) next_poll: Instant,
 }
@@ -152,8 +152,9 @@ fn maybe_poll_stats(stats: &mut StatsLoop) {
 }
 
 /// Poll the monitor hosting the active presentation target every
-/// `PACING_POLL_INTERVAL`. Coalescing and change detection live in
-/// `PacingPolicy`; unchanged refreshes emit no commands and no log line.
+/// `PACING_POLL_INTERVAL` and log detected refresh changes at info. Effective
+/// sync is always audio-master, so refresh changes never rewrite mpv
+/// properties; unchanged refreshes emit no log line.
 fn maybe_poll_pacing(pacing: &mut Option<PacingLoop>) {
     let Some(pacing) = pacing.as_mut() else {
         return;
@@ -166,38 +167,43 @@ fn maybe_poll_pacing(pacing: &mut Option<PacingLoop>) {
     let Some(engine) = pacing.engine.upgrade() else {
         return;
     };
+    if !engine.is_alive() {
+        return;
+    }
     let Some(hwnd) = engine.current_target_hwnd() else {
-        let commands = pacing.policy.apply(PacingEvent::Unknown);
-        if !commands.is_empty() {
+        if pacing.last_hwnd.is_some()
+            || pacing.last_detected_fps.is_some()
+            || pacing.last_probe_error.is_some()
+        {
             log::info!(
-                "[player][pacing] module=player::pacing no active surface window handle; falling back to video-sync=audio"
+                "[player][pacing] module=player::pacing no active surface window handle; effective video-sync=audio display_fps=unavailable"
             );
-            apply_pacing_commands(&engine, &commands, &mut pacing.policy);
-            log_effective_pacing(&engine, &pacing.policy.plan(), None);
+            log_effective_pacing(&engine, &PacingPlan::for_refresh(None), None);
         }
         pacing.last_hwnd = None;
+        pacing.last_detected_fps = None;
         pacing.last_probe_error = None;
         return;
     };
     match pacing::detect_refresh_rate(hwnd) {
         Ok(fps) => {
-            pacing.last_probe_error = None;
-            let event = if pacing.last_hwnd == Some(hwnd) {
-                PacingEvent::RefreshChanged(Some(fps))
-            } else {
-                PacingEvent::MonitorMoved(Some(fps))
+            let first_for_hwnd = pacing.last_hwnd != Some(hwnd);
+            let refresh_changed = match pacing.last_detected_fps {
+                Some(previous) => (previous - fps).abs() > pacing::REFRESH_EPSILON_HZ,
+                None => true,
             };
-            let commands = pacing.policy.apply(event);
-            if !commands.is_empty() {
-                apply_pacing_commands(&engine, &commands, &mut pacing.policy);
-                log_effective_pacing(&engine, &pacing.policy.plan(), Some(fps));
+            pacing.last_probe_error = None;
+            if first_for_hwnd || refresh_changed {
+                log_effective_pacing(&engine, &PacingPlan::for_refresh(Some(fps)), Some(fps));
             }
             pacing.last_hwnd = Some(hwnd);
+            pacing.last_detected_fps = Some(fps);
         }
         Err(reason) => {
-            if pacing.last_probe_error.as_deref() != Some(reason.as_str()) {
+            let error_changed = pacing.last_probe_error.as_deref() != Some(reason.as_str());
+            if error_changed {
                 log::warn!(
-                    "[player][pacing] module=player::pacing hwnd={hwnd} refresh detection failed: {reason}; falling back to video-sync=audio"
+                    "[player][pacing] module=player::pacing hwnd={hwnd} refresh detection failed: {reason}; effective video-sync=audio display_fps=unavailable"
                 );
                 pacing.last_probe_error = Some(reason);
             } else {
@@ -205,17 +211,14 @@ fn maybe_poll_pacing(pacing: &mut Option<PacingLoop>) {
                     "[player][pacing] module=player::pacing hwnd={hwnd} refresh detection still failing: {reason}"
                 );
             }
-            let event = if pacing.last_hwnd == Some(hwnd) {
-                PacingEvent::RefreshChanged(None)
-            } else {
-                PacingEvent::MonitorMoved(None)
-            };
-            let commands = pacing.policy.apply(event);
-            if !commands.is_empty() {
-                apply_pacing_commands(&engine, &commands, &mut pacing.policy);
-                log_effective_pacing(&engine, &pacing.policy.plan(), None);
+            let state_changed = error_changed
+                || pacing.last_detected_fps.is_some()
+                || pacing.last_hwnd != Some(hwnd);
+            if state_changed {
+                log_effective_pacing(&engine, &PacingPlan::for_refresh(None), None);
             }
             pacing.last_hwnd = Some(hwnd);
+            pacing.last_detected_fps = None;
         }
     }
 }

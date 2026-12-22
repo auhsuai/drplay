@@ -40,10 +40,11 @@ pub(crate) const ENGINE_OPTIONS: &[(&str, &str)] = &[
     ("idle", "yes"),
     ("gapless-audio", "yes"),
     ("prefetch-playlist", "no"),
-    // Display-sync pacing: software-resample to the real monitor refresh
-    // (supplied at runtime via display-fps-override by player::pacing, no
-    // fixed rate), no GPU interpolation, natural pitch during tiny rate changes.
-    ("video-sync", super::pacing::VIDEO_SYNC_DISPLAY_RESAMPLE),
+    // Audio-master pacing: the custom async DirectComposition present cannot
+    // provide the vsync-blocked presentation display-* sync modes require, so
+    // audio timing drives A/V sync. No GPU interpolation; keep audio pitch
+    // natural (harmless/explicit when sync speed is 1.0).
+    ("video-sync", super::pacing::VIDEO_SYNC_AUDIO),
     ("interpolation", super::pacing::INTERPOLATION_DISABLED),
     ("audio-pitch-correction", super::pacing::AUDIO_PITCH_CORRECTION_ENABLED),
     // Only meaningful WITHOUT the stream cache: the mpv manual says that when
@@ -122,7 +123,7 @@ mod tests {
             ("idle", "yes"),
             ("gapless-audio", "yes"),
             ("prefetch-playlist", "no"),
-            ("video-sync", "display-resample"),
+            ("video-sync", "audio"),
             ("interpolation", "no"),
             ("audio-pitch-correction", "yes"),
             ("demuxer-readahead-secs", "30"),
@@ -179,7 +180,7 @@ mod tests {
                 "{forbidden} must be driven at runtime from the detected monitor refresh, not pinned in options"
             );
         }
-        assert_eq!(option("video-sync"), "display-resample");
+        assert_eq!(option("video-sync"), "audio");
         assert_eq!(option("interpolation"), "no");
         assert_eq!(option("audio-pitch-correction"), "yes");
         for name in ["video-sync", "interpolation", "audio-pitch-correction"] {

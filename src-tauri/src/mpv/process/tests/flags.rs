@@ -14,7 +14,7 @@ fn flags_match_the_chosen_engine_config() {
         "--idle=yes",
         "--gapless-audio=yes",
         "--prefetch-playlist=no",
-        "--video-sync=display-resample",
+        "--video-sync=audio",
         "--interpolation=no",
         "--audio-pitch-correction=yes",
         "--demuxer-readahead-secs=30",
@@ -43,7 +43,7 @@ fn flags_match_the_chosen_engine_config() {
 fn both_engines_receive_the_same_pacing_values() {
     let flags = mpv_flags(r"\\.\pipe\drplay-mpv-test", None, None);
     let expected = [
-        ("video-sync", "display-resample"),
+        ("video-sync", "audio"),
         ("interpolation", "no"),
         ("audio-pitch-correction", "yes"),
     ];

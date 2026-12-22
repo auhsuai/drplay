@@ -132,12 +132,12 @@ pub(crate) fn mpv_flags(
         format!("--input-ipc-server={pipe_name}"),
         "--gapless-audio=yes".to_string(),
         "--prefetch-playlist=no".to_string(),
-        // Display-sync pacing (same values as the libmpv engine options):
-        // resample audio to the real monitor refresh supplied at runtime via
-        // display-fps-override; no GPU interpolation; keep audio pitch natural.
+        // Audio-master pacing (same values as the libmpv engine options):
+        // display-* sync modes require vsync-blocked presentation, so audio
+        // timing drives sync; no GPU interpolation; keep audio pitch natural.
         format!(
             "--video-sync={}",
-            crate::player::pacing::VIDEO_SYNC_DISPLAY_RESAMPLE
+            crate::player::pacing::VIDEO_SYNC_AUDIO
         ),
         format!(
             "--interpolation={}",

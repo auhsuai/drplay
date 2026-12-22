@@ -12,9 +12,7 @@ use serde_json::Value;
 
 use super::super::ffi;
 use super::super::options;
-use super::super::pacing::{
-    self, EffectivePacing, PacingCommand, PacingEvent, PacingPlan, PacingPolicy,
-};
+use super::super::pacing::{self, EffectivePacing, PacingPlan};
 use super::super::render::{
     RenderHost, RenderSurface, RENDER_INITIAL_HEIGHT, RENDER_INITIAL_WIDTH, RENDER_READY_TIMEOUT,
 };
@@ -50,8 +48,8 @@ fn requested_log_level() -> String {
 }
 
 struct InitialPacing {
-    policy: PacingPolicy,
     last_hwnd: Option<usize>,
+    last_detected_fps: Option<f64>,
     last_probe_error: Option<String>,
 }
 
@@ -212,8 +210,8 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
         let pacing_loop = if hwnd.is_some() {
             Some(PacingLoop {
                 engine: Arc::downgrade(self),
-                policy: initial_pacing.policy,
                 last_hwnd: initial_pacing.last_hwnd,
+                last_detected_fps: initial_pacing.last_detected_fps,
                 last_probe_error: initial_pacing.last_probe_error,
                 next_poll: Instant::now() + pacing::PACING_POLL_INTERVAL,
             })
@@ -242,60 +240,29 @@ log::info!("[player] libmpv engine created (conn {})", engine.conn());
         Ok(())
     }
 
-    /// Initial pacing: detect the monitor refresh, apply the matching
-    /// `video-sync` / `display-fps-override` properties, verify the effective
-    /// mpv values and log them. Any failure falls back to `video-sync=audio`.
+    /// Initial pacing: detect the monitor refresh, verify the effective mpv
+    /// values (audio-master sync, no override written) and log them. The
+    /// detected rate is diagnostic only: refresh changes never rewrite mpv
+    /// properties.
     fn initialize_pacing(&self, hwnd: Option<usize>, options_failed: bool) -> InitialPacing {
         let (detected, probe_error) = probe_initial_refresh(hwnd);
-        let mut policy = PacingPolicy::new();
-        let initial_event = if options_failed {
-            PacingEvent::Unknown
-        } else {
-            match detected {
-                Some(fps) => PacingEvent::RefreshChanged(Some(fps)),
-                None => PacingEvent::Unknown,
-            }
-        };
-        let commands = policy.apply(initial_event);
-        let applied = apply_pacing_commands(self, &commands, &mut policy);
+        let plan = PacingPlan::for_refresh(detected);
         if options_failed {
             log::warn!(
-                "[player][pacing] module=player::pacing pacing options rejected at init; forcing video-sync=audio"
+                "[player][pacing] module=player::pacing pacing options rejected at init; effective mode stays video-sync=audio"
             );
-            let fallback = policy.force_audio_fallback();
-            apply_pacing_commands(self, &fallback, &mut policy);
-            if let Err(reason) = verify_pacing(self, &policy.plan(), detected) {
-                log::warn!(
-                    "[player][pacing] module=player::pacing fallback verification failed at init: {reason}"
-                );
-            }
-        } else if !applied {
-            if let Err(reason) = verify_pacing(self, &policy.plan(), detected) {
-                log::warn!(
-                    "[player][pacing] module=player::pacing fallback verification failed at init: {reason}"
-                );
-            }
-        } else {
-            match verify_pacing(self, &policy.plan(), detected) {
-                Ok(()) => {}
-                Err(reason) => {
-                    log::warn!(
-                        "[player][pacing] module=player::pacing verification failed at init: {reason}; falling back to video-sync=audio"
-                    );
-                    let fallback = policy.force_audio_fallback();
-                    apply_pacing_commands(self, &fallback, &mut policy);
-                    if let Err(fallback_reason) =
-                        verify_pacing(self, &policy.plan(), detected)
-                    {
-                        log::warn!(
-                            "[player][pacing] module=player::pacing fallback verification failed at init: {fallback_reason}"
-                        );
-                    }
-                }
-            }
         }
-        log_effective_pacing(self, &policy.plan(), detected);
-        InitialPacing { policy, last_hwnd: hwnd, last_probe_error: probe_error }
+        if let Err(reason) = verify_pacing(self, &plan, detected) {
+            log::warn!(
+                "[player][pacing] module=player::pacing effective pacing verification failed at init: {reason}"
+            );
+        }
+        log_effective_pacing(self, &plan, detected);
+        InitialPacing {
+            last_hwnd: hwnd,
+            last_detected_fps: detected,
+            last_probe_error: probe_error,
+        }
     }
 
     /// Query the effective pacing values from mpv for verification and logging.
@@ -523,47 +490,12 @@ fn verify_pacing(
             pacing::AUDIO_PITCH_CORRECTION_ENABLED
         ));
     }
-    match (plan.override_fps, effective.override_fps) {
-        (Some(expected), Some(actual))
-            if (expected - actual).abs() <= pacing::REFRESH_EPSILON_HZ => {}
-        (None, None) => {}
-        (expected, actual) => {
-            return Err(format!(
-                "effective display-fps-override={actual:?} expected {expected:?}"
-            ));
-        }
+    if let Some(actual) = effective.override_fps {
+        return Err(format!(
+            "effective display-fps-override={actual} expected none"
+        ));
     }
     Ok(())
-}
-
-/// Apply pacing commands; a failed set falls back to `video-sync=audio`
-/// without failing the engine. Returns false when a command failed.
-pub(super) fn apply_pacing_commands(
-    engine: &Engine,
-    commands: &[PacingCommand],
-    policy: &mut PacingPolicy,
-) -> bool {
-    for command in commands {
-        let (name, value) = command.name_value();
-        if let Err(error) = engine.set_property_string(name, value) {
-            log::warn!(
-                "[player][pacing] module=player::pacing set_property {name}={value} failed: {error}; falling back to video-sync=audio"
-            );
-            let fallback = policy.force_audio_fallback();
-            for fallback_command in &fallback {
-                let (fallback_name, fallback_value) = fallback_command.name_value();
-                if let Err(fallback_error) =
-                    engine.set_property_string(fallback_name, fallback_value)
-                {
-                    log::warn!(
-                        "[player][pacing] module=player::pacing fallback set_property {fallback_name}={fallback_value} failed: {fallback_error}"
-                    );
-                }
-            }
-            return false;
-        }
-    }
-    true
 }
 
 pub(super) fn log_effective_pacing(

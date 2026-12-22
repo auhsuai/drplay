@@ -1,10 +1,14 @@
 //! Playback pacing policy for the in-process libmpv engine.
 //!
-//! Display-synchronized playback resamples audio to the real refresh rate of
-//! the monitor hosting the video surface. The rate is measured at runtime by
-//! the platform layer (Win32 DisplayConfig/EnumDisplaySettings); there is no
-//! fixed fallback rate. When no valid rate is available the policy falls back
-//! to `video-sync=audio` and clears `display-fps-override`.
+//! DrPlay presents through its own asynchronous DirectComposition pipeline,
+//! which cannot provide the vsync-blocked presentation mpv's `display-*`
+//! sync modes require. Playback therefore uses audio-master sync
+//! (`video-sync=audio`): audio timing drives A/V sync and video frames are
+//! presented as mpv produces them. The monitor refresh rate is still detected
+//! at runtime (Win32 DisplayConfig, preferring the target mode's vSyncFreq
+//! rational; EnumDisplaySettings is a last-resort whole-Hz fallback) and
+//! logged at info for diagnosis. There is no fixed fallback rate and
+//! `display-fps-override` is never written.
 
 use std::time::Duration;
 
@@ -16,14 +20,13 @@ pub(crate) const AUDIO_PITCH_PROPERTY: &str = "audio-pitch-correction";
 pub(crate) const DISPLAY_FPS_OVERRIDE_PROPERTY: &str = "display-fps-override";
 pub(crate) const DISPLAY_FPS_PROPERTY: &str = "display-fps";
 
-pub(crate) const VIDEO_SYNC_DISPLAY_RESAMPLE: &str = "display-resample";
 pub(crate) const VIDEO_SYNC_AUDIO: &str = "audio";
 pub(crate) const INTERPOLATION_DISABLED: &str = "no";
 pub(crate) const AUDIO_PITCH_CORRECTION_ENABLED: &str = "yes";
 
 /// The pacing options shared by the libmpv engine and the legacy sidecar.
 pub(crate) const PACING_ENGINE_OPTIONS: &[(&str, &str)] = &[
-    (VIDEO_SYNC_PROPERTY, VIDEO_SYNC_DISPLAY_RESAMPLE),
+    (VIDEO_SYNC_PROPERTY, VIDEO_SYNC_AUDIO),
     (INTERPOLATION_PROPERTY, INTERPOLATION_DISABLED),
     (AUDIO_PITCH_PROPERTY, AUDIO_PITCH_CORRECTION_ENABLED),
 ];
@@ -36,25 +39,17 @@ pub(crate) const REFRESH_EPSILON_HZ: f64 = 0.01;
 /// timeout, so a refresh change lands within the 1-2s window).
 pub(crate) const PACING_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Value written to `display-fps-override` to clear an override: mpv treats
-/// `<= 0` as "use the automatically detected display rate".
-pub(crate) const OVERRIDE_CLEAR_VALUE: &str = "0";
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct PacingPlan {
     pub(crate) video_sync: &'static str,
-    pub(crate) override_fps: Option<f64>,
 }
 
 impl PacingPlan {
-    pub(crate) fn for_refresh(raw: Option<f64>) -> Self {
-        match raw.filter(|fps| is_valid_refresh(Some(*fps))) {
-            Some(fps) => Self {
-                video_sync: VIDEO_SYNC_DISPLAY_RESAMPLE,
-                override_fps: Some(fps),
-            },
-            None => Self { video_sync: VIDEO_SYNC_AUDIO, override_fps: None },
-        }
+    /// Every refresh rate (or none) uses audio-master sync: display-* sync
+    /// modes require vsync-blocked presentation that the async DComp present
+    /// cannot supply, and driving mpv's display clock from it caused audio lag.
+    pub(crate) fn for_refresh(_raw: Option<f64>) -> Self {
+        Self { video_sync: VIDEO_SYNC_AUDIO }
     }
 }
 
@@ -62,97 +57,30 @@ fn is_valid_refresh(raw: Option<f64>) -> bool {
     raw.is_some_and(|fps| fps.is_finite() && fps > 0.0)
 }
 
-fn override_matches(current: Option<f64>, target: Option<f64>) -> bool {
-    match (current, target) {
-        (Some(current), Some(target)) => (current - target).abs() <= REFRESH_EPSILON_HZ,
-        (None, None) => true,
-        _ => false,
+/// Convert a Win32 DISPLAYCONFIG_RATIONAL refresh rate; zero denominators and
+/// zero/non-finite rates are rejected instead of falling back to a default.
+pub(crate) fn refresh_rate_from_rational(numerator: u32, denominator: u32) -> Option<f64> {
+    if denominator == 0 {
+        return None;
     }
+    let fps = f64::from(numerator) / f64::from(denominator);
+    is_valid_refresh(Some(fps)).then_some(fps)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[allow(dead_code)] // full reducer event vocabulary; the poller emits a subset today
-pub(crate) enum PacingEvent {
-    MonitorMoved(Option<f64>),
-    FullscreenChanged(Option<f64>),
-    RefreshChanged(Option<f64>),
-    Unknown,
-}
-
-impl PacingEvent {
-    fn refresh(self) -> Option<f64> {
-        match self {
-            PacingEvent::MonitorMoved(raw)
-            | PacingEvent::FullscreenChanged(raw)
-            | PacingEvent::RefreshChanged(raw) => raw,
-            PacingEvent::Unknown => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum PacingCommand {
-    SetProperty { name: &'static str, value: String },
-}
-
-impl PacingCommand {
-    pub(crate) fn name_value(&self) -> (&'static str, &str) {
-        match self {
-            PacingCommand::SetProperty { name, value } => (*name, value.as_str()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PacingPolicy {
-    plan: PacingPlan,
-}
-
-impl PacingPolicy {
-    pub(crate) fn new() -> Self {
-        Self {
-            plan: PacingPlan {
-                video_sync: VIDEO_SYNC_DISPLAY_RESAMPLE,
-                override_fps: None,
-            },
-        }
-    }
-
-    pub(crate) fn plan(&self) -> PacingPlan {
-        self.plan
-    }
-
-    pub(crate) fn apply(&mut self, event: PacingEvent) -> Vec<PacingCommand> {
-        let target = PacingPlan::for_refresh(event.refresh());
-        self.transition_to(target)
-    }
-
-    pub(crate) fn force_audio_fallback(&mut self) -> Vec<PacingCommand> {
-        self.transition_to(PacingPlan::for_refresh(None))
-    }
-
-    fn transition_to(&mut self, target: PacingPlan) -> Vec<PacingCommand> {
-        let mut commands = Vec::new();
-        if target.video_sync != self.plan.video_sync {
-            commands.push(PacingCommand::SetProperty {
-                name: VIDEO_SYNC_PROPERTY,
-                value: target.video_sync.to_string(),
-            });
-            self.plan.video_sync = target.video_sync;
-        }
-        if !override_matches(self.plan.override_fps, target.override_fps) {
-            let value = match target.override_fps {
-                Some(fps) => format_refresh_override(fps),
-                None => OVERRIDE_CLEAR_VALUE.to_string(),
-            };
-            commands.push(PacingCommand::SetProperty {
-                name: DISPLAY_FPS_OVERRIDE_PROPERTY,
-                value,
-            });
-            self.plan.override_fps = target.override_fps;
-        }
-        commands
-    }
+/// Prefer the target mode's `vSyncFreq` rational when valid (mpv's
+/// win32/displayconfig.c does this; path `refreshRate` can be stale/rounded),
+/// falling back to the path `refreshRate` rational.
+pub(crate) fn select_refresh_rate(
+    mode_vsync: Option<(u32, u32)>,
+    path_refresh: Option<(u32, u32)>,
+) -> Option<f64> {
+    mode_vsync
+        .and_then(|(numerator, denominator)| refresh_rate_from_rational(numerator, denominator))
+        .or_else(|| {
+            path_refresh.and_then(|(numerator, denominator)| {
+                refresh_rate_from_rational(numerator, denominator)
+            })
+        })
 }
 
 pub(crate) fn format_refresh_override(fps: f64) -> String {
@@ -198,7 +126,7 @@ impl EffectivePacing {
             audio_pitch_correction: AUDIO_PITCH_CORRECTION_ENABLED.to_string(),
             display_fps,
             mpv_display_fps: None,
-            override_fps: plan.override_fps,
+            override_fps: None,
         }
     }
 
@@ -236,8 +164,8 @@ fn detect_refresh_from_display_config(device_name: &str) -> Result<f64, String> 
     use windows::Win32::Devices::Display::{
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
         DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
-        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME,
-        QDC_ONLY_ACTIVE_PATHS,
+        DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_MODE_INFO_TYPE_TARGET, DISPLAYCONFIG_PATH_INFO,
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
     };
     use windows::Win32::Foundation::ERROR_SUCCESS;
     use windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_ACTIVE;
@@ -296,20 +224,32 @@ fn detect_refresh_from_display_config(device_name: &str) -> Result<f64, String> 
         if !path_device.eq_ignore_ascii_case(device_name) {
             continue;
         }
-        let refresh = path.targetInfo.refreshRate;
-        if refresh.Denominator == 0 {
+        let path_refresh = (
+            path.targetInfo.refreshRate.Numerator,
+            path.targetInfo.refreshRate.Denominator,
+        );
+        let mode_vsync = {
+            // SAFETY: modeInfoIdx is a plain union field of the queried path.
+            let mode_index = unsafe { path.targetInfo.Anonymous.modeInfoIdx } as usize;
+            modes.get(mode_index).and_then(|mode| {
+                if mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET {
+                    return None;
+                }
+                // SAFETY: infoType == TARGET means targetMode is the active union member.
+                let vsync = unsafe { mode.Anonymous.targetMode.targetVideoSignalInfo.vSyncFreq };
+                Some((vsync.Numerator, vsync.Denominator))
+            })
+        };
+        let Some(fps) = select_refresh_rate(mode_vsync, Some(path_refresh)) else {
             log::debug!(
-                "[player][pacing] module=player::pacing DisplayConfig path for {device_name} has a zero denominator; skipping"
+                "[player][pacing] module=player::pacing DisplayConfig path for {device_name} has no valid refresh rate (mode={mode_vsync:?}, path={path_refresh:?}); skipping"
             );
             continue;
-        }
-        let fps = f64::from(refresh.Numerator) / f64::from(refresh.Denominator);
-        if is_valid_refresh(Some(fps)) {
-            found = Some(match found {
-                Some(current) => current.min(fps),
-                None => fps,
-            });
-        }
+        };
+        found = Some(match found {
+            Some(current) => current.min(fps),
+            None => fps,
+        });
     }
     match found {
         Some(fps) => Ok(fps),
@@ -335,7 +275,9 @@ fn detect_refresh_from_current_mode(device_name_wide: &[u16]) -> Result<f64, Str
         return Err(format!("EnumDisplaySettingsW failed (win32 error {})", error.0));
     }
     let hz = f64::from(devmode.dmDisplayFrequency);
-    // Per Windows docs, 0 or 1 represent the hardware default, not a measured mode.
+    // Last-resort fallback: dmDisplayFrequency is whole Hz (fractional modes
+    // like 59.94 round to 60). Per Windows docs, 0 or 1 represent the hardware
+    // default, not a measured mode.
     if !is_valid_refresh(Some(hz)) || hz <= 1.0 {
         return Err(format!("EnumDisplaySettingsW reported non-current refresh rate {hz} Hz"));
     }
@@ -380,13 +322,17 @@ pub(crate) fn detect_refresh_rate(hwnd: usize) -> Result<f64, String> {
 
     match detect_refresh_from_display_config(&device_name) {
         Ok(fps) => Ok(fps),
-        Err(display_config_error) => match detect_refresh_from_current_mode(&monitor_info.szDevice)
-        {
-            Ok(fps) => Ok(fps),
-            Err(mode_error) => Err(format!(
-                "display refresh detection failed for {device_name} (hwnd {hwnd}): display config: {display_config_error}; current mode: {mode_error}"
-            )),
-        },
+        Err(display_config_error) => {
+            log::debug!(
+                "[player][pacing] module=player::pacing DisplayConfig failed for {device_name}: {display_config_error}; falling back to EnumDisplaySettingsW (whole-Hz)"
+            );
+            match detect_refresh_from_current_mode(&monitor_info.szDevice) {
+                Ok(fps) => Ok(fps),
+                Err(mode_error) => Err(format!(
+                    "display refresh detection failed for {device_name} (hwnd {hwnd}): display config: {display_config_error}; current mode: {mode_error}"
+                )),
+            }
+        }
     }
 }
 
@@ -400,40 +346,60 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn set(name: &'static str, value: &str) -> PacingCommand {
-        PacingCommand::SetProperty { name, value: value.to_string() }
-    }
+    const REPRESENTATIVE_REFRESH_RATES: &[(f64, &str)] = &[
+        (60.0, "60"),
+        (59.94, "59.94"),
+        (75.0, "75"),
+        (120.0, "120"),
+        (144.0, "144"),
+        (165.0, "165"),
+        (240.0, "240"),
+        (59.94005994005994, "59.94"),
+        (119.88, "119.88"),
+    ];
 
     #[test]
-    fn valid_refresh_rates_select_display_resample_with_override() {
-        for (fps, expected) in [
-            (60.0, "60"),
-            (59.94, "59.94"),
-            (75.0, "75"),
-            (120.0, "120"),
-            (144.0, "144"),
-            (165.0, "165"),
-            (240.0, "240"),
-            (59.94005994005994, "59.94"),
-            (119.88, "119.88"),
-        ] {
-            let plan = PacingPlan::for_refresh(Some(fps));
-            assert_eq!(plan.video_sync, VIDEO_SYNC_DISPLAY_RESAMPLE, "fps={fps}");
-            assert_eq!(plan.override_fps, Some(fps), "fps={fps}");
-
-            let mut policy = PacingPolicy::new();
-            let commands = policy.apply(PacingEvent::RefreshChanged(Some(fps)));
-            assert_eq!(
-                commands,
-                vec![set(DISPLAY_FPS_OVERRIDE_PROPERTY, expected)],
-                "fps={fps}"
+    fn pacing_engine_options_are_audio_master_without_override() {
+        assert_eq!(
+            PACING_ENGINE_OPTIONS,
+            &[
+                (VIDEO_SYNC_PROPERTY, VIDEO_SYNC_AUDIO),
+                (INTERPOLATION_PROPERTY, INTERPOLATION_DISABLED),
+                (AUDIO_PITCH_PROPERTY, AUDIO_PITCH_CORRECTION_ENABLED),
+            ]
+        );
+        for forbidden in ["display-fps", "display-fps-override"] {
+            assert!(
+                !PACING_ENGINE_OPTIONS.iter().any(|(name, _)| *name == forbidden),
+                "{forbidden} must never be pinned in engine options"
             );
-            assert_eq!(policy.plan(), plan, "fps={fps}");
         }
     }
 
     #[test]
-    fn unavailable_or_invalid_refresh_falls_back_to_audio_without_override() {
+    fn every_refresh_rate_selects_audio_sync_with_accurate_display_log() {
+        for &(fps, expected_display) in REPRESENTATIVE_REFRESH_RATES {
+            let plan = PacingPlan::for_refresh(Some(fps));
+            assert_eq!(plan.video_sync, VIDEO_SYNC_AUDIO, "fps={fps}");
+            let line = EffectivePacing::from_plan(&plan, Some(fps)).log_line();
+            for expected in [
+                "module=player::pacing",
+                "video-sync=audio",
+                "interpolation=no",
+                "audio-pitch-correction=yes",
+                &format!("display_fps={expected_display}"),
+                "override=none",
+            ] {
+                assert!(
+                    line.contains(expected),
+                    "fps={fps} line={line} expected {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unavailable_or_invalid_refresh_keeps_audio_without_default_rate() {
         for raw in [
             None,
             Some(0.0),
@@ -444,111 +410,24 @@ mod tests {
         ] {
             let plan = PacingPlan::for_refresh(raw);
             assert_eq!(plan.video_sync, VIDEO_SYNC_AUDIO, "raw={raw:?}");
-            assert_eq!(plan.override_fps, None, "raw={raw:?}");
-
-            let mut policy = PacingPolicy::new();
-            let commands = policy.apply(PacingEvent::RefreshChanged(raw));
-            assert_eq!(
-                commands,
-                vec![set(VIDEO_SYNC_PROPERTY, VIDEO_SYNC_AUDIO)],
-                "raw={raw:?}"
+            let line = EffectivePacing::from_plan(&plan, None).log_line();
+            assert!(line.contains("video-sync=audio"), "raw={raw:?} line={line}");
+            assert!(
+                line.contains("display_fps=unavailable"),
+                "raw={raw:?} line={line}"
             );
+            assert!(line.contains("override=none"), "raw={raw:?} line={line}");
+            for forbidden in ["display_fps=60", "override=60", "override=59"] {
+                assert!(
+                    !line.contains(forbidden),
+                    "raw={raw:?} line={line} must not contain {forbidden}"
+                );
+            }
         }
-    }
-
-    #[test]
-    fn monitor_move_and_fullscreen_events_use_their_refresh_payload() {
-        for event in [
-            PacingEvent::MonitorMoved(Some(75.0)),
-            PacingEvent::FullscreenChanged(Some(75.0)),
-        ] {
-            let mut policy = PacingPolicy::new();
-            let commands = policy.apply(event);
-            assert_eq!(commands, vec![set(DISPLAY_FPS_OVERRIDE_PROPERTY, "75")]);
-            assert_eq!(policy.plan().video_sync, VIDEO_SYNC_DISPLAY_RESAMPLE);
-            assert_eq!(policy.plan().override_fps, Some(75.0));
-        }
-    }
-
-    #[test]
-    fn duplicate_or_epsilon_close_refresh_emits_nothing() {
-        let mut policy = PacingPolicy::new();
-        assert_eq!(
-            policy.apply(PacingEvent::RefreshChanged(Some(60.0))),
-            vec![set(DISPLAY_FPS_OVERRIDE_PROPERTY, "60")]
-        );
-        assert!(policy.apply(PacingEvent::RefreshChanged(Some(60.0))).is_empty());
-        assert!(policy.apply(PacingEvent::RefreshChanged(Some(60.004))).is_empty());
-        assert!(policy.apply(PacingEvent::MonitorMoved(Some(60.009))).is_empty());
-        assert_eq!(
-            policy.plan().override_fps,
-            Some(60.0),
-            "coalesced duplicate keeps the applied value"
-        );
-    }
-
-    #[test]
-    fn refresh_change_emits_exactly_one_update() {
-        let mut policy = PacingPolicy::new();
-        assert_eq!(
-            policy.apply(PacingEvent::RefreshChanged(Some(60.0))),
-            vec![set(DISPLAY_FPS_OVERRIDE_PROPERTY, "60")]
-        );
-        assert_eq!(
-            policy.apply(PacingEvent::RefreshChanged(Some(144.0))),
-            vec![set(DISPLAY_FPS_OVERRIDE_PROPERTY, "144")]
-        );
-        assert_eq!(policy.plan().override_fps, Some(144.0));
-        assert_eq!(policy.plan().video_sync, VIDEO_SYNC_DISPLAY_RESAMPLE);
-    }
-
-    #[test]
-    fn unknown_after_known_clears_override_and_sets_audio() {
-        let mut policy = PacingPolicy::new();
-        assert_eq!(
-            policy.apply(PacingEvent::RefreshChanged(Some(60.0))),
-            vec![set(DISPLAY_FPS_OVERRIDE_PROPERTY, "60")]
-        );
-        assert_eq!(
-            policy.apply(PacingEvent::Unknown),
-            vec![
-                set(VIDEO_SYNC_PROPERTY, VIDEO_SYNC_AUDIO),
-                set(DISPLAY_FPS_OVERRIDE_PROPERTY, "0"),
-            ]
-        );
-        assert_eq!(policy.plan().video_sync, VIDEO_SYNC_AUDIO);
-        assert_eq!(policy.plan().override_fps, None);
-        assert!(
-            policy.apply(PacingEvent::Unknown).is_empty(),
-            "repeated unknown emits nothing"
-        );
-        assert_eq!(
-            policy.apply(PacingEvent::RefreshChanged(Some(120.0))),
-            vec![
-                set(VIDEO_SYNC_PROPERTY, VIDEO_SYNC_DISPLAY_RESAMPLE),
-                set(DISPLAY_FPS_OVERRIDE_PROPERTY, "120"),
-            ]
-        );
-    }
-
-    #[test]
-    fn vrr_reported_refresh_is_used_as_is() {
-        let mut policy = PacingPolicy::new();
-        assert_eq!(
-            policy.apply(PacingEvent::RefreshChanged(Some(165.0))),
-            vec![set(DISPLAY_FPS_OVERRIDE_PROPERTY, "165")]
-        );
-        assert_eq!(policy.plan().override_fps, Some(165.0));
-        assert_eq!(policy.plan().video_sync, VIDEO_SYNC_DISPLAY_RESAMPLE);
     }
 
     #[test]
     fn no_hardcoded_default_refresh_rate_is_assumed() {
-        for raw in [None, Some(0.0), Some(f64::NAN), Some(-120.0)] {
-            let plan = PacingPlan::for_refresh(raw);
-            assert_ne!(plan.override_fps, Some(60.0), "raw={raw:?}");
-            assert_eq!(plan.video_sync, VIDEO_SYNC_AUDIO, "raw={raw:?}");
-        }
         let source = include_str!("pacing.rs");
         let production = source.split("#[cfg(test)]").next().expect("test module marker");
         for forbidden in ["60.0", "60.0f64", "\"60\"", "= 60", "60Hz"] {
@@ -557,25 +436,6 @@ mod tests {
                 "production pacing code must not hardcode {forbidden}"
             );
         }
-    }
-
-    #[test]
-    fn forced_audio_fallback_clears_override_and_is_idempotent() {
-        let mut policy = PacingPolicy::new();
-        assert_eq!(
-            policy.apply(PacingEvent::RefreshChanged(Some(144.0))),
-            vec![set(DISPLAY_FPS_OVERRIDE_PROPERTY, "144")]
-        );
-        assert_eq!(
-            policy.force_audio_fallback(),
-            vec![
-                set(VIDEO_SYNC_PROPERTY, VIDEO_SYNC_AUDIO),
-                set(DISPLAY_FPS_OVERRIDE_PROPERTY, "0"),
-            ]
-        );
-        assert_eq!(policy.plan().video_sync, VIDEO_SYNC_AUDIO);
-        assert_eq!(policy.plan().override_fps, None);
-        assert!(policy.force_audio_fallback().is_empty());
     }
 
     #[test]
@@ -591,21 +451,22 @@ mod tests {
     #[test]
     fn effective_pacing_log_line_carries_all_effective_values() {
         let effective = EffectivePacing {
-            video_sync: "display-resample".to_string(),
+            video_sync: "audio".to_string(),
             interpolation: "no".to_string(),
             audio_pitch_correction: "yes".to_string(),
             display_fps: Some(59.94),
             mpv_display_fps: None,
-            override_fps: Some(59.94),
+            override_fps: None,
         };
         let line = effective.log_line();
         for expected in [
             "module=player::pacing",
-            "video-sync=display-resample",
+            "video-sync=audio",
             "interpolation=no",
             "audio-pitch-correction=yes",
             "display_fps=59.94",
-            "override=59.94",
+            "mpv_display_fps=unavailable",
+            "override=none",
         ] {
             assert!(line.contains(expected), "line={line} expected {expected}");
         }
@@ -624,11 +485,84 @@ mod tests {
     }
 
     #[test]
+    fn refresh_selection_prefers_mode_vsync_over_path_rate() {
+        for (mode, path, expected) in [
+            (Some((60000, 1001)), Some((60, 1)), 60000.0 / 1001.0),
+            (Some((120, 1)), Some((60, 1)), 120.0),
+            (Some((75, 1)), Some((60, 1)), 75.0),
+            (Some((144, 1)), Some((60, 1)), 144.0),
+            (Some((165, 1)), Some((60, 1)), 165.0),
+            (Some((240, 1)), Some((60, 1)), 240.0),
+            (Some((60000, 1001)), None, 60000.0 / 1001.0),
+        ] {
+            match select_refresh_rate(mode, path) {
+                Some(fps) => assert!(
+                    (fps - expected).abs() < 0.000_001,
+                    "mode={mode:?} path={path:?} fps={fps} expected={expected}"
+                ),
+                None => panic!("mode={mode:?} path={path:?} must select {expected}"),
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_selection_falls_back_to_path_when_mode_invalid() {
+        for (mode, path, expected) in [
+            (Some((0, 0)), Some((60000, 1001)), 60000.0 / 1001.0),
+            (Some((60000, 0)), Some((60000, 1001)), 60000.0 / 1001.0),
+            (Some((0, 1)), Some((120, 1)), 120.0),
+            (None, Some((144, 1)), 144.0),
+            (None, Some((75, 1)), 75.0),
+        ] {
+            match select_refresh_rate(mode, path) {
+                Some(fps) => assert!(
+                    (fps - expected).abs() < 0.000_001,
+                    "mode={mode:?} path={path:?} fps={fps} expected={expected}"
+                ),
+                None => panic!("mode={mode:?} path={path:?} must fall back to {expected}"),
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_selection_rejects_zero_and_invalid_rationals() {
+        for (mode, path) in [
+            (None, None),
+            (Some((0, 0)), Some((0, 0))),
+            (Some((60, 0)), Some((60, 0))),
+            (Some((0, 1)), Some((0, 1001))),
+            (Some((60000, 0)), Some((0, 0))),
+        ] {
+            assert_eq!(
+                select_refresh_rate(mode, path),
+                None,
+                "mode={mode:?} path={path:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn refresh_rational_formats_expected_rates() {
+        for (numerator, denominator, expected) in [
+            (60, 1, 60.0),
+            (60000, 1001, 59.94005994005994),
+            (75, 1, 75.0),
+            (120, 1, 120.0),
+            (144, 1, 144.0),
+            (165, 1, 165.0),
+            (240, 1, 240.0),
+        ] {
+            let fps = refresh_rate_from_rational(numerator, denominator)
+                .unwrap_or_else(|| panic!("{numerator}/{denominator} must be valid"));
+            assert!((fps - expected).abs() < 0.000_001, "fps={fps} expected={expected}");
+        }
+        assert_eq!(refresh_rate_from_rational(60, 0), None, "zero denominator");
+        assert_eq!(refresh_rate_from_rational(0, 1), None, "zero refresh");
+    }
+
+    #[test]
     fn mpv_choice_normalization_accepts_strings_and_flags() {
-        assert_eq!(
-            normalize_mpv_choice(&json!("display-resample")).as_deref(),
-            Some("display-resample")
-        );
+        assert_eq!(normalize_mpv_choice(&json!("audio")).as_deref(), Some("audio"));
         assert_eq!(normalize_mpv_choice(&json!(false)).as_deref(), Some("no"));
         assert_eq!(normalize_mpv_choice(&json!(true)).as_deref(), Some("yes"));
         assert_eq!(normalize_mpv_choice(&json!(null)), None);
