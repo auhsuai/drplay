@@ -1,38 +1,41 @@
 import React, { useCallback, useEffect, useRef } from "react";
-import type { Track } from "../../../types";
+import type { Track } from "../../../../types";
 import { useTranslation } from "react-i18next";
-import { VIRTUAL_ROOT_ID, type TabKey } from "../../../utils/driveConstants";
-import { clearPrefetchedStreams } from "../../../utils/streamPrefetcher";
-import { resetSourceFilter } from "../utils/mainContentSelection";
-import type { VirtualizedSongListHandle } from "../components/VirtualizedSongList";
-import { useDriveExplorer } from "../../../hooks/useDriveExplorer";
-import { useBulkDownload } from "../../../hooks/useBulkDownload";
-import { useDriveRootSelector } from "../../../hooks/useDriveRootSelector";
-import { useOmnibox } from "../../../hooks/useOmnibox";
-import { useDriveStore } from "../../../store/driveStore";
-import { useSkeletonRows } from "../hooks/useSkeletonRows";
-import { useHighlightScroll } from "../hooks/useHighlightScroll";
-import { useMainContentKeyboard } from "../hooks/useMainContentKeyboard";
-import { useLibraryCommandBridge } from "../hooks/useLibraryCommandBridge";
-import { hasBlockingOverlay } from "../hooks/keyboardOverlayGuard";
-import { useCurrentFolderPermissions } from "../../../hooks/useCurrentFolderPermissions";
-import { useTelegramRootScan } from "../../../hooks/useTelegramRootScan";
-import { canApplySelectionAction } from "../../../utils/rootPermissions";
+import { VIRTUAL_ROOT_ID, type TabKey } from "../../../../utils/driveConstants";
+import { clearPrefetchedStreams } from "../../../../utils/streamPrefetcher";
+import { resetSourceFilter } from "../../utils/mainContentSelection";
+import type { VirtualizedSongListHandle } from "../../components/VirtualizedSongList";
+import { useDriveExplorer } from "../../../../hooks/useDriveExplorer";
+import { useBulkDownload } from "../../../../hooks/useBulkDownload";
+import { useDriveRootSelector } from "../../../../hooks/useDriveRootSelector";
+import { useOmnibox } from "../../../../hooks/useOmnibox";
+import { useDriveStore } from "../../../../store/driveStore";
+import { useSkeletonRows } from "../../hooks/useSkeletonRows";
+import { useHighlightScroll } from "../../hooks/useHighlightScroll";
+import { useMainContentKeyboard } from "../../hooks/useMainContentKeyboard";
+import { useLibraryCommandBridge } from "../../hooks/useLibraryCommandBridge";
+import { hasBlockingOverlay } from "../../hooks/keyboardOverlayGuard";
+import { useCurrentFolderPermissions } from "../../../../hooks/useCurrentFolderPermissions";
+import { useTelegramRootScan } from "../../../../hooks/useTelegramRootScan";
+import { canApplySelectionAction } from "../../../../utils/rootPermissions";
 import {
   rootSource,
   type RootFolder,
   type RootSource,
-} from "../../../utils/rootFolders";
-import { useAuthStore } from "../../../store/authStore";
-import { isTelegramTrack } from "../../../utils/telegram";
-import { telegramCopyInputForTrack } from "../../../utils/telegramLinks";
-import { enqueueTelegramCopyTracks } from "../../../utils/telegramCopyEnqueue";
-import { appendTracksToQueue } from "../../../store/queueOps";
-import { addTracksToPlaylist } from "../../../utils/playlistBulkAdd";
-import { requestUploadPanel } from "../../../utils/uploadPanelRequest";
-import { captureError } from "../../../utils/errorLog";
-import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
-import { DEBUG_EVENTS, onDebugEvent } from "../../debug/debugEvents";
+} from "../../../../utils/rootFolders";
+import { useAuthStore } from "../../../../store/authStore";
+import { isTelegramTrack } from "../../../../utils/telegram";
+import { telegramCopyInputForTrack } from "../../../../utils/telegramLinks";
+import { enqueueTelegramCopyTracks } from "../../../../utils/telegramCopyEnqueue";
+import { appendTracksToQueue } from "../../../../store/queueOps";
+import { addTracksToPlaylist } from "../../../../utils/playlistBulkAdd";
+import { requestUploadPanel } from "../../../../utils/uploadPanelRequest";
+import { captureError } from "../../../../utils/errorLog";
+import {
+  showErrorToast,
+  showSuccessToast,
+} from "../../../../utils/simpleToast";
+import { DEBUG_EVENTS, onDebugEvent } from "../../../debug/debugEvents";
 
 export interface MainContentProps {
   activeTab: TabKey;
