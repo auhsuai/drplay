@@ -2,6 +2,9 @@ import { vi } from "vitest";
 import type { CachedMetadata } from "../metadata";
 import type { MetadataCacheRow } from "../../db/db";
 import { CACHE_VERSION } from "../metadata/constants";
+import { fourCC, u32be, u32le, u64be } from "./bytes";
+
+export * from "./bytes";
 
 export const memoryStore = new Map<string, MetadataCacheRow>();
 
@@ -201,18 +204,6 @@ export function buildSparseMp3(
   return out;
 }
 
-export function u32be(n: number): number[] {
-  return [(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
-}
-
-export function u64be(n: bigint): number[] {
-  const out: number[] = [];
-  for (let shift = 56; shift >= 0; shift -= 8) {
-    out.push(Number((n >> BigInt(shift)) & 0xffn));
-  }
-  return out;
-}
-
 export function flacStreamInfo(): number[] {
   const sampleRate = 44100;
   const channels = 2;
@@ -252,10 +243,6 @@ export function flacBlockHeader(
     (len >>> 8) & 0xff,
     len & 0xff,
   ];
-}
-
-export function u32le(n: number): number[] {
-  return [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff];
 }
 
 export function vorbisComment(title: string, artist: string): number[] {
@@ -383,10 +370,6 @@ export function buildFlacWithoutComment(pictures: Uint8Array[]): Uint8Array {
     out.set(flacBlockHeader(true, 7, 0), offset);
   }
   return out;
-}
-
-export function fourCC(s: string): number[] {
-  return Array.from(s, (c) => c.charCodeAt(0));
 }
 
 export function mp4Box(type: string, payload: number[]): number[] {
