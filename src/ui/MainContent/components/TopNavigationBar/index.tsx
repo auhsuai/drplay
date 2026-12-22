@@ -1,16 +1,12 @@
 import React from "react";
-import { X, Search, FolderPlus, Settings } from "lucide-react";
+import { X, FolderPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SearchMode } from "../../../../hooks/useDriveSearch";
 import { UploadButton } from "../../../components/UploadButton";
-import {
-  SEARCH_MODE_LABEL_KEY,
-  SearchModeIcon,
-} from "../../../components/SearchModeDropdown";
+import { SEARCH_MODE_LABEL_KEY } from "../../../components/SearchModeDropdown";
 import { filterLanguageFromI18n } from "../../../../search/filterQuery";
 import { useLibraryFilterValues } from "../../../../hooks/useLibraryFilterValues";
 import { FilterSuggestionList } from "../FilterSuggestionList";
-import { SearchSettingsPanel } from "../SearchSettingsPanel";
 import { useFilterSearchInput } from "../useFilterSearchInput";
 import {
   buildFilterErrorSegments,
@@ -20,6 +16,7 @@ import {
 import { useTempSearchMode } from "./useTempSearchMode";
 import { BreadcrumbBar } from "./BreadcrumbBar";
 import { SearchFilterChips } from "./SearchFilterChips";
+import { SearchSettingsTrigger } from "./SearchSettingsTrigger";
 
 // Owner feedback 2026-12-22: rest at the compact pre-P4 width (w-40/sm:w-56)
 // and animate on focus-within to the 400px target (fluid 320px min / 440px at
@@ -202,74 +199,20 @@ export function TopNavigationBar({
             onTransitionEnd={filterInput.syncMirror}
             className={`${SEARCH_FIELD_WIDTH_CLASSES} ${SEARCH_FIELD_SIZE_CLASSES} search-filter-field relative flex flex-nowrap items-center gap-[0.285714em] rounded-[0.571429em] border-[length:0.071429em] border-transparent bg-gray-100 py-[0.428571em] pr-[2.285714em] pl-[2.571429em] font-medium transition-[width,min-height,font-size] duration-200 ease-out focus-within:ring-2 focus-within:ring-brand-primary/50 motion-reduce:transition-none dark:bg-[#1a1b1e]`}
           >
-            {searchMode !== undefined && onSelectSearchMode !== undefined ? (
-              <>
-                <button
-                  ref={settingsTriggerRef}
-                  type="button"
-                  aria-label={settingsLabel}
-                  title={settingsLabel}
-                  aria-haspopup="dialog"
-                  aria-expanded={isSettingsOpen}
-                  data-testid="search-settings-trigger"
-                  onClick={() => {
-                    if (!isSettingsOpen) filterInput.dismissSuggestions();
-                    setIsSettingsOpen((open) => !open);
-                  }}
-                  className="z-10 absolute left-[0.285714em] top-1/2 -translate-y-1/2 flex items-center justify-center w-[2em] h-[2em] rounded-full hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors focus:outline-none focus:ring-2 focus:ring-brand-primary/40"
-                >
-                  {tempMode === null ? (
-                    <Settings
-                      className="w-[1.142857em] h-[1.142857em] text-gray-400"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <>
-                      {tempMode.phase === "fading" ? (
-                        <Settings
-                          className="w-[1.142857em] h-[1.142857em] text-gray-400"
-                          aria-hidden="true"
-                        />
-                      ) : null}
-                      <span
-                        key={`${tempMode.mode}:${String(tempMode.tick)}`}
-                        data-testid="search-settings-temp-mode"
-                        data-mode={tempMode.mode}
-                        data-phase={tempMode.phase}
-                        className={`absolute inset-0 flex items-center justify-center ${
-                          tempMode.phase === "fading"
-                            ? "search-mode-icon-fading"
-                            : tempMode.reducedMotion
-                              ? "search-mode-icon-enter-reduced"
-                              : "search-mode-icon-enter"
-                        }`}
-                      >
-                        <SearchModeIcon
-                          mode={tempMode.mode}
-                          className="w-[1.142857em] h-[1.142857em] text-gray-400"
-                        />
-                      </span>
-                    </>
-                  )}
-                </button>
-                {isSettingsOpen ? (
-                  <SearchSettingsPanel
-                    searchMode={searchMode}
-                    onSelectSearchMode={onSelectSearchMode}
-                    availableValues={availableValues}
-                    triggerRef={settingsTriggerRef}
-                    onClose={closeSettings}
-                  />
-                ) : null}
-              </>
-            ) : (
-              // z-10 pins the icon above the input's own paint. Without it the
-              // focused input (focus ring box-shadow render on WebView2 154)
-              // could repaint over the positioned-but-unstacked icon — the
-              // "magnifier vanishes on click/Ctrl+F" regression. z-auto loses
-              // that race; an explicit stacking wins it unconditionally.
-              <Search className="z-10 w-[1.142857em] h-[1.142857em] text-gray-400 absolute left-[0.857143em] top-1/2 -translate-y-1/2" />
-            )}
+            <SearchSettingsTrigger
+              searchMode={searchMode}
+              onSelectSearchMode={onSelectSearchMode}
+              isSettingsOpen={isSettingsOpen}
+              onToggleSettings={() => {
+                if (!isSettingsOpen) filterInput.dismissSuggestions();
+                setIsSettingsOpen((open) => !open);
+              }}
+              settingsTriggerRef={settingsTriggerRef}
+              tempMode={tempMode}
+              settingsLabel={settingsLabel}
+              availableValues={availableValues}
+              closeSettings={closeSettings}
+            />
             <SearchFilterChips
               filterInput={filterInput}
               chipCount={chipCount}
