@@ -24,26 +24,9 @@ import type {
   ParseOptions,
   TextCondition,
 } from "../types";
-
-type Tri = "true" | "false" | "unknown";
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-function triNot(value: Tri): Tri {
-  if (value === "true") return "false";
-  if (value === "false") return "true";
-  return "unknown";
-}
-
-function triAnd(a: Tri, b: Tri): Tri {
-  if (a === "false" || b === "false") return "false";
-  if (a === "unknown" || b === "unknown") return "unknown";
-  return "true";
-}
-
-function fromBool(value: boolean): Tri {
-  return value ? "true" : "false";
-}
+import { DAY_MS } from "./constants";
+import { fromBool, triAnd, triNot } from "./tri";
+import type { Tri } from "./tri";
 
 function normalizeExt(ext: string | null | undefined): string | null {
   if (ext === null || ext === undefined) return null;
