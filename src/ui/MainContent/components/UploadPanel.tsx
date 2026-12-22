@@ -171,8 +171,8 @@ export function UploadPanel({
       data-anchor={anchorCorner}
       className={
         centered
-          ? "relative z-40 w-[min(88vw,24rem)] max-w-[calc(100%_-_2rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl border border-gray-200 dark:border-white/10 overflow-hidden"
-          : `absolute ${anchorClass} bottom-4 z-40 w-[min(88vw,24rem)] max-w-[calc(100%_-_2rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl border border-gray-200 dark:border-white/10 overflow-hidden`
+          ? "relative z-40 w-[min(88vw,24rem)] max-w-[calc(100%_-_2rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl overflow-hidden"
+          : `absolute ${anchorClass} bottom-4 z-40 w-[min(88vw,24rem)] max-w-[calc(100%_-_2rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl overflow-hidden`
       }
     >
       <div className="flex items-center gap-2 px-4 pt-3 pb-1">
