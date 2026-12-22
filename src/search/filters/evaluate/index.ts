@@ -1,13 +1,13 @@
-import { normalizeText } from "../../utils/normalizeText";
+import { normalizeText } from "../../../utils/normalizeText";
 import {
   FIELD_BY_ID,
   LOSSLESS_CODECS,
   LOSSLESS_EXTENSIONS,
   UNKNOWN_TEXT_VALUE,
-} from "./fields";
-import { boxSetContainsDate, datePartsFromTimestamp } from "./dates";
-import { intervalSetContains } from "./intervals";
-import { parseFilter } from "./parser";
+} from "../fields";
+import { boxSetContainsDate, datePartsFromTimestamp } from "../dates";
+import { intervalSetContains } from "../intervals";
+import { parseFilter } from "../parser";
 import type {
   AppliedCondition,
   CompiledFilter,
@@ -23,7 +23,7 @@ import type {
   ParsedFilter,
   ParseOptions,
   TextCondition,
-} from "./types";
+} from "../types";
 
 type Tri = "true" | "false" | "unknown";
 

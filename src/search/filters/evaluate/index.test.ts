@@ -6,8 +6,8 @@ import {
   evaluateFilterSet,
   matchesItem,
   parseFilter,
-} from ".";
-import type { FilterableItem, ParsedFilter } from ".";
+} from "..";
+import type { FilterableItem, ParsedFilter } from "..";
 
 const NOW = Date.UTC(2026, 0, 10, 12, 0, 0);
 const DAY = 24 * 60 * 60 * 1000;
