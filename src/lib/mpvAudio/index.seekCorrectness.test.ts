@@ -11,6 +11,7 @@ vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 import { MpvAudioController } from "./index";
 import { captureError } from "../../utils/errorLog";
+import { SEEK_ACK_TIMEOUT_MS } from "../mpvProtocol";
 import {
   PROXY_PORT,
   type TauriHandler,
@@ -231,5 +232,85 @@ describe("MpvAudioController — seek correctness", () => {
     await flushMicrotasks();
 
     expect(buffering).toEqual([true]);
+  });
+
+  it("acks a keyframe seek landing outside ±1s once mpv's seeking goes true -> false", async () => {
+    await ctrl.playTrack(trackA);
+    fireProperty("duration", 200);
+    fireProperty("time-pos", 42);
+    ctrl.seek(100);
+    expect(ctrl.getCurrentTime()).toBe(100);
+
+    fireProperty("seeking", true);
+    fireProperty("time-pos", 97); // still seeking: keyframe report is filtered
+    expect(ctrl.getCurrentTime()).toBe(100);
+
+    fireProperty("seeking", false);
+    fireProperty("time-pos", 97); // first report after seeking=false IS the ack
+    expect(ctrl.getCurrentTime()).toBe(97);
+  });
+
+  it("rapid seek: stale reports from the superseded seek cannot ack the new target", async () => {
+    await ctrl.playTrack(trackA);
+    fireProperty("duration", 200);
+    fireProperty("time-pos", 42);
+    ctrl.seek(100);
+    fireProperty("seeking", true);
+
+    ctrl.seek(30);
+    expect(ctrl.getCurrentTime()).toBe(30);
+
+    // The superseded seek's completion and report land after seek(30) was armed.
+    fireProperty("seeking", false);
+    fireProperty("time-pos", 100);
+    expect(ctrl.getCurrentTime()).toBe(30);
+
+    // Only seek(30)'s own seeking cycle can ack its out-of-tolerance landing.
+    fireProperty("seeking", true);
+    fireProperty("time-pos", 100);
+    expect(ctrl.getCurrentTime()).toBe(30);
+    fireProperty("seeking", false);
+    fireProperty("time-pos", 27);
+    expect(ctrl.getCurrentTime()).toBe(27);
+  });
+
+  it("a stale seeking=false before seeking=true never unlocks an out-of-tolerance ack", async () => {
+    await ctrl.playTrack(trackA);
+    fireProperty("duration", 200);
+    fireProperty("time-pos", 42);
+    fireProperty("seeking", false); // initial observed property notification
+    ctrl.seek(100);
+
+    fireProperty("seeking", false);
+    fireProperty("time-pos", 97);
+    expect(ctrl.getCurrentTime()).toBe(100);
+
+    fireProperty("seeking", true);
+    fireProperty("seeking", false);
+    fireProperty("time-pos", 97);
+    expect(ctrl.getCurrentTime()).toBe(97);
+  });
+
+  it("a report within ±1s without any seeking event still acks as before", async () => {
+    await ctrl.playTrack(trackA);
+    fireProperty("duration", 200);
+    fireProperty("time-pos", 42);
+    ctrl.seek(100);
+    fireProperty("time-pos", 100.5);
+    expect(ctrl.getCurrentTime()).toBe(100.5);
+  });
+
+  it("the 4s failsafe still releases the filter even if seeking stayed true", async () => {
+    await ctrl.playTrack(trackA);
+    fireProperty("duration", 200);
+    fireProperty("time-pos", 42);
+    ctrl.seek(100);
+    fireProperty("seeking", true);
+    fireProperty("time-pos", 97);
+    expect(ctrl.getCurrentTime()).toBe(100);
+
+    await vi.advanceTimersByTimeAsync(SEEK_ACK_TIMEOUT_MS);
+    fireProperty("time-pos", 97);
+    expect(ctrl.getCurrentTime()).toBe(97);
   });
 });

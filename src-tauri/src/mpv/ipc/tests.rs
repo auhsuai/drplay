@@ -77,6 +77,20 @@ fn property_change_event_is_parsed_with_name_and_data() {
 }
 
 #[test]
+fn seeking_property_change_event_is_parsed_as_boolean() {
+    let (core, collected) = core_with_collector();
+    core.dispatch(r#"{"event":"property-change","id":8,"name":"seeking","data":true}"#);
+    core.dispatch(r#"{"event":"property-change","id":8,"name":"seeking","data":false}"#);
+    assert_eq!(
+        collected_messages(&collected),
+        [
+            IpcMessage::PropertyChange { name: "seeking".to_string(), data: json!(true) },
+            IpcMessage::PropertyChange { name: "seeking".to_string(), data: json!(false) },
+        ]
+    );
+}
+
+#[test]
 fn end_file_event_is_parsed_with_reason() {
     let (core, collected) = core_with_collector();
     core.dispatch(r#"{"event":"end-file","reason":"eof","playlist_entry_id":1}"#);

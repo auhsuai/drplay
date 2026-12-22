@@ -54,6 +54,9 @@ use ipc::MpvIpc;
 /// live VO driver name (null while no VO is active), kept for diagnosis.
 /// Both are new push events: the frontend's property dispatch ignores
 /// unknown names, so older consumers keep working.
+/// (8) `seeking` is mpv's boolean seek/resync-in-progress flag; the frontend
+/// acks a seek on its true -> false edge so keyframe landings outside ±1s
+/// still settle the clock instead of waiting for the 4s failsafe.
 pub(crate) const OBSERVED_PROPERTIES: &[(u64, &str)] = &[
     (1, "time-pos"),
     (2, "duration"),
@@ -62,6 +65,7 @@ pub(crate) const OBSERVED_PROPERTIES: &[(u64, &str)] = &[
     (5, "demuxer-cache-state"),
     (6, "vo-configured"),
     (7, "current-vo"),
+    (8, "seeking"),
 ];
 
 /// Shared slot holding the running mpv instance (`None` = not spawned).

@@ -54,6 +54,9 @@ export const MPV_PROPERTIES = {
   voConfigured: "vo-configured",
   /** Current video output driver name, or null when no VO is active. */
   currentVo: "current-vo",
+  /** mpv boolean: true while a seek/resync is in progress (mpv manual). Drives
+   *  the seek-ack completion edge so keyframe landings outside ±1s still ack. */
+  seeking: "seeking",
 } as const;
 
 export const MPV_EVENTS = {
@@ -453,6 +456,9 @@ export type MpvEventCallbacks = {
   /** mpv's `current-vo` push: the live VO driver name, or null when no VO
    *  is active. Diagnostic only; optional like onVoConfigured. */
   onCurrentVo?: (currentVo: string | null) => void;
+  /** mpv's `seeking` push: true while mpv is seeking/resyncing, false once the
+   *  seek completed. Optional like onVoConfigured. */
+  onSeeking?: (seeking: boolean) => void;
   /**
    * True only while a loaded playback chain expects a position. mpv reports
    * `time-pos` unavailable (null) before a file loads and after it unloads,
@@ -513,6 +519,12 @@ export function dispatchPropertyEvent(
       if (typeof data === "string" || data === null) {
         cb.onCurrentVo?.(data);
       }
+      return;
+    }
+    case MPV_PROPERTIES.seeking: {
+      // Boolean flag (mpv manual); a nil/malformed push is dropped like pause.
+      const seeking = asBoolean(data);
+      if (seeking !== null) cb.onSeeking?.(seeking);
       return;
     }
     default:

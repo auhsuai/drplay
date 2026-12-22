@@ -145,6 +145,23 @@ async fn engine_status_reports_no_sidecar_for_an_empty_slot() {
     assert!(status["conn"].is_null());
 }
 
+#[test]
+fn observed_properties_include_seeking_with_unique_ids_and_names() {
+    assert!(
+        OBSERVED_PROPERTIES.iter().any(|&(_, name)| name == "seeking"),
+        "shared observed list must include mpv's `seeking` property for seek ack"
+    );
+    let mut names: Vec<&str> = OBSERVED_PROPERTIES.iter().map(|&(_, name)| name).collect();
+    let total = names.len();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), total, "observed mpv property names must be unique");
+    let mut ids: Vec<u64> = OBSERVED_PROPERTIES.iter().map(|&(id, _)| id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "observe ids must be unique");
+}
+
 // --- connection identity (R2.2 — RC-6) -----------------------------------
 
 /// The `mpv_spawn` reply must carry the new connection's identity so the

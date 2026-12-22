@@ -1,7 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
 
-import { LOADFILE_DEADLINE_MS, classifyEndFileError, buildProxyStreamUrl, buildTelegramProxyStreamUrl, buildTrackProxyStreamUrl, dispatchMpvEvent, dispatchPropertyEvent, MPV_PROPERTIES, MPV_VIDEO, VIDEO_OUTPUT_WATCHDOG_MS } from "./mpvProtocol";
+import {
+  LOADFILE_DEADLINE_MS,
+  classifyEndFileError,
+  buildProxyStreamUrl,
+  buildTelegramProxyStreamUrl,
+  buildTrackProxyStreamUrl,
+  dispatchMpvEvent,
+  dispatchPropertyEvent,
+  MPV_PROPERTIES,
+  MPV_VIDEO,
+  VIDEO_OUTPUT_WATCHDOG_MS,
+} from "./mpvProtocol";
 import { makeCb } from "./mpvProtocol.testUtils";
 describe("buildProxyStreamUrl resourceKey", () => {
   it("keeps the plain URL when no resourceKey is present", () => {
@@ -229,6 +240,31 @@ describe("video-output properties (audio -> video black screen)", () => {
       dispatchPropertyEvent({ name: "vo-configured", data: true }, cb);
       dispatchPropertyEvent({ name: "current-vo", data: "gpu-next" }, cb);
       dispatchPropertyEvent({ name: "video-out", data: true }, cb);
+    }).not.toThrow();
+  });
+});
+
+describe("seeking property (seek ack via mpv seeking)", () => {
+  it("seeking pushes route to onSeeking as booleans; non-boolean pushes are dropped", () => {
+    expect(MPV_PROPERTIES.seeking).toBe("seeking");
+    const cb = makeCb();
+    cb.onSeeking = vi.fn();
+
+    dispatchPropertyEvent({ name: "seeking", data: true }, cb);
+    dispatchPropertyEvent({ name: "seeking", data: false }, cb);
+    expect(cb.onSeeking).toHaveBeenNthCalledWith(1, true);
+    expect(cb.onSeeking).toHaveBeenNthCalledWith(2, false);
+
+    dispatchPropertyEvent({ name: "seeking", data: null }, cb);
+    dispatchPropertyEvent({ name: "seeking", data: "yes" }, cb);
+    expect(cb.onSeeking).toHaveBeenCalledTimes(2);
+  });
+
+  it("a consumer without onSeeking keeps working (seeking push is dropped, not a crash)", () => {
+    const cb = makeCb();
+    expect(() => {
+      dispatchPropertyEvent({ name: "seeking", data: true }, cb);
+      dispatchPropertyEvent({ name: "seeking", data: false }, cb);
     }).not.toThrow();
   });
 });

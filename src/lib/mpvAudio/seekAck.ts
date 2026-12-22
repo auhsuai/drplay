@@ -36,6 +36,13 @@ export interface SeekAckPort {
 export class SeekAckController {
   private target: number | null = null;
   private pending: number | null = null;
+  /** mpv reported `seeking=true` since this target was armed. A `seeking=false`
+   *  only counts as the completion edge when this seek's own cycle was seen
+   *  starting, so a stale false from a superseded seek cannot unlock the filter. */
+  private sawSeeking = false;
+  /** mpv reported seeking true -> false for this target: the next time-pos report
+   *  is the ack even when the keyframe landing is outside the ±1s tolerance. */
+  private seekingEnded = false;
   private readonly timers: SeekTimerPort;
   private readonly port: SeekAckPort;
 
@@ -56,7 +63,7 @@ export class SeekAckController {
     this.target = target;
     this.port.snapToTarget(target);
     this.timers.armSeekFailsafe(SEEK_ACK_TIMEOUT_MS, () => {
-      this.target = null;
+      this.clear();
     });
     this.port.requestSpinner();
     void this.port.sendSeek(target).catch((e: unknown) => {
@@ -67,15 +74,33 @@ export class SeekAckController {
     });
   }
 
+  /** Track mpv's `seeking` flag. Only a true -> false cycle observed after the
+   *  current seek was armed unlocks the first following report; a false without
+   *  a preceding true (observe initial value, superseded seek) is ignored. */
+  public noteSeeking(seeking: boolean): void {
+    if (this.target === null) return;
+    if (seeking) {
+      this.sawSeeking = true;
+      this.seekingEnded = false;
+      return;
+    }
+    if (this.sawSeeking) {
+      this.seekingEnded = true;
+    }
+  }
+
   /** S1 filter: true = accept this report; a report within tolerance of the
-   *  target IS the ack and drops the filter. */
+   *  target IS the ack and drops the filter. After mpv's seeking true -> false,
+   *  the first report is the ack even outside tolerance (keyframe landing). */
   public acceptReport(time: number): boolean {
     if (this.target === null) return true;
     // Seek ack (S1): drop every report that is not close to the target —
     // queued pre-seek pushes and in-flight watchdog polls both land here,
     // so this single filter protects the clock, the interpolator base,
     // first-audio and the spinner tick from stale regressions.
-    if (!isSeekAckReport(time, this.target)) return false;
+    if (!this.seekingEnded && !isSeekAckReport(time, this.target)) {
+      return false;
+    }
     this.clear();
     return true;
   }
@@ -107,6 +132,8 @@ export class SeekAckController {
   /** Drop the filter + its failsafe (ack / new track keep the queue). */
   public clear(): void {
     this.target = null;
+    this.sawSeeking = false;
+    this.seekingEnded = false;
     this.timers.clearSeekFailsafe();
   }
 
