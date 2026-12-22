@@ -2,8 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
-import { TrashScreen } from "./TrashScreen";
-import { renderScreen } from "./testUtils";
+import { TrashScreen } from "./index";
+import { renderScreen } from "../testUtils";
 
 // react-i18next has no initialized instance in the node test env, so stub
 // useTranslation to return the fallback (or the key itself when absent).
@@ -44,16 +44,17 @@ const mocks = vi.hoisted(() => ({
     vi.fn<(args: { level: string; source: string; message: string }) => void>(),
 }));
 
-vi.mock("../../utils/driveApi", () => mocks.driveApi);
-vi.mock("../../utils/drivePagination", () => ({
+vi.mock("../../../utils/driveApi", () => mocks.driveApi);
+vi.mock("../../../utils/drivePagination", () => ({
   getTrashedFiles: mocks.getTrashedFiles,
 }));
-vi.mock("../../utils/simpleToast", () => ({
+vi.mock("../../../utils/simpleToast", () => ({
   showErrorToast: mocks.showErrorToast,
   showSuccessToast: mocks.showSuccessToast,
 }));
-vi.mock("../../utils/errorLog", () => ({ captureError: mocks.captureError }));
-
+vi.mock("../../../utils/errorLog", () => ({
+  captureError: mocks.captureError,
+}));
 
 type TrashItemInput = {
   id: string;
@@ -82,7 +83,6 @@ function installGetTrashedFilesMock() {
       }),
   );
 }
-
 
 describe("TrashScreen skeleton loading", () => {
   beforeEach(() => {

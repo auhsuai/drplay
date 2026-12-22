@@ -2,8 +2,8 @@
 import "fake-indexeddb/auto";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TrashScreen } from "./TrashScreen";
-import { writeDisplayFilterQuery } from "../../utils/displayFilter";
+import { TrashScreen } from "./index";
+import { writeDisplayFilterQuery } from "../../../utils/displayFilter";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -39,15 +39,17 @@ const mocks = vi.hoisted(() => ({
   showSuccessToast: vi.fn(),
   captureError: vi.fn(),
 }));
-vi.mock("../../utils/driveApi", () => mocks.driveApi);
-vi.mock("../../utils/drivePagination", () => ({
+vi.mock("../../../utils/driveApi", () => mocks.driveApi);
+vi.mock("../../../utils/drivePagination", () => ({
   getTrashedFiles: mocks.getTrashedFiles,
 }));
-vi.mock("../../utils/simpleToast", () => ({
+vi.mock("../../../utils/simpleToast", () => ({
   showErrorToast: mocks.showErrorToast,
   showSuccessToast: mocks.showSuccessToast,
 }));
-vi.mock("../../utils/errorLog", () => ({ captureError: mocks.captureError }));
+vi.mock("../../../utils/errorLog", () => ({
+  captureError: mocks.captureError,
+}));
 
 const ITEMS = [
   {

@@ -5,34 +5,34 @@ import {
   restoreFile,
   permanentlyDeleteFile,
   FOLDER_MIME,
-} from "../../utils/driveApi";
-import type { DriveItem } from "../../types";
-import { useDisplayFilteredItems } from "../../hooks/useDisplayFilteredItems";
-import { showErrorToast, showSuccessToast } from "../../utils/simpleToast";
-import { captureError } from "../../utils/errorLog";
-import { applySelectionClick } from "../../utils/selectionRange";
-import type { SelectionClickModifiers } from "../../utils/selectionRange";
+} from "../../../utils/driveApi";
+import type { DriveItem } from "../../../types";
+import { useDisplayFilteredItems } from "../../../hooks/useDisplayFilteredItems";
+import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
+import { captureError } from "../../../utils/errorLog";
+import { applySelectionClick } from "../../../utils/selectionRange";
+import type { SelectionClickModifiers } from "../../../utils/selectionRange";
 import {
   isSelectAllShortcut,
   isTextEntryTarget,
-} from "../../utils/selectionShortcuts";
-import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
-import { ConfirmDialog } from "../components/ConfirmDialog";
-import { ModalPortal } from "../components/ModalPortal";
-import { TrashItemsContent } from "./Trash/TrashItemsContent";
-import { TrashActionBar } from "./Trash/TrashActionBar";
+} from "../../../utils/selectionShortcuts";
+import { DEBUG_EVENTS, onDebugEvent } from "../../debug/debugEvents";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { ModalPortal } from "../../components/ModalPortal";
+import { TrashItemsContent } from "../Trash/TrashItemsContent";
+import { TrashActionBar } from "../Trash/TrashActionBar";
 import {
   removeIdsFromSelection,
   runBulkOperation,
   describeError,
   TRASH_MODULE,
-} from "./trashBulkOps";
-import { useTrashedFiles } from "./useTrashedFiles";
+} from "../trashBulkOps";
+import { useTrashedFiles } from "../useTrashedFiles";
 import {
   sortTrashedItems,
   DEFAULT_TRASH_SORT_DIRECTION,
-} from "./sortTrashedItems";
-import type { TrashSortKey, TrashSortDirection } from "./sortTrashedItems";
+} from "../sortTrashedItems";
+import type { TrashSortKey, TrashSortDirection } from "../sortTrashedItems";
 
 interface TrashScreenProps {
   token: string;

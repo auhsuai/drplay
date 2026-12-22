@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
-import { DEBUG_EVENTS } from "../debug/debugEvents";
-import { renderScreen } from "./testUtils";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { TrashScreen } from "./index";
+import { rowFor } from "../testUtils";
 
 // react-i18next has no initialized instance in the node test env, so stub
 // useTranslation to return the fallback (or the key itself when absent).
@@ -43,16 +51,17 @@ const mocks = vi.hoisted(() => ({
     vi.fn<(args: { level: string; source: string; message: string }) => void>(),
 }));
 
-vi.mock("../../utils/driveApi", () => mocks.driveApi);
-vi.mock("../../utils/drivePagination", () => ({
+vi.mock("../../../utils/driveApi", () => mocks.driveApi);
+vi.mock("../../../utils/drivePagination", () => ({
   getTrashedFiles: mocks.getTrashedFiles,
 }));
-vi.mock("../../utils/simpleToast", () => ({
+vi.mock("../../../utils/simpleToast", () => ({
   showErrorToast: mocks.showErrorToast,
   showSuccessToast: mocks.showSuccessToast,
 }));
-vi.mock("../../utils/errorLog", () => ({ captureError: mocks.captureError }));
-
+vi.mock("../../../utils/errorLog", () => ({
+  captureError: mocks.captureError,
+}));
 
 type TrashItemInput = {
   id: string;
@@ -82,8 +91,7 @@ function installGetTrashedFilesMock() {
   );
 }
 
-
-describe("TrashScreen debug empty trigger", () => {
+describe("TrashScreen per-row restore state (P2-05-7)", () => {
   beforeEach(() => {
     deferredCalls = [];
     vi.clearAllMocks();
@@ -92,57 +100,64 @@ describe("TrashScreen debug empty trigger", () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
   });
 
-  function dispatchTrashEmpty() {
-    act(() => {
-      window.dispatchEvent(new CustomEvent(DEBUG_EVENTS.TRASH_EMPTY));
-    });
-  }
-
-  it("dispatches TRASH_EMPTY while the fetch is still pending -> empty state, no skeleton", async () => {
-    renderScreen();
-    await waitFor(() => {
-      expect(deferredCalls).toHaveLength(1);
-    });
-    expect(screen.queryAllByTestId("skeleton-row")).not.toHaveLength(0);
-
-    dispatchTrashEmpty();
-
-    expect(screen.getByText("settings.trash_empty")).not.toBeNull();
-    expect(screen.queryAllByTestId("skeleton-row")).toHaveLength(0);
-    expect(screen.queryByRole("status", { name: "loading" })).toBeNull();
-  });
-
-  it("dispatches TRASH_EMPTY after items loaded -> list replaced by the empty state", async () => {
-    renderScreen();
+  it("keeps row B disabled with its spinner until its own restore settles", async () => {
+    render(<TrashScreen token="test-token" onClose={vi.fn()} />);
     await waitFor(() => {
       expect(deferredCalls).toHaveLength(1);
     });
     await act(async () => {
       const call = deferredCalls[0];
       if (call === undefined) throw new Error("expected deferred call");
-      call.resolve([{ id: "f1", name: "Track 1", mimeType: "audio/mpeg" }]);
+      call.resolve([
+        { id: "f1", name: "Track 1", mimeType: "audio/mpeg" },
+        { id: "f2", name: "Track 2", mimeType: "audio/mpeg" },
+      ]);
       await Promise.resolve();
     });
     await screen.findByText("Track 1");
 
-    dispatchTrashEmpty();
+    const pendingRestores = new Map<string, () => void>();
+    mocks.driveApi.restoreFile.mockImplementation(
+      (_token: string, id: string) =>
+        new Promise((resolve) => {
+          pendingRestores.set(id, () => {
+            resolve({ id });
+          });
+        }),
+    );
 
-    expect(screen.getByText("settings.trash_empty")).not.toBeNull();
-    expect(screen.queryByText("Track 1")).toBeNull();
-    expect(screen.queryAllByTestId("skeleton-row")).toHaveLength(0);
-  });
+    const restoreButtons = screen.getAllByRole("button", {
+      name: "settings.restore",
+    });
+    expect(restoreButtons).toHaveLength(2);
+    fireEvent.click(restoreButtons[0] as HTMLElement);
+    fireEvent.click(restoreButtons[1] as HTMLElement);
 
-  it("unmount -> dispatching TRASH_EMPTY is a no-op (listener cleaned up)", async () => {
-    const { unmount } = renderScreen();
-    await waitFor(() => {
-      expect(deferredCalls).toHaveLength(1);
+    const restoreButtonFor = (name: string) =>
+      within(rowFor(name)).getByRole("button", { name: "settings.restore" });
+
+    expect(restoreButtonFor("Track 1").hasAttribute("disabled")).toBe(true);
+    expect(restoreButtonFor("Track 2").hasAttribute("disabled")).toBe(true);
+    expect(rowFor("Track 2").querySelector(".animate-spin")).not.toBeNull();
+
+    // Row A finishes while row B is still in flight: B keeps its own
+    // spinner/disabled state instead of being reset by A's completion.
+    await act(async () => {
+      pendingRestores.get("f1")?.();
+      await Promise.resolve();
     });
 
-    unmount();
-    expect(() => {
-      dispatchTrashEmpty();
-    }).not.toThrow();
+    expect(screen.queryByText("Track 1")).toBeNull();
+    expect(restoreButtonFor("Track 2").hasAttribute("disabled")).toBe(true);
+    expect(rowFor("Track 2").querySelector(".animate-spin")).not.toBeNull();
+
+    await act(async () => {
+      pendingRestores.get("f2")?.();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText("Track 2")).toBeNull();
   });
 });

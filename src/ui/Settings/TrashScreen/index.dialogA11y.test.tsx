@@ -1,8 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
-import { TrashScreen } from "./TrashScreen";
-import { rowFor } from "./testUtils";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { TrashScreen } from "./index";
+import { renderScreen, confirmModalAction, selectRow } from "../testUtils";
 
 // react-i18next has no initialized instance in the node test env, so stub
 // useTranslation to return the fallback (or the key itself when absent).
@@ -43,16 +51,17 @@ const mocks = vi.hoisted(() => ({
     vi.fn<(args: { level: string; source: string; message: string }) => void>(),
 }));
 
-vi.mock("../../utils/driveApi", () => mocks.driveApi);
-vi.mock("../../utils/drivePagination", () => ({
+vi.mock("../../../utils/driveApi", () => mocks.driveApi);
+vi.mock("../../../utils/drivePagination", () => ({
   getTrashedFiles: mocks.getTrashedFiles,
 }));
-vi.mock("../../utils/simpleToast", () => ({
+vi.mock("../../../utils/simpleToast", () => ({
   showErrorToast: mocks.showErrorToast,
   showSuccessToast: mocks.showSuccessToast,
 }));
-vi.mock("../../utils/errorLog", () => ({ captureError: mocks.captureError }));
-
+vi.mock("../../../utils/errorLog", () => ({
+  captureError: mocks.captureError,
+}));
 
 type TrashItemInput = {
   id: string;
@@ -97,7 +106,7 @@ async function renderWithItems(items: TrashItemInput[], onClose = vi.fn()) {
   return { onClose, ...view };
 }
 
-describe("TrashScreen flat list layout", () => {
+describe("TrashScreen dialog a11y (P2-05-6)", () => {
   beforeEach(() => {
     deferredCalls = [];
     vi.clearAllMocks();
@@ -106,60 +115,75 @@ describe("TrashScreen flat list layout", () => {
 
   afterEach(() => {
     cleanup();
+    vi.restoreAllMocks();
   });
 
-  it("renders flat rows with a hairline divider instead of per-row cards", async () => {
-    await renderWithItems([
-      { id: "f1", name: "Track 1", mimeType: "audio/mpeg" },
-    ]);
+  it("exposes modal dialog semantics with the title as its accessible name", () => {
+    renderScreen();
 
-    const row = rowFor("Track 1");
-    expect(row.className).toContain("h-12");
-    expect(row.className).toContain("border-b");
-    expect(row.className).not.toContain("rounded-xl");
-    expect(row.className.split(/\s+/)).not.toContain("p-3");
-  });
-
-  it("shows the 30-day note under the title instead of the warning banner + menu", async () => {
-    await renderWithItems([
-      { id: "f1", name: "Track 1", mimeType: "audio/mpeg" },
-    ]);
-
-    const note = screen.getByText("settings.trash_warning");
-    expect(note.className).toContain("text-xs");
-    expect(note.className).toContain("text-gray-500");
+    const dialog = screen.getByRole("dialog", { name: "settings.trash" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(dialog.getAttribute("aria-labelledby")).toBe("trash-title");
     expect(document.getElementById("trash-title")?.textContent).toBe(
       "settings.trash",
     );
-    expect(screen.queryByText("settings.trash_desc")).toBeNull();
-    expect(screen.queryByText("menu.select_multiple")).toBeNull();
   });
 
-  it("falls back to — for the deleted-date and size columns when Drive returns no such fields", async () => {
-    await renderWithItems([
-      { id: "f1", name: "Track 1", mimeType: "audio/mpeg" },
-    ]);
+  it("moves focus to the Close button on open and the button has an accessible name", () => {
+    renderScreen();
 
-    expect(screen.getAllByText("—")).toHaveLength(2);
+    const closeButton = screen.getByRole("button", { name: "common.close" });
+    expect(document.activeElement).toBe(closeButton);
   });
 
-  it("keeps the row action cluster revealable by hover and keyboard focus", async () => {
-    await renderWithItems([
-      { id: "f1", name: "Track 1", mimeType: "audio/mpeg" },
-    ]);
+  it("Escape closes the dialog", () => {
+    const onClose = vi.fn();
+    render(<TrashScreen token="test-token" onClose={onClose} />);
 
-    const row = rowFor("Track 1");
-    expect(row.className).toContain("group");
-    const actions = row.querySelector('[class*="group-hover:opacity-100"]');
-    expect(actions).not.toBeNull();
-    const actionsEl = actions as HTMLElement;
-    expect(actionsEl.className).toContain("opacity-0");
-    expect(actionsEl.className).toContain("group-focus-within:opacity-100");
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("Escape is ignored while a bulk delete is in flight", async () => {
+    const onClose = vi.fn();
+    await renderWithItems(
+      [{ id: "f1", name: "Track 1", mimeType: "audio/mpeg" }],
+      onClose,
+    );
+    selectRow("Track 1");
+    mocks.driveApi.permanentlyDeleteFile.mockImplementation(
+      () => new Promise<never>(() => undefined),
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("settings.trash_delete_selected"));
+      await Promise.resolve();
+    });
+    await confirmModalAction("settings.trash_delete_selected");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(onClose).not.toHaveBeenCalled();
+    // The dialog owns Escape while its request is in flight: it must stay
+    // open with the busy state instead of silently dropping the operation.
+    const dialog = screen.getByRole("dialog", {
+      name: "settings.trash_delete_selected",
+    });
     expect(
-      within(row).getByRole("button", { name: "settings.restore" }),
-    ).not.toBeNull();
-    expect(
-      within(row).getByRole("button", { name: "settings.trash_delete_item" }),
-    ).not.toBeNull();
+      within(dialog).getByText("common.delete").closest("button"),
+    ).toHaveProperty("disabled", true);
+  });
+
+  it("unmount removes the Escape listener", () => {
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <TrashScreen token="test-token" onClose={onClose} />,
+    );
+
+    unmount();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
