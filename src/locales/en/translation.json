@@ -775,6 +775,21 @@
     "switch_to_recursive": "Switch to folder search",
     "switch_to_global": "Switch to library-wide search"
   },
+  "omnibox": {
+    "placeholder": "Search or paste link",
+    "add_to_root": "Add to root",
+    "error_invalid_id": "Invalid Drive ID.",
+    "error_unsupported_link": "This link isn't supported.",
+    "error_not_found": "File or folder not found, or you don't have access.",
+    "error_permission": "You don't have permission to open this file or folder.",
+    "error_trashed": "This item is in Trash.",
+    "error_network": "Couldn't check this link. Check your connection and try again.",
+    "error_unauthenticated": "Sign in to Google Drive to open links.",
+    "error_telegram_unauthenticated": "Sign in to Telegram to open this link.",
+    "error_telegram_not_configured": "This Telegram channel isn't configured as a root folder.",
+    "error_telegram_not_found": "This Telegram message isn't in the local index.",
+    "error_telegram_forbidden": "Your Telegram account doesn't have access to this message."
+  },
   "loading": "Loading…",
   "cancel": "Cancel",
   "ok": "OK",

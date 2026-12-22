@@ -101,7 +101,7 @@ describe("MainContent Ctrl+D toggles search scope", () => {
     useDriveExplorerMock.mockReturnValue(explorer);
     render(<MainContent {...baseProps} />);
 
-    const searchInput = screen.getByPlaceholderText("search_placeholder");
+    const searchInput = screen.getByPlaceholderText("omnibox.placeholder");
     searchInput.focus();
     expect(document.activeElement).toBe(searchInput);
 
@@ -142,7 +142,7 @@ describe("MainContent Ctrl+D toggles search scope", () => {
     const explorer = makeExplorerState({ searchQuery: "son" });
     useDriveExplorerMock.mockReturnValue(explorer);
     render(<MainContent {...baseProps} />);
-    const searchInput = screen.getByPlaceholderText("search_placeholder");
+    const searchInput = screen.getByPlaceholderText("omnibox.placeholder");
     searchInput.focus();
 
     fireEvent.keyDown(searchInput, { key: "d", metaKey: true });
@@ -224,7 +224,6 @@ describe("MainContent Ctrl+D toggles search scope", () => {
     expect(explorer.setSearchMode).not.toHaveBeenCalled();
   });
 });
-
 
 // Selection mode is scoped to one result set: flipping the search scope there
 // would leave selectedIds pointing at items the next result set no longer

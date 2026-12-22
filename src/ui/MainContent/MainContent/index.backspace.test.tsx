@@ -180,7 +180,7 @@ describe("MainContent Backspace = navigate back (slice B)", () => {
         })}
       />,
     );
-    const searchInput = screen.getByPlaceholderText("search_placeholder");
+    const searchInput = screen.getByPlaceholderText("omnibox.placeholder");
     searchInput.focus();
     expect(document.activeElement).toBe(searchInput);
 

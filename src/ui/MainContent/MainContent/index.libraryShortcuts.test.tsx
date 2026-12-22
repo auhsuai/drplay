@@ -347,7 +347,7 @@ describe("Ctrl+ArrowLeft/Right (LIBRARY_PAGE_*) page the list", () => {
     const explorer = pagedExplorer(1, 3);
     useDriveExplorerMock.mockReturnValue(explorer);
     renderWithKeyboardApp();
-    const searchInput = screen.getByPlaceholderText("search_placeholder");
+    const searchInput = screen.getByPlaceholderText("omnibox.placeholder");
     searchInput.focus();
     expect(document.activeElement).toBe(searchInput);
 

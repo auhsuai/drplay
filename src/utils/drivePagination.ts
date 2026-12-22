@@ -1,4 +1,4 @@
-import { driveFetch, FOLDER_MIME } from "./driveApi";
+import { driveFetch, FOLDER_MIME, withDriveResourceKeys } from "./driveApi";
 import type { DriveFileItem, DriveFolderItem } from "./driveApi";
 import { authHeaders, DRIVE_FILES_URL } from "./driveFiles";
 import { PAGINATION_PAGE_SIZE } from "./driveConstants";
@@ -227,10 +227,20 @@ export async function fetchDriveFileById(
   token: string,
   fileId: string,
   signal?: AbortSignal,
+  resourceKey?: string,
 ): Promise<DriveFileItem> {
-  const url = `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=id,name,mimeType,size,md5Checksum,shortcutDetails(targetId),capabilities/canDownload,resourceKey`;
-  const response = await driveFetch(url, {
-    headers: authHeaders(token),
+  const url = new URL(`${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}`);
+  url.searchParams.set(
+    "fields",
+    "id,name,mimeType,size,modifiedTime,parents,trashed,md5Checksum,shortcutDetails(targetId),capabilities(canDownload,canEdit,canAddChildren,canDelete),resourceKey",
+  );
+  url.searchParams.set("supportsAllDrives", "true");
+  const headers =
+    resourceKey !== undefined && resourceKey.trim() !== ""
+      ? withDriveResourceKeys(authHeaders(token), [{ id: fileId, resourceKey }])
+      : authHeaders(token);
+  const response = await driveFetch(url.toString(), {
+    headers,
     ...(signal ? { signal } : {}),
   });
   if (!response.ok) {

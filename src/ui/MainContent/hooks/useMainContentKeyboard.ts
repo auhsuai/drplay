@@ -39,9 +39,12 @@ export function useMainContentKeyboard({
   isNowPlayingOpen,
   hasHistory,
   onBack,
+  onSearchEnter,
 }: {
   searchInputRef: RefObject<HTMLInputElement | null>;
   setSearchQuery: Dispatch<SetStateAction<string>>;
+  /** Omnibox Enter while the search input owns the keyboard (returns true when handled). */
+  onSearchEnter?: (() => boolean) | undefined;
   searchMode: SearchMode;
   setSearchMode: (mode: SearchMode) => void;
   isSelectionMode: boolean;
@@ -86,6 +89,20 @@ export function useMainContentKeyboard({
       })
     )
       return;
+    if (
+      e.key === "Enter" &&
+      onSearchEnter !== undefined &&
+      !e.defaultPrevented &&
+      !e.isComposing &&
+      !e.repeat &&
+      (e.target === searchInputRef.current ||
+        document.activeElement === searchInputRef.current)
+    ) {
+      if (onSearchEnter()) {
+        e.preventDefault();
+      }
+      return;
+    }
     // Ctrl/Cmd+A selects every item of the current My Drive result set (the
     // listing or the active search hits — useDriveExplorer owns the data, no
     // DOM/row lookup here). Text-entry targets (search input, foreign inputs,
@@ -194,6 +211,7 @@ export function useMainContentKeyboard({
     setIsSelectionMode,
     setSelectionAnchorId,
     onSelectAll,
+    onSearchEnter,
     onBack,
     hasHistory,
     showNewFolderModal,

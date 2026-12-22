@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { makeRootItems, makeFileItems, makeExplorerState, baseProps, cardIds, makeStoredRoots, __hoisted } from "./multiSourceTestUtils";
+import {
+  makeRootItems,
+  makeFileItems,
+  makeExplorerState,
+  baseProps,
+  cardIds,
+  makeStoredRoots,
+  __hoisted,
+} from "./multiSourceTestUtils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import en from "../../../locales/en/translation.json";
@@ -52,7 +60,7 @@ describe("MainContent virtual-root source filter bar", () => {
     // The bar lives in the header row, immediately left of the search box.
     const header = screen.getByTestId("main-header-chrome");
     expect(header.contains(bar)).toBe(true);
-    const searchInput = screen.getByLabelText(en.search_placeholder);
+    const searchInput = screen.getByLabelText(en.omnibox.placeholder);
     expect(bar.parentElement).toBe(searchInput.parentElement?.parentElement);
     expect(
       bar.compareDocumentPosition(searchInput) &

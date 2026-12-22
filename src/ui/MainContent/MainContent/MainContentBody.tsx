@@ -21,6 +21,8 @@ import {
   type VirtualizedSongListHandle,
 } from "../components/VirtualizedSongList";
 import { TelegramScanStatus } from "../components/TelegramScanStatus";
+import { OmniboxResultRow } from "../components/OmniboxResultRow";
+import type { OmniboxState } from "../../../hooks/useOmnibox";
 import { PaginationControls } from "../components/PaginationControls";
 import { SkeletonRowList } from "../../components/Skeleton";
 import { SkeletonTransition } from "../../components/SkeletonTransition";
@@ -62,6 +64,10 @@ interface MainContentBodyProps {
   sharedContext: boolean;
   mainRef: RefObject<HTMLElement | null>;
   virtualizedListRef: RefObject<VirtualizedSongListHandle | null>;
+  omnibox: OmniboxState;
+  onOmniboxActivate: () => void;
+  onOmniboxPlay: () => void;
+  onOmniboxAddToRoot: () => void;
   onPlay: (track: Track, contextQueue?: Track[]) => void;
   onOpenFolder: (id: string, name: string) => void;
   onRefresh: () => void;
@@ -100,6 +106,10 @@ export function MainContentBody({
   sharedContext,
   mainRef,
   virtualizedListRef,
+  omnibox,
+  onOmniboxActivate,
+  onOmniboxPlay,
+  onOmniboxAddToRoot,
   onPlay,
   onOpenFolder,
   onRefresh,
@@ -316,6 +326,8 @@ export function MainContentBody({
   // keeps mocked explorers that predate the field rendering as settled.
   const searchLoadingField = explorer.searchLoading as boolean | undefined;
   const isSearchLoading = searchLoadingField === true;
+  const effectiveSearchLoading = isSearchLoading || omnibox.isPending;
+  const hasOmniboxRow = omnibox.target !== null || omnibox.errorCode !== null;
   // Transition identity for the content area. Folder view keys on the folder;
   // the active search view keys on the visible result generation (trimmed
   // query + mode + sort + ordered ids) so results appearing/replacing replay
@@ -337,7 +349,7 @@ export function MainContentBody({
     ? `folder:${currentFolderId}`
     : explorer.filteredItems.length > 0
       ? `search-results:${trimmedSearchQuery}:${searchModeKey}:${searchSortKey}:${searchResultsSignature}`
-      : isSearchLoading
+      : effectiveSearchLoading
         ? `search-pending:${searchModeKey}`
         : `search-empty:${trimmedSearchQuery}:${searchModeKey}:${searchSortKey}`;
   // S-05: the result cap is deliberate, so the UI must ADMIT that the list is
@@ -356,8 +368,8 @@ export function MainContentBody({
 
   const bodyView = resolveMainBodyView({
     activeTab,
-    isSearchLoading,
-    filteredItemCount: explorer.filteredItems.length,
+    isSearchLoading: effectiveSearchLoading,
+    filteredItemCount: explorer.filteredItems.length + (hasOmniboxRow ? 1 : 0),
     hasSearchQuery,
     listingError,
     isTelegramRoot: telegramScan.isTelegramRoot,
@@ -437,7 +449,9 @@ export function MainContentBody({
               {/* Local hits never wait for Drive: the merged list renders right
                 away and the remaining half only keeps this single spinner
                 alive. */}
-              {isSearchLoading ? searchLoadingIndicator(t, "pb-3") : null}
+              {effectiveSearchLoading
+                ? searchLoadingIndicator(t, "pb-3")
+                : null}
               {isSearchTruncated ? (
                 // S-05: the cap is deliberate (perf), so the counter above is NOT
                 // a total. Say so explicitly instead of letting "10 pages" read
@@ -454,6 +468,15 @@ export function MainContentBody({
                     count: searchTotalMatchesField,
                   })}
                 </div>
+              ) : null}
+              {hasOmniboxRow ? (
+                <OmniboxResultRow
+                  target={omnibox.target}
+                  errorCode={omnibox.errorCode}
+                  onActivate={onOmniboxActivate}
+                  onPlay={onOmniboxPlay}
+                  onAddToRoot={onOmniboxAddToRoot}
+                />
               ) : null}
               <VirtualizedSongList
                 ref={virtualizedListRef}

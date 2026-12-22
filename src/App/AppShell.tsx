@@ -217,6 +217,7 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
             onDisconnectTelegram={disconnectTelegram}
             onSwitchActiveAccount={switchActiveAccount}
             isNowPlayingOpen={isNowPlayingOpen}
+            onCommitRoots={commitRootFolders}
           />
         }
       />

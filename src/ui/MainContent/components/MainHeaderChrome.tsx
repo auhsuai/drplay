@@ -31,6 +31,7 @@ interface MainHeaderChromeProps {
   onNewFolderClick: () => void;
   isInitialMount: RefObject<boolean>;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  onSearchEnter?: (() => boolean) | undefined;
   onBulkMoveClick: () => void;
   onBulkDeleteClick: () => void;
   onBulkDownloadClick: () => void;
@@ -63,6 +64,7 @@ export function MainHeaderChrome({
   onNewFolderClick,
   isInitialMount,
   searchInputRef,
+  onSearchEnter,
   onBulkMoveClick,
   onBulkDeleteClick,
   onBulkDownloadClick,
@@ -105,6 +107,7 @@ export function MainHeaderChrome({
         showNewFolderButton={!explorer.isVirtualRoot && canAddChildren}
         isInitialMount={isInitialMount}
         searchInputRef={searchInputRef}
+        onSearchEnter={onSearchEnter}
         sourceFilterBar={sourceFilterBar}
       />
 

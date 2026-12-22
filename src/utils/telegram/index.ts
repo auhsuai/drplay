@@ -29,7 +29,9 @@ export {
   buildTelegramMessageUrl,
   buildTelegramStreamMarker,
   isTelegramDriveItem,
+  isTelegramMessageId,
   isTelegramTrack,
+  normalizeTelegramUsername,
   parseTelegramTrackId,
   telegramStreamExtension,
 } from "./ids";

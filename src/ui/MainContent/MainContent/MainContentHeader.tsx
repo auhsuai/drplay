@@ -25,6 +25,7 @@ interface MainContentHeaderProps {
   onNewFolderClick: () => void;
   isInitialMount: RefObject<boolean>;
   searchInputRef: RefObject<HTMLInputElement | null>;
+  onSearchEnter?: (() => boolean) | undefined;
   onBulkMoveClick: () => void;
   onBulkDeleteClick: () => void;
   onBulkDownloadClick: () => void;
@@ -56,6 +57,7 @@ export function MainContentHeader({
   onNewFolderClick,
   isInitialMount,
   searchInputRef,
+  onSearchEnter,
   onBulkMoveClick,
   onBulkDeleteClick,
   onBulkDownloadClick,
@@ -111,6 +113,7 @@ export function MainContentHeader({
       }}
       isInitialMount={isInitialMount}
       searchInputRef={searchInputRef}
+      onSearchEnter={onSearchEnter}
       onBulkMoveClick={onBulkMoveClick}
       onBulkDeleteClick={onBulkDeleteClick}
       onBulkDownloadClick={onBulkDownloadClick}

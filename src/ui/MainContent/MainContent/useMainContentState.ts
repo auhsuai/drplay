@@ -1,21 +1,32 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import type { Track } from "../../../types";
 import { useTranslation } from "react-i18next";
-import type { TabKey } from "../../../utils/driveConstants";
+import { VIRTUAL_ROOT_ID, type TabKey } from "../../../utils/driveConstants";
 import { clearPrefetchedStreams } from "../../../utils/streamPrefetcher";
 import { resetSourceFilter } from "../utils/mainContentSelection";
 import type { VirtualizedSongListHandle } from "../components/VirtualizedSongList";
 import { useDriveExplorer } from "../../../hooks/useDriveExplorer";
 import { useBulkDownload } from "../../../hooks/useBulkDownload";
+import { useDriveRootSelector } from "../../../hooks/useDriveRootSelector";
+import { useOmnibox } from "../../../hooks/useOmnibox";
 import { useDriveStore } from "../../../store/driveStore";
 import { useSkeletonRows } from "../hooks/useSkeletonRows";
 import { useHighlightScroll } from "../hooks/useHighlightScroll";
 import { useMainContentKeyboard } from "../hooks/useMainContentKeyboard";
 import { useLibraryCommandBridge } from "../hooks/useLibraryCommandBridge";
+import { hasBlockingOverlay } from "../hooks/keyboardOverlayGuard";
 import { useCurrentFolderPermissions } from "../../../hooks/useCurrentFolderPermissions";
 import { useTelegramRootScan } from "../../../hooks/useTelegramRootScan";
 import { canApplySelectionAction } from "../../../utils/rootPermissions";
-import { rootSource, type RootSource } from "../../../utils/rootFolders";
+import {
+  rootSource,
+  type RootFolder,
+  type RootSource,
+} from "../../../utils/rootFolders";
+import {
+  buildTrackFromOmniboxTarget,
+  canPlayOmniboxTarget,
+} from "../../../omnibox/omniboxActions";
 import { useAuthStore } from "../../../store/authStore";
 import { isTelegramTrack } from "../../../utils/telegram";
 import { telegramCopyInputForTrack } from "../../../utils/telegramLinks";
@@ -31,7 +42,7 @@ export interface MainContentProps {
   activeTab: TabKey;
   onPlay: (track: Track, contextQueue?: Track[]) => void;
   isLoading: boolean;
-  onOpenFolder: (id: string, name: string) => void;
+  onOpenFolder: (id: string, name: string, parentId?: string) => void;
   onBack: () => void;
   hasHistory: boolean;
   folderHistory: { id: string; name: string }[];
@@ -51,9 +62,14 @@ export interface MainContentProps {
   // Backspace must not navigate behind it. Optional so existing call sites
   // and tests keep compiling; absent means "overlay closed".
   isNowPlayingOpen?: boolean;
+  // Root-list commit used by the omnibox shared-link "Add to root" action
+  // (App threads commitRootFolders here; tests may omit → selector fallback).
+  onCommitRoots?: ((roots: RootFolder[]) => Promise<boolean>) | undefined;
 }
 
 export function useMainContentState({
+  onPlay,
+  onOpenFolder,
   onBack,
   hasHistory,
   folderHistory,
@@ -65,6 +81,7 @@ export function useMainContentState({
   onRemoveItem,
   sortOption = "name_natural",
   isNowPlayingOpen = false,
+  onCommitRoots,
 }: MainContentProps) {
   const { t } = useTranslation();
   const isInitialMount = useRef(true);
@@ -182,6 +199,118 @@ export function useMainContentState({
     isInitialMount.current = false;
   }, []);
 
+  const omnibox = useOmnibox({
+    query: typeof explorer.searchQuery === "string" ? explorer.searchQuery : "",
+    token,
+  });
+  const { commitRootFolders: commitRootFoldersFromSelector } =
+    useDriveRootSelector();
+  const commitRoots = onCommitRoots ?? commitRootFoldersFromSelector;
+
+  const addOmniboxRoot = async (
+    root: RootFolder | undefined,
+  ): Promise<void> => {
+    if (root === undefined) return;
+    const currentRoots = useDriveStore.getState().rootFolders;
+    if (currentRoots.some((entry) => entry.id === root.id)) return;
+    try {
+      const committed = await commitRoots([...currentRoots, root]);
+      if (!committed) {
+        showErrorToast(t("folder_selection.roots_commit_failed"));
+      }
+    } catch (err: unknown) {
+      void captureError({
+        level: "error",
+        source: "MainContent",
+        message: `omnibox-add-root-failed:${
+          err instanceof Error ? err.name : typeof err
+        }`,
+      });
+      showErrorToast(t("folder_selection.roots_commit_failed"));
+    }
+  };
+
+  const handleOmniboxActivate = (): boolean => {
+    const target = omnibox.target;
+    if (target === null) return false;
+    if (target.kind === "drive-folder" || target.kind === "drive-file") {
+      if (!target.inRoot) {
+        if (target.addRoot === undefined) return false;
+        void addOmniboxRoot(target.addRoot);
+        return true;
+      }
+      if (target.kind === "drive-folder") {
+        const isConfiguredRoot = useDriveStore
+          .getState()
+          .rootFolders.some((root) => root.id === target.id);
+        if (isConfiguredRoot) {
+          onOpenFolder(target.id, target.name, VIRTUAL_ROOT_ID);
+        } else if (target.parentId !== undefined) {
+          onOpenFolder(target.id, target.name, target.parentId);
+        } else {
+          onOpenFolder(target.id, target.name);
+        }
+        return true;
+      }
+      window.dispatchEvent(
+        new CustomEvent("locate-file", {
+          detail: {
+            fileId: target.id,
+            ...(target.parentId !== undefined
+              ? { parentId: target.parentId }
+              : {}),
+            ...(target.parentName !== undefined
+              ? { parentName: target.parentName }
+              : {}),
+          },
+        }),
+      );
+      return true;
+    }
+    window.dispatchEvent(
+      new CustomEvent("locate-file", {
+        detail: {
+          fileId: target.id,
+          ...(target.topicId !== undefined ? { topicId: target.topicId } : {}),
+        },
+      }),
+    );
+    return true;
+  };
+
+  const handleSearchEnter = (): boolean => {
+    if (
+      hasBlockingOverlay({
+        showNewFolderModal,
+        showBulkMoveScreen,
+        showBulkDeleteConfirm,
+        isNowPlayingOpen,
+      })
+    ) {
+      return false;
+    }
+    return handleOmniboxActivate();
+  };
+
+  const handleOmniboxPlay = (): void => {
+    const target = omnibox.target;
+    if (target === null || target.kind !== "drive-file") return;
+    if (!canPlayOmniboxTarget(target)) return;
+    onPlay(buildTrackFromOmniboxTarget(target));
+  };
+
+  const handleOmniboxAddToRoot = (): void => {
+    const target = omnibox.target;
+    if (
+      target === null ||
+      target.kind === "telegram-track" ||
+      target.addRoot === undefined
+    ) {
+      return;
+    }
+    void addOmniboxRoot(target.addRoot);
+  };
+
   useMainContentKeyboard({
     searchInputRef,
     setSearchQuery: explorer.setSearchQuery,
@@ -192,6 +321,7 @@ export function useMainContentState({
     setIsSelectionMode: explorer.setIsSelectionMode,
     setSelectionAnchorId: explorer.setSelectionAnchorId,
     onSelectAll: explorer.handleSelectAll,
+    onSearchEnter: handleSearchEnter,
     showNewFolderModal,
     showBulkMoveScreen,
     showBulkDeleteConfirm,
@@ -553,5 +683,10 @@ export function useMainContentState({
     showTelegramBulkQueue,
     showTelegramBulkCopy,
     isListingPending,
+    omnibox,
+    handleSearchEnter,
+    handleOmniboxActivate,
+    handleOmniboxPlay,
+    handleOmniboxAddToRoot,
   };
 }

@@ -87,6 +87,11 @@ export const MainContent = React.memo(function MainContent(
     showTelegramBulkQueue,
     showTelegramBulkCopy,
     isListingPending,
+    omnibox,
+    handleSearchEnter,
+    handleOmniboxActivate,
+    handleOmniboxPlay,
+    handleOmniboxAddToRoot,
   } = useMainContentState(props);
 
   return (
@@ -144,6 +149,7 @@ export const MainContent = React.memo(function MainContent(
           onNewFolderClick={handleNewFolderClick}
           isInitialMount={isInitialMount}
           searchInputRef={searchInputRef}
+          onSearchEnter={handleSearchEnter}
           onBulkMoveClick={handleBulkMoveClick}
           onBulkDeleteClick={handleBulkDeleteClick}
           onBulkDownloadClick={handleBulkDownloadClick}
@@ -186,6 +192,10 @@ export const MainContent = React.memo(function MainContent(
           sharedContext={permissions.isSharedContext}
           mainRef={mainRef}
           virtualizedListRef={virtualizedListRef}
+          omnibox={omnibox}
+          onOmniboxActivate={handleOmniboxActivate}
+          onOmniboxPlay={handleOmniboxPlay}
+          onOmniboxAddToRoot={handleOmniboxAddToRoot}
           onPlay={onPlay}
           onOpenFolder={onOpenFolder}
           onRefresh={onRefresh}

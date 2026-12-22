@@ -1,7 +1,7 @@
 import { authHeaders, authJsonHeaders } from "./authHeaders";
 import { captureError } from "./errorLog";
 import { driveFetch } from "./driveHttp";
-import { DRIVE_MODULE, FOLDER_MIME } from "./driveTypes";
+import { DRIVE_MODULE, FOLDER_MIME, withDriveResourceKeys } from "./driveTypes";
 import type { DriveFileItem } from "./driveTypes";
 
 // Re-exported so the ~15 main-thread callers importing authHeaders from
@@ -323,10 +323,15 @@ export async function getFileParents(
   token: string,
   fileId: string,
   signal?: AbortSignal,
+  resourceKey?: string,
 ): Promise<string[] | null> {
   const url = `${DRIVE_FILES_URL}/${encodeURIComponent(fileId)}?fields=parents`;
+  const headers =
+    resourceKey !== undefined && resourceKey.trim() !== ""
+      ? withDriveResourceKeys(authHeaders(token), [{ id: fileId, resourceKey }])
+      : authHeaders(token);
   const response = await driveFetch(url, {
-    headers: authHeaders(token),
+    headers,
     ...(signal ? { signal } : {}),
   });
   if (!response.ok) {

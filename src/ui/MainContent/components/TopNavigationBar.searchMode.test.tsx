@@ -351,7 +351,7 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
     expect(root?.className).toContain("absolute");
 
     // Focus the input (the exact user gesture): control must STILL be there.
-    const input = screen.getByRole("textbox", { name: "Search…" });
+    const input = screen.getByRole("textbox", { name: en.omnibox.placeholder });
     input.focus();
     expect(document.activeElement).toBe(input);
     expect(
@@ -391,7 +391,7 @@ describe("TopNavigationBar search mode dropdown (S2)", () => {
     const trigger = screen.getByRole("button", { name: MODE_LABELS.global });
     expect(trigger.className).toContain("w-7");
     expect(trigger.className).toContain("h-7");
-    const input = screen.getByRole("textbox", { name: "Search…" });
+    const input = screen.getByRole("textbox", { name: en.omnibox.placeholder });
     expect(input.className).toContain("w-40");
     expect(input.className).toContain("sm:w-56");
     expect(input.className).toContain("pl-9");

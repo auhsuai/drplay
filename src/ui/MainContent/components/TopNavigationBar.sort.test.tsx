@@ -93,7 +93,9 @@ describe("TopNavigationBar toolbar (post-dropdown-removal)", () => {
 
   it("names the search input for assistive tech", () => {
     render(<TopNavigationBar {...makeProps()} />);
-    const search = screen.getByRole("textbox", { name: "Search…" });
+    const search = screen.getByRole("textbox", {
+      name: en.omnibox.placeholder,
+    });
     expect(search).toBeTruthy();
     expect(search.getAttribute("spellcheck")).toBe("false");
   });
@@ -108,7 +110,9 @@ describe("TopNavigationBar toolbar (post-dropdown-removal)", () => {
         {...makeProps({ sortOption: "modifiedTime desc", onSortChange })}
       />,
     );
-    expect(screen.getByRole("textbox", { name: "Search…" })).toBeTruthy();
+    expect(
+      screen.getByRole("textbox", { name: en.omnibox.placeholder }),
+    ).toBeTruthy();
     expect(onSortChange).not.toHaveBeenCalled();
   });
 });

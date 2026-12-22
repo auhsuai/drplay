@@ -18,6 +18,9 @@ interface TopNavigationBarProps {
   onBreadcrumbClick: (id: string, name: string, index: number) => void;
   searchQuery: string;
   onSearchChange: (query: string) => void;
+  // Omnibox keyboard activation: called on Enter while the search input is
+  // focused; returns true when a go-to row consumed the key.
+  onSearchEnter?: (() => boolean) | undefined;
   // Search mode selector (S2): absent/undefined keeps the plain decorative
   // Search icon (other call sites and tests unaffected).
   searchMode?: SearchMode | undefined;
@@ -52,6 +55,7 @@ export function TopNavigationBar({
   onBreadcrumbClick,
   searchQuery,
   onSearchChange,
+  onSearchEnter,
   searchMode,
   onSelectSearchMode,
   token,
@@ -61,6 +65,7 @@ export function TopNavigationBar({
   sourceFilterBar,
 }: TopNavigationBarProps) {
   const { t } = useTranslation();
+  const isComposingRef = React.useRef(false);
 
   // Wheel + drag horizontal scroll — shared with the picker breadcrumb
   // (useHorizontalScroll). Disabled while the selection bar replaces the
@@ -184,10 +189,27 @@ export function TopNavigationBar({
             <input
               ref={searchInputRef}
               type="text"
-              placeholder={t("search_placeholder")}
-              aria-label={t("search_placeholder")}
+              placeholder={t("omnibox.placeholder")}
+              aria-label={t("omnibox.placeholder")}
               spellCheck={false}
               value={searchQuery}
+              onCompositionStart={() => {
+                isComposingRef.current = true;
+              }}
+              onCompositionEnd={() => {
+                isComposingRef.current = false;
+              }}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || onSearchEnter === undefined) return;
+                if (isComposingRef.current || e.nativeEvent.isComposing) {
+                  // IME owns this Enter: keep the window-level shortcut from
+                  // activating the go-to row as if it were a plain Enter.
+                  e.stopPropagation();
+                  return;
+                }
+                if (e.defaultPrevented) return;
+                if (onSearchEnter()) e.preventDefault();
+              }}
               onChange={(e) => {
                 onSearchChange(e.target.value);
               }}

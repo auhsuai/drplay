@@ -150,7 +150,7 @@ describe("MainContent Escape exits selection mode (slice A)", () => {
     explorer.searchQuery = "hello";
     useDriveExplorerMock.mockReturnValue(explorer);
     render(<MainContent {...baseProps} />);
-    const searchInput = screen.getByPlaceholderText("search_placeholder");
+    const searchInput = screen.getByPlaceholderText("omnibox.placeholder");
     searchInput.focus();
     expect(document.activeElement).toBe(searchInput);
 
@@ -259,7 +259,7 @@ describe("MainContent keyboard overlay guards (UMK-1/2/4 fix 2026-09-14)", () =>
 
   it("UMK-2: Ctrl+F matches the upper-case key reported under CapsLock/Shift", () => {
     render(<MainContent {...baseProps} />);
-    const searchInput = screen.getByPlaceholderText("search_placeholder");
+    const searchInput = screen.getByPlaceholderText("omnibox.placeholder");
 
     fireEvent.keyDown(window, { key: "F", ctrlKey: true });
 
@@ -268,7 +268,7 @@ describe("MainContent keyboard overlay guards (UMK-1/2/4 fix 2026-09-14)", () =>
 
   it("UMK-4: Ctrl+F while the modal is open does not pull focus to the background search input", () => {
     render(<MainContent {...baseProps} />);
-    const searchInput = screen.getByPlaceholderText("search_placeholder");
+    const searchInput = screen.getByPlaceholderText("omnibox.placeholder");
     // New Folder modal (search input still present in the background, so the
     // focus-steal is observable).
     fireEvent.click(screen.getByText("drive.new_folder"));

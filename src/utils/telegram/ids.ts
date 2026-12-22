@@ -80,6 +80,16 @@ export function buildTelegramStreamMarker(target: TelegramTrackTarget): string {
 
 const TELEGRAM_USERNAME_PATTERN = /^[A-Za-z0-9_]{1,64}$/;
 
+/** Normalized @username (no @), or null when it is not a valid Telegram username. */
+export function normalizeTelegramUsername(raw: string): string | null {
+  const clean = raw.trim().replace(/^@/, "");
+  return clean !== "" && TELEGRAM_USERNAME_PATTERN.test(clean) ? clean : null;
+}
+
+export function isTelegramMessageId(value: number): boolean {
+  return Number.isInteger(value) && value > 0 && value <= TELEGRAM_I32_MAX;
+}
+
 /**
  * Public message link for a channel/group with a username. Private chats have
  * no username: return null instead of fabricating a link.
@@ -88,15 +98,12 @@ export function buildTelegramMessageUrl(
   username: string | null | undefined,
   messageId: number,
 ): string | null {
-  const clean = username?.trim().replace(/^@/, "") ?? "";
-  if (clean === "" || !TELEGRAM_USERNAME_PATTERN.test(clean)) return null;
-  if (
-    !Number.isInteger(messageId) ||
-    messageId <= 0 ||
-    messageId > TELEGRAM_I32_MAX
-  ) {
-    return null;
-  }
+  const clean =
+    username === null || username === undefined
+      ? null
+      : normalizeTelegramUsername(username.replace(/^@/, ""));
+  if (clean === null) return null;
+  if (!isTelegramMessageId(messageId)) return null;
   return `https://t.me/${clean}/${String(messageId)}`;
 }
 

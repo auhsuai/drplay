@@ -301,7 +301,7 @@ describe("MainContent Ctrl+A select-all (real explorer)", () => {
     await seedMany(5, "other");
     await renderWithRows(50);
 
-    const searchInput = screen.getByPlaceholderText(en.search_placeholder);
+    const searchInput = screen.getByPlaceholderText(en.omnibox.placeholder);
     fireEvent.change(searchInput, { target: { value: "match" } });
 
     // The new query is pending: the previous listing is gone until the worker
@@ -385,7 +385,7 @@ describe("MainContent Ctrl+A select-all (real explorer)", () => {
     await seedSix();
     await renderWithRows(6);
 
-    const searchInput = screen.getByPlaceholderText(en.search_placeholder);
+    const searchInput = screen.getByPlaceholderText(en.omnibox.placeholder);
     searchInput.focus();
     expect(document.activeElement).toBe(searchInput);
     expect(pressCtrlA(searchInput)).toBe(false);

@@ -14,6 +14,7 @@ import {
   useEditorTabTransitionContext,
 } from "./editorTabTransition";
 import type { AccountConnectionsSectionProps } from "../Settings/components/AccountConnectionsSection";
+import type { RootFolder } from "../../utils/rootFolders";
 
 const MainContent = React.lazy(() =>
   import("../MainContent/MainContent").then((module) => ({
@@ -90,6 +91,8 @@ interface TabContentRouterProps {
   // Fullscreen NowPlaying overlay state (from App): Backspace must stay a
   // no-op behind it in every tab it reaches.
   isNowPlayingOpen: boolean;
+  // Root-list commit for the omnibox shared-link "Add to root" action.
+  onCommitRoots?: ((roots: RootFolder[]) => Promise<boolean>) | undefined;
 }
 
 export function TabContentRouter({
@@ -126,6 +129,7 @@ export function TabContentRouter({
   onDisconnectTelegram,
   onSwitchActiveAccount,
   isNowPlayingOpen,
+  onCommitRoots,
 }: TabContentRouterProps) {
   const { t } = useTranslation();
   const editorTransition = useEditorTabTransitionContext();
@@ -236,6 +240,7 @@ export function TabContentRouter({
                 }}
                 sortOption={sortOption}
                 isNowPlayingOpen={isNowPlayingOpen}
+                onCommitRoots={onCommitRoots}
                 onSortChange={(val) => {
                   setSortOption(val);
                   writeScopedValue(
