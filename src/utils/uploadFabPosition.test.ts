@@ -2,13 +2,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DOWNLOAD_FAB_STORAGE_KEY } from "./downloadFabPosition";
 import {
+  DEFAULT_UPLOAD_FAB_BEHAVIOR,
   DEFAULT_UPLOAD_FAB_CORNER,
+  UPLOAD_FAB_BEHAVIORS,
+  UPLOAD_FAB_BEHAVIOR_STORAGE_KEY,
   UPLOAD_FAB_DISMISSED_STORAGE_KEY,
   UPLOAD_FAB_MARGIN_PX,
   UPLOAD_FAB_SIZE_PX,
   UPLOAD_FAB_STORAGE_KEY,
+  effectiveUploadFabCorner,
+  loadUploadFabBehavior,
   loadUploadFabCorner,
   loadUploadFabDismissed,
+  saveUploadFabBehavior,
   saveUploadFabCorner,
   saveUploadFabDismissed,
   snapUploadFabCorner,
@@ -204,6 +210,83 @@ describe("upload FAB dismissed persistence", () => {
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("uploadFabPosition"),
       expect.objectContaining({ key: UPLOAD_FAB_DISMISSED_STORAGE_KEY }),
+    );
+  });
+});
+
+describe("upload FAB behaviour persistence", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("has its own storage key, the four behaviour modes and defaults to free drag", () => {
+    expect(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY).toBe("drplay.uploadFab.behavior");
+    expect(UPLOAD_FAB_BEHAVIORS).toEqual([
+      "fixed-left",
+      "fixed-right",
+      "free",
+      "hidden",
+    ]);
+    expect(DEFAULT_UPLOAD_FAB_BEHAVIOR).toBe("free");
+    expect(loadUploadFabBehavior()).toBe("free");
+  });
+
+  it("round-trips all four behaviour modes through localStorage", () => {
+    for (const behavior of UPLOAD_FAB_BEHAVIORS) {
+      saveUploadFabBehavior(behavior);
+      expect(loadUploadFabBehavior()).toBe(behavior);
+      expect(localStorage.getItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY)).toBe(
+        behavior,
+      );
+    }
+  });
+
+  it("falls back to free drag for invalid values and storage errors", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    localStorage.setItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY, "floating-always");
+    expect(loadUploadFabBehavior()).toBe("free");
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("uploadFabPosition"),
+      expect.objectContaining({ key: UPLOAD_FAB_BEHAVIOR_STORAGE_KEY }),
+    );
+
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("Access denied", "SecurityError");
+    });
+    expect(loadUploadFabBehavior()).toBe("free");
+  });
+
+  it("never throws when saving the behaviour fails", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Quota exceeded", "QuotaExceededError");
+    });
+    expect(() => {
+      saveUploadFabBehavior("fixed-left");
+    }).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("uploadFabPosition"),
+      expect.objectContaining({ key: UPLOAD_FAB_BEHAVIOR_STORAGE_KEY }),
+    );
+  });
+
+  it("maps fixed modes to their bottom corner and keeps the remembered corner for free/hidden", () => {
+    expect(effectiveUploadFabCorner("fixed-left", "bottom-right")).toBe(
+      "bottom-left",
+    );
+    expect(effectiveUploadFabCorner("fixed-right", "bottom-left")).toBe(
+      "bottom-right",
+    );
+    expect(effectiveUploadFabCorner("free", "bottom-right")).toBe(
+      "bottom-right",
+    );
+    expect(effectiveUploadFabCorner("hidden", "bottom-left")).toBe(
+      "bottom-left",
     );
   });
 });

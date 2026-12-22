@@ -19,6 +19,7 @@ import {
 } from "../../../../utils/uploadPanelRequest";
 import { UploadSurfaces } from "./UploadSurfaces";
 import {
+  UPLOAD_FAB_BEHAVIOR_STORAGE_KEY,
   UPLOAD_FAB_DISMISSED_STORAGE_KEY,
   UPLOAD_FAB_STORAGE_KEY,
 } from "../../../../utils/uploadFabPosition";
@@ -50,19 +51,32 @@ vi.mock("../UploadPanel", () => ({
     open,
     jobs,
     onClose,
+    onHideFab,
     anchorCorner,
+    centered,
   }: {
     open: boolean;
     jobs: UploadJob[];
     onClose: () => void;
+    onHideFab: () => void;
     anchorCorner?: string;
+    centered?: boolean;
   }) =>
     open ? (
-      <div data-testid="upload-panel-open" data-anchor={anchorCorner}>
+      <div
+        data-testid="upload-panel-open"
+        data-anchor={anchorCorner}
+        data-centered={centered ? "true" : "false"}
+      >
         <button
           type="button"
           data-testid="upload-panel-close-mock"
           onClick={onClose}
+        />
+        <button
+          type="button"
+          data-testid="upload-panel-hide-fab-mock"
+          onClick={onHideFab}
         />
         {jobs.map((item) => (
           <span key={item.id} data-testid={`history-${item.id}`}>
@@ -169,7 +183,32 @@ describe("UploadSurfaces", () => {
     expect(screen.getByTestId("upload-fab")).toBeTruthy();
   });
 
-  it("close dismisses the floating control without losing jobs, and reopens via requestUploadPanel", () => {
+  it("header close closes the panel only and keeps the bubble visible", () => {
+    store.jobs = [
+      job({ id: "done", status: "succeeded", uploaded: 1000 }),
+      job({ id: "bad", status: "failed" }),
+    ];
+    store.activeCount = 0;
+    render(<UploadSurfaces t={t} />);
+
+    act(() => {
+      screen.getByTestId("upload-fab").click();
+    });
+    expect(screen.getByTestId("upload-panel-open").dataset.centered).toBe(
+      "false",
+    );
+
+    act(() => {
+      screen.getByTestId("upload-panel-close-mock").click();
+    });
+    expect(screen.queryByTestId("upload-panel-open")).toBeNull();
+    // Header close never hides the bubble or persists a dismissal.
+    expect(screen.getByTestId("upload-fab")).toBeTruthy();
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
+    expect(store.jobs).toHaveLength(2);
+  });
+
+  it("footer hide hides the bubble and panel without losing jobs, and reopens centred via requestUploadPanel", () => {
     store.jobs = [
       job({ id: "done", status: "succeeded", uploaded: 1000 }),
       job({ id: "bad", status: "failed" }),
@@ -184,29 +223,33 @@ describe("UploadSurfaces", () => {
     expect(screen.getByTestId("history-bad").textContent).toBe("failed");
 
     act(() => {
-      screen.getByTestId("upload-panel-close-mock").click();
+      screen.getByTestId("upload-panel-hide-fab-mock").click();
     });
     expect(screen.queryByTestId("upload-panel-open")).toBeNull();
-    // Closing hides both the panel and the bubble and remembers the dismissal.
+    // Hiding the FAB hides the bubble and remembers the hidden state.
     expect(screen.queryByTestId("upload-fab")).toBeNull();
     expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBe("1");
-    // The queue still holds every row; closing never cancels or clears them.
+    // The queue still holds every row; hiding never cancels or clears them.
     expect(store.jobs).toHaveLength(2);
 
     // Existing way back: the upload menu's "View upload progress" request.
     act(() => {
       requestUploadPanel();
     });
-    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
+    const reopened = screen.getByTestId("upload-panel-open");
+    expect(reopened.dataset.centered).toBe("true");
     expect(screen.getByTestId("history-done").textContent).toBe("succeeded");
     expect(screen.getByTestId("history-bad").textContent).toBe("failed");
-    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
+    // The panel opens centred because the FAB is still hidden.
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBe("1");
 
-    // Dismiss again, then a newly queued upload brings the bubble back.
+    // Closing the centred panel keeps the FAB hidden.
     act(() => {
       screen.getByTestId("upload-panel-close-mock").click();
     });
     expect(screen.queryByTestId("upload-fab")).toBeNull();
+
+    // A newly queued upload brings the bubble back and clears the hidden state.
     store.jobs = [
       ...store.jobs,
       job({ id: "new-run", status: "uploading", uploaded: 0 }),
@@ -215,9 +258,16 @@ describe("UploadSurfaces", () => {
     rerender(<UploadSurfaces t={t} />);
     expect(screen.getByTestId("upload-fab")).toBeTruthy();
     expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
+
+    act(() => {
+      screen.getByTestId("upload-fab").click();
+    });
+    expect(screen.getByTestId("upload-panel-open").dataset.centered).toBe(
+      "false",
+    );
   });
 
-  it("respects a persisted dismissal on mount while keeping an obvious way back", () => {
+  it("respects a persisted footer-hide on mount and opens the panel centred", () => {
     localStorage.setItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY, "1");
     store.jobs = [job({ id: "run", status: "uploading" })];
     store.activeCount = 1;
@@ -227,8 +277,74 @@ describe("UploadSurfaces", () => {
     act(() => {
       requestUploadPanel();
     });
-    expect(screen.getByTestId("upload-panel-open")).toBeTruthy();
-    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
+    const panel = screen.getByTestId("upload-panel-open");
+    expect(panel.dataset.centered).toBe("true");
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBe("1");
+  });
+
+  it("renders no bubble and opens the panel centred when the setting is Hidden completely", () => {
+    localStorage.setItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY, "hidden");
+    store.jobs = [job({ id: "run", status: "uploading" })];
+    store.activeCount = 1;
+    render(<UploadSurfaces t={t} />);
+    expect(screen.queryByTestId("upload-fab")).toBeNull();
+
+    act(() => {
+      requestUploadPanel();
+    });
+    expect(screen.getByTestId("upload-panel-open").dataset.centered).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("history-run").textContent).toBe("uploading");
+  });
+
+  it("anchors the bubble on the left in fixed-left mode and opens the panel anchored", () => {
+    localStorage.setItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY, "fixed-left");
+    localStorage.setItem(UPLOAD_FAB_STORAGE_KEY, "bottom-right");
+    store.jobs = [job({ id: "run", status: "uploading" })];
+    store.activeCount = 1;
+    render(<UploadSurfaces t={t} />);
+
+    const fab = screen.getByTestId("upload-fab");
+    expect(fab.style.left).toBe("16px");
+    expect(fab.style.right).toBe("");
+    act(() => {
+      fab.click();
+    });
+    const panel = screen.getByTestId("upload-panel-open");
+    expect(panel.dataset.anchor).toBe("bottom-left");
+    expect(panel.dataset.centered).toBe("false");
+  });
+
+  it("anchors the bubble on the right in fixed-right mode and opens the panel anchored", () => {
+    localStorage.setItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY, "fixed-right");
+    localStorage.setItem(UPLOAD_FAB_STORAGE_KEY, "bottom-left");
+    store.jobs = [job({ id: "run", status: "uploading" })];
+    store.activeCount = 1;
+    render(<UploadSurfaces t={t} />);
+
+    const fab = screen.getByTestId("upload-fab");
+    expect(fab.style.right).toBe("16px");
+    expect(fab.style.left).toBe("");
+    act(() => {
+      fab.click();
+    });
+    const panel = screen.getByTestId("upload-panel-open");
+    expect(panel.dataset.anchor).toBe("bottom-right");
+    expect(panel.dataset.centered).toBe("false");
+  });
+
+  it("makes the bubble available again when the setting leaves Hidden completely", () => {
+    localStorage.setItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY, "hidden");
+    store.jobs = [job({ id: "run", status: "uploading" })];
+    store.activeCount = 1;
+    const { unmount } = render(<UploadSurfaces t={t} />);
+    expect(screen.queryByTestId("upload-fab")).toBeNull();
+
+    unmount();
+    localStorage.setItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY, "free");
+    render(<UploadSurfaces t={t} />);
+    expect(screen.getByTestId("upload-fab")).toBeTruthy();
   });
 
   it("passes the persisted corner and narrow-badge counts to the floating surfaces", () => {
@@ -251,6 +367,9 @@ describe("UploadSurfaces", () => {
     });
     expect(screen.getByTestId("upload-panel-open").dataset.anchor).toBe(
       "bottom-right",
+    );
+    expect(screen.getByTestId("upload-panel-open").dataset.centered).toBe(
+      "false",
     );
   });
 

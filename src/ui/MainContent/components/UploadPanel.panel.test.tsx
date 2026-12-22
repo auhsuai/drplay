@@ -264,7 +264,104 @@ describe("UploadPanel", () => {
     fireEvent.click(screen.getByTestId("upload-panel-close"));
 
     expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onHideFab).not.toHaveBeenCalled();
     expect(cancelJob).not.toHaveBeenCalled();
+  });
+
+  it("footer hide-fab hides the FAB without closing the panel contract or cancelling anything", () => {
+    const { props } = renderPanel({
+      jobs: [job({ id: "run", status: "uploading" })],
+    });
+
+    const hide = screen.getByTestId("upload-panel-hide-fab");
+    expect(hide.getAttribute("aria-label")).toBe(en.upload.hide_fab);
+    expect(hide.getAttribute("title")).toBe(en.upload.hide_fab);
+    expect(hide.querySelector("svg.lucide-eye-off")).not.toBeNull();
+
+    fireEvent.click(hide);
+
+    expect(props.onHideFab).toHaveBeenCalledTimes(1);
+    expect(props.onClose).not.toHaveBeenCalled();
+    expect(cancelJob).not.toHaveBeenCalled();
+  });
+
+  it("renders the panel centred with a dimmed backdrop when the FAB is hidden", () => {
+    const { props } = renderPanel({
+      centered: true,
+      jobs: [
+        job({ id: "run", status: "uploading" }),
+        job({ id: "hold", status: "paused" }),
+        job({ id: "bad", status: "failed" }),
+        job({ id: "ok", status: "succeeded", uploaded: 1000 }),
+      ],
+    });
+
+    const backdrop = screen.getByTestId("upload-panel-backdrop");
+    for (const token of [
+      "fixed",
+      "inset-0",
+      "z-[9999]",
+      "flex",
+      "items-center",
+      "justify-center",
+      "bg-black/50",
+      "backdrop-blur-sm",
+      "px-4",
+    ]) {
+      expect(backdrop.className.split(/\s+/)).toContain(token);
+    }
+    const panel = screen.getByTestId("upload-panel");
+    expect(panel.getAttribute("role")).toBe("region");
+    expect(panel.className).not.toContain("absolute");
+    expect(panel.className).not.toContain("bottom-4");
+    expect(panel.className).not.toContain("left-4");
+    expect(panel.className).not.toContain("right-4");
+
+    // Every panel function stays present in the centred wrapper.
+    expect(screen.getByTestId("upload-panel-close")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-hide-fab")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-pause-all")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-resume-all")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-cancel-all")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-clear-finished")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-retry-all")).toBeTruthy();
+    expect(screen.getByTestId("upload-job-run")).toBeTruthy();
+
+    // Clicking inside the panel does not dismiss via the backdrop.
+    fireEvent.click(panel);
+    expect(props.onClose).not.toHaveBeenCalled();
+    // Backdrop click closes the panel only.
+    fireEvent.click(backdrop);
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onHideFab).not.toHaveBeenCalled();
+    expect(cancelJob).not.toHaveBeenCalled();
+  });
+
+  it("keeps summary, collapsed rows and the footer inside the centred panel", () => {
+    renderPanel({
+      centered: true,
+      jobs: [
+        job({ id: "ok-1", status: "succeeded", uploaded: 1000 }),
+        job({ id: "ok-2", status: "succeeded", uploaded: 1000 }),
+      ],
+    });
+
+    expect(screen.getByTestId("upload-panel-backdrop")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-summary")).toBeTruthy();
+    expandDetails();
+    expect(screen.getByTestId("upload-job-ok-1")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-close")).toBeTruthy();
+    expect(screen.getByTestId("upload-panel-hide-fab")).toBeTruthy();
+  });
+
+  it("keeps the panel anchored with no backdrop while the FAB is visible", () => {
+    renderPanel({ jobs: [job({ id: "run", status: "uploading" })] });
+
+    expect(screen.queryByTestId("upload-panel-backdrop")).toBeNull();
+    const panel = screen.getByTestId("upload-panel");
+    expect(panel.className).toContain("absolute");
+    expect(panel.className).toContain("left-4");
+    expect(panel.className).toContain("bottom-4");
   });
 
   it("closes on Escape", () => {
@@ -544,7 +641,7 @@ describe("UploadPanel", () => {
       ["upload-panel-cancel-all", en.upload.cancel_all],
       ["upload-panel-clear-finished", en.upload.clear_finished],
       ["upload-panel-retry-all", en.upload.retry_all],
-      ["upload-panel-footer-close", en.common.close],
+      ["upload-panel-hide-fab", en.upload.hide_fab],
     ];
     for (const [testId, label] of cases) {
       const button = screen.getByTestId(testId);

@@ -13,6 +13,17 @@ import {
 
 export type UploadFabCorner = "bottom-left" | "bottom-right";
 
+/** How the floating upload button is positioned, or whether it is shown. */
+export const UPLOAD_FAB_BEHAVIORS = [
+  "fixed-left",
+  "fixed-right",
+  "free",
+  "hidden",
+] as const;
+export type UploadFabBehavior = (typeof UPLOAD_FAB_BEHAVIORS)[number];
+export const DEFAULT_UPLOAD_FAB_BEHAVIOR: UploadFabBehavior = "free";
+export const UPLOAD_FAB_BEHAVIOR_STORAGE_KEY = "drplay.uploadFab.behavior";
+
 export interface UploadFabSnapResult {
   corner: UploadFabCorner;
   position: FabPosition;
@@ -34,6 +45,13 @@ const VALID_UPLOAD_FAB_CORNERS: ReadonlySet<string> = new Set<UploadFabCorner>([
 
 function isUploadFabCorner(value: unknown): value is UploadFabCorner {
   return typeof value === "string" && VALID_UPLOAD_FAB_CORNERS.has(value);
+}
+
+function isUploadFabBehavior(value: unknown): value is UploadFabBehavior {
+  return (
+    typeof value === "string" &&
+    (UPLOAD_FAB_BEHAVIORS as readonly string[]).includes(value)
+  );
 }
 
 function describeStorageError(error: unknown): string {
@@ -84,6 +102,61 @@ export function saveUploadFabCorner(corner: UploadFabCorner): void {
   }
 }
 
+/** Read the persisted FAB behaviour; failures degrade to free drag. */
+export function loadUploadFabBehavior(): UploadFabBehavior {
+  try {
+    const raw = localStorage.getItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY);
+    if (raw === null) return DEFAULT_UPLOAD_FAB_BEHAVIOR;
+    if (isUploadFabBehavior(raw)) return raw;
+    console.warn(
+      "[uploadFabPosition] invalid stored FAB behavior; using default",
+      {
+        key: UPLOAD_FAB_BEHAVIOR_STORAGE_KEY,
+        reason: "invalid-value",
+      },
+    );
+    return DEFAULT_UPLOAD_FAB_BEHAVIOR;
+  } catch (error) {
+    console.warn(
+      "[uploadFabPosition] failed to read stored FAB behavior; using default",
+      {
+        key: UPLOAD_FAB_BEHAVIOR_STORAGE_KEY,
+        reason: describeStorageError(error),
+      },
+    );
+    return DEFAULT_UPLOAD_FAB_BEHAVIOR;
+  }
+}
+
+/** Persist the chosen FAB behaviour; storage failures keep the in-memory value. */
+export function saveUploadFabBehavior(behavior: UploadFabBehavior): void {
+  const next = isUploadFabBehavior(behavior)
+    ? behavior
+    : DEFAULT_UPLOAD_FAB_BEHAVIOR;
+  try {
+    localStorage.setItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY, next);
+  } catch (error) {
+    console.warn("[uploadFabPosition] failed to save FAB behavior", {
+      key: UPLOAD_FAB_BEHAVIOR_STORAGE_KEY,
+      reason: describeStorageError(error),
+    });
+  }
+}
+
+/**
+ * The corner the FAB is anchored to for a given behaviour. Fixed modes pin to
+ * their side's bottom corner (the position model only has bottom corners); the
+ * remembered corner stays untouched for free drag.
+ */
+export function effectiveUploadFabCorner(
+  behavior: UploadFabBehavior,
+  corner: UploadFabCorner,
+): UploadFabCorner {
+  if (behavior === "fixed-left") return "bottom-left";
+  if (behavior === "fixed-right") return "bottom-right";
+  return corner;
+}
+
 /** Top-left position of the upload FAB anchored to one bottom corner. */
 export function uploadFabCornerPosition(
   corner: UploadFabCorner,
@@ -103,7 +176,11 @@ export function uploadFabCornerPosition(
   );
 }
 
-/** True while the user has dismissed the floating upload control. */
+/**
+ * True while the user has hidden the floating upload button via the panel
+ * footer ("Hide FAB"; formerly the footer close). Panel close/Escape never
+ * touches this flag.
+ */
 export function loadUploadFabDismissed(): boolean {
   try {
     const raw = localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY);

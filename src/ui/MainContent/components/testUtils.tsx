@@ -114,6 +114,7 @@ export function renderPanel(over: Partial<PanelProps> = {}) {
   const props: PanelProps = {
     open: true,
     onClose: vi.fn(),
+    onHideFab: vi.fn(),
     jobs: [] as UploadJob[],
     aggregateBytesPerSec: 0,
     t,

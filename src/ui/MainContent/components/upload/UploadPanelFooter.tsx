@@ -1,12 +1,12 @@
 import type { TFunction } from "i18next";
 import {
   Ban,
+  EyeOff,
   ListX,
   Pause,
   Play,
   RotateCcw,
   TriangleAlert,
-  X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -31,8 +31,9 @@ import {
  * Icon-only controls with tooltips (`title`), `aria-label`, and an `sr-only`
  * label so the visible row stays compact without losing an accessible name.
  * Left to right: "Cancel all" (armed in place, red, two-step), "Clear
- * completed" (plain), "Retry all" (brand), "Close" (dismisses the floating
- * control; uploads keep running). "Cancel all" keeps the panel's original
+ * completed" (plain), "Retry all" (brand), "Hide upload button" (hides the
+ * floating FAB; uploads keep running and the header X still closes only the
+ * panel). "Cancel all" keeps the panel's original
  * two-step contract — cancelling throws away the bytes already sent, so a
  * single stray click must not end a transfer — and its arming state moved
  * with it, keyed by the SET of cancellable ids, so a job finishing while the
@@ -44,7 +45,7 @@ import {
  */
 interface UploadPanelFooterProps {
   jobs: UploadJob[];
-  onClose: () => void;
+  onHideFab: () => void;
   t: TFunction;
 }
 
@@ -53,7 +54,7 @@ const ICON_BUTTON_CLASS =
 
 export function UploadPanelFooter({
   jobs,
-  onClose,
+  onHideFab,
   t,
 }: UploadPanelFooterProps) {
   // "Cancel all" is a two-step action, armed in place instead of behind a modal:
@@ -195,14 +196,14 @@ export function UploadPanelFooter({
       )}
       <button
         type="button"
-        data-testid="upload-panel-footer-close"
-        aria-label={t("common.close")}
-        title={t("common.close")}
-        onClick={onClose}
+        data-testid="upload-panel-hide-fab"
+        aria-label={t("upload.hide_fab")}
+        title={t("upload.hide_fab")}
+        onClick={onHideFab}
         className={`${ICON_BUTTON_CLASS} text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-[#2a2b2f]`}
       >
-        <X className="w-4 h-4" aria-hidden="true" />
-        <span className="sr-only">{t("common.close")}</span>
+        <EyeOff className="w-4 h-4" aria-hidden="true" />
+        <span className="sr-only">{t("upload.hide_fab")}</span>
       </button>
     </div>
   );

@@ -3,6 +3,10 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../../locales/en/translation.json";
 import { UPLOAD_CONFLICT_MODE_KEY } from "../../../utils/storageKeys";
+import {
+  UPLOAD_FAB_BEHAVIOR_STORAGE_KEY,
+  UPLOAD_FAB_DISMISSED_STORAGE_KEY,
+} from "../../../utils/uploadFabPosition";
 
 // react-i18next has no initialized instance in the node test env, so resolve
 // keys against the real en resources (same mock as SettingsTab.test.tsx:21-52).
@@ -147,5 +151,119 @@ describe("UploadSettingsSection conflict mode", () => {
       replace: "Replace",
       keepBoth: "Keep both",
     });
+  });
+});
+
+describe("UploadSettingsSection floating upload button behaviour", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  function behaviorTrigger(): HTMLElement {
+    return screen.getByRole("button", {
+      name: en.settings.upload_fab_behavior_label,
+    });
+  }
+
+  it("renders the label and default 'Drag' option without description copy", () => {
+    render(<UploadSettingsSection />);
+
+    expect(
+      screen.getByText(en.settings.upload_fab_behavior_label),
+    ).toBeTruthy();
+    expect(behaviorTrigger().textContent).toContain(
+      en.settings.upload_fab_behavior_free,
+    );
+  });
+
+  it("offers the four behaviour modes with short labels", () => {
+    render(<UploadSettingsSection />);
+    fireEvent.click(behaviorTrigger());
+
+    expect(
+      screen.getByRole("button", {
+        name: en.settings.upload_fab_behavior_left,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: en.settings.upload_fab_behavior_right,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: en.settings.upload_fab_behavior_free,
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: en.settings.upload_fab_behavior_hidden,
+      }),
+    ).toBeTruthy();
+    expect({
+      left: en.settings.upload_fab_behavior_left,
+      right: en.settings.upload_fab_behavior_right,
+      free: en.settings.upload_fab_behavior_free,
+      hidden: en.settings.upload_fab_behavior_hidden,
+    }).toEqual({
+      left: "Left",
+      right: "Right",
+      free: "Drag",
+      hidden: "Hidden",
+    });
+  });
+
+  it("persists a picked mode and shows it again after remount", () => {
+    const { unmount } = render(<UploadSettingsSection />);
+
+    fireEvent.click(behaviorTrigger());
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.settings.upload_fab_behavior_right,
+      }),
+    );
+
+    expect(localStorage.getItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY)).toBe(
+      "fixed-right",
+    );
+    expect(behaviorTrigger().textContent).toContain(
+      en.settings.upload_fab_behavior_right,
+    );
+
+    unmount();
+    render(<UploadSettingsSection />);
+    expect(behaviorTrigger().textContent).toContain(
+      en.settings.upload_fab_behavior_right,
+    );
+  });
+
+  it("brings a footer-hidden FAB back by clearing the hidden flag when a non-hidden mode is picked", () => {
+    localStorage.setItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY, "1");
+    render(<UploadSettingsSection />);
+
+    fireEvent.click(behaviorTrigger());
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.settings.upload_fab_behavior_hidden,
+      }),
+    );
+    expect(localStorage.getItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY)).toBe(
+      "hidden",
+    );
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBe("1");
+
+    fireEvent.click(behaviorTrigger());
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.settings.upload_fab_behavior_free,
+      }),
+    );
+    expect(localStorage.getItem(UPLOAD_FAB_BEHAVIOR_STORAGE_KEY)).toBe("free");
+    expect(localStorage.getItem(UPLOAD_FAB_DISMISSED_STORAGE_KEY)).toBeNull();
   });
 });

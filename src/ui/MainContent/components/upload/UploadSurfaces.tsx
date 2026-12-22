@@ -4,9 +4,12 @@ import type { TFunction } from "i18next";
 import { useUploads } from "../../../../hooks/useUploads";
 import { subscribeUploadPanelRequest } from "../../../../utils/uploadPanelRequest";
 import {
+  effectiveUploadFabCorner,
+  loadUploadFabBehavior,
   loadUploadFabCorner,
   loadUploadFabDismissed,
   saveUploadFabDismissed,
+  type UploadFabBehavior,
   type UploadFabCorner,
 } from "../../../../utils/uploadFabPosition";
 import { UploadPanel } from "../UploadPanel";
@@ -34,12 +37,14 @@ import { UploadFab } from "./UploadFab";
  * failed, or finished (`succeeded`/`cancelled`) history — so a closed panel can
  * always be reopened to review the upload history. It hides when the queue is
  * empty (nothing enqueued yet, or "Clear completed" removed the last row),
- * while the panel is open, or after the user dismisses the control (close
- * button / Escape). Dismissal hides the bubble + panel without touching a
- * running job and persists across restarts; a newly queued job clears it, and
- * the existing `requestUploadPanel()` bus (upload menu → "View upload
- * progress", Telegram copy) opens the panel again. The badge keeps its
- * original meaning: jobs that still need attention (in flight + failed).
+ * while the panel is open, when the FAB behaviour setting is "hidden", or
+ * after the user hides the FAB from the panel footer. Header close / Escape
+ * only close the panel; footer hide hides the FAB and persists across restarts
+ * without touching a running job. A newly queued job clears the footer-hide
+ * flag, and the existing `requestUploadPanel()` bus (upload menu → "View
+ * upload progress", Telegram copy) opens the panel again — centred behind a
+ * dimmed backdrop while the FAB is hidden. The badge keeps its original
+ * meaning: jobs that still need attention (in flight + failed).
  */
 interface UploadSurfacesProps {
   t: TFunction;
@@ -56,6 +61,7 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   const [corner, setCorner] = useState<UploadFabCorner>(() =>
     loadUploadFabCorner(),
   );
+  const [behavior] = useState<UploadFabBehavior>(() => loadUploadFabBehavior());
   const seenJobIdsRef = useRef<Set<string> | null>(null);
   if (seenJobIdsRef.current === null) {
     seenJobIdsRef.current = new Set(jobs.map((job) => job.id));
@@ -73,7 +79,7 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   const hasCopyJobs = jobs.some((job) => job.kind === "telegramCopy");
 
   // A newly queued upload always brings the floating control back, even if
-  // the user dismissed it earlier (persisted across restarts).
+  // the user hid it earlier via the footer (persisted across restarts).
   useEffect(() => {
     const seen = seenJobIdsRef.current;
     if (!seen) return;
@@ -93,14 +99,15 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   useEffect(
     () =>
       subscribeUploadPanelRequest(() => {
-        setIsDismissed(false);
-        saveUploadFabDismissed(false);
         setIsPanelOpen(true);
       }),
     [],
   );
 
-  const dismissControl = () => {
+  const isFabHidden = isDismissed || behavior === "hidden";
+  const effectiveCorner = effectiveUploadFabCorner(behavior, corner);
+
+  const hideFab = () => {
     setIsPanelOpen(false);
     setIsDismissed(true);
     saveUploadFabDismissed(true);
@@ -111,23 +118,28 @@ export function UploadSurfaces({ t, canUpload = true }: UploadSurfacesProps) {
   return (
     <>
       <UploadFab
-        visible={hasJobs && !isPanelOpen && !isDismissed}
+        visible={hasJobs && !isPanelOpen && !isFabHidden}
         onClick={() => {
           setIsPanelOpen(true);
         }}
         badge={attentionCount > 0 ? String(attentionCount) : undefined}
         badgeTone={failedOnly ? "danger" : "brand"}
         label={t("upload.title")}
-        corner={corner}
+        corner={effectiveCorner}
         onCornerChange={setCorner}
+        behavior={behavior}
       />
       <UploadPanel
         open={isPanelOpen}
-        onClose={dismissControl}
+        onClose={() => {
+          setIsPanelOpen(false);
+        }}
+        onHideFab={hideFab}
         jobs={jobs}
         aggregateBytesPerSec={aggregateBytesPerSec}
         t={t}
-        anchorCorner={corner}
+        anchorCorner={effectiveCorner}
+        centered={isFabHidden}
       />
       {/* Duplicate-name prompt: the host renders nothing unless the conflict
           coordinator has an active batch ("Ask each time" mode). */}

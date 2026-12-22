@@ -7,7 +7,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, fireEvent, cleanup, screen } from "@testing-library/react";
 import { UploadFab } from "./UploadFab";
-import type { UploadFabCorner } from "../../../../utils/uploadFabPosition";
+import type {
+  UploadFabBehavior,
+  UploadFabCorner,
+} from "../../../../utils/uploadFabPosition";
 
 const UPLOAD_KEY = "drplay.uploadFab.corner";
 const DOWNLOAD_KEY = "drplay.downloadFab.position";
@@ -42,6 +45,7 @@ function renderFab(
     visible: boolean;
     badgeTone: "brand" | "danger";
     corner: UploadFabCorner;
+    behavior: UploadFabBehavior;
     onCornerChange: (corner: UploadFabCorner) => void;
   }>,
 ) {
@@ -55,6 +59,7 @@ function renderFab(
         badgeTone={overrides?.badgeTone}
         label="Uploads"
         corner={overrides?.corner}
+        behavior={overrides?.behavior}
         onCornerChange={overrides?.onCornerChange}
       />
     </div>,
@@ -392,6 +397,54 @@ describe("UploadFab", () => {
     expect(reshown.style.bottom).toBe("16px");
     expect(reshown.style.left).toBe("");
     expect(localStorage.getItem(UPLOAD_KEY)).toBe("bottom-right");
+  });
+
+  it("fixed-left anchors bottom-left even when another corner is remembered and ignores drags", () => {
+    localStorage.setItem(UPLOAD_KEY, "bottom-right");
+    const onCornerChange = vi.fn();
+    const { onClick } = renderFab({ behavior: "fixed-left", onCornerChange });
+    const button = screen.getByTestId("upload-fab");
+    expect(button.style.left).toBe("16px");
+    expect(button.style.bottom).toBe("16px");
+    expect(button.style.right).toBe("");
+    mockContainerRect(button, 800, 600);
+
+    fireEvent.pointerDown(button, { pointerId: 1, clientX: 100, clientY: 500 });
+    fireEvent.pointerMove(button, { pointerId: 1, clientX: 600, clientY: 400 });
+    fireEvent.pointerUp(button, { pointerId: 1, clientX: 600, clientY: 400 });
+    expect(button.style.transform).toBe("");
+    expect(onCornerChange).not.toHaveBeenCalled();
+    expect(localStorage.getItem(UPLOAD_KEY)).toBe("bottom-right");
+
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(button.style.left).toBe("16px");
+  });
+
+  it("fixed-right anchors bottom-right even when another corner is remembered and ignores drags", () => {
+    localStorage.setItem(UPLOAD_KEY, "bottom-left");
+    const onCornerChange = vi.fn();
+    const { onClick } = renderFab({ behavior: "fixed-right", onCornerChange });
+    const button = screen.getByTestId("upload-fab");
+    expect(button.style.right).toBe("16px");
+    expect(button.style.bottom).toBe("16px");
+    expect(button.style.left).toBe("");
+    mockContainerRect(button, 800, 600);
+
+    fireEvent.pointerDown(button, { pointerId: 1, clientX: 700, clientY: 500 });
+    fireEvent.pointerMove(button, { pointerId: 1, clientX: 100, clientY: 100 });
+    fireEvent.pointerUp(button, { pointerId: 1, clientX: 100, clientY: 100 });
+    expect(button.style.transform).toBe("");
+    expect(onCornerChange).not.toHaveBeenCalled();
+    expect(localStorage.getItem(UPLOAD_KEY)).toBe("bottom-left");
+
+    fireEvent.click(button);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders nothing when the behaviour is hidden completely", () => {
+    renderFab({ behavior: "hidden" });
+    expect(screen.queryByTestId("upload-fab")).toBeNull();
   });
 
   it("renders at bottom-left without throwing when localStorage is blocked", () => {

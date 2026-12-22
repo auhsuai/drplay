@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Download, Files, FolderOpen, Gauge, Layers } from "lucide-react";
+import { Download, Files, FolderOpen, Gauge, Layers, Move } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { UploadChunkDropdown } from "./UploadChunkDropdown";
 import { UploadConflictDropdown } from "./UploadConflictDropdown";
+import { UploadFabBehaviorDropdown } from "./UploadFabBehaviorDropdown";
 import {
   SETTINGS_GROUP_CLASS,
   SETTINGS_ROW_CLASS,
@@ -239,6 +240,21 @@ export function UploadSettingsSection() {
 
         <div className="shrink-0">
           <UploadConflictDropdown />
+        </div>
+      </div>
+
+      <div className={SETTINGS_ROW_CLASS}>
+        <div className="flex items-center gap-4 min-w-0">
+          <div className={TILE_CLASS}>
+            <Move aria-hidden="true" className={ICON_CLASS} />
+          </div>
+          <p className={LABEL_CLASS}>
+            {t("settings.upload_fab_behavior_label")}
+          </p>
+        </div>
+
+        <div className="shrink-0">
+          <UploadFabBehaviorDropdown />
         </div>
       </div>
     </div>

@@ -29,9 +29,11 @@ import {
  * running upload panel can be open at the same time without one covering the
  * other (and neither covers the other's bubble).
  *
- * It is a `role="region"`, not a dialog: there is no backdrop, no focus trap
- * and no `aria-modal` — nothing here takes focus away from the app, and calling
- * it a dialog would promise a modal contract this panel does not implement.
+ * It is a `role="region"`, not a dialog: there is no focus trap and no
+ * `aria-modal` — nothing here takes focus away from the app, and calling it a
+ * dialog would promise a modal contract this panel does not implement. While
+ * the FAB is hidden the same region is centred behind the dimmed backdrop
+ * shared with the move/create-folder dialogs; otherwise it anchors to the FAB.
  *
  * What it deliberately does NOT mirror: the download panel's preview/tick mode.
  * An upload has nothing to preview (the files are already on disk and the queue
@@ -45,22 +47,29 @@ import {
  */
 interface UploadPanelProps {
   open: boolean;
+  /** Closes the panel only (header X, Escape, centred backdrop). */
   onClose: () => void;
+  /** Footer action: hides the floating button itself. */
+  onHideFab: () => void;
   jobs: UploadJob[];
   /** Sum of the per-job engine speeds, 0 while nothing is measured. */
   aggregateBytesPerSec: number;
   t: TFunction;
   /** Corner the floating bubble rests at; the popover opens toward centre. */
   anchorCorner?: UploadFabCorner;
+  /** True while the FAB is hidden: centre the panel behind a dimmed backdrop. */
+  centered?: boolean;
 }
 
 export function UploadPanel({
   open,
   onClose,
+  onHideFab,
   jobs,
   aggregateBytesPerSec,
   t,
   anchorCorner = "bottom-left",
+  centered = false,
 }: UploadPanelProps) {
   // Esc closes the panel (same capture-phase handler as DownloadPanel, so no
   // layer behind it reacts to the same press).
@@ -153,14 +162,18 @@ export function UploadPanel({
   // explicit `role="dialog"` and giving the tests a role in the DOM instead of
   // one the browser infers. A named <section> computes to the same role, which
   // is why the a11y rule calls it redundant; declaring it is the point.
-  return (
+  const panel = (
     // eslint-disable-next-line jsx-a11y/no-redundant-roles
     <section
       role="region"
       aria-label={t("upload.title")}
       data-testid="upload-panel"
       data-anchor={anchorCorner}
-      className={`absolute ${anchorClass} bottom-4 z-40 w-[min(88vw,24rem)] max-w-[calc(100%_-_2rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl border border-gray-200 dark:border-white/10 overflow-hidden`}
+      className={
+        centered
+          ? "relative z-40 w-[min(88vw,24rem)] max-w-[calc(100%_-_2rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl border border-gray-200 dark:border-white/10 overflow-hidden"
+          : `absolute ${anchorClass} bottom-4 z-40 w-[min(88vw,24rem)] max-w-[calc(100%_-_2rem)] max-h-[70%] flex flex-col rounded-2xl bg-white dark:bg-[#1a1b1e] shadow-2xl border border-gray-200 dark:border-white/10 overflow-hidden`
+      }
     >
       <div className="flex items-center gap-2 px-4 pt-3 pb-1">
         <Upload
@@ -299,7 +312,22 @@ export function UploadPanel({
         )}
       </div>
 
-      <UploadPanelFooter jobs={jobs} onClose={onClose} t={t} />
+      <UploadPanelFooter jobs={jobs} onHideFab={onHideFab} t={t} />
     </section>
+  );
+
+  if (!centered) return panel;
+
+  return (
+    <div
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50 backdrop-blur-sm px-4"
+      role="presentation"
+      data-testid="upload-panel-backdrop"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      {panel}
+    </div>
   );
 }

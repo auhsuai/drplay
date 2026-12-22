@@ -5,10 +5,12 @@ import { useFabPointerDrag } from "../../../../hooks/useFabPointerDrag";
 import {
   UPLOAD_FAB_MARGIN_PX,
   UPLOAD_FAB_SIZE_PX,
+  effectiveUploadFabCorner,
   loadUploadFabCorner,
   saveUploadFabCorner,
   snapUploadFabCorner,
   uploadFabCornerPosition,
+  type UploadFabBehavior,
   type UploadFabCorner,
 } from "../../../../utils/uploadFabPosition";
 
@@ -40,6 +42,8 @@ interface UploadFabProps {
   /** Optional controlled corner; falls back to localStorage when omitted. */
   corner?: UploadFabCorner | undefined;
   onCornerChange?: ((corner: UploadFabCorner) => void) | undefined;
+  /** Positioning mode; fixed modes disable dragging, "hidden" renders nothing. */
+  behavior?: UploadFabBehavior | undefined;
 }
 
 const BRAND_BADGE_CLASS =
@@ -64,11 +68,16 @@ export function UploadFab({
   label,
   corner: controlledCorner,
   onCornerChange,
+  behavior = "free",
 }: UploadFabProps) {
   const [innerCorner, setInnerCorner] = useState<UploadFabCorner>(() =>
     loadUploadFabCorner(),
   );
-  const corner = controlledCorner ?? innerCorner;
+  const corner = effectiveUploadFabCorner(
+    behavior,
+    controlledCorner ?? innerCorner,
+  );
+  const isFree = behavior === "free";
 
   const snapFrameRef = useRef<number | null>(null);
   const snapTimerRef = useRef<number | null>(null);
@@ -95,7 +104,7 @@ export function UploadFab({
     margin: UPLOAD_FAB_MARGIN_PX,
     onClick,
     dragMode: "transform",
-    enabled: visible,
+    enabled: visible && isFree,
     getOrigin: (_container, rect) =>
       uploadFabCornerPosition(corner, rect.width, rect.height),
     onDragEnd: (position, container) => {
@@ -180,7 +189,7 @@ export function UploadFab({
     [],
   );
 
-  if (!visible) return null;
+  if (!visible || behavior === "hidden") return null;
 
   // Anchoring on the bottom/left/right CSS edges keeps the button pinned to
   // its chosen corner when the content area is resized; dragging only adds a
@@ -197,14 +206,18 @@ export function UploadFab({
       data-testid="upload-fab"
       aria-label={label}
       title={label}
-      onClick={handleClick}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
-      onLostPointerCapture={handlePointerCancel}
+      onClick={isFree ? handleClick : onClick}
+      onPointerDown={isFree ? handlePointerDown : undefined}
+      onPointerMove={isFree ? handlePointerMove : undefined}
+      onPointerUp={isFree ? handlePointerUp : undefined}
+      onPointerCancel={isFree ? handlePointerCancel : undefined}
+      onLostPointerCapture={isFree ? handlePointerCancel : undefined}
       style={style}
-      className="absolute z-40 w-12 h-12 rounded-full bg-white/80 dark:bg-[#2a2b2f]/80 text-gray-900 dark:text-white shadow-xl flex items-center justify-center touch-none select-none cursor-grab active:cursor-grabbing hover:shadow-2xl transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50 will-change-transform"
+      className={`absolute z-40 w-12 h-12 rounded-full bg-white/80 dark:bg-[#2a2b2f]/80 text-gray-900 dark:text-white shadow-xl flex items-center justify-center ${
+        isFree
+          ? "touch-none select-none cursor-grab active:cursor-grabbing"
+          : "cursor-pointer"
+      } hover:shadow-2xl transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50 will-change-transform`}
     >
       <Upload className="w-5 h-5 pointer-events-none" strokeWidth={2} />
       {badge !== undefined && (
