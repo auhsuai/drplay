@@ -1,12 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import {
-  restoreFile,
-  permanentlyDeleteFile,
-  FOLDER_MIME,
-} from "../../../utils/driveApi";
-import type { DriveItem } from "../../../types";
+import { restoreFile, permanentlyDeleteFile } from "../../../utils/driveApi";
 import { useDisplayFilteredItems } from "../../../hooks/useDisplayFilteredItems";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import { captureError } from "../../../utils/errorLog";
@@ -33,6 +28,7 @@ import {
   DEFAULT_TRASH_SORT_DIRECTION,
 } from "../sortTrashedItems";
 import type { TrashSortKey, TrashSortDirection } from "../sortTrashedItems";
+import { toDisplayDriveItems } from "./trashItemMapping";
 
 interface TrashScreenProps {
   token: string;
@@ -66,28 +62,7 @@ const withMembership = (
 export function TrashScreen({ token, onClose }: TrashScreenProps) {
   const { t } = useTranslation();
   const { items, setItems, isLoading, setIsLoading } = useTrashedFiles(token);
-  const displayDriveItems = useMemo<DriveItem[]>(
-    () =>
-      items.map((item) => {
-        const bytes =
-          item.size !== undefined && item.size !== ""
-            ? Number(item.size)
-            : undefined;
-        return {
-          id: item.id,
-          title: item.name,
-          isFolder: item.mimeType === FOLDER_MIME,
-          ...(bytes !== undefined && Number.isFinite(bytes)
-            ? { size: bytes }
-            : {}),
-          ...(item.modifiedTime !== undefined
-            ? { modifiedTime: item.modifiedTime }
-            : {}),
-          sourceKind: "google",
-        };
-      }),
-    [items],
-  );
+  const displayDriveItems = useMemo(() => toDisplayDriveItems(items), [items]);
   const { items: filteredDisplayItems } = useDisplayFilteredItems(
     displayDriveItems,
     "",
