@@ -8,6 +8,7 @@ import {
 import { AudioController } from "../lib/AudioController";
 import { isForeignTrackEvent } from "../lib/audioNativeEvents";
 import { usePlayerStore } from "../store/playerStore";
+import type { Track } from "../types";
 import { seekRelative, SEEK_STEP_SECONDS } from "./player/utils";
 
 export interface UseMediaControlsOptions {
@@ -43,6 +44,48 @@ type SnapshotPatch = Partial<Omit<MediaControlsSnapshot, "revision">>;
 function clampPosition(position: number, duration: number): number {
   const safe = Number.isFinite(position) && position > 0 ? position : 0;
   return duration > 0 ? Math.min(safe, duration) : safe;
+}
+
+function knownDuration(value: number | undefined | null): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : null;
+}
+
+/**
+ * Timeline contract: engine readings belong to the track the engine reports
+ * (`getCurrentTrackId()`). While a switch is loading or paused before the
+ * engine begins the new track, the engine still holds the OLD track's clock —
+ * reading it would leak the previous track's duration/position into SMTC.
+ * In that window fall back to the new track's restore data (or zero), never
+ * the engine. Duration also falls back to `restoreDuration` when the matching
+ * engine reports 0/unknown.
+ */
+function readTimeline(
+  audio: AudioController,
+  track: Track,
+  engineDurationOverride?: number,
+): {
+  duration: number | null;
+  position: number;
+  engineBackedDuration: boolean;
+} {
+  const restoreDuration = knownDuration(track.restoreDuration);
+  if (audio.getCurrentTrackId() !== track.id) {
+    return {
+      duration: restoreDuration,
+      position: clampPosition(track.restoreTime ?? 0, restoreDuration ?? 0),
+      engineBackedDuration: false,
+    };
+  }
+  const engineDuration =
+    knownDuration(engineDurationOverride) ?? knownDuration(audio.getDuration());
+  const duration = engineDuration ?? restoreDuration;
+  return {
+    duration,
+    position: clampPosition(audio.getCurrentTime(), duration ?? 0),
+    engineBackedDuration: engineDuration !== null,
+  };
 }
 
 /**
@@ -146,46 +189,81 @@ export function useMediaControls(options: UseMediaControlsOptions) {
 
   // Metadata/playback snapshot follows the store. A store update with the
   // same track id (parsed tags folded in by TrackInfo) refreshes title/artist.
+  // Track changes push immediately even while paused (no timeupdate needed).
   useEffect(() => {
     const audio = AudioController.getInstance();
-    const duration = audio.getDuration();
+    if (!currentTrack) {
+      push({
+        title: null,
+        artist: null,
+        duration: null,
+        playback: "stopped",
+        position: null,
+      });
+      return;
+    }
+    const { duration, position } = readTimeline(audio, currentTrack);
     push({
-      title: currentTrack?.title ?? null,
-      artist: currentTrack?.artist ?? null,
-      duration:
-        duration > 0 ? duration : (currentTrack?.restoreDuration ?? null),
-      playback: currentTrack ? (isPlaying ? "playing" : "paused") : "stopped",
-      position: currentTrack
-        ? clampPosition(audio.getCurrentTime(), duration)
-        : null,
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+      duration,
+      playback: isPlaying ? "playing" : "paused",
+      position,
     });
   }, [currentTrack, isPlaying, push]);
 
   // Position snapshot: reuse AudioController's 200ms timeupdate throttle plus
   // its post-seek progress re-emit, but push at most once per second.
+  // durationchange/first-audio are per-track milestones, so they push
+  // immediately (still filtered by track identity + engine match).
   useEffect(() => {
     if (!currentTrack) return;
     const audio = AudioController.getInstance();
-    const tick = (payload?: { trackId?: string }) => {
+    const tick = (
+      payload?: { trackId?: string },
+      immediate = false,
+      durationOverride?: number,
+    ) => {
       // R2.1: a tick tagged with another track would report the old engine
       // clock under the current track's metadata — drop it. Untagged ticks
-      // keep legacy behavior.
+      // keep legacy behavior; readTimeline still guards against a mismatched
+      // engine track before reading its duration/time.
       if (isForeignTrackEvent(payload, currentTrack.id)) return;
       const now = Date.now();
-      if (now - lastPositionPushRef.current < POSITION_UPDATE_INTERVAL_MS) {
+      if (
+        !immediate &&
+        now - lastPositionPushRef.current < POSITION_UPDATE_INTERVAL_MS
+      ) {
         return;
       }
       lastPositionPushRef.current = now;
-      const duration = audio.getDuration();
-      const position = clampPosition(audio.getCurrentTime(), duration);
-      if (duration > 0) push({ position, duration });
+      const { duration, position, engineBackedDuration } = readTimeline(
+        audio,
+        currentTrack,
+        durationOverride,
+      );
+      // Unknown (0) duration from the engine keeps the restore/previous
+      // duration already in the snapshot instead of erasing it.
+      if (engineBackedDuration) push({ position, duration });
       else push({ position });
     };
-    const unsubTime = audio.on("timeupdate", tick);
-    const unsubProgress = audio.on("progress", tick);
+    const unsubTime = audio.on("timeupdate", (payload) => {
+      tick(payload);
+    });
+    const unsubProgress = audio.on("progress", (payload) => {
+      tick(payload);
+    });
+    const unsubDuration = audio.on("durationchange", (payload) => {
+      tick(payload, true, payload.duration);
+    });
+    const unsubFirstAudio = audio.on("first-audio", (payload) => {
+      tick(payload, true);
+    });
     return () => {
       unsubTime();
       unsubProgress();
+      unsubDuration();
+      unsubFirstAudio();
     };
   }, [currentTrack, push]);
 }

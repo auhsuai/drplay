@@ -34,6 +34,7 @@ const audioMock = vi.hoisted(() => {
   return {
     getCurrentTime: vi.fn(() => 0),
     getDuration: vi.fn(() => 0),
+    getCurrentTrackId: vi.fn<() => string | null>(() => null),
     seek: vi.fn(),
     pause: vi.fn(),
     on: vi.fn((event: string, handler: (payload?: unknown) => void) => {
@@ -113,7 +114,17 @@ beforeEach(() => {
   });
   audioMock.getCurrentTime.mockReturnValue(0);
   audioMock.getDuration.mockReturnValue(0);
+  audioMock.getCurrentTrackId.mockReturnValue(null);
 });
+
+function handlerFor(event: string): (payload?: unknown) => void {
+  // Last registration wins: a track/isPlaying effect re-run unsubscribes the
+  // old handler and registers a fresh one for the new closure.
+  const calls = audioMock.on.mock.calls.filter((c) => c[0] === event);
+  const handler = calls[calls.length - 1]?.[1];
+  if (!handler) throw new Error(`no handler registered for ${event}`);
+  return handler;
+}
 
 afterEach(() => {
   // vitest runs without globals, so Testing Library cannot self-register its
@@ -310,6 +321,7 @@ describe("useMediaControls app -> OS snapshots", () => {
   });
 
   it("duration lấy từ audio khi có, fallback restoreDuration", async () => {
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
     audioMock.getDuration.mockReturnValue(240);
     usePlayerStore.setState({
       currentTrack: { ...makeTrack("t1"), restoreDuration: 200 },
@@ -318,6 +330,7 @@ describe("useMediaControls app -> OS snapshots", () => {
     await mount();
     expect(lastSnapshot()).toMatchObject({ duration: 240 });
 
+    audioMock.getCurrentTrackId.mockReturnValue("t2");
     audioMock.getDuration.mockReturnValue(0);
     act(() => {
       usePlayerStore.setState({
@@ -329,6 +342,7 @@ describe("useMediaControls app -> OS snapshots", () => {
 
   it("position tick throttle 1s + clamp vào duration", async () => {
     vi.useFakeTimers();
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
     usePlayerStore.setState({ currentTrack: makeTrack("t1"), isPlaying: true });
     audioMock.getCurrentTime.mockReturnValue(30);
     audioMock.getDuration.mockReturnValue(120);
@@ -374,6 +388,7 @@ describe("useMediaControls app -> OS snapshots", () => {
   });
 
   it("R2.1: position tick of ANOTHER track is dropped; the current track's tick pushes", async () => {
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
     usePlayerStore.setState({ currentTrack: makeTrack("t1"), isPlaying: true });
     audioMock.getCurrentTime.mockReturnValue(30);
     audioMock.getDuration.mockReturnValue(120);
@@ -398,6 +413,7 @@ describe("useMediaControls app -> OS snapshots", () => {
   });
 
   it("R2.1 legacy: an untagged tick still pushes (older sender)", async () => {
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
     usePlayerStore.setState({ currentTrack: makeTrack("t1"), isPlaying: true });
     audioMock.getCurrentTime.mockReturnValue(30);
     audioMock.getDuration.mockReturnValue(120);
@@ -412,5 +428,175 @@ describe("useMediaControls app -> OS snapshots", () => {
       tick?.();
     });
     expect(bridgeMock.update).toHaveBeenCalledTimes(callsAfterMount + 1);
+  });
+
+  it("F: switch A -> B while paused — B snapshot never shows A's duration/position", async () => {
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
+    audioMock.getDuration.mockReturnValue(300);
+    audioMock.getCurrentTime.mockReturnValue(100);
+    usePlayerStore.setState({
+      currentTrack: makeTrack("t1"),
+      isPlaying: false,
+    });
+    await mount();
+    expect(lastSnapshot()).toMatchObject({ duration: 300, position: 100 });
+
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: {
+          ...makeTrack("t2"),
+          restoreDuration: 200,
+          restoreTime: 40,
+        },
+        isPlaying: false,
+      });
+    });
+    expect(lastSnapshot()).toMatchObject({
+      title: "Title t2",
+      artist: "Artist t2",
+      playback: "paused",
+      duration: 200,
+      position: 40,
+    });
+
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: makeTrack("t3"),
+        isPlaying: false,
+      });
+    });
+    expect(lastSnapshot()).toMatchObject({
+      title: "Title t3",
+      duration: null,
+      position: 0,
+    });
+  });
+
+  it("F: switch A -> B while loading — guarded until engine reports B, then durationchange/first-audio push", async () => {
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
+    audioMock.getDuration.mockReturnValue(300);
+    audioMock.getCurrentTime.mockReturnValue(100);
+    usePlayerStore.setState({ currentTrack: makeTrack("t1"), isPlaying: true });
+    await mount();
+
+    act(() => {
+      usePlayerStore.setState({
+        currentTrack: makeTrack("t2"),
+        isPlaying: true,
+      });
+    });
+    expect(lastSnapshot()).toMatchObject({
+      title: "Title t2",
+      duration: null,
+      position: 0,
+    });
+
+    audioMock.getCurrentTrackId.mockReturnValue("t2");
+    audioMock.getDuration.mockReturnValue(0);
+    audioMock.getCurrentTime.mockReturnValue(0);
+    act(() => {
+      handlerFor("durationchange")({ trackId: "t2", duration: 250 });
+    });
+    expect(lastSnapshot()).toMatchObject({
+      title: "Title t2",
+      duration: 250,
+      position: 0,
+    });
+
+    audioMock.getDuration.mockReturnValue(250);
+    audioMock.getCurrentTime.mockReturnValue(5);
+    act(() => {
+      handlerFor("first-audio")({ trackId: "t2" });
+    });
+    expect(lastSnapshot()).toMatchObject({ duration: 250, position: 5 });
+  });
+
+  it("F: durationchange pushes immediately, keeps restore fallback on 0, drops foreign track", async () => {
+    vi.useFakeTimers();
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
+    audioMock.getDuration.mockReturnValue(0);
+    audioMock.getCurrentTime.mockReturnValue(0);
+    usePlayerStore.setState({
+      currentTrack: { ...makeTrack("t1"), restoreDuration: 200 },
+      isPlaying: false,
+    });
+    await mount();
+    expect(lastSnapshot()).toMatchObject({ duration: 200 });
+
+    const durationChange = handlerFor("durationchange");
+    const before = bridgeMock.update.mock.calls.length;
+    act(() => {
+      durationChange({ trackId: "t1", duration: 240 });
+    });
+    expect(bridgeMock.update).toHaveBeenCalledTimes(before + 1);
+    expect(lastSnapshot()).toMatchObject({ duration: 240 });
+
+    act(() => {
+      durationChange({ trackId: "t1", duration: 260 });
+    });
+    expect(bridgeMock.update).toHaveBeenCalledTimes(before + 2);
+    expect(lastSnapshot()).toMatchObject({ duration: 260 });
+
+    act(() => {
+      durationChange({ trackId: "t1", duration: 0 });
+    });
+    expect(lastSnapshot()).toMatchObject({ duration: 260 });
+
+    const afterZero = bridgeMock.update.mock.calls.length;
+    act(() => {
+      durationChange({ trackId: "other", duration: 999 });
+    });
+    expect(bridgeMock.update).toHaveBeenCalledTimes(afterZero);
+    expect(lastSnapshot()).toMatchObject({ duration: 260 });
+  });
+
+  it("F: first-audio pushes immediately (bypasses 1s throttle) and drops foreign identity", async () => {
+    vi.useFakeTimers();
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
+    audioMock.getDuration.mockReturnValue(240);
+    audioMock.getCurrentTime.mockReturnValue(10);
+    usePlayerStore.setState({ currentTrack: makeTrack("t1"), isPlaying: true });
+    await mount();
+
+    const tick = handlerFor("timeupdate");
+    const before = bridgeMock.update.mock.calls.length;
+    act(() => {
+      tick({ trackId: "t1" });
+    });
+    expect(bridgeMock.update).toHaveBeenCalledTimes(before + 1);
+
+    audioMock.getCurrentTime.mockReturnValue(12);
+    act(() => {
+      tick({ trackId: "t1" });
+    });
+    expect(bridgeMock.update).toHaveBeenCalledTimes(before + 1);
+
+    act(() => {
+      handlerFor("first-audio")({ trackId: "t1" });
+    });
+    expect(bridgeMock.update).toHaveBeenCalledTimes(before + 2);
+    expect(lastSnapshot()).toMatchObject({ duration: 240, position: 12 });
+
+    act(() => {
+      handlerFor("first-audio")({ trackId: "t2" });
+    });
+    expect(bridgeMock.update).toHaveBeenCalledTimes(before + 2);
+  });
+
+  it("F: adopted engine on the same track keeps seeded duration/position while paused", async () => {
+    audioMock.getCurrentTrackId.mockReturnValue("t1");
+    audioMock.getDuration.mockReturnValue(180);
+    audioMock.getCurrentTime.mockReturnValue(42);
+    usePlayerStore.setState({
+      currentTrack: makeTrack("t1"),
+      isPlaying: false,
+    });
+    await mount();
+    expect(lastSnapshot()).toMatchObject({
+      title: "Title t1",
+      playback: "paused",
+      duration: 180,
+      position: 42,
+    });
   });
 });
