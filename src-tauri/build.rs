@@ -33,10 +33,39 @@ fn validate_api_hash(raw: &str) -> Option<String> {
     }
 }
 
-fn load_from_env() -> Option<TelegramCredentials> {
-    let api_id = parse_api_id(&env::var(TELEGRAM_ID_ENV).ok()?)?;
-    let api_hash = validate_api_hash(&env::var(TELEGRAM_HASH_ENV).ok()?)?;
-    Some(TelegramCredentials { api_id, api_hash })
+enum EnvCredentials {
+    Absent,
+    Invalid(&'static str),
+    Valid(TelegramCredentials),
+}
+
+fn nonempty_env(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn load_from_env() -> EnvCredentials {
+    match (nonempty_env(TELEGRAM_ID_ENV), nonempty_env(TELEGRAM_HASH_ENV)) {
+        (None, None) => EnvCredentials::Absent,
+        (Some(_), None) | (None, Some(_)) => EnvCredentials::Invalid(
+            "DRPLAY_TELEGRAM_API_ID and DRPLAY_TELEGRAM_API_HASH must both be set",
+        ),
+        (Some(raw_id), Some(raw_hash)) => {
+            let Some(api_id) = parse_api_id(&raw_id) else {
+                return EnvCredentials::Invalid(
+                    "DRPLAY_TELEGRAM_API_ID is not a positive 32-bit integer",
+                );
+            };
+            let Some(api_hash) = validate_api_hash(&raw_hash) else {
+                return EnvCredentials::Invalid(
+                    "DRPLAY_TELEGRAM_API_HASH is not a 32-character hex string",
+                );
+            };
+            EnvCredentials::Valid(TelegramCredentials { api_id, api_hash })
+        }
+    }
 }
 
 fn credentials_file_path() -> PathBuf {
@@ -130,15 +159,22 @@ fn emit_telegram_credentials() {
     let file_path = credentials_file_path();
     println!("cargo:rerun-if-changed={}", file_path.display());
 
-    let mut credentials = load_from_env();
-    if credentials.is_none() {
-        credentials = load_from_file(&file_path);
-        if credentials.is_none() && file_path.exists() {
-            println!(
-                "cargo:warning=[telegram] credentials file is present but invalid; Telegram login disabled"
-            );
+    let credentials = match load_from_env() {
+        EnvCredentials::Valid(credentials) => Some(credentials),
+        EnvCredentials::Invalid(reason) => {
+            println!("cargo:warning=[telegram] {reason}; Telegram login disabled");
+            None
         }
-    }
+        EnvCredentials::Absent => {
+            let from_file = load_from_file(&file_path);
+            if from_file.is_none() && file_path.exists() {
+                println!(
+                    "cargo:warning=[telegram] credentials file is present but invalid; Telegram login disabled"
+                );
+            }
+            from_file
+        }
+    };
 
     let out_dir = env::var("OUT_DIR").expect("OUT_DIR must be set by cargo");
     write_generated(Path::new(&out_dir), credentials.as_ref());

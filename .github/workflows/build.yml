@@ -55,17 +55,30 @@ jobs:
           if (Test-Path wa_credential.json) { exit 0 }
           Set-Content -Path wa_credential.json -Value $env:GOOGLE_OAUTH_CREDENTIALS
 
-      - name: Create Telegram credentials file
+      - name: Configure Telegram build credentials
         shell: pwsh
         env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TELEGRAM_CREDENTIALS: ${{ secrets.TELEGRAM_CREDENTIALS }}
         run: |
+          $hasId = -not [string]::IsNullOrWhiteSpace($env:TELEGRAM_API_ID)
+          $hasHash = -not [string]::IsNullOrWhiteSpace($env:TELEGRAM_API_HASH)
+          if ($hasId -and $hasHash) {
+            Write-Host "Telegram build credentials: TELEGRAM_API_ID and TELEGRAM_API_HASH secrets active"
+            exit 0
+          }
+          if ($hasId -or $hasHash) {
+            Write-Host "Telegram build credentials: incomplete TELEGRAM_API_ID/TELEGRAM_API_HASH secrets; Telegram login disabled in this build"
+            exit 0
+          }
           if ([string]::IsNullOrWhiteSpace($env:TELEGRAM_CREDENTIALS)) {
-            Write-Host "TELEGRAM_CREDENTIALS secret not set; Telegram login disabled in this build"
+            Write-Host "Telegram build credentials: not configured; Telegram login disabled in this build"
             exit 0
           }
           if (Test-Path src-tauri/telegram_credentials.json) { exit 0 }
           Set-Content -Path src-tauri/telegram_credentials.json -Value $env:TELEGRAM_CREDENTIALS -Encoding utf8
+          Write-Host "Telegram build credentials: legacy TELEGRAM_CREDENTIALS secret active"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
@@ -82,6 +95,8 @@ jobs:
         run: npm run tauri build -- --bundles msi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DRPLAY_TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          DRPLAY_TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
 

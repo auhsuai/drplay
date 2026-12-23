@@ -212,6 +212,12 @@ The file should have the installed-client shape expected by `src-tauri/src/auth.
 
 `wa_credential.json` is a build input and must not be committed. The GitHub Actions build uses the `GOOGLE_OAUTH_CREDENTIALS` repository secret to create this file during CI.
 
+### 2b. Configure Telegram build credentials (optional)
+
+Telegram login can be enabled at build time with two GitHub Actions repository secrets: `TELEGRAM_API_ID` (numeric) and `TELEGRAM_API_HASH` (32-character hex). Add them under **Settings → Secrets and variables → Actions**; never commit the values. For local development, use a gitignored `src-tauri/telegram_credentials.json` or the `DRPLAY_TELEGRAM_API_ID` / `DRPLAY_TELEGRAM_API_HASH` environment variables.
+
+If the secrets are absent the MSI build still succeeds with Telegram login disabled. The legacy single-secret `TELEGRAM_CREDENTIALS` JSON fallback is still supported. See [docs/telegram-build-credentials.md](docs/telegram-build-credentials.md) for the full setup and verification steps.
+
 ### 3. Fetch Windows playback/runtime artifacts
 
 Run these scripts in a Windows environment. They stage `libmpv-2.dll` plus the fixed WebView2 runtime referenced by the Tauri bundle configuration:
