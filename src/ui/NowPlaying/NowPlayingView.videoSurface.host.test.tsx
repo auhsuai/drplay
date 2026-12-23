@@ -190,18 +190,15 @@ describe("the first-frame readiness belongs to one LOAD", () => {
 });
 
 // ---------------------------------------------------------------------------
-// S4d: the invariant the App.css shell rule leans on.
+// S4d: the invariant the App.css curtain rule leans on.
 //
-// `html.drplay-host-visible aside, #content-area, #content-area *` set
-// `background-color: transparent` (S4b), so the ONLY thing that makes the
-// webview alpha=0 inside the video rect — which is what lets the DComp visual
-// show through at all — is that the marker class is on. It is safe to drop the
-// shell's paint ONLY while the overlay's own background layer repaints the
-// identical background over the whole viewport, and that layer lives INSIDE the
-// overlay (NowPlayingView), which is translated off-screen when closed. So the
-// class must follow `isOpen` exactly: on while open (shell transparent => video
-// visible), off while closed (shell keeps its own background). Any drift either
-// way is a full-window hole, so it is asserted here rather than trusted.
+// While `html.drplay-host-visible` is set, App.css paints html/body/root
+// transparent and clips `.drplay-curtain-shell` to the strip above the sliding
+// panel (`--drplay-curtain-top`). When fully open the shell is clipped away so
+// it cannot paint through the overlay's video hole; while closed the class must
+// be OFF so the full Home shell is visible. So the class must follow the overlay
+// lifetime exactly. Any drift either way is a full-window hole or a clipped
+// Home, so it is asserted here rather than trusted.
 // ---------------------------------------------------------------------------
 describe("S4e: the host follows the overlay lifetime (not raw isOpen)", () => {
   function marked(): boolean {

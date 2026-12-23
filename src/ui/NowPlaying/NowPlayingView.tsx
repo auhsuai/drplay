@@ -85,9 +85,9 @@ interface NowPlayingViewProps {
    * has nothing to measure or show: the picture lives in another window, and
    * mounting a second `VideoSurface` here would toggle the global
    * `html.drplay-host-visible` class (that component has no owner guard on the
-   * root class), which App.css turns into "hide the sidebar and the content
-   * area" — the shell would ghost out behind an overlay that is only a
-   * placeholder. So the view paints a black panel instead of the surface and
+   * root class), which App.css turns into "clip the Home curtain shell away and
+   * make the page transparent" — the shell would disappear behind an overlay
+   * that is only a placeholder. So the view paints a black panel instead of the surface and
    * never punches the host hole in its background layer.
    */
   isPipActive?: boolean;

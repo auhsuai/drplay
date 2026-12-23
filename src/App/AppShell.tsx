@@ -162,77 +162,83 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
         }}
       />
 
-      <LayoutAppShell
-        isLoggedIn={isLoggedIn}
-        appRootFolder={appRootFolder}
-        showFolderSelection={showFolderSelection}
-        activeTab={activeTab}
-        onTabChange={onTabChange}
-        userProfile={activeUserProfile}
-        onLogout={handleSignOutActiveAccount}
-        isSidebarOpen={isSidebarOpen}
-        onToggleSidebar={() => {
-          const nextOpen = !isSidebarOpen;
-          setIsSidebarOpen(nextOpen);
-          saveSidebarOpenState(nextOpen);
-        }}
-        token={accessToken}
-        isNowPlayingOpen={isNowPlayingOpen}
-        currentTrack={currentTrack}
-        loadNonce={loadNonce}
-        isPlaying={isPlaying}
-        onTogglePlay={stableHandleTogglePlay}
-        onNextTrack={stableHandleNextTrack}
-        onPrevTrack={stableHandlePrevTrack}
-        isDownloading={isDownloading}
-        playMode={playMode}
-        onTogglePlayMode={stableHandleTogglePlayMode}
-        onSelectTrack={stableHandleSelectTrack}
-        onExpandNowPlaying={onExpandNowPlaying}
-        isQueueOpen={isQueueOpen}
-        onToggleQueue={stableHandleToggleQueue}
-        onCloseQueue={stableHandleCloseQueue}
-        tabContent={
-          <TabContentRouter
-            activeTab={activeTab}
-            isLoggedIn={isLoggedIn}
-            userProfile={userProfile}
-            token={accessToken}
-            currentTrack={currentTrack}
-            isPlaying={isPlaying}
-            onPlayTrack={handlePlayTrack}
-            onOpenFolder={handleOpenFolder}
-            onSwitchTab={onTabChange}
-            isLoading={isLoadingTracks}
-            onBack={handleBack}
-            hasHistory={folderHistory.length > 0}
-            folderHistory={folderHistory}
-            currentFolderName={currentFolderName}
-            currentFolderId={currentFolderId}
-            onBreadcrumbClick={handleBreadcrumbClick}
-            highlightedFileId={highlightedFileId}
-            sortOption={sortOption}
-            setSortOption={setSortOption}
-            theme={theme}
-            setTheme={setTheme}
-            minimizeToTray={minimizeToTray}
-            setMinimizeToTray={setMinimizeToTray}
-            setShowFolderSelection={setShowFolderSelection}
-            setShowTrashScreen={setShowTrashScreen}
-            configSync={configSync}
-            onRetryConfigSync={async () => {
-              await retryConfigSync();
-            }}
-            onConnectGoogle={connectGoogleAccount}
-            onConnectTelegramSuccess={connectTelegramSuccess}
-            onDisconnectGoogle={disconnectGoogle}
-            onDisconnectTelegram={disconnectTelegram}
-            onSwitchActiveAccount={switchActiveAccount}
-            isNowPlayingOpen={isNowPlayingOpen}
-            onCommitRoots={commitRootFolders}
-          />
-        }
-      />
+      {/* S4d curtain: wrapper is the clip target (App.css clips it to the strip
+          above the sliding Now Playing panel). Not on LayoutAppShell directly:
+          that grid owns `transition-all duration-700` for shell lock/scale.
+          Sibling NowPlayingOverlay below stays outside the clip. */}
+      <div className="drplay-curtain-shell flex flex-col flex-1 min-h-0">
+        <LayoutAppShell
+          isLoggedIn={isLoggedIn}
+          appRootFolder={appRootFolder}
+          showFolderSelection={showFolderSelection}
+          activeTab={activeTab}
+          onTabChange={onTabChange}
+          userProfile={activeUserProfile}
+          onLogout={handleSignOutActiveAccount}
+          isSidebarOpen={isSidebarOpen}
+          onToggleSidebar={() => {
+            const nextOpen = !isSidebarOpen;
+            setIsSidebarOpen(nextOpen);
+            saveSidebarOpenState(nextOpen);
+          }}
+          token={accessToken}
+          isNowPlayingOpen={isNowPlayingOpen}
+          currentTrack={currentTrack}
+          loadNonce={loadNonce}
+          isPlaying={isPlaying}
+          onTogglePlay={stableHandleTogglePlay}
+          onNextTrack={stableHandleNextTrack}
+          onPrevTrack={stableHandlePrevTrack}
+          isDownloading={isDownloading}
+          playMode={playMode}
+          onTogglePlayMode={stableHandleTogglePlayMode}
+          onSelectTrack={stableHandleSelectTrack}
+          onExpandNowPlaying={onExpandNowPlaying}
+          isQueueOpen={isQueueOpen}
+          onToggleQueue={stableHandleToggleQueue}
+          onCloseQueue={stableHandleCloseQueue}
+          tabContent={
+            <TabContentRouter
+              activeTab={activeTab}
+              isLoggedIn={isLoggedIn}
+              userProfile={userProfile}
+              token={accessToken}
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
+              onPlayTrack={handlePlayTrack}
+              onOpenFolder={handleOpenFolder}
+              onSwitchTab={onTabChange}
+              isLoading={isLoadingTracks}
+              onBack={handleBack}
+              hasHistory={folderHistory.length > 0}
+              folderHistory={folderHistory}
+              currentFolderName={currentFolderName}
+              currentFolderId={currentFolderId}
+              onBreadcrumbClick={handleBreadcrumbClick}
+              highlightedFileId={highlightedFileId}
+              sortOption={sortOption}
+              setSortOption={setSortOption}
+              theme={theme}
+              setTheme={setTheme}
+              minimizeToTray={minimizeToTray}
+              setMinimizeToTray={setMinimizeToTray}
+              setShowFolderSelection={setShowFolderSelection}
+              setShowTrashScreen={setShowTrashScreen}
+              configSync={configSync}
+              onRetryConfigSync={async () => {
+                await retryConfigSync();
+              }}
+              onConnectGoogle={connectGoogleAccount}
+              onConnectTelegramSuccess={connectTelegramSuccess}
+              onDisconnectGoogle={disconnectGoogle}
+              onDisconnectTelegram={disconnectTelegram}
+              onSwitchActiveAccount={switchActiveAccount}
+              isNowPlayingOpen={isNowPlayingOpen}
+              onCommitRoots={commitRootFolders}
+            />
+          }
+        />
+      </div>
 
       {/* Now Playing Full Screen Overlay */}
       <NowPlayingOverlay

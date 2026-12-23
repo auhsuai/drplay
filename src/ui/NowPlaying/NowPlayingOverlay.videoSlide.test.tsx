@@ -198,6 +198,12 @@ function holeVar(name: string): string {
   return document.documentElement.style.getPropertyValue(name);
 }
 
+function curtainVar(): string {
+  return document.documentElement.style.getPropertyValue(
+    "--drplay-curtain-top",
+  );
+}
+
 function marked(): boolean {
   return document.documentElement.classList.contains("drplay-host-visible");
 }
@@ -246,6 +252,8 @@ async function prepareFirstFrame(): Promise<void> {
 
 beforeEach(() => {
   resetVideoHostSlideState();
+  document.documentElement.style.removeProperty("--drplay-curtain-top");
+  document.documentElement.classList.remove("drplay-host-visible");
   tauriMocks.invoke.mockReset();
   tauriMocks.invoke.mockImplementation((command: string) => {
     if (command === VIDEO_HOST_COMMANDS.slideStart) {
@@ -310,6 +318,11 @@ beforeEach(() => {
           BASE_RECT.height,
         );
       }
+      // The fixed inset-0 Now Playing shell: its translated top edge is the
+      // curtain boundary (CSS px == DIP).
+      if (this.getAttribute("data-testid") === "drplay-now-playing-shell") {
+        return rect(0, slideOffsetY, 1024, VIEWPORT_HEIGHT);
+      }
       return rect(0, 0, 0, 0);
     },
   );
@@ -349,14 +362,19 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
       <NowPlayingOverlay {...baseProps()} />,
     );
     await prepareFirstFrame();
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
     expect(visibleCalls()).toEqual([false]);
 
     // OPEN
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
     expect(visibleCalls()).toEqual([false, true]);
     expect(marked()).toBe(true);
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
     expect(bgLayer(container).style.clipPath).toContain("polygon(evenodd");
 
     // start IPC payload: open from viewport height to 0, 280ms.
@@ -382,6 +400,8 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     await flushFrame();
     expect(rectCalls()).toHaveLength(restingCount);
     expect(holeVar("--drplay-hole-t")).toBe("100px");
+    // Curtain tracks the panel top every frame with no extra IPC.
+    expect(curtainVar()).toBe("500px");
 
     // Open lands at rest: finish -> end IPC snaps slide_parent to 0; settled
     // rect is identical (deduped) and size unchanged.
@@ -396,12 +416,16 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     expect(slideEnds()).toEqual([{ offsetDip: 0 }]);
     expect(lastRect()).toEqual({ x: 100, y: 100, w: 800, h: 450 });
     expect(holeVar("--drplay-hole-t")).toBe("100px");
+    expect(curtainVar()).toBe("0px");
 
     // CLOSE: host lifetime stays active through the close slide.
     rerender(<NowPlayingOverlay {...baseProps()} />);
     expect(visibleCalls()).toEqual([false, true]);
     expect(marked()).toBe(true);
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(curtainVar()).toBe("0px");
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
     expect(slideStarts()).toHaveLength(2);
     expect(slideStarts()[1]).toEqual({
       direction: "close",
@@ -412,11 +436,12 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     await flushMicrotasks();
     const closeFreezeCount = rectCalls().length;
 
-    // Mid-slide DOM movement: still frozen.
+    // Mid-slide DOM movement: still frozen; curtain follows the panel top.
     slideOffsetY = 300;
     await flushFrame();
     await flushFrame();
     expect(rectCalls()).toHaveLength(closeFreezeCount);
+    expect(curtainVar()).toBe("300px");
 
     // Close lands off-screen: finish snaps native slide to viewport height and
     // the final settled rect is sent once on the settle frame.
@@ -428,7 +453,10 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     });
     expect(visibleCalls()).toEqual([false, true, false]);
     expect(marked()).toBe(false);
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
     await flushMicrotasks();
     await flushFrame();
     expect(slideEnds()).toEqual([
@@ -443,6 +471,7 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     await flushFrame();
     await flushFrame();
     expect(rectCalls()).toHaveLength(settledCount);
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
   });
 
   it("rapid open -> close -> open continues from current DOM translate and replaces the native animation", async () => {
@@ -451,6 +480,7 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     slideOffsetY = 0;
 
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
     await flushMicrotasks();
     // The open animation is mid-flight at translateY 300px.
     const styleMock = (translate: string): CSSStyleDeclaration =>
@@ -462,6 +492,7 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
       .spyOn(window, "getComputedStyle")
       .mockReturnValue(styleMock("0px 300px"));
 
+    slideOffsetY = 300;
     rerender(<NowPlayingOverlay {...baseProps()} />);
     expect(slideStarts()).toHaveLength(2);
     expect(slideStarts()[1]).toEqual({
@@ -471,19 +502,24 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
       durationMs: 280,
     });
     expect(animateMock).toHaveBeenCalledTimes(2);
-    const closeKeyframes = (animateMock.mock.calls as unknown as Array<
-      [Keyframe[], KeyframeAnimationOptions]
-    >)[1]?.[0];
+    const closeKeyframes = (
+      animateMock.mock.calls as unknown as Array<
+        [Keyframe[], KeyframeAnimationOptions]
+      >
+    )[1]?.[0];
     expect(closeKeyframes).toEqual([
       { translate: "0px 300px" },
       { translate: "0 100%" },
     ]);
+    // The curtain starts from the superseded slide's current offset.
+    expect(curtainVar()).toBe("300px");
     // Superseded cancel must not send an end snap that would kill the new slide.
     await flushMicrotasks();
     expect(slideEnds()).toEqual([]);
 
     // Rapid reopen from the close slide's current computed offset.
     computedSpy.mockReturnValue(styleMock("0px 500px"));
+    slideOffsetY = 500;
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
     expect(slideStarts()).toHaveLength(3);
     expect(slideStarts()[2]).toEqual({
@@ -492,10 +528,12 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
       toDip: 0,
       durationMs: 280,
     });
+    expect(curtainVar()).toBe("500px");
     await flushMicrotasks();
     expect(slideEnds()).toEqual([]);
 
-    // A stale finish from the superseded close animation cannot hide the host.
+    // A stale finish from the superseded close animation cannot hide the host
+    // or clobber/stop the new slide's curtain tracker.
     const staleClose = animations[1];
     if (!staleClose) throw new Error("no close animation");
     act(() => {
@@ -503,6 +541,10 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     });
     expect(marked()).toBe(true);
     expect(visibleCalls()).toEqual([false, true]);
+    expect(curtainVar()).toBe("500px");
+    slideOffsetY = 200;
+    await flushFrame();
+    expect(curtainVar()).toBe("200px");
   });
 
   it("reduced motion: no WAAPI, one snap IPC, no start IPC, final state correct", async () => {
@@ -518,7 +560,14 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     expect(slideStarts()).toEqual([]);
     expect(slideEnds()).toEqual([{ offsetDip: 0 }]);
     expect(visibleCalls()).toEqual([false, true]);
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(curtainVar()).toBe("0px");
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
+    // No rAF loop in reduced motion: a moving shell rect cannot change the var.
+    slideOffsetY = 400;
+    await flushFrame();
+    expect(curtainVar()).toBe("0px");
 
     slideOffsetY = VIEWPORT_HEIGHT;
     rerender(<NowPlayingOverlay {...baseProps()} />);
@@ -529,7 +578,13 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     ]);
     expect(visibleCalls()).toEqual([false, true, false]);
     expect(marked()).toBe(false);
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+    slideOffsetY = 200;
+    await flushFrame();
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
   });
 
   it("no WAAPI: snap IPC and immediate hide on close, no backdrop", async () => {
@@ -542,16 +597,20 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
     expect(slideStarts()).toEqual([]);
     expect(slideEnds()).toEqual([{ offsetDip: 0 }]);
+    expect(curtainVar()).toBe("0px");
 
     slideOffsetY = VIEWPORT_HEIGHT;
     rerender(<NowPlayingOverlay {...baseProps()} />);
     expect(visibleCalls()).toEqual([false, true, false]);
     expect(marked()).toBe(false);
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
     expect(slideEnds()).toEqual([
       { offsetDip: 0 },
       { offsetDip: VIEWPORT_HEIGHT },
     ]);
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
   });
 
   it("PiP active: no native slide start/end; no fixed backdrop DOM", async () => {
@@ -559,12 +618,46 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
       <NowPlayingOverlay {...baseProps()} isOpen isPipActive />,
     );
     await prepareFirstFrame();
+    expect(curtainVar()).toBe("0px");
     slideOffsetY = 0;
     rerender(<NowPlayingOverlay {...baseProps()} isPipActive />);
     await flushMicrotasks();
     expect(slideStarts()).toEqual([]);
     expect(slideEnds()).toEqual([]);
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(curtainVar()).toBe("0px");
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
+  });
+
+  it("resting mount publishes the curtain boundary and unmount cleans it up", () => {
+    const closed = render(<NowPlayingOverlay {...baseProps()} />);
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+    closed.unmount();
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+
+    // Open at mount (direct caller): Home clipped away, never behind the hole.
+    const open = render(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(curtainVar()).toBe("0px");
+    open.unmount();
+    expect(curtainVar()).toBe("0px");
+  });
+
+  it("unmount mid-slide stops the curtain loop and settles the boundary", async () => {
+    const { rerender, unmount } = render(
+      <NowPlayingOverlay {...baseProps()} />,
+    );
+    await prepareFirstFrame();
+    slideOffsetY = 0;
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    slideOffsetY = 300;
+    await flushFrame();
+    expect(curtainVar()).toBe("300px");
+    unmount();
+    expect(curtainVar()).toBe("0px");
+    slideOffsetY = 400;
+    await flushFrame();
+    expect(curtainVar()).toBe("0px");
   });
 });
 
@@ -575,7 +668,9 @@ describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
       <NowPlayingOverlay {...baseProps()} />,
     );
     await prepareFirstFrame();
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
 
     slideOffsetY = VIEWPORT_HEIGHT;
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
@@ -589,18 +684,22 @@ describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
     ]);
     expect(visibleCalls()).toEqual([false, true]);
     expect(marked()).toBe(true);
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
     await flushMicrotasks();
 
-    // Fallback tracks translated rects frame by frame.
+    // Fallback tracks translated rects frame by frame; the curtain tracks the
+    // same DOM slide with no extra IPC.
     slideOffsetY = 500;
     await flushFrame();
     expect(lastRect()).toEqual({ x: 100, y: 600, w: 800, h: 450 });
     expect(holeVar("--drplay-hole-t")).toBe("100px");
     expect(holeVar("--drplay-backdrop-hole-t")).toBe("");
+    expect(curtainVar()).toBe("500px");
 
     slideOffsetY = 200;
     await flushFrame();
     expect(lastRect()).toEqual({ x: 100, y: 300, w: 800, h: 450 });
+    expect(curtainVar()).toBe("200px");
 
     slideOffsetY = 0;
     const openAnimation = animations[0];
@@ -613,18 +712,22 @@ describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
     await flushFrame();
     expect(lastRect()).toEqual({ x: 100, y: 100, w: 800, h: 450 });
     expect(slideEnds()).toEqual([]);
+    expect(curtainVar()).toBe("0px");
 
     // CLOSE in fallback.
     rerender(<NowPlayingOverlay {...baseProps()} />);
     expect(visibleCalls()).toEqual([false, true]);
     expect(marked()).toBe(true);
+    expect(curtainVar()).toBe("0px");
     await flushMicrotasks();
     slideOffsetY = 300;
     await flushFrame();
     expect(lastRect()).toEqual({ x: 100, y: 400, w: 800, h: 450 });
+    expect(curtainVar()).toBe("300px");
     slideOffsetY = VIEWPORT_HEIGHT;
     await flushFrame();
     expect(lastRect()).toEqual({ x: 100, y: 900, w: 800, h: 450 });
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
 
     const closeAnimation = animations[animations.length - 1];
     if (!closeAnimation) throw new Error("no close animation");
@@ -636,6 +739,9 @@ describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
     expect(visibleCalls()).toEqual([false, true, false]);
     expect(marked()).toBe(false);
     expect(slideEnds()).toEqual([]);
-    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
   });
 });

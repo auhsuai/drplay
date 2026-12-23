@@ -1,19 +1,19 @@
 // @vitest-environment node
 /**
- * S4b regression guard for the "video invisible in the real app" bug.
+ * S4 / S4d regression guard for the "video invisible / shell ghost" bugs and
+ * the curtain slide.
  *
- * The bug was invisible to the whole test suite because it lived in a CSS
- * rule: the DComp video visual composites BELOW the WebView2 child window, so
- * ANY opaque page paint over the rect hides the video — and the shell behind
- * the Now Playing overlay was still painting its own background through the
- * background layer's clip hole. Observed symptom: the video rect showed the tab
- * root's own #0A0A0A while the engine logs (interop registered, render context
- * created, surface recreated) were all healthy.
+ * The DComp video visual composites BELOW the WebView2 child window, so ANY
+ * opaque page paint over the rect hides the video. The Home shell used to be
+ * hidden wholesale while the player was open; the curtain slide keeps it alive
+ * but clips it to the strip ABOVE the moving Now Playing panel top edge
+ * (`--drplay-curtain-top`), so Home is revealed/covered in step with the panel
+ * while it can never paint through the video hole when fully open.
  *
  * This test reads App.css as text on purpose. A jsdom render cannot express
- * "the page is alpha=0 over this rect": jsdom has no compositing, no
- * WebView2 and no DComp, and `getComputedStyle` would happily report
- * `transparent` for a rule that never shipped. The rule's own presence is the
+ * "the page is alpha=0 over this rect" or a clip-path geometry: jsdom has no
+ * compositing, no WebView2 and no DComp, and `getComputedStyle` would happily
+ * report values for a rule that never shipped. The rule's own presence is the
  * contract, so assert on the source.
  */
 import { readFileSync } from "node:fs";
@@ -27,6 +27,11 @@ const css = readFileSync(
   fileURLToPath(new URL("../App.css", import.meta.url)),
   "utf8",
 ).replace(/\/\*[\s\S]*?\*\//g, "");
+
+const appShellSource = readFileSync(
+  fileURLToPath(new URL("./AppShell.tsx", import.meta.url)),
+  "utf8",
+);
 
 /**
  * The declaration block of the rule whose selector list contains exactly
@@ -42,47 +47,38 @@ function ruleBodyFor(selector: string): string {
   throw new Error(`App.css must contain a rule for \`${selector}\``);
 }
 
-describe("S4b: the shell must not paint over the video rect", () => {
-  it("drops background-color on the two structural roots of the shell subtree", () => {
-    // `#content-area` holds every tab root, MainContent, LikedSongs and the
-    // QueuePanel; `aside` is the sidebar. The Now Playing overlay is a SIBLING
-    // of AppShell, so scoping to these two roots can never touch the overlay's
-    // own background layer (the one that punches the hole).
-    for (const selector of [
-      "html.drplay-host-visible aside",
-      "html.drplay-host-visible aside *",
-      "html.drplay-host-visible #content-area",
-      "html.drplay-host-visible #content-area *",
-    ]) {
-      expect(ruleBodyFor(selector)).toContain("background-color: transparent");
-    }
-  });
-
-  it("clears background-image too — the same full-bleed layers set gradients via `background`", () => {
-    // SettingsTab and LikedSongs paint a `bg-gradient-to-*` header straight
-    // through the hole; `background-color: transparent` alone leaves them.
-    const body = ruleBodyFor("html.drplay-host-visible #content-area *");
-    expect(body).toContain("background-image: none");
-  });
-
-  it("S4c: stops the whole shell from PAINTING at all — inline backgrounds and glyphs survive the background reset", () => {
-    // HomeTab cards set their color through an inline `style="background:
-    // <palette>"` (inline beats stylesheets) and text/icons are foreground
-    // paint; both leaked through the hole as the Home ghost. The paint switch
-    // (inherited) is the only rule that reaches inline styles.
-    for (const selector of [
-      "html.drplay-host-visible aside",
-      "html.drplay-host-visible aside *",
-      "html.drplay-host-visible #content-area",
-      "html.drplay-host-visible #content-area *",
-    ]) {
-      expect(ruleBodyFor(selector)).toContain("visibility: hidden");
-    }
-    // `transition: all` nodes stay visible for the whole transition when
-    // visibility flips; the reset makes the hide instant.
-    expect(ruleBodyFor("html.drplay-host-visible #content-area *")).toContain(
-      "transition-property: none",
+describe("S4d: Home shell is clipped as a curtain, never painted over the video hole", () => {
+  it("clips `.drplay-curtain-shell` to the strip above the moving panel top edge", () => {
+    const body = ruleBodyFor("html.drplay-host-visible .drplay-curtain-shell");
+    expect(body).toContain(
+      "clip-path: inset(0 0 calc(100% - var(--drplay-curtain-top, 100vh)) 0)",
     );
+    // Default 100vh shows full Home until NowPlayingOverlay publishes the
+    // first boundary (closed/initial mount).
+    expect(body).toContain("var(--drplay-curtain-top, 100vh)");
+  });
+
+  it("no longer hides the shell wholesale (curtain keeps Home visible above the panel)", () => {
+    // The old S4c rule killed every paint in the shell for the whole host
+    // lifetime; that is what froze the uncovered strip to the native window
+    // background instead of revealing Home as the panel slides.
+    expect(css).not.toContain("visibility: hidden");
+    expect(css).not.toMatch(/html\.drplay-host-visible\s+aside/);
+    expect(css).not.toMatch(/html\.drplay-host-visible\s+#content-area/);
+  });
+
+  it("wraps LayoutAppShell (not the NowPlayingOverlay sibling) in `.drplay-curtain-shell`", () => {
+    expect(appShellSource).toMatch(
+      /<div className="drplay-curtain-shell[^"]*">\s*<LayoutAppShell/,
+    );
+    // The overlay stays a sibling of the wrapper so it is never clipped.
+    const wrapperEnd = appShellSource.indexOf(
+      "</div>",
+      appShellSource.indexOf("<LayoutAppShell"),
+    );
+    const overlayStart = appShellSource.indexOf("<NowPlayingOverlay");
+    expect(wrapperEnd).toBeGreaterThan(-1);
+    expect(overlayStart).toBeGreaterThan(wrapperEnd);
   });
 
   it("keeps the pre-existing S4 rule that html/body/app-root/overlay already honoured", () => {
@@ -92,9 +88,11 @@ describe("S4b: the shell must not paint over the video rect", () => {
 
   it("S4: theme backdrop tokens exist for light and dark (native window background source)", () => {
     // The fixed backdrop DOM is gone; the uncovered viewport during a slide is
-    // the native WINDOW background synced from this token.
+    // the native WINDOW background synced from this token (startup/fallback).
     expect(css).toMatch(/html,\s*body\s*\{[^}]*--player-bg-solid:\s*#f3f4f6/);
-    expect(css).toMatch(/:is\(\.dark body\)\s*\{[^}]*--player-bg-solid:\s*#121212/);
+    expect(css).toMatch(
+      /:is\(\.dark body\)\s*\{[^}]*--player-bg-solid:\s*#121212/,
+    );
   });
 
   it("flips the host-clear background instantly — no color-transition veil over the video rect", () => {
