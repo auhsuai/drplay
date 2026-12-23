@@ -10,6 +10,11 @@ The low-level wry fork and tauri-runtime-wry hook are documented in
 [`docs/phase3-wry-fork.md`](phase3-wry-fork.md). This file is the integration
 architecture, verification matrix, limitations and rollback guide.
 
+Phase 4 preview (off-by-default VRR/HDR capability detection + gated
+presentation plans, plus documentation-only protected-content requirements) is
+in [`docs/phase4-preview.md`](phase4-preview.md). It does not change the
+default Phase 3 composition/presentation path.
+
 ## Slice history
 
 | Slice | Commit | Summary |
