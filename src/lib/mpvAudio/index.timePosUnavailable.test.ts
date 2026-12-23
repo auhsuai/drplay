@@ -151,6 +151,52 @@ describe("MpvAudioController — unavailable time-pos is state, not a warning", 
     expect(mpvCommands()).toContainEqual(["seek", "120", "absolute"]);
   });
 
+  it("null time-pos during a loadfile replace (before beginTrack) logs no warning", async () => {
+    await ctrl.playTrack(trackA);
+    fireMpvEvent("playback-restart");
+    fireProperty("time-pos", 10);
+    vi.mocked(captureError).mockClear();
+
+    // Hold the loadfile command reply so the old chain is still the controller's
+    // active chain while mpv has already unloaded the old file and pushed
+    // time-pos unavailable for the replacement.
+    let releaseLoadfile: (() => void) | undefined;
+    tauriMocks.invoke.mockImplementation(
+      (command: string, payload?: Record<string, unknown>) => {
+        if (command === "stream_proxy_start") {
+          return Promise.resolve({
+            port: PROXY_PORT,
+            capability: "test-capability",
+          });
+        }
+        if (command === "mpv_command") {
+          const cmd = (payload?.["cmd"] as string[] | undefined) ?? [];
+          if (cmd[0] === "loadfile") {
+            return new Promise((resolve) => {
+              releaseLoadfile = () => {
+                resolve({ data: null, load_epoch: 2 });
+              };
+            });
+          }
+        }
+        return Promise.resolve(undefined);
+      },
+    );
+
+    const pending = ctrl.playTrack(trackB, 120);
+    for (let i = 0; i < 10 && releaseLoadfile === undefined; i += 1) {
+      await Promise.resolve();
+    }
+    expect(releaseLoadfile).toBeDefined();
+
+    fireProperty("time-pos", null);
+
+    expect(nilDropWarnings()).toEqual([]);
+    releaseLoadfile?.();
+    await pending;
+    expect(ctrl.getCurrentTrackId()).toBe("B");
+  });
+
   it("null on an active chain (after playback-restart, not ended) still warns once per throttle window", async () => {
     await ctrl.playTrack(trackA);
     fireMpvEvent("playback-restart");

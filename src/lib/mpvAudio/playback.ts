@@ -284,6 +284,11 @@ export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvent
         : MPV_VIDEO.off;
     await this.sendCommand(buildVideoPropertyCommand(videoValue), commandSeq);
     if (this.loadRequestStale(epoch, requestSeq)) return;
+    // Why: mpv unloads the previous file as soon as loadfile is sent and can
+    // push time-pos unavailable before the reply lands (beginTrack runs only
+    // after the await). The old chain must already stop expecting a position
+    // so that normal transition is not logged as a nil-drop anomaly.
+    this.chainReady = false;
     const reply = await this.sendCommand(
       buildLoadfileCommand(
         // Same localhost Range proxy URL as audio — video needs no new scheme,
