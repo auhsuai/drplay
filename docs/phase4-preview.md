@@ -387,9 +387,8 @@ passed; `render` 66 passed. Existing tests unchanged.
 
 3. **Final dev state**: normal `npm run tauri dev` restarted detached with no
    experimental env and left running for the owner; Vite 1420 HTTP 200 and
-   `DrPlay` window verified (app PID 22516; dev/Vite launched under detached
-   cmd PID 20436, stdout log
-   `%TEMP%\drplay-phase4-dev.log`).
+   `DrPlay` window verified (app PID 18876, Vite PID 18352, detached cmd PID
+   16564; stdout log `%TEMP%\drplay-phase4-dev.log`).
 
 ## Rollback
 
