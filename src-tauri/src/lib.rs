@@ -244,6 +244,21 @@ pub fn run() {
         .setup(|app| {
             APP_HANDLE.set(app.handle().clone()).ok();
 
+            // Phase 4 preview (OFF by default): read
+            // DRPLAY_EXPERIMENTAL_VRR/HDR once. With both switches off there
+            // are zero DXGI/DisplayConfig probe calls and the presentation
+            // path is unchanged. Probes need the main window HWND, so this
+            // runs before engine initialization / render-surface spawn.
+            #[cfg(windows)]
+            {
+                let hwnd = app
+                    .get_webview_window("main")
+                    .and_then(|window| window.hwnd().ok())
+                    .map(|hwnd| hwnd.0 as usize)
+                    .unwrap_or(0);
+                crate::player::phase4::initialize(hwnd);
+            }
+
             // One engine decision for the whole session, BEFORE the frontend
             // acquires the video surface: libmpv by default, the installed
             // sidecar when the DLL probe fails (or the env var asks for it),

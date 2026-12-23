@@ -315,8 +315,19 @@ impl RenderThreadState {
         if !present.is_native() {
             return Err("native readback requested on the legacy interop path".to_string());
         }
+        // UNVERIFIED ON HARDWARE: diagnostic readback is BGRA8-only. Refuse
+        // the HDR10 R10G10B10A2 swapchain explicitly rather than returning
+        // silently wrong RGBA8 colors (HDR readback is not implemented).
+        if present.composition.is_hdr_swapchain() {
+            return Err(
+                "native readback is not implemented for the HDR10 R10G10B10A2 swapchain (BGRA8 only)"
+                    .to_string(),
+            );
+        }
         let device = present.composition.device();
         let context = present.composition.context();
+        // UNVERIFIED ON HARDWARE: the BGRA8 -> RGBA8 swizzle below assumes the
+        // legacy SDR format; the guard above rejects the HDR10 swapchain.
         let render_target_desc = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,

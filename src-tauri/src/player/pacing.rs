@@ -48,6 +48,9 @@ impl PacingPlan {
     /// Every refresh rate (or none) uses audio-master sync: display-* sync
     /// modes require vsync-blocked presentation that the async DComp present
     /// cannot supply, and driving mpv's display clock from it caused audio lag.
+    /// Phase 4 preview VRR is off by default and, even behind its explicit
+    /// switch + a future verified capability, keeps `video-sync=audio`
+    /// (conservative; no unverified move to display-resample; mpv #12338/#6137).
     pub(crate) fn for_refresh(_raw: Option<f64>) -> Self {
         Self { video_sync: VIDEO_SYNC_AUDIO }
     }

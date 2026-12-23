@@ -14,6 +14,8 @@ mod ffi;
 mod lifecycle;
 pub(crate) mod options;
 pub(crate) mod pacing;
+// Phase 4 preview: off-by-default VRR/HDR capability detection + gated plans.
+pub(crate) mod phase4;
 pub(crate) mod stats;
 mod render;
 mod surface;

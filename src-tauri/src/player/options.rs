@@ -26,6 +26,13 @@
 pub(crate) const HWDEC_SOFTWARE_FALLBACK: &str = "yes";
 
 /// The exact option set, in application order.
+///
+/// UNVERIFIED ON HARDWARE (Phase 4 preview): no mpv HDR option is added here.
+/// `--target-colorspace-hint` requires `vo=gpu-next`, and `--d3d11-output-csp`
+/// / `--d3d11-output-*` only apply to an mpv-owned swapchain; drplay renders
+/// through `vo=libmpv` + an external D3D11 FBO (`render_d3d11.h`), so no mpv
+/// HDR option has been verified for this path. Do not add unverified mpv
+/// options; the option set below stays frozen (see `docs/phase4-preview.md`).
 pub(crate) const ENGINE_OPTIONS: &[(&str, &str)] = &[
     // The render context is the video output (see the module docs above).
     ("vo", "libmpv"),

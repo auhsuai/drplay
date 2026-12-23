@@ -399,10 +399,18 @@ impl Composition {
             call("SetContent(null)", unsafe { visual.SetContent(None::<&IUnknown>) })?;
             call("Commit", unsafe { device2.Commit() })?;
             let size = (presenter.width(), presenter.height());
+            let experimental_note = if presenter.unverified_on_hardware() {
+                " unverified_on_hardware=true"
+            } else {
+                ""
+            };
             log::info!(
-                "[player] module=player::render/swapchain native swapchain created {}x{} buffers=2 format=B8G8R8A8_UNORM effect=FLIP_SEQUENTIAL flags=FRAME_LATENCY_WAITABLE_OBJECT max_latency=1",
+                "[player] module=player::render/swapchain native swapchain created {}x{} buffers=2 format={} effect=FLIP_SEQUENTIAL flags={} max_latency=1{}",
                 size.0,
-                size.1
+                size.1,
+                presenter.format_label(),
+                presenter.flags_label(),
+                experimental_note
             );
             (ContentBackend::SwapChain(presenter), size)
         } else {
@@ -447,6 +455,16 @@ impl Composition {
 
     pub(crate) fn is_native(&self) -> bool {
         matches!(self.backend, ContentBackend::SwapChain(_))
+    }
+
+    /// True only on the opt-in, UNVERIFIED ON HARDWARE HDR10 swapchain path.
+    /// Used to refuse the BGRA8-only diagnostic readback instead of returning
+    /// silently wrong colors.
+    pub(crate) fn is_hdr_swapchain(&self) -> bool {
+        match &self.backend {
+            ContentBackend::SwapChain(presenter) => presenter.is_hdr(),
+            ContentBackend::Surface { .. } => false,
+        }
     }
 
     pub(crate) fn device(&self) -> &ID3D11Device {
@@ -545,8 +563,10 @@ impl Composition {
         }
     }
 
-    /// Native path: `Present(1, 0)`, then perform the deferred visual bind
-    /// (`SetContent(swapchain)` + Commit) if the swap chain was not yet bound.
+    /// Native path: `Present(1, 0)` by default (the Prepared experimental VRR
+    /// plan would use `Present(0, ALLOW_TEARING)`, UNVERIFIED ON HARDWARE),
+    /// then perform the deferred visual bind (`SetContent(swapchain)` +
+    /// Commit) if the swap chain was not yet bound.
     pub(crate) fn present_swapchain(&self) -> Result<(), CompositionError> {
         let ContentBackend::SwapChain(presenter) = &self.backend else {
             return Err(CompositionError::Call {

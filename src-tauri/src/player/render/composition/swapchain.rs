@@ -13,19 +13,23 @@
 //! texture itself through `MPV_RENDER_PARAM_D3D11_FBO`).
 
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows::core::{HRESULT, Interface, IUnknown};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Graphics::DirectComposition::IDCompositionVisual;
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+    DXGI_ALPHA_MODE_IGNORE, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_TYPE,
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
     IDXGIAdapter, IDXGIDevice, IDXGIFactory2, IDXGIOutput, IDXGISwapChain1, IDXGISwapChain2,
-    DXGI_FRAME_STATISTICS, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGISwapChain3, DXGI_FRAME_STATISTICS, DXGI_PRESENT, DXGI_PRESENT_ALLOW_TEARING,
+    DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING,
+    DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+    DXGI_USAGE_RENDER_TARGET_OUTPUT,
 };
 use windows_sys::Win32::Foundation::{
     GetLastError, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -33,16 +37,64 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Threading::WaitForSingleObject;
 
 use super::draw::{call, CompositionError};
+use crate::player::phase4::{
+    self, HdrColorSpacePlan, HdrSwapchainPlan, SwapchainFormatPlan, VrrPresentPlan,
+};
 
 /// Two buffers (flip-sequential double buffering) as verified by the spike.
 const SWAPCHAIN_BUFFER_COUNT: u32 = 2;
 /// Composition content format matching the D3D11 render backend's BGRA path.
+/// This is the exact default/off path; HDR10 (R10G10B10A2) is opt-in and
+/// UNVERIFIED ON HARDWARE behind `DRPLAY_EXPERIMENTAL_HDR`.
 pub(super) const SWAPCHAIN_FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 const SWAPCHAIN_FORMAT_LABEL: &str = "B8G8R8A8_UNORM";
+const HDR10_SWAPCHAIN_FORMAT_LABEL: &str = "R10G10B10A2_UNORM";
 const SWAPCHAIN_FLAGS: DXGI_SWAP_CHAIN_FLAG = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
 const SWAPCHAIN_MAX_FRAME_LATENCY: u32 = 1;
 const PRESENT_SYNC_INTERVAL: u32 = 1;
 const PRESENT_FLAGS: DXGI_PRESENT = DXGI_PRESENT(0);
+
+/// One-time warn guard for the HDR10 -> SDR fallback (never per frame).
+static HDR_SETUP_FALLBACK_LOGGED: AtomicBool = AtomicBool::new(false);
+
+fn plan_format(plan: &HdrSwapchainPlan) -> (DXGI_FORMAT, &'static str) {
+    match plan.format {
+        SwapchainFormatPlan::SdrBgra8 => (SWAPCHAIN_FORMAT, SWAPCHAIN_FORMAT_LABEL),
+        SwapchainFormatPlan::Hdr10R10G10B10A2 => {
+            (DXGI_FORMAT_R10G10B10A2_UNORM, HDR10_SWAPCHAIN_FORMAT_LABEL)
+        }
+    }
+}
+
+fn plan_color_space(plan: &HdrSwapchainPlan) -> Option<DXGI_COLOR_SPACE_TYPE> {
+    if !plan.set_color_space {
+        return None;
+    }
+    plan.color_space.map(|space| match space {
+        HdrColorSpacePlan::G2084NoneP2020 => DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
+    })
+}
+
+fn swapchain_flags_for(plan: &VrrPresentPlan) -> DXGI_SWAP_CHAIN_FLAG {
+    if plan.allow_tearing {
+        // UNVERIFIED ON HARDWARE: ALLOW_TEARING on a DComp composition
+        // swapchain with a waitable object is not hardware-verified.
+        DXGI_SWAP_CHAIN_FLAG(
+            SWAPCHAIN_FLAGS.0 | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0,
+        )
+    } else {
+        SWAPCHAIN_FLAGS
+    }
+}
+
+fn present_flags_for(plan: &VrrPresentPlan) -> DXGI_PRESENT {
+    if plan.allow_tearing {
+        // UNVERIFIED ON HARDWARE: DXGI_PRESENT_ALLOW_TEARING requires sync 0.
+        DXGI_PRESENT_ALLOW_TEARING
+    } else {
+        PRESENT_FLAGS
+    }
+}
 
 /// Bounded wait for the frame-latency waitable. The spike measured ~2us on the
 /// normal path; 500ms is a hang guard, far above a missed vblank and far below
@@ -143,6 +195,10 @@ pub(super) struct SwapChainPresenter {
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
+    format_label: &'static str,
+    flags: DXGI_SWAP_CHAIN_FLAG,
+    present_plan: VrrPresentPlan,
+    unverified_on_hardware: bool,
     disjoint_events: Cell<u32>,
     _last_stats: Cell<Option<DXGI_FRAME_STATISTICS>>,
 }
@@ -155,6 +211,66 @@ impl SwapChainPresenter {
     ) -> Result<Self, CompositionError> {
         let width = width.max(1);
         let height = height.max(1);
+        // OFF-by-default plans: when both Phase 4 switches are off (or the
+        // capability was auto-skipped) these are the exact legacy values:
+        // B8G8R8A8_UNORM, FRAME_LATENCY_WAITABLE_OBJECT, Present(1, 0).
+        let hdr_plan = phase4::hdr_swapchain_plan();
+        let vrr_plan = phase4::vrr_present_plan();
+        let flags = swapchain_flags_for(&vrr_plan);
+        let (format, format_label) = plan_format(&hdr_plan);
+        let color_space = plan_color_space(&hdr_plan);
+        let unverified_on_hardware =
+            hdr_plan.unverified_on_hardware || vrr_plan.unverified_on_hardware;
+        match Self::create_with_format(
+            device,
+            width,
+            height,
+            format,
+            format_label,
+            flags,
+            color_space,
+            vrr_plan,
+            unverified_on_hardware,
+        ) {
+            Ok(presenter) => Ok(presenter),
+            // UNVERIFIED ON HARDWARE: an HDR10 setup failure (create, cast to
+            // IDXGISwapChain3, CheckColorSpaceSupport, SetColorSpace1) falls
+            // back once to the exact SDR BGRA8 path instead of leaving a
+            // blank/broken window or panicking.
+            Err(error) if color_space.is_some() => {
+                if !HDR_SETUP_FALLBACK_LOGGED.swap(true, Ordering::Relaxed) {
+                    log::warn!(
+                        "[player][phase4] module=player::render/swapchain HDR10 swapchain setup failed; falling back to SDR B8G8R8A8_UNORM error={error} unverified_on_hardware=true"
+                    );
+                }
+                Self::create_with_format(
+                    device,
+                    width,
+                    height,
+                    SWAPCHAIN_FORMAT,
+                    SWAPCHAIN_FORMAT_LABEL,
+                    flags,
+                    None,
+                    vrr_plan,
+                    vrr_plan.unverified_on_hardware,
+                )
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_with_format(
+        device: &ID3D11Device,
+        width: u32,
+        height: u32,
+        format: DXGI_FORMAT,
+        format_label: &'static str,
+        flags: DXGI_SWAP_CHAIN_FLAG,
+        color_space: Option<DXGI_COLOR_SPACE_TYPE>,
+        present_plan: VrrPresentPlan,
+        unverified_on_hardware: bool,
+    ) -> Result<Self, CompositionError> {
         let dxgi: IDXGIDevice =
             call("ID3D11Device -> IDXGIDevice", device.cast())?;
         let adapter: IDXGIAdapter =
@@ -168,7 +284,7 @@ impl SwapChainPresenter {
         let description = DXGI_SWAP_CHAIN_DESC1 {
             Width: width,
             Height: height,
-            Format: SWAPCHAIN_FORMAT,
+            Format: format,
             Stereo: Default::default(),
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -176,7 +292,7 @@ impl SwapChainPresenter {
             Scaling: DXGI_SCALING_STRETCH,
             SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
             AlphaMode: DXGI_ALPHA_MODE_IGNORE,
-            Flags: SWAPCHAIN_FLAGS.0 as u32,
+            Flags: flags.0 as u32,
         };
         let swapchain1: IDXGISwapChain1 = call(
             "CreateSwapChainForComposition",
@@ -189,6 +305,33 @@ impl SwapChainPresenter {
                 )
             },
         )?;
+        if let Some(color_space) = color_space {
+            // UNVERIFIED ON HARDWARE: HDR10 swapchain color-space tagging.
+            // Only run when the Prepared HDR plan is active; default/off path
+            // never reaches this block (no IDXGISwapChain3 calls).
+            let swapchain3: IDXGISwapChain3 = call(
+                "IDXGISwapChain1 -> IDXGISwapChain3",
+                swapchain1.cast(),
+            )?;
+            let support = call(
+                "IDXGISwapChain3::CheckColorSpaceSupport",
+                // SAFETY: live swapchain; query is side-effect free.
+                unsafe { swapchain3.CheckColorSpaceSupport(color_space) },
+            )?;
+            if support & (DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT.0 as u32) == 0 {
+                return Err(CompositionError::Call {
+                    step: "CheckColorSpaceSupport",
+                    detail: format!(
+                        "color space {color_space:?} lacks PRESENT support (support=0x{support:08X})"
+                    ),
+                });
+            }
+            call(
+                "IDXGISwapChain3::SetColorSpace1",
+                // SAFETY: live swapchain; color space support checked above.
+                unsafe { swapchain3.SetColorSpace1(color_space) },
+            )?;
+        }
         let swapchain: IDXGISwapChain2 = call(
             "IDXGISwapChain1 -> IDXGISwapChain2",
             swapchain1.cast(),
@@ -206,7 +349,11 @@ impl SwapChainPresenter {
             waitable,
             width,
             height,
-            format: SWAPCHAIN_FORMAT,
+            format,
+            format_label,
+            flags,
+            present_plan,
+            unverified_on_hardware,
             disjoint_events: Cell::new(0),
             _last_stats: Cell::new(None),
         })
@@ -224,6 +371,26 @@ impl SwapChainPresenter {
         self.height
     }
 
+    pub(super) fn format_label(&self) -> &'static str {
+        self.format_label
+    }
+
+    pub(super) fn flags_label(&self) -> &'static str {
+        if self.flags.0 & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0 != 0 {
+            "FRAME_LATENCY_WAITABLE_OBJECT|ALLOW_TEARING"
+        } else {
+            "FRAME_LATENCY_WAITABLE_OBJECT"
+        }
+    }
+
+    pub(super) fn unverified_on_hardware(&self) -> bool {
+        self.unverified_on_hardware
+    }
+
+    pub(super) fn is_hdr(&self) -> bool {
+        self.format == DXGI_FORMAT_R10G10B10A2_UNORM
+    }
+
     /// Acquire the current backbuffer texture for one rendered frame. The
     /// caller drops it before Present/ResizeBuffers.
     pub(super) fn acquire_backbuffer(&self) -> Result<ID3D11Texture2D, CompositionError> {
@@ -234,10 +401,19 @@ impl SwapChainPresenter {
         )
     }
 
-    /// `Present(1, 0)` (vsync-locked). No wait/stats here.
+    /// `Present(1, 0)` (vsync-locked) by default. The Prepared experimental
+    /// VRR plan uses `Present(0, DXGI_PRESENT_ALLOW_TEARING)` and is
+    /// UNVERIFIED ON HARDWARE; audio-master sync stays unchanged either way.
+    /// No wait/stats here.
     pub(super) fn present(&self) -> Result<(), CompositionError> {
+        let sync_interval = if self.present_plan.allow_tearing {
+            self.present_plan.sync_interval
+        } else {
+            PRESENT_SYNC_INTERVAL
+        };
+        let flags = present_flags_for(&self.present_plan);
         // SAFETY: live swap chain on the render thread.
-        let hr = unsafe { self.swapchain.Present(PRESENT_SYNC_INTERVAL, PRESENT_FLAGS) };
+        let hr = unsafe { self.swapchain.Present(sync_interval, flags) };
         if hr.is_ok() {
             Ok(())
         } else {
@@ -271,28 +447,29 @@ impl SwapChainPresenter {
                 } else {
                     FrameStatsOutcome::Failed(format!(
                         "module=player::render/swapchain step=GetFrameStatistics rect={}x{} format={} HRESULT 0x{:08X} ({error})",
-                        self.width, self.height, SWAPCHAIN_FORMAT_LABEL, hr.0 as u32
+                        self.width, self.height, self.format_label, hr.0 as u32
                     ))
                 }
             }
         }
     }
 
-    /// `ResizeBuffers` with the same buffer count/format/waitable flag, then
+    /// `ResizeBuffers` with the same buffer count/format/flags (including
+    /// ALLOW_TEARING when the Prepared experimental VRR plan is active), then
     /// restore latency 1. No persistent backbuffer/RTV refs exist to release.
     pub(super) fn resize(&mut self, width: u32, height: u32) -> Result<(), CompositionError> {
         let width = width.max(1);
         let height = height.max(1);
         call(
             "ResizeBuffers",
-            // SAFETY: live swap chain; flag matches creation (DXGI requires it).
+            // SAFETY: live swap chain; flags match creation (DXGI requires it).
             unsafe {
                 self.swapchain.ResizeBuffers(
                     SWAPCHAIN_BUFFER_COUNT,
                     width,
                     height,
                     self.format,
-                    SWAPCHAIN_FLAGS,
+                    self.flags,
                 )
             },
         )?;
@@ -323,6 +500,7 @@ pub(super) fn attach_to_visual(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::phase4::FeatureDecision;
 
     #[test]
     fn dxgi_frame_statistics_disjoint_code_is_tolerated() {
@@ -331,5 +509,53 @@ mod tests {
         )));
         assert!(!is_disjoint_stats_hr(HRESULT(0x887A0005_u32 as i32)));
         assert!(!is_disjoint_stats_hr(HRESULT(0)));
+    }
+
+    #[test]
+    fn default_plans_match_the_legacy_swapchain_constants() {
+        let hdr = HdrSwapchainPlan::default();
+        assert_eq!(
+            plan_format(&hdr),
+            (SWAPCHAIN_FORMAT, SWAPCHAIN_FORMAT_LABEL)
+        );
+        assert_eq!(SWAPCHAIN_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM);
+        assert_eq!(plan_color_space(&hdr), None);
+
+        let vrr = VrrPresentPlan::default();
+        assert_eq!(vrr.sync_interval, PRESENT_SYNC_INTERVAL);
+        assert_eq!(vrr.sync_interval, 1);
+        assert_eq!(swapchain_flags_for(&vrr), SWAPCHAIN_FLAGS);
+        assert_eq!(swapchain_flags_for(&vrr), DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+        assert_eq!(present_flags_for(&vrr), PRESENT_FLAGS);
+        assert_eq!(present_flags_for(&vrr), DXGI_PRESENT(0));
+    }
+
+    #[test]
+    fn prepared_plans_select_hdr10_and_allow_tearing() {
+        let hdr = HdrSwapchainPlan::for_decision(&FeatureDecision::Prepared);
+        assert_eq!(
+            plan_format(&hdr),
+            (DXGI_FORMAT_R10G10B10A2_UNORM, "R10G10B10A2_UNORM")
+        );
+        assert_eq!(
+            plan_color_space(&hdr),
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)
+        );
+
+        let vrr = VrrPresentPlan::for_decision(&FeatureDecision::Prepared);
+        assert_eq!(vrr.sync_interval, 0);
+        assert_eq!(
+            swapchain_flags_for(&vrr),
+            DXGI_SWAP_CHAIN_FLAG(
+                DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0
+                    | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING.0
+            )
+        );
+        assert_eq!(present_flags_for(&vrr), DXGI_PRESENT_ALLOW_TEARING);
+
+        // Auto-skipped/disabled always keep the legacy constants.
+        let skipped = VrrPresentPlan::for_decision(&FeatureDecision::AutoSkipped("test"));
+        assert_eq!(swapchain_flags_for(&skipped), SWAPCHAIN_FLAGS);
+        assert_eq!(present_flags_for(&skipped), PRESENT_FLAGS);
     }
 }
