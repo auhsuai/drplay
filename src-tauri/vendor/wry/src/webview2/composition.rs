@@ -203,8 +203,9 @@ struct CompositionHost {
   /// pointer forwarding only; mouse forwarding never depends on it.
   env3: Option<ICoreWebView2Environment3>,
   /// Cursor last requested by the webview (`CursorChanged`), applied on
-  /// `WM_SETCURSOR` while the hit test is `HTCLIENT`.
-  cursor: Cell<HCURSOR>,
+  /// `WM_SETCURSOR` while the hit test is `HTCLIENT`. `None` until a valid
+  /// handle is known; a null handle is never cached.
+  cursor: Cell<Option<HCURSOR>>,
   /// Whether a `TrackMouseEvent(TME_LEAVE)` request is outstanding, so
   /// `WM_MOUSELEAVE` is delivered exactly once per hover session.
   mouse_tracking: Cell<bool>,
@@ -575,7 +576,9 @@ pub unsafe fn attach_host_subclass(
     .and_then(|webview2| webview2.Environment().ok())
     .and_then(|env| env.cast::<ICoreWebView2Environment3>().ok());
 
-  let default_cursor = LoadCursorW(None, IDC_ARROW).unwrap_or_default();
+  let default_cursor = unsafe { LoadCursorW(None, IDC_ARROW) }
+    .ok()
+    .and_then(non_null_cursor);
 
   let host = Box::new(CompositionHost {
     controller: controller.clone(),
@@ -590,7 +593,11 @@ pub unsafe fn attach_host_subclass(
 
   // The webview pushes cursor changes (I-beam over text, pointer over links…);
   // remember the cursor for WM_SETCURSOR and apply it immediately, since the
-  // mouse is over the webview when the change fires.
+  // mouse is over the webview when the change fires. A null report (CSS
+  // `cursor: none`, or a transient state while the auto-hide class toggles)
+  // must NOT replace the cached handle: WebView2 can omit the CursorChanged
+  // that follows it, so a cached null would keep SetCursor(NULL) applied and
+  // leave the pointer hidden while the user moves it.
   let mut token = 0i64;
   let register = comp_controller.add_CursorChanged(
     &CursorChangedEventHandler::create(Box::new(move |sender, _args| {
@@ -598,7 +605,7 @@ pub unsafe fn attach_host_subclass(
         if let Some(cursor) = resolve_cursor(&sender) {
           // SAFETY: the host box outlives the registration — the destroy path
           // removes this handler before freeing the box, on the same thread.
-          unsafe { (*host_ptr).cursor.set(cursor) };
+          unsafe { (*host_ptr).cursor.set(Some(cursor)) };
           let _ = unsafe { SetCursor(Some(cursor)) };
         }
       }
@@ -658,6 +665,35 @@ pub unsafe fn attach_host_subclass(
   Ok(())
 }
 
+/// Rejects a null `HCURSOR`.
+///
+/// WebView2 reports CSS `cursor: none` with a null `Cursor` handle and
+/// `SystemCursorId == 0`. Treating that as a selectable cursor poisons the
+/// cached handle and every later `WM_SETCURSOR` (`SetCursor(NULL)` hides the
+/// pointer), so null is never a valid outcome.
+fn non_null_cursor(cursor: HCURSOR) -> Option<HCURSOR> {
+  (!cursor.0.is_null()).then_some(cursor)
+}
+
+/// Chooses the cursor handle from WebView2's reported state.
+///
+/// Prefers a valid system cursor loaded from `system_cursor_id`, then a
+/// non-null runtime custom bitmap, otherwise `None` (caller keeps its previous
+/// valid handle). Pure so the null/rejection rules are unit-testable without a
+/// live composition controller.
+fn select_cursor(
+  system_cursor_id: u32,
+  load_system_cursor: impl FnOnce(u32) -> Option<HCURSOR>,
+  runtime_cursor: HCURSOR,
+) -> Option<HCURSOR> {
+  if system_cursor_id != 0 {
+    if let Some(cursor) = load_system_cursor(system_cursor_id).and_then(non_null_cursor) {
+      return Some(cursor);
+    }
+  }
+  non_null_cursor(runtime_cursor)
+}
+
 /// The cursor to apply for the webview's current state.
 ///
 /// The `Cursor` property hands back an `HCURSOR` the WebView2 runtime
@@ -667,16 +703,23 @@ pub unsafe fn attach_host_subclass(
 /// so `LoadCursorW` yields the OS **shared** cursor, which the system renders
 /// crisply at the monitor's DPI. Only a custom CSS cursor — which has no
 /// system id (the property reports 0) — falls back to the runtime's bitmap
-/// handle.
+/// handle. Returns `None` when both are invalid/null.
 fn resolve_cursor(sender: &ICoreWebView2CompositionController) -> Option<HCURSOR> {
   let mut id = 0u32;
-  if unsafe { sender.SystemCursorId(&mut id) }.is_ok() && id != 0 {
-    if let Ok(cursor) = unsafe { LoadCursorW(None, PCWSTR(id as usize as *const u16)) } {
-      return Some(cursor);
-    }
+  if unsafe { sender.SystemCursorId(&mut id) }.is_err() {
+    id = 0;
   }
-  let mut cursor = HCURSOR::default();
-  unsafe { sender.Cursor(&mut cursor) }.ok().map(|_| cursor)
+  let mut runtime_cursor = HCURSOR::default();
+  if unsafe { sender.Cursor(&mut runtime_cursor) }.is_err() {
+    runtime_cursor = HCURSOR::default();
+  }
+  select_cursor(id, load_system_cursor, runtime_cursor)
+}
+
+fn load_system_cursor(id: u32) -> Option<HCURSOR> {
+  unsafe { LoadCursorW(None, PCWSTR(id as usize as *const u16)) }
+    .ok()
+    .and_then(non_null_cursor)
 }
 
 /// The counterpart of `InnerWebView::dettach_parent_subclass`.
@@ -731,9 +774,14 @@ unsafe extern "system" fn host_subclass_proc(
     WM_SETCURSOR => {
       // Only own the cursor inside the client area (which the webview covers
       // in composition mode); non-client hits keep the host's resize arrows.
+      // With no valid cached handle (both LoadCursorW(IDC_ARROW) and every
+      // webview report failed), fall through to DefSubclassProc instead of
+      // applying a null cursor.
       if (lparam.0 & 0xFFFF) as u32 == HTCLIENT {
-        let _ = SetCursor(Some(host.cursor.get()));
-        return LRESULT(1);
+        if let Some(cursor) = host.cursor.get().and_then(non_null_cursor) {
+          let _ = SetCursor(Some(cursor));
+          return LRESULT(1);
+        }
       }
     }
 
@@ -997,6 +1045,64 @@ fn client_rect_from_screen(hwnd: HWND, rect: &mut RECT) {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn fake_cursor(handle: usize) -> HCURSOR {
+    HCURSOR(handle as *mut core::ffi::c_void)
+  }
+
+  #[test]
+  fn cursor_null_is_rejected() {
+    let null = HCURSOR::default();
+    assert!(non_null_cursor(null).is_none());
+    assert!(select_cursor(0, |_| None, null).is_none());
+  }
+
+  #[test]
+  fn cursor_valid_runtime_bitmap_is_accepted() {
+    let bitmap = fake_cursor(0x1234);
+    assert_eq!(
+      select_cursor(0, |_| None, bitmap).map(|c| c.0 as usize),
+      Some(0x1234)
+    );
+  }
+
+  #[test]
+  fn cursor_valid_system_id_is_preferred_over_runtime_bitmap() {
+    let system = fake_cursor(0x2000);
+    let bitmap = fake_cursor(0x1234);
+    let chosen = select_cursor(
+      32512,
+      |id| {
+        assert_eq!(id, 32512);
+        Some(system)
+      },
+      bitmap,
+    );
+    assert_eq!(chosen.map(|c| c.0 as usize), Some(0x2000));
+  }
+
+  #[test]
+  fn cursor_invalid_system_id_falls_back_to_runtime_bitmap_or_none() {
+    let bitmap = fake_cursor(0x1234);
+    // LoadCursorW failed for the id -> runtime custom bitmap.
+    assert_eq!(
+      select_cursor(0xBEEF, |_| None, bitmap).map(|c| c.0 as usize),
+      Some(0x1234)
+    );
+    // LoadCursorW "succeeded" with a null handle -> still rejected.
+    assert_eq!(
+      select_cursor(0xBEEF, |_| Some(HCURSOR::default()), bitmap).map(|c| c.0 as usize),
+      Some(0x1234)
+    );
+    assert!(select_cursor(0xBEEF, |_| None, HCURSOR::default()).is_none());
+  }
+
+  #[test]
+  fn cursor_all_invalid_selects_none() {
+    // CSS cursor:none reports SystemCursorId 0 + null Cursor; the caller must
+    // keep its previous valid handle (initialized to the default arrow).
+    assert!(select_cursor(0, |_| None, HCURSOR::default()).is_none());
+  }
 
   #[test]
   fn drop_point_identity_when_bounds_and_offset_are_zero() {
