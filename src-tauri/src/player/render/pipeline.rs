@@ -24,9 +24,13 @@ struct LegacyInterop {
 ///
 /// Teardown order: legacy interop resources drop before `composition`; the GL
 /// context itself is dropped after the pipeline (`RenderThreadState` field
-/// order). `apply_retarget` drops the whole old pipeline before creating the
-/// new one, so the old visual can never remain rooted in the old DComp target
-/// while the new pipeline is being created.
+/// order). `Composition` drops its S2 hosted guard first, which detaches the
+/// video visual from the UI host's `slide_parent` on the UI thread (bounded).
+/// `apply_retarget` drops the whole old pipeline before creating the new one,
+/// so the old visual can never remain rooted in the old DComp target/tree
+/// while the new pipeline is being created. The main UI host tree itself is
+/// never touched by a retarget: main <-> PiP only detaches/attaches the video
+/// visual under the persistent `slide_parent`.
 pub(super) struct PresentPipeline {
     legacy: Option<LegacyInterop>,
     pub(super) composition: Composition,

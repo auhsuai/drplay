@@ -2,10 +2,21 @@
 //! (VIDEO-RENDER-ARCHITECTURE-ADR.md, slices S3/S4).
 //!
 //! Ownership (spec §48): every object here is created, used and destroyed on
-//! the RENDER THREAD only — D3D11 device/context, the DirectComposition
-//! device/target/visual/transform/surface, and (via the pipeline in
-//! render/mod.rs) the interop device and registration. The Tauri thread never
-//! touches any of it; it only writes rect/visibility requests.
+//! the RENDER THREAD only — D3D11 device/context, the render-thread
+//! DirectComposition device/visual/transform/surface and (in windowed mode)
+//! its own target/root, and (via the pipeline in render/mod.rs) the interop
+//! device and registration. The Tauri thread never touches any of it; it only
+//! writes rect/visibility requests.
+//!
+//! S2 hosted mode (main window while `composition_host` is active): this
+//! module still creates its own DComp device and `video_visual` on the render
+//! thread, but creates NO target/root. The visual is inserted under the UI
+//! host's `slide_parent` below `webview_visual` by a marshaled UI-thread
+//! operation (`composition_host::attach_video_visual`) and removed the same
+//! way on drop (`HostedVideoVisual`); the UI device commits the tree shape and
+//! this module's device commits the visual's transform/offset/content. PiP,
+//! `DRPLAY_WEBVIEW_HOST=windowed`, and host-setup-failure keep the old
+//! own-target path (and legacy OpenGL interop also supports hosted mode).
 //!
 //! Geometry model (documented because it is the part easiest to get wrong):
 //! - The frontend rect is PHYSICAL pixels relative to the window's client area.

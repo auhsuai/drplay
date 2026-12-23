@@ -95,6 +95,44 @@ content). No comment cleanup was needed.
   `Send`/`Sync`; all host COM calls happen on the UI thread. S1 needs no cross-thread
   COM marshaling.
 
+## S2 app integration (video visual under the UI host)
+
+- `composition_host.rs` exposes a cross-thread bridge: `HOSTED_HWND` (0 = no
+  host: windowed env, host setup failed, or torn down) and `ACCEPTING_OPS`
+  atomics plus `attach_video_visual` / `HostedVideoVisual` (detach on drop).
+  All UI-device structural mutations (`slide_parent.AddVisual` below
+  `webview_visual`, `RemoveVisual`, `Commit`) run on the UI thread through
+  `AppHandle::run_on_main_thread` with a bounded reply channel
+  (`HOST_OP_TIMEOUT = 1s`). The only raw handoff is an owned `IDCompositionVisual`
+  reference (`SendOwnedVisual`: `clone` -> `into_raw` -> `from_raw`), justified
+  by DirectComposition's documented non-thread-bound objects / cross-device
+  visual trees and S1's runtime check; a cancellation ticket stops a timed-out
+  attach from attaching after the caller has already failed.
+- `player/render/composition/draw.rs` still creates its own D3D11/DXGI + render
+  DComp device + `video_visual` + swapchain/surface on the render thread, but in
+  hosted mode creates NO target/root: `attach_video_visual` inserts the visual
+  under `slide_parent` (z-order `[video_visual, webview_visual]`) and returns
+  `HostedVideoVisual`, whose Drop detaches on the UI thread. Both the native
+  swapchain and legacy interop surface paths support hosted mode; `DRPLAY_WEBVIEW_HOST=windowed`,
+  host setup failure, PiP, and headless tests keep the old `CreateTargetForHwnd(hwnd, false)`
+  path. Render-device commits apply the visual's transform/offset/content; the
+  UI-device commit applies tree shape (documented cross-device commit rule).
+- Retarget: `apply_retarget` drops the old pipeline first; hosted main detaches
+  from `slide_parent` while the UI host tree (`root -> slide_parent ->
+  webview_visual`) persists, PiP drops/rebuilds its own windowed target, and
+  rollback goes through the same `build_pipeline`/`Composition` path so
+  main-hosted vs pip-windowed shape is chosen from the shared state.
+- Exit order (`lib.rs` RunEvent `ExitRequested|Exit`): `detach_video_for_exit`
+  (UI thread: close attach gate + `RemoveVisual` + commit) -> `player::teardown_for_exit`
+  (joins render thread; pipeline drop skips marshaling because the gate is
+  closed) -> `video_host::destroy` -> `teardown_host` (`SetRoot(None)` + commit +
+  drop host COM objects).
+- Verified by pure unit tests (hosted/windowed selection, attach gate,
+  `slide_parent` z-order/attach-detach/retarget/exit model) and live debug-app
+  smoke in both composition and `DRPLAY_WEBVIEW_HOST=windowed` modes (red video
+  pixel through a transparent WebView2 hole under a green DOM bar, clean exit
+  while playing).
+
 ## Runtime findings relevant to S2 (thread ownership)
 
 Verified with a standalone Windows check (real D3D11/DXGI + DComp + WebView2):

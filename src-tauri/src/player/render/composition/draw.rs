@@ -27,6 +27,7 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 use super::geometry::{convert_physical_to_dip, visual_offset_dip};
 use super::layout::window_dpi_scale;
 use super::swapchain::{attach_to_visual, FrameStatsOutcome, SwapChainPresenter};
+use crate::composition_host::{attach_video_visual, HostedVideoVisual};
 
 /// Every failure path of the composition stack, with the exact step that
 /// failed. Nothing here falls back silently: an engine that cannot compose
@@ -239,9 +240,12 @@ impl ContentState {
     }
 }
 
-/// The D3D11 device + DirectComposition target/visual/surface bound to the
-/// main window with `topmost = false` (video sits BELOW the WebView2 child,
-/// ADR "Candidate A"). Created, used and dropped on the render thread.
+/// The D3D11 device + DirectComposition visual/surface bound to the target
+/// window. Windowed mode: own target (`topmost = false`, video sits BELOW the
+/// WebView2 child, ADR "Candidate A"). Hosted mode (S2, main window when the
+/// UI composition host is active): NO own target/root; the visual is inserted
+/// under the UI host's `slide_parent` below `webview_visual` through the UI
+/// thread. Created, used and dropped on the render thread.
 enum ContentBackend {
     /// Legacy path: IDCompositionSurface fed by CopySubresourceRegion from a
     /// WGL_NV_DX_interop2-registered texture.
@@ -256,11 +260,18 @@ enum ContentBackend {
 }
 
 pub(crate) struct Composition {
+    /// Hosted mode guard (S2): dropping it removes `visual` from the UI host's
+    /// `slide_parent` on the UI thread before the render-thread visual/device
+    /// and COM apartment drop. Declared FIRST so field drop order detaches
+    /// while every render-side object is still alive. `None` in windowed mode.
+    #[allow(dead_code)] // drop guard: only its Drop matters
+    hosted: Option<HostedVideoVisual>,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     device2: IDCompositionDevice2,
-    /// The target must stay alive for the visual tree to remain bound.
-    _target: IDCompositionTarget,
+    /// Own target (windowed mode only; must stay alive for the visual tree to
+    /// remain bound). `None` in hosted mode: the UI host owns the target/root.
+    _target: Option<IDCompositionTarget>,
     visual: IDCompositionVisual,
     scale_transform: IDCompositionScaleTransform,
     backend: ContentBackend,
@@ -282,7 +293,10 @@ pub(crate) struct Composition {
 impl Composition {
     /// Legacy path: COM -> D3D11 device/context -> DXGI device -> DComp device
     /// -> target(hwnd, topmost=FALSE) -> visual (with the physical->DIP scale
-    /// transform) -> opaque IDCompositionSurface. Starts hidden (no content).
+    /// transform) -> opaque IDCompositionSurface. When `hwnd` is the hosted
+    /// main window (S2) the visual is attached under the UI host's
+    /// `slide_parent` instead of owning a target/root. Starts hidden (no
+    /// content).
     pub(crate) fn create(hwnd: usize, width: u32, height: u32) -> Result<Self, CompositionError> {
         let com = ComApartment::acquire()?;
         let native = NativeDevice::create()?;
@@ -299,7 +313,8 @@ impl Composition {
 
     /// Native D3D11 path: reuse the render context's device (same device as
     /// swap chain and mpv init), create the composition swap chain and attach
-    /// it to a fresh visual bound to `hwnd`, `topmost = false`.
+    /// it to a fresh visual bound to `hwnd` (own target `topmost = false`, or
+    /// under the UI host's `slide_parent` when `hwnd` is hosted).
     pub(crate) fn create_native(
         hwnd: usize,
         width: u32,
@@ -327,6 +342,7 @@ impl Composition {
         context: ID3D11DeviceContext,
         native: bool,
     ) -> Result<Self, CompositionError> {
+        let hwnd_raw = hwnd;
         let hwnd = HWND(hwnd as *mut c_void);
         let dxgi: IDXGIDevice = call("ID3D11Device -> IDXGIDevice", device.cast())?;
         let dxgi_unknown: IUnknown = call("IDXGIDevice -> IUnknown", dxgi.cast())?;
@@ -334,12 +350,30 @@ impl Composition {
             call("DCompositionCreateDevice3", unsafe { DCompositionCreateDevice3(&dxgi_unknown) })?;
         let device2: IDCompositionDevice2 =
             call("desktop device -> IDCompositionDevice2", dcomp.cast())?;
-        // topmost = FALSE is load-bearing (ADR Candidate A / spike evidence):
-        // the visual tree renders BELOW the WebView2 child window.
-        let target = call("CreateTargetForHwnd", unsafe { dcomp.CreateTargetForHwnd(hwnd, false) })?;
         let visual2 = call("CreateVisual", unsafe { device2.CreateVisual() })?;
         let visual: IDCompositionVisual = call("visual -> IDCompositionVisual", visual2.cast())?;
-        call("visual SetRoot", unsafe { target.SetRoot(&visual) })?;
+        // S2: if the main window is composition-hosted, attach this visual
+        // under the UI host's `slide_parent` (below `webview_visual`) through
+        // the UI thread and do NOT create an own target/root. Windowed mode
+        // (env windowed, host setup failed, PiP, headless tests) keeps the
+        // exact old target(hwnd, topmost=false) -> visual path. A hosted
+        // attach failure is returned loud (the caller's fallback rules apply).
+        let (target, hosted) = match attach_video_visual(hwnd_raw, &visual).map_err(|detail| {
+            CompositionError::Call {
+                step: "attach video visual under UI slide_parent",
+                detail,
+            }
+        })? {
+            Some(hosted) => (None, Some(hosted)),
+            None => {
+                // topmost = FALSE is load-bearing (ADR Candidate A / spike
+                // evidence): the visual tree renders BELOW the WebView2 child.
+                let target =
+                    call("CreateTargetForHwnd", unsafe { dcomp.CreateTargetForHwnd(hwnd, false) })?;
+                call("visual SetRoot", unsafe { target.SetRoot(&visual) })?;
+                (Some(target), None)
+            }
+        };
         let scale_transform = call("CreateScaleTransform", unsafe { device2.CreateScaleTransform() })?;
         // Physical->DIP content scale (no flip: mpv writes top-down); the
         // center defaults to the content origin, set explicitly so the
@@ -392,6 +426,7 @@ impl Composition {
         };
 
         Ok(Self {
+            hosted,
             device,
             context,
             device2,

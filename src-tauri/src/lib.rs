@@ -513,8 +513,17 @@ pub fn run() {
                 // an explicit unsubscribe keeps one owner of each registration.
                 #[cfg(windows)]
                 webview_keys::uninstall_all(app_handle);
-                // In-process engine counterpart: ordered destroy (event thread
-                // join + mpv_destroy). No-op when no engine was spawned.
+                // Phase 3 S2 exit order (load-bearing):
+                // 1. On the UI thread: stop accepting new video attaches and
+                //    remove the render video visual from the UI host's
+                //    `slide_parent` + commit. The render thread's pipeline
+                //    drop then sees the host closed and does not marshal into
+                //    this UI thread while it is blocked joining that thread.
+                #[cfg(windows)]
+                composition_host::detach_video_for_exit();
+                // 2. In-process engine counterpart: ordered destroy (event
+                //    thread join + render thread join -> pipeline/detach
+                //    drops + mpv_destroy). No-op when no engine was spawned.
                 #[cfg(windows)]
                 player::teardown_for_exit();
                 // The video host is OUR child window, not mpv's, so nothing
@@ -523,8 +532,10 @@ pub fn run() {
                 // was ever acquired (audio-only session).
                 #[cfg(windows)]
                 video_host::destroy();
-                // Detach the UI-thread DirectComposition host tree (SetRoot
-                // null + commit) before the webview/process teardown.
+                // 3. Only after the render thread is gone: detach the
+                //    UI-thread DirectComposition host tree (SetRoot null +
+                //    commit) and drop the host COM objects, before the
+                //    webview/process teardown.
                 #[cfg(windows)]
                 composition_host::teardown_host();
             }

@@ -1265,6 +1265,11 @@ fn clear_present_diagnostics(shared: &SharedState) {
 /// native = new composition swap chain on the persistent D3D11 device (the mpv
 /// D3D11 render context is bound to that device); legacy = fresh interop
 /// pipeline. Backend is fixed at init (fallback only happens pre-context).
+/// The pipeline shape (hosted child under the UI host's `slide_parent` for the
+/// hosted main HWND, vs own target/root for PiP and windowed fallback) is
+/// decided inside `Composition` from the composition host's shared state, so a
+/// retarget to/from main and a rollback rebuild the right shape automatically
+/// without ever touching the persistent main UI host tree.
 fn build_pipeline(
     state: &RenderThreadState,
     hwnd: usize,
@@ -1296,6 +1301,15 @@ fn build_pipeline(
 ///    rooted in two DComp target trees at once and repeated main <-> pip
 ///    switches cannot leak D3D/DComp/interop/swapchain objects. The new
 ///    pipeline builds a NEW swapchain for the new HWND (never dual targets).
+///    S2 hosted mode: a main-hosted pipeline owns no target/root, so its drop
+///    removes the video visual from the UI host's `slide_parent` (marshaled
+///    to the UI thread, bounded) and commits the UI device; the UI host tree
+///    `root -> slide_parent -> webview_visual` keeps living across the
+///    retarget. A PiP pipeline stays windowed with its own target on the PiP
+///    HWND; returning to main attaches the new video visual under the same
+///    `slide_parent` below `webview_visual`. Rollback rebuilds the old HWND
+///    through the same `build_pipeline`, so rollback to main re-attaches
+///    hosted and rollback to pip recreates the pip target.
 /// 2. Create the new pipeline for `hwnd`, start it hidden at rect 0,0,0,0 and
 ///    clear the shared diagnostics (the old geometry is gone in every
 ///    outcome).
