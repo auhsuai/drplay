@@ -347,7 +347,7 @@ describe("S4 host transparency plumbing", () => {
     expect(document.documentElement.classList.contains(HOST_CLASS)).toBe(false);
   });
 
-  it("publishes the hole rect as CSS px relative to <main>", () => {
+  it("publishes the stage hole rect as CSS px relative to <main> only (no backdrop vars)", () => {
     stubRectsWithMainOrigin();
     render(
       <main>
@@ -360,22 +360,19 @@ describe("S4 host transparency plumbing", () => {
     expect(holeStyle().getPropertyValue("--drplay-hole-t")).toBe("150px");
     expect(holeStyle().getPropertyValue("--drplay-hole-r")).toBe("850px");
     expect(holeStyle().getPropertyValue("--drplay-hole-b")).toBe("600px");
-    // ... and the viewport-relative rect for the fixed overlay backdrop:
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-l")).toBe(
-      "100px",
-    );
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-t")).toBe(
-      "250px",
-    );
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-r")).toBe(
-      "900px",
-    );
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-b")).toBe(
-      "700px",
-    );
+    // S4: the fixed backdrop DOM (and its viewport-relative hole) is gone;
+    // the uncovered area is the native theme window background.
+    for (const name of [
+      "--drplay-backdrop-hole-l",
+      "--drplay-backdrop-hole-t",
+      "--drplay-backdrop-hole-r",
+      "--drplay-backdrop-hole-b",
+    ]) {
+      expect(holeStyle().getPropertyValue(name)).toBe("");
+    }
   });
 
-  it("a zero-size rect publishes a zero-area backdrop hole (no hole)", () => {
+  it("a zero-size rect publishes a zero-area stage hole (no hole)", () => {
     stubRectsWithMainOrigin();
     __state.cssRect = { left: 0, top: 0, width: 0, height: 0 };
     render(
@@ -384,30 +381,24 @@ describe("S4 host transparency plumbing", () => {
       </main>,
     );
 
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-l")).toBe(
-      "0px",
-    );
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-t")).toBe(
-      "0px",
-    );
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-r")).toBe(
-      "0px",
-    );
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-b")).toBe(
-      "0px",
-    );
+    for (const name of [
+      "--drplay-hole-l",
+      "--drplay-hole-t",
+      "--drplay-hole-r",
+      "--drplay-hole-b",
+    ]) {
+      expect(holeStyle().getPropertyValue(name)).toBe("0px");
+    }
   });
 
-  it("unmount clears both hole rects (no stale backdrop hole after the surface)", () => {
+  it("unmount clears the stage hole rects (no stale hole after the surface)", () => {
     stubRectsWithMainOrigin();
     const { unmount } = render(
       <main>
         <VideoSurface active />
       </main>,
     );
-    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-l")).toBe(
-      "100px",
-    );
+    expect(holeStyle().getPropertyValue("--drplay-hole-l")).toBe("50px");
 
     unmount();
 

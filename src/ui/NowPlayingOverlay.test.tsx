@@ -10,6 +10,16 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
+const tauriMocks = vi.hoisted(() => ({
+  invoke: vi.fn(() => Promise.resolve(undefined)),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
+
+const backdropMocks = vi.hoisted(() => ({ sync: vi.fn() }));
+vi.mock("../lib/windowBackdrop", () => ({
+  syncWindowBackdropColor: backdropMocks.sync,
+}));
+
 // The view drags AudioController/store/metadata fetching — out of scope here.
 const viewMocks = vi.hoisted(() => ({
   props: { value: null as Record<string, unknown> | null },
@@ -420,60 +430,57 @@ describe("overlay host lifetime spans the open and close slides", () => {
   });
 });
 
-describe("overlay fixed backdrop behind the sliding panel", () => {
-  function backdrop(container: HTMLElement): HTMLElement | null {
-    return container.querySelector<HTMLElement>(
-      "[data-testid='drplay-slide-backdrop']",
-    );
-  }
-
-  it("absent while closed, present while open and through the close slide, removed at the end", () => {
+describe("S4: no fixed backdrop DOM; native window background owns the uncovered area", () => {
+  it("never renders a fixed backdrop layer while open, mid-slide or closing", () => {
     const { container, rerender } = render(
       <NowPlayingOverlay {...baseProps()} />,
     );
-    expect(backdrop(container)).toBeNull();
+    const fixedLayers = (): number =>
+      container.querySelectorAll(".fixed.inset-0").length;
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
+    expect(fixedLayers()).toBe(1); // only the sliding shell
 
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
-    const layer = backdrop(container);
-    expect(layer).not.toBeNull();
-    expect(layer?.className).toContain("fixed");
-    expect(layer?.className).toContain("inset-0");
-    expect(layer?.className).toContain("pointer-events-none");
-    expect(layer?.className).toContain("z-[9998]");
-    // Non-translating: the shell moves, the backdrop does not.
-    expect(layer?.className).not.toContain("translate-y-");
-    expect(layer?.getAttribute("aria-hidden")).toBe("true");
-
-    // Same opaque player background token used by the stage layer.
-    expect(layer?.style.backgroundColor).toBe("var(--player-bg-solid)");
-    const clip = layer?.style.clipPath ?? "";
-    expect(clip).toContain("polygon(evenodd");
-    expect(clip).toContain("var(--drplay-backdrop-hole-l, 0px)");
-    expect(clip).toContain("var(--drplay-backdrop-hole-t, 0px)");
-    expect(clip).toContain("var(--drplay-backdrop-hole-r, 0px)");
-    expect(clip).toContain("var(--drplay-backdrop-hole-b, 0px)");
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
+    expect(fixedLayers()).toBe(1);
 
     rerender(<NowPlayingOverlay {...baseProps()} />);
-    expect(backdrop(container)).not.toBeNull();
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
+    expect(fixedLayers()).toBe(1);
 
     const animation = animations[animations.length - 1];
     if (!animation) throw new Error("no close animation");
     act(() => {
       animation.onfinish?.();
     });
-    expect(backdrop(container)).toBeNull();
+    expect(
+      container.querySelector("[data-testid='drplay-slide-backdrop']"),
+    ).toBeNull();
+    expect(fixedLayers()).toBe(1);
   });
 
-  it("reduced motion close removes the backdrop immediately", () => {
-    vi.stubGlobal("matchMedia", () => ({ matches: true }));
-    const { container, rerender } = render(
-      <NowPlayingOverlay {...baseProps()} />,
-    );
-    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
-    expect(backdrop(container)).not.toBeNull();
+  it("keeps the shell transparent via drplay-host-clear (no opaque panel wrapper paint)", () => {
+    const { container } = render(<NowPlayingOverlay {...baseProps()} isOpen />);
+    const shell = container.firstElementChild as HTMLElement;
+    expect(shell.className).toContain("drplay-host-clear");
+  });
 
-    rerender(<NowPlayingOverlay {...baseProps()} />);
-    expect(backdrop(container)).toBeNull();
+  it("syncs the native window background to the theme on open (not while merely closed)", () => {
+    backdropMocks.sync.mockClear();
+    const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
+    expect(backdropMocks.sync).not.toHaveBeenCalled();
+
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(backdropMocks.sync).toHaveBeenCalledTimes(1);
+
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(backdropMocks.sync).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -9,15 +9,6 @@ const STAGE_HOLE_VARS = [
   "--drplay-hole-b",
 ] as const;
 
-/** Fixed (non-translating) backdrop behind the sliding overlay: the hole has
- *  to be viewport-relative, because the backdrop itself never translates. */
-const BACKDROP_HOLE_VARS = [
-  "--drplay-backdrop-hole-l",
-  "--drplay-backdrop-hole-t",
-  "--drplay-backdrop-hole-r",
-  "--drplay-backdrop-hole-b",
-] as const;
-
 function buildHoleClipPath(
   vars: readonly [string, string, string, string],
 ): string {
@@ -33,42 +24,29 @@ function buildHoleClipPath(
 
 /** Stage background layer (`<main>`-relative hole). */
 export const STAGE_HOLE_CLIP_PATH = buildHoleClipPath(STAGE_HOLE_VARS);
-/** Overlay backdrop layer (viewport-relative hole). */
-export const BACKDROP_HOLE_CLIP_PATH = buildHoleClipPath(BACKDROP_HOLE_VARS);
 
-/** S4: publish the host rect for both clip holes. The stage layer is an
+/** S4: publish the host rect for the stage clip hole. The stage layer is an
  *  absolutely-positioned child of <main>, so its coordinates are made relative
- *  to that box — the overlay slide translates the whole subtree, and a
- *  viewport-relative rect would drift by the slide offset while a main-relative
- *  one stays exact. The fixed overlay backdrop never translates, so it gets
- *  the viewport-relative rect. */
+ *  to that box — the overlay slide translates the whole subtree and the hole
+ *  translates with it, while the video DComp visual is positioned at its
+ *  resting base rect and slid by `slide_parent`. The uncovered viewport strip
+ *  shows the theme-colored native window background (no fixed DOM backdrop). */
 export function publishHoleRect(box: HTMLElement, rect: DOMRect): void {
-  const style = document.documentElement.style;
   const main = box.closest("main");
-  if (main) {
-    const origin = main.getBoundingClientRect();
-    const left = Math.max(0, rect.left - origin.left);
-    const top = Math.max(0, rect.top - origin.top);
-    style.setProperty(STAGE_HOLE_VARS[0], `${String(left)}px`);
-    style.setProperty(STAGE_HOLE_VARS[1], `${String(top)}px`);
-    style.setProperty(STAGE_HOLE_VARS[2], `${String(left + rect.width)}px`);
-    style.setProperty(STAGE_HOLE_VARS[3], `${String(top + rect.height)}px`);
-  }
-  style.setProperty(BACKDROP_HOLE_VARS[0], `${String(rect.left)}px`);
-  style.setProperty(BACKDROP_HOLE_VARS[1], `${String(rect.top)}px`);
-  style.setProperty(
-    BACKDROP_HOLE_VARS[2],
-    `${String(rect.left + rect.width)}px`,
-  );
-  style.setProperty(
-    BACKDROP_HOLE_VARS[3],
-    `${String(rect.top + rect.height)}px`,
-  );
+  if (!main) return;
+  const origin = main.getBoundingClientRect();
+  const left = Math.max(0, rect.left - origin.left);
+  const top = Math.max(0, rect.top - origin.top);
+  const style = document.documentElement.style;
+  style.setProperty(STAGE_HOLE_VARS[0], `${String(left)}px`);
+  style.setProperty(STAGE_HOLE_VARS[1], `${String(top)}px`);
+  style.setProperty(STAGE_HOLE_VARS[2], `${String(left + rect.width)}px`);
+  style.setProperty(STAGE_HOLE_VARS[3], `${String(top + rect.height)}px`);
 }
 
 export function clearHoleRect(): void {
   const style = document.documentElement.style;
-  for (const name of [...STAGE_HOLE_VARS, ...BACKDROP_HOLE_VARS]) {
+  for (const name of STAGE_HOLE_VARS) {
     style.removeProperty(name);
   }
 }

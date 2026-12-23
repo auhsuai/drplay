@@ -6,7 +6,12 @@ import {
   useState,
 } from "react";
 import { NowPlayingView } from "./NowPlaying/NowPlayingView";
-import { BACKDROP_HOLE_CLIP_PATH } from "./NowPlaying/components/videoHostHole";
+import {
+  finishVideoHostSlide,
+  snapVideoHostSlide,
+  startVideoHostSlide,
+} from "../lib/videoHost";
+import { syncWindowBackdropColor } from "../lib/windowBackdrop";
 import { SeekLabelHostContext } from "./components/seekLabelPlacement";
 import type { PlayMode, Track } from "../types";
 import type { MenuSection } from "../player/menuModel";
@@ -53,6 +58,34 @@ const OVERLAY_CLOSE_HIDE_MARGIN_MS = 80;
 export const OVERLAY_CLOSE_HIDE_FALLBACK_MS =
   OVERLAY_SLIDE_DURATION_MS + OVERLAY_CLOSE_HIDE_MARGIN_MS;
 
+/** Parse the computed CSS `translate` value into a Y offset in CSS px (DIP).
+ *  Percentages resolve against the overlay height (fixed inset-0 panel). */
+export function parseTranslateYDip(
+  translate: string,
+  referenceHeight: number,
+): number | null {
+  const tokens = translate.trim().split(/\s+/);
+  if (tokens.length < 2 || tokens[0] === "none") return null;
+  const match = /^(-?(?:\d+\.?\d*|\.\d+))(px|%)$/.exec(tokens[1] ?? "");
+  if (!match) return null;
+  const value = Number(match[1] ?? "");
+  if (!Number.isFinite(value)) return null;
+  return match[2] === "%" ? (value / 100) * referenceHeight : value;
+}
+
+function overlayViewportHeight(element: HTMLElement): number {
+  const height = element.getBoundingClientRect().height;
+  if (Number.isFinite(height) && height > 0) return height;
+  return typeof window !== "undefined" && Number.isFinite(window.innerHeight)
+    ? window.innerHeight
+    : 0;
+}
+
+interface ActiveSlide {
+  toOffsetDip: number;
+  superseded: boolean;
+}
+
 export function NowPlayingOverlay({
   isOpen,
   currentTrack,
@@ -76,8 +109,10 @@ export function NowPlayingOverlay({
 }: NowPlayingOverlayProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const animRef = useRef<Animation | null>(null);
+  const activeSlideRef = useRef<ActiveSlide | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const didMountRef = useRef(false);
+  const lastOpenRef = useRef(isOpen);
   const intentOpenRef = useRef(isOpen);
   const mountedRef = useRef(false);
   const motionReduced =
@@ -129,13 +164,19 @@ export function NowPlayingOverlay({
   // its final position for one frame before the slide starts.
   useInsertionEffect(() => {
     intentOpenRef.current = isOpen;
+    if (isOpen) syncWindowBackdropColor();
     // The initial state is already correct in the resting className — do not
     // animate mounting (the ref is written here, in the effect, never during
     // render: `react-hooks/refs`).
     if (!didMountRef.current) {
       didMountRef.current = true;
+      lastOpenRef.current = isOpen;
       return;
     }
+    // Only an actual open/close change starts a slide (an isPipActive change
+    // while the overlay state is unchanged must not restart it).
+    if (lastOpenRef.current === isOpen) return;
+    lastOpenRef.current = isOpen;
 
     if (hideTimerRef.current !== null) {
       window.clearTimeout(hideTimerRef.current);
@@ -144,13 +185,31 @@ export function NowPlayingOverlay({
 
     const el = shellRef.current;
     if (!el) return;
-    if (typeof el.animate !== "function") return;
-    // jsdom does not implement matchMedia (same `typeof` guard as
-    // useResponsiveItems), so tests can stub it and the app never crashes.
-    if (
+
+    const reducedMotion =
       typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const canAnimate =
+      typeof el.animate === "function" && !reducedMotion;
+    const viewportHeight = overlayViewportHeight(el);
+    const toOffsetDip = isOpen ? 0 : viewportHeight;
+
+    // A rapid toggle supersedes the in-flight slide: its cancellation must not
+    // snap/finish the native animation (the new start replaces it atomically).
+    const previousSlide = activeSlideRef.current;
+    const previousAnim = animRef.current;
+    if (previousSlide) previousSlide.superseded = true;
+    const cancelPrevious = (): void => {
+      previousAnim?.oncancel?.(undefined as unknown as AnimationPlaybackEvent);
+    };
+
+    if (!canAnimate) {
+      // Reduced motion / no WAAPI: no DOM slide; snap the native slide_parent
+      // to the final resting offset without animating.
+      cancelPrevious();
+      animRef.current = null;
+      activeSlideRef.current = null;
+      snapVideoHostSlide(toOffsetDip);
       return;
     }
 
@@ -158,35 +217,68 @@ export function NowPlayingOverlay({
     // after the class flip the computed value is already the DESTINATION, so
     // only a live animation is a trustworthy source. Otherwise the resting
     // class of the OPPOSITE state is the start.
-    const inFlight = animRef.current;
+    const inFlight = previousAnim;
     const computedTranslate = inFlight ? getComputedStyle(el).translate : "";
-    const from =
-      inFlight && computedTranslate && computedTranslate !== "none"
+    const hasComputed = !!(computedTranslate && computedTranslate !== "none");
+    const fromTranslate =
+      inFlight && hasComputed
         ? computedTranslate
         : isOpen
           ? "0 100%"
           : "0 0";
-    const to = isOpen ? "0 0" : "0 100%";
+    const toTranslate = isOpen ? "0 0" : "0 100%";
+    const parsedFrom =
+      inFlight && hasComputed
+        ? parseTranslateYDip(computedTranslate, viewportHeight)
+        : null;
+    const fromOffsetDip = parsedFrom ?? (isOpen ? viewportHeight : 0);
 
-    inFlight?.oncancel?.(undefined as unknown as AnimationPlaybackEvent);
+    // S4: start the native DComp slide FIRST (pending state set synchronously)
+    // then the DOM WAAPI, so both animations begin as close as the single IPC
+    // round-trip allows. The composition host slides ONLY the video visual
+    // (`slide_parent`); the DOM WAAPI slides the panel. PiP owns the video in
+    // another window, so the main composition host has no video to slide.
+    const handled = isPipActive
+      ? Promise.resolve(false)
+      : startVideoHostSlide({
+          direction: isOpen ? "open" : "close",
+          fromDip: fromOffsetDip,
+          toDip: toOffsetDip,
+          durationMs: OVERLAY_SLIDE_DURATION_MS,
+        });
 
-    const anim = el.animate([{ translate: from }, { translate: to }], {
-      duration: OVERLAY_SLIDE_DURATION_MS,
-      easing: isOpen
-        ? "cubic-bezier(0.4, 0, 0.2, 1)"
-        : "cubic-bezier(0.4, 0, 1, 1)",
-      fill: "both",
-    });
+    cancelPrevious();
+
+    const anim = el.animate(
+      [{ translate: fromTranslate }, { translate: toTranslate }],
+      {
+        duration: OVERLAY_SLIDE_DURATION_MS,
+        easing: isOpen
+          ? "cubic-bezier(0.4, 0, 0.2, 1)"
+          : "cubic-bezier(0.4, 0, 1, 1)",
+        fill: "both",
+      },
+    );
+    const slide: ActiveSlide = {
+      toOffsetDip,
+      superseded: false,
+    };
     const isClosing = !isOpen;
     let finished = false;
     const finish = (type: "transitionend" | "transitioncancel") => {
       if (finished) return;
       finished = true;
+      if (!slide.superseded) {
+        // Mode returns to idle before transitionend is dispatched so the
+        // geometry settle path measures the translated final DOM rect.
+        finishVideoHostSlide(slide.toOffsetDip, handled);
+      }
       window.dispatchEvent(
         new TransitionEvent(type, { propertyName: "translate", bubbles: true }),
       );
       anim.cancel();
       if (animRef.current === anim) animRef.current = null;
+      if (activeSlideRef.current === slide) activeSlideRef.current = null;
       if (hideTimerRef.current !== null) {
         window.clearTimeout(hideTimerRef.current);
         hideTimerRef.current = null;
@@ -205,11 +297,12 @@ export function NowPlayingOverlay({
       finish("transitioncancel");
     };
     animRef.current = anim;
+    activeSlideRef.current = slide;
     if (isClosing) {
       hideTimerRef.current = window.setTimeout(() => {
         hideTimerRef.current = null;
-        // Best effort: WebView2 cannot be frame-exact with the DComp visual;
-        // this only bounds a lost WAAPI finish event.
+        // Best effort: WebView2/WAAPI cannot be frame-exact with the DComp
+        // visual; this only bounds a lost WAAPI finish event.
         if (!intentOpenRef.current && mountedRef.current) {
           setHostLifetimeActive(false);
         }
@@ -225,7 +318,7 @@ export function NowPlayingOverlay({
         bubbles: true,
       }),
     );
-  }, [isOpen]);
+  }, [isOpen, isPipActive]);
 
   useLayoutEffect(() => {
     mountedRef.current = true;
@@ -237,6 +330,7 @@ export function NowPlayingOverlay({
       }
       const anim = animRef.current;
       animRef.current = null;
+      activeSlideRef.current = null;
       anim?.oncancel?.(undefined as unknown as AnimationPlaybackEvent);
     };
   }, []);
@@ -285,23 +379,6 @@ export function NowPlayingOverlay({
           />
         </SeekLabelHostContext.Provider>
       </div>
-      {overlayActive && (
-        // Opaque fixed backdrop behind the sliding panel: while the host is
-        // visible App.css blanks the shell and html/body, so the uncovered
-        // strip would otherwise be transparent. The evenodd hole follows the
-        // video rect (viewport coords, updated per frame by VideoSurface) and
-        // pointer-events-none keeps it out of input. Per-frame tracking is best
-        // effort, not frame-exact with the DComp visual.
-        <div
-          aria-hidden="true"
-          data-testid="drplay-slide-backdrop"
-          className="fixed inset-0 z-[9998] pointer-events-none"
-          style={{
-            backgroundColor: "var(--player-bg-solid)",
-            clipPath: BACKDROP_HOLE_CLIP_PATH,
-          }}
-        />
-      )}
     </>
   );
 }

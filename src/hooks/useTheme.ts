@@ -1,5 +1,6 @@
 import { useEffect, useState, useLayoutEffect } from "react";
 import { captureError } from "../utils/errorLog";
+import { syncWindowBackdropColor } from "../lib/windowBackdrop";
 import { THEME_CHANGED_EVENT, THEME_STORAGE_KEY } from "../utils/themeKeys";
 
 export type ThemeType = "light" | "dark" | "system";
@@ -89,10 +90,14 @@ export const useTheme = () => {
   // browser repaints"; useEffect "can result in visual flickering".
   useLayoutEffect(() => {
     applyThemeClass(theme);
+    syncWindowBackdropColor();
 
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
     const handleChange = () => {
-      if (theme === "system") applyThemeClass(theme);
+      if (theme === "system") {
+        applyThemeClass(theme);
+        syncWindowBackdropColor();
+      }
     };
     mediaQuery.addEventListener("change", handleChange);
     return () => {

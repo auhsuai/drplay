@@ -23,10 +23,10 @@ interface NowPlayingViewProps {
    * The overlay's host lifetime is active: true from the open slide's start
    * through the close slide's end (the overlay owns the 280ms lifetime, so
    * this is decoupled from raw `isOpen`). The native video host stays visible
-   * through BOTH slides; an opaque fixed backdrop behind the sliding panel
-   * covers the uncovered viewport. Readiness gates (first frame, error/ended,
-   * PiP, shell lock) still apply. Omitted (direct callers/tests) means
-   * "follow isOpen".
+   * through BOTH slides; S4 removed the fixed backdrop DOM and the uncovered
+   * viewport shows the theme-colored native window background instead.
+   * Readiness gates (first frame, error/ended, PiP, shell lock) still apply.
+   * Omitted (direct callers/tests) means "follow isOpen".
    */
   isOverlayActive?: boolean | undefined;
   token: string | null;

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import {
   getVideoHostOwner,
+  getVideoHostSlideMode,
   sameRect,
   setVideoHostRect,
   toPhysicalRect,
+  VIDEO_SLIDE_MODE_EVENT,
   type PhysicalRect,
 } from "../../../lib/videoHost";
 import { clearHoleRect, publishHoleRect } from "../components/videoHostHole";
@@ -53,7 +55,27 @@ export function useVideoSurfaceGeometry(
     // S4: the CSS hole follows every measured position, even one the physical
     // dedupe below would drop (e.g. a sub-pixel move).
     publishHoleRect(box, domRect);
-    const rect = toPhysicalRect(domRect, window.devicePixelRatio);
+    // S4 composition mode: during a native DComp slide `slide_parent` moves the
+    // video visual, so the render-thread base rect must stay at its RESTING
+    // position instead of the translated DOM rect. <main> fills the fixed
+    // inset-0 overlay (resting origin 0,0), so box - main origin is exactly the
+    // resting viewport rect and is invariant under the ancestor slide
+    // transform. Windowed fallback keeps the translated viewport rect.
+    const slideMode = getVideoHostSlideMode();
+    let targetRect = domRect;
+    if (slideMode === "native" || slideMode === "pending") {
+      const main = box.closest("main");
+      if (main) {
+        const origin = main.getBoundingClientRect();
+        targetRect = {
+          left: domRect.left - origin.left,
+          top: domRect.top - origin.top,
+          width: domRect.width,
+          height: domRect.height,
+        } as DOMRect;
+      }
+    }
+    const rect = toPhysicalRect(targetRect, window.devicePixelRatio);
     // A collapsed rect (minimized window, pre-layout read) is not a window:
     // skip it rather than asking Rust to clamp a zero size.
     if (rect === null) return;
@@ -150,6 +172,11 @@ export function useVideoSurfaceGeometry(
     const track = (): void => {
       rafId = null;
       if (!activeRef.current) return;
+      // S4 composition slide: the native DComp animation moves the visual and
+      // the resting base rect was already sent; no per-frame layout/IPC churn.
+      // Pending: wait for the start IPC answer (mode event) before deciding.
+      const slideMode = getVideoHostSlideMode();
+      if (slideMode === "native" || slideMode === "pending") return;
       sendRect();
       if (performance.now() >= deadline) {
         rafId = window.requestAnimationFrame(settle);
@@ -174,9 +201,12 @@ export function useVideoSurfaceGeometry(
     // the meantime.
     const settle = (): void => {
       rafId = null;
-      if (!activeRef.current) return;
+      // Send the final settled rect even when the host went inactive in the
+      // same commit (close slide end): the base rect then matches the final
+      // DOM position and any real size change is synced exactly once. This is
+      // one frame, never a poll.
       sendRect();
-      if (performance.now() < deadline) {
+      if (activeRef.current && performance.now() < deadline) {
         rafId = window.requestAnimationFrame(track);
       }
     };
@@ -191,12 +221,31 @@ export function useVideoSurfaceGeometry(
     const onTransitionRun = (e: TransitionEvent): void => {
       if (!isMovement(e)) return;
       deadline = performance.now() + TRANSITION_TRACK_CAP_MS;
+      // S4: a pending/native composition slide is driven by DComp; do not arm
+      // the per-frame tracker (the mode event arms it if the host refuses).
+      const slideMode = getVideoHostSlideMode();
+      if (slideMode === "native" || slideMode === "pending") return;
       if (rafId !== null) return;
       // Arm even if `activeRef` is still false: on the open commit the
       // overlay's insertion-effect `transitionrun` arrives before this
       // component's passive effect flips the ref. `track` re-checks the ref
       // before doing any work, so a genuinely hidden surface stops there.
       rafId = window.requestAnimationFrame(track);
+    };
+    const onSlideModeChange = (): void => {
+      const slideMode = getVideoHostSlideMode();
+      if (slideMode === "native") {
+        // One resting-rect measure at slide start (dedupe suppresses IPC when
+        // the resting rect was already sent).
+        sendRect();
+        return;
+      }
+      if (slideMode === "fallback" && performance.now() < deadline) {
+        // Windowed / host refused: resume Phase 2 per-frame tracking from the
+        // translated DOM rect, then track until the deadline.
+        if (activeRef.current) sendRect();
+        if (rafId === null) rafId = window.requestAnimationFrame(track);
+      }
     };
     const onTransitionEnd = (e: TransitionEvent): void => {
       if (!isMovement(e)) return;
@@ -212,11 +261,13 @@ export function useVideoSurfaceGeometry(
     window.addEventListener("transitionstart", onTransitionRun);
     window.addEventListener("transitionend", onTransitionEnd);
     window.addEventListener("transitioncancel", onTransitionEnd);
+    window.addEventListener(VIDEO_SLIDE_MODE_EVENT, onSlideModeChange);
     return () => {
       window.removeEventListener("transitionrun", onTransitionRun);
       window.removeEventListener("transitionstart", onTransitionRun);
       window.removeEventListener("transitionend", onTransitionEnd);
       window.removeEventListener("transitioncancel", onTransitionEnd);
+      window.removeEventListener(VIDEO_SLIDE_MODE_EVENT, onSlideModeChange);
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;

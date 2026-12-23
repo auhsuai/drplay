@@ -24,6 +24,7 @@ mod media_controls;
 mod composition_host;
 #[cfg(windows)]
 mod video_host;
+mod window_backdrop;
 #[cfg(windows)]
 mod context_menu;
 #[cfg(windows)]
@@ -274,6 +275,11 @@ pub fn run() {
             #[cfg(windows)]
             webview_keys::install(app.handle());
 
+            // Phase 3 S4: native window background defaults to the light theme
+            // token so the window erase brush is never the config's black while
+            // the frontend boots; the frontend pushes the stored theme.
+            window_backdrop::apply_startup_background(app.handle());
+
             if let Ok(cache_dir) = app.path().app_cache_dir() {
                 // S3: on-disk cover cache root + background GC thread (runs
                 // once now, then every GC_INTERVAL_SECS; detached, never
@@ -357,6 +363,18 @@ pub fn run() {
                     WindowActivityEvent::ResizedToNormal
                 };
                 apply_window_activity_for_window(window, event);
+                // S4: a main-window resize/DPI change invalidates a closed or
+                // mid-slide DComp slide offset; reset it to resting (no-op at 0).
+                #[cfg(windows)]
+                if window.label() == "main" {
+                    composition_host::reset_slide_for_layout_change();
+                }
+            }
+            tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                #[cfg(windows)]
+                if window.label() == "main" {
+                    composition_host::reset_slide_for_layout_change();
+                }
             }
             tauri::WindowEvent::Destroyed => {
                 // The PiP webview owns its own accelerator handler; its token
@@ -448,6 +466,9 @@ pub fn run() {
             #[cfg(windows)] video_host_set_rect,
             #[cfg(windows)] video_host_set_visible,
             #[cfg(windows)] video_host_first_frame_presented,
+            #[cfg(windows)] composition_host::video_host_slide_start,
+            #[cfg(windows)] composition_host::video_host_slide_end,
+            window_backdrop::set_video_backdrop_color,
             #[cfg(windows)] show_context_menu,
             #[cfg(windows)] pip_window_hwnd_cmd,
             #[cfg(windows)] pip_window_close_cmd,

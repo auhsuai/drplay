@@ -17,7 +17,124 @@ export const VIDEO_HOST_COMMANDS = {
   setRect: "video_host_set_rect",
   setVisible: "video_host_set_visible",
   firstFramePresented: "video_host_first_frame_presented",
+  slideStart: "video_host_slide_start",
+  slideEnd: "video_host_slide_end",
 } as const;
+
+export type VideoHostSlideDirection = "open" | "close";
+
+/** idle: no slide; pending: start IPC in flight; native: composition host owns
+ *  the slide (freeze per-frame rect tracking); fallback: windowed / host
+ *  refused (keep Phase 2 per-frame rect tracking). */
+export type VideoHostSlideMode = "idle" | "pending" | "native" | "fallback";
+
+/** Fired on window when the slide mode changes (fallback must re-arm tracking). */
+export const VIDEO_SLIDE_MODE_EVENT = "drplay:video-slide-mode-changed";
+
+let slideMode: VideoHostSlideMode = "idle";
+let slideGeneration = 0;
+
+export function getVideoHostSlideMode(): VideoHostSlideMode {
+  return slideMode;
+}
+
+function setSlideMode(mode: VideoHostSlideMode): void {
+  if (slideMode === mode) return;
+  slideMode = mode;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(VIDEO_SLIDE_MODE_EVENT));
+  }
+}
+
+/** Test helper: reset module-level slide state between cases. */
+export function resetVideoHostSlideState(): void {
+  slideGeneration += 1;
+  slideMode = "idle";
+}
+
+function reportSlideError(message: string, kind: string): void {
+  void captureError({
+    level: "warn",
+    source: LOGGER_SOURCE,
+    message,
+    kind,
+  });
+}
+
+/**
+ * S4: start the native DComp slide of the composition host's `slide_parent`
+ * (one IPC at slide start; composition-hosted main only). Resolves true when
+ * the host handled it; false for windowed fallback / PiP / failure, in which
+ * case the geometry hook keeps per-frame rect tracking. A newer start or
+ * finish invalidates an older pending resolution.
+ */
+export function startVideoHostSlide(request: {
+  direction: VideoHostSlideDirection;
+  fromDip: number;
+  toDip: number;
+  durationMs: number;
+}): Promise<boolean> {
+  slideGeneration += 1;
+  const generation = slideGeneration;
+  setSlideMode("pending");
+  return invoke<boolean>(VIDEO_HOST_COMMANDS.slideStart, {
+    direction: request.direction,
+    fromDip: request.fromDip,
+    toDip: request.toDip,
+    durationMs: request.durationMs,
+  })
+    .catch((e: unknown) => {
+      reportSlideError(
+        `slide-start-failed: ${e instanceof Error ? e.message : String(e)}`,
+        "video-host-slide-start-failed",
+      );
+      return false;
+    })
+    .then((handled) => {
+      if (generation === slideGeneration && slideMode === "pending") {
+        setSlideMode(handled ? "native" : "fallback");
+      }
+      return handled;
+    });
+}
+
+function sendSlideEnd(offsetDip: number): void {
+  void invoke(VIDEO_HOST_COMMANDS.slideEnd, { offsetDip }).catch(
+    (e: unknown) => {
+      reportSlideError(
+        `slide-end-failed: ${String(offsetDip)} / ${e instanceof Error ? e.message : String(e)}`,
+        "video-host-slide-end-failed",
+      );
+    },
+  );
+}
+
+/**
+ * S4: end/finish/cancel of the slide: immediately leave native/pending mode so
+ * the geometry settle path measures the final settled rect, and snap the
+ * native `slide_parent` offset to the slide's final offset when the native
+ * start reported handled. Rapid toggle supersedes the old slide without calling
+ * this; the new start replaces the native animation.
+ */
+export function finishVideoHostSlide(
+  finalOffsetDip: number,
+  handled: boolean | Promise<boolean>,
+): void {
+  slideGeneration += 1;
+  setSlideMode("idle");
+  if (handled === false) return;
+  void Promise.resolve(handled).then((ok) => {
+    if (ok) sendSlideEnd(finalOffsetDip);
+  });
+}
+
+/** S4: reduced motion / no WAAPI — snap the native offset without animating
+ *  (safe no-op when no composition host exists). */
+export function snapVideoHostSlide(finalOffsetDip: number): void {
+  slideGeneration += 1;
+  setSlideMode("idle");
+  sendSlideEnd(finalOffsetDip);
+}
 
 const LOGGER_SOURCE = "videoHost";
 

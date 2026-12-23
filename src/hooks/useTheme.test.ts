@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const tauriMocks = vi.hoisted(() => ({
+  invoke: vi.fn(() => Promise.resolve(undefined)),
+}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
+
 import { applyStoredTheme, useTheme } from "./useTheme";
+import { SET_VIDEO_BACKDROP_COLOR_COMMAND } from "../lib/windowBackdrop";
 
 // NOTE (B15-6): the FOUC itself (class applied before the first paint) is a
 // timing property that jsdom cannot observe — these tests are the behavioral
@@ -56,12 +63,15 @@ function installMatchMedia(initialMatches: boolean): MediaQueryMock {
 
 beforeEach(() => {
   localStorage.clear();
+  tauriMocks.invoke.mockClear();
   document.documentElement.classList.remove("light", "dark");
+  document.body.style.removeProperty("--player-bg-solid");
 });
 
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  document.body.style.removeProperty("--player-bg-solid");
   document.documentElement.classList.remove("light", "dark");
   // jsdom does not implement matchMedia here — drop the per-test stub instead
   // of restoring a captured method reference.
@@ -146,6 +156,51 @@ describe("useTheme class application (B15-6 behavioral guard)", () => {
     const { result } = renderHook(() => useTheme());
     expect(result.current.theme).toBe("system");
     expect(document.documentElement.classList.contains("light")).toBe(true);
+  });
+});
+
+describe("S4 window backdrop color follows the applied theme", () => {
+  function backdropColors(): string[] {
+    return (
+      tauriMocks.invoke.mock.calls as unknown as Array<
+        [string, { color?: string }]
+      >
+    )
+      .filter((call) => call[0] === SET_VIDEO_BACKDROP_COLOR_COMMAND)
+      .map((call) => call[1].color ?? "");
+  }
+
+  it("pushes the body --player-bg-solid on mount, theme change and system change", () => {
+    const media = installMatchMedia(false);
+    document.body.style.setProperty("--player-bg-solid", "#f3f4f6");
+
+    const { result } = renderHook(() => useTheme());
+    expect(backdropColors()).toEqual(["#f3f4f6"]);
+
+    document.body.style.setProperty("--player-bg-solid", "#121212");
+    act(() => {
+      result.current.setTheme("dark");
+    });
+    expect(backdropColors()).toEqual(["#f3f4f6", "#121212"]);
+
+    document.body.style.setProperty("--player-bg-solid", "#f3f4f6");
+    act(() => {
+      media.setMatches(true);
+    });
+    // Explicit dark theme ignores the OS preference change (no re-apply).
+    expect(backdropColors()).toEqual(["#f3f4f6", "#121212"]);
+
+    act(() => {
+      result.current.setTheme("system");
+    });
+    expect(backdropColors()).toEqual(["#f3f4f6", "#121212", "#f3f4f6"]);
+
+    document.body.style.setProperty("--player-bg-solid", "#121212");
+    act(() => {
+      media.setMatches(false);
+    });
+    const colors = backdropColors();
+    expect(colors[colors.length - 1]).toBe("#121212");
   });
 });
 

@@ -1,19 +1,26 @@
 // @vitest-environment jsdom
 /**
- * Integration: real NowPlayingOverlay + real NowPlayingView + real VideoSurface.
+ * S4 integration: real NowPlayingOverlay + real NowPlayingView + real VideoSurface.
  *
- * Pins Phase 2's visible result: the native host stays alive through the open
- * AND close slides, per-frame `video_host_set_rect` tracks the moving video,
- * the fixed backdrop's evenodd hole follows the viewport-relative rect while
- * the stage hole stays <main>-relative, and the close slide hides the host
- * only at its final frame (or immediately under reduced motion / no WAAPI).
+ * Composition mode (native DComp host handles the slide): one start IPC and one
+ * end IPC per slide, the render-thread video base rect stays at its RESTING
+ * position (measured DOM rect minus the ancestor slide transform), NO per-frame
+ * `video_host_set_rect` churn while the panel slides, the stage hole stays
+ * <main>-relative, and there is no fixed backdrop DOM.
  *
- * Per-frame tracking is best effort, not frame-exact with WebView2.
+ * Windowed fallback (start command returns false): Phase 2 per-frame translated
+ * rect tracking keeps working.
+ *
+ * PiP: no native slide on the main composition host.
  */
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Track } from "../../types";
-import { NowPlayingOverlay } from "../NowPlayingOverlay";
+import { NowPlayingOverlay, parseTranslateYDip } from "../NowPlayingOverlay";
+import {
+  resetVideoHostSlideState,
+  VIDEO_HOST_COMMANDS,
+} from "../../lib/videoHost";
 
 const tauriMocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
@@ -128,10 +135,12 @@ const originalAnimate = Object.getOwnPropertyDescriptor(
 );
 
 /** Simulated viewport slide offset: the shell translates the video box AND
- *  <main> together; the fixed backdrop does not translate. */
+ *  <main> together (the fixed backdrop is gone). */
 const BASE_RECT = { left: 100, top: 100, width: 800, height: 450 };
-let slideOffsetY = 800;
+const VIEWPORT_HEIGHT = 800;
+let slideOffsetY = VIEWPORT_HEIGHT;
 let reducedMotion = false;
+let nativeHandled = true;
 
 function rect(
   left: number,
@@ -152,24 +161,32 @@ function rect(
   };
 }
 
-function rectCalls(): Array<Record<string, unknown>> {
+function invokeCalls(command: string): Array<Record<string, unknown>> {
   return (
     tauriMocks.invoke.mock.calls as unknown as Array<
       [string, Record<string, unknown>]
     >
   )
-    .filter((call) => call[0] === "video_host_set_rect")
+    .filter((call) => call[0] === command)
     .map((call) => call[1]);
 }
 
+function rectCalls(): Array<Record<string, unknown>> {
+  return invokeCalls(VIDEO_HOST_COMMANDS.setRect);
+}
+
 function visibleCalls(): boolean[] {
-  return (
-    tauriMocks.invoke.mock.calls as unknown as Array<
-      [string, Record<string, unknown>]
-    >
-  )
-    .filter((call) => call[0] === "video_host_set_visible")
-    .map((call) => call[1]["visible"] as boolean);
+  return invokeCalls(VIDEO_HOST_COMMANDS.setVisible).map(
+    (args) => args["visible"] as boolean,
+  );
+}
+
+function slideStarts(): Array<Record<string, unknown>> {
+  return invokeCalls(VIDEO_HOST_COMMANDS.slideStart);
+}
+
+function slideEnds(): Array<Record<string, unknown>> {
+  return invokeCalls(VIDEO_HOST_COMMANDS.slideEnd);
 }
 
 function lastRect(): Record<string, unknown> | undefined {
@@ -183,12 +200,6 @@ function holeVar(name: string): string {
 
 function marked(): boolean {
   return document.documentElement.classList.contains("drplay-host-visible");
-}
-
-function backdrop(container: HTMLElement): HTMLElement | null {
-  return container.querySelector<HTMLElement>(
-    "[data-testid='drplay-slide-backdrop']",
-  );
 }
 
 function bgLayer(container: HTMLElement): HTMLElement {
@@ -210,6 +221,14 @@ async function flushFrame(): Promise<void> {
   });
 }
 
+async function flushMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
 async function prepareFirstFrame(): Promise<void> {
   storeState.currentTrack = { id: VIDEO.id, title: VIDEO.id };
   act(() => {
@@ -226,13 +245,23 @@ async function prepareFirstFrame(): Promise<void> {
 }
 
 beforeEach(() => {
+  resetVideoHostSlideState();
   tauriMocks.invoke.mockReset();
-  tauriMocks.invoke.mockResolvedValue(undefined);
+  tauriMocks.invoke.mockImplementation((command: string) => {
+    if (command === VIDEO_HOST_COMMANDS.slideStart) {
+      return Promise.resolve(nativeHandled);
+    }
+    if (command === VIDEO_HOST_COMMANDS.slideEnd) {
+      return Promise.resolve(nativeHandled);
+    }
+    return Promise.resolve(undefined);
+  });
   eventMocks.handlers.length = 0;
   storeState.errorInfo = null;
   storeState.currentTrack = null;
-  slideOffsetY = 800;
+  slideOffsetY = VIEWPORT_HEIGHT;
   reducedMotion = false;
+  nativeHandled = true;
   animations = [];
   animateMock = vi.fn(() => {
     const animation: AnimationStub = {
@@ -244,6 +273,11 @@ beforeEach(() => {
     return animation;
   });
   Element.prototype.animate = animateMock as unknown as Element["animate"];
+  Object.defineProperty(window, "innerHeight", {
+    value: VIEWPORT_HEIGHT,
+    configurable: true,
+    writable: true,
+  });
 
   vi.stubGlobal(
     "ResizeObserver",
@@ -283,6 +317,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetVideoHostSlideState();
   if (originalAnimate) {
     Object.defineProperty(Element.prototype, "animate", originalAnimate);
   } else {
@@ -291,107 +326,213 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(window, "matchMedia");
+  Object.defineProperty(window, "innerHeight", {
+    value: 768,
+    configurable: true,
+    writable: true,
+  });
 });
 
-describe("NowPlayingOverlay phase 2: video lives through the slide", () => {
-  it("tracks per-frame rects during open AND close, keeps both holes aligned, hides only at the final frame", async () => {
+describe("parseTranslateYDip", () => {
+  it("parses pixel and percentage translate values and rejects junk", () => {
+    expect(parseTranslateYDip("0px 300px", 800)).toBe(300);
+    expect(parseTranslateYDip("0 50%", 800)).toBe(400);
+    expect(parseTranslateYDip("none", 800)).toBeNull();
+    expect(parseTranslateYDip("0px", 800)).toBeNull();
+    expect(parseTranslateYDip("0px calc(1px)", 800)).toBeNull();
+  });
+});
+
+describe("S4 composition mode: native slide + resting base rect freeze", () => {
+  it("open: one start IPC, WAAPI, resting rect only, no per-frame IPC, end snaps to 0", async () => {
     const { container, rerender } = render(
       <NowPlayingOverlay {...baseProps()} />,
     );
     await prepareFirstFrame();
-    expect(backdrop(container)).toBeNull();
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
     expect(visibleCalls()).toEqual([false]);
 
-    // OPEN: lifetime active immediately; backdrop present; host shown.
+    // OPEN
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
     expect(visibleCalls()).toEqual([false, true]);
     expect(marked()).toBe(true);
-    expect(backdrop(container)).not.toBeNull();
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
     expect(bgLayer(container).style.clipPath).toContain("polygon(evenodd");
 
-    // Open slide frames: box moves up; stage hole stays <main>-relative while
-    // the fixed backdrop hole follows viewport coordinates.
+    // start IPC payload: open from viewport height to 0, 280ms.
+    expect(slideStarts()).toEqual([
+      {
+        direction: "open",
+        fromDip: VIEWPORT_HEIGHT,
+        toDip: 0,
+        durationMs: 280,
+      },
+    ]);
+    await flushMicrotasks();
+
+    // Resting base rect (box - <main> origin): 100,100 (NOT translated 100,900).
+    expect(lastRect()).toEqual({ x: 100, y: 100, w: 800, h: 450 });
+    expect(holeVar("--drplay-hole-t")).toBe("100px");
+    expect(holeVar("--drplay-backdrop-hole-t")).toBe("");
+
+    // Mid-slide DOM movement: composition freeze = no per-frame rect IPC.
+    const restingCount = rectCalls().length;
     slideOffsetY = 500;
     await flushFrame();
-    expect(lastRect()).toEqual({ x: 100, y: 600, w: 800, h: 450 });
-    expect(holeVar("--drplay-hole-t")).toBe("100px");
-    expect(holeVar("--drplay-backdrop-hole-t")).toBe("600px");
-    expect(holeVar("--drplay-backdrop-hole-b")).toBe("1050px");
-
-    slideOffsetY = 200;
     await flushFrame();
-    expect(lastRect()).toEqual({ x: 100, y: 300, w: 800, h: 450 });
-    expect(holeVar("--drplay-backdrop-hole-t")).toBe("300px");
+    expect(rectCalls()).toHaveLength(restingCount);
     expect(holeVar("--drplay-hole-t")).toBe("100px");
 
-    // Open settles at rest: the settled rect is sent.
+    // Open lands at rest: finish -> end IPC snaps slide_parent to 0; settled
+    // rect is identical (deduped) and size unchanged.
     slideOffsetY = 0;
     const openAnimation = animations[0];
     if (!openAnimation) throw new Error("no open animation");
     act(() => {
       openAnimation.onfinish?.();
     });
+    await flushMicrotasks();
     await flushFrame();
-    await flushFrame();
+    expect(slideEnds()).toEqual([{ offsetDip: 0 }]);
     expect(lastRect()).toEqual({ x: 100, y: 100, w: 800, h: 450 });
-    expect(holeVar("--drplay-backdrop-hole-t")).toBe("100px");
+    expect(holeVar("--drplay-hole-t")).toBe("100px");
 
-    // CLOSE: raw isOpen false, but host lifetime stays active through the slide.
+    // CLOSE: host lifetime stays active through the close slide.
     rerender(<NowPlayingOverlay {...baseProps()} />);
     expect(visibleCalls()).toEqual([false, true]);
     expect(marked()).toBe(true);
-    expect(backdrop(container)).not.toBeNull();
-    const closeAnimation = animations[animations.length - 1];
-    if (!closeAnimation) throw new Error("no close animation");
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    expect(slideStarts()).toHaveLength(2);
+    expect(slideStarts()[1]).toEqual({
+      direction: "close",
+      fromDip: 0,
+      toDip: VIEWPORT_HEIGHT,
+      durationMs: 280,
+    });
+    await flushMicrotasks();
+    const closeFreezeCount = rectCalls().length;
 
+    // Mid-slide DOM movement: still frozen.
     slideOffsetY = 300;
     await flushFrame();
-    expect(lastRect()).toEqual({ x: 100, y: 400, w: 800, h: 450 });
-    expect(holeVar("--drplay-backdrop-hole-t")).toBe("400px");
-    expect(holeVar("--drplay-hole-t")).toBe("100px");
-
-    slideOffsetY = 800;
     await flushFrame();
-    expect(lastRect()).toEqual({ x: 100, y: 900, w: 800, h: 450 });
-    expect(holeVar("--drplay-backdrop-hole-t")).toBe("900px");
-    // Still visible until the close animation ends.
-    expect(visibleCalls()).toEqual([false, true]);
+    expect(rectCalls()).toHaveLength(closeFreezeCount);
 
+    // Close lands off-screen: finish snaps native slide to viewport height and
+    // the final settled rect is sent once on the settle frame.
+    slideOffsetY = VIEWPORT_HEIGHT;
+    const closeAnimation = animations[animations.length - 1];
+    if (!closeAnimation) throw new Error("no close animation");
     act(() => {
       closeAnimation.onfinish?.();
     });
-    // Final frame: host hidden once, marker off, backdrop gone.
     expect(visibleCalls()).toEqual([false, true, false]);
     expect(marked()).toBe(false);
-    expect(backdrop(container)).toBeNull();
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+    await flushMicrotasks();
+    await flushFrame();
+    expect(slideEnds()).toEqual([
+      { offsetDip: 0 },
+      { offsetDip: VIEWPORT_HEIGHT },
+    ]);
+    expect(lastRect()).toEqual({ x: 100, y: 900, w: 800, h: 450 });
 
-    // No per-frame work while genuinely inactive: a moved box with no
-    // transition sends nothing.
+    // No per-frame work while genuinely inactive after the settle frame.
     const settledCount = rectCalls().length;
     slideOffsetY = 400;
+    await flushFrame();
     await flushFrame();
     expect(rectCalls()).toHaveLength(settledCount);
   });
 
-  it("reduced motion: close hides immediately with no close slide and no backdrop", async () => {
+  it("rapid open -> close -> open continues from current DOM translate and replaces the native animation", async () => {
+    const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
+    await prepareFirstFrame();
+    slideOffsetY = 0;
+
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    await flushMicrotasks();
+    // The open animation is mid-flight at translateY 300px.
+    const styleMock = (translate: string): CSSStyleDeclaration =>
+      ({
+        translate,
+        getPropertyValue: () => "",
+      }) as unknown as CSSStyleDeclaration;
+    const computedSpy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockReturnValue(styleMock("0px 300px"));
+
+    rerender(<NowPlayingOverlay {...baseProps()} />);
+    expect(slideStarts()).toHaveLength(2);
+    expect(slideStarts()[1]).toEqual({
+      direction: "close",
+      fromDip: 300,
+      toDip: VIEWPORT_HEIGHT,
+      durationMs: 280,
+    });
+    expect(animateMock).toHaveBeenCalledTimes(2);
+    const closeKeyframes = (animateMock.mock.calls as unknown as Array<
+      [Keyframe[], KeyframeAnimationOptions]
+    >)[1]?.[0];
+    expect(closeKeyframes).toEqual([
+      { translate: "0px 300px" },
+      { translate: "0 100%" },
+    ]);
+    // Superseded cancel must not send an end snap that would kill the new slide.
+    await flushMicrotasks();
+    expect(slideEnds()).toEqual([]);
+
+    // Rapid reopen from the close slide's current computed offset.
+    computedSpy.mockReturnValue(styleMock("0px 500px"));
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(slideStarts()).toHaveLength(3);
+    expect(slideStarts()[2]).toEqual({
+      direction: "open",
+      fromDip: 500,
+      toDip: 0,
+      durationMs: 280,
+    });
+    await flushMicrotasks();
+    expect(slideEnds()).toEqual([]);
+
+    // A stale finish from the superseded close animation cannot hide the host.
+    const staleClose = animations[1];
+    if (!staleClose) throw new Error("no close animation");
+    act(() => {
+      staleClose.onfinish?.();
+    });
+    expect(marked()).toBe(true);
+    expect(visibleCalls()).toEqual([false, true]);
+  });
+
+  it("reduced motion: no WAAPI, one snap IPC, no start IPC, final state correct", async () => {
     reducedMotion = true;
     const { container, rerender } = render(
       <NowPlayingOverlay {...baseProps()} />,
     );
     await prepareFirstFrame();
+
     slideOffsetY = 0;
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
-    expect(visibleCalls()).toEqual([false, true]);
-    expect(backdrop(container)).not.toBeNull();
     expect(animations).toHaveLength(0);
+    expect(slideStarts()).toEqual([]);
+    expect(slideEnds()).toEqual([{ offsetDip: 0 }]);
+    expect(visibleCalls()).toEqual([false, true]);
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
 
+    slideOffsetY = VIEWPORT_HEIGHT;
     rerender(<NowPlayingOverlay {...baseProps()} />);
+    expect(animations).toHaveLength(0);
+    expect(slideEnds()).toEqual([
+      { offsetDip: 0 },
+      { offsetDip: VIEWPORT_HEIGHT },
+    ]);
     expect(visibleCalls()).toEqual([false, true, false]);
-    expect(backdrop(container)).toBeNull();
     expect(marked()).toBe(false);
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
   });
 
-  it("no WAAPI: close hides immediately with no close slide and no backdrop", async () => {
+  it("no WAAPI: snap IPC and immediate hide on close, no backdrop", async () => {
     delete (Element.prototype as { animate?: unknown }).animate;
     const { container, rerender } = render(
       <NowPlayingOverlay {...baseProps()} />,
@@ -399,38 +540,102 @@ describe("NowPlayingOverlay phase 2: video lives through the slide", () => {
     await prepareFirstFrame();
     slideOffsetY = 0;
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
-    expect(visibleCalls()).toEqual([false, true]);
-    expect(backdrop(container)).not.toBeNull();
+    expect(slideStarts()).toEqual([]);
+    expect(slideEnds()).toEqual([{ offsetDip: 0 }]);
 
+    slideOffsetY = VIEWPORT_HEIGHT;
     rerender(<NowPlayingOverlay {...baseProps()} />);
     expect(visibleCalls()).toEqual([false, true, false]);
-    expect(backdrop(container)).toBeNull();
     expect(marked()).toBe(false);
+    expect(slideEnds()).toEqual([
+      { offsetDip: 0 },
+      { offsetDip: VIEWPORT_HEIGHT },
+    ]);
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
   });
 
-  it("rapid open -> close -> open keeps the video alive; a stale close finish cannot hide it", async () => {
+  it("PiP active: no native slide start/end; no fixed backdrop DOM", async () => {
+    const { container, rerender } = render(
+      <NowPlayingOverlay {...baseProps()} isOpen isPipActive />,
+    );
+    await prepareFirstFrame();
+    slideOffsetY = 0;
+    rerender(<NowPlayingOverlay {...baseProps()} isPipActive />);
+    await flushMicrotasks();
+    expect(slideStarts()).toEqual([]);
+    expect(slideEnds()).toEqual([]);
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
+  });
+});
+
+describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
+  it("start returns false: per-frame translated rects on open AND close, no end IPC, no backdrop", async () => {
+    nativeHandled = false;
     const { container, rerender } = render(
       <NowPlayingOverlay {...baseProps()} />,
     );
     await prepareFirstFrame();
-    slideOffsetY = 0;
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
 
+    slideOffsetY = VIEWPORT_HEIGHT;
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
-    rerender(<NowPlayingOverlay {...baseProps()} />);
-    const closeAnimation = animations[animations.length - 1];
-    if (!closeAnimation) throw new Error("no close animation");
-    expect(visibleCalls()).toEqual([false, true]);
-
-    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(slideStarts()).toEqual([
+      {
+        direction: "open",
+        fromDip: VIEWPORT_HEIGHT,
+        toDip: 0,
+        durationMs: 280,
+      },
+    ]);
     expect(visibleCalls()).toEqual([false, true]);
     expect(marked()).toBe(true);
-    expect(backdrop(container)).not.toBeNull();
+    await flushMicrotasks();
 
+    // Fallback tracks translated rects frame by frame.
+    slideOffsetY = 500;
+    await flushFrame();
+    expect(lastRect()).toEqual({ x: 100, y: 600, w: 800, h: 450 });
+    expect(holeVar("--drplay-hole-t")).toBe("100px");
+    expect(holeVar("--drplay-backdrop-hole-t")).toBe("");
+
+    slideOffsetY = 200;
+    await flushFrame();
+    expect(lastRect()).toEqual({ x: 100, y: 300, w: 800, h: 450 });
+
+    slideOffsetY = 0;
+    const openAnimation = animations[0];
+    if (!openAnimation) throw new Error("no open animation");
+    act(() => {
+      openAnimation.onfinish?.();
+    });
+    await flushMicrotasks();
+    await flushFrame();
+    await flushFrame();
+    expect(lastRect()).toEqual({ x: 100, y: 100, w: 800, h: 450 });
+    expect(slideEnds()).toEqual([]);
+
+    // CLOSE in fallback.
+    rerender(<NowPlayingOverlay {...baseProps()} />);
+    expect(visibleCalls()).toEqual([false, true]);
+    expect(marked()).toBe(true);
+    await flushMicrotasks();
+    slideOffsetY = 300;
+    await flushFrame();
+    expect(lastRect()).toEqual({ x: 100, y: 400, w: 800, h: 450 });
+    slideOffsetY = VIEWPORT_HEIGHT;
+    await flushFrame();
+    expect(lastRect()).toEqual({ x: 100, y: 900, w: 800, h: 450 });
+
+    const closeAnimation = animations[animations.length - 1];
+    if (!closeAnimation) throw new Error("no close animation");
     act(() => {
       closeAnimation.onfinish?.();
     });
-    expect(visibleCalls()).toEqual([false, true]);
-    expect(marked()).toBe(true);
-    expect(backdrop(container)).not.toBeNull();
+    await flushMicrotasks();
+    await flushFrame();
+    expect(visibleCalls()).toEqual([false, true, false]);
+    expect(marked()).toBe(false);
+    expect(slideEnds()).toEqual([]);
+    expect(container.querySelector("[data-testid='drplay-slide-backdrop']")).toBeNull();
   });
 });

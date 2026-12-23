@@ -1,6 +1,6 @@
 # Phase 3 — vendored wry fork and tauri-runtime-wry hook
 
-Status: S3 (composition host + video visual + drag-drop for the main WebView2).
+Status: S4 (composition host + video visual + drag-drop + Now Playing slide/backdrop integration for the main WebView2).
 Sources: spike worktree `D:\drplay-phase3-spike` (branch `spike/phase3-webview2-visual`, commit `9dabeef4`), upstream wry 0.57.0 (crates.io), upstream Tauri PR #1762.
 
 ## What is vendored
@@ -105,8 +105,8 @@ content). No comment cleanup was needed.
 - `composition_host.rs` exposes a cross-thread bridge: `HOSTED_HWND` (0 = no
   host: windowed env, host setup failed, or torn down) and `ACCEPTING_OPS`
   atomics plus `attach_video_visual` / `HostedVideoVisual` (detach on drop).
-  All UI-device structural mutations (`slide_parent.AddVisual` below
-  `webview_visual`, `RemoveVisual`, `Commit`) run on the UI thread through
+  All UI-device structural mutations (`slide_parent.AddVisual` for the sole
+  video child, `RemoveVisual`, `Commit`) run on the UI thread through
   `AppHandle::run_on_main_thread` with a bounded reply channel
   (`HOST_OP_TIMEOUT = 1s`). The only raw handoff is an owned `IDCompositionVisual`
   reference (`SendOwnedVisual`: `clone` -> `into_raw` -> `from_raw`), justified
@@ -116,15 +116,16 @@ content). No comment cleanup was needed.
 - `player/render/composition/draw.rs` still creates its own D3D11/DXGI + render
   DComp device + `video_visual` + swapchain/surface on the render thread, but in
   hosted mode creates NO target/root: `attach_video_visual` inserts the visual
-  under `slide_parent` (z-order `[video_visual, webview_visual]`) and returns
-  `HostedVideoVisual`, whose Drop detaches on the UI thread. Both the native
-  swapchain and legacy interop surface paths support hosted mode; `DRPLAY_WEBVIEW_HOST=windowed`,
-  host setup failure, PiP, and headless tests keep the old `CreateTargetForHwnd(hwnd, false)`
+  as the only child of `slide_parent` and returns `HostedVideoVisual`, whose
+  Drop detaches on the UI thread. Both the native swapchain and legacy interop
+  surface paths support hosted mode; `DRPLAY_WEBVIEW_HOST=windowed`, host setup
+  failure, PiP, and headless tests keep the old `CreateTargetForHwnd(hwnd, false)`
   path. Render-device commits apply the visual's transform/offset/content; the
-  UI-device commit applies tree shape (documented cross-device commit rule).
+  UI-device commit applies tree shape/slide offset (documented cross-device
+  commit rule).
 - Retarget: `apply_retarget` drops the old pipeline first; hosted main detaches
-  from `slide_parent` while the UI host tree (`root -> slide_parent ->
-  webview_visual`) persists, PiP drops/rebuilds its own windowed target, and
+  from `slide_parent` while the UI host tree (`root -> [slide_parent ->
+  [video_visual], webview_visual]`) persists, PiP drops/rebuilds its own windowed target, and
   rollback goes through the same `build_pipeline`/`Composition` path so
   main-hosted vs pip-windowed shape is chosen from the shared state.
 - Exit order (`lib.rs` RunEvent `ExitRequested|Exit`): `detach_video_for_exit`
@@ -179,8 +180,11 @@ content). No comment cleanup was needed.
   drags still go to the DOM only. `DragOver`/`Leave`/`Drop` reset the enter state.
 - `S4` hook: `set_composition_visual_offset(hwnd, x_dip, y_dip)` (re-exported from
   wry) records the DIP offset the app applies to the composition visual (e.g. slide
-  up -140 DIP). Default is `(0, 0)` and it is cleared on host teardown; S4 must call it
-  whenever the slide offset changes so drop coordinates stay aligned with mouse input.
+  up -140 DIP). Default is `(0, 0)` and it is cleared on host teardown. In the S4
+  implementation the slide animates ONLY `slide_parent` (the DComp video visual);
+  the WebView2 visual is a sibling above it and the DOM panel keeps its own WAAPI
+  slide, so WebView2 client bounds/pointer coordinates do NOT shift and the offset
+  stays 0 (do not call it unnecessarily).
 - Cleanup: the target (and handler) lives in `CompositionHost`; on
   `WM_DESTROY`/`COMPOSITION_DESTROY_MESSAGE` the subclass calls `RevokeDragDrop(host)`
   once (ignoring `DRAGDROP_E_INVALIDHWND`), clears the visual offset entry, removes
@@ -199,6 +203,63 @@ content). No comment cleanup was needed.
   removed (real app shape) Tauri `drop` still arrives and the page does not navigate;
   windowed fallback still delivers Tauri `drop` with DOM drop disabled; clean exit
   produced no drop warnings. That run was at 100% DPI (96 DPI, single monitor).
+
+## S4 app integration (Now Playing slide + theme window background)
+
+- **Tree restructure**: S2 had `slide_parent -> [video_visual, webview_visual]`,
+  which would move the whole WebView page if `slide_parent` were animated. S4
+  makes the tree `target -> root -> [slide_parent -> [video_visual],
+  webview_visual]` (`root.AddVisual(slide_parent, true, None)` then
+  `root.AddVisual(webview_visual, true, Some(&slide_parent))`), so `slide_parent`
+  holds ONLY the render video visual; the WebView2 visual stays fixed above it.
+  Attach/detach/retarget/exit tests mirror this model.
+- **Native DComp slide**: `video_host_slide_start(direction, fromDip, toDip,
+  durationMs)` runs on the UI thread (sync Tauri command, `MAIN_HOST`
+  thread_local), creates `IDCompositionAnimation` segments with
+  `IDCompositionAnimation::AddCubic` + `End` approximating CSS
+  `cubic-bezier(0.4,0,0.2,1)` open (8 segments, max error ~0.0015) and
+  `cubic-bezier(0.4,0,1,1)` close (4 segments, max error ~0.0016), applies
+  `slide_parent.SetOffsetY(&animation)` and commits the UI device.
+  `SetAbsoluteBeginTime` is not used (default first-frame-after-commit start is
+  closest to WAAPI). `video_host_slide_end(offsetDip)` snaps with
+  `SetOffsetY2(static)` (removes animation) + commit. Returns `Ok(true)` when the
+  composition host handled it, `Ok(false)` for windowed/PiP/absent host or
+  animation failure (frontend keeps per-frame rect tracking).
+- **Frontend sync**: `NowPlayingOverlay` computes the current DOM translateY
+  (CSS px/DIP) from computed style (fallback viewport height/0), sends ONE start
+  IPC then starts WAAPI, and ONE end/snap IPC at finish/cancel/reduced-motion/no
+  WAAPI. Rapid toggles supersede the old slide without an end snap (the new
+  `SetOffsetY(animation)` replaces the previous animation atomically).
+  `useVideoSurfaceGeometry` freezes per-frame translated-rect sends during the
+  native/pending slide and sends the RESTING base rect once (`box rect - <main>
+  origin`, invariant under the ancestor slide transform); at slide end the
+  existing settle path sends the final translated rect once. Windowed fallback
+  re-arms Phase 2 per-frame tracking when the start command resolves false.
+  Position-only slides keep the same physical size, so `needs_size_sync` never
+  triggers `ResizeBuffers`.
+- **Backdrop removal + theme window background**: the fixed
+  `drplay-slide-backdrop` DOM and its viewport-relative hole vars are removed;
+  only the `<main>`-relative stage hole remains. `window_backdrop.rs` adds
+  `set_video_backdrop_color` (validates `#rrggbb` / `rgb(r,g,b)`) and calls
+  WINDOW-ONLY `tauri::Window::set_background_color` (tao stores the color and
+  fills `WM_ERASEBKGND`); the WebView2 background stays alpha 0 so the DComp
+  video below remains visible. Startup default is light `#f3f4f6`; the frontend
+  pushes the computed body `--player-bg-solid` on theme change/system change
+  and on Now Playing open. `DRPLAY_WEBVIEW_HOST=windowed` gets the same window
+  background (verified via pixel smoke).
+- **Lifecycle**: slide offset/animation is reset (`SetOffsetY2(0)`) on
+  attach/detach/retarget, exit detach (`detach_video_for_exit` now also stops an
+  animation with no video attached), teardown, and main-window
+  resize/`ScaleFactorChanged` (no-op at rest 0). PiP has no video in the main
+  host; its slide start is skipped by the frontend and errors are no-ops.
+- **Smoke (2026-12-23, debug app + Vite dev server + CDP)**: composition mode
+  logs hosted main WebView2 + committed host tree; `video_host_slide_start` /
+  `video_host_slide_end` returned `true` and invalid inputs returned errors;
+  after setting the window background via `set_video_backdrop_color` and making
+  the page transparent over CDP, screen-captured client pixels matched the set
+  color (`#00ff00`) in composition mode and `#ff00ff` in windowed mode. Real
+  Now Playing video playback pixel sync was not driven live (no playback harness
+  in this smoke); curve/animation state is covered by unit tests.
 
 ## Runtime findings relevant to S2 (thread ownership)
 
@@ -283,9 +344,12 @@ painted green through the UI DComp tree. Logs live outside the repo (temp dir).
   will fail (logged, drop silently unavailable) — re-verify the live drop smoke on
   upgrades. `IDropTargetHelper` is not implemented, so the Windows drag image can be
   missing while over the composition-hosted target (same limitation as windowed wry).
-- S4 slide animation must call `set_composition_visual_offset(hwnd, x_dip, y_dip)` when
-  the composition visual moves; otherwise DOM drop coordinates and highlight hit-tests
-  will be offset from the cursor.
+- S4 slide animation moves only `slide_parent` (video visual); `webview_visual` stays
+  fixed, so WebView2 pointer/drop coordinates do not shift and
+  `set_composition_visual_offset` stays 0. If a future change moves `webview_visual`
+  itself, it must call `set_composition_visual_offset(hwnd, x_dip, y_dip)` whenever the
+  offset changes or DOM drop coordinates/highlight hit-tests will be offset from the
+  cursor.
 - `reparent` is unsupported in composition mode; PiP stays windowed in S1.
 - Composition visual lifecycle: the app must commit after `SetRootVisualTarget`; S1
   does this in the provider post-create callback. A failed commit is logged as an error

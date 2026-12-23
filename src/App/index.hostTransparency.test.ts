@@ -90,6 +90,13 @@ describe("S4b: the shell must not paint over the video rect", () => {
     expect(body).toContain("background-color: transparent");
   });
 
+  it("S4: theme backdrop tokens exist for light and dark (native window background source)", () => {
+    // The fixed backdrop DOM is gone; the uncovered viewport during a slide is
+    // the native WINDOW background synced from this token.
+    expect(css).toMatch(/html,\s*body\s*\{[^}]*--player-bg-solid:\s*#f3f4f6/);
+    expect(css).toMatch(/:is\(\.dark body\)\s*\{[^}]*--player-bg-solid:\s*#121212/);
+  });
+
   it("flips the host-clear background instantly — no color-transition veil over the video rect", () => {
     // The app root opts into host transparency with `.drplay-host-clear` but
     // also carries Tailwind `transition-colors duration-300` (theme switch).

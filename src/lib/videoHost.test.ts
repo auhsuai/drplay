@@ -6,10 +6,15 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriMocks.invoke }));
 vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 import {
+  finishVideoHostSlide,
+  getVideoHostSlideMode,
+  resetVideoHostSlideState,
   sameRect,
   setVideoHostRect,
   setVideoHostVisible,
   shouldShowVideoHost,
+  snapVideoHostSlide,
+  startVideoHostSlide,
   toPhysicalRect,
   VIDEO_HOST_COMMANDS,
 } from "./videoHost";
@@ -25,6 +30,7 @@ function calls(name: string): Array<Record<string, unknown>> {
 }
 
 beforeEach(() => {
+  resetVideoHostSlideState();
   tauriMocks.invoke.mockReset();
   tauriMocks.invoke.mockResolvedValue(1);
 });
@@ -191,5 +197,114 @@ describe("set_rect / set_visible payloads", () => {
       { x: 150, y: 375, w: 1200, h: 675 },
     ]);
     expect(calls(VIDEO_HOST_COMMANDS.setVisible)).toEqual([{ visible: true }]);
+  });
+});
+
+describe("S4 native slide commands", () => {
+  it("start sends one payload, enters pending, resolves handled -> native", async () => {
+    tauriMocks.invoke.mockResolvedValueOnce(true);
+    const promise = startVideoHostSlide({
+      direction: "open",
+      fromDip: 768,
+      toDip: 0,
+      durationMs: 280,
+    });
+    expect(getVideoHostSlideMode()).toBe("pending");
+    expect(calls(VIDEO_HOST_COMMANDS.slideStart)).toEqual([
+      { direction: "open", fromDip: 768, toDip: 0, durationMs: 280 },
+    ]);
+    expect(await promise).toBe(true);
+    expect(getVideoHostSlideMode()).toBe("native");
+  });
+
+  it("start resolves false for windowed fallback or IPC failure", async () => {
+    tauriMocks.invoke.mockResolvedValueOnce(false);
+    expect(
+      await startVideoHostSlide({
+        direction: "close",
+        fromDip: 0,
+        toDip: 768,
+        durationMs: 280,
+      }),
+    ).toBe(false);
+    expect(getVideoHostSlideMode()).toBe("fallback");
+
+    resetVideoHostSlideState();
+    tauriMocks.invoke.mockRejectedValueOnce(new Error("no host"));
+    expect(
+      await startVideoHostSlide({
+        direction: "open",
+        fromDip: 768,
+        toDip: 0,
+        durationMs: 280,
+      }),
+    ).toBe(false);
+    expect(getVideoHostSlideMode()).toBe("fallback");
+  });
+
+  it("a newer start invalidates an older pending resolution (rapid toggle)", async () => {
+    let resolveFirst: (value: boolean) => void = () => {};
+    let resolveSecond: (value: boolean) => void = () => {};
+    tauriMocks.invoke
+      .mockReturnValueOnce(
+        new Promise<boolean>((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<boolean>((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
+
+    const first = startVideoHostSlide({
+      direction: "open",
+      fromDip: 768,
+      toDip: 0,
+      durationMs: 280,
+    });
+    const second = startVideoHostSlide({
+      direction: "close",
+      fromDip: 300,
+      toDip: 768,
+      durationMs: 280,
+    });
+    resolveSecond(true);
+    expect(await second).toBe(true);
+    expect(getVideoHostSlideMode()).toBe("native");
+    // The stale first answer must not flip the mode after the newer start won.
+    resolveFirst(false);
+    expect(await first).toBe(false);
+    expect(getVideoHostSlideMode()).toBe("native");
+  });
+
+  it("finish returns to idle synchronously and sends slide_end only when handled", async () => {
+    tauriMocks.invoke.mockResolvedValueOnce(undefined);
+    finishVideoHostSlide(768, Promise.resolve(true));
+    expect(getVideoHostSlideMode()).toBe("idle");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls(VIDEO_HOST_COMMANDS.slideEnd)).toEqual([
+      { offsetDip: 768 },
+    ]);
+
+    tauriMocks.invoke.mockClear();
+    finishVideoHostSlide(0, false);
+    await Promise.resolve();
+    expect(calls(VIDEO_HOST_COMMANDS.slideEnd)).toEqual([]);
+
+    finishVideoHostSlide(0, Promise.resolve(false));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls(VIDEO_HOST_COMMANDS.slideEnd)).toEqual([]);
+  });
+
+  it("snap (reduced motion / no WAAPI) leaves idle and sends slide_end", async () => {
+    snapVideoHostSlide(768);
+    expect(getVideoHostSlideMode()).toBe("idle");
+    await Promise.resolve();
+    expect(calls(VIDEO_HOST_COMMANDS.slideEnd)).toEqual([
+      { offsetDip: 768 },
+    ]);
   });
 });
