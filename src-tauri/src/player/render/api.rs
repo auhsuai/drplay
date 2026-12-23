@@ -37,15 +37,15 @@ pub(super) const MPV_RENDER_PARAM_ADVANCED_CONTROL: c_int = 10;
 pub(super) const MPV_RENDER_PARAM_SKIP_RENDERING: c_int = 13;
 
 /// `MPV_RENDER_API_TYPE_D3D11` (render.h): API type string for the D3D11 backend.
-#[allow(dead_code)] // D3D11 render-context wiring lands in a later step.
+#[allow(dead_code)] // pinned by the layout test; runtime passes the CStr form
 pub(super) const MPV_RENDER_API_TYPE_D3D11: &str = "d3d11";
+/// NUL-terminated form passed to `mpv_render_context_create`.
+pub(super) const MPV_RENDER_API_TYPE_D3D11_C: &CStr = c"d3d11";
 /// `MPV_RENDER_PARAM_D3D11_INIT_PARAMS = 21` (render.h), for
 /// `mpv_render_context_create()`. Type: `mpv_d3d11_init_params*`.
-#[allow(dead_code)]
 pub(super) const MPV_RENDER_PARAM_D3D11_INIT_PARAMS: c_int = 21;
 /// `MPV_RENDER_PARAM_D3D11_FBO = 22` (render.h), for
 /// `mpv_render_context_render()`. Type: `mpv_d3d11_fbo*`.
-#[allow(dead_code)]
 pub(super) const MPV_RENDER_PARAM_D3D11_FBO: c_int = 22;
 
 /// `enum mpv_render_update_flag`: a new frame must be rendered.
@@ -69,7 +69,6 @@ pub(crate) struct MpvOpenglFbo {
 
 /// `mpv_d3d11_init_params` (render_d3d11.h): `{ void *device; }`.
 #[repr(C)]
-#[allow(dead_code)]
 pub(crate) struct MpvD3d11InitParams {
     /// `ID3D11Device*` used by libmpv for rendering.
     pub(super) device: *mut c_void,
@@ -79,14 +78,12 @@ pub(crate) struct MpvD3d11InitParams {
 /// `ID3D11Texture2D*` on the init device, created with `D3D11_USAGE_DEFAULT`
 /// and `D3D11_BIND_RENDER_TARGET` — not an RTV.
 #[repr(C)]
-#[allow(dead_code)]
 pub(crate) struct MpvD3d11Fbo {
     pub(super) tex: *mut c_void,
 }
 
 /// Whether a libmpv client API version provides the D3D11 render backend.
 /// The backend landed in client API 2.6 (mpv 0.42.0); the floor lives in ffi.rs.
-#[allow(dead_code)]
 pub(super) fn d3d11_render_supported(client_api_version: c_ulong) -> bool {
     client_api_version >= ffi::API_VERSION_D3D11_MIN
 }
@@ -107,6 +104,8 @@ pub(super) struct RenderApi {
     pub(super) report_swap: unsafe extern "C" fn(*mut MpvRenderContext),
     pub(super) free: unsafe extern "C" fn(*mut MpvRenderContext),
     pub(super) error_string: unsafe extern "C" fn(c_int) -> *const c_char,
+    /// Client API version reported by this DLL (guards the D3D11 backend).
+    pub(super) client_api_version: c_ulong,
     /// Owning loader handle; dropped last so the pointers above stay valid.
     #[allow(dead_code)]
     _library: libloading::Library,
@@ -132,6 +131,12 @@ impl RenderApi {
                 )?
             };
         }
+        let client_api_version_fn: unsafe extern "C" fn() -> c_ulong = resolve!(
+            "mpv_client_api_version",
+            unsafe extern "C" fn() -> c_ulong
+        );
+        // SAFETY: plain extern getter, no preconditions.
+        let client_api_version = unsafe { client_api_version_fn() };
         Ok(RenderApi {
             create: resolve!(
                 "mpv_render_context_create",
@@ -169,6 +174,7 @@ impl RenderApi {
                 "mpv_error_string",
                 unsafe extern "C" fn(c_int) -> *const c_char
             ),
+            client_api_version,
             _library: library,
         })
     }

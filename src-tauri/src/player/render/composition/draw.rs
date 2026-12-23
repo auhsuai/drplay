@@ -26,6 +26,7 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 
 use super::geometry::{convert_physical_to_dip, visual_offset_dip};
 use super::layout::window_dpi_scale;
+use super::swapchain::{attach_to_visual, FrameStatsOutcome, SwapChainPresenter};
 
 /// Every failure path of the composition stack, with the exact step that
 /// failed. Nothing here falls back silently: an engine that cannot compose
@@ -53,11 +54,65 @@ impl std::fmt::Display for CompositionError {
 
 impl std::error::Error for CompositionError {}
 
-fn call<T>(
+pub(super) fn call<T>(
     step: &'static str,
     result: windows::core::Result<T>,
 ) -> Result<T, CompositionError> {
-    result.map_err(|error| CompositionError::Call { step, detail: format!("{error}") })
+    result.map_err(|error| CompositionError::Call {
+        step,
+        detail: format!("HRESULT 0x{:08X} ({error})", error.code().0 as u32),
+    })
+}
+
+/// The hardware D3D11 device/context shared by the composition swap chain, the
+/// mpv D3D11 render context and (for native retargets) the replacement swap
+/// chain. Created without SINGLETHREADED so d3d11va hardware decoding works
+/// and mpv may use the device from its decoder thread (render_d3d11.h).
+pub(crate) struct NativeDevice {
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+}
+
+impl NativeDevice {
+    pub(crate) fn create() -> Result<Self, CompositionError> {
+        let levels =
+            [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
+        let mut device: Option<ID3D11Device> = None;
+        let mut context: Option<ID3D11DeviceContext> = None;
+        // SAFETY: out-parameters are live locals; feature level array is a
+        // slice. BGRA support is requested (standard for composition stacks);
+        // the debug layer is deliberately NOT enabled (no debug runtime on end
+        // user machines). SINGLETHREADED is deliberately NOT set (d3d11va).
+        call(
+            "D3D11CreateDevice",
+            unsafe {
+                D3D11CreateDevice(
+                    None::<&IDXGIAdapter>,
+                    D3D_DRIVER_TYPE_HARDWARE,
+                    HMODULE(std::ptr::null_mut()),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    Some(&levels),
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut context),
+                )
+            },
+        )?;
+        let device = device.ok_or(CompositionError::Call {
+            step: "D3D11CreateDevice",
+            detail: "no ID3D11Device returned".to_string(),
+        })?;
+        let context = context.ok_or(CompositionError::Call {
+            step: "D3D11CreateDevice",
+            detail: "no immediate context returned".to_string(),
+        })?;
+        Ok(Self { device, context })
+    }
+
+    pub(crate) fn device_raw(&self) -> *mut c_void {
+        self.device.as_raw()
+    }
 }
 
 /// COM lifetime guard for the render thread. `CoInitializeEx` must run before
@@ -187,6 +242,19 @@ impl ContentState {
 /// The D3D11 device + DirectComposition target/visual/surface bound to the
 /// main window with `topmost = false` (video sits BELOW the WebView2 child,
 /// ADR "Candidate A"). Created, used and dropped on the render thread.
+enum ContentBackend {
+    /// Legacy path: IDCompositionSurface fed by CopySubresourceRegion from a
+    /// WGL_NV_DX_interop2-registered texture.
+    Surface {
+        surface: IDCompositionSurface,
+        /// Shared with the GL FBO texture via WGL_NV_DX_interop2.
+        interop_texture: Option<ID3D11Texture2D>,
+    },
+    /// Native D3D11 path: composition swap chain bound to the visual, mpv
+    /// renders directly into its backbuffer.
+    SwapChain(SwapChainPresenter),
+}
+
 pub(crate) struct Composition {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
@@ -195,11 +263,7 @@ pub(crate) struct Composition {
     _target: IDCompositionTarget,
     visual: IDCompositionVisual,
     scale_transform: IDCompositionScaleTransform,
-    surface: IDCompositionSurface,
-    /// Shared with the GL FBO texture via WGL_NV_DX_interop2. Replaced on
-    /// every size change (unregister -> GL realloc -> new texture -> register,
-    /// driven by the pipeline in render/mod.rs).
-    interop_texture: Option<ID3D11Texture2D>,
+    backend: ContentBackend,
     _com: ComApartment,
     hwnd: HWND,
     size: (u32, u32),
@@ -216,46 +280,54 @@ pub(crate) struct Composition {
 }
 
 impl Composition {
-    /// Create the whole stack: COM -> D3D11 device/context -> DXGI device ->
-    /// DComp device -> target(hwnd, topmost=FALSE) -> visual (with the
-    /// physical->DIP scale transform) -> opaque surface. Starts hidden (no
-    /// content) — the frontend
-    /// decides visibility.
+    /// Legacy path: COM -> D3D11 device/context -> DXGI device -> DComp device
+    /// -> target(hwnd, topmost=FALSE) -> visual (with the physical->DIP scale
+    /// transform) -> opaque IDCompositionSurface. Starts hidden (no content).
     pub(crate) fn create(hwnd: usize, width: u32, height: u32) -> Result<Self, CompositionError> {
         let com = ComApartment::acquire()?;
+        let native = NativeDevice::create()?;
+        Self::create_inner(
+            hwnd,
+            width,
+            height,
+            com,
+            native.device,
+            native.context,
+            false,
+        )
+    }
+
+    /// Native D3D11 path: reuse the render context's device (same device as
+    /// swap chain and mpv init), create the composition swap chain and attach
+    /// it to a fresh visual bound to `hwnd`, `topmost = false`.
+    pub(crate) fn create_native(
+        hwnd: usize,
+        width: u32,
+        height: u32,
+        device: &NativeDevice,
+    ) -> Result<Self, CompositionError> {
+        let com = ComApartment::acquire()?;
+        Self::create_inner(
+            hwnd,
+            width,
+            height,
+            com,
+            device.device.clone(),
+            device.context.clone(),
+            true,
+        )
+    }
+
+    fn create_inner(
+        hwnd: usize,
+        width: u32,
+        height: u32,
+        com: ComApartment,
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        native: bool,
+    ) -> Result<Self, CompositionError> {
         let hwnd = HWND(hwnd as *mut c_void);
-        let levels =
-            [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0];
-        let mut device: Option<ID3D11Device> = None;
-        let mut context: Option<ID3D11DeviceContext> = None;
-        // SAFETY: out-parameters are live locals; feature level array is a
-        // slice. BGRA support is requested (standard for composition stacks);
-        // the debug layer is deliberately NOT enabled (no debug runtime on end
-        // user machines).
-        call(
-            "D3D11CreateDevice",
-            unsafe {
-                D3D11CreateDevice(
-                    None::<&IDXGIAdapter>,
-                    D3D_DRIVER_TYPE_HARDWARE,
-                    HMODULE(std::ptr::null_mut()),
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    Some(&levels),
-                    D3D11_SDK_VERSION,
-                    Some(&mut device),
-                    None,
-                    Some(&mut context),
-                )
-            },
-        )?;
-        let device = device.ok_or(CompositionError::Call {
-            step: "D3D11CreateDevice",
-            detail: "no ID3D11Device returned".to_string(),
-        })?;
-        let context = context.ok_or(CompositionError::Call {
-            step: "D3D11CreateDevice",
-            detail: "no immediate context returned".to_string(),
-        })?;
         let dxgi: IDXGIDevice = call("ID3D11Device -> IDXGIDevice", device.cast())?;
         let dxgi_unknown: IUnknown = call("IDXGIDevice -> IUnknown", dxgi.cast())?;
         let dcomp: IDCompositionDesktopDevice =
@@ -269,7 +341,7 @@ impl Composition {
         let visual: IDCompositionVisual = call("visual -> IDCompositionVisual", visual2.cast())?;
         call("visual SetRoot", unsafe { target.SetRoot(&visual) })?;
         let scale_transform = call("CreateScaleTransform", unsafe { device2.CreateScaleTransform() })?;
-        // Physical->DIP content scale (no flip: the FBO is top-down); the
+        // Physical->DIP content scale (no flip: mpv writes top-down); the
         // center defaults to the content origin, set explicitly so the
         // derivation in the module docs is pinned rather than assumed.
         for (step, result) in [
@@ -281,19 +353,44 @@ impl Composition {
             call(step, result)?;
         }
         call("visual SetTransform", unsafe { visual.SetTransform(&scale_transform) })?;
-        let surface = call(
-            "CreateSurface",
-            unsafe {
-                device2.CreateSurface(
-                    width,
-                    height,
-                    DXGI_FORMAT_R8G8B8A8_UNORM,
-                    DXGI_ALPHA_MODE_IGNORE,
-                )
-            },
-        )?;
-        call("SetContent(null)", unsafe { visual.SetContent(None::<&IUnknown>) })?;
-        call("Commit", unsafe { device2.Commit() })?;
+
+        let (backend, size) = if native {
+            let presenter = SwapChainPresenter::create(&device, width, height)?;
+            // Attach + commit once during setup (validates the swap chain as
+            // visual content), then leave the visual hidden: the deferred-bind
+            // contract must never show an empty/undrawn surface before the
+            // first real frame (same as the legacy CreateSurface path below).
+            attach_to_visual(&visual, &presenter)?;
+            call("Commit(swapchain attach)", unsafe { device2.Commit() })?;
+            call("SetContent(null)", unsafe { visual.SetContent(None::<&IUnknown>) })?;
+            call("Commit", unsafe { device2.Commit() })?;
+            let size = (presenter.width(), presenter.height());
+            log::info!(
+                "[player] module=player::render/swapchain native swapchain created {}x{} buffers=2 format=B8G8R8A8_UNORM effect=FLIP_SEQUENTIAL flags=FRAME_LATENCY_WAITABLE_OBJECT max_latency=1",
+                size.0,
+                size.1
+            );
+            (ContentBackend::SwapChain(presenter), size)
+        } else {
+            let surface = call(
+                "CreateSurface",
+                unsafe {
+                    device2.CreateSurface(
+                        width,
+                        height,
+                        DXGI_FORMAT_R8G8B8A8_UNORM,
+                        DXGI_ALPHA_MODE_IGNORE,
+                    )
+                },
+            )?;
+            call("SetContent(null)", unsafe { visual.SetContent(None::<&IUnknown>) })?;
+            call("Commit", unsafe { device2.Commit() })?;
+            (
+                ContentBackend::Surface { surface, interop_texture: None },
+                (width, height),
+            )
+        };
+
         Ok(Self {
             device,
             context,
@@ -301,17 +398,28 @@ impl Composition {
             _target: target,
             visual,
             scale_transform,
-            surface,
-            interop_texture: None,
+            backend,
             _com: com,
             hwnd,
-            size: (width, height),
+            size,
             rect: (0, 0, 0, 0),
             dpi_scale: window_dpi_scale(hwnd),
             offset_dip: (0.0, 0.0),
             content: ContentState::new(),
             copy_overlap_empty_logged: Cell::new(false),
         })
+    }
+
+    pub(crate) fn is_native(&self) -> bool {
+        matches!(self.backend, ContentBackend::SwapChain(_))
+    }
+
+    pub(crate) fn device(&self) -> &ID3D11Device {
+        &self.device
+    }
+
+    pub(crate) fn context(&self) -> &ID3D11DeviceContext {
+        &self.context
     }
 
     /// Raw `ID3D11Device*` for `wglDXOpenDeviceNV`.
@@ -359,14 +467,84 @@ impl Composition {
         height: u32,
     ) -> Result<(), CompositionError> {
         let texture = self.create_d3d_texture(width, height)?;
-        self.interop_texture = Some(texture);
-        Ok(())
+        match &mut self.backend {
+            ContentBackend::Surface { interop_texture, .. } => {
+                *interop_texture = Some(texture);
+                Ok(())
+            }
+            ContentBackend::SwapChain(_) => Err(CompositionError::Call {
+                step: "replace_interop_texture",
+                detail: "not on the legacy interop surface path".to_string(),
+            }),
+        }
     }
 
     /// Raw `ID3D11Texture2D*` of the current interop texture (registered with
     /// the GL texture by the pipeline).
     pub(crate) fn interop_texture_raw(&self) -> *mut c_void {
-        self.interop_texture.as_ref().map(Interface::as_raw).unwrap_or(std::ptr::null_mut())
+        match &self.backend {
+            ContentBackend::Surface { interop_texture, .. } => interop_texture
+                .as_ref()
+                .map(Interface::as_raw)
+                .unwrap_or(std::ptr::null_mut()),
+            ContentBackend::SwapChain(_) => std::ptr::null_mut(),
+        }
+    }
+
+    /// Native path: acquire `GetBuffer(0)` for one rendered frame.
+    pub(crate) fn acquire_backbuffer(&self) -> Result<ID3D11Texture2D, CompositionError> {
+        match &self.backend {
+            ContentBackend::SwapChain(presenter) => presenter.acquire_backbuffer(),
+            ContentBackend::Surface { .. } => Err(CompositionError::Call {
+                step: "GetBuffer(0)",
+                detail: "not on the native swapchain path".to_string(),
+            }),
+        }
+    }
+
+    /// Native path: mark the backbuffer as drawn after a successful mpv
+    /// render (the frame is real content even before Present).
+    pub(crate) fn mark_frame_drawn(&self) {
+        if self.is_native() {
+            self.content.on_drawn_and_copied();
+        }
+    }
+
+    /// Native path: `Present(1, 0)`, then perform the deferred visual bind
+    /// (`SetContent(swapchain)` + Commit) if the swap chain was not yet bound.
+    pub(crate) fn present_swapchain(&self) -> Result<(), CompositionError> {
+        let ContentBackend::SwapChain(presenter) = &self.backend else {
+            return Err(CompositionError::Call {
+                step: "Present",
+                detail: "not on the native swapchain path".to_string(),
+            });
+        };
+        presenter.present()?;
+        if self.content.pending_bind() {
+            attach_to_visual(&self.visual, presenter)?;
+            call("Commit(bind swapchain)", unsafe { self.device2.Commit() })?;
+            self.content.on_bind_committed();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn wait_frame_latency(&self) -> Result<(), CompositionError> {
+        match &self.backend {
+            ContentBackend::SwapChain(presenter) => presenter.wait_latency(),
+            ContentBackend::Surface { .. } => Err(CompositionError::Call {
+                step: "WaitForSingleObject(frame latency)",
+                detail: "not on the native swapchain path".to_string(),
+            }),
+        }
+    }
+
+    pub(crate) fn read_frame_statistics(&self) -> FrameStatsOutcome {
+        match &self.backend {
+            ContentBackend::SwapChain(presenter) => presenter.frame_statistics(),
+            ContentBackend::Surface { .. } => FrameStatsOutcome::Failed(
+                "GetFrameStatistics: not on the native swapchain path".to_string(),
+            ),
+        }
     }
 
     /// BeginDraw -> CopySubresourceRegion(interop texture -> surface texture)
@@ -374,7 +552,13 @@ impl Composition {
     /// copied (why that is not a plain `CopyResource` is spelled out at the
     /// call).
     pub(crate) fn present(&self) -> Result<(), CompositionError> {
-        let Some(source) = self.interop_texture.as_ref() else {
+        let ContentBackend::Surface { surface, interop_texture } = &self.backend else {
+            return Err(CompositionError::Call {
+                step: "present",
+                detail: "not on the legacy interop surface path".to_string(),
+            });
+        };
+        let Some(source) = interop_texture.as_ref() else {
             return Err(CompositionError::Call {
                 step: "present",
                 detail: "no interop texture".to_string(),
@@ -384,7 +568,7 @@ impl Composition {
         let update_texture: ID3D11Texture2D = call(
             "BeginDraw",
             // SAFETY: None = full-surface update; update_offset is a live local.
-            unsafe { self.surface.BeginDraw(None, &mut update_offset) },
+            unsafe { surface.BeginDraw(None, &mut update_offset) },
         )?;
         // CopySubresourceRegion has no failure return; a removed device
         // surfaces at EndDraw/Commit below.
@@ -483,7 +667,7 @@ impl Composition {
                 )
             };
         }
-        call("EndDraw", unsafe { self.surface.EndDraw() })?;
+        call("EndDraw", unsafe { surface.EndDraw() })?;
         // Only a real copy makes the surface drawable content: an empty-overlap
         // frame must not mark it drawn or bind it.
         if copied {
@@ -497,7 +681,7 @@ impl Composition {
         let bind_pending = copied && self.content.pending_bind();
         if bind_pending {
             call("SetContent(surface after present)", unsafe {
-                self.visual.SetContent(&self.surface)
+                self.visual.SetContent(surface)
             })?;
         }
         call("Commit", unsafe { self.device2.Commit() })?;
@@ -527,7 +711,7 @@ impl Composition {
             return Ok(());
         }
         if (w, h) != self.size {
-            self.recreate_surface(w, h)?;
+            self.resize_content(w, h)?;
         }
         self.dpi_scale = window_dpi_scale(self.hwnd);
         let scale = self.dpi_scale;
@@ -556,9 +740,18 @@ impl Composition {
         if visible {
             match self.content.plan_show() {
                 ShowPlan::BindNow => {
-                    call("SetContent(surface)", unsafe {
-                        self.visual.SetContent(&self.surface)
-                    })?;
+                    match &self.backend {
+                        ContentBackend::Surface { surface, .. } => {
+                            call("SetContent(surface)", unsafe {
+                                self.visual.SetContent(surface)
+                            })?;
+                        }
+                        ContentBackend::SwapChain(presenter) => {
+                            call("SetContent(swapchain)", unsafe {
+                                self.visual.SetContent(presenter.swapchain())
+                            })?;
+                        }
+                    }
                     call("Commit", unsafe { self.device2.Commit() })?;
                     self.content.on_shown_bound();
                 }
@@ -583,29 +776,67 @@ impl Composition {
         Ok(())
     }
 
-    fn recreate_surface(&mut self, width: u32, height: u32) -> Result<(), CompositionError> {
-        let surface = call(
-            "CreateSurface(resize)",
-            unsafe {
-                self.device2.CreateSurface(
-                    width,
-                    height,
-                    DXGI_FORMAT_R8G8B8A8_UNORM,
-                    DXGI_ALPHA_MODE_IGNORE,
-                )
-            },
-        )?;
-        // Deliberately NOT `SetContent(new)+Commit` here: the new surface is
-        // still EMPTY, and binding it now would blank the video for at least
-        // one composition frame (the transparent/black flash seen at small
-        // sizes during drags). While visible the old surface stays bound and
-        // `present` binds the replacement after its first draw; while hidden
-        // nothing is bound and the next show defers too.
-        self.content.on_surface_recreated();
-        self.surface = surface;
-        self.size = (width, height);
-        log::info!("[player] composition surface recreated {width}x{height}");
-        Ok(())
+    /// Resize the content backend. Legacy surface path creates a new empty
+    /// IDCompositionSurface; native path calls `ResizeBuffers` on the SAME
+    /// swap chain object (the visual keeps it bound), keeps the waitable flag,
+    /// restores latency 1 and arms the deferred-rebind state. A failure leaves
+    /// the last good frame/size in place (fail-loud, no silent recreate).
+    fn resize_content(&mut self, width: u32, height: u32) -> Result<(), CompositionError> {
+        match &mut self.backend {
+            ContentBackend::Surface { surface, .. } => {
+                let new_surface = call(
+                    "CreateSurface(resize)",
+                    // SAFETY: live DComp device; dimensions are validated > 0 here.
+                    unsafe {
+                        self.device2.CreateSurface(
+                            width,
+                            height,
+                            DXGI_FORMAT_R8G8B8A8_UNORM,
+                            DXGI_ALPHA_MODE_IGNORE,
+                        )
+                    },
+                )?;
+                // Deliberately NOT `SetContent(new)+Commit` here: the new surface is
+                // still EMPTY, and binding it now would blank the video for at least
+                // one composition frame (the transparent/black flash seen at small
+                // sizes during drags). While visible the old surface stays bound and
+                // `present` binds the replacement after its first draw; while hidden
+                // nothing is bound and the next show defers too.
+                self.content.on_surface_recreated();
+                *surface = new_surface;
+                self.size = (width, height);
+                log::info!("[player] composition surface recreated {width}x{height}");
+                Ok(())
+            }
+            ContentBackend::SwapChain(presenter) => {
+                presenter.resize(width, height)?;
+                self.content.on_surface_recreated();
+                self.size = (presenter.width(), presenter.height());
+                log::info!(
+                    "[player] composition swapchain resized {}x{} (same swapchain, waitable flag kept)",
+                    self.size.0,
+                    self.size.1
+                );
+                Ok(())
+            }
+        }
+    }
+
+    /// Native path resize entry used by `PresentPipeline::refresh_size` (the
+    /// legacy path resizes its GL/interop pair and lets `set_rect` recreate the
+    /// DComp surface).
+    pub(crate) fn resize_swapchain(
+        &mut self,
+        width: u32,
+        height: u32,
+    ) -> Result<(), CompositionError> {
+        if !self.is_native() {
+            return Err(CompositionError::Call {
+                step: "ResizeBuffers",
+                detail: "not on the native swapchain path".to_string(),
+            });
+        }
+        self.resize_content(width, height)
     }
 
     /// Frame the frontend asked for (physical px; zero size = collapsed).

@@ -130,27 +130,36 @@ pub(in crate::player::render) fn render_thread_main(
                 Request::Sample { reply } => {
                     let width = state.gl_context.width();
                     let height = state.gl_context.height();
-                    // With the interop bridge live, GL may only touch the
-                    // registered texture while it is locked (NV_DX_interop):
-                    // bracket the readback like any other GL access.
-                    let lock_result = match state.present.as_ref() {
-                        Some(present) => present.lock(),
-                        None => Ok(()),
-                    };
-                    let result = match lock_result {
-                        Ok(()) => {
-                            let read = state
-                                .gl_context
-                                .read_pixels()
-                                .map(|pixels| PixelSample { width, height, pixels });
-                            if let Some(present) = state.present.as_ref() {
-                                if let Err(unlock_error) = present.unlock() {
-                                    log::warn!("[player] interop unlock after readback failed: {unlock_error}");
+                    let native = state
+                        .present
+                        .as_ref()
+                        .map(|present| present.is_native())
+                        .unwrap_or(false);
+                    let result = if native {
+                        state.sample_pixels_native()
+                    } else {
+                        // With the interop bridge live, GL may only touch the
+                        // registered texture while it is locked (NV_DX_interop):
+                        // bracket the readback like any other GL access.
+                        let lock_result = match state.present.as_ref() {
+                            Some(present) => present.lock(),
+                            None => Ok(()),
+                        };
+                        match lock_result {
+                            Ok(()) => {
+                                let read = state
+                                    .gl_context
+                                    .read_pixels()
+                                    .map(|pixels| PixelSample { width, height, pixels });
+                                if let Some(present) = state.present.as_ref() {
+                                    if let Err(unlock_error) = present.unlock() {
+                                        log::warn!("[player] interop unlock after readback failed: {unlock_error}");
+                                    }
                                 }
+                                read
                             }
-                            read
+                            Err(lock_error) => Err(lock_error),
                         }
-                        Err(lock_error) => Err(lock_error),
                     };
                     let _ = reply.send(result);
                 }

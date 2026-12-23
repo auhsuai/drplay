@@ -1,4 +1,6 @@
-use super::composition::Composition;
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+
+use super::composition::{Composition, FrameStatsOutcome, NativeDevice};
 use super::gl::GlContext;
 use super::interop::{InteropApi, InteropDevice, InteropObject};
 
@@ -6,32 +8,33 @@ use super::interop::{InteropApi, InteropDevice, InteropObject};
 // Public surface
 // ---------------------------------------------------------------------------
 
-/// The S3 presentation pipeline: interop registration (GL texture <-> D3D11
-/// texture), the interop device and the D3D11/DirectComposition stack. All
-/// four live on the render thread.
-///
-/// Field order is load-bearing for teardown (Rust drops struct fields in
-/// declaration order, after any explicit `Drop::drop`): the interop object is
-/// unregistered first (while the GL context is still current and the device
-/// handle alive), then the interop device closes (`wglDXCloseDeviceNV`), then
-/// the composition releases its D3D11 device/context and DComp
-/// target/visual/surface and finally uninitializes COM. The GL context itself
-/// is dropped after all of this (RenderThreadState field order).
-///
-/// `apply_retarget` depends on this exact order: it drops the whole old
-/// pipeline before creating the new one, so the old visual can never remain
-/// rooted in the old DComp target while the new pipeline is being created.
-/// Do not reorder these fields or move teardown into a constructor path.
-pub(super) struct PresentPipeline {
+/// Legacy WGL_NV_DX_interop2 resources (only present on the fallback path).
+/// Field order is load-bearing for teardown: the interop object is unregistered
+/// first (while the GL context is still current and the device handle alive),
+/// then the interop device closes (`wglDXCloseDeviceNV`), then `Composition`
+/// releases the D3D11/DComp objects and uninitializes COM.
+struct LegacyInterop {
     object: Option<InteropObject>,
     device: InteropDevice,
+}
+
+/// The presentation pipeline for ONE window: a DirectComposition stack plus
+/// either the native D3D11 composition swap chain (Phase 1 Step 2, preferred)
+/// or the legacy IDCompositionSurface + WGL_NV_DX_interop2 bridge (fallback).
+///
+/// Teardown order: legacy interop resources drop before `composition`; the GL
+/// context itself is dropped after the pipeline (`RenderThreadState` field
+/// order). `apply_retarget` drops the whole old pipeline before creating the
+/// new one, so the old visual can never remain rooted in the old DComp target
+/// while the new pipeline is being created.
+pub(super) struct PresentPipeline {
+    legacy: Option<LegacyInterop>,
     pub(super) composition: Composition,
 }
 
 impl PresentPipeline {
-    /// Create the composition stack + open the interop device + register the
-    /// GL FBO texture against a fresh D3D11 texture. Any failure fails engine
-    /// creation (typed error up the chain; no silent fallback).
+    /// Legacy path: composition stack + open interop device + register the GL
+    /// FBO texture against a fresh D3D11 texture.
     pub(super) fn new(
         hwnd: usize,
         gl: &GlContext,
@@ -51,65 +54,116 @@ impl PresentPipeline {
             .map_err(|e| e.to_string())?;
         log::info!("[player] interop registered (GL texture {}, {width}x{height})", gl.texture());
         Ok(Self {
-            object: Some(object),
-            device,
+            legacy: Some(LegacyInterop {
+                object: Some(object),
+                device,
+            }),
             composition,
         })
     }
 
-    /// A frame may be presented only with a registered interop object, a
-    /// visible content and a non-collapsed rect.
+    /// Native D3D11 path: create a composition swap chain on the shared device
+    /// (the same device mpv renders with) and attach it to a visual bound to
+    /// `hwnd`. Retargets call this again: the old swapchain/visual/waitable are
+    /// already released, the device persists.
+    pub(super) fn new_native(
+        hwnd: usize,
+        device: &NativeDevice,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, String> {
+        let composition =
+            Composition::create_native(hwnd, width, height, device).map_err(|e| e.to_string())?;
+        Ok(Self {
+            legacy: None,
+            composition,
+        })
+    }
+
+    pub(super) fn is_native(&self) -> bool {
+        self.legacy.is_none()
+    }
+
+    /// A frame may be presented only with a visible content and a
+    /// non-collapsed rect; the legacy path additionally needs a registered
+    /// interop object.
     pub(super) fn can_present(&self) -> bool {
         let (_, _, w, h) = self.composition.rect();
-        w > 0
-            && h > 0
-            && self.composition.visible()
-            && self.object.as_ref().map(InteropObject::is_registered).unwrap_or(false)
+        let interop_ready = self
+            .legacy
+            .as_ref()
+            .map(|legacy| {
+                legacy
+                    .object
+                    .as_ref()
+                    .map(InteropObject::is_registered)
+                    .unwrap_or(false)
+            })
+            .unwrap_or(self.is_native());
+        w > 0 && h > 0 && self.composition.visible() && interop_ready
     }
 
     pub(super) fn lock(&self) -> Result<(), String> {
-        match self.object.as_ref() {
+        match self.legacy.as_ref().and_then(|legacy| legacy.object.as_ref()) {
             Some(object) => {
                 object.lock().map_err(|e| e.to_string())?;
                 Ok(())
+            }
+            None if self.is_native() => {
+                Err("interop lock unavailable on the native D3D11 path".to_string())
             }
             None => Err("interop object is not registered".to_string()),
         }
     }
 
     pub(super) fn unlock(&self) -> Result<(), String> {
-        match self.object.as_ref() {
+        match self.legacy.as_ref().and_then(|legacy| legacy.object.as_ref()) {
             Some(object) => {
                 object.unlock().map_err(|e| e.to_string())?;
                 Ok(())
+            }
+            None if self.is_native() => {
+                Err("interop unlock unavailable on the native D3D11 path".to_string())
             }
             None => Err("interop object is not registered".to_string()),
         }
     }
 
-    /// Unregister -> reallocate the GL FBO storage -> new D3D texture ->
-    /// re-register. The unregister MUST come first: `glTexImage2D` replaces
-    /// the storage of the registered texture object. The DComp surface is
-    /// recreated by the following `set_rect` (size change detected there).
+    /// Size change:
+    /// - legacy: unregister -> reallocate GL FBO storage -> new D3D texture ->
+    ///   re-register (then `set_rect` recreates the DComp surface);
+    /// - native: resize the GL diagnostic FBO, then `ResizeBuffers` on the
+    ///   same swap chain (waitable flag kept, latency restored).
     pub(super) fn refresh_size(
         &mut self,
         gl: &mut GlContext,
         width: u32,
         height: u32,
     ) -> Result<(), String> {
-        if let Some(object) = self.object.as_mut() {
+        if self.is_native() {
+            gl.resize(width, height)?;
+            self.composition
+                .resize_swapchain(width, height)
+                .map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        let Self { legacy, composition } = self;
+        let Some(legacy) = legacy.as_mut() else {
+            return Err("interop object is not registered".to_string());
+        };
+        if let Some(object) = legacy.object.as_mut() {
             object.unregister();
         }
         gl.resize(width, height)?;
         // The old D3D texture is released here, after the unregister above.
-        self.composition
+        composition
             .replace_interop_texture(width, height)
             .map_err(|e| e.to_string())?;
-        let object = self
+        let object = legacy
             .device
-            .register(gl.texture(), self.composition.interop_texture_raw())
+            .register(gl.texture(), composition.interop_texture_raw())
             .map_err(|e| e.to_string())?;
-        self.object = Some(object);
+        legacy.object = Some(object);
         Ok(())
     }
 
@@ -123,6 +177,34 @@ impl PresentPipeline {
 
     pub(super) fn present(&self) -> Result<(), String> {
         self.composition.present().map_err(|e| e.to_string())
+    }
+
+    // --- Native D3D11 swap-chain frame path --------------------------------
+
+    pub(super) fn acquire_backbuffer(&self) -> Result<ID3D11Texture2D, String> {
+        self.composition
+            .acquire_backbuffer()
+            .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn mark_frame_drawn(&self) {
+        self.composition.mark_frame_drawn();
+    }
+
+    pub(super) fn present_swapchain(&self) -> Result<(), String> {
+        self.composition
+            .present_swapchain()
+            .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn wait_frame_latency(&self) -> Result<(), String> {
+        self.composition
+            .wait_frame_latency()
+            .map_err(|e| e.to_string())
+    }
+
+    pub(super) fn read_frame_statistics(&self) -> FrameStatsOutcome {
+        self.composition.read_frame_statistics()
     }
 }
 

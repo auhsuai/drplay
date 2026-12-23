@@ -41,9 +41,12 @@
 mod draw;
 mod geometry;
 mod layout;
+mod swapchain;
 
 #[allow(unused_imports)]
-pub(crate) use draw::{Composition, CompositionError};
+pub(crate) use draw::{Composition, CompositionError, NativeDevice};
+#[allow(unused_imports)]
+pub(crate) use swapchain::{is_disjoint_stats_hr, FrameStatsOutcome};
 #[allow(unused_imports)]
 pub(crate) use layout::DIP_BASE_DPI;
 #[allow(unused_imports)]
