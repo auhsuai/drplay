@@ -233,7 +233,7 @@ npm run fetch-mpv:sidecar
 
 `fetch-mpv:sidecar` stages both `libmpv-2.dll` and `src-tauri/bin/mpv-x86_64-pc-windows-msvc.exe` (the sidecar pin is dev-only now). Add `-- --force` to either script to re-download the artifacts it selected.
 
-The mpv fetch script checks expected file sizes and SHA-256 digests, and verifies the pinned 7-Zip extractor hash before running it. If the pinned mpv release has been removed upstream, the script can fall back to the latest release and prints a warning; review that warning rather than silently assuming the build used the pinned engine.
+`fetch-mpv` pins the zhongfly/mpv-winbuild release `2026-12-22-af4a2cd749` (mpv commit `af4a2cd74959d5f734f3d772dae7362c661cf740`, client API 2.7 = 131079). It verifies the archive against both GitHub's asset digest and the pinned SHA-256, and verifies the extracted `libmpv-2.dll` against its pinned SHA-256 before installing it. It also verifies the pinned 7-Zip extractor hash before running it. If the pinned release or one of its assets has been removed upstream (404/410), the script prints a warning and falls back to the latest release, whose archive is still checked against GitHub's per-asset digest; review that warning rather than silently assuming the build used the pinned engine. A checksum mismatch always fails the download.
 
 ### 4. Run the app or build an installer
 

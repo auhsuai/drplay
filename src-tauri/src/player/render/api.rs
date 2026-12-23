@@ -1,11 +1,12 @@
-use std::ffi::{c_char, c_int, c_void, CStr};
+use std::ffi::{c_char, c_int, c_ulong, c_void, CStr};
 use std::path::Path;
 
 use super::super::engine::EngineError;
 use super::super::ffi;
 
 // ---------------------------------------------------------------------------
-// mpv render API FFI (render.h + render_gl.h; hand-rolled, like ffi.rs)
+// mpv render API FFI (render.h + render_gl.h + render_d3d11.h; hand-rolled,
+// like ffi.rs). Constants copied from the vendored mpv commit af4a2cd749 headers.
 // ---------------------------------------------------------------------------
 
 /// Opaque `mpv_render_context*` (render.h).
@@ -35,6 +36,18 @@ pub(super) const MPV_RENDER_PARAM_ADVANCED_CONTROL: c_int = 10;
 /// `report_swap`, so video timing keeps running while the content is hidden.
 pub(super) const MPV_RENDER_PARAM_SKIP_RENDERING: c_int = 13;
 
+/// `MPV_RENDER_API_TYPE_D3D11` (render.h): API type string for the D3D11 backend.
+#[allow(dead_code)] // D3D11 render-context wiring lands in a later step.
+pub(super) const MPV_RENDER_API_TYPE_D3D11: &str = "d3d11";
+/// `MPV_RENDER_PARAM_D3D11_INIT_PARAMS = 21` (render.h), for
+/// `mpv_render_context_create()`. Type: `mpv_d3d11_init_params*`.
+#[allow(dead_code)]
+pub(super) const MPV_RENDER_PARAM_D3D11_INIT_PARAMS: c_int = 21;
+/// `MPV_RENDER_PARAM_D3D11_FBO = 22` (render.h), for
+/// `mpv_render_context_render()`. Type: `mpv_d3d11_fbo*`.
+#[allow(dead_code)]
+pub(super) const MPV_RENDER_PARAM_D3D11_FBO: c_int = 22;
+
 /// `enum mpv_render_update_flag`: a new frame must be rendered.
 pub(super) const MPV_RENDER_UPDATE_FRAME: u64 = 1 << 0;
 
@@ -52,6 +65,30 @@ pub(crate) struct MpvOpenglFbo {
     pub(super) w: c_int,
     pub(super) h: c_int,
     pub(super) internal_format: c_int,
+}
+
+/// `mpv_d3d11_init_params` (render_d3d11.h): `{ void *device; }`.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct MpvD3d11InitParams {
+    /// `ID3D11Device*` used by libmpv for rendering.
+    pub(super) device: *mut c_void,
+}
+
+/// `mpv_d3d11_fbo` (render_d3d11.h): `{ void *tex; }`. `tex` is an
+/// `ID3D11Texture2D*` on the init device, created with `D3D11_USAGE_DEFAULT`
+/// and `D3D11_BIND_RENDER_TARGET` — not an RTV.
+#[repr(C)]
+#[allow(dead_code)]
+pub(crate) struct MpvD3d11Fbo {
+    pub(super) tex: *mut c_void,
+}
+
+/// Whether a libmpv client API version provides the D3D11 render backend.
+/// The backend landed in client API 2.6 (mpv 0.42.0); the floor lives in ffi.rs.
+#[allow(dead_code)]
+pub(super) fn d3d11_render_supported(client_api_version: c_ulong) -> bool {
+    client_api_version >= ffi::API_VERSION_D3D11_MIN
 }
 
 /// The `mpv_render_*` symbols of one loaded libmpv DLL. Loaded separately

@@ -1,9 +1,9 @@
 //! Minimal hand-rolled FFI surface for libmpv (no bindgen).
 //!
 //! Declarations copied from the header shipped with the adopted DLL
-//! (`vendor/mpv/include/mpv/client.h`, mpv v0.41.0-1050-ge76a35ec9, client
-//! API 2.5 = 131077). The `layout` test module pins the struct sizes/offsets
-//! to the C ABI; re-check it against that header whenever this file changes.
+//! (`vendor/mpv/include/mpv/client.h`, mpv commit af4a2cd749, client API 2.7 =
+//! 131079). The `layout` test module pins the struct sizes/offsets to the C
+//! ABI; re-check it against that header whenever this file changes.
 
 #![allow(dead_code)] // full documented surface; S2/S3 consume more of it
 
@@ -12,12 +12,14 @@ use std::path::{Path, PathBuf};
 
 use super::engine::EngineError;
 
-/// Client API version the adopted DLL reports (MPV_MAKE_VERSION(2, 6)) —
-/// the pinned 2026-10-18 build fetched by scripts/fetch-mpv.mjs. Loading only
+/// Client API version the pinned DLL reports (MPV_MAKE_VERSION(2, 7)) —
+/// the pinned 2026-12-22 build fetched by scripts/fetch-mpv.mjs. Loading only
 /// requires API_VERSION_MIN, so a newer DLL stays usable.
-pub(crate) const API_VERSION_EXPECTED: c_ulong = (2 << 16) | 6;
+pub(crate) const API_VERSION_EXPECTED: c_ulong = (2 << 16) | 7;
 /// Oldest client API this engine accepts (MPV_MAKE_VERSION(2, 1)).
 pub(crate) const API_VERSION_MIN: c_ulong = (2 << 16) | 1;
+/// Oldest client API with the D3D11 render backend (MPV_MAKE_VERSION(2, 6)).
+pub(crate) const API_VERSION_D3D11_MIN: c_ulong = (2 << 16) | 6;
 
 /// Environment override for the DLL path (tests and dev runs).
 pub(crate) const LIBMPV_PATH_ENV: &str = "DRPLAY_LIBMPV_PATH";
@@ -216,8 +218,8 @@ impl Api {
         Ok(Api {
             create: resolve!("mpv_create", unsafe extern "C" fn() -> *mut MpvHandle),
             initialize: resolve!("mpv_initialize", unsafe extern "C" fn(*mut MpvHandle) -> c_int),
-            // Why terminate, not `mpv_destroy`: measured on the pinned build
-            // (v0.41.0-1206-gfffe7a23a8) with WASAPI session enumeration —
+            // Why terminate, not `mpv_destroy`: measured on the prior pinned
+            // build (v0.41.0-1206-gfffe7a23a8) with WASAPI session enumeration —
             // `mpv_destroy` returns while the audio session is still ACTIVE
             // (the track keeps playing after the F5 shutdown). `mpv_destroy`
             // merely detaches the client handle; `mpv_terminate_destroy` quits
@@ -372,5 +374,10 @@ mod layout {
         assert_eq!(offset_of!(MpvEventEndFile, playlist_entry_id), 8);
         assert_eq!(offset_of!(MpvEventEndFile, playlist_insert_id), 16);
         assert_eq!(offset_of!(MpvEventEndFile, playlist_insert_num_entries), 24);
+
+        // Client API versions: pinned 2.7, D3D11 gate 2.6, engine floor 2.1.
+        assert_eq!(API_VERSION_EXPECTED, (2 << 16) | 7);
+        assert_eq!(API_VERSION_D3D11_MIN, (2 << 16) | 6);
+        assert_eq!(API_VERSION_MIN, (2 << 16) | 1);
     }
 }

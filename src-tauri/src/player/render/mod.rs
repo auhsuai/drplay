@@ -33,7 +33,9 @@ pub(crate) use shared::RenderHost;
 pub(crate) use surface::RenderSurface;
 
 #[cfg(test)]
-pub(crate) use api::{MpvOpenglFbo, MpvOpenglInitParams, MpvRenderParam};
+pub(crate) use api::{
+    MpvD3d11Fbo, MpvD3d11InitParams, MpvOpenglFbo, MpvOpenglInitParams, MpvRenderParam,
+};
 #[cfg(test)]
 pub(crate) use shared::PixelSample;
 #[cfg(test)]
@@ -53,6 +55,10 @@ pub(crate) const RENDER_READY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(test)]
 mod layout {
+    use super::api::{
+        d3d11_render_supported, MPV_RENDER_API_TYPE_D3D11, MPV_RENDER_PARAM_D3D11_FBO,
+        MPV_RENDER_PARAM_D3D11_INIT_PARAMS,
+    };
     use super::*;
     use std::mem::{align_of, offset_of, size_of};
 
@@ -72,5 +78,30 @@ mod layout {
         // mpv_opengl_fbo: 4 ints
         assert_eq!(size_of::<MpvOpenglFbo>(), 16);
         assert_eq!(offset_of!(MpvOpenglFbo, internal_format), 12);
+
+        // mpv_d3d11_init_params: device pointer
+        assert_eq!(size_of::<MpvD3d11InitParams>(), 8);
+        assert_eq!(align_of::<MpvD3d11InitParams>(), 8);
+        assert_eq!(offset_of!(MpvD3d11InitParams, device), 0);
+
+        // mpv_d3d11_fbo: texture pointer (ID3D11Texture2D*, not an RTV)
+        assert_eq!(size_of::<MpvD3d11Fbo>(), 8);
+        assert_eq!(align_of::<MpvD3d11Fbo>(), 8);
+        assert_eq!(offset_of!(MpvD3d11Fbo, tex), 0);
+
+        // D3D11 render API constants (render.h / render_d3d11.h).
+        assert_eq!(MPV_RENDER_API_TYPE_D3D11, "d3d11");
+        assert_eq!(MPV_RENDER_PARAM_D3D11_INIT_PARAMS, 21);
+        assert_eq!(MPV_RENDER_PARAM_D3D11_FBO, 22);
+    }
+
+    /// The D3D11 render backend was added in client API 2.6 (mpv 0.42.0).
+    /// The gate must accept 2.6 and newer and reject anything older.
+    #[test]
+    fn d3d11_render_requires_client_api_2_6_or_newer() {
+        assert!(!d3d11_render_supported((2 << 16) | 5));
+        assert!(d3d11_render_supported((2 << 16) | 6));
+        assert!(d3d11_render_supported((2 << 16) | 7));
+        assert!(d3d11_render_supported(crate::player::ffi::API_VERSION_EXPECTED));
     }
 }

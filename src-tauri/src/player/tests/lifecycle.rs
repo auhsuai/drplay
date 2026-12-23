@@ -2,8 +2,8 @@ use super::*;
 
 // --- ENGINE-001 -------------------------------------------------------------
 
-/// The adopted DLL loads, resolves every symbol and reports client API 2.6
-/// (131078); the minimum accepted is 2.1 (131073).
+/// The adopted DLL loads, resolves every symbol and reports client API 2.7
+/// (131079); the minimum accepted is 2.1 (131073).
 #[test]
 fn engine_001_dll_loads_and_reports_the_expected_api_version() {
     let _serial = serial();
@@ -18,7 +18,7 @@ fn engine_001_dll_loads_and_reports_the_expected_api_version() {
         "ENGINE-001: libmpv client API version = {version} (expected {})",
         ffi::API_VERSION_EXPECTED
     );
-    assert_eq!(version, ffi::API_VERSION_EXPECTED, "the fetched DLL reports client API 2.6");
+    assert_eq!(version, ffi::API_VERSION_EXPECTED, "the fetched DLL reports client API 2.7");
     assert!(version >= ffi::API_VERSION_MIN);
 }
 
