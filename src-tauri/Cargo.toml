@@ -21,6 +21,11 @@ serde_json = "1"
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+# Vendored (phase 3 S1): exposes the composition-visual provider hook that lets
+# the app hand a DirectComposition visual to wry before the main WebView2 is
+# created. Same version/path as the [patch.crates-io] entry below, so Cargo
+# unifies it with tauri's own tauri-runtime-wry instance.
+tauri-runtime-wry = { path = "vendor/tauri-runtime-wry", version = "2.12.2", default-features = false }
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
@@ -166,6 +171,13 @@ rand = "0.8.5"
 # reads `userdata.window_state.lock().skip_taskbar` into a local, dropping the
 # guard at the end of that statement, so the lock is NOT held across the COM
 # call. Verified by diffing the published 0.35.3 and 0.37.1 sources.
+
+# Phase 3 S1 vendored forks (docs/phase3-wry-fork.md):
+# - wry 0.57.0 + upstream PR #1762 (WebView2 DirectComposition hosting)
+# - tauri-runtime-wry 2.12.2 + composition-visual provider hook
+[patch.crates-io]
+wry = { path = "vendor/wry" }
+tauri-runtime-wry = { path = "vendor/tauri-runtime-wry" }
 
 [profile.dev]
 debug = "line-tables-only"
