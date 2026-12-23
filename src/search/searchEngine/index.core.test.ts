@@ -1,12 +1,24 @@
 import { describe, it, expect } from "vitest";
-import { buildSearchIndex, loadRealMetadata, queryIndex, queryIndexWithStats, matchesNormalized } from ".";
+import {
+  buildSearchIndex,
+  loadRealMetadata,
+  queryIndex,
+  queryIndexWithStats,
+  matchesNormalized,
+} from ".";
 import type { MetadataCacheRow } from "../../db/db";
 import type { CachedMetadata } from "../../utils/metadata";
-import { ROOT_ID, FOLDER_MIME, DEFAULT_OWNER, makeFile, buildIndex } from "./index.testUtils";
+import { CACHE_VERSION } from "../../utils/metadata/constants";
+import {
+  ROOT_ID,
+  FOLDER_MIME,
+  DEFAULT_OWNER,
+  makeFile,
+  buildIndex,
+} from "./index.testUtils";
 // Pure module tests: no fake-indexeddb needed — buildSearchIndex/queryIndex
 // operate entirely in memory over DriveFile objects.
 
-const META_VERSION = 2;
 const META_PLACEHOLDER_VERSION = 9;
 // The account every fixture row belongs to (C11: metadata rows are keyed
 // `metadata_<email>_<fileId>`), matching makeFile()'s userEmail.
@@ -35,7 +47,7 @@ function makePlaceholderMeta(name: string): CachedMetadata {
 }
 
 function makeMetaRow(key: string, data: CachedMetadata): MetadataCacheRow {
-  return { key, entry: { version: META_VERSION, data, ts: 0 } };
+  return { key, entry: { version: CACHE_VERSION, data, ts: 0 } };
 }
 
 // Every query needs a scope now (fail-closed engine) — there is no unscoped
@@ -156,16 +168,16 @@ describe("searchEngine", () => {
       },
       {
         key: "metadata_default_null_data",
-        entry: { version: META_VERSION, data: null, ts: 0 },
+        entry: { version: CACHE_VERSION, data: null, ts: 0 },
       },
       {
         key: "metadata_default_nonnum_v",
-        entry: { version: META_VERSION, data: { v: "8" }, ts: 0 },
+        entry: { version: CACHE_VERSION, data: { v: "8" }, ts: 0 },
       },
       {
         key: "metadata_default_placeholder",
         entry: {
-          version: META_VERSION,
+          version: CACHE_VERSION,
           data: makePlaceholderMeta("ph.mp3"),
           ts: 0,
         },
@@ -173,7 +185,7 @@ describe("searchEngine", () => {
       {
         key: "metadata_default_ok",
         entry: {
-          version: META_VERSION,
+          version: CACHE_VERSION,
           data: makeRealMeta("Real", "Artist"),
           ts: 0,
         },

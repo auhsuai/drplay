@@ -13,10 +13,9 @@ import type {
   TelegramTrackRow,
 } from "../../db/db";
 import type { CachedMetadata } from "../../utils/metadata";
+import { CACHE_VERSION } from "../../utils/metadata/constants";
 import { DEFAULT_OWNER, FOLDER_MIME, makeFile } from "./index.testUtils";
 import { telegramTopicFolderId } from "../../utils/telegramTrackMapping";
-
-const META_VERSION = 2;
 
 function makeMeta(over: Partial<CachedMetadata> = {}): CachedMetadata {
   return {
@@ -34,7 +33,7 @@ function makeMeta(over: Partial<CachedMetadata> = {}): CachedMetadata {
 function metaRow(fileId: string, data: CachedMetadata): MetadataCacheRow {
   return {
     key: `metadata_${DEFAULT_OWNER}_${fileId}`,
-    entry: { version: META_VERSION, data, ts: 0 },
+    entry: { version: CACHE_VERSION, data, ts: 0 },
   };
 }
 
