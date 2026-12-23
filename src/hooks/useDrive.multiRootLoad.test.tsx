@@ -1,12 +1,32 @@
 // @vitest-environment jsdom
-import { mockedInvoke, mockedGetValidToken, mockedFetchWithAuth, mockedGetAppConfig, mockedSaveAppConfig, mockedCaptureError, foundConfig, missingConfig, makeOkFolderResponse, okFolderResponse, errorResponse, mockVerifyByRootId, seedLocalRoots, readStoredRoots } from "./useDriveTestUtils";
+import {
+  mockedInvoke,
+  mockedGetValidToken,
+  mockedFetchWithAuth,
+  mockedGetAppConfig,
+  mockedSaveAppConfig,
+  mockedCaptureError,
+  foundConfig,
+  missingConfig,
+  makeOkFolderResponse,
+  okFolderResponse,
+  errorResponse,
+  mockVerifyByRootId,
+  seedLocalRoots,
+  readStoredRoots,
+} from "./useDriveTestUtils";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../db/db";
 import { useDrive } from "./useDrive";
 import { useDriveStore } from "../store/driveStore";
 import { ROOT_FOLDER_KEY, ROOT_FOLDERS_KEY } from "../utils/storageKeys";
-import { MY_DRIVE_TAB, ROOT_FOLDER_ID, VIRTUAL_ROOT_ID, VIRTUAL_ROOT_NAME } from "../utils/driveConstants";
+import {
+  MY_DRIVE_TAB,
+  ROOT_FOLDER_ID,
+  VIRTUAL_ROOT_ID,
+  VIRTUAL_ROOT_NAME,
+} from "../utils/driveConstants";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -54,10 +74,10 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
       expect(useDriveStore.getState().rootFolders).toEqual([
         { id: "root-A", name: "Verified A" },
       ]);
+      expect(useDriveStore.getState().appRootFolder).toBe("root-A");
+      expect(useDriveStore.getState().currentFolderId).toBe("root-A");
+      expect(useDriveStore.getState().currentFolderName).toBe(MY_DRIVE_TAB);
     });
-    expect(useDriveStore.getState().appRootFolder).toBe("root-A");
-    expect(useDriveStore.getState().currentFolderId).toBe("root-A");
-    expect(useDriveStore.getState().currentFolderName).toBe(MY_DRIVE_TAB);
   });
 
   it("loads a remote two-root list, verifies each name, and lands on the virtual root", async () => {
@@ -182,9 +202,9 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
         expect(useDriveStore.getState().rootFolders).toEqual([
           { id: "root-L", name: "Legacy real" },
         ]);
+        expect(useDriveStore.getState().appRootFolder).toBe("root-L");
+        expect(useDriveStore.getState().currentFolderId).toBe("root-L");
       });
-      expect(useDriveStore.getState().appRootFolder).toBe("root-L");
-      expect(useDriveStore.getState().currentFolderId).toBe("root-L");
       expect(mockedCaptureError).toHaveBeenCalledWith(
         expect.objectContaining({
           level: "warn",
@@ -237,9 +257,9 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
       expect(useDriveStore.getState().rootFolders).toEqual([
         { id: "root-A", name: "Real A" },
       ]);
+      expect(useDriveStore.getState().appRootFolder).toBe("root-A");
+      expect(useDriveStore.getState().currentFolderId).toBe("root-A");
     });
-    expect(useDriveStore.getState().appRootFolder).toBe("root-A");
-    expect(useDriveStore.getState().currentFolderId).toBe("root-A");
     expect(mockedCaptureError).toHaveBeenCalledWith(
       expect.objectContaining({
         level: "warn",
@@ -342,9 +362,9 @@ describe("useDrive initApp multi-root load, verify and landing (Slice B)", () =>
         sharedRoot,
         telegramRoot,
       ]);
+      expect(useDriveStore.getState().currentFolderId).toBe(VIRTUAL_ROOT_ID);
     });
     expect(mockedFetchWithAuth).toHaveBeenCalledTimes(1);
-    expect(useDriveStore.getState().currentFolderId).toBe(VIRTUAL_ROOT_ID);
   });
 
   it("persists remote multi-source roots with all fields when the list changes", async () => {
