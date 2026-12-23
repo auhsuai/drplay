@@ -184,13 +184,14 @@ export function VideoSurface({
     // S4 + visual polish:
     //  * host hidden, NO frame yet -> the old placeholder gradient (unchanged).
     //  * host hidden, frame
-    //    presented                 -> paint NOTHING: the overlay is sliding
-    //                                 open/closed and the host is gate-hidden
-    //                                 until the slide settles; painting the
-    //                                 placeholder tint over the video rect
-    //                                 would show a coloured rectangle for the
-    //                                 whole transition instead of the player
-    //                                 background behind it.
+    //    presented                 -> paint NOTHING: the overlay is closed (or
+    //                                 otherwise inactive) and the host is
+    //                                 hidden; painting the placeholder tint over
+    //                                 the video rect would show a coloured
+    //                                 rectangle instead of the player
+    //                                 background behind it. (During the close
+    //                                 slide the host stays active, so this is
+    //                                 the final hidden frame, not the slide.)
     //  * host visible, NO
     //    frame yet                 -> solid opaque black. The DComp visual
     //                                 composites BELOW the webview, so this

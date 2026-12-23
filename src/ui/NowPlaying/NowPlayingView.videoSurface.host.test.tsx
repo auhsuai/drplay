@@ -1,5 +1,14 @@
 // @vitest-environment jsdom
-import { firstFrame, loadStarted, AUDIO, VIDEO, VIDEO_2, baseProps, visibleCalls, __hoisted } from "./nowPlayingViewVideoSurfaceTestUtils";
+import {
+  firstFrame,
+  loadStarted,
+  AUDIO,
+  VIDEO,
+  VIDEO_2,
+  baseProps,
+  visibleCalls,
+  __hoisted,
+} from "./nowPlayingViewVideoSurfaceTestUtils";
 /**
  * VideoSurface INTEGRATION in the Now Playing view: which track kinds get the
  * surface at all, and the show/hide matrix the native host follows.
@@ -76,7 +85,6 @@ describe("S4: host transparency — the player background clips the video rect",
     expect(main?.style.background).toContain("var(--player-bg-solid)");
   });
 });
-
 
 // ---------------------------------------------------------------------------
 // U3/U4: the first-frame readiness belongs to ONE LOAD, not to one track.
@@ -181,7 +189,6 @@ describe("the first-frame readiness belongs to one LOAD", () => {
   });
 });
 
-
 // ---------------------------------------------------------------------------
 // S4d: the invariant the App.css shell rule leans on.
 //
@@ -196,46 +203,114 @@ describe("the first-frame readiness belongs to one LOAD", () => {
 // visible), off while closed (shell keeps its own background). Any drift either
 // way is a full-window hole, so it is asserted here rather than trusted.
 // ---------------------------------------------------------------------------
-describe("S4e: the host waits for the overlay open slide to settle", () => {
+describe("S4e: the host follows the overlay lifetime (not raw isOpen)", () => {
   function marked(): boolean {
     return document.documentElement.classList.contains("drplay-host-visible");
   }
 
-  it("stays hidden + marker off while the overlay is still sliding in, then shows at rest", () => {
+  it("is active through the open slide and stays active through the close slide, then hides at the final frame", () => {
+    const props = baseProps();
+    const { rerender } = render(
+      <NowPlayingView {...props} currentTrack={VIDEO} isOpen isOverlayActive />,
+    );
+    expect(visibleCalls()).toEqual([true]);
+    expect(marked()).toBe(true);
+
+    // Close starts: raw isOpen is false, but the lifetime is still active.
+    rerender(
+      <NowPlayingView
+        {...props}
+        currentTrack={VIDEO}
+        isOpen={false}
+        isOverlayActive
+      />,
+    );
+    expect(visibleCalls()).toEqual([true]);
+    expect(marked()).toBe(true);
+
+    // Close slide ends: the lifetime flips off and the host hides once.
+    rerender(
+      <NowPlayingView
+        {...props}
+        currentTrack={VIDEO}
+        isOpen={false}
+        isOverlayActive={false}
+      />,
+    );
+    expect(visibleCalls()).toEqual([true, false]);
+    expect(marked()).toBe(false);
+  });
+
+  it("inactive lifetime keeps the host hidden even when raw isOpen is true", () => {
     const props = baseProps();
     const { rerender } = render(
       <NowPlayingView
         {...props}
         currentTrack={VIDEO}
         isOpen
-        isOverlaySettled={false}
+        isOverlayActive={false}
       />,
     );
-
     expect(visibleCalls()).toEqual([false]);
     expect(marked()).toBe(false);
 
     rerender(
-      <NowPlayingView
-        {...props}
-        currentTrack={VIDEO}
-        isOpen
-        isOverlaySettled
-      />,
+      <NowPlayingView {...props} currentTrack={VIDEO} isOpen isOverlayActive />,
     );
-
     expect(visibleCalls()).toEqual([false, true]);
     expect(marked()).toBe(true);
   });
 
-  it("omitted prop keeps the resting contract (direct callers treat isOpen as settled)", () => {
-    render(<NowPlayingView {...baseProps()} currentTrack={VIDEO} isOpen />);
+  it("existing gates still hide during the active lifetime (error / shell lock / PiP)", () => {
+    const props = baseProps();
+    const { rerender } = render(
+      <NowPlayingView {...props} currentTrack={VIDEO} isOpen isOverlayActive />,
+    );
+    expect(visibleCalls()).toEqual([true]);
+
+    // Closing slide, then the shell locks: the gate still hides immediately.
+    rerender(
+      <NowPlayingView
+        {...props}
+        currentTrack={VIDEO}
+        isOpen={false}
+        isOverlayActive
+        isShellLocked
+      />,
+    );
+    const afterLock = visibleCalls();
+    expect(afterLock[afterLock.length - 1]).toBe(false);
+    expect(marked()).toBe(false);
+
+    // PiP takes ownership of the surface even during the active lifetime.
+    rerender(
+      <NowPlayingView
+        {...props}
+        currentTrack={VIDEO}
+        isOpen={false}
+        isOverlayActive
+        isPipActive
+      />,
+    );
+    const afterPip = visibleCalls();
+    expect(afterPip[afterPip.length - 1]).toBe(false);
+    expect(marked()).toBe(false);
+  });
+
+  it("omitted prop keeps the direct-caller contract (follows isOpen)", () => {
+    const props = baseProps();
+    const { rerender } = render(
+      <NowPlayingView {...props} currentTrack={VIDEO} isOpen />,
+    );
 
     expect(visibleCalls()).toEqual([true]);
     expect(marked()).toBe(true);
+
+    rerender(<NowPlayingView {...props} currentTrack={VIDEO} isOpen={false} />);
+    expect(visibleCalls()).toEqual([true, false]);
+    expect(marked()).toBe(false);
   });
 });
-
 
 describe("S4d: the host marker class follows the overlay", () => {
   function marked(): boolean {

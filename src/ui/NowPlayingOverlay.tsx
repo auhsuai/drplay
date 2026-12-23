@@ -6,6 +6,7 @@ import {
   useState,
 } from "react";
 import { NowPlayingView } from "./NowPlaying/NowPlayingView";
+import { BACKDROP_HOLE_CLIP_PATH } from "./NowPlaying/components/videoHostHole";
 import { SeekLabelHostContext } from "./components/seekLabelPlacement";
 import type { PlayMode, Track } from "../types";
 import type { MenuSection } from "../player/menuModel";
@@ -45,6 +46,13 @@ interface NowPlayingOverlayProps {
   isPipActive?: boolean;
 }
 
+/** Shared by the WAAPI slide and the tracker cap. */
+export const OVERLAY_SLIDE_DURATION_MS = 280;
+const OVERLAY_CLOSE_HIDE_MARGIN_MS = 80;
+/** Close-slide fallback if the animation end event is ever lost. */
+export const OVERLAY_CLOSE_HIDE_FALLBACK_MS =
+  OVERLAY_SLIDE_DURATION_MS + OVERLAY_CLOSE_HIDE_MARGIN_MS;
+
 export function NowPlayingOverlay({
   isOpen,
   currentTrack,
@@ -68,21 +76,26 @@ export function NowPlayingOverlay({
 }: NowPlayingOverlayProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const animRef = useRef<Animation | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
   const didMountRef = useRef(false);
-  // Native video host gate: the host is only shown once the slide is at rest
-  // (open). During the slide the panel does not cover the viewport, so showing
-  // the host early would expose the globally-cleared/transparent page behind
-  // the moving panel. A close hides immediately: reset on the closing render.
-  const [openSettled, setOpenSettled] = useState(isOpen);
-  if (!isOpen && openSettled) setOpenSettled(false);
+  const intentOpenRef = useRef(isOpen);
+  const mountedRef = useRef(false);
   const motionReduced =
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const canAnimate =
     typeof Element !== "undefined" &&
     typeof Element.prototype.animate === "function";
-  const overlaySettled =
-    isOpen && (openSettled || motionReduced || !canAnimate);
+  // Native video host lifetime: active from the open slide's start through the
+  // close slide's end, then hidden. Decoupled from raw `isOpen`, which flips
+  // immediately on close. Reduced motion / no WAAPI skip the close slide, so
+  // the lifetime ends on the closing render itself.
+  const [hostLifetimeActive, setHostLifetimeActive] = useState(isOpen);
+  if (isOpen && !hostLifetimeActive) setHostLifetimeActive(true);
+  if (!isOpen && hostLifetimeActive && (motionReduced || !canAnimate)) {
+    setHostLifetimeActive(false);
+  }
+  const overlayActive = isOpen || hostLifetimeActive;
 
   // Rail labels (hover tooltip, skip prompt) portal into this overlay, not into
   // `document.body`. WHY: the overlay is a `z-[9999]` layer painting OVER the
@@ -115,12 +128,18 @@ export function NowPlayingOverlay({
   // the browser paints the class flip; otherwise the open frame would flash at
   // its final position for one frame before the slide starts.
   useInsertionEffect(() => {
+    intentOpenRef.current = isOpen;
     // The initial state is already correct in the resting className — do not
     // animate mounting (the ref is written here, in the effect, never during
     // render: `react-hooks/refs`).
     if (!didMountRef.current) {
       didMountRef.current = true;
       return;
+    }
+
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
     }
 
     const el = shellRef.current;
@@ -152,12 +171,13 @@ export function NowPlayingOverlay({
     inFlight?.oncancel?.(undefined as unknown as AnimationPlaybackEvent);
 
     const anim = el.animate([{ translate: from }, { translate: to }], {
-      duration: 280,
+      duration: OVERLAY_SLIDE_DURATION_MS,
       easing: isOpen
         ? "cubic-bezier(0.4, 0, 0.2, 1)"
         : "cubic-bezier(0.4, 0, 1, 1)",
       fill: "both",
     });
+    const isClosing = !isOpen;
     let finished = false;
     const finish = (type: "transitionend" | "transitioncancel") => {
       if (finished) return;
@@ -167,9 +187,16 @@ export function NowPlayingOverlay({
       );
       anim.cancel();
       if (animRef.current === anim) animRef.current = null;
-      // Only a completed OPEN slide unlocks the host. A cancelled animation
-      // (rapid toggle / unmount) or a finished close must not show it.
-      if (isOpen && type === "transitionend") setOpenSettled(true);
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      // Only the close slide ends the host lifetime, and only while the
+      // overlay is still closed: a rapid reopen cancels the old close
+      // animation (intentOpenRef is already true) and must keep it alive.
+      if (isClosing && !intentOpenRef.current && mountedRef.current) {
+        setHostLifetimeActive(false);
+      }
     };
     anim.onfinish = () => {
       finish("transitionend");
@@ -178,6 +205,16 @@ export function NowPlayingOverlay({
       finish("transitioncancel");
     };
     animRef.current = anim;
+    if (isClosing) {
+      hideTimerRef.current = window.setTimeout(() => {
+        hideTimerRef.current = null;
+        // Best effort: WebView2 cannot be frame-exact with the DComp visual;
+        // this only bounds a lost WAAPI finish event.
+        if (!intentOpenRef.current && mountedRef.current) {
+          setHostLifetimeActive(false);
+        }
+      }, OVERLAY_CLOSE_HIDE_FALLBACK_MS);
+    }
     // VideoSurface tracks the native host rect off CSS transition events; the
     // overlay now drives the slide through WAAPI, so mirror the lifecycle onto
     // window events it already listens for. Dispatching after the animation is
@@ -190,15 +227,19 @@ export function NowPlayingOverlay({
     );
   }, [isOpen]);
 
-  useLayoutEffect(
-    () => () => {
-      animRef.current?.oncancel?.(
-        undefined as unknown as AnimationPlaybackEvent,
-      );
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      const anim = animRef.current;
       animRef.current = null;
-    },
-    [],
-  );
+      anim?.oncancel?.(undefined as unknown as AnimationPlaybackEvent);
+    };
+  }, []);
 
   return (
     // drplay-host-clear (S4): redundant while NowPlayingView paints (it
@@ -208,40 +249,59 @@ export function NowPlayingOverlay({
     // The resting classes are the end states (and the only fallback when the
     // Web Animations API is unavailable or reduced motion is requested). No
     // CSS transition classes: the slide is driven by the WAAPI effect above.
-    <div
-      ref={attachShell}
-      aria-hidden={!isOpen}
-      inert={!isOpen}
-      className={`drplay-host-clear fixed inset-0 z-[9999] bg-white dark:bg-[#121212] flex flex-col ${
-        isOpen ? "translate-y-0" : "translate-y-full pointer-events-none"
-      }`}
-    >
-      <SeekLabelHostContext.Provider
-        value={{ element: labelHost, enabled: isOpen }}
+    <>
+      <div
+        ref={attachShell}
+        aria-hidden={!isOpen}
+        inert={!isOpen}
+        className={`drplay-host-clear fixed inset-0 z-[9999] bg-white dark:bg-[#121212] flex flex-col ${
+          isOpen ? "translate-y-0" : "translate-y-full pointer-events-none"
+        }`}
       >
-        <NowPlayingView
-          currentTrack={currentTrack}
-          isPlaying={isPlaying}
-          isOverlaySettled={overlaySettled}
-          onTogglePlay={onTogglePlay}
-          onNextTrack={onNextTrack}
-          onPrevTrack={onPrevTrack}
-          playMode={playMode}
-          onTogglePlayMode={onTogglePlayMode}
-          onBack={onBack}
-          isOpen={isOpen}
-          token={token}
-          isShellLocked={isShellLocked}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={onToggleFullscreen}
-          onOpenPlayerMenu={onOpenPlayerMenu}
-          onOpenVideoMenuAt={onOpenVideoMenuAt}
-          chromeVisible={chromeVisible}
-          onRevealChrome={onRevealChrome}
-          chromeHoverHandlers={chromeHoverHandlers}
-          isPipActive={isPipActive}
+        <SeekLabelHostContext.Provider
+          value={{ element: labelHost, enabled: isOpen }}
+        >
+          <NowPlayingView
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            isOverlayActive={overlayActive}
+            onTogglePlay={onTogglePlay}
+            onNextTrack={onNextTrack}
+            onPrevTrack={onPrevTrack}
+            playMode={playMode}
+            onTogglePlayMode={onTogglePlayMode}
+            onBack={onBack}
+            isOpen={isOpen}
+            token={token}
+            isShellLocked={isShellLocked}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={onToggleFullscreen}
+            onOpenPlayerMenu={onOpenPlayerMenu}
+            onOpenVideoMenuAt={onOpenVideoMenuAt}
+            chromeVisible={chromeVisible}
+            onRevealChrome={onRevealChrome}
+            chromeHoverHandlers={chromeHoverHandlers}
+            isPipActive={isPipActive}
+          />
+        </SeekLabelHostContext.Provider>
+      </div>
+      {overlayActive && (
+        // Opaque fixed backdrop behind the sliding panel: while the host is
+        // visible App.css blanks the shell and html/body, so the uncovered
+        // strip would otherwise be transparent. The evenodd hole follows the
+        // video rect (viewport coords, updated per frame by VideoSurface) and
+        // pointer-events-none keeps it out of input. Per-frame tracking is best
+        // effort, not frame-exact with the DComp visual.
+        <div
+          aria-hidden="true"
+          data-testid="drplay-slide-backdrop"
+          className="fixed inset-0 z-[9998] pointer-events-none"
+          style={{
+            backgroundColor: "var(--player-bg-solid)",
+            clipPath: BACKDROP_HOLE_CLIP_PATH,
+          }}
         />
-      </SeekLabelHostContext.Provider>
-    </div>
+      )}
+    </>
   );
 }

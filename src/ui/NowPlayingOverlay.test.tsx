@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NowPlayingOverlay } from "./NowPlayingOverlay";
+import {
+  NowPlayingOverlay,
+  OVERLAY_CLOSE_HIDE_FALLBACK_MS,
+} from "./NowPlayingOverlay";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -302,17 +305,17 @@ describe("overlay -> VideoSurface rect sync bridge", () => {
   });
 });
 
-describe("overlay gates the native video host on the slide settling", () => {
-  function hostSettled(): unknown {
-    return viewMocks.props.value?.["isOverlaySettled"];
+describe("overlay host lifetime spans the open and close slides", () => {
+  function hostActive(): unknown {
+    return viewMocks.props.value?.["isOverlayActive"];
   }
 
-  it("opening: unreleased during the slide, released only when it finishes", () => {
+  it("opening: active immediately and still active after the open slide", () => {
     const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
-    expect(hostSettled()).toBe(false);
+    expect(hostActive()).toBe(false);
 
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
-    expect(hostSettled()).toBe(false);
+    expect(hostActive()).toBe(true);
 
     const animation = animations[0];
     if (!animation) throw new Error("no animation");
@@ -320,15 +323,15 @@ describe("overlay gates the native video host on the slide settling", () => {
       animation.onfinish?.();
     });
 
-    expect(hostSettled()).toBe(true);
+    expect(hostActive()).toBe(true);
   });
 
-  it("closing hides immediately and stays hidden after the close slide", () => {
+  it("closing: stays active through the 280ms close slide, hides at its end", () => {
     const { rerender } = render(<NowPlayingOverlay {...baseProps()} isOpen />);
-    expect(hostSettled()).toBe(true);
+    expect(hostActive()).toBe(true);
 
     rerender(<NowPlayingOverlay {...baseProps()} />);
-    expect(hostSettled()).toBe(false);
+    expect(hostActive()).toBe(true);
 
     const animation = animations[animations.length - 1];
     if (!animation) throw new Error("no animation");
@@ -336,29 +339,141 @@ describe("overlay gates the native video host on the slide settling", () => {
       animation.onfinish?.();
     });
 
-    expect(hostSettled()).toBe(false);
+    expect(hostActive()).toBe(false);
   });
 
-  it("rapid open -> close: the cancelled open animation cannot release the host", () => {
+  it("rapid open -> close -> open: reopening cancels the close hide and stays active", () => {
     const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
-    const openAnimation = animations[0];
-    if (!openAnimation) throw new Error("no animation");
     rerender(<NowPlayingOverlay {...baseProps()} />);
+    const closeAnimation = animations[animations.length - 1];
+    if (!closeAnimation) throw new Error("no close animation");
 
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(hostActive()).toBe(true);
+    expect(closeAnimation.cancel).toHaveBeenCalled();
+
+    // A stale close finish callback must not hide the newly opened video.
     act(() => {
-      openAnimation.onfinish?.();
+      closeAnimation.onfinish?.();
     });
-
-    expect(hostSettled()).toBe(false);
+    expect(hostActive()).toBe(true);
   });
 
-  it("reduced motion: there is no slide to wait for, so the host is released at once", () => {
+  it("reduced motion: closing hides immediately (no slide to wait for)", () => {
     vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
     rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(hostActive()).toBe(true);
 
-    expect(hostSettled()).toBe(true);
+    rerender(<NowPlayingOverlay {...baseProps()} />);
+    expect(hostActive()).toBe(false);
+  });
+
+  it("no WAAPI: closing hides immediately", () => {
+    delete (Element.prototype as { animate?: unknown }).animate;
+    const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(hostActive()).toBe(true);
+
+    rerender(<NowPlayingOverlay {...baseProps()} />);
+    expect(hostActive()).toBe(false);
+  });
+
+  it("bounded fallback: a lost close finish still hides after duration + margin", () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
+      rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+      rerender(<NowPlayingOverlay {...baseProps()} />);
+      expect(hostActive()).toBe(true);
+
+      act(() => {
+        vi.advanceTimersByTime(OVERLAY_CLOSE_HIDE_FALLBACK_MS - 1);
+      });
+      expect(hostActive()).toBe(true);
+
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(hostActive()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reopening cancels the pending close fallback timer", () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = render(<NowPlayingOverlay {...baseProps()} />);
+      rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+      rerender(<NowPlayingOverlay {...baseProps()} />);
+      rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+
+      act(() => {
+        vi.advanceTimersByTime(OVERLAY_CLOSE_HIDE_FALLBACK_MS * 3);
+      });
+      expect(hostActive()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("overlay fixed backdrop behind the sliding panel", () => {
+  function backdrop(container: HTMLElement): HTMLElement | null {
+    return container.querySelector<HTMLElement>(
+      "[data-testid='drplay-slide-backdrop']",
+    );
+  }
+
+  it("absent while closed, present while open and through the close slide, removed at the end", () => {
+    const { container, rerender } = render(
+      <NowPlayingOverlay {...baseProps()} />,
+    );
+    expect(backdrop(container)).toBeNull();
+
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    const layer = backdrop(container);
+    expect(layer).not.toBeNull();
+    expect(layer?.className).toContain("fixed");
+    expect(layer?.className).toContain("inset-0");
+    expect(layer?.className).toContain("pointer-events-none");
+    expect(layer?.className).toContain("z-[9998]");
+    // Non-translating: the shell moves, the backdrop does not.
+    expect(layer?.className).not.toContain("translate-y-");
+    expect(layer?.getAttribute("aria-hidden")).toBe("true");
+
+    // Same opaque player background token used by the stage layer.
+    expect(layer?.style.backgroundColor).toBe("var(--player-bg-solid)");
+    const clip = layer?.style.clipPath ?? "";
+    expect(clip).toContain("polygon(evenodd");
+    expect(clip).toContain("var(--drplay-backdrop-hole-l, 0px)");
+    expect(clip).toContain("var(--drplay-backdrop-hole-t, 0px)");
+    expect(clip).toContain("var(--drplay-backdrop-hole-r, 0px)");
+    expect(clip).toContain("var(--drplay-backdrop-hole-b, 0px)");
+
+    rerender(<NowPlayingOverlay {...baseProps()} />);
+    expect(backdrop(container)).not.toBeNull();
+
+    const animation = animations[animations.length - 1];
+    if (!animation) throw new Error("no close animation");
+    act(() => {
+      animation.onfinish?.();
+    });
+    expect(backdrop(container)).toBeNull();
+  });
+
+  it("reduced motion close removes the backdrop immediately", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    const { container, rerender } = render(
+      <NowPlayingOverlay {...baseProps()} />,
+    );
+    rerender(<NowPlayingOverlay {...baseProps()} isOpen />);
+    expect(backdrop(container)).not.toBeNull();
+
+    rerender(<NowPlayingOverlay {...baseProps()} />);
+    expect(backdrop(container)).toBeNull();
   });
 });
 

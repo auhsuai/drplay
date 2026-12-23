@@ -14,6 +14,7 @@ import type { MenuSection } from "../../player/menuModel";
 import type { VideoMenuAnchor } from "../../player/useVideoMenu";
 import type { ChromeHoverHandlers } from "../../player/useFullscreenChrome";
 import type { NowPlayingViewModel } from "./useNowPlayingViewModel";
+import { STAGE_HOLE_CLIP_PATH } from "./components/videoHostHole";
 
 /**
  * S4: clips the player background layer to everything EXCEPT the native host
@@ -24,12 +25,6 @@ import type { NowPlayingViewModel } from "./useNowPlayingViewModel";
  * Baseline CSS (MDN: available across browsers since January 2020) and
  * WebView2 is Chromium.
  */
-const HOST_HOLE_CLIP_PATH =
-  "polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, " +
-  "var(--drplay-hole-l, 0px) var(--drplay-hole-t, 0px), " +
-  "var(--drplay-hole-r, 0px) var(--drplay-hole-t, 0px), " +
-  "var(--drplay-hole-r, 0px) var(--drplay-hole-b, 0px), " +
-  "var(--drplay-hole-l, 0px) var(--drplay-hole-b, 0px))";
 
 /** Playback data the stage paints but does not own. */
 export interface NowPlayingStagePlayback {
@@ -129,7 +124,7 @@ export function NowPlayingStage({
           className="absolute inset-0 z-0 pointer-events-none"
           style={
             videoReady
-              ? { ...backgroundStyle, clipPath: HOST_HOLE_CLIP_PATH }
+              ? { ...backgroundStyle, clipPath: STAGE_HOLE_CLIP_PATH }
               : backgroundStyle
           }
         />

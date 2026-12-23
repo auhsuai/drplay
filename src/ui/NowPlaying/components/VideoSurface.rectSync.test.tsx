@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { mediaQueries, setDevicePixelRatio, rectCalls, visibleCalls, flushFrame, transitionEvent, __state } from "./videoSurfaceTestUtils";
+import {
+  mediaQueries,
+  setDevicePixelRatio,
+  rectCalls,
+  visibleCalls,
+  flushFrame,
+  transitionEvent,
+  __state,
+} from "./videoSurfaceTestUtils";
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { VideoSurface } from "./VideoSurface";
@@ -176,6 +184,59 @@ describe("VideoSurface rect sync (CSS px -> physical px)", () => {
     expect(rectCalls()).toHaveLength(1);
   });
 
+  it("keeps transition listeners mounted while hidden and removes them on unmount", () => {
+    const addSpy = vi.spyOn(window, "addEventListener");
+    const removeSpy = vi.spyOn(window, "removeEventListener");
+    const count = (spy: typeof addSpy, type: string): number =>
+      spy.mock.calls.filter((call) => call[0] === type).length;
+
+    const { rerender, unmount } = render(<VideoSurface active={false} />);
+    expect(count(addSpy, "transitionrun")).toBe(1);
+    expect(count(addSpy, "transitionend")).toBe(1);
+
+    // Activating must not tear down and re-register (the open slide's
+    // insertion-effect transitionrun would race a re-registration).
+    rerender(<VideoSurface active />);
+    expect(count(addSpy, "transitionrun")).toBe(1);
+    expect(count(removeSpy, "transitionrun")).toBe(0);
+
+    unmount();
+    expect(count(removeSpy, "transitionrun")).toBe(1);
+    expect(count(removeSpy, "transitionend")).toBe(1);
+  });
+
+  it("tracks the open slide when transitionrun fires before the active effect (insertion-effect order)", async () => {
+    const { rerender } = render(<VideoSurface active={false} />);
+    const afterMount = rectCalls().length;
+
+    // Overlay useInsertionEffect dispatches transitionrun during the commit
+    // that flips active to true, before VideoSurface's passive effect runs.
+    act(() => {
+      window.dispatchEvent(transitionEvent("transitionrun", "translate"));
+    });
+    rerender(<VideoSurface active />);
+
+    __state.cssRect = { left: 100, top: 400, width: 800, height: 450 };
+    await flushFrame();
+    expect(rectCalls()[rectCalls().length - 1]).toEqual({
+      x: 150,
+      y: 600,
+      w: 1200,
+      h: 675,
+    });
+
+    // The loop keeps following the moving box frame by frame.
+    __state.cssRect = { left: 100, top: 600, width: 800, height: 450 };
+    await flushFrame();
+    expect(rectCalls()[rectCalls().length - 1]).toEqual({
+      x: 150,
+      y: 900,
+      w: 1200,
+      h: 675,
+    });
+    expect(rectCalls().length).toBeGreaterThan(afterMount + 1);
+  });
+
   it("unmount stops observing and cancels nothing already sent", () => {
     const { unmount } = render(<VideoSurface active />);
     const sent = rectCalls().length;
@@ -187,7 +248,6 @@ describe("VideoSurface rect sync (CSS px -> physical px)", () => {
     expect(rectCalls()).toHaveLength(sent);
   });
 });
-
 
 // ---------------------------------------------------------------------------
 // The settled rect (F1 regression). The tracker that follows a `translate`
@@ -345,7 +405,6 @@ describe("VideoSurface transition tracker: the settled rect always wins", () => 
   });
 });
 
-
 describe("VideoSurface visibility", () => {
   it("unmount hides the native host exactly once (an audio track swaps the surface out)", () => {
     const { unmount } = render(<VideoSurface active />);
@@ -370,7 +429,6 @@ describe("VideoSurface visibility", () => {
     expect(visibleCalls()).toEqual([true]);
   });
 });
-
 
 describe("VideoSurface markup contract", () => {
   it("is a plain measuring box, never a <video> element", () => {

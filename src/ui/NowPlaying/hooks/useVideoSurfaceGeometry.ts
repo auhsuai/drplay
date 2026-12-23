@@ -37,6 +37,7 @@ export function useVideoSurfaceGeometry(
   { owner, active }: UseVideoSurfaceGeometryOptions,
 ): VideoSurfaceGeometry {
   const lastSentRef = useRef<PhysicalRect | null>(null);
+  const activeRef = useRef(active);
   // One rAF is in flight at most; every trigger coalesces into it, so a
   // maximize drag or a cascade of resize events can never turn into a stream
   // of IPC calls. rAF (not a debounce) because the value we need is a LAYOUT
@@ -130,26 +131,25 @@ export function useVideoSurfaceGeometry(
     };
   }, [boxRef, scheduleRect, sendRect]);
 
-  // Transform-based movement — the Now Playing overlay slides with
-  // `translate-y` — changes the box's POSITION without changing its size, so
+  // Transform-based movement — the Now Playing overlay slides with WAAPI
+  // `translate` — changes the box's POSITION without changing its size, so
   // none of the triggers above fire: ResizeObserver reports layout size (not
   // transforms), no `resize`, no DPR change. Without this the host would keep
   // the rect from before the slide until some unrelated event.
   //
-  // GATED ON `active`: while the host is hidden nothing is presented, the CSS
-  // hole is not cut, and every frame of a collapse transition would cost two
-  // forced layout reads, four root custom-property writes and an IPC for a
-  // rect nobody consumes. Re-arming on `active` sends the current rect once on
-  // the way back in, which covers a box that moved while hidden (and is a
-  // no-op when it did not, because of the dedupe above).
+  // The listeners stay registered for the WHOLE surface mount, not only while
+  // `active`: the overlay's WAAPI `transitionrun` is dispatched from
+  // `useInsertionEffect` (before this component's passive effects run), so a
+  // listener registered only when `active` flips would miss the open slide's
+  // start. The loop itself is gated on `active` (which follows the overlay's
+  // host lifetime through open AND close slides): a transition while the host
+  // is genuinely hidden costs no layout read and no IPC.
   useEffect(() => {
-    if (!active) return;
-    sendRect();
-
     let rafId: number | null = null;
     let deadline = 0;
     const track = (): void => {
       rafId = null;
+      if (!activeRef.current) return;
       sendRect();
       if (performance.now() >= deadline) {
         rafId = window.requestAnimationFrame(settle);
@@ -174,6 +174,7 @@ export function useVideoSurfaceGeometry(
     // the meantime.
     const settle = (): void => {
       rafId = null;
+      if (!activeRef.current) return;
       sendRect();
       if (performance.now() < deadline) {
         rafId = window.requestAnimationFrame(track);
@@ -191,6 +192,10 @@ export function useVideoSurfaceGeometry(
       if (!isMovement(e)) return;
       deadline = performance.now() + TRANSITION_TRACK_CAP_MS;
       if (rafId !== null) return;
+      // Arm even if `activeRef` is still false: on the open commit the
+      // overlay's insertion-effect `transitionrun` arrives before this
+      // component's passive effect flips the ref. `track` re-checks the ref
+      // before doing any work, so a genuinely hidden surface stops there.
       rafId = window.requestAnimationFrame(track);
     };
     const onTransitionEnd = (e: TransitionEvent): void => {
@@ -217,6 +222,15 @@ export function useVideoSurfaceGeometry(
         rafId = null;
       }
     };
+  }, [sendRect]);
+
+  // Follow `active`: publish the current rect once on the way back in (it may
+  // have moved while hidden; dedupe above makes an unmoved box a no-op) and
+  // let the mounted tracker above gate its per-frame work on the ref.
+  useEffect(() => {
+    activeRef.current = active;
+    if (!active) return;
+    sendRect();
   }, [active, sendRect]);
 
   return { resendRect };

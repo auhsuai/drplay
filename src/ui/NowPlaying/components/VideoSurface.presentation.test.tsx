@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { rectCalls, visibleCalls, flushFrame, transitionEvent, __hoisted, __state } from "./videoSurfaceTestUtils";
+import {
+  rectCalls,
+  visibleCalls,
+  flushFrame,
+  transitionEvent,
+  __hoisted,
+  __state,
+} from "./videoSurfaceTestUtils";
 import { act, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { VideoSurface } from "./VideoSurface";
@@ -178,7 +185,6 @@ describe("VideoSurface loading affordance", () => {
   });
 });
 
-
 // ---------------------------------------------------------------------------
 // Fullscreen (TASK 1). Fullscreen is a REFINEMENT of the Now Playing overlay:
 // the same surface, the same controls, only bigger. It must swap the sizing
@@ -243,7 +249,6 @@ describe("VideoSurface fullscreen sizing", () => {
   });
 });
 
-
 // ---------------------------------------------------------------------------
 // Fill mode (D3). Inside the media-player layout the surface is the flexible
 // row's only child: it fills the box the parent already owns instead of the
@@ -293,7 +298,6 @@ describe("VideoSurface fill mode (media-player layout)", () => {
     expect(cls).toContain("rounded-2xl");
   });
 });
-
 
 // ---------------------------------------------------------------------------
 // S4 (libmpv composition plumbing): while the native host is visible the
@@ -356,6 +360,59 @@ describe("S4 host transparency plumbing", () => {
     expect(holeStyle().getPropertyValue("--drplay-hole-t")).toBe("150px");
     expect(holeStyle().getPropertyValue("--drplay-hole-r")).toBe("850px");
     expect(holeStyle().getPropertyValue("--drplay-hole-b")).toBe("600px");
+    // ... and the viewport-relative rect for the fixed overlay backdrop:
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-l")).toBe(
+      "100px",
+    );
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-t")).toBe(
+      "250px",
+    );
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-r")).toBe(
+      "900px",
+    );
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-b")).toBe(
+      "700px",
+    );
+  });
+
+  it("a zero-size rect publishes a zero-area backdrop hole (no hole)", () => {
+    stubRectsWithMainOrigin();
+    __state.cssRect = { left: 0, top: 0, width: 0, height: 0 };
+    render(
+      <main>
+        <VideoSurface active />
+      </main>,
+    );
+
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-l")).toBe(
+      "0px",
+    );
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-t")).toBe(
+      "0px",
+    );
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-r")).toBe(
+      "0px",
+    );
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-b")).toBe(
+      "0px",
+    );
+  });
+
+  it("unmount clears both hole rects (no stale backdrop hole after the surface)", () => {
+    stubRectsWithMainOrigin();
+    const { unmount } = render(
+      <main>
+        <VideoSurface active />
+      </main>,
+    );
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-l")).toBe(
+      "100px",
+    );
+
+    unmount();
+
+    expect(holeStyle().getPropertyValue("--drplay-hole-l")).toBe("");
+    expect(holeStyle().getPropertyValue("--drplay-backdrop-hole-l")).toBe("");
   });
 
   it("a moved box re-publishes the hole on the next frame read", async () => {
@@ -391,7 +448,6 @@ describe("S4 host transparency plumbing", () => {
     expect(box()?.className).not.toContain("bg-gradient-to-br");
   });
 });
-
 
 // ---------------------------------------------------------------------------
 // Visual polish. Two things the surface has to get right around the host:
@@ -433,11 +489,11 @@ describe("VideoSurface black backdrop and transition gating", () => {
   });
 
   it("a hidden host AFTER a frame was presented paints nothing — no placeholder tint over a playing video", () => {
-    // While the overlay slides open/closed the host is deliberately hidden
-    // until the slide settles (S4e). The surface still has a presented frame;
-    // painting the blue/green placeholder gradient over the video rect would
-    // show a coloured rectangle instead of the player background for the
-    // whole transition.
+    // The overlay is closed / inactive; the close slide itself keeps the host
+    // active, so this is the final hidden state. The surface still has a
+    // presented frame; painting the blue/green placeholder gradient over the
+    // video rect would show a coloured rectangle instead of the player
+    // background.
     const { container } = render(<VideoSurface active={false} hasFirstFrame />);
     expect(box(container).className).not.toContain("bg-gradient-to-br");
     expect(box(container).className).not.toContain("bg-black");
