@@ -362,3 +362,22 @@ painted green through the UI DComp tree. Logs live outside the repo (temp dir).
   consolidate before removing the old target path.
 - The vendored files add code that must be kept in sync during Tauri upgrades; verify
   `[patch.crates-io]` still unifies with `tauri`'s own runtime instance.
+
+## Window z-order / topmost note (emergency incident)
+
+`IDCompositionDesktopDevice::CreateTargetForHwnd(hwnd, topmost = true)` only selects
+the composition layer relative to the window's child windows (the other layer sits
+below children); it does **not** set `WS_EX_TOPMOST` on the top-level window. Verified
+on a fresh composition-hosted dev launch (`composition_host.rs:301` uses
+`topmost=true`): `GWL_EXSTYLE=0x00040110`, `WS_EX_TOPMOST=false`, and foreground
+switching DrPlay -> another window -> DrPlay works (DrPlay stays in normal z-order
+below other applications).
+
+The always-on-top report came from external smoke tooling: the S5 `s5tool.exe`
+helpers `restore`/`forcefg` called `SetWindowPos(hwnd, HWND_TOPMOST, ...)` to bring
+the app forward, which sets `WS_EX_TOPMOST` on the live window and makes it stay above
+all other applications until the process restarts. Smoke helpers must use
+`SetForegroundWindow` / `BringWindowToTop` / `ShowWindow(SW_RESTORE)` (and
+`HWND_NOTOPMOST` only to clear a stale flag), never `HWND_TOPMOST`. The local helper
+was patched to `HWND_NOTOPMOST`; the app itself has no `HWND_TOPMOST` /
+`set_always_on_top` call and `tauri.conf.json` does not set `alwaysOnTop`.
