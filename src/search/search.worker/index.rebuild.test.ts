@@ -7,6 +7,7 @@ import {
 } from "./index";
 import type { MetadataCacheRow } from "../../db/db";
 import type { CachedMetadata } from "../../utils/metadata";
+import { CACHE_VERSION } from "../../utils/metadata/constants";
 import {
   defaultContext,
   makeFile,
@@ -19,8 +20,6 @@ import {
 // is pure-ish with injectable deps (db/build/query/post), so no real Worker and
 // no fake-indexeddb are needed — mirrors proSync.worker.test.ts.
 // Module-level rebuild state is reset per test via resetSearchWorkerState().
-
-const META_VERSION = 2;
 
 // Every query frame must carry a scope (fail-closed wire, FIX 1/B2).
 function makeRealMeta(title: string, artist: string): CachedMetadata {
@@ -36,7 +35,7 @@ function makeRealMeta(title: string, artist: string): CachedMetadata {
 }
 
 function makeMetaRow(key: string, data: CachedMetadata): MetadataCacheRow {
-  return { key, entry: { version: META_VERSION, data, ts: 0 } };
+  return { key, entry: { version: CACHE_VERSION, data, ts: 0 } };
 }
 
 // Drains the promise chain of one rebuild attempt (toArray -> build ->
