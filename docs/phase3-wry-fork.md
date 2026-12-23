@@ -1,6 +1,6 @@
 # Phase 3 — vendored wry fork and tauri-runtime-wry hook
 
-Status: S1 (minimal DirectComposition host for the main WebView2).
+Status: S3 (composition host + video visual + drag-drop for the main WebView2).
 Sources: spike worktree `D:\drplay-phase3-spike` (branch `spike/phase3-webview2-visual`, commit `9dabeef4`), upstream wry 0.57.0 (crates.io), upstream Tauri PR #1762.
 
 ## What is vendored
@@ -10,7 +10,7 @@ in `src-tauri/Cargo.toml`:
 
 | Crate | Version | Upstream base | Local changes |
 |---|---|---|---|
-| `wry` | 0.57.0 | crates.io 0.57.0 + PR #1762 | none beyond PR #1762 |
+| `wry` | 0.57.0 | crates.io 0.57.0 + PR #1762 | composition drag-drop target (S3) on top of PR #1762 |
 | `tauri-runtime-wry` | 2.12.2 | crates.io 2.12.2 | composition-visual provider hook |
 
 Copied from the spike with `target/`, `Cargo.lock`, `.cargo-ok`, `Cargo.toml.orig` excluded
@@ -36,15 +36,20 @@ content). No comment cleanup was needed.
     cursor (`WM_SETCURSOR`), mouse forwarding (`SendMouseInput`, capture/leave/wheel/
     X-buttons), touch/pen forwarding (`SendPointerInput`), and teardown on
     `WM_DESTROY`/`COMPOSITION_DESTROY_MESSAGE`.
-  - Not yet ported: drag-and-drop for composition-hosted webviews (no drop target /
-    `AllowExternalDrop` plumbing in this PR).
-- `src/lib.rs`: re-exports `register_composition_visual_target`; adds
-  `WebViewBuilderExtWindows::with_composition_visual_target(IUnknown)` and the
-  `composition_visual_target` platform attribute.
+  - S3 drag-drop (see below): `CompositionDropTarget` OLE `IDropTarget` registered on
+    the host HWND; `AllowExternalDrop(true)`; forwards all four callbacks to
+    `ICoreWebView2CompositionController3` and bridges file drops to the wry/Tauri
+    drag-drop handler; `RevokeDragDrop` on host teardown.
+- `src/lib.rs`: re-exports `register_composition_visual_target` and
+  `set_composition_visual_offset`; adds `WebViewBuilderExtWindows::with_composition_visual_target(IUnknown)`
+  and the `composition_visual_target` platform attribute.
 - `src/webview2/mod.rs`: consumes the registry/builder target; `hwnd = parent` (no
   container child window); creates the composition controller; attaches the host
-  subclass; skips host `SetWindowPos`/`ShowWindow` in composition mode; rejects
-  `reparent` with `UnsupportedWindowHandle`; `Drop` detaches the host subclass.
+  subclass; routes the drag-drop handler to composition mode instead of the windowed
+  `DragDropController`; skips host `SetWindowPos`/`ShowWindow` in composition mode;
+  rejects `reparent` with `UnsupportedWindowHandle`; `Drop` detaches the host subclass.
+- `src/webview2/drag_drop.rs`: only visibility change — `DragDropTarget::iterate_filenames`
+  is `pub(crate)` so the composition target reuses the same CF_HDROP extraction.
 - `Cargo.toml`: enables `Win32_UI_Input_Pointer`.
 
 ### Local tauri-runtime-wry delta
@@ -133,6 +138,68 @@ content). No comment cleanup was needed.
   pixel through a transparent WebView2 hole under a green DOM bar, clean exit
   while playing).
 
+## S3 app integration (composition drag-drop)
+
+- App drop usage: `src/ui/components/UploadDropZone.tsx:27-29,419` listens only to
+  Tauri 2 `getCurrentWebview().onDragDropEvent` (payload types `enter`/`over`/`drop`/
+  `leave`, per-file paths and physical position). There is no HTML5 DOM `drop`
+  listener in the app. So composition drop must (a) still enable WebView2 DOM drop
+  forwarding per the WebView2 contract and (b) bridge file drops to the existing wry
+  `DragDropEvent` handler that Tauri turns into those events.
+- `webview2/mod.rs`: when `is_composition`, the `attributes.drag_drop_handler` is
+  passed to `composition::attach_host_subclass`; the windowed branch keeps its old
+  `SetAllowExternalDrop(false)` + `DragDropController` unchanged (PiP and
+  `DRPLAY_WEBVIEW_HOST=windowed` keep the windowed path).
+- `composition::attach_host_subclass`: casts `ICoreWebView2Controller4` and calls
+  `SetAllowExternalDrop(true)`; casts `ICoreWebView2CompositionController3`; builds
+  `CompositionDropTarget` (host HWND, controller, comp3, optional wry handler as
+  `Rc<dyn Fn(DragDropEvent) -> bool>`). Before `RegisterDragDrop(parent, &target)` it
+  calls `RevokeDragDrop(parent)`: **tao 0.37 registers its own `FileDropHandler` on
+  every top-level window by default** (tao `platform_impl/windows/window.rs:1152-1181`),
+  so the host HWND already has a target (`DRAGDROP_E_ALREADYREGISTERED`). Replacing it
+  mirrors how the windowed path replaces WebView2's own target on its child HWND.
+  `RegisterDragDrop` failures are logged and do not fail webview creation.
+- OLE apartment: tao calls `OleInitialize(None)` while creating the window on the UI
+  thread (same thread that creates the webview and runs `RegisterDragDrop`);
+  wry's `CoInitializeEx(STA)` is a no-op when already initialized. Register failure
+  `E_OUTOFMEMORY` (the symptom of COM without OLE) would be logged by
+  `log_drop_error`; live smoke on the real app showed no such error.
+- `CompositionDropTarget` (in `composition.rs`) maps every OLE screen point:
+  `ScreenToClient(host)` -> subtract `ICoreWebView2Controller::Bounds()` origin
+  (physical px) -> subtract DComp visual offset in DIP (`* GetDpiForWindow/96`,
+  rounding; invalid DPI falls back to 1.0, non-finite offset to 0). The pure helper
+  `map_host_point_to_webview` has unit tests covering identity, bounds origin,
+  slide offset at 100%/125% DPI, and invalid inputs.
+- Forwards `DragEnter`/`DragOver`/`DragLeave`/`Drop` to
+  `ICoreWebView2CompositionController3` on the UI thread with WebView2 client
+  points. When a wry handler is present, file drops are also extracted from
+  `CF_HDROP` (shared `DragDropTarget::iterate_filenames`) and delivered as
+  `DragDropEvent::{Enter,Over,Leave,Drop}` with the same webview-relative physical
+  position, setting `DROPEFFECT_COPY` for files (like the windowed path). Non-file
+  drags still go to the DOM only. `DragOver`/`Leave`/`Drop` reset the enter state.
+- `S4` hook: `set_composition_visual_offset(hwnd, x_dip, y_dip)` (re-exported from
+  wry) records the DIP offset the app applies to the composition visual (e.g. slide
+  up -140 DIP). Default is `(0, 0)` and it is cleared on host teardown; S4 must call it
+  whenever the slide offset changes so drop coordinates stay aligned with mouse input.
+- Cleanup: the target (and handler) lives in `CompositionHost`; on
+  `WM_DESTROY`/`COMPOSITION_DESTROY_MESSAGE` the subclass calls `RevokeDragDrop(host)`
+  once (ignoring `DRAGDROP_E_INVALIDHWND`), clears the visual offset entry, removes
+  the cursor handler and drops the box (releasing comp3/controller references).
+  `dwrefdata` null-out prevents double-free/double-revoke on a later
+  `detach_host_subclass`; the `IDropTarget` reference is released after revoke.
+- Not implemented: `IDropTargetHelper` (drag image / OS copy ghost over the target);
+  drag source feedback falls back to the default cursor, same as the windowed wry
+  path (wry issue #904). All HRESULT failures are classified with operation name and
+  HRESULT code via `log_drop_error` (tracing warn, plus debug eprintln when the
+  `tracing` feature is off); no errors are swallowed silently.
+- Verified live on the debug app in composition mode with the spike OLE drag source:
+  real file drop delivered `tauri://drag-enter/over/drop` to the page (with
+  `onDragDropEvent`-compatible Webview target) and DOM `dragenter/dragover/drop` when
+  the page listened (with `files`), source effect `DROPEFFECT_COPY`; with DOM listeners
+  removed (real app shape) Tauri `drop` still arrives and the page does not navigate;
+  windowed fallback still delivers Tauri `drop` with DOM drop disabled; clean exit
+  produced no drop warnings. That run was at 100% DPI (96 DPI, single monitor).
+
 ## Runtime findings relevant to S2 (thread ownership)
 
 Verified with a standalone Windows check (real D3D11/DXGI + DComp + WebView2):
@@ -188,8 +255,13 @@ painted green through the UI DComp tree. Logs live outside the repo (temp dir).
    `window.hwnd()` type, update the hook and re-run the standalone runtime check
    (COM agility / raw-pointer strategy, cross-device tree, SetRootVisualTarget).
 6. Run `cargo test --manifest-path src-tauri/Cargo.toml composition_host`,
+   `cargo test --manifest-path src-tauri/vendor/wry/Cargo.toml --lib`,
    `cargo check --manifest-path src-tauri/Cargo.toml`, and an app smoke test in both
-   composition (default) and `DRPLAY_WEBVIEW_HOST=windowed` modes.
+   composition (default) and `DRPLAY_WEBVIEW_HOST=windowed` modes, including a real OLE
+   file drop (composition: Tauri `tauri://drag-*` events + DOM drop; windowed: Tauri
+   events only). When upgrading wry, keep `composition.rs`'s `CompositionDropTarget`,
+   `set_composition_visual_offset`, the `drag_drop.rs` visibility hook and the
+   `mod.rs` composition-vs-windowed drag-drop routing.
 
 ## Feature flags / platform gating
 
@@ -205,9 +277,15 @@ painted green through the UI DComp tree. Logs live outside the repo (temp dir).
 
 - Upstream drift: PR #1762 is not merged in wry 0.57.0; every wry upgrade needs rebase
   and re-verification. `tauri-runtime-wry` is a private, unstable runtime crate.
-- Drag-and-drop is not yet supported for composition-hosted webviews; the app's existing
-  drag/drop paths must stay working on windowed fallback and need a port before relying
-  on them in composition mode.
+- Composition drag-drop (S3) depends on tao's default top-level `FileDropHandler` being
+  revoked before wry registers its own target; if a future tao/Tauri stops calling
+  `OleInitialize` on the UI thread or registers on a different HWND, `RegisterDragDrop`
+  will fail (logged, drop silently unavailable) — re-verify the live drop smoke on
+  upgrades. `IDropTargetHelper` is not implemented, so the Windows drag image can be
+  missing while over the composition-hosted target (same limitation as windowed wry).
+- S4 slide animation must call `set_composition_visual_offset(hwnd, x_dip, y_dip)` when
+  the composition visual moves; otherwise DOM drop coordinates and highlight hit-tests
+  will be offset from the cursor.
 - `reparent` is unsupported in composition mode; PiP stays windowed in S1.
 - Composition visual lifecycle: the app must commit after `SetRootVisualTarget`; S1
   does this in the provider post-create callback. A failed commit is logged as an error

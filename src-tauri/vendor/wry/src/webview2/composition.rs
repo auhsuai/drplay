@@ -15,6 +15,8 @@
 use std::{
   cell::{Cell, RefCell},
   collections::HashMap,
+  path::PathBuf,
+  rc::Rc,
   sync::mpsc,
 };
 
@@ -23,18 +25,30 @@ use webview2_com::{
   Microsoft::Web::WebView2::Win32::*,
 };
 use windows::{
-  core::{IUnknown, Interface, HSTRING, PCWSTR},
+  core::{implement, IUnknown, Interface, HSTRING, PCWSTR},
   Win32::{
-    Foundation::{E_POINTER, E_UNEXPECTED, HWND, LPARAM, LRESULT, RECT, WPARAM},
+    Foundation::{
+      DRAGDROP_E_INVALIDHWND, E_POINTER, E_UNEXPECTED, HWND, LPARAM, LRESULT, POINT, POINTL, RECT,
+      WPARAM,
+    },
     Graphics::Gdi::ScreenToClient,
+    System::{
+      Com::IDataObject,
+      Ole::{
+        IDropTarget, IDropTarget_Impl, RegisterDragDrop, RevokeDragDrop, DROPEFFECT,
+        DROPEFFECT_COPY, DROPEFFECT_NONE,
+      },
+      SystemServices::MODIFIERKEYS_FLAGS,
+    },
     UI::{
+      HiDpi::GetDpiForWindow,
       Input::{
         KeyboardAndMouse::{
           ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
         },
         Pointer::{GetPointerPenInfo, GetPointerTouchInfo, GetPointerType, POINTER_INFO},
       },
-      Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+      Shell::{DefSubclassProc, DragFinish, RemoveWindowSubclass, SetWindowSubclass, HDROP},
       WindowsAndMessaging::{
         GetClientRect, LoadCursorW, SendMessageW, SetCursor, HCURSOR, HTCLIENT, IDC_ARROW,
         POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH, SIZE_MINIMIZED, WM_DESTROY, WM_ENTERSIZEMOVE,
@@ -48,7 +62,7 @@ use windows::{
   },
 };
 
-use crate::{Error, Result};
+use crate::{DragDropEvent, Error, Result};
 
 // Distinct from wry's PARENT_SUBCLASS_ID (WM_USER + 0x64), PARENT_DESTROY_MESSAGE
 // (+ 0x65) and MAIN_THREAD_DISPATCHER_SUBCLASS_ID (+ 0x66) so both subclass
@@ -72,6 +86,84 @@ thread_local! {
   /// also the COM STA the visual lives in.
   static PENDING_VISUAL_TARGETS: RefCell<HashMap<isize, IUnknown>> =
     RefCell::new(HashMap::new());
+
+  /// DIP offset applied to the hosted WebView2 visual by the embedder's
+  /// DirectComposition tree (default `(0, 0)`). Drop coordinates must subtract
+  /// it to land on the same DOM point as mouse input.
+  static VISUAL_OFFSETS_DIP: RefCell<HashMap<isize, (f32, f32)>> =
+    RefCell::new(HashMap::new());
+}
+
+/// Records the DIP offset the embedder applies to the webview's composition
+/// visual (e.g. a slide animation moving the whole visual). Used to map OLE
+/// drop points into WebView2 client coordinates. Call from the UI thread;
+/// reset to `(0, 0)` on host teardown.
+pub fn set_composition_visual_offset(hwnd: isize, x_dip: f32, y_dip: f32) {
+  VISUAL_OFFSETS_DIP.with(|offsets| {
+    if x_dip == 0.0 && y_dip == 0.0 {
+      offsets.borrow_mut().remove(&hwnd);
+    } else {
+      offsets.borrow_mut().insert(hwnd, (x_dip, y_dip));
+    }
+  });
+}
+
+fn visual_offset_dip(hwnd: HWND) -> (f32, f32) {
+  VISUAL_OFFSETS_DIP.with(|offsets| {
+    offsets
+      .borrow()
+      .get(&(hwnd.0 as isize))
+      .copied()
+      .unwrap_or((0.0, 0.0))
+  })
+}
+
+const DIP_BASE_DPI: u32 = 96;
+
+/// Physical pixels per DIP for `dpi`; degrades to 1.0 for invalid values.
+fn dpi_scale(dpi: u32) -> f32 {
+  if dpi == 0 {
+    1.0
+  } else {
+    dpi as f32 / DIP_BASE_DPI as f32
+  }
+}
+
+/// Maps a host-client physical pixel to WebView2 client coordinates.
+///
+/// `bounds_left`/`bounds_top` are the controller bounds origin (host-client
+/// physical pixels, 0,0 while the visual fills the host). `visual_offset_*`
+/// is the DComp visual offset in DIP; DIP->physical conversion uses the host
+/// DPI, matching how the embedder positions the visual.
+fn map_host_point_to_webview(
+  host_client_x: i32,
+  host_client_y: i32,
+  bounds_left: i32,
+  bounds_top: i32,
+  visual_offset_x_dip: f32,
+  visual_offset_y_dip: f32,
+  dpi: u32,
+) -> (i32, i32) {
+  let raw_scale = dpi_scale(dpi);
+  let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+    raw_scale
+  } else {
+    1.0
+  };
+  let offset_x = if visual_offset_x_dip.is_finite() {
+    (visual_offset_x_dip * scale).round() as i32
+  } else {
+    0
+  };
+  let offset_y = if visual_offset_y_dip.is_finite() {
+    (visual_offset_y_dip * scale).round() as i32
+  } else {
+    0
+  };
+  (
+    host_client_x - bounds_left - offset_x,
+    host_client_y - bounds_top - offset_y,
+  )
 }
 
 /// Registers `visual` (an `IDCompositionVisual`, passed as `IUnknown`) as the
@@ -117,6 +209,254 @@ struct CompositionHost {
   /// `WM_MOUSELEAVE` is delivered exactly once per hover session.
   mouse_tracking: Cell<bool>,
   cursor_changed_token: i64,
+  /// OLE drop target registered on the host window. Kept alive until
+  /// teardown, where `RevokeDragDrop` runs before the box is dropped.
+  drop_target: Option<IDropTarget>,
+}
+
+fn log_drop_message(message: &str) {
+  #[cfg(feature = "tracing")]
+  tracing::warn!("{message}");
+  #[cfg(all(debug_assertions, not(feature = "tracing")))]
+  eprintln!("{message}");
+}
+
+fn log_drop_error(operation: &str, error: &windows::core::Error) {
+  log_drop_message(&format!(
+    "wry composition drop: {operation} failed: HRESULT 0x{:08X} {error}",
+    error.code().0 as u32
+  ));
+}
+
+fn read_drop_effect(pdweffect: *mut DROPEFFECT) -> u32 {
+  if pdweffect.is_null() {
+    0
+  } else {
+    unsafe { (*pdweffect).0 }
+  }
+}
+
+fn write_drop_effect(pdweffect: *mut DROPEFFECT, effect: u32) {
+  if !pdweffect.is_null() {
+    unsafe { *pdweffect = DROPEFFECT(effect) };
+  }
+}
+
+/// OLE `IDropTarget` registered on the composition host HWND.
+///
+/// WebView2 composition hosting has no HWND, so the host must register the
+/// drop target and forward every OLE callback to
+/// `ICoreWebView2CompositionController3` with WebView2 client coordinates.
+/// When a wry drag-drop handler is installed (Tauri's `DragDropEvent`
+/// bridge), file drops are also delivered to it with host-client physical
+/// coordinates relative to the webview top-left, preserving windowed-path
+/// behavior for apps using `onDragDropEvent`.
+#[implement(IDropTarget)]
+struct CompositionDropTarget {
+  host: HWND,
+  controller: ICoreWebView2Controller,
+  comp: ICoreWebView2CompositionController3,
+  handler: Option<Rc<dyn Fn(DragDropEvent) -> bool>>,
+  cursor_effect: Cell<DROPEFFECT>,
+  enter_is_valid: Cell<bool>,
+}
+
+impl CompositionDropTarget {
+  fn map_point(&self, pt: &POINTL) -> (i32, i32) {
+    let mut client = POINT { x: pt.x, y: pt.y };
+    if !unsafe { ScreenToClient(self.host, &mut client) }.as_bool() {
+      log_drop_message("wry composition drop: ScreenToClient failed; using screen point as client");
+    }
+    let mut bounds = RECT::default();
+    if let Err(e) = unsafe { self.controller.Bounds(&mut bounds) } {
+      log_drop_error("ICoreWebView2Controller::Bounds", &e);
+    }
+    let (offset_x_dip, offset_y_dip) = visual_offset_dip(self.host);
+    let dpi = unsafe { GetDpiForWindow(self.host) };
+    map_host_point_to_webview(
+      client.x,
+      client.y,
+      bounds.left,
+      bounds.top,
+      offset_x_dip,
+      offset_y_dip,
+      dpi,
+    )
+  }
+
+  fn collect_paths(
+    &self,
+    data: windows_core::Ref<'_, IDataObject>,
+  ) -> Option<(Vec<PathBuf>, HDROP)> {
+    let mut paths = Vec::new();
+    let hdrop =
+      unsafe { super::drag_drop::DragDropTarget::iterate_filenames(data, |p| paths.push(p)) };
+    hdrop.map(|hdrop| (paths, hdrop))
+  }
+}
+
+#[allow(non_snake_case)]
+impl IDropTarget_Impl for CompositionDropTarget_Impl {
+  fn DragEnter(
+    &self,
+    pdataobj: windows_core::Ref<'_, IDataObject>,
+    grfkeystate: MODIFIERKEYS_FLAGS,
+    pt: &POINTL,
+    pdweffect: *mut DROPEFFECT,
+  ) -> windows::core::Result<()> {
+    let data = pdataobj.ok().map_err(|e| {
+      log_drop_error("IDataObject", &e);
+      e
+    })?;
+    let (wx, wy) = self.map_point(pt);
+    let mut comp_effect = read_drop_effect(pdweffect);
+    let comp_res = unsafe {
+      self.comp.DragEnter(
+        data,
+        grfkeystate.0,
+        POINT { x: wx, y: wy },
+        &mut comp_effect as *mut u32,
+      )
+    };
+    if let Err(e) = &comp_res {
+      log_drop_error("ICoreWebView2CompositionController3::DragEnter", e);
+    }
+
+    let mut effect = comp_effect;
+    if let Some(handler) = &self.handler {
+      match self.collect_paths(pdataobj) {
+        Some((paths, _hdrop)) => {
+          self.enter_is_valid.set(true);
+          self.cursor_effect.set(DROPEFFECT_COPY);
+          handler(DragDropEvent::Enter {
+            paths,
+            position: (wx, wy),
+          });
+          effect = DROPEFFECT_COPY.0;
+        }
+        None => {
+          self.enter_is_valid.set(false);
+          self.cursor_effect.set(DROPEFFECT_NONE);
+        }
+      }
+    }
+
+    write_drop_effect(pdweffect, effect);
+    if self.handler.is_some() {
+      Ok(())
+    } else {
+      comp_res
+    }
+  }
+
+  fn DragOver(
+    &self,
+    grfkeystate: MODIFIERKEYS_FLAGS,
+    pt: &POINTL,
+    pdweffect: *mut DROPEFFECT,
+  ) -> windows::core::Result<()> {
+    let (wx, wy) = self.map_point(pt);
+    let mut comp_effect = read_drop_effect(pdweffect);
+    let comp_res = unsafe {
+      self.comp.DragOver(
+        grfkeystate.0,
+        POINT { x: wx, y: wy },
+        &mut comp_effect as *mut u32,
+      )
+    };
+    if let Err(e) = &comp_res {
+      log_drop_error("ICoreWebView2CompositionController3::DragOver", e);
+    }
+
+    let mut effect = comp_effect;
+    if let Some(handler) = &self.handler {
+      if self.enter_is_valid.get() {
+        handler(DragDropEvent::Over { position: (wx, wy) });
+        effect = self.cursor_effect.get().0;
+      }
+    }
+
+    write_drop_effect(pdweffect, effect);
+    if self.handler.is_some() {
+      Ok(())
+    } else {
+      comp_res
+    }
+  }
+
+  fn DragLeave(&self) -> windows::core::Result<()> {
+    let comp_res = unsafe { self.comp.DragLeave() };
+    if let Err(e) = &comp_res {
+      log_drop_error("ICoreWebView2CompositionController3::DragLeave", e);
+    }
+
+    if let Some(handler) = &self.handler {
+      if self.enter_is_valid.get() {
+        handler(DragDropEvent::Leave);
+      }
+    }
+    self.enter_is_valid.set(false);
+    self.cursor_effect.set(DROPEFFECT_NONE);
+
+    if self.handler.is_some() {
+      Ok(())
+    } else {
+      comp_res
+    }
+  }
+
+  fn Drop(
+    &self,
+    pdataobj: windows_core::Ref<'_, IDataObject>,
+    grfkeystate: MODIFIERKEYS_FLAGS,
+    pt: &POINTL,
+    pdweffect: *mut DROPEFFECT,
+  ) -> windows::core::Result<()> {
+    let data = pdataobj.ok().map_err(|e| {
+      log_drop_error("IDataObject", &e);
+      e
+    })?;
+    let (wx, wy) = self.map_point(pt);
+    let mut comp_effect = read_drop_effect(pdweffect);
+    let comp_res = unsafe {
+      self.comp.Drop(
+        data,
+        grfkeystate.0,
+        POINT { x: wx, y: wy },
+        &mut comp_effect as *mut u32,
+      )
+    };
+    if let Err(e) = &comp_res {
+      log_drop_error("ICoreWebView2CompositionController3::Drop", e);
+    }
+
+    let mut effect = comp_effect;
+    if let Some(handler) = &self.handler {
+      if self.enter_is_valid.get() {
+        let mut paths = Vec::new();
+        let hdrop = unsafe {
+          super::drag_drop::DragDropTarget::iterate_filenames(pdataobj, |p| paths.push(p))
+        };
+        handler(DragDropEvent::Drop {
+          paths,
+          position: (wx, wy),
+        });
+        if let Some(hdrop) = hdrop {
+          unsafe { DragFinish(hdrop) };
+        }
+        effect = DROPEFFECT_COPY.0;
+      }
+    }
+    self.enter_is_valid.set(false);
+    self.cursor_effect.set(DROPEFFECT_NONE);
+
+    write_drop_effect(pdweffect, effect);
+    if self.handler.is_some() {
+      Ok(())
+    } else {
+      comp_res
+    }
+  }
 }
 
 /// Creates a WebView2 composition controller parented (for input/ownership
@@ -208,9 +548,21 @@ pub fn create_composition_controller(
 pub unsafe fn attach_host_subclass(
   parent: HWND,
   controller: &ICoreWebView2Controller,
+  drop_handler: Option<Box<dyn Fn(DragDropEvent) -> bool>>,
 ) -> Result<()> {
   let comp_controller: ICoreWebView2CompositionController =
     controller.cast().map_err(windows::core::Error::from)?;
+
+  // External drops only reach the composition controller when allowed
+  // (default true, set explicitly in case an embedder changed it).
+  match controller.cast::<ICoreWebView2Controller4>() {
+    Ok(controller4) => {
+      if let Err(e) = controller4.SetAllowExternalDrop(true) {
+        log_drop_error("ICoreWebView2Controller4::SetAllowExternalDrop(true)", &e);
+      }
+    }
+    Err(e) => log_drop_error("cast ICoreWebView2Controller4", &e),
+  }
 
   // Environment 3 is available by construction (the composition controller
   // could not have been created without it); fetch it back through the
@@ -232,6 +584,7 @@ pub unsafe fn attach_host_subclass(
     cursor: Cell::new(default_cursor),
     mouse_tracking: Cell::new(false),
     cursor_changed_token: 0,
+    drop_target: None,
   });
   let host_ptr = Box::into_raw(host);
 
@@ -271,6 +624,35 @@ pub unsafe fn attach_host_subclass(
     return Err(Error::WebView2Error(webview2_com::Error::WindowsError(
       windows::core::Error::from(E_UNEXPECTED),
     )));
+  }
+
+  // Register the OLE drop target on the host window. Failures are logged and
+  // leave the webview functional (just without composition drag/drop).
+  match controller.cast::<ICoreWebView2CompositionController3>() {
+    Ok(comp3) => {
+      let target: IDropTarget = CompositionDropTarget {
+        host: parent,
+        controller: controller.clone(),
+        comp: comp3,
+        handler: drop_handler.map(Rc::from),
+        cursor_effect: Cell::new(DROPEFFECT_NONE),
+        enter_is_valid: Cell::new(false),
+      }
+      .into();
+      // The top-level window may already have a drop target (tao registers
+      // its own FileDropHandler on every window by default). Replace it, the
+      // same way the windowed path replaces WebView2's target on its child.
+      if let Err(e) = RevokeDragDrop(parent) {
+        if e.code() != DRAGDROP_E_INVALIDHWND {
+          log_drop_error("RevokeDragDrop (existing host target)", &e);
+        }
+      }
+      match RegisterDragDrop(parent, &target) {
+        Ok(()) => (*host_ptr).drop_target = Some(target),
+        Err(e) => log_drop_error("RegisterDragDrop", &e),
+      }
+    }
+    Err(e) => log_drop_error("cast ICoreWebView2CompositionController3", &e),
   }
 
   Ok(())
@@ -374,6 +756,16 @@ unsafe extern "system" fn host_subclass_proc(
     msg if msg == WM_DESTROY || msg == COMPOSITION_DESTROY_MESSAGE => {
       if !(dwrefdata as *mut ()).is_null() {
         let host = Box::from_raw(host_ptr);
+        if host.drop_target.is_some() {
+          if let Err(e) = RevokeDragDrop(hwnd) {
+            if e.code() != DRAGDROP_E_INVALIDHWND {
+              log_drop_error("RevokeDragDrop", &e);
+            }
+          }
+        }
+        VISUAL_OFFSETS_DIP.with(|offsets| {
+          offsets.borrow_mut().remove(&(hwnd.0 as isize));
+        });
         let _ = host
           .comp_controller
           .remove_CursorChanged(host.cursor_changed_token);
@@ -600,4 +992,55 @@ fn client_rect_from_screen(hwnd: HWND, rect: &mut RECT) {
     right: bottom_right.x,
     bottom: bottom_right.y,
   };
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn drop_point_identity_when_bounds_and_offset_are_zero() {
+    assert_eq!(
+      map_host_point_to_webview(200, 300, 0, 0, 0.0, 0.0, 96),
+      (200, 300)
+    );
+  }
+
+  #[test]
+  fn drop_point_subtracts_webview_bounds_origin() {
+    assert_eq!(
+      map_host_point_to_webview(200, 300, 50, 60, 0.0, 0.0, 96),
+      (150, 240)
+    );
+  }
+
+  #[test]
+  fn drop_point_subtracts_visual_offset_in_dip_scaled_by_dpi() {
+    // Slide up by 140 DIP: a host pixel at y=300 lands on DOM y=440.
+    assert_eq!(
+      map_host_point_to_webview(200, 300, 0, 0, 0.0, -140.0, 96),
+      (200, 440)
+    );
+    // At 125% scaling the same DIP offset is 175 physical pixels.
+    assert_eq!(
+      map_host_point_to_webview(200, 300, 0, 0, 0.0, -140.0, 120),
+      (200, 475)
+    );
+    assert_eq!(
+      map_host_point_to_webview(200, 300, 10, 20, 40.0, -140.0, 120),
+      (140, 455)
+    );
+  }
+
+  #[test]
+  fn drop_point_degrades_on_invalid_dpi_or_offset() {
+    assert_eq!(
+      map_host_point_to_webview(200, 300, 0, 0, 0.0, -140.0, 0),
+      (200, 440)
+    );
+    assert_eq!(
+      map_host_point_to_webview(200, 300, 0, 0, f32::NAN, f32::INFINITY, 96),
+      (200, 300)
+    );
+  }
 }

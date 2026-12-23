@@ -94,7 +94,7 @@ impl DragDropTarget {
     }
   }
 
-  unsafe fn iterate_filenames<F>(
+  pub(crate) unsafe fn iterate_filenames<F>(
     data_obj: windows_core::Ref<'_, IDataObject>,
     mut callback: F,
   ) -> Option<HDROP>

@@ -6,7 +6,7 @@ mod composition;
 mod drag_drop;
 mod util;
 
-pub use composition::register_composition_visual_target;
+pub use composition::{register_composition_visual_target, set_composition_visual_offset};
 
 use std::{
   borrow::Cow, cell::RefCell, collections::HashSet, fmt::Write, fs, path::PathBuf, rc::Rc,
@@ -32,9 +32,9 @@ use windows::{
 use self::drag_drop::DragDropController;
 use super::Theme;
 use crate::{
-  custom_protocol_workaround, proxy::ProxyConfig, Error, MemoryUsageLevel, NewWindowFeatures,
-  NewWindowOpener, NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Rect,
-  RequestAsyncResponder, Result, WebViewAttributes, RGBA,
+  custom_protocol_workaround, proxy::ProxyConfig, DragDropEvent, Error, MemoryUsageLevel,
+  NewWindowFeatures, NewWindowOpener, NewWindowResponse, PageLoadEvent, PermissionKind,
+  PermissionResponse, Rect, RequestAsyncResponder, Result, WebViewAttributes, RGBA,
 };
 
 type EventRegistrationToken = i64;
@@ -182,6 +182,16 @@ impl InnerWebView {
         pl_attrs.profile_name.as_deref(),
       )?
     };
+    // Composition mode registers its own OLE drop target on the host HWND
+    // (forwarding to ICoreWebView2CompositionController3 and, when present,
+    // the wry/Tauri drag-drop handler) instead of the windowed child-HWND
+    // DragDropController, which would disable external drop on the host.
+    let (composition_drop_handler, windowed_drop_handler) = if is_composition {
+      (drop_handler, None)
+    } else {
+      (None, drop_handler)
+    };
+
     let webview = Self::init_webview(
       parent,
       hwnd,
@@ -192,9 +202,10 @@ impl InnerWebView {
       pl_attrs,
       is_child,
       is_composition,
+      composition_drop_handler,
     )?;
 
-    let drag_drop_controller = drop_handler.map(|handler| {
+    let drag_drop_controller = windowed_drop_handler.map(|handler| {
       // Disable file drops, so our handler can capture it
       unsafe {
         let _ = controller
@@ -480,6 +491,7 @@ impl InnerWebView {
     pl_attrs: super::PlatformSpecificWebViewAttributes,
     is_child: bool,
     is_composition: bool,
+    composition_drop_handler: Option<Box<dyn Fn(DragDropEvent) -> bool>>,
   ) -> Result<ICoreWebView2> {
     let webview = unsafe { controller.CoreWebView2()? };
 
@@ -646,9 +658,12 @@ impl InnerWebView {
 
     // Subclass parent for resizing and focus
     if is_composition {
-      // The composition host subclass owns resize/focus AND forwards
-      // mouse/pointer input + cursor to the visual-hosted webview.
-      unsafe { composition::attach_host_subclass(parent, controller)? };
+      // The composition host subclass owns resize/focus, forwards
+      // mouse/pointer input + cursor to the visual-hosted webview and
+      // registers the host OLE drop target.
+      unsafe {
+        composition::attach_host_subclass(parent, controller, composition_drop_handler)?;
+      }
     } else if !is_child {
       unsafe { Self::attach_parent_subclass(parent, controller) };
     }
