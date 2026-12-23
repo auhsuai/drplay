@@ -99,6 +99,7 @@ export class DriveRangeTokenizer extends AbstractTokenizer {
   private readonly chunkCache = new AlignedChunkCache();
   private readonly chunkFetcher: RangeChunkFetcher;
   private loadedBytes = 0;
+  private padClampedOverruns = false;
   override fileInfo: IFileInfo = { size: 0 };
 
   constructor(
@@ -143,6 +144,21 @@ export class DriveRangeTokenizer extends AbstractTokenizer {
     this.position = position;
   }
 
+  /**
+   * Clamped-parse mode (large files, Fix E): a read that STARTS inside the
+   * clamped window but extends past it is zero-filled to the requested length
+   * instead of throwing EndOfStreamError. Matroska's EBML parser reads element
+   * bodies (attachments/covers, codec private) with one readBuffer; a fatal EOS
+   * inside that scalar discards every tag parsed before it. Zero padding lets
+   * the parser finish the element and reach the next header past the window,
+   * where a read that STARTS at/after the window still throws EOS — the one
+   * EbmlIterator catches as a clean end of the truncated stream (zero bytes
+   * there would make it read a 0x00 VINT and throw EbmlContentError instead).
+   */
+  enableClampedOverrunPadding(): void {
+    this.padClampedOverruns = true;
+  }
+
   override async readBuffer(
     uint8Array: Uint8Array,
     options?: IReadChunkOptions,
@@ -162,6 +178,21 @@ export class DriveRangeTokenizer extends AbstractTokenizer {
     const norm = this.normalizeOptions(uint8Array, options);
     const fileSize = this.fileInfo.size ?? 0;
     const start = norm.position;
+    if (
+      this.padClampedOverruns &&
+      !norm.mayBeLess &&
+      start < fileSize &&
+      start + norm.length > fileSize
+    ) {
+      const available = fileSize - start;
+      uint8Array.fill(0, 0, norm.length);
+      await this.peekBuffer(uint8Array.subarray(0, available), {
+        position: start,
+        length: available,
+        mayBeLess: true,
+      });
+      return norm.length;
+    }
     const bytesAvailable = Math.max(0, fileSize - start);
     const bytes2read = Math.min(bytesAvailable, norm.length);
     if (!norm.mayBeLess && bytes2read < norm.length) {

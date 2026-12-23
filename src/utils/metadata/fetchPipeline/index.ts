@@ -230,6 +230,15 @@ async function getTrackMetadataImpl(
     }
     format = detectFormat(head, name);
 
+    // Large Matroska keeps the Fix E head clamp, but its EBML parser reads
+    // element bodies in one scalar read: an attachment/cover that crosses the
+    // 128KB window would leak a fatal EndOfStreamError and discard the
+    // Info/Tracks metadata already parsed. Zero-pad that one crossing read so
+    // the parser stops cleanly at the window edge; no extra range fetch.
+    if (isLargeFile && format === "mkv") {
+      tokenizer.enableClampedOverrunPadding();
+    }
+
     if (format === "mp3" && wholeFileBytes === null) {
       tokenizer = await prepareMp3Tokenizer(
         tokenizer,
@@ -359,6 +368,9 @@ async function getTrackMetadataImpl(
             authRefresh,
             priority: rangePriority,
           });
+          if (isLargeFile && format === "mkv") {
+            retryTokenizer.enableClampedOverrunPadding();
+          }
           metadata = await parseFromTokenizer(retryTokenizer, {
             skipCovers: true,
             // Same duration:false rationale as the initial parse above — the

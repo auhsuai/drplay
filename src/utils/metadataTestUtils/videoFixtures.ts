@@ -125,8 +125,12 @@ function ebmlFloat(id: number, value: number): number[] {
 /**
  * Minimal Matroska/WebM fixture for header-enrichment tests: one HEVC 1920x1080
  * video track, one AAC stereo 48kHz audio track and one subtitle track.
+ * Optional `title` (Segment Info) and `attachmentBytes` (a zero-filled
+ * image/jpeg attachment after the tracks).
  */
-export function buildMinimalMkv(opts: { subtitle?: boolean } = {}): Uint8Array {
+export function buildMinimalMkv(
+  opts: { subtitle?: boolean; title?: string; attachmentBytes?: number } = {},
+): Uint8Array {
   const ebmlHeader = ebmlElement(0x1a45dfa3, [
     ...ebmlUint(0x4286, 1),
     ...ebmlUint(0x42f7, 1),
@@ -139,6 +143,7 @@ export function buildMinimalMkv(opts: { subtitle?: boolean } = {}): Uint8Array {
   const info = ebmlElement(0x1549a966, [
     ...ebmlUint(0x2ad7b1, 1_000_000),
     ...ebmlFloat(0x4489, 8000),
+    ...(opts.title ? ebmlString(0x7ba9, opts.title) : []),
   ]);
   const videoTrack = ebmlElement(0xae, [
     ...ebmlUint(0xd7, 1),
@@ -165,6 +170,21 @@ export function buildMinimalMkv(opts: { subtitle?: boolean } = {}): Uint8Array {
     ...audioTrack,
     ...subtitleTrack,
   ]);
-  const segment = ebmlElement(0x18538067, [...info, ...tracks]);
+  const attachmentData = new Array<number>(opts.attachmentBytes ?? 0).fill(0);
+  if (attachmentData.length >= 2) {
+    // JPEG SOI without an EOI: a truncated cover is skipped, text metadata kept.
+    attachmentData[0] = 0xff;
+    attachmentData[1] = 0xd8;
+  }
+  const attachments = opts.attachmentBytes
+    ? ebmlElement(0x1941a469, [
+        ...ebmlElement(0x61a7, [
+          ...ebmlString(0x466e, "cover.jpg"),
+          ...ebmlString(0x4660, "image/jpeg"),
+          ...ebmlElement(0x465c, attachmentData),
+        ]),
+      ])
+    : [];
+  const segment = ebmlElement(0x18538067, [...info, ...tracks, ...attachments]);
   return new Uint8Array([...ebmlHeader, ...segment]);
 }
