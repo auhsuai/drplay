@@ -21,6 +21,8 @@ mod player;
 #[cfg(windows)]
 mod media_controls;
 #[cfg(windows)]
+mod composition_host;
+#[cfg(windows)]
 mod video_host;
 #[cfg(windows)]
 mod context_menu;
@@ -204,6 +206,10 @@ fn log_level_from_env() -> log::LevelFilter {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Phase 3 S1: must run before the builder creates config windows so the
+    // main webview is hosted on DirectComposition (unless env/PiP opts out).
+    #[cfg(windows)]
+    composition_host::register_provider();
     // Single-instance guard MUST be registered before anything else so a second
     // launch never spins up its own session/player/tray. It restores the main
     // window of the already-running instance and exits the second one.
@@ -517,6 +523,10 @@ pub fn run() {
                 // was ever acquired (audio-only session).
                 #[cfg(windows)]
                 video_host::destroy();
+                // Detach the UI-thread DirectComposition host tree (SetRoot
+                // null + commit) before the webview/process teardown.
+                #[cfg(windows)]
+                composition_host::teardown_host();
             }
             _ => {}
     });
