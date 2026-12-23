@@ -62,10 +62,32 @@ const OVERLAY_CURTAIN_TRACK_CAP_MS =
   OVERLAY_SLIDE_DURATION_MS + OVERLAY_CLOSE_HIDE_MARGIN_MS;
 /** CSS custom property read by App.css to clip the Home shell (curtain). */
 const CURTAIN_TOP_VAR = "--drplay-curtain-top";
+const CURTAIN_SHELL_SELECTOR = ".drplay-curtain-shell";
+
+function formatCssNumber(value: number): string {
+  const rounded = Math.round(value * 1000) / 1000;
+  return Object.is(rounded, -0) ? "0" : String(rounded);
+}
+
+/** 0 = Home fully visible (panel closed/below), 1 = Home fully covered. */
+function curtainCoverFraction(topDip: number, viewportHeight: number): number {
+  if (!(viewportHeight > 0) || !Number.isFinite(viewportHeight)) return 0;
+  const raw = Number.isFinite(topDip) ? topDip : viewportHeight;
+  const clamped = Math.min(Math.max(raw, 0), viewportHeight);
+  return Math.min(1, Math.max(0, 1 - clamped / viewportHeight));
+}
+
+/** Curtain clip keyframe in percent (of the shell height): bottom inset =
+ *  column below the moving panel top. Percentages avoid the Chromium
+ *  composited clip-path px under-scaling desync with the sibling translate. */
+function curtainClipKeyframe(topDip: number, viewportHeight: number): string {
+  return `inset(0 0 ${formatCssNumber(curtainCoverFraction(topDip, viewportHeight) * 100)}% 0)`;
+}
 
 /**
  * Publish the curtain boundary (CSS px = DIP, 0..viewport height) for the Home
- * shell clip. 0 = fully open (Home clipped away), viewport height = closed.
+ * shell clip. 0 = fully open (Home clipped away), viewport height = closed
+ * (full Home).
  */
 function publishCurtainTop(topDip: number, viewportHeight: number): void {
   if (typeof document === "undefined") return;
@@ -130,6 +152,7 @@ export function NowPlayingOverlay({
 }: NowPlayingOverlayProps) {
   const shellRef = useRef<HTMLDivElement | null>(null);
   const animRef = useRef<Animation | null>(null);
+  const curtainAnimRef = useRef<Animation | null>(null);
   const activeSlideRef = useRef<ActiveSlide | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const curtainFrameRef = useRef<number | null>(null);
@@ -228,6 +251,9 @@ export function NowPlayingOverlay({
       // No shell to track: publish the resting final state so the curtain
       // never stays on a stale boundary.
       stopCurtainTracking();
+      const previousCurtain = curtainAnimRef.current;
+      curtainAnimRef.current = null;
+      previousCurtain?.cancel();
       publishCurtainTop(toOffsetDip, viewportHeight);
       return;
     }
@@ -245,12 +271,18 @@ export function NowPlayingOverlay({
     const cancelPrevious = (): void => {
       previousAnim?.oncancel?.(undefined as unknown as AnimationPlaybackEvent);
     };
+    const cancelCurtain = (): void => {
+      const previousCurtain = curtainAnimRef.current;
+      curtainAnimRef.current = null;
+      previousCurtain?.cancel();
+    };
 
     if (!canAnimate) {
       // Reduced motion / no WAAPI: no DOM slide; snap the native slide_parent
       // to the final resting offset without animating. The curtain jumps to
       // the same final state with no rAF loop.
       cancelPrevious();
+      cancelCurtain();
       animRef.current = null;
       activeSlideRef.current = null;
       stopCurtainTracking();
@@ -290,21 +322,44 @@ export function NowPlayingOverlay({
         });
 
     cancelPrevious();
+    cancelCurtain();
     // Curtain starts from the panel's current offset; the rAF loop below then
-    // follows the panel's actual top edge every frame.
+    // follows the panel's actual top edge every frame for the hide variable.
     stopCurtainTracking();
     publishCurtainTop(fromOffsetDip, viewportHeight);
 
+    const easing = isOpen
+      ? "cubic-bezier(0.4, 0, 0.2, 1)"
+      : "cubic-bezier(0.4, 0, 1, 1)";
     const anim = el.animate(
       [{ translate: fromTranslate }, { translate: toTranslate }],
       {
         duration: OVERLAY_SLIDE_DURATION_MS,
-        easing: isOpen
-          ? "cubic-bezier(0.4, 0, 0.2, 1)"
-          : "cubic-bezier(0.4, 0, 1, 1)",
+        easing,
         fill: "both",
       },
     );
+    // Same insertion effect / same tick as the panel slide: the Home shell's
+    // clip follows the panel top through WAAPI (percent keyframes) instead of
+    // a lagging CSS custom property, killing the ghost header strip.
+    const curtainEl =
+      typeof document !== "undefined"
+        ? document.querySelector<HTMLElement>(CURTAIN_SHELL_SELECTOR)
+        : null;
+    const curtainAnim = curtainEl
+      ? curtainEl.animate(
+          [
+            { clipPath: curtainClipKeyframe(fromOffsetDip, viewportHeight) },
+            { clipPath: curtainClipKeyframe(toOffsetDip, viewportHeight) },
+          ],
+          {
+            duration: OVERLAY_SLIDE_DURATION_MS,
+            easing,
+            fill: "both",
+          },
+        )
+      : null;
+    if (curtainAnim) curtainAnimRef.current = curtainAnim;
     const slide: ActiveSlide = {
       toOffsetDip,
       superseded: false,
@@ -319,6 +374,12 @@ export function NowPlayingOverlay({
         // settled-rect measure (same ordering as finishVideoHostSlide).
         stopCurtainTracking();
         publishCurtainTop(slide.toOffsetDip, viewportHeight);
+        // Drop the WAAPI clip so the CSS var rule / closed state owns the
+        // final value (publish-before-cancel keeps a same-tick paint coherent).
+        if (curtainAnim && curtainAnimRef.current === curtainAnim) {
+          curtainAnimRef.current = null;
+          curtainAnim.cancel();
+        }
         // Mode returns to idle before transitionend is dispatched so the
         // geometry settle path measures the translated final DOM rect.
         finishVideoHostSlide(slide.toOffsetDip, handled);
@@ -369,6 +430,10 @@ export function NowPlayingOverlay({
         hideTimerRef.current = null;
         stopCurtainTracking();
         publishCurtainTop(toOffsetDip, viewportHeight);
+        if (curtainAnim && curtainAnimRef.current === curtainAnim) {
+          curtainAnimRef.current = null;
+          curtainAnim.cancel();
+        }
         // Best effort: WebView2/WAAPI cannot be frame-exact with the DComp
         // visual; this only bounds a lost WAAPI finish event.
         if (!intentOpenRef.current && mountedRef.current) {
@@ -413,6 +478,9 @@ export function NowPlayingOverlay({
       animRef.current = null;
       activeSlideRef.current = null;
       anim?.oncancel?.(undefined as unknown as AnimationPlaybackEvent);
+      const curtainAnim = curtainAnimRef.current;
+      curtainAnimRef.current = null;
+      curtainAnim?.cancel();
       stopCurtainTracking();
       const height =
         curtainViewportHeightRef.current > 0

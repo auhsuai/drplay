@@ -25,23 +25,56 @@ function buildHoleClipPath(
 /** Stage background layer (`<main>`-relative hole). */
 export const STAGE_HOLE_CLIP_PATH = buildHoleClipPath(STAGE_HOLE_VARS);
 
-/** S4: publish the host rect for the stage clip hole. The stage layer is an
- *  absolutely-positioned child of <main>, so its coordinates are made relative
- *  to that box — the overlay slide translates the whole subtree and the hole
- *  translates with it, while the video DComp visual is positioned at its
- *  resting base rect and slid by `slide_parent`. The uncovered viewport strip
- *  shows the theme-colored native window background (no fixed DOM backdrop). */
-export function publishHoleRect(box: HTMLElement, rect: DOMRect): void {
+export interface HolePhysicalRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * S4: publish the host rect for the stage clip hole from the SAME rounded
+ * physical-pixel rect the DComp visual displays (`toPhysicalRect`), converted
+ * back to CSS px. Raw fractional DOMRect edges and the rounded DComp edges
+ * differed by up to ~1 physical pixel at fractional layout/DPR, clipping the
+ * video bottom/right edge at settle.
+ *
+ * `relativeToMain` is true when the physical rect was derived from the
+ * `<main>`-relative resting rect (native/pending slide); otherwise it is
+ * viewport-relative and the `<main>` origin is subtracted here. `rect === null`
+ * (collapsed box) publishes a zero-area hole.
+ */
+export function publishHoleRectFromPhysical(
+  box: HTMLElement,
+  rect: HolePhysicalRect | null,
+  devicePixelRatio: number,
+  relativeToMain: boolean,
+): void {
   const main = box.closest("main");
-  if (!main) return;
-  const origin = main.getBoundingClientRect();
-  const left = Math.max(0, rect.left - origin.left);
-  const top = Math.max(0, rect.top - origin.top);
+  if (!relativeToMain && !main) return;
+  const dpr =
+    Number.isFinite(devicePixelRatio) && devicePixelRatio > 0
+      ? devicePixelRatio
+      : 1;
+  const physical = rect ?? { x: 0, y: 0, w: 0, h: 0 };
+  const width = physical.w / dpr;
+  const height = physical.h / dpr;
+  let left: number;
+  let top: number;
+  if (relativeToMain) {
+    left = Math.max(0, physical.x / dpr);
+    top = Math.max(0, physical.y / dpr);
+  } else {
+    const origin = main?.getBoundingClientRect();
+    if (!origin) return;
+    left = Math.max(0, physical.x / dpr - origin.left);
+    top = Math.max(0, physical.y / dpr - origin.top);
+  }
   const style = document.documentElement.style;
   style.setProperty(STAGE_HOLE_VARS[0], `${String(left)}px`);
   style.setProperty(STAGE_HOLE_VARS[1], `${String(top)}px`);
-  style.setProperty(STAGE_HOLE_VARS[2], `${String(left + rect.width)}px`);
-  style.setProperty(STAGE_HOLE_VARS[3], `${String(top + rect.height)}px`);
+  style.setProperty(STAGE_HOLE_VARS[2], `${String(left + width)}px`);
+  style.setProperty(STAGE_HOLE_VARS[3], `${String(top + height)}px`);
 }
 
 export function clearHoleRect(): void {

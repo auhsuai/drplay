@@ -126,6 +126,9 @@ type AnimationStub = {
   cancel: ReturnType<typeof vi.fn>;
   onfinish: (() => void) | null;
   oncancel: (() => void) | null;
+  target: Element;
+  keyframes: Keyframe[];
+  options: KeyframeAnimationOptions | undefined;
 };
 let animateMock: ReturnType<typeof vi.fn>;
 let animations: AnimationStub[];
@@ -204,6 +207,28 @@ function curtainVar(): string {
   );
 }
 
+function curtainAnimations(): AnimationStub[] {
+  return animations.filter((animation) =>
+    animation.target.classList.contains("drplay-curtain-shell"),
+  );
+}
+
+function panelAnimations(): AnimationStub[] {
+  return animations.filter(
+    (animation) =>
+      animation.target.getAttribute("data-testid") ===
+      "drplay-now-playing-shell",
+  );
+}
+
+const AUDIO_TRACK: Track = {
+  id: "a",
+  title: "Song",
+  artist: "",
+  streamUrl: "/drive-stream/a",
+  originalName: "Song.mp3",
+};
+
 function marked(): boolean {
   return document.documentElement.classList.contains("drplay-host-visible");
 }
@@ -271,11 +296,18 @@ beforeEach(() => {
   reducedMotion = false;
   nativeHandled = true;
   animations = [];
-  animateMock = vi.fn(() => {
+  animateMock = vi.fn(function (
+    this: Element,
+    keyframes: Keyframe[],
+    options?: KeyframeAnimationOptions,
+  ) {
     const animation: AnimationStub = {
       cancel: vi.fn(),
       onfinish: null,
       oncancel: null,
+      target: this,
+      keyframes,
+      options,
     };
     animations.push(animation);
     return animation;
@@ -400,17 +432,26 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     await flushFrame();
     expect(rectCalls()).toHaveLength(restingCount);
     expect(holeVar("--drplay-hole-t")).toBe("100px");
-    // Curtain tracks the panel top every frame with no extra IPC.
+    // Curtain tracks the panel top every frame (hide fraction 1 - top/H) with
+    // no extra IPC.
     expect(curtainVar()).toBe("500px");
 
     // Open lands at rest: finish -> end IPC snaps slide_parent to 0; settled
     // rect is identical (deduped) and size unchanged.
     slideOffsetY = 0;
-    const openAnimation = animations[0];
+    const openAnimation = panelAnimations()[0];
     if (!openAnimation) throw new Error("no open animation");
+    let slideEndsAtTransitionEnd = -1;
+    const onTransitionEnd = (): void => {
+      slideEndsAtTransitionEnd = slideEnds().length;
+    };
+    window.addEventListener("transitionend", onTransitionEnd);
     act(() => {
       openAnimation.onfinish?.();
     });
+    window.removeEventListener("transitionend", onTransitionEnd);
+    // The snap invoke ran synchronously BEFORE transitionend was dispatched.
+    expect(slideEndsAtTransitionEnd).toBe(1);
     await flushMicrotasks();
     await flushFrame();
     expect(slideEnds()).toEqual([{ offsetDip: 0 }]);
@@ -446,7 +487,7 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     // Close lands off-screen: finish snaps native slide to viewport height and
     // the final settled rect is sent once on the settle frame.
     slideOffsetY = VIEWPORT_HEIGHT;
-    const closeAnimation = animations[animations.length - 1];
+    const closeAnimation = panelAnimations()[1];
     if (!closeAnimation) throw new Error("no close animation");
     act(() => {
       closeAnimation.onfinish?.();
@@ -534,7 +575,7 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
 
     // A stale finish from the superseded close animation cannot hide the host
     // or clobber/stop the new slide's curtain tracker.
-    const staleClose = animations[1];
+    const staleClose = panelAnimations()[1];
     if (!staleClose) throw new Error("no close animation");
     act(() => {
       staleClose.onfinish?.();
@@ -621,10 +662,13 @@ describe("S4 composition mode: native slide + resting base rect freeze", () => {
     expect(curtainVar()).toBe("0px");
     slideOffsetY = 0;
     rerender(<NowPlayingOverlay {...baseProps()} isPipActive />);
+    expect(curtainVar()).toBe("0px");
+    slideOffsetY = 300;
+    await flushFrame();
+    expect(curtainVar()).toBe("300px");
     await flushMicrotasks();
     expect(slideStarts()).toEqual([]);
     expect(slideEnds()).toEqual([]);
-    expect(curtainVar()).toBe("0px");
     expect(
       container.querySelector("[data-testid='drplay-slide-backdrop']"),
     ).toBeNull();
@@ -702,7 +746,7 @@ describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
     expect(curtainVar()).toBe("200px");
 
     slideOffsetY = 0;
-    const openAnimation = animations[0];
+    const openAnimation = panelAnimations()[0];
     if (!openAnimation) throw new Error("no open animation");
     act(() => {
       openAnimation.onfinish?.();
@@ -729,7 +773,7 @@ describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
     expect(lastRect()).toEqual({ x: 100, y: 900, w: 800, h: 450 });
     expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
 
-    const closeAnimation = animations[animations.length - 1];
+    const closeAnimation = panelAnimations()[1];
     if (!closeAnimation) throw new Error("no close animation");
     act(() => {
       closeAnimation.onfinish?.();
@@ -743,5 +787,245 @@ describe("S4 windowed fallback: per-frame rect tracking stays alive", () => {
     expect(
       container.querySelector("[data-testid='drplay-slide-backdrop']"),
     ).toBeNull();
+  });
+});
+
+describe("S4f curtain clip WAAPI (Home chrome stays static/visible)", () => {
+  function harness(
+    props: ReturnType<typeof baseProps> & { isPipActive?: boolean },
+  ) {
+    return (
+      <>
+        <div className="drplay-curtain-shell" data-testid="curtain-shell" />
+        <NowPlayingOverlay {...props} />
+      </>
+    );
+  }
+
+  function styleMock(translate: string): CSSStyleDeclaration {
+    return {
+      translate,
+      getPropertyValue: () => "",
+    } as unknown as CSSStyleDeclaration;
+  }
+
+  it("open/close: panel + curtain clip WAAPI same tick; finish cancels clip and leaves final vars", async () => {
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = VIEWPORT_HEIGHT;
+
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    // Created synchronously in the insertion effect (before any frame/flush).
+    expect(panelAnimations()).toHaveLength(1);
+    expect(curtainAnimations()).toHaveLength(1);
+    const openCurtain = curtainAnimations()[0];
+    if (!openCurtain) throw new Error("no curtain animation");
+    expect(openCurtain.target.getAttribute("data-testid")).toBe(
+      "curtain-shell",
+    );
+    expect(openCurtain.keyframes).toEqual([
+      { clipPath: "inset(0 0 0% 0)" },
+      { clipPath: "inset(0 0 100% 0)" },
+    ]);
+    expect(openCurtain.options).toMatchObject({
+      duration: 280,
+      easing: "cubic-bezier(0.4, 0, 0.2, 1)",
+      fill: "both",
+    });
+
+    slideOffsetY = 500;
+    await flushFrame();
+    expect(curtainVar()).toBe("500px");
+
+    slideOffsetY = 0;
+    const openPanel = panelAnimations()[0];
+    if (!openPanel) throw new Error("no open panel animation");
+    act(() => {
+      openPanel.onfinish?.();
+    });
+    expect(openCurtain.cancel).toHaveBeenCalledTimes(1);
+    expect(curtainVar()).toBe("0px");
+    await flushMicrotasks();
+    expect(curtainAnimations()).toHaveLength(1);
+
+    // CLOSE: starts at 100% clipped -> 0%, close easing.
+    rerender(harness({ ...baseProps(), isOpen: false }));
+    expect(curtainAnimations()).toHaveLength(2);
+    const closeCurtain = curtainAnimations()[1];
+    if (!closeCurtain) throw new Error("no close curtain animation");
+    expect(closeCurtain.keyframes).toEqual([
+      { clipPath: "inset(0 0 100% 0)" },
+      { clipPath: "inset(0 0 0% 0)" },
+    ]);
+    expect(closeCurtain.options).toMatchObject({
+      duration: 280,
+      easing: "cubic-bezier(0.4, 0, 1, 1)",
+      fill: "both",
+    });
+    slideOffsetY = 300;
+    await flushFrame();
+    expect(curtainVar()).toBe("300px");
+
+    slideOffsetY = VIEWPORT_HEIGHT;
+    const closePanel = panelAnimations()[1];
+    if (!closePanel) throw new Error("no close panel animation");
+    act(() => {
+      closePanel.onfinish?.();
+    });
+    expect(closeCurtain.cancel).toHaveBeenCalledTimes(1);
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+  });
+
+  it("rapid toggle cancels/replaces curtain clip from the current offset; stale finish does not cancel the new clip", async () => {
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = 0;
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    const firstCurtain = curtainAnimations()[0];
+    if (!firstCurtain) throw new Error("no first curtain animation");
+
+    const computedSpy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockReturnValue(styleMock("0px 300px"));
+    slideOffsetY = 300;
+    rerender(harness({ ...baseProps(), isOpen: false }));
+    expect(firstCurtain.cancel).toHaveBeenCalledTimes(1);
+    expect(curtainAnimations()).toHaveLength(2);
+    const secondCurtain = curtainAnimations()[1];
+    if (!secondCurtain) throw new Error("no second curtain animation");
+    // 300 of 800 => hide 0.625 => 62.5% bottom inset at start, close ends 0%.
+    expect(secondCurtain.keyframes).toEqual([
+      { clipPath: "inset(0 0 62.5% 0)" },
+      { clipPath: "inset(0 0 0% 0)" },
+    ]);
+    await flushMicrotasks();
+    expect(slideEnds()).toEqual([]);
+
+    computedSpy.mockReturnValue(styleMock("0px 500px"));
+    slideOffsetY = 500;
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    expect(secondCurtain.cancel).toHaveBeenCalledTimes(1);
+    expect(curtainAnimations()).toHaveLength(3);
+    const thirdCurtain = curtainAnimations()[2];
+    if (!thirdCurtain) throw new Error("no third curtain animation");
+    // 500 of 800 => hide 0.375 => 37.5% at start, open ends 100%.
+    expect(thirdCurtain.keyframes).toEqual([
+      { clipPath: "inset(0 0 37.5% 0)" },
+      { clipPath: "inset(0 0 100% 0)" },
+    ]);
+    await flushMicrotasks();
+    expect(slideEnds()).toEqual([]);
+
+    const staleClose = panelAnimations()[1];
+    if (!staleClose) throw new Error("no stale close panel animation");
+    act(() => {
+      staleClose.onfinish?.();
+    });
+    expect(thirdCurtain.cancel).not.toHaveBeenCalled();
+    expect(curtainVar()).toBe("500px");
+    slideOffsetY = 200;
+    await flushFrame();
+    expect(curtainVar()).toBe("200px");
+    expect(curtainAnimations()).toHaveLength(3);
+  });
+
+  it("reduced motion + curtain shell: no WAAPI at all, vars snap to final", async () => {
+    reducedMotion = true;
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = 0;
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    expect(animations).toHaveLength(0);
+    expect(curtainVar()).toBe("0px");
+
+    slideOffsetY = VIEWPORT_HEIGHT;
+    rerender(harness(baseProps()));
+    expect(animations).toHaveLength(0);
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+  });
+
+  it("no WAAPI + curtain shell: no clip WAAPI, vars snap to final", async () => {
+    delete (Element.prototype as { animate?: unknown }).animate;
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = 0;
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    expect(animations).toHaveLength(0);
+    expect(curtainVar()).toBe("0px");
+
+    slideOffsetY = VIEWPORT_HEIGHT;
+    rerender(harness(baseProps()));
+    expect(animations).toHaveLength(0);
+    expect(curtainVar()).toBe(`${String(VIEWPORT_HEIGHT)}px`);
+  });
+
+  it("audio track (no host-visible marker): curtain clip still runs", async () => {
+    const audioProps = { ...baseProps(), currentTrack: AUDIO_TRACK };
+    const { rerender } = render(harness(audioProps));
+    await prepareFirstFrame();
+    slideOffsetY = VIEWPORT_HEIGHT;
+    rerender(harness({ ...audioProps, isOpen: true }));
+    expect(marked()).toBe(false);
+    expect(curtainAnimations()).toHaveLength(1);
+    slideOffsetY = 500;
+    await flushFrame();
+    expect(curtainVar()).toBe("500px");
+  });
+
+  it("PiP active: curtain clip runs; no native slide IPC", async () => {
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = VIEWPORT_HEIGHT;
+    rerender(harness({ ...baseProps(), isOpen: true, isPipActive: true }));
+    expect(slideStarts()).toEqual([]);
+    expect(curtainAnimations()).toHaveLength(1);
+    expect(curtainAnimations()[0]?.keyframes).toEqual([
+      { clipPath: "inset(0 0 0% 0)" },
+      { clipPath: "inset(0 0 100% 0)" },
+    ]);
+
+    slideOffsetY = 0;
+    const pipPanel = panelAnimations()[0];
+    if (!pipPanel) throw new Error("no PiP panel animation");
+    act(() => {
+      pipPanel.onfinish?.();
+    });
+    expect(slideEnds()).toEqual([]);
+  });
+
+  it("windowed fallback + curtain shell: clip WAAPI runs, finish does not snap, vars settle", async () => {
+    nativeHandled = false;
+    const { rerender } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = VIEWPORT_HEIGHT;
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    expect(curtainAnimations()).toHaveLength(1);
+    await flushMicrotasks();
+    slideOffsetY = 500;
+    await flushFrame();
+
+    slideOffsetY = 0;
+    const panel = panelAnimations()[0];
+    if (!panel) throw new Error("no panel animation");
+    act(() => {
+      panel.onfinish?.();
+    });
+    expect(slideEnds()).toEqual([]);
+    expect(curtainAnimations()[0]?.cancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("unmount mid-slide cancels the curtain clip animation and publishes the final vars", async () => {
+    const { rerender, unmount } = render(harness(baseProps()));
+    await prepareFirstFrame();
+    slideOffsetY = 0;
+    rerender(harness({ ...baseProps(), isOpen: true }));
+    const curtain = curtainAnimations()[0];
+    if (!curtain) throw new Error("no curtain animation");
+    slideOffsetY = 300;
+    await flushFrame();
+
+    unmount();
+    expect(curtain.cancel).toHaveBeenCalledTimes(1);
+    expect(curtainVar()).toBe("0px");
   });
 });

@@ -33,6 +33,26 @@ export const VIDEO_SLIDE_MODE_EVENT = "drplay:video-slide-mode-changed";
 
 let slideMode: VideoHostSlideMode = "idle";
 let slideGeneration = 0;
+/** Settled boolean of a start handle once its IPC answered (WeakMap: no leak). */
+const resolvedSlideHandles = new WeakMap<Promise<boolean>, boolean>();
+let settleResendPending = false;
+
+/** Fired when a native slide snap actually ran, so the geometry settles once. */
+export const VIDEO_HOST_SETTLE_EVENT = "drplay:video-host-settle";
+
+/** Test/geometry hook: consume the one forced settle re-publish request. */
+export function consumeVideoHostSettleResend(): boolean {
+  const pending = settleResendPending;
+  settleResendPending = false;
+  return pending;
+}
+
+function markSettleResend(): void {
+  settleResendPending = true;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(VIDEO_HOST_SETTLE_EVENT));
+  }
+}
 
 export function getVideoHostSlideMode(): VideoHostSlideMode {
   return slideMode;
@@ -50,6 +70,7 @@ function setSlideMode(mode: VideoHostSlideMode): void {
 export function resetVideoHostSlideState(): void {
   slideGeneration += 1;
   slideMode = "idle";
+  settleResendPending = false;
 }
 
 function reportSlideError(message: string, kind: string): void {
@@ -77,7 +98,7 @@ export function startVideoHostSlide(request: {
   slideGeneration += 1;
   const generation = slideGeneration;
   setSlideMode("pending");
-  return invoke<boolean>(VIDEO_HOST_COMMANDS.slideStart, {
+  const handle = invoke<boolean>(VIDEO_HOST_COMMANDS.slideStart, {
     direction: request.direction,
     fromDip: request.fromDip,
     toDip: request.toDip,
@@ -94,8 +115,10 @@ export function startVideoHostSlide(request: {
       if (generation === slideGeneration && slideMode === "pending") {
         setSlideMode(handled ? "native" : "fallback");
       }
+      resolvedSlideHandles.set(handle, handled);
       return handled;
     });
+  return handle;
 }
 
 function sendSlideEnd(offsetDip: number): void {
@@ -123,8 +146,25 @@ export function finishVideoHostSlide(
   slideGeneration += 1;
   setSlideMode("idle");
   if (handled === false) return;
-  void Promise.resolve(handled).then((ok) => {
-    if (ok) sendSlideEnd(finalOffsetDip);
+  const snap = (): void => {
+    sendSlideEnd(finalOffsetDip);
+    // The panel just settled: force one rect+hole re-publish on the settle
+    // frame (bypassing the physical-rect dedupe) so base rect / hole / snapped
+    // slide_parent converge on the exact same frame.
+    markSettleResend();
+  };
+  if (typeof handled === "boolean") {
+    // `handled === false` returned above, so this is `true`.
+    snap();
+    return;
+  }
+  const settled = resolvedSlideHandles.get(handled);
+  if (settled !== undefined) {
+    if (settled) snap();
+    return;
+  }
+  void handled.then((ok) => {
+    if (ok) snap();
   });
 }
 

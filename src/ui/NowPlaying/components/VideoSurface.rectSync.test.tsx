@@ -7,10 +7,21 @@ import {
   flushFrame,
   transitionEvent,
   __state,
+  __hoisted,
 } from "./videoSurfaceTestUtils";
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  finishVideoHostSlide,
+  resetVideoHostSlideState,
+  startVideoHostSlide,
+  VIDEO_HOST_COMMANDS,
+} from "../../../lib/videoHost";
 import { VideoSurface } from "./VideoSurface";
+
+beforeEach(() => {
+  resetVideoHostSlideState();
+});
 
 describe("VideoSurface rect sync (CSS px -> physical px)", () => {
   it("first mount sends the exact physical rect: 800x450 @dpr 1.5 -> 1200x675 at (150,375)", () => {
@@ -259,6 +270,104 @@ describe("VideoSurface rect sync (CSS px -> physical px)", () => {
 // surface, while the UI kept rendering normally (observed live on fullscreen).
 // Stopping must therefore also MEASURE once more, on the frame after.
 // ---------------------------------------------------------------------------
+describe("VideoSurface rounded hole matches the DComp physical rect exactly", () => {
+  function holePx(name: string): number {
+    return Number.parseFloat(
+      document.documentElement.style.getPropertyValue(name),
+    );
+  }
+
+  it.each([
+    {
+      dpr: 1,
+      css: { left: 100.3, top: 250.4, width: 800.2, height: 450.4 },
+      physical: { x: 100, y: 250, w: 800, h: 450 },
+    },
+    {
+      dpr: 1.25,
+      css: { left: 100.3, top: 250.4, width: 800.2, height: 450.4 },
+      physical: { x: 125, y: 313, w: 1000, h: 563 },
+    },
+    {
+      dpr: 1.5,
+      css: { left: 100.3, top: 250.4, width: 800.2, height: 450.4 },
+      physical: { x: 150, y: 376, w: 1200, h: 676 },
+    },
+  ])(
+    "fractional CSS rect at dpr $dpr: hole edges == rounded physical rect / dpr",
+    ({ dpr, css, physical }) => {
+      setDevicePixelRatio(dpr);
+      __state.cssRect = css;
+      const mainRect = { left: 50, top: 100, width: 1000, height: 700 };
+      vi.spyOn(
+        HTMLElement.prototype,
+        "getBoundingClientRect",
+      ).mockImplementation(function (this: HTMLElement) {
+        return (this.tagName === "MAIN"
+          ? mainRect
+          : __state.cssRect) as unknown as DOMRect;
+      });
+
+      render(
+        <main>
+          <VideoSurface active />
+        </main>,
+      );
+
+      expect(rectCalls()).toEqual([physical]);
+      const left = physical.x / dpr - mainRect.left;
+      const top = physical.y / dpr - mainRect.top;
+      expect(holePx("--drplay-hole-l")).toBeCloseTo(left, 6);
+      expect(holePx("--drplay-hole-t")).toBeCloseTo(top, 6);
+      expect(holePx("--drplay-hole-r")).toBeCloseTo(left + physical.w / dpr, 6);
+      expect(holePx("--drplay-hole-b")).toBeCloseTo(top + physical.h / dpr, 6);
+    },
+  );
+
+  it("native slide mode uses the main-relative rounded rect for BOTH hole and DComp", async () => {
+    const { tauriMocks } = __hoisted();
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === VIDEO_HOST_COMMANDS.slideStart)
+        return Promise.resolve(true);
+      return Promise.resolve(undefined);
+    });
+    resetVideoHostSlideState();
+    setDevicePixelRatio(1.5);
+    __state.cssRect = { left: 100.3, top: 250.4, width: 800.2, height: 450.4 };
+    const mainRect = { left: 0, top: 0, width: 1024, height: 768 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return (this.tagName === "MAIN"
+          ? mainRect
+          : __state.cssRect) as unknown as DOMRect;
+      },
+    );
+    render(
+      <main>
+        <VideoSurface active />
+      </main>,
+    );
+    expect(rectCalls()).toEqual([{ x: 150, y: 376, w: 1200, h: 676 }]);
+
+    await act(async () => {
+      const handle = startVideoHostSlide({
+        direction: "open",
+        fromDip: 600,
+        toDip: 0,
+        durationMs: 280,
+      });
+      await handle;
+    });
+    // Resting base rect unchanged -> deduped IPC, hole still exact.
+    expect(rectCalls()).toEqual([{ x: 150, y: 376, w: 1200, h: 676 }]);
+    expect(holePx("--drplay-hole-l")).toBeCloseTo(150 / 1.5, 6);
+    expect(holePx("--drplay-hole-t")).toBeCloseTo(376 / 1.5, 6);
+    expect(holePx("--drplay-hole-r")).toBeCloseTo((150 + 1200) / 1.5, 6);
+    expect(holePx("--drplay-hole-b")).toBeCloseTo((376 + 676) / 1.5, 6);
+    resetVideoHostSlideState();
+  });
+});
+
 describe("VideoSurface transition tracker: the settled rect always wins", () => {
   /** Mirrors `TRANSITION_TRACK_CAP_MS` in VideoSurface.tsx — bump together. */
   const TRACK_CAP_MS = 1400;
@@ -402,6 +511,114 @@ describe("VideoSurface transition tracker: the settled rect always wins", () => 
     });
     await flushFrame();
     expect(lastRect()).toEqual(SETTLED_PHYSICAL);
+  });
+});
+
+describe("VideoSurface native slide settle re-publish", () => {
+  it("finish forces ONE identical rect+hole re-publish on the settle frame, then dedupe resumes", async () => {
+    const { tauriMocks } = __hoisted();
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === VIDEO_HOST_COMMANDS.slideStart)
+        return Promise.resolve(true);
+      return Promise.resolve(undefined);
+    });
+    resetVideoHostSlideState();
+    const mainRect = { left: 0, top: 0, width: 1024, height: 768 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return (this.tagName === "MAIN"
+          ? mainRect
+          : __state.cssRect) as unknown as DOMRect;
+      },
+    );
+    render(
+      <main>
+        <VideoSurface active />
+      </main>,
+    );
+    expect(rectCalls()).toEqual([{ x: 150, y: 375, w: 1200, h: 675 }]);
+
+    await act(async () => {
+      const handle = startVideoHostSlide({
+        direction: "open",
+        fromDip: 600,
+        toDip: 0,
+        durationMs: 280,
+      });
+      await handle;
+    });
+    act(() => {
+      window.dispatchEvent(transitionEvent("transitionrun", "translate"));
+    });
+    expect(rectCalls()).toHaveLength(1);
+
+    act(() => {
+      finishVideoHostSlide(0, true);
+      window.dispatchEvent(transitionEvent("transitionend", "translate"));
+    });
+    await flushFrame();
+
+    // The settle frame bypasses the physical-rect dedupe exactly once so the
+    // base rect + hole + snapped slide_parent converge on the same frame.
+    expect(rectCalls()).toEqual([
+      { x: 150, y: 375, w: 1200, h: 675 },
+      { x: 150, y: 375, w: 1200, h: 675 },
+    ]);
+    expect(
+      document.documentElement.style.getPropertyValue("--drplay-hole-t"),
+    ).toBe("250px");
+
+    // Non-slide dedupe still holds after the forced frame.
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    await flushFrame();
+    expect(rectCalls()).toHaveLength(2);
+    resetVideoHostSlideState();
+  });
+
+  it("windowed/fallback finish (handled=false) does NOT force a duplicate rect send", async () => {
+    const { tauriMocks } = __hoisted();
+    tauriMocks.invoke.mockImplementation((command: string) => {
+      if (command === VIDEO_HOST_COMMANDS.slideStart)
+        return Promise.resolve(false);
+      return Promise.resolve(undefined);
+    });
+    resetVideoHostSlideState();
+    const mainRect = { left: 0, top: 0, width: 1024, height: 768 };
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        return (this.tagName === "MAIN"
+          ? mainRect
+          : __state.cssRect) as unknown as DOMRect;
+      },
+    );
+    render(
+      <main>
+        <VideoSurface active />
+      </main>,
+    );
+    await act(async () => {
+      const handle = startVideoHostSlide({
+        direction: "open",
+        fromDip: 600,
+        toDip: 0,
+        durationMs: 280,
+      });
+      await handle;
+    });
+    act(() => {
+      window.dispatchEvent(transitionEvent("transitionrun", "translate"));
+    });
+    await flushFrame();
+    const beforeFinish = rectCalls().length;
+    act(() => {
+      finishVideoHostSlide(0, false);
+      window.dispatchEvent(transitionEvent("transitionend", "translate"));
+    });
+    await flushFrame();
+    expect(rectCalls()).toHaveLength(beforeFinish);
+    resetVideoHostSlideState();
   });
 });
 

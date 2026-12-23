@@ -33,6 +33,11 @@ const appShellSource = readFileSync(
   "utf8",
 );
 
+const layoutAppShellSource = readFileSync(
+  fileURLToPath(new URL("../ui/layouts/AppShell.tsx", import.meta.url)),
+  "utf8",
+);
+
 /**
  * The declaration block of the rule whose selector list contains exactly
  * `selector`. Selector lists are split on commas and trimmed, so a selector
@@ -65,6 +70,19 @@ describe("S4d: Home shell is clipped as a curtain, never painted over the video 
     expect(css).not.toContain("visibility: hidden");
     expect(css).not.toMatch(/html\.drplay-host-visible\s+aside/);
     expect(css).not.toMatch(/html\.drplay-host-visible\s+#content-area/);
+  });
+
+  it("owner direction: sidebar/playerbar stay static and visible (no hide/fade/collapse rules)", () => {
+    expect(css).not.toContain("--drplay-home-hide");
+    expect(css).not.toMatch(/\.drplay-curtain-shell\s+aside/);
+    expect(css).not.toContain("drplay-home-playerbar");
+    // The old h-0 layout collapse / NowPlaying opacity hide on the PlayerBar
+    // wrapper is gone: the Now Playing surface simply slides over Home.
+    expect(layoutAppShellSource).not.toMatch(/(?<![\w-])h-0(?![\w-])/);
+    expect(layoutAppShellSource).not.toMatch(
+      /isNowPlayingOpen\s*\?\s*"[^"]*(?:opacity-0|transition-all|overflow-hidden)/,
+    );
+    expect(layoutAppShellSource).toContain('data-testid="playerbar-slot"');
   });
 
   it("wraps LayoutAppShell (not the NowPlayingOverlay sibling) in `.drplay-curtain-shell`", () => {

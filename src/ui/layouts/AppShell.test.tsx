@@ -192,7 +192,7 @@ describe("AppShell PlayerBar a11y khi NowPlaying mở (P2-13a-1)", () => {
     return screen.getByTestId("playerbar-slot");
   }
 
-  it("isNowPlayingOpen=true → wrapper aria-hidden + inert (vẫn mount cho transition)", () => {
+  it("isNowPlayingOpen=true → wrapper aria-hidden + inert (vẫn mount cho curtain)", () => {
     render(<AppShell {...baseProps()} isNowPlayingOpen />);
 
     const wrapper = playerWrapper();
@@ -428,15 +428,39 @@ describe("AppShell ẩn PlayerBar ở Audio Editor + animation đồng bộ rAF"
     expect(mocks.playerMounts.value).toBe(1);
   });
 
-  it("NowPlaying vẫn collapse PlayerBar như cũ trên màn hình khác", () => {
+  it("NowPlaying keeps PlayerBar visible/static: no h-0 collapse, no opacity/transition hide", () => {
     render(<AppShell {...baseProps()} isNowPlayingOpen />);
     const slot = screen.getByTestId("playerbar-slot");
     expect(slot.getAttribute("aria-hidden")).toBe("true");
     expect(slot.hasAttribute("inert")).toBe(true);
-    expect(slot.className).toContain("h-0");
-    expect(slot.className).toContain("opacity-0");
+    expect(slot.className).not.toContain("h-0");
+    expect(slot.className).not.toContain("overflow-hidden");
+    expect(slot.className).not.toContain("opacity-0");
+    expect(slot.className).not.toContain("transition-all");
+    expect(slot.className).not.toContain("drplay-home");
     expect(slot.className).toContain("pointer-events-none");
     expect(editorSlot().style.height).toBe("98px");
     expect(editorSlide().style.transform).toBe("translateY(0%)");
+  });
+
+  it("NowPlaying toggle không chạy rAF editor, slot vẫn 98px, đóng trả lại pointer-events", () => {
+    const props = baseProps();
+    const { rerender } = render(<AppShell {...props} />);
+    expect(editorSlot().style.height).toBe("98px");
+
+    rerender(<AppShell {...props} isNowPlayingOpen />);
+    expect(raf.pending()).toBe(0);
+    expect(editorSlot().style.height).toBe("98px");
+    expect(editorSlide().style.transform).toBe("translateY(0%)");
+    expect(screen.getByTestId("playerbar-slot").className).not.toContain(
+      "opacity-0",
+    );
+
+    rerender(<AppShell {...props} />);
+    expect(raf.pending()).toBe(0);
+    expect(editorSlot().style.height).toBe("98px");
+    expect(screen.getByTestId("playerbar-slot").className).not.toContain(
+      "pointer-events-none",
+    );
   });
 });

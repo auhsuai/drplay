@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useRef } from "react";
 import type { RefObject } from "react";
 import {
+  consumeVideoHostSettleResend,
   getVideoHostOwner,
   getVideoHostSlideMode,
   sameRect,
   setVideoHostRect,
   toPhysicalRect,
+  VIDEO_HOST_SETTLE_EVENT,
   VIDEO_SLIDE_MODE_EVENT,
   type PhysicalRect,
 } from "../../../lib/videoHost";
-import { clearHoleRect, publishHoleRect } from "../components/videoHostHole";
+import {
+  clearHoleRect,
+  publishHoleRectFromPhysical,
+} from "../components/videoHostHole";
 
 /** Longest transition in the app is `duration-1000`; the tracker never runs
  *  longer than this even if its end event is lost. */
@@ -46,43 +51,54 @@ export function useVideoSurfaceGeometry(
   // read: it must happen after style/layout for the frame is settled.
   const frameRef = useRef<number | null>(null);
 
-  const sendRect = useCallback(() => {
-    frameRef.current = null;
-    const box = boxRef.current;
-    if (!box) return;
-    if (owner !== getVideoHostOwner()) return;
-    const domRect = box.getBoundingClientRect();
-    // S4: the CSS hole follows every measured position, even one the physical
-    // dedupe below would drop (e.g. a sub-pixel move).
-    publishHoleRect(box, domRect);
-    // S4 composition mode: during a native DComp slide `slide_parent` moves the
-    // video visual, so the render-thread base rect must stay at its RESTING
-    // position instead of the translated DOM rect. <main> fills the fixed
-    // inset-0 overlay (resting origin 0,0), so box - main origin is exactly the
-    // resting viewport rect and is invariant under the ancestor slide
-    // transform. Windowed fallback keeps the translated viewport rect.
-    const slideMode = getVideoHostSlideMode();
-    let targetRect = domRect;
-    if (slideMode === "native" || slideMode === "pending") {
-      const main = box.closest("main");
-      if (main) {
-        const origin = main.getBoundingClientRect();
-        targetRect = {
-          left: domRect.left - origin.left,
-          top: domRect.top - origin.top,
-          width: domRect.width,
-          height: domRect.height,
-        } as DOMRect;
+  const sendRectInternal = useCallback(
+    (force: boolean) => {
+      frameRef.current = null;
+      const box = boxRef.current;
+      if (!box) return;
+      if (owner !== getVideoHostOwner()) return;
+      const domRect = box.getBoundingClientRect();
+      // S4 composition mode: during a native DComp slide `slide_parent` moves
+      // the video visual, so the render-thread base rect must stay at its
+      // RESTING position instead of the translated DOM rect. <main> fills the
+      // fixed inset-0 overlay (resting origin 0,0), so box - main origin is
+      // exactly the resting viewport rect and is invariant under the ancestor
+      // slide transform. Windowed fallback keeps the translated viewport rect.
+      const slideMode = getVideoHostSlideMode();
+      let targetRect = domRect;
+      let relativeToMain = false;
+      if (slideMode === "native" || slideMode === "pending") {
+        const main = box.closest("main");
+        if (main) {
+          const origin = main.getBoundingClientRect();
+          targetRect = {
+            left: domRect.left - origin.left,
+            top: domRect.top - origin.top,
+            width: domRect.width,
+            height: domRect.height,
+          } as DOMRect;
+          relativeToMain = true;
+        }
       }
-    }
-    const rect = toPhysicalRect(targetRect, window.devicePixelRatio);
-    // A collapsed rect (minimized window, pre-layout read) is not a window:
-    // skip it rather than asking Rust to clamp a zero size.
-    if (rect === null) return;
-    if (sameRect(lastSentRef.current, rect)) return;
-    lastSentRef.current = rect;
-    setVideoHostRect(rect);
-  }, [boxRef, owner]);
+      const dpr = window.devicePixelRatio;
+      const rect = toPhysicalRect(targetRect, dpr);
+      // S4: the CSS hole is published from the SAME rounded physical-pixel
+      // rect the DComp visual displays, so both edges agree exactly at settle.
+      // Published on every measured frame, even one the dedupe below drops.
+      publishHoleRectFromPhysical(box, rect, dpr, relativeToMain);
+      // A collapsed rect (minimized window, pre-layout read) is not a window:
+      // skip it rather than asking Rust to clamp a zero size.
+      if (rect === null) return;
+      if (!force && sameRect(lastSentRef.current, rect)) return;
+      lastSentRef.current = rect;
+      setVideoHostRect(rect);
+    },
+    [boxRef, owner],
+  );
+
+  const sendRect = useCallback(() => {
+    sendRectInternal(false);
+  }, [sendRectInternal]);
 
   const scheduleRect = useCallback(() => {
     if (frameRef.current !== null) return;
@@ -93,8 +109,8 @@ export function useVideoSurfaceGeometry(
    *  pixels but belong to another window, so drop the dedupe and measure. */
   const resendRect = useCallback(() => {
     lastSentRef.current = null;
-    sendRect();
-  }, [sendRect]);
+    sendRectInternal(true);
+  }, [sendRectInternal]);
 
   // Rect triggers. Every path a box can move or a scale can change:
   //  1. first mount with a real size (also the react-commit measure)
@@ -169,6 +185,7 @@ export function useVideoSurfaceGeometry(
   useEffect(() => {
     let rafId: number | null = null;
     let deadline = 0;
+    let settleForced = false;
     const track = (): void => {
       rafId = null;
       if (!activeRef.current) return;
@@ -203,9 +220,12 @@ export function useVideoSurfaceGeometry(
       rafId = null;
       // Send the final settled rect even when the host went inactive in the
       // same commit (close slide end): the base rect then matches the final
-      // DOM position and any real size change is synced exactly once. This is
-      // one frame, never a poll.
-      sendRect();
+      // DOM position and any real size change is synced exactly once. A native
+      // slide's snap marks one forced re-publish (bypasses the dedupe once) so
+      // the base rect, stage hole and snapped slide_parent converge together.
+      const force = settleForced || consumeVideoHostSettleResend();
+      settleForced = false;
+      sendRectInternal(force);
       if (activeRef.current && performance.now() < deadline) {
         rafId = window.requestAnimationFrame(track);
       }
@@ -257,23 +277,34 @@ export function useVideoSurfaceGeometry(
       deadline = performance.now();
       if (rafId === null) rafId = window.requestAnimationFrame(settle);
     };
+    // A native slide snap (sync for boolean handles / resolved start, or on
+    // resolution of a pending one) requests one forced settle re-publish. If
+    // the settle frame is not armed yet (or already ran because the snap
+    // resolved late), arm it here.
+    const onSettleSnap = (): void => {
+      if (!consumeVideoHostSettleResend()) return;
+      settleForced = true;
+      if (rafId === null) rafId = window.requestAnimationFrame(settle);
+    };
     window.addEventListener("transitionrun", onTransitionRun);
     window.addEventListener("transitionstart", onTransitionRun);
     window.addEventListener("transitionend", onTransitionEnd);
     window.addEventListener("transitioncancel", onTransitionEnd);
     window.addEventListener(VIDEO_SLIDE_MODE_EVENT, onSlideModeChange);
+    window.addEventListener(VIDEO_HOST_SETTLE_EVENT, onSettleSnap);
     return () => {
       window.removeEventListener("transitionrun", onTransitionRun);
       window.removeEventListener("transitionstart", onTransitionRun);
       window.removeEventListener("transitionend", onTransitionEnd);
       window.removeEventListener("transitioncancel", onTransitionEnd);
       window.removeEventListener(VIDEO_SLIDE_MODE_EVENT, onSlideModeChange);
+      window.removeEventListener(VIDEO_HOST_SETTLE_EVENT, onSettleSnap);
       if (rafId !== null) {
         window.cancelAnimationFrame(rafId);
         rafId = null;
       }
     };
-  }, [sendRect]);
+  }, [sendRect, sendRectInternal]);
 
   // Follow `active`: publish the current rect once on the way back in (it may
   // have moved while hidden; dedupe above makes an unmoved box a no-op) and

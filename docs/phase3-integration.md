@@ -19,7 +19,8 @@ architecture, verification matrix, limitations and rollback guide.
 | S2 | `d3c2fdee` | Render-thread video visual attached under the UI host's `slide_parent` through owned raw `IDCompositionVisual` handoff + UI-thread marshaling; hosted legacy interop + native swapchain paths; PiP/windowed keep their own target; ordered exit teardown. |
 | S3 | `fd43a5a7` | wry composition drop target (`IDropTarget`, `AllowExternalDrop(true)`, `ICoreWebView2CompositionController3` forwarding) + Tauri `DragDropEvent` bridge; tao's top-level `FileDropHandler` revoked first; `RevokeDragDrop` on teardown. |
 | S4 | `1932771a` | Visual tree `root -> [slide_parent -> [video_visual], webview_visual]`; native DComp `slide_parent` offsetY animation synced with DOM WAAPI via start/end IPC; theme window background (`window_backdrop.rs`); per-frame geometry tracker frozen during native slide; windowed fallback tracking preserved. |
-| S5 | this commit | Final real-app UAT, slide/video and PiP smoke, scoped verification, this document, and `docs/phase3-wry-fork.md` cross-reference. |
+| S5 | `908014fd` | Final real-app UAT, slide/video and PiP smoke, scoped verification, this document, and `docs/phase3-wry-fork.md` cross-reference. |
+| S6 | this commit | Live-test polish: Sidebar/PlayerBar stay static/visible (no collapse or hide), WAAPI curtain clip in sync with the panel, pre-paint host marker, rounded physical hole == DComp rect, synchronous native snap + forced settle re-publish. |
 
 The checks and manual runtime notes behind each slice are in
 `docs/phase3-wry-fork.md`; S5 did not change production code (docs + S5 test
@@ -113,19 +114,59 @@ target (CreateTargetForHwnd(main, topmost=true), UI device)
   slide start, then WAAPI on the DOM panel; while the native/pending slide
   runs, per-frame rect tracking is frozen and the resting base rect
   (`box rect - <main> origin`, invariant under the ancestor translate) is sent
-  once; at end/cancel/reduced-motion/no-WAAPI one end/snap IPC is sent and the
-  normal settle path sends the final rect once. Windowed fallback re-arms
-  per-frame tracking when start resolves false.
+  once. Windowed fallback re-arms per-frame tracking when start resolves
+  false.
+- **Static Home chrome (S6, owner direction)**: Sidebar and PlayerBar are NOT
+  hidden, faded, translated or collapsed while Now Playing opens — they stay
+  exactly as on Home (visible, unchanged layout/position/opacity) and the Now
+  Playing panel simply slides over them. PlayerBar's grid slot keeps the fixed
+  98px layout height (the old `h-0`/`opacity-0`/700ms collapse is gone; the
+  editor-tab rAF slot/height path is unchanged and owns editor tabs only).
+  React keeps `aria-hidden`/`inert` + `pointer-events-none` on the covered
+  PlayerBar while Now Playing is open. The curtain clip still clips the whole
+  Home shell (including the static sidebar/PlayerBar) above the sliding panel
+  top edge, so Home is revealed/covered in step with the panel.
+- **Curtain clip (S6)**: the `.drplay-curtain-shell` clip-path is animated by
+  WAAPI in the same insertion effect/tick as the panel translate (same
+  duration/easing/fill; percent inset keyframes derived from
+  `fromOffsetDip`/`toOffsetDip`, avoiding Chromium's composited clip-path px
+  desync). Rapid toggles cancel/replace the previous clip from the current
+  panel offset; finish/cancel/unmount cancels the WAAPI clip after publishing
+  the final CSS vars, and the `--drplay-curtain-top` rule remains the
+  no-WAAPI/reduced-motion fallback. `html.drplay-host-visible` is applied in a
+  `useLayoutEffect` so the transparency/curtain rules are live before the
+  first paint of the open slide. This removes the lagging clip / passive
+  marker ghost-header frames so Home is clipped at the exact panel top on
+  every frame. The black top-corner occlusion seen in an intermediate live
+  test came from the reverted experimental sidebar/PlayerBar fade/translate
+  override (the sidebar was shifted left/faded over the transparent
+  host-visible root, leaving a dark top-left gap in the revealed Home strip);
+  with that override removed, live last-frame captures show a uniform
+  full-width Home curtain strip above the panel and no corner occlusion over
+  the video.
+- **Video rect/hole and settle (S6)**: the `<main>`-relative stage hole is
+  published from the SAME rounded physical-pixel rect (`toPhysicalRect`) the
+  DComp visual displays, converted back to CSS px, so hole and video edges
+  agree exactly at fractional layout/DPR. `finishVideoHostSlide` snaps
+  synchronously when the handled value is a boolean or an already-resolved
+  start handle (a pending handle snaps on resolution); when that native snap
+  runs it requests one forced settle re-publish (bypasses the physical-rect
+  dedupe once) so base rect, hole and `slide_parent` settle together; the
+  normal T3 dedupe still holds afterwards and windowed/reduced-motion/no-WAAPI
+  paths still snap without a native animation.
 - **Best-effort skew limit**: the DComp animation and the DOM WAAPI animation
-  are started independently by the same JS tick (IPC round trip + UI-thread
-  commit + first-DComp-frame latency versus WAAPI start). There is no
-  per-frame clock sync and no `SetAbsoluteBeginTime`; any visible skew between
-  the video visual and the DOM panel during the ~280 ms slide is bounded to
-  that startup difference and is **not measured**. Rapid toggles replace the
+  are still started independently by the same JS tick (IPC round trip +
+  UI-thread commit + first-DComp-frame latency versus WAAPI start). There is
+  no per-frame clock sync and no `SetAbsoluteBeginTime`; any visible skew
+  between the video visual and the DOM panel during the ~280 ms slide is
+  bounded to that startup difference and is **not measured**. S6 deliberately
+  does not wait for the DComp start ack before creating the WAAPI animation
+  (would stall the DOM slide on every open/close, including windowed/PiP
+  where no native slide runs, and risks a frozen first frame). The settle is
+  now exact (snap + forced rect/hole re-publish); the mid-slide start skew
+  remains best-effort and unverified on the real UI. Rapid toggles replace the
   animation without an end snap; windowed/PiP keep DOM-tracked per-frame
-  rects. Real Now Playing slide smoothness on the live app is **UNVERIFIED**
-  pending an owner live test (S5 exercised the native animation on a minimal
-  static smoke page, not the real Now Playing UI; see matrix).
+  rects.
 - PiP never gets a native slide (it has no host); its start command returns
   `false`.
 
@@ -228,7 +269,10 @@ All commands scoped to the touched areas (no full suite / full build):
   windowed wry); drop itself works.
 - **Real Now Playing slide smoothness**: native DComp animation + WAAPI sync
   skew not measured on the real Now Playing UI; only the native animation
-  pixels on a minimal page and unit tests cover it. Owner live test required.
+  pixels on a minimal page and unit tests cover it. S6 made the settle exact
+  (snap + forced rect/hole re-publish) and removed the curtain/clip and
+  PlayerBar layout-pop artefacts, but the start-of-slide DComp/WAAPI startup
+  skew remains best-effort. Owner live test required.
 - **Vietnamese Telex IME / Ctrl chords real-chord UAT**: blocked by the live
   desktop foreground/cursor lock in S5 (see matrix); Unicode output and key
   forwarding verified, real Telex composition not reproduced.

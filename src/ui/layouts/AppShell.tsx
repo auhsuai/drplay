@@ -190,14 +190,14 @@ export function AppShell({
           aria-hidden={isPlayerBarHidden}
           inert={isPlayerBarHidden}
           data-testid="playerbar-slot"
-          className={`transition-all duration-700 ease-in-out col-span-2 ${isNowPlayingOpen ? "h-0 overflow-hidden pointer-events-none opacity-0" : ""}`}
+          className={`col-span-2 ${isNowPlayingOpen ? "pointer-events-none" : ""}`}
         >
           {/* Rail labels (the seek tooltip and the skip prompt) are portalled, so
-            they do NOT inherit this wrapper's collapse/inert while the bar is
-            hidden. The portal target stays the body — the shell clips every
-            rail ancestor, so anything inside it would be cut off again — but
-            paint permission comes from here: with the bar hidden, the labels
-            must not be rendered at all rather than floating over the editor or
+            they do NOT inherit this wrapper's inert while the bar is hidden.
+            The portal target stays the body — the shell clips every rail
+            ancestor, so anything inside it would be cut off again — but paint
+            permission comes from here: with the bar hidden, the labels must
+            not be rendered at all rather than floating over the editor or
             Now Playing, invisible yet still tabbable. */}
           <div
             ref={slotRef}

@@ -86,6 +86,13 @@ html.drplay-host-visible .drplay-curtain-shell {
   clip-path: inset(0 0 calc(100% - var(--drplay-curtain-top, 100vh)) 0);
 }
 
+/* Owner direction (live-test polish): Sidebar and PlayerBar are NOT hidden,
+   faded, translated or reflowed while Now Playing opens — they stay exactly as
+   on Home (static layout/position/opacity) and the Now Playing surface slides
+   over them. The curtain above still clips the whole Home shell (including
+   these chrome surfaces) above the sliding panel top edge, so Home (with its
+   static sidebar/playerbar) is revealed/covered in step with the panel. */
+
 /* Hide focus outline on Tab/mouse — keep focus position and keyboard navigation intact */
 :focus,
 :focus-visible {

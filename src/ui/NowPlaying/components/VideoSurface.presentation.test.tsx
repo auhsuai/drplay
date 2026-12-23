@@ -7,6 +7,7 @@ import {
   __hoisted,
   __state,
 } from "./videoSurfaceTestUtils";
+import { StrictMode, useLayoutEffect } from "react";
 import { act, render } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { VideoSurface } from "./VideoSurface";
@@ -344,6 +345,36 @@ describe("S4 host transparency plumbing", () => {
 
     unmount();
 
+    expect(document.documentElement.classList.contains(HOST_CLASS)).toBe(false);
+  });
+
+  it("applies the host marker in a layout effect BEFORE the first paint, and survives StrictMode", () => {
+    let seenInSiblingLayoutEffect: boolean | null = null;
+    function LayoutProbe() {
+      useLayoutEffect(() => {
+        seenInSiblingLayoutEffect =
+          document.documentElement.classList.contains(HOST_CLASS);
+      }, []);
+      return null;
+    }
+    const first = render(
+      <>
+        <VideoSurface active />
+        <LayoutProbe />
+      </>,
+    );
+    expect(seenInSiblingLayoutEffect).toBe(true);
+    expect(document.documentElement.classList.contains(HOST_CLASS)).toBe(true);
+    first.unmount();
+    expect(document.documentElement.classList.contains(HOST_CLASS)).toBe(false);
+
+    const strict = render(
+      <StrictMode>
+        <VideoSurface active />
+      </StrictMode>,
+    );
+    expect(document.documentElement.classList.contains(HOST_CLASS)).toBe(true);
+    strict.unmount();
     expect(document.documentElement.classList.contains(HOST_CLASS)).toBe(false);
   });
 

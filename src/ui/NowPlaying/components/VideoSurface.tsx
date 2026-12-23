@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { getVideoHostOwner, setVideoHostVisible } from "../../../lib/videoHost";
@@ -117,8 +117,10 @@ export function VideoSurface({
 
   // S4: mirror `active` onto <html> for the global transparency rules
   // (App.css). Same single owner as the visibility call above, so the class
-  // can never disagree with what Rust has been told.
-  useEffect(() => {
+  // can never disagree with what Rust has been told. Layout effect so the
+  // transparency/curtain rules apply before the first paint of the open slide;
+  // a passive effect let the first frame paint opaque over the video rect.
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.classList.toggle(HOST_VISIBLE_ROOT_CLASS, active);
     return () => {
