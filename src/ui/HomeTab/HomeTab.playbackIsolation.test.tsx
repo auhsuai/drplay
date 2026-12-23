@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import { baseProps, mirrorRow, __hoisted } from "./testUtils";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HomeTab } from "./HomeTab";
 import type { Track } from "../../types";
@@ -67,12 +73,16 @@ describe("HomeTab home-section playback isolation (viewDate strip)", () => {
     expect(context.map((item) => item.id)).toEqual(["r-1", "r-2"]);
     // The source RecentItem rows (display/prefetch layer) keep their
     // viewDate — the strip is a playback boundary, not a data wipe.
-    expect(mocks.prefetchVisibleTracks).toHaveBeenCalledWith(
-      expect.arrayContaining([
-        expect.objectContaining({ id: "r-1", viewDate: 111 }),
-        expect.objectContaining({ id: "r-2", viewDate: 222 }),
-      ]),
-    );
+    // Prefetch is triggered from a post-commit effect, so it can land after
+    // the card click has already synchronously flushed the playback assertions.
+    await waitFor(() => {
+      expect(mocks.prefetchVisibleTracks).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "r-1", viewDate: 111 }),
+          expect.objectContaining({ id: "r-2", viewDate: 222 }),
+        ]),
+      );
+    });
   });
 
   it("strips viewDate from the played track and every context item in the Recently Added grid", async () => {
