@@ -27,6 +27,14 @@ vi.mock("../utils/errorLog", () => ({
   initLogger: () => {},
 }));
 
+// main.tsx imports the whole app tree for side effects; this file only needs
+// its global-handler registration, so stub the heavy UI entry points (they are
+// never rendered here — fake document has no #root).
+vi.mock("../App", () => ({ default: () => null }));
+vi.mock("../ui/PipWindowView", () => ({
+  PipWindowView: () => null,
+}));
+
 // Fake window + localStorage so importing main.tsx (which imports i18n->localStorage)
 // and registering global handlers works in node.
 const listeners: Record<string, Array<(e: unknown) => void>> = {};

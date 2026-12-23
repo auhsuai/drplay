@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { usePlayer } from "./usePlayer";
 import { usePlayerStore } from "../store/playerStore";
@@ -75,6 +75,7 @@ const audioMock = vi.hoisted(() => {
     handlers,
     getCurrentTime: vi.fn(() => 0),
     getDuration: vi.fn(() => 0),
+    getCurrentTrackId: vi.fn(() => null),
     seek: vi.fn(),
     pause: vi.fn(),
     playTrack: vi.fn(),
@@ -143,6 +144,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

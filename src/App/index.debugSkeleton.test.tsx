@@ -120,19 +120,24 @@ describe("App debug skeleton trigger (DEV only)", () => {
     cleanup();
   });
 
-  // The useDriveStore mock returns a fresh object per call; grab the setters
-  // from the LAST render (the one this test mounted).
-  function lastStoreSetters() {
-    const results = mocks.useDriveStore.mock.results;
-    const store = results[results.length - 1]?.value as
-      { setIsLoadingTracks: ReturnType<typeof vi.fn> } | undefined;
-    if (store === undefined) throw new Error("expected useDriveStore call");
-    return store.setIsLoadingTracks;
+  // The useDriveStore mock returns a fresh object per call (App's bootstrap
+  // plus DisplayFilterProvider both call it), so collect every setter created
+  // during this test's render instead of assuming the last one is App's.
+  function renderAppStoreSetters(): Array<ReturnType<typeof vi.fn>> {
+    const start = mocks.useDriveStore.mock.results.length;
+    render(<App />);
+    const results = mocks.useDriveStore.mock.results.slice(start);
+    const setters = results.map(
+      (r) =>
+        (r.value as { setIsLoadingTracks: ReturnType<typeof vi.fn> })
+          .setIsLoadingTracks,
+    );
+    if (setters.length === 0) throw new Error("expected useDriveStore call");
+    return setters;
   }
 
   it("flips setIsLoadingTracks(true) when the SKELETON event targets main-content", () => {
-    render(<App />);
-    const setIsLoadingTracks = lastStoreSetters();
+    const setters = renderAppStoreSetters();
 
     act(() => {
       window.dispatchEvent(
@@ -142,12 +147,13 @@ describe("App debug skeleton trigger (DEV only)", () => {
       );
     });
 
-    expect(setIsLoadingTracks).toHaveBeenCalledWith(true);
+    expect(
+      setters.some((s) => s.mock.calls.some((call) => call[0] === true)),
+    ).toBe(true);
   });
 
   it("ignores SKELETON events targeting another view (no store write)", () => {
-    render(<App />);
-    const setIsLoadingTracks = lastStoreSetters();
+    const setters = renderAppStoreSetters();
 
     act(() => {
       window.dispatchEvent(
@@ -157,12 +163,13 @@ describe("App debug skeleton trigger (DEV only)", () => {
       );
     });
 
-    expect(setIsLoadingTracks).not.toHaveBeenCalled();
+    for (const setIsLoadingTracks of setters) {
+      expect(setIsLoadingTracks).not.toHaveBeenCalled();
+    }
   });
 
   it("ignores a raw SKELETON event with an unknown target (no crash)", () => {
-    render(<App />);
-    const setIsLoadingTracks = lastStoreSetters();
+    const setters = renderAppStoreSetters();
 
     expect(() => {
       act(() => {
@@ -173,7 +180,9 @@ describe("App debug skeleton trigger (DEV only)", () => {
         );
       });
     }).not.toThrow();
-    expect(setIsLoadingTracks).not.toHaveBeenCalled();
+    for (const setIsLoadingTracks of setters) {
+      expect(setIsLoadingTracks).not.toHaveBeenCalled();
+    }
   });
 
   it("removes the listener on unmount (no crash on a later dispatch)", () => {

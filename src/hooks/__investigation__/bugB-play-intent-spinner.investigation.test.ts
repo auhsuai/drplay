@@ -84,6 +84,7 @@ const audioMock = vi.hoisted(() => {
     handlers,
     getCurrentTime: vi.fn(() => 0),
     getDuration: vi.fn(() => 0),
+    getCurrentTrackId: vi.fn(() => null),
     seek: vi.fn(),
     pause: vi.fn(),
     playTrack: vi.fn(),
