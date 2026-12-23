@@ -29,6 +29,14 @@ const BOOT_PROPERTIES = [
   MPV_PROPERTIES.idleActive,
 ] as const;
 
+/** mpv properties that are unavailable while no file is loaded (idle engine). */
+const IDLE_UNAVAILABLE_PROPERTIES: ReadonlySet<string> = new Set([
+  MPV_PROPERTIES.path,
+  MPV_PROPERTIES.timePos,
+  MPV_PROPERTIES.duration,
+  MPV_PROPERTIES.pausedForCache,
+]);
+
 export class MpvAudioControllerBoot extends MpvAudioControllerWatchdogs {
   /** Read-only probe of the running engine, then pause it immediately,
    *  attach conn-filtered listeners BEFORE the snapshot, and read the
@@ -118,17 +126,26 @@ export class MpvAudioControllerBoot extends MpvAudioControllerWatchdogs {
           const value = await withStallQueryTimeout(
             invoke(TAURI_COMMANDS.mpvGetProperty, { prop }),
           );
-          return [prop, value] as const;
-        } catch (e: unknown) {
-          logWarn(
-            `boot-property-read-failed prop=${prop}: ${describeError(e)}`,
-          );
-          return [prop, undefined] as const;
+          return { prop, value, failed: false } as const;
+        } catch (error: unknown) {
+          return { prop, value: undefined, failed: true, error } as const;
         }
       }),
     );
     if (this.bootLifecycleStale(epoch) || !this.rehydrating) return null;
-    const values = new Map<string, unknown>(entries);
+    const values = new Map<string, unknown>(
+      entries.map((entry) => [entry.prop, entry.value]),
+    );
+    const idle = asBoolean(values.get(MPV_PROPERTIES.idleActive)) === true;
+    for (const entry of entries) {
+      if (!entry.failed) continue;
+      // Idle mpv (no file loaded) reports these as unavailable by contract;
+      // that is a normal boot state, not a failed read.
+      if (idle && IDLE_UNAVAILABLE_PROPERTIES.has(entry.prop)) continue;
+      logWarn(
+        `boot-property-read-failed prop=${entry.prop}: ${describeError(entry.error)}`,
+      );
+    }
     return {
       conn,
       path: asString(values.get(MPV_PROPERTIES.path)),

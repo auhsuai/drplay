@@ -12,6 +12,7 @@ vi.mock("../../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 import { MpvAudioController } from "./index";
 import { trackIdFromEnginePath } from "./bootRehydrate";
+import { captureError } from "../../utils/errorLog";
 
 const PROXY_PORT = 51234;
 const CAP = "test-cap";
@@ -118,6 +119,7 @@ beforeEach(() => {
   propertyReplies = { ...baseProperties };
   spawnReply = { conn: 7 };
   loadEpoch = 1;
+  vi.mocked(captureError).mockClear();
   setupMocks();
 });
 
@@ -259,6 +261,47 @@ describe("mpvAudio boot rehydration", () => {
     const ctrl = new MpvAudioController();
     const snapshot = await ctrl.probeAndSuspendEngineForBoot();
     expect(snapshot?.timePos).toBeNull();
+  });
+
+  it("idle engine: properties mpv reports unavailable log no boot-property-read-failed warning", async () => {
+    const unavailable = new Error("mpv error: property unavailable");
+    propertyReplies = {
+      path: unavailable,
+      "time-pos": unavailable,
+      duration: unavailable,
+      pause: true,
+      "paused-for-cache": unavailable,
+      volume: 40,
+      mute: false,
+      "audio-device": "auto",
+      "vo-configured": false,
+      "idle-active": true,
+    };
+    const ctrl = new MpvAudioController();
+    const snapshot = await ctrl.probeAndSuspendEngineForBoot();
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.idleActive).toBe(true);
+    expect(snapshot?.path).toBeNull();
+    expect(snapshot?.timePos).toBeNull();
+    expect(snapshot?.volume).toBe(40);
+    expect(vi.mocked(captureError)).not.toHaveBeenCalled();
+  });
+
+  it("active engine: a failed boot property read still logs boot-property-read-failed", async () => {
+    propertyReplies = {
+      ...baseProperties,
+      volume: new Error("mpv error: boom"),
+    };
+    const ctrl = new MpvAudioController();
+    await ctrl.probeAndSuspendEngineForBoot();
+    expect(vi.mocked(captureError)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        message: expect.stringContaining(
+          "boot-property-read-failed prop=volume",
+        ) as unknown as string,
+      }),
+    );
   });
 });
 
