@@ -1,8 +1,12 @@
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { SkipForward, X } from "lucide-react";
-import { useRef } from "react";
-import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
+import type {
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+  RefObject,
+} from "react";
 import {
   SKIP_CATEGORY_LABEL_KEYS,
   SKIP_CATEGORY_STYLE,
@@ -10,6 +14,24 @@ import {
 import type { ActiveSkipSegment } from "../../utils/skipSegments/types";
 import type { ClassifiedChapter } from "../../utils/chapters/types";
 import { clamp } from "./seekMath";
+import {
+  CHAPTER_COLOR_OPACITY_CLASSES,
+  CHAPTER_GAP_MASK_CLASSES,
+  CHAPTER_LIGHT_GAP_CLASSES,
+  CHAPTER_PLAYED_CAP_SEAM_PX,
+  CHAPTER_SEGMENT_BASE_CLASSES,
+  CHAPTER_SEGMENT_GAP_PX,
+  CHAPTER_SEGMENT_MIN_WIDTH_PX,
+  CHAPTER_SEGMENT_PLAYED_CLASSES,
+  buildChapterLayersMask,
+  buildChapterLightGaps,
+  buildChapterRailSegments,
+  chapterRailSegmentColorClass,
+  clearHoveredChapterSegment,
+  syncChapterSegmentPlayed,
+  syncHoveredChapterSegment,
+  type ChapterRailSegment,
+} from "./chapterRailSegments";
 import {
   SEEK_PROMPT_GAP_PX,
   SEEK_PROMPT_STACKED_GAP_PX,
@@ -84,6 +106,50 @@ interface ChapterBand {
 function toRailPercent(seconds: number, duration: number): number {
   return clamp((seconds / duration) * 100, RAIL_START_PCT, RAIL_END_PCT);
 }
+
+/**
+ * Absolute geometry shared by a chapter segment. `minWidth` keeps a short
+ * chapter (e.g. a 21s sponsor) visible on narrow rails; the inverse-width
+ * z-index paints the narrower piece above a wider neighbour when the minimum
+ * width makes them overlap.
+ */
+function chapterSegmentInlineStyle(segment: ChapterRailSegment): CSSProperties {
+  // All segment corners keep the full pill radius from `rounded-full` (3px at
+  // 6px, 5px at 10px) — including the two edges facing a contiguous chapter
+  // gap. The gap shape is handled by the gap-highlight backing layer instead
+  // of flattening/shrinking the segment corner radius.
+  return {
+    left: `calc(${String(segment.leftPct)}% + ${String(segment.trimLeftPx)}px)`,
+    width: `calc(${String(segment.widthPct)}% - ${String(
+      segment.trimLeftPx + segment.trimRightPx,
+    )}px)`,
+    minWidth: `${String(CHAPTER_SEGMENT_MIN_WIDTH_PX)}px`,
+    zIndex: Math.max(1, Math.round(1000 - segment.widthPct * 10)),
+  };
+}
+
+/**
+ * Gap highlight backing: the segments keep full pill radius, so the physical
+ * gap between two rounded ends widens from 2px at the center to ~4.7px at the
+ * top/bottom rows. A 2px strip alone leaves that lens showing the dark track
+ * base ("black wedge"). This wider pill renders BEHIND the segments and is
+ * clipped by them, so only the real gap/lens shows the white/15 highlight.
+ */
+const CHAPTER_GAP_HIGHLIGHT_CLASSES = `${CHAPTER_LIGHT_GAP_CLASSES} before:absolute before:top-0 before:bottom-0 before:left-1/2 before:-translate-x-1/2 before:w-2 before:rounded-full before:bg-white/15 before:content-[''] before:pointer-events-none`;
+
+/**
+ * Tail cap wrapper/backing geometry: explicit radius width — 3px at rest (6px
+ * height) and 5px while hovered/dragged (10px height), matching the filled
+ * cap radius. Same 150ms ease-out timing as the segment height transition so
+ * width stays exactly height/2 throughout, with no CSS var/aspect-ratio.
+ */
+const CHAPTER_COLOR_TAIL_WIDTH_CLASSES =
+  "w-[3px] group-data-[hovered=true]:w-[5px] transition-[width] duration-150 ease-out";
+const CHAPTER_COLOR_TAIL_STYLE: CSSProperties = {
+  height: "100%",
+  right: "100%",
+  display: "none",
+};
 
 /**
  * Turn resolved segments into paintable bands.
@@ -167,6 +233,10 @@ export interface SeekRailProps {
   isHovering: boolean;
   isDragging: boolean;
   duration: number;
+  /** Shared playhead value for the active chapter; read at write time and on
+   *  segment mount so the 4/s ticks never need a React render. Optional so
+   *  presentational callers/tests without a player clock still compile. */
+  playheadRef?: RefObject<number> | undefined;
   onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerEnter: (e: ReactPointerEvent<HTMLDivElement>) => void;
   onPointerMove: (e: ReactPointerEvent<HTMLDivElement>) => void;
@@ -218,6 +288,7 @@ export function SeekRail({
   isHovering,
   isDragging,
   duration,
+  playheadRef,
   onPointerDown,
   onPointerEnter,
   onPointerMove,
@@ -235,11 +306,25 @@ export function SeekRail({
   // The prompt is the only label that outlives a pointer move, so it owns its
   // placement (the tooltip's is written by `useSeekHover`'s hot path).
   const promptRef = useRef<HTMLDivElement>(null);
+  // Pointer state for chapter thickness cleanup: a drag that leaves the rail
+  // keeps its piece active; pointerup inside keeps hover; window blur /
+  // pointercancel / unexpected lostpointercapture clear it.
+  const lastClientXRef = useRef<number | null>(null);
+  const pointerInsideRef = useRef(false);
+  const pointerUpInsideRef = useRef(false);
+  const pointerReleasedRef = useRef(false);
 
   // No known duration = nothing to seek: keep the rail in its idle look
   // (default cursor, no thumb) instead of advertising an interaction that
   // cannot resolve to a position. NaN > 0 is false.
   const seekable = duration > 0;
+
+  // Legacy A2 thickening (no/one chapter): the WHOLE rail scales 6px → 10px
+  // around its centre axis, and the 12px thumb counter-scales to stay a
+  // circle. Segmented chapter rails deliberately do NOT scale the root: only
+  // the hovered/dragged piece scales (data-hovered CSS), so the other pieces
+  // keep their normal 6px and the thumb needs no counter-scale.
+  const isLegacyRailExpanded = seekable && (isHovering || isDragging);
 
   // ONE rail design everywhere: a 6px rounded pill (`h-1.5 rounded-full`). The
   // rail never changes thickness: the hover affordance is the thumb plus the
@@ -259,10 +344,37 @@ export function SeekRail({
   // positionable geometry, and an empty clipper would still be a DOM node in
   // every rail on screen.
   const bands = seekable ? buildMarkerBands(segments ?? [], duration) : [];
-  // Chapter bands share the layer below. Built even when `segments` is empty:
-  // chapter metadata exists without any user segment, and that is the common
-  // case for a fresh install.
-  const chapterBands = seekable ? buildChapterBands(chapters, duration) : [];
+  // Chapter structure. With two or more usable chapters the rail is split into
+  // one segment per chapter (2px gaps at boundaries); with zero/one chapter the
+  // legacy single-band path keeps the rail exactly as before.
+  const chapterSegments = seekable
+    ? buildChapterRailSegments(chapters, duration)
+    : [];
+  const usesChapterSegments = chapterSegments.length >= 2;
+  // Light gap highlights: only eligible boundaries (at least one uncoloured
+  // side); visibility is toggled DOM-direct by the playhead/buffer write-points.
+  const chapterLightGaps = usesChapterSegments
+    ? buildChapterLightGaps(chapterSegments)
+    : [];
+  const chapterBands =
+    seekable && !usesChapterSegments
+      ? buildChapterBands(chapters, duration)
+      : [];
+  const scaleRootRail = !usesChapterSegments && isLegacyRailExpanded;
+  // Full-width legacy layers (buffer/fill/preview/marker layer) stay visible
+  // and keep their original geometry, but this mask cuts the exact 2px chapter
+  // gaps out of them so they can never paint across a boundary — including
+  // across the played and buffered portions.
+  const chapterGapMask = usesChapterSegments
+    ? buildChapterLayersMask(chapterSegments)
+    : undefined;
+  const chapterMaskStyle =
+    chapterGapMask === undefined
+      ? undefined
+      : ({ "--chapter-gap-mask": chapterGapMask } as CSSProperties);
+  const chapterMaskClass = usesChapterSegments
+    ? ` ${CHAPTER_GAP_MASK_CLASSES}`
+    : "";
 
   // The prompt is anchored on the MIDDLE of its band (not its start) so the
   // pill sits over the range it is offering, and clamped to the WINDOW so a
@@ -339,6 +451,132 @@ export function SeekRail({
     active: labelHost.enabled && prompt !== null,
   });
 
+  // Re-apply the active chapter after the segment nodes mount/change (chapters
+  // arrive late; a render may replace the DOM nodes). Time ticks keep updating
+  // this through the bars' setFillWidth write-point, without a re-render.
+  useLayoutEffect(() => {
+    if (!usesChapterSegments || playheadRef === undefined) return;
+    syncChapterSegmentPlayed(
+      progressBarRef.current,
+      playheadRef.current,
+      duration,
+    );
+  }, [usesChapterSegments, chapters, duration, playheadRef, progressBarRef]);
+
+  // Window blur always clears the hovered/dragged chapter thickness. Window
+  // pointerup marks the drag released so a later pointerleave (even during
+  // the 150ms release guard) clears the thickness; lostpointercapture is
+  // listened natively because it does not bubble.
+  useEffect(() => {
+    const onWindowBlur = () => {
+      pointerInsideRef.current = false;
+      pointerUpInsideRef.current = false;
+      lastClientXRef.current = null;
+      clearHoveredChapterSegment(progressBarRef.current);
+    };
+    const onWindowPointerUp = () => {
+      pointerReleasedRef.current = true;
+      if (!pointerInsideRef.current) {
+        clearHoveredChapterSegment(progressBarRef.current);
+      }
+    };
+    const railEl = progressBarRef.current;
+    const onLostCapture = () => {
+      if (
+        pointerUpInsideRef.current ||
+        (pointerReleasedRef.current && pointerInsideRef.current)
+      ) {
+        // Normal release inside the rail: keep the synced hover state.
+        pointerUpInsideRef.current = false;
+        return;
+      }
+      pointerInsideRef.current = false;
+      clearHoveredChapterSegment(progressBarRef.current);
+    };
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("pointerup", onWindowPointerUp);
+    railEl?.addEventListener("lostpointercapture", onLostCapture);
+    return () => {
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      railEl?.removeEventListener("lostpointercapture", onLostCapture);
+    };
+  }, [progressBarRef]);
+
+  // If a drag ends without a pointerup on the rail (failsafe timeout etc.)
+  // while the pointer is outside, drop any sticky hover thickness.
+  useEffect(() => {
+    if (isDragging || pointerInsideRef.current) return;
+    clearHoveredChapterSegment(progressBarRef.current);
+  }, [isDragging, progressBarRef]);
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    // Highlight the pressed chapter (touch has no hover) before the drag
+    // machine takes over; the seek position itself is untouched.
+    pointerUpInsideRef.current = false;
+    pointerReleasedRef.current = false;
+    pointerInsideRef.current = true;
+    lastClientXRef.current = e.clientX;
+    // Snapshot the playhead's chapter BEFORE the drag machine writes the draft
+    // time into playheadRef: the seek range runs from where playback currently
+    // is to where the pointer drags.
+    syncHoveredChapterSegment(e.currentTarget, e.clientX, duration, {
+      playheadSeconds: playheadRef?.current ?? 0,
+      beginDrag: true,
+    });
+    onPointerDown(e);
+  };
+  const handlePointerEnter = (e: ReactPointerEvent<HTMLDivElement>) => {
+    pointerInsideRef.current = true;
+    lastClientXRef.current = e.clientX;
+    onPointerEnter(e);
+    // Hover range runs from the playhead's chapter to the chapter under the
+    // pointer (so hovering a far chapter expands the whole span).
+    syncHoveredChapterSegment(e.currentTarget, e.clientX, duration, {
+      playheadSeconds: playheadRef?.current ?? 0,
+    });
+  };
+  const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    lastClientXRef.current = e.clientX;
+    // Read the rail rect BEFORE the hover machine writes the tooltip/preview
+    // styles (read-then-write, no forced reflow between the two reads).
+    syncHoveredChapterSegment(e.currentTarget, e.clientX, duration, {
+      playheadSeconds: playheadRef?.current ?? 0,
+    });
+    onPointerMove(e);
+  };
+  const handlePointerLeave = () => {
+    pointerInsideRef.current = false;
+    lastClientXRef.current = null;
+    // While dragging, leaving the rail must NOT collapse the active piece;
+    // once the pointer is released, leaving clears as usual.
+    if (!isDragging || pointerReleasedRef.current) {
+      clearHoveredChapterSegment(progressBarRef.current);
+    }
+    onPointerLeave();
+  };
+  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width > 0 && e.clientX >= rect.left && e.clientX <= rect.right) {
+      pointerUpInsideRef.current = true;
+      // Release ends the drag range and re-anchors to the (new) playhead
+      // chapter; a later seek commit refresh updates it again if it changed.
+      syncHoveredChapterSegment(e.currentTarget, e.clientX, duration, {
+        playheadSeconds: playheadRef?.current ?? 0,
+        endDrag: true,
+      });
+    } else {
+      pointerUpInsideRef.current = false;
+      clearHoveredChapterSegment(e.currentTarget);
+    }
+  };
+  const handlePointerCancel = () => {
+    pointerInsideRef.current = false;
+    pointerUpInsideRef.current = false;
+    lastClientXRef.current = null;
+    clearHoveredChapterSegment(progressBarRef.current);
+  };
+
   return (
     <div
       ref={progressBarRef}
@@ -348,13 +586,17 @@ export function SeekRail({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={0}
-      className={`flex-1 h-1.5 bg-gray-300 dark:bg-[#2A2A2A] rounded-full group relative flex items-center before:absolute before:inset-x-0 before:content-[''] ${
+      className={`flex-1 h-1.5 ${CHAPTER_SEGMENT_BASE_CLASSES} rounded-full group relative flex items-center origin-center transition-[scale] duration-150 ease-out ${
+        scaleRootRail ? "scale-y-[1.6667]" : "scale-y-100"
+      } before:absolute before:inset-x-0 before:content-[''] ${
         seekable ? "cursor-pointer" : "cursor-default"
       } ${railClasses}`}
-      onPointerDown={onPointerDown}
-      onPointerEnter={onPointerEnter}
-      onPointerMove={onPointerMove}
-      onPointerLeave={onPointerLeave}
+      onPointerDown={handlePointerDown}
+      onPointerEnter={handlePointerEnter}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
     >
       {/* Skip-segment bands. This layer sits BELOW the buffer layer and BELOW
           the fill, so the blue fill covers the part already played and the
@@ -374,7 +616,8 @@ export function SeekRail({
       {(bands.length > 0 || chapterBands.length > 0) && (
         <div
           data-testid="skip-marker-layer"
-          className="absolute inset-0 overflow-hidden rounded-full pointer-events-none"
+          className={`absolute inset-0 overflow-hidden rounded-full pointer-events-none${chapterMaskClass}`}
+          style={chapterMaskStyle}
         >
           {bands.map(({ segment, left, width }) => (
             <div
@@ -386,50 +629,249 @@ export function SeekRail({
               style={{ left: `${String(left)}%`, width: `${String(width)}%` }}
             />
           ))}
-          {/* Chapter bands, in the SAME layer and AFTER the user's segments, so
-              metadata paints over the user's own drawing wherever the two
-              overlap (Part D: the file's own metadata outranks a hand-drawn
-              range). They are a separate group rather than merged into the array
-              above because a chapter is not a `SkipSegment` — it has no id, no
-              scope and no label — and they must keep painting on a track whose
-              user segments are all suppressed.
-              `data-chapter-start` is the band's identity for tests: a chapter has
-              no user-facing id, and the container's own start time is what the
-              DTO carries. */}
-          {chapterBands.map((band) => (
+          {!usesChapterSegments &&
+            chapterBands.map((band) => (
+              // Zero/one-chapter legacy path: unchanged single band (or
+              // nothing for main content) with no gap trim.
+              <div
+                key={band.key}
+                data-testid="chapter-marker"
+                data-chapter-start={band.key}
+                title={band.title}
+                className={`absolute top-0 bottom-0 rounded-r-full pointer-events-none ${band.barClass}`}
+                style={{
+                  left: `${String(band.left)}%`,
+                  width: `${String(band.width)}%`,
+                }}
+              />
+            ))}
+        </div>
+      )}
+      {usesChapterSegments && chapterLightGaps.length > 0 && (
+        // Gap highlight backing: sits BEHIND the full-radius chapter segments.
+        // Its 2px center pill is kept in inline geometry, while the before:
+        // pseudo-element paints an 8px-wide, 6px-tall rounded pill behind the
+        // segment edges so the entire physical lens of the gap is covered by
+        // white/15 instead of showing a dark wedge around a floating strip.
+        // Segments clip the excess, so only the real gap/lens is visible.
+        <div
+          data-testid="chapter-gap-layer"
+          className="absolute inset-0 pointer-events-none"
+        >
+          {chapterLightGaps.map((gap) => (
             <div
-              key={band.key}
-              data-testid="chapter-marker"
-              data-chapter-start={band.key}
-              title={band.title}
-              className={`absolute top-0 bottom-0 rounded-r-full pointer-events-none ${band.barClass}`}
+              key={gap.key}
+              data-testid="chapter-gap-highlight"
+              data-chapter-gap-highlight="true"
+              data-chapter-gap-boundary={String(gap.boundarySeconds)}
+              data-chapter-gap-left={gap.leftKey}
+              data-chapter-gap-right={gap.rightKey}
+              className={`absolute top-1/2 -translate-y-1/2 h-1.5 pointer-events-none ${CHAPTER_GAP_HIGHLIGHT_CLASSES}`}
               style={{
-                left: `${String(band.left)}%`,
-                width: `${String(band.width)}%`,
+                left: `calc(${String(gap.boundaryPct)}% - ${String(
+                  CHAPTER_SEGMENT_GAP_PX / 2,
+                )}px)`,
+                width: `${String(CHAPTER_SEGMENT_GAP_PX)}px`,
               }}
             />
           ))}
         </div>
       )}
-      {/* Buffered ranges sit ABOVE the skip-segment bands (and BELOW the hover
-          preview + fill) so the buffered run stays visible where it crosses a
-          coloured band instead of being tinted/masked by the band's alpha.
-          Its own `overflow-hidden rounded-full` clip keeps the buffer inside
-          the rail pill contour, and the blue fill drawn above still covers the
-          already-played part. */}
+      {usesChapterSegments && (
+        // Final 2-layer design: each chapter is one clipped rail piece with
+        // exact [start, end) percentage span, trimmed 1px on each internal
+        // side so adjacent pieces show a 2px gap at EVERY boundary (played,
+        // buffered or unplayed). The gap is reserved inside each chapter's own
+        // allocation — no min-width grows a piece over it.
+        //   Layer 1 (inside every segment, clipped by overflow-hidden):
+        //     original base (gray-300/#2A2A2A) → original buffer
+        //     (gray-400/gray-500) → original played fill (brand-primary).
+        //     Scaling the container 6→10px on hover/kéo scales the WHOLE
+        //     layer-1 stack, so the extra thickness is painted with the true
+        //     played/buffer/unplayed state at that x.
+        //   Layer 2 (classified chapters only): the configured category token
+        //     (SKIP_CATEGORY_STYLE[kind].bar) at opacity 100/60/30; main
+        //     content has no layer 2 and simply shows layer 1.
+        // There is NO active/hover highlight overlay or brightness anymore.
+        <div
+          data-testid="chapter-segment-layer"
+          className="absolute inset-0 z-0 pointer-events-none"
+        >
+          {chapterSegments.map((segment) => {
+            const colorClass = chapterRailSegmentColorClass(
+              segment.chapter.kind,
+            );
+            // Hover/drag thickens by animating REAL height (6px→10px,
+            // centered on the rail axis) instead of scaleY: a vertical scale
+            // stretches a 3px border-radius into a 3×5 ellipse (bevel-looking
+            // edge), while real height keeps rounded-full a true circular pill
+            // radius (5px at 10px) for the container clip and every child
+            // layer in all states.
+            const containerClasses = `group absolute top-1/2 -translate-y-1/2 h-1.5 overflow-hidden rounded-full pointer-events-none transition-[height] duration-150 ease-out ${CHAPTER_SEGMENT_BASE_CLASSES} data-[hovered=true]:h-2.5`;
+            return (
+              <div
+                key={segment.key}
+                data-testid="chapter-segment"
+                data-chapter-segment="true"
+                data-chapter-base="true"
+                data-chapter-start={segment.key}
+                data-chapter-start-seconds={String(segment.start)}
+                data-chapter-end-seconds={String(segment.end)}
+                data-chapter-kind={segment.chapter.kind ?? "main"}
+                title={segment.chapter.title}
+                className={containerClasses}
+                style={chapterSegmentInlineStyle(segment)}
+              >
+                {colorClass === null ? (
+                  // Uncoloured main content: layer 1 (original base on the
+                  // container → original buffer → original played fill). All
+                  // children are inside the thickened container so hover/drag
+                  // 10px shows the true base/buffer/played state.
+                  <>
+                    <div
+                      data-testid="chapter-segment-seam"
+                      data-chapter-seam="true"
+                      aria-hidden="true"
+                      className="absolute top-0 bottom-0 bg-gray-400 dark:bg-gray-500 pointer-events-none"
+                      style={{
+                        left: `calc(0% - ${String(CHAPTER_PLAYED_CAP_SEAM_PX)}px)`,
+                        width: `${String(CHAPTER_PLAYED_CAP_SEAM_PX)}px`,
+                        display: "none",
+                      }}
+                    />
+                    <div
+                      data-testid="chapter-segment-buffer"
+                      data-chapter-buffer-layer="true"
+                      className="absolute inset-0 pointer-events-none"
+                    />
+                    <div
+                      data-testid="chapter-segment-played"
+                      data-chapter-played-layer="true"
+                      className={`absolute left-0 top-0 h-full w-0 pointer-events-none ${CHAPTER_SEGMENT_PLAYED_CLASSES}`}
+                      style={{ width: "0%" }}
+                    />
+                  </>
+                ) : (
+                  // Classified chapter: original category `.bar` token +
+                  // opacity 100/60/30 direct layers over the track base
+                  // (unchanged colour mechanism). Each state tail gets a
+                  // small opaque-base pill cap wrapper (width = height/2,
+                  // overflow-hidden rounded-r-full) painted over the last
+                  // radius of its body, with a plain next-state backing
+                  // rectangle behind it: the cap hides the backing inside the
+                  // semicircle and the two corner pockets show the next state
+                  // (played → buffered/unloaded, buffered → unloaded). No masks.
+                  <>
+                    <div
+                      data-testid="chapter-segment-color-unloaded"
+                      data-chapter-color-layer="true"
+                      data-chapter-color-state="unloaded"
+                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
+                      style={{ left: "0%", width: "100%" }}
+                    />
+                    <div
+                      data-testid="chapter-segment-color-buffered"
+                      data-chapter-color-layer="true"
+                      data-chapter-color-state="buffered"
+                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
+                      style={{ left: "0%", width: "0%" }}
+                    />
+                    <div
+                      data-testid="chapter-segment-color-backing-buffered-unloaded"
+                      data-chapter-color-backing="buffered-unloaded"
+                      aria-hidden="true"
+                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                      style={CHAPTER_COLOR_TAIL_STYLE}
+                    >
+                      <div
+                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
+                      />
+                    </div>
+                    <div
+                      data-testid="chapter-segment-color-cap-buffered"
+                      data-chapter-color-cap="buffered"
+                      aria-hidden="true"
+                      className={`absolute top-0 h-full overflow-hidden rounded-r-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                      style={CHAPTER_COLOR_TAIL_STYLE}
+                    >
+                      <div
+                        data-testid="chapter-segment-color-cap-buffered-fill"
+                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
+                      />
+                    </div>
+                    <div
+                      data-testid="chapter-segment-color-played"
+                      data-chapter-color-layer="true"
+                      data-chapter-color-state="played"
+                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.played} ${colorClass}`}
+                      style={{ left: "0%", width: "0%" }}
+                    />
+                    <div
+                      data-testid="chapter-segment-color-backing-played-buffered"
+                      data-chapter-color-backing="played-buffered"
+                      aria-hidden="true"
+                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                      style={CHAPTER_COLOR_TAIL_STYLE}
+                    >
+                      <div
+                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.buffered} ${colorClass}`}
+                      />
+                    </div>
+                    <div
+                      data-testid="chapter-segment-color-backing-played-unloaded"
+                      data-chapter-color-backing="played-unloaded"
+                      aria-hidden="true"
+                      className={`absolute top-0 h-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                      style={CHAPTER_COLOR_TAIL_STYLE}
+                    >
+                      <div
+                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.unloaded} ${colorClass}`}
+                      />
+                    </div>
+                    <div
+                      data-testid="chapter-segment-color-cap-played"
+                      data-chapter-color-cap="played"
+                      aria-hidden="true"
+                      className={`absolute top-0 h-full overflow-hidden rounded-r-full pointer-events-none ${CHAPTER_COLOR_TAIL_WIDTH_CLASSES} ${CHAPTER_SEGMENT_BASE_CLASSES}`}
+                      style={CHAPTER_COLOR_TAIL_STYLE}
+                    >
+                      <div
+                        data-testid="chapter-segment-color-cap-played-fill"
+                        className={`absolute inset-0 pointer-events-none ${CHAPTER_COLOR_OPACITY_CLASSES.played} ${colorClass}`}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {/* Legacy full-width buffer/fill layers stay mounted for refs and drag
+          write-points, but are display:none in segmented mode — layer 1 is
+          painted/clipped per segment above. Hover preview stays visible but
+          gap-masked; skip-marker layer is gap-masked too. */}
       <div
         ref={bufferFillRef}
         data-testid="buffer-fill"
-        className="absolute inset-0 overflow-hidden rounded-full pointer-events-none"
+        className={`absolute inset-0 overflow-hidden rounded-full pointer-events-none${
+          usesChapterSegments ? " hidden" : ""
+        }`}
       ></div>
-      {isHovering && (
-        // Clip wrapper for the hover preview — mirrors buffer-fill's
+      {isHovering && !usesChapterSegments && (
+        // Legacy 0/1-chapter only: segmented rails paint the hover preview in
+        // the SAME per-segment buffer layers as the real buffer (no overlay).
+        // Clip wrapper for the hover preview - mirrors buffer-fill's
         // `overflow-hidden rounded-full` so the preview's flat head is rounded
         // to the rail when its negative-head pad clamps to 0 (otherwise the
         // head renders as a square corner on the rounded track). The wrapper
         // is a SIBLING of progress-fill on purpose: clipping the track itself
-        // would cut the thumb's deliberate translate-x-1/2 overhang.
-        <div className="absolute inset-0 overflow-hidden rounded-full pointer-events-none">
+        // would cut the thumb's deliberate translate-x-1/2 overhang. Masked
+        // with the chapter gaps so it cannot bridge a boundary either.
+        <div
+          className={`absolute inset-0 overflow-hidden rounded-full pointer-events-none${chapterMaskClass}`}
+          style={chapterMaskStyle}
+        >
           <div
             ref={bufferPreviewRef}
             data-testid="buffer-preview"
@@ -442,13 +884,24 @@ export function SeekRail({
           clipper cuts the fill to the track's rounded contour at ANY width,
           so the fill keeps its true percent width with no min-width clamp
           (the old 6px clamp jumped the fill 0→6px the moment progress > 0,
-          reading as a notch while seeking).
-          https://iifx.dev/en/articles/460222310 (rounded CSS progress bar —
-          track overflow-hidden clips the fill to the rounded contour)
-          https://stackoverflow.com/questions/77801099 (rounded corner
-          overlap — radius scaling breaks on narrow children, fix via
-          clipping the parent). */}
-      <div className="absolute inset-0 overflow-hidden rounded-full pointer-events-none">
+          reading as a notch while seeking). Hidden in segmented mode (layer 1
+          played lives per segment). */}
+      <div
+        className={`absolute inset-0 overflow-hidden rounded-full pointer-events-none${
+          usesChapterSegments ? " hidden" : ""
+        }`}
+      >
+        <div
+          data-testid="chapter-legacy-seam"
+          data-chapter-legacy-seam="true"
+          aria-hidden="true"
+          className="absolute top-0 bottom-0 bg-gray-400 dark:bg-gray-500 pointer-events-none"
+          style={{
+            left: `calc(0% - ${String(CHAPTER_PLAYED_CAP_SEAM_PX)}px)`,
+            width: `${String(CHAPTER_PLAYED_CAP_SEAM_PX)}px`,
+            display: "none",
+          }}
+        />
         <div
           ref={progressFillRef}
           data-testid="progress-fill"
@@ -470,8 +923,15 @@ export function SeekRail({
       <div
         ref={thumbRef}
         data-testid="seek-thumb"
-        style={{ left: "0%" }}
-        className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 bg-white rounded-full shadow shrink-0 pointer-events-none transition-[opacity,transform,translate,scale] duration-150 ${
+        // Counter-scale the rail's 10/6 Y scale (1 / 1.6667 = 0.6) so the
+        // 12px thumb stays a 12px circle while the rail thickens. Uses the
+        // independent `transform` property so the show/hide `scale-*`
+        // classes keep composing.
+        style={{
+          left: "0%",
+          transform: scaleRootRail ? "scaleY(0.6)" : undefined,
+        }}
+        className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 bg-white rounded-full shadow ring-1 ring-black/20 shrink-0 pointer-events-none transition-[opacity,transform,translate,scale] duration-150 ease-out ${
           isDragging || (isHovering && seekable)
             ? "opacity-100 scale-100"
             : "opacity-0 scale-75"

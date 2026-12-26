@@ -1,10 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { BufferedRangePayload } from "../lib/pipWindow";
 import type { PipPlayhead } from "./PipWindow/pipPlayhead";
 import { formatTime } from "../utils/formatTime";
 import { updateBufferBar } from "../utils/bufferedRange";
 import { SeekClock } from "./components/SeekClock";
 import { SeekRail } from "./components/SeekRail";
+import {
+  clampThumbCenterPx,
+  syncChapterSegmentBuffer,
+  syncChapterSegmentPlayed,
+} from "./components/chapterRailSegments";
 import { clamp } from "./components/seekMath";
 import { seekTimeLabelMinWidth } from "./components/seekTimeLabel";
 import { usePipSeekDrag } from "./components/usePipSeekDrag";
@@ -128,6 +133,10 @@ export function PipSeekBar({
   // value). Written at the same single point as the fill width so the hover
   // preview always starts exactly where the fill ends.
   const playheadRef = useRef(0);
+  // Hover preview target in seconds (null = none) for the unified segmented
+  // buffer layers; kept in a ref so publishes keep the preview instead of
+  // flickering back to the real buffer.
+  const hoverPreviewSecondsRef = useRef<number | null>(null);
   // Shared with usePipSeekDrag (closure-safe guard) and this file's prop-sync
   // effect: while a drag is live, incoming pip-state must not move the fill â€”
   // the seek round-trip means the payload can still carry the OLD position.
@@ -135,6 +144,9 @@ export function PipSeekBar({
   // Latest duration for the drag math: the window listeners outlive the render
   // closure, so a mid-drag duration change must re-scale the drag.
   const durationRef = useRef(0);
+  // Latest published buffered ranges for the fill/segment writers: the drag
+  // callbacks captured at pointerdown must still use fresh buffer data.
+  const bufferedRef = useRef<BufferedRangePayload[]>(buffered);
 
   const setFillWidth = (percent: number): void => {
     if (!progressFillRef.current) return;
@@ -147,14 +159,8 @@ export function PipSeekBar({
     const railWidth = progressBarRef.current?.clientWidth ?? 0;
     progressFillRef.current.style.width = `${String(p)}%`;
     if (thumbRef.current) {
-      if (railWidth > 0) {
-        // Rail is edge-to-edge: clamp the centered thumb inside the track
-        // (same half-thumb padding as SeekBar) so it is never cut at 0%/100%.
-        const center = clamp(
-          (p / 100) * railWidth,
-          THUMB_HALF_PX,
-          railWidth - THUMB_HALF_PX,
-        );
+      const center = clampThumbCenterPx(p, railWidth, THUMB_HALF_PX);
+      if (center !== null) {
         thumbRef.current.style.left = `${String(center)}px`;
       } else {
         // No layout yet (jsdom): keep the plain % so the thumb still tracks.
@@ -168,6 +174,23 @@ export function PipSeekBar({
     progressBarRef.current?.setAttribute(
       "aria-valuetext",
       formatTime(playheadRef.current),
+    );
+    // Same write-point as the fill/thumb: keep each segment's layer-1 played
+    // and buffer pieces in sync on PiP publishes and drag previews, no re-render.
+    syncChapterSegmentPlayed(
+      progressBarRef.current,
+      playheadRef.current,
+      durationRef.current,
+    );
+    syncChapterSegmentBuffer(
+      progressBarRef.current,
+      {
+        duration: durationRef.current,
+        currentTime: playheadRef.current,
+        buffered: toTimeRanges(bufferedRef.current),
+      },
+      playheadRef.current,
+      hoverPreviewSecondsRef.current,
     );
   };
 
@@ -200,6 +223,19 @@ export function PipSeekBar({
     playheadRef,
     duration,
     chapters,
+    onHoverBufferChange: useCallback((hoverSeconds: number | null): void => {
+      hoverPreviewSecondsRef.current = hoverSeconds;
+      syncChapterSegmentBuffer(
+        progressBarRef.current,
+        {
+          duration: durationRef.current,
+          currentTime: playheadRef.current,
+          buffered: toTimeRanges(bufferedRef.current),
+        },
+        playheadRef.current,
+        hoverSeconds,
+      );
+    }, []),
   });
 
   const { isDragging, handlePointerDown } = usePipSeekDrag({
@@ -226,12 +262,13 @@ export function PipSeekBar({
   // still.
   useEffect(() => {
     durationRef.current = duration;
-    if (isDraggingRef.current) return;
+    bufferedRef.current = buffered;
 
     const paint = (publishedTime: number): void => {
       // A drag in flight owns the fill: the seek has not round-tripped yet, so
       // the payload can still carry the pre-drag position and would fight the
-      // user's finger.
+      // user's finger. Do NOT return before subscribing - a buffered/duration
+      // change during a drag must keep the playhead subscription alive.
       if (isDraggingRef.current) return;
       const time = Number.isFinite(publishedTime) ? publishedTime : 0;
       if (currentTimeTextRef.current) {
@@ -240,15 +277,21 @@ export function PipSeekBar({
       playheadRef.current = time;
       // The fill/aria write goes through the shared writer so the thumb clamp
       // and the a11y attributes can never drift from the visual bar.
-      setFillWidth(clamp(duration > 0 ? (time / duration) * 100 : 0, 0, 100));
-      updateBufferBar(
-        bufferFillRef.current,
-        {
-          duration,
-          currentTime: time,
-          buffered: toTimeRanges(buffered),
-        },
+      const paintDuration = durationRef.current;
+      setFillWidth(
+        clamp(paintDuration > 0 ? (time / paintDuration) * 100 : 0, 0, 100),
+      );
+      const source = {
+        duration: paintDuration,
+        currentTime: time,
+        buffered: toTimeRanges(bufferedRef.current),
+      };
+      updateBufferBar(bufferFillRef.current, source, playheadRef.current);
+      syncChapterSegmentBuffer(
+        progressBarRef.current,
+        source,
         playheadRef.current,
+        hoverPreviewSecondsRef.current,
       );
     };
 
@@ -259,10 +302,35 @@ export function PipSeekBar({
     // what keeps a bar correct when it mounts between two publishes.
     paint(playhead.read());
     return unsubscribe;
-    // setFillWidth is a stable-per-render closure over refs only, so it is
+    // setFillWidth is a stable-per-render closure over refs/props, so it is
     // deliberately not a dependency (it would re-run this effect on every
     // render for no behavioural gain).
-  }, [playhead, duration, buffered]);
+  }, [playhead, duration, buffered, chapters]);
+
+  // After the drag release guard ends, repaint the current draft position with
+  // the latest buffered/duration props so a publish that landed during the
+  // guard is not left stale. Uses playheadRef (draft), never the stale channel.
+  useEffect(() => {
+    if (isDragging) return;
+    const time = playheadRef.current;
+    const paintDuration = durationRef.current;
+    if (paintDuration <= 0) return;
+    setFillWidth(clamp((time / paintDuration) * 100, 0, 100));
+    const source = {
+      duration: paintDuration,
+      currentTime: time,
+      buffered: toTimeRanges(bufferedRef.current),
+    };
+    updateBufferBar(bufferFillRef.current, source, time);
+    syncChapterSegmentBuffer(
+      progressBarRef.current,
+      source,
+      time,
+      hoverPreviewSecondsRef.current,
+    );
+    // setFillWidth is a per-render closure reading refs; only drag end should
+    // trigger this resync.
+  }, [isDragging]);
 
   // SeekRail gates every interactive affordance on `duration > 0` (cursor,
   // hover grow, thumb, tooltip). A finished/failed track still HAS a duration,
@@ -293,6 +361,7 @@ export function PipSeekBar({
         isHovering={isHovering}
         isDragging={isDragging}
         duration={railDuration}
+        playheadRef={playheadRef}
         onPointerDown={handlePointerDown}
         onPointerEnter={handlePointerEnter}
         onPointerMove={handlePointerMove}

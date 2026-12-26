@@ -224,6 +224,15 @@ export function useSeekDrag({
         bounds.width > 0
           ? promiseSeekAudio.seek(updateTime(upEvent.clientX))
           : undefined;
+      // Re-run the single DOM write-point AFTER the engine seek so buffer /
+      // segment state reflects the post-seek buffered data immediately (even
+      // while paused, with no timeupdate/progress event following).
+      if (bounds.width > 0) {
+        const dur = durationRef.current || duration;
+        if (dur > 0) {
+          setFillWidth(clamp01(playheadRef.current / dur) * 100);
+        }
+      }
       // A promise-returning engine (e.g. native audio bridges) rethrows after
       // reporting, so a bare fire-and-forget surfaces as an unhandled
       // rejection and strands fill/thumb/text at the failed target. Desktop

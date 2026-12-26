@@ -1,7 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import { formatTime } from "../../utils/formatTime";
-import { BUFFER_HEAD_PAD_PCT } from "../../utils/bufferedRange";
 import { findChapterAt } from "../../utils/skipSegments/logic";
 import { clamp01 } from "./seekMath";
 import {
@@ -30,6 +29,13 @@ export interface UseSeekHoverOptions {
    */
   chapters?:
     readonly { title: string; start: number; end: number }[] | undefined;
+  /**
+   * Segmented-mode buffer preview hook: reports the hover target in seconds
+   * (or null when there is no ahead-of-playhead preview) so the owning bar can
+   * extend the REAL per-segment buffer layers with the same state mechanism.
+   * Legacy rails keep using the bufferPreviewRef overlay.
+   */
+  onHoverBufferChange?: ((hoverSeconds: number | null) => void) | undefined;
 }
 
 /**
@@ -62,6 +68,7 @@ export function useSeekHover({
   playheadRef,
   duration,
   chapters,
+  onHoverBufferChange,
 }: UseSeekHoverOptions): {
   isHovering: boolean;
   handlePointerEnter: (e: ReactPointerEvent<HTMLDivElement>) => void;
@@ -114,25 +121,13 @@ export function useSeekHover({
         });
       }
 
+      const playheadPercent = clamp01(playheadRef.current / duration);
+      const previewAhead = percent > playheadPercent;
       if (bufferPreviewRef.current) {
-        // The highlight only makes sense ahead of the playhead ("would buffer to
-        // here"); hovering behind the playhead shows nothing.
-        // Playhead source: the mirrored UI playhead (throttled timeupdate / drag /
-        // restore) — the SAME value the blue fill is showing. Reading the raw
-        // media clock instead would start the preview ~200ms ahead of the fill
-        // while playing (timeupdate is throttled), splitting the bar into a gap
-        // or an overlap at the preview head.
-        const playheadPercent = clamp01(playheadRef.current / duration);
-        if (percent > playheadPercent) {
-          // Negative head, same seam geometry as the buffered segments
-          // (bufferedRange BUFFER_HEAD_PAD_PCT): the flat left edge is pulled
-          // back 2% (clamped to the rail start) so it tucks UNDER the fill's
-          // round cap — the fill drawn on top covers the padded strip, so the
-          // seam shows only the fill's convex cap instead of a square corner.
-          const headPercent = Math.max(
-            0,
-            playheadPercent * 100 - BUFFER_HEAD_PAD_PCT,
-          );
+        // Legacy 0/1-chapter overlay preview only (not rendered in segmented
+        // mode, where the real per-segment buffer layers are extended instead).
+        if (previewAhead) {
+          const headPercent = playheadPercent * 100;
           bufferPreviewRef.current.style.left = `${String(headPercent)}%`;
           bufferPreviewRef.current.style.width = `${String(
             percent * 100 - headPercent,
@@ -141,6 +136,9 @@ export function useSeekHover({
           bufferPreviewRef.current.style.width = "0%";
         }
       }
+      // Segmented mode: extend the unified per-segment buffer state from the
+      // playhead to the hover target (null = no preview / restore real buffer).
+      onHoverBufferChange?.(previewAhead ? percent * duration : null);
     },
     [
       duration,
@@ -149,6 +147,7 @@ export function useSeekHover({
       bufferPreviewRef,
       playheadRef,
       chapters,
+      onHoverBufferChange,
     ],
   );
 
@@ -161,6 +160,7 @@ export function useSeekHover({
   };
   const handlePointerLeave = () => {
     lastClientXRef.current = null;
+    onHoverBufferChange?.(null);
     setIsHovering(false);
   };
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {

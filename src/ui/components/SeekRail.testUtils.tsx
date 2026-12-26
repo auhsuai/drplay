@@ -96,7 +96,8 @@ export function renderHoverableRail(
     const thumbRef = useRef<HTMLDivElement>(null);
     const tooltipRef = useRef<HTMLDivElement>(null);
     const bufferPreviewRef = useRef<HTMLDivElement>(null);
-    const playheadRef = useRef(0);
+    const ownPlayheadRef = useRef(0);
+    const playheadRef = overrides.playheadRef ?? ownPlayheadRef;
     const duration = overrides.duration ?? DURATION;
     const hover = useSeekHover({
       progressBarRef,
@@ -119,6 +120,7 @@ export function renderHoverableRail(
         isHovering={hover.isHovering}
         isDragging={false}
         duration={duration}
+        playheadRef={playheadRef}
         onPointerDown={() => undefined}
         onPointerEnter={hover.handlePointerEnter}
         onPointerMove={hover.handlePointerMove}

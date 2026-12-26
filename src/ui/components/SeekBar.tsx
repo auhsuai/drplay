@@ -12,6 +12,12 @@ import {
 import type { Track } from "../../types";
 import { SeekClock } from "./SeekClock";
 import { SeekRail } from "./SeekRail";
+import {
+  clampThumbCenterPx,
+  clearChapterSegmentBuffer,
+  syncChapterSegmentBuffer,
+  syncChapterSegmentPlayed,
+} from "./chapterRailSegments";
 import { clamp } from "./seekMath";
 import {
   SEEK_TIME_LABEL_CLASSES,
@@ -112,6 +118,10 @@ export function SeekBar({
   // media clock (audio.getCurrentTime()) can be ~200ms ahead of the throttled
   // timeupdate while playing, which would open a gap/overlap at the preview head.
   const playheadRef = useRef(0);
+  // Current hover-preview target in seconds (null = no preview). Kept in a
+  // ref so every setFillWidth/progress write keeps the unified per-segment
+  // preview extension instead of flickering back to the real buffer on ticks.
+  const hoverPreviewSecondsRef = useRef<number | null>(null);
   // Shared with useSeekDrag: the timeupdate effect below reads it as the
   // closure-safe drag guard; the hook writes it on pointerdown/commit.
   const isDraggingRef = useRef(false);
@@ -152,19 +162,11 @@ export function SeekBar({
     const railWidth = progressBarRef.current?.clientWidth ?? 0;
     progressFillRef.current.style.width = `${String(p)}%`;
     if (thumbRef.current) {
-      if (railWidth > 0) {
-        // Rail is edge-to-edge: the centered thumb would overhang half its
-        // width past the bar at 0%/100% and get cut by the shell's
-        // overflow-hidden, so clamp its center into the track (Android
-        // SeekBar half-thumb padding convention, applied to the position).
-        const center = clamp(
-          (p / 100) * railWidth,
-          THUMB_HALF_PX,
-          railWidth - THUMB_HALF_PX,
-        );
+      const center = clampThumbCenterPx(p, railWidth, THUMB_HALF_PX);
+      if (center !== null) {
         thumbRef.current.style.left = `${String(center)}px`;
       } else {
-        // Width 0 = no layout yet (jsdom) — keep the plain % so the thumb
+        // Width 0 = no layout yet (jsdom) - keep the plain % so the thumb
         // still tracks the fill until a real width is measurable.
         thumbRef.current.style.left = `${String(p)}%`;
       }
@@ -176,6 +178,19 @@ export function SeekBar({
     progressBarRef.current?.setAttribute(
       "aria-valuetext",
       formatTime(playheadRef.current),
+    );
+    // Per-segment layer 1 (played clipped inside each chapter; buffer clipped
+    // per chapter via legacy updateBufferBar policy). No-op on legacy rails.
+    syncChapterSegmentPlayed(
+      progressBarRef.current,
+      playheadRef.current,
+      durationRef.current,
+    );
+    syncChapterSegmentBuffer(
+      progressBarRef.current,
+      audio.getBuffered(),
+      playheadRef.current,
+      hoverPreviewSecondsRef.current,
     );
   };
 
@@ -299,6 +314,9 @@ export function SeekBar({
     return () => {
       unsubTime();
     };
+    // setFillWidth is a per-render write-point closure over refs; depending on
+    // it would resubscribe the engine listener on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     audio,
     active,
@@ -313,10 +331,13 @@ export function SeekBar({
   // is still closed.
   useEffect(() => {
     const unsubProgress = audio.on("progress", () => {
-      updateBufferBar(
-        bufferFillRef.current,
-        audio.getBuffered(),
+      const buffered = audio.getBuffered();
+      updateBufferBar(bufferFillRef.current, buffered, playheadRef.current);
+      syncChapterSegmentBuffer(
+        progressBarRef.current,
+        buffered,
         playheadRef.current,
+        hoverPreviewSecondsRef.current,
       );
     });
 
@@ -371,7 +392,9 @@ export function SeekBar({
 
   // Sync initial UI state from restored session data
   useEffect(() => {
+    hoverPreviewSecondsRef.current = null;
     if (bufferFillRef.current) clearBufferBar(bufferFillRef.current);
+    clearChapterSegmentBuffer(progressBarRef.current);
     if (currentTrack) {
       const time = currentTrack.restoreTime || 0;
       durationPolicyRef.current = syncDisplayDuration(
@@ -415,6 +438,32 @@ export function SeekBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTrack?.id]);
 
+  // Chapters arrive asynchronously (and duration may resolve after them).
+  // Re-sync per-segment buffer layers once both segments and buffer/duration
+  // exist — also covers a paused track with no further events.
+  useEffect(() => {
+    if (chapters.length < 2 || duration <= 0) return;
+    syncChapterSegmentBuffer(
+      progressBarRef.current,
+      audio.getBuffered(),
+      playheadRef.current,
+      hoverPreviewSecondsRef.current,
+    );
+  }, [audio, chapters, duration]);
+
+  const syncHoverPreview = useCallback(
+    (hoverSeconds: number | null): void => {
+      hoverPreviewSecondsRef.current = hoverSeconds;
+      syncChapterSegmentBuffer(
+        progressBarRef.current,
+        audio.getBuffered(),
+        playheadRef.current,
+        hoverSeconds,
+      );
+    },
+    [audio],
+  );
+
   const {
     isHovering,
     handlePointerEnter,
@@ -427,6 +476,7 @@ export function SeekBar({
     playheadRef,
     duration,
     chapters,
+    onHoverBufferChange: syncHoverPreview,
   });
   const { isDragging, handlePointerDown } = useSeekDrag({
     audio,
@@ -478,6 +528,7 @@ export function SeekBar({
         isHovering={isHovering}
         isDragging={isDragging}
         duration={duration}
+        playheadRef={playheadRef}
         onPointerDown={handlePointerDown}
         onPointerEnter={handlePointerEnter}
         onPointerMove={handlePointerMove}

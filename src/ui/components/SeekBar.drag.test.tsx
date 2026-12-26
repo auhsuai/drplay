@@ -336,7 +336,7 @@ describe("SeekBar drag failsafe (lost capture / blur / hard timeout)", () => {
 });
 
 describe("SeekBar no-track guards (slice A: hover without a loaded track)", () => {
-  it("T-A1: hover with no duration keeps the thumb hidden, cursor default and no hover grow (both variants)", () => {
+  it("T-A1: hover with no duration keeps the thumb hidden, cursor default and rail at rest (both variants)", () => {
     for (const variant of ["default", "top"] as const) {
       const { unmount } = renderSeekBar(fakeController, { variant });
       const rail = screen.getByTestId("buffer-fill")
@@ -354,11 +354,13 @@ describe("SeekBar no-track guards (slice A: hover without a loaded track)", () =
       expect(classes).toContain("cursor-default");
       expect(classes).not.toContain("cursor-pointer");
       expect(classes).not.toContain("hover:h-1.5");
+      expect(classes).toContain("scale-y-100");
+      expect(classes).not.toContain("scale-y-[1.6667]");
       unmount();
     }
   });
 
-  it("T-A2: with duration, hover reveals the thumb and keeps the rail interactive (both variants)", () => {
+  it("T-A2: with duration, hover reveals the thumb and thickens the rail symmetrically (both variants)", () => {
     for (const variant of ["default", "top"] as const) {
       const { unmount } = renderSeekBar(fakeController, { variant });
       act(() => {
@@ -378,8 +380,11 @@ describe("SeekBar no-track guards (slice A: hover without a loaded track)", () =
       const classes = rail.className.split(" ");
       expect(classes).toContain("cursor-pointer");
       expect(classes).not.toContain("cursor-default");
-      // Both variants share the rail design, and neither grows on hover.
+      // Both variants share the same symmetric hover growth, via scale only.
+      expect(classes).toContain("scale-y-[1.6667]");
+      expect(classes).toContain("h-1.5");
       expect(classes).not.toContain("hover:h-1.5");
+      expect(classes).not.toContain("transition-[height]");
       unmount();
     }
   });

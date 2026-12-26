@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
-import type { StateOverride} from "./pipWindowViewTestUtils";
-import { SEGMENT, PROMPT, mountView, publish, settle, aspectInvocations, __hoisted } from "./pipWindowViewTestUtils";
+import type { StateOverride } from "./pipWindowViewTestUtils";
+import {
+  SEGMENT,
+  PROMPT,
+  mountView,
+  publish,
+  settle,
+  aspectInvocations,
+  __hoisted,
+} from "./pipWindowViewTestUtils";
 //
 // PiP chrome parity (Slice 3/3): the transport row and the top-bar icons are
 // the last two places where the PiP window still shipped its own look. These
@@ -234,7 +242,6 @@ describe("PipWindowView aspect lock", () => {
   });
 });
 
-
 /**
  * Skip segments inside the PiP window (P7).
  *
@@ -381,7 +388,6 @@ describe("PipWindowView skip segments", () => {
   });
 });
 
-
 /**
  * Chapter metadata inside the PiP window (the last gap in the chapter feature).
  *
@@ -401,7 +407,8 @@ describe("PipWindowView chapters", () => {
   ];
 
   function chapterMarkers(): HTMLElement[] {
-    return screen.queryAllByTestId("chapter-marker");
+    // >=2 chapters render the segmented rail (one piece per chapter).
+    return screen.queryAllByTestId("chapter-segment");
   }
 
   /** Hover at a fraction of the rail and return the tooltip's text. */
@@ -427,40 +434,67 @@ describe("PipWindowView chapters", () => {
     return screen.getByTestId("seek-tooltip").textContent;
   }
 
-  it("draws one band per CLASSIFIED chapter and none for main content", async () => {
+  it("draws one segment per chapter (main content gets a neutral piece)", async () => {
     await mountView();
     await publish({ chapters: CHAPTERS });
 
-    // Three chapters, two bands: `kind: null` is "main content or unsure", and
-    // painting `Parte A` as a skip band is the exact bug the classifier exists
-    // to prevent.
     const markers = chapterMarkers();
-    expect(markers).toHaveLength(2);
+    expect(markers).toHaveLength(3);
     // Identity is the chapter's start time (a chapter has no id on the wire).
     expect(markers.map((marker) => marker.dataset["chapterStart"])).toEqual([
       "chapter-0",
+      "chapter-30",
       "chapter-90",
     ]);
+    expect(markers.map((marker) => marker.dataset["chapterKind"])).toEqual([
+      "intro",
+      "main",
+      "outro",
+    ]);
 
-    // A missing field (older publisher) must read as "no bands", never crash.
+    // A missing field (older publisher) must read as "no segments", never crash.
     await publish({ chapters: undefined });
     expect(chapterMarkers()).toHaveLength(0);
   });
 
-  it("paints each band with its own category's colour", async () => {
+  it("restores classified PiP segment colours and keeps main content at the default rail base", async () => {
     await mountView();
     await publish({ chapters: CHAPTERS });
 
-    const [introBand, outroBand] = chapterMarkers();
-    if (introBand === undefined || outroBand === undefined) {
-      throw new Error("expected both classified chapters to paint");
+    const markers = chapterMarkers();
+    if (markers.length !== 3) {
+      throw new Error("expected all chapters to paint");
     }
-    // The SAME class table the main window uses — the PiP rail must not invent
-    // a second palette for the same data.
-    expect(introBand.className).toContain(SKIP_CATEGORY_STYLE.intro.bar);
-    expect(outroBand.className).toContain(SKIP_CATEGORY_STYLE.outro.bar);
-    // ...and never the neutral "other" fill by accident.
-    expect(introBand.className).not.toContain(SKIP_CATEGORY_STYLE.other.bar);
+    const [intro, main, outro] = markers;
+    const colorLayersOf = (marker: HTMLElement | undefined): HTMLElement[] =>
+      Array.from(
+        marker?.querySelectorAll<HTMLElement>(
+          '[data-chapter-color-layer="true"]',
+        ) ?? [],
+      );
+    const introLayers = colorLayersOf(intro);
+    const outroLayers = colorLayersOf(outro);
+    expect(introLayers).toHaveLength(3);
+    expect(outroLayers).toHaveLength(3);
+    for (const layer of introLayers) {
+      expect(layer.className).toContain(SKIP_CATEGORY_STYLE.intro.bar);
+      expect(layer.className).not.toContain(SKIP_CATEGORY_STYLE.other.bar);
+    }
+    for (const layer of outroLayers) {
+      expect(layer.className).toContain(SKIP_CATEGORY_STYLE.outro.bar);
+    }
+    expect(
+      intro?.querySelector('[data-chapter-color-state="played"]')?.className,
+    ).toContain("opacity-100");
+    expect(
+      intro?.querySelector('[data-chapter-color-state="buffered"]')?.className,
+    ).toContain("opacity-60");
+    expect(
+      intro?.querySelector('[data-chapter-color-state="unloaded"]')?.className,
+    ).toContain("opacity-30");
+    expect(colorLayersOf(main)).toHaveLength(0);
+    expect(main?.className).toContain("bg-gray-300");
+    expect(main?.className).toContain("dark:bg-[#2A2A2A]");
   });
 
   it("reads NO store: chapters seeded in the store never reach the rail", async () => {

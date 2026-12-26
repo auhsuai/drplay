@@ -1,9 +1,5 @@
 // @vitest-environment jsdom
-import {
-  cleanup,
-  screen,
-  within,
-} from "@testing-library/react";
+import { cleanup, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SKIP_CATEGORY_LABEL_KEYS,
@@ -235,7 +231,7 @@ describe("SeekRail chapter bands", () => {
     expect(bands[0]?.style.width).toBe("10%");
   });
 
-  it("paints NOTHING for a null-kind chapter (main content is not a skip)", () => {
+  it("renders original-base chapter segments for null-kind chapters (rail structure, not a skip band)", () => {
     renderRail({
       chapters: [
         makeChapter({ start: 10, end: 90, kind: null }),
@@ -243,12 +239,20 @@ describe("SeekRail chapter bands", () => {
       ],
     });
 
-    // `Parte A` painted as a skip band is the exact bug the classifier prevents.
+    // Main content is not a skip band (the old chapter-marker stays empty),
+    // but the segmented rail shows its chapter structure with the original
+    // rail base colour.
     expect(chapterMarkers()).toHaveLength(0);
-    expect(screen.queryByTestId("skip-marker-layer")).toBeNull();
+    const segments = screen.queryAllByTestId("chapter-segment");
+    expect(segments).toHaveLength(2);
+    for (const segment of segments) {
+      expect(segment.className).toContain("bg-gray-300");
+      expect(segment.className).toContain("dark:bg-[#2A2A2A]");
+      expect(segment.className).not.toContain(SKIP_CATEGORY_STYLE.other.bar);
+    }
   });
 
-  it("paints only the classified ones and counts them", () => {
+  it("restores classified chapter colours (bar token) and keeps main-content segments at the default rail base", () => {
     renderRail({
       chapters: [
         makeChapter({ start: 0, end: 10, kind: "intro" }),
@@ -259,9 +263,52 @@ describe("SeekRail chapter bands", () => {
       ],
     });
 
-    expect(chapterMarkers()).toHaveLength(3);
-    // ... and the layer itself is drawn, since some chapters painted.
-    expect(screen.getByTestId("skip-marker-layer")).toBeTruthy();
+    const segments = screen.queryAllByTestId("chapter-segment");
+    expect(segments).toHaveLength(5);
+    expect(segments.map((s) => s.dataset["chapterKind"])).toEqual([
+      "intro",
+      "main",
+      "outro",
+      "sponsor",
+      "main",
+    ]);
+    const colorLayers = (index: number): HTMLElement[] =>
+      Array.from(
+        segments[index]?.querySelectorAll<HTMLElement>(
+          '[data-chapter-color-layer="true"]',
+        ) ?? [],
+      );
+
+    for (const [index, token] of [
+      [0, SKIP_CATEGORY_STYLE.intro.bar],
+      [2, SKIP_CATEGORY_STYLE.outro.bar],
+      [3, SKIP_CATEGORY_STYLE.sponsor.bar],
+    ] as const) {
+      const layers = colorLayers(index);
+      expect(layers).toHaveLength(3);
+      for (const layer of layers) {
+        expect(layer.className).toContain(token);
+      }
+      expect(
+        segments[index]?.querySelector('[data-chapter-color-state="played"]')
+          ?.className,
+      ).toContain("opacity-100");
+      expect(
+        segments[index]?.querySelector('[data-chapter-color-state="buffered"]')
+          ?.className,
+      ).toContain("opacity-60");
+      expect(
+        segments[index]?.querySelector('[data-chapter-color-state="unloaded"]')
+          ?.className,
+      ).toContain("opacity-30");
+    }
+    for (const mainIndex of [1, 4]) {
+      expect(colorLayers(mainIndex)).toHaveLength(0);
+      expect(segments[mainIndex]?.className).toContain("bg-gray-300");
+      expect(segments[mainIndex]?.className).toContain("dark:bg-[#2A2A2A]");
+    }
+    expect(screen.getByTestId("chapter-segment-layer")).toBeTruthy();
+    expect(screen.queryByTestId("chapter-highlight-layer")).toBeNull();
   });
 
   it("reuses the category bar class for the chapter's kind", () => {

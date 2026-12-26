@@ -119,11 +119,12 @@ describe("SeekBar buffer bar", () => {
 
     expect(buffer.childElementCount).toBe(1);
     const seg = buffer.children[0] as HTMLElement;
-    expect(seg.style.left).toBe("0%");
-    expect(seg.style.width).toBe("30%");
+    // Playhead 10: buffer only shows [10,300] ahead of the playhead.
+    expect(seg.style.left).toBe("1%");
+    expect(Number.parseFloat(seg.style.width)).toBeCloseTo(29, 6);
   });
 
-  it("BUG regression: range starting at the timeupdate playhead renders fully (drop filters use the playhead, not the raw clock)", () => {
+  it("BUG regression: range starting at the timeupdate playhead renders from that playhead (drop filters use the playhead, not the raw clock)", () => {
     renderSeekBar(fakeController);
     const buffer = screen.getByTestId("buffer-fill");
 
@@ -134,8 +135,8 @@ describe("SeekBar buffer bar", () => {
 
     expect(buffer.childElementCount).toBe(1);
     const seg = buffer.children[0] as HTMLElement;
-    expect(seg.style.left).toBe("48%");
-    expect(seg.style.width).toBe("52%");
+    expect(seg.style.left).toBe("50%");
+    expect(seg.style.width).toBe("50%");
   });
 
   it("unsubscribes the progress handler on unmount (no listener leak)", () => {

@@ -157,10 +157,16 @@ describe('SeekBar variant "top" (PlayerBar rail)', () => {
     expect(classes).toContain("rounded-full");
     expect(classes).toContain("before:top-0");
     expect(classes).toContain("before:h-3");
-    // No hover growth and no height transition anywhere in the app.
+    // Hover/drag growth is a symmetric transform around the rail axis, never
+    // a height change (which would shift layout).
     expect(classes).not.toContain("hover:h-1.5");
     expect(classes).not.toContain("transition-[height]");
     expect(classes).not.toContain("-inset-y-[9px]");
+    expect(classes).toContain("origin-center");
+    expect(classes).toContain("transition-[scale]");
+    expect(classes).toContain("duration-150");
+    expect(classes).toContain("ease-out");
+    expect(classes).toContain("scale-y-100");
   });
 
   it("T4: hover still shows the timestamp tooltip at the pointer position", () => {
@@ -310,13 +316,18 @@ describe("SeekBar pill contour on every variant (unified rail design)", () => {
     };
   }
 
-  it("top variant: rail, buffer clip, fill and both clippers are the same rounded pill", () => {
+  it("top variant: rail, buffer clip and both clippers are rounded pills; fill is clipped to that contour with a flat right seam", () => {
     const { rail, bufferClip, fill, fillClip, previewClip } =
       renderWithHover("top");
 
-    for (const el of [rail, bufferClip, fill, fillClip, previewClip]) {
+    for (const el of [rail, bufferClip, fillClip, previewClip]) {
       expect(el.className).toContain("rounded-full");
     }
+    // Restored HEAD full-pill fill (rounded-full both ends); the
+    // overflow-hidden rounded-full clipper keeps the outer pill contour.
+    expect(fill.className).toContain("rounded-full");
+    expect(fill.className).not.toContain("rounded-l-full");
+    expect(fill.className).not.toContain("rounded-r-full");
     expect(rail.className.split(" ")).toContain("h-1.5");
     // The pills must still cut their children to the rail contour.
     expect(fillClip.className).toContain("overflow-hidden");
@@ -327,9 +338,12 @@ describe("SeekBar pill contour on every variant (unified rail design)", () => {
     const { rail, bufferClip, fill, fillClip, previewClip } =
       renderWithHover("default");
 
-    for (const el of [rail, bufferClip, fill, fillClip, previewClip]) {
+    for (const el of [rail, bufferClip, fillClip, previewClip]) {
       expect(el.className).toContain("rounded-full");
     }
+    expect(fill.className).toContain("rounded-full");
+    expect(fill.className).not.toContain("rounded-l-full");
+    expect(fill.className).not.toContain("rounded-r-full");
     expect(rail.className.split(" ")).toContain("h-1.5");
     expect(rail.className).not.toContain("hover:h-1.5");
   });
@@ -373,6 +387,133 @@ describe("SeekBar pill contour on every variant (unified rail design)", () => {
     } finally {
       useSkipSegmentsStore.setState({ segments: [], activePrompt: null });
     }
+  });
+});
+
+describe("SeekRail hover/drag thickening (6px → 10px, symmetric, 150ms ease-out)", () => {
+  it.each(["default", "top"] as const)(
+    "keeps the rail at 6px at rest and expands via symmetric scaleY on hover (%s)",
+    (variant) => {
+      renderSeekBar(fakeController, { variant });
+      act(() => {
+        fakeController._emit("durationchange", { duration: 240 });
+      });
+      const rail = screen.getByRole("slider");
+      const thumb = screen.getByTestId("seek-thumb");
+
+      const rest = rail.className.split(" ");
+      expect(rest).toContain("h-1.5");
+      expect(rest).toContain("scale-y-100");
+      expect(rest).not.toContain("scale-y-[1.6667]");
+      expect(rest).toContain("origin-center");
+      expect(rest).toContain("transition-[scale]");
+      expect(rest).toContain("duration-150");
+      expect(rest).toContain("ease-out");
+      expect(thumb.style.transform).toBe("");
+
+      act(() => {
+        fireEvent.pointerEnter(rail, { clientX: 50, pointerId: 1 });
+      });
+
+      const expanded = rail.className.split(" ");
+      expect(expanded).toContain("scale-y-[1.6667]");
+      expect(expanded).not.toContain("scale-y-100");
+      // The layout box stays 6px: no layout shift anywhere.
+      expect(expanded).toContain("h-1.5");
+      expect(expanded).not.toContain("h-2.5");
+      expect(expanded).not.toContain("transition-[height]");
+      // Hit area classes are untouched by the visual growth.
+      expect(expanded).toContain("before:absolute");
+      expect(expanded).toContain("before:inset-x-0");
+      if (variant === "top") {
+        expect(expanded).toContain("before:top-0");
+        expect(expanded).toContain("before:h-3");
+      }
+      // The 12px thumb counter-scales so it stays a 12px circle (not squashed
+      // or stretched by the rail's 10/6 scale).
+      expect(thumb.style.transform).toBe("scaleY(0.6)");
+
+      act(() => {
+        fireEvent.pointerLeave(rail, { pointerId: 1 });
+      });
+      expect(rail.className.split(" ")).toContain("scale-y-100");
+      expect(thumb.style.transform).toBe("");
+    },
+  );
+
+  it("keeps the rail expanded while dragging even after the pointer leaves, and collapses after release", () => {
+    vi.useFakeTimers();
+    try {
+      renderSeekBar(fakeController, { variant: "top" });
+      act(() => {
+        fakeController._emit("durationchange", { duration: 240 });
+      });
+      const rail = mockBarRect();
+      const thumb = screen.getByTestId("seek-thumb");
+
+      act(() => {
+        fireEvent.pointerEnter(rail, { pointerId: 1 });
+      });
+      act(() => {
+        fireEvent.pointerDown(rail, { clientX: 50, pointerId: 1 });
+      });
+      expect(rail.className.split(" ")).toContain("scale-y-[1.6667]");
+      expect(thumb.style.transform).toBe("scaleY(0.6)");
+
+      // Drag continues outside the rail: hover drops, drag state must hold
+      // the expanded rail until the pointer is released.
+      act(() => {
+        fireEvent.pointerLeave(rail, { pointerId: 1 });
+      });
+      expect(rail.className.split(" ")).toContain("scale-y-[1.6667]");
+
+      act(() => {
+        fireEvent.pointerUp(window, { clientX: 100, pointerId: 1 });
+      });
+      // useSeekDrag's 150ms release guard keeps isDragging true briefly.
+      act(() => {
+        vi.advanceTimersByTime(149);
+      });
+      expect(rail.className.split(" ")).toContain("scale-y-[1.6667]");
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(rail.className.split(" ")).toContain("scale-y-100");
+      expect(thumb.style.transform).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not expand a non-seekable rail (duration 0)", () => {
+    renderSeekBar(fakeController, { variant: "top" });
+    const rail = screen.getByRole("slider");
+    act(() => {
+      fireEvent.pointerEnter(rail, { pointerId: 1 });
+    });
+    expect(rail.className.split(" ")).toContain("scale-y-100");
+    expect(rail.className.split(" ")).not.toContain("scale-y-[1.6667]");
+  });
+
+  it("keeps the thumb centered on the rail with no clipping ancestor inside the rail itself (A1 geometry)", () => {
+    renderSeekBar(fakeController, { variant: "top" });
+    act(() => {
+      fakeController._emit("durationchange", { duration: 240 });
+    });
+    const rail = screen.getByRole("slider");
+    const thumb = screen.getByTestId("seek-thumb");
+    const wrapper = rail.parentElement as HTMLElement;
+
+    // 12px thumb centered on the 6px rail spans y = -3..9 relative to the
+    // rail top: the top 3px is intentionally above the bar's top edge, so the
+    // fix belongs at the clipping ancestor, not by pushing the thumb inward.
+    expect(thumb.className.split(" ")).toContain("top-1/2");
+    expect(thumb.className.split(" ")).toContain("-translate-y-1/2");
+    expect(thumb.className.split(" ")).toContain("w-3");
+    expect(thumb.className.split(" ")).toContain("h-3");
+    expect(rail.className).not.toContain("overflow-hidden");
+    expect(wrapper.className).not.toContain("overflow-hidden");
+    expect(wrapper.className.split(" ")).toContain("items-start");
   });
 });
 

@@ -23,7 +23,7 @@ function makeAudio(opts: {
 describe("updateBufferBar", () => {
   const DUR = 1000;
 
-  it("single contiguous range renders one correctly-positioned segment spanning its full range", () => {
+  it("single contiguous range renders only ahead of the playhead (never behind it)", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: DUR,
@@ -33,16 +33,12 @@ describe("updateBufferBar", () => {
     updateBufferBar(container, audio);
     expect(container.childElementCount).toBe(1);
     const seg = container.children[0] as HTMLElement;
-    // The segment spans the WHOLE range [0,30] (no left clip at the playhead):
-    // the blue fill drawn above it covers [0,10]. Clipping at the playhead
-    // instead would put a second round cap flush against the fill's round cap —
-    // the two semicircles touch only at a point and open a lens-shaped gap
-    // (rail showing through) above and below the seam.
-    expect(seg.style.left).toBe("0%");
-    expect(seg.style.width).toBe("3%");
+    // Buffer must only show ahead of the playhead: [10,30] of [0,30].
+    expect(seg.style.left).toBe("1%");
+    expect(seg.style.width).toBe("2%");
   });
 
-  it("BUG regression: segment carries a NEGATIVE head — flat left edge (rounded-r-sm), no convex left cap to butt against the fill cap at the playhead", () => {
+  it("buffer segment keeps the original HEAD rounded-r-sm tail with a flat left seam head at the playhead", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: DUR,
@@ -51,12 +47,9 @@ describe("updateBufferBar", () => {
     });
     updateBufferBar(container, audio);
     const seg = container.children[0] as HTMLElement;
-    // Only the fill may carry a convex cap at the playhead seam. A rounded
-    // left cap on the segment would form a second semicircle opposite the
-    // fill's — the two touch at a single point and leave a lens-shaped gap of
-    // bare rail above/below the seam. The rail's own overflow-hidden rounded
-    // clip rounds the segment's flat left edge when the range starts at 0.
     expect(seg.className).toContain("rounded-r-sm");
+    expect(seg.className).not.toContain("rounded-l-sm");
+    expect(seg.className).not.toContain("rounded-r-full");
     expect(seg.className).not.toContain("rounded-l-full");
     expect(seg.className).not.toContain("rounded-full");
   });
@@ -76,24 +69,49 @@ describe("updateBufferBar", () => {
     expect(tokens).not.toContain("dark:bg-gray-300");
   });
 
-  it("BUG regression: the 2% negative-head pad does NOT move a range that already starts before playhead - 2% (start=0 stays at 0)", () => {
+  it("SPEC: buffered [0,60] at playhead 30/100 only shows 30→60 — no buffer starts before the playhead", () => {
+    const container = document.createElement("div");
+    const audio = makeAudio({
+      duration: 100,
+      currentTime: 30,
+      ranges: [[0, 60]],
+    });
+    updateBufferBar(container, audio, 30);
+    expect(container.childElementCount).toBe(1);
+    const seg = container.children[0] as HTMLElement;
+    expect(seg.style.left).toBe("30%");
+    expect(seg.style.width).toBe("30%");
+    expect(Number.parseFloat(seg.style.left)).toBeGreaterThanOrEqual(30);
+  });
+
+  it("SPEC: seeking back into buffered data recalculates buffer ahead of the new playhead (50→20, buffered [0,60])", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: 100,
       currentTime: 50,
-      ranges: [[0, 100]],
+      ranges: [[0, 60]],
     });
     updateBufferBar(container, audio, 50);
-    // padStart = playhead - 2% = 48; min(start=0, 48) = 0 — the segment keeps
-    // spanning the whole rail; only ranges starting at/near the playhead get
-    // pulled back under the fill cap.
+    let seg = container.children[0] as HTMLElement;
+    expect(seg.style.left).toBe("50%");
+    expect(seg.style.width).toBe("10%");
+
+    // Backward seek: the raw element still reports [0,60]. Buffer must now
+    // start at the NEW playhead (20), hiding nothing behind it and showing no
+    // part of the old pre-seek region.
+    const back = makeAudio({
+      duration: 100,
+      currentTime: 20,
+      ranges: [[0, 60]],
+    });
+    updateBufferBar(container, back, 20);
     expect(container.childElementCount).toBe(1);
-    const seg = container.children[0] as HTMLElement;
-    expect(seg.style.left).toBe("0%");
-    expect(seg.style.width).toBe("100%");
+    seg = container.children[0] as HTMLElement;
+    expect(seg.style.left).toBe("20%");
+    expect(seg.style.width).toBe("40%");
   });
 
-  it("BUG regression: playheadSeconds overrides the raw clock for playhead math (range starting at the playhead renders fully)", () => {
+  it("playheadSeconds overrides the raw clock for playhead math (range starting at the playhead starts there)", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: 100,
@@ -101,21 +119,14 @@ describe("updateBufferBar", () => {
       ranges: [[50, 100]],
     });
     updateBufferBar(container, audio, 50);
-    // The range starts exactly at the UI playhead (50), so it renders. The
-    // override keeps the drop filters consistent with the position the blue
-    // fill is showing — a segment starting at 50 must NOT be judged "ahead of
-    // the playhead" (start > currentTime) and dropped.
-    // The segment head is NEGATIVE: it starts 2% (BUFFER_HEAD_PAD_PCT) BEFORE
-    // the playhead so its flat left edge tucks under the fill's round right
-    // cap — the seam shows a single convex cap (the fill's) instead of two
-    // opposing semicircles leaving a lens gap of bare rail at the playhead.
+    // The range starts exactly at the UI playhead (50), so it renders from 50.
     expect(container.childElementCount).toBe(1);
     const seg = container.children[0] as HTMLElement;
-    expect(seg.style.left).toBe("48%");
-    expect(seg.style.width).toBe("52%");
+    expect(seg.style.left).toBe("50%");
+    expect(seg.style.width).toBe("50%");
   });
 
-  it("BUG regression: backward seek keeps the full range — the fill (drawn above) covers the already-played part", () => {
+  it("backward seek clips the already-played part instead of relying on the fill above", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: 900,
@@ -123,17 +134,15 @@ describe("updateBufferBar", () => {
       ranges: [[0, 900]],
     });
     updateBufferBar(container, audio);
-    // The browser still reports the full [0,900] after a backward seek. The
-    // segment spans the whole range; the blue fill drawn on top covers [0,420],
-    // so only [420,900] is visible — the bar cannot look "stuck" because the
-    // segment exists UNDER the fill, not because it is left-clipped.
+    // The browser still reports the full [0,900] after a backward seek. Only
+    // [420,900] is buffer ahead of the playhead; nothing is painted behind it.
     expect(container.childElementCount).toBe(1);
     const seg = container.children[0] as HTMLElement;
-    expect(seg.style.left).toBe("0%");
-    expect(seg.style.width).toBe("100%");
+    expect(seg.style.left).toBe(`${String((420 / 900) * 100)}%`);
+    expect(seg.style.width).toBe(`${String(((900 - 420) / 900) * 100)}%`);
   });
 
-  it("BUG regression: fully-past ranges are dropped, crossing ranges render from their range start", () => {
+  it("fully-past ranges are dropped; a crossing range is clipped at the playhead", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: DUR,
@@ -145,13 +154,11 @@ describe("updateBufferBar", () => {
     });
     updateBufferBar(container, audio);
     // [0,30] ends before currentTime -> dropped; [50,200] straddles the
-    // playhead -> rendered. Its head is pulled back to playhead - 2% (40s =
-    // 4%) so the flat left edge hides under the fill's round cap; the fill
-    // drawn above covers [0,60], so no lens gap opens at the seam.
+    // playhead -> only [60,200] is ahead of the playhead.
     expect(container.childElementCount).toBe(1);
     const seg = container.children[0] as HTMLElement;
-    expect(seg.style.left).toBe(`${String((40 / DUR) * 100)}%`);
-    expect(seg.style.width).toBe(`${String(((200 - 40) / DUR) * 100)}%`);
+    expect(seg.style.left).toBe(`${String((60 / DUR) * 100)}%`);
+    expect(seg.style.width).toBe(`${String(((200 - 60) / DUR) * 100)}%`);
   });
 
   it("BUG regression: no visible segments remain when every buffered range is in the past", () => {
@@ -168,7 +175,7 @@ describe("updateBufferBar", () => {
     expect(container.childElementCount).toBe(0);
   });
 
-  it("forward seek with non-contiguous ranges renders the new segment from its range start", () => {
+  it("forward seek with non-contiguous ranges clips the new segment at the playhead", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: DUR,
@@ -180,16 +187,96 @@ describe("updateBufferBar", () => {
     });
     updateBufferBar(container, audio);
     // The pre-seek [0,30] region is fully in the past now; [500,510] spans the
-    // playhead -> rendered. Its head is pulled back to playhead - 2% (485s =
-    // 48.5%) so the flat left edge hides under the fill's round cap; the fill
-    // covers [0,505] above it, so only [505,510] is visible.
+    // playhead -> only [505,510] is ahead of the playhead.
     expect(container.childElementCount).toBe(1);
     const seg = container.children[0] as HTMLElement;
-    expect(seg.style.left).toBe(`${String((485 / DUR) * 100)}%`);
-    expect(seg.style.width).toBe(`${String(((510 - 485) / DUR) * 100)}%`);
+    expect(seg.style.left).toBe(`${String((505 / DUR) * 100)}%`);
+    expect(seg.style.width).toBe(`${String(((510 - 505) / DUR) * 100)}%`);
   });
 
-  it("shrinking visible segment count removes extra segments", () => {
+  it("SPEC: disconnected buffered range ahead of playhead is hidden; only the contiguous run at the playhead shows", () => {
+    const container = document.createElement("div");
+    const audio = makeAudio({
+      duration: 100,
+      currentTime: 20,
+      ranges: [
+        [0, 30],
+        [60, 90],
+      ],
+    });
+    updateBufferBar(container, audio, 20);
+    // Only [20,30] (the run containing the playhead) is visible; the
+    // disconnected [60,90] range must not render at all.
+    expect(container.childElementCount).toBe(1);
+    const seg = container.children[0] as HTMLElement;
+    expect(seg.style.left).toBe("20%");
+    expect(seg.style.width).toBe("10%");
+  });
+
+  it("SPEC: seeking away from a disconnected range hides it and recalculates immediately", () => {
+    const container = document.createElement("div");
+    const at70 = makeAudio({
+      duration: 100,
+      currentTime: 70,
+      ranges: [
+        [0, 30],
+        [60, 90],
+      ],
+    });
+    updateBufferBar(container, at70, 70);
+    expect(container.childElementCount).toBe(1);
+    let seg = container.children[0] as HTMLElement;
+    expect(seg.style.left).toBe("70%");
+    expect(seg.style.width).toBe("20%");
+
+    // Seek back to 10: the old [60,90]/[70,90] segment disappears; only the
+    // contiguous [10,30] run remains.
+    const at10 = makeAudio({
+      duration: 100,
+      currentTime: 10,
+      ranges: [
+        [0, 30],
+        [60, 90],
+      ],
+    });
+    updateBufferBar(container, at10, 10);
+    expect(container.childElementCount).toBe(1);
+    seg = container.children[0] as HTMLElement;
+    expect(seg.style.left).toBe("10%");
+    expect(seg.style.width).toBe("20%");
+
+    // Seek into the uncovered gap (40): no contiguous buffer at all → the
+    // stale child is removed.
+    const at40 = makeAudio({
+      duration: 100,
+      currentTime: 40,
+      ranges: [
+        [0, 30],
+        [60, 90],
+      ],
+    });
+    updateBufferBar(container, at40, 40);
+    expect(container.childElementCount).toBe(0);
+  });
+
+  it("SPEC: contiguous ranges (end == next start) merge into one continuous run from playhead to the loaded end", () => {
+    const container = document.createElement("div");
+    const audio = makeAudio({
+      duration: 100,
+      currentTime: 20,
+      ranges: [
+        [0, 30],
+        [30, 60],
+      ],
+    });
+    updateBufferBar(container, audio, 20);
+    expect(container.childElementCount).toBe(1);
+    const seg = container.children[0] as HTMLElement;
+    expect(seg.style.left).toBe("20%");
+    expect(seg.style.width).toBe("40%");
+  });
+
+  it("overlapping/multiple ranges merge into a single continuous segment and stale children are removed", () => {
     const container = document.createElement("div");
     const two = makeAudio({
       duration: DUR,
@@ -200,7 +287,7 @@ describe("updateBufferBar", () => {
       ],
     });
     updateBufferBar(container, two);
-    expect(container.childElementCount).toBe(2);
+    expect(container.childElementCount).toBe(1);
     const one = makeAudio({
       duration: DUR,
       currentTime: 60,
@@ -211,6 +298,69 @@ describe("updateBufferBar", () => {
     });
     updateBufferBar(container, one);
     expect(container.childElementCount).toBe(1);
+  });
+
+  it("reconciles in place: identical run geometry skips all DOM writes; moving playhead only updates style on the same child node", () => {
+    const container = document.createElement("div");
+    const audio = makeAudio({
+      duration: 100,
+      currentTime: 30,
+      ranges: [
+        [0, 60],
+        [60, 90],
+      ],
+    });
+    updateBufferBar(container, audio, 30);
+    expect(container.childElementCount).toBe(1);
+    const child = container.children[0] as HTMLElement;
+    expect(child.style.left).toBe("30%");
+    expect(child.style.width).toBe("60%");
+
+    const observer = new MutationObserver(() => undefined);
+    observer.observe(container, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style", "class"],
+    });
+
+    // Same contiguous run/geometry → no DOM mutations at all.
+    updateBufferBar(container, audio, 30);
+    expect(observer.takeRecords()).toHaveLength(0);
+
+    // Playhead moves within the same run: only style changes on the SAME node
+    // (no childList remove/recreate).
+    const moved = makeAudio({
+      duration: 100,
+      currentTime: 35,
+      ranges: [
+        [0, 60],
+        [60, 90],
+      ],
+    });
+    updateBufferBar(container, moved, 35);
+    const moveRecords = observer.takeRecords();
+    expect(moveRecords.some((r) => r.type === "childList")).toBe(false);
+    expect(container.children[0]).toBe(child);
+    expect(child.style.left).toBe("35%");
+    expect(Number.parseFloat(child.style.width)).toBeCloseTo(55, 6);
+
+    // Seek into an uncovered gap: one childList removal, then repeats are
+    // no-ops (no thrashing).
+    const gap = makeAudio({
+      duration: 100,
+      currentTime: 70,
+      ranges: [
+        [0, 60],
+        [90, 100],
+      ],
+    });
+    updateBufferBar(container, gap, 70);
+    expect(container.childElementCount).toBe(0);
+    expect(observer.takeRecords().length).toBeGreaterThan(0);
+    updateBufferBar(container, gap, 70);
+    expect(observer.takeRecords()).toHaveLength(0);
+    observer.disconnect();
   });
 
   it("empty buffered data clears the container", () => {
@@ -224,7 +374,7 @@ describe("updateBufferBar", () => {
       ],
     });
     updateBufferBar(container, two);
-    expect(container.childElementCount).toBe(2);
+    expect(container.childElementCount).toBe(1);
     const empty = makeAudio({ duration: DUR, currentTime: 0, ranges: [] });
     updateBufferBar(container, empty);
     expect(container.childElementCount).toBe(0);
@@ -275,7 +425,7 @@ describe("updateBufferBar", () => {
     expect(container.childElementCount).toBe(0);
   });
 
-  it("BUG regression (round 4): segment spans the full range — no left clip at the playhead (lens gap)", () => {
+  it("SPEC: range [10,100] at UI playhead 50 only paints [50,100] — no left part before the playhead", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: 100,
@@ -283,18 +433,13 @@ describe("updateBufferBar", () => {
       ranges: [[10, 100]],
     });
     updateBufferBar(container, audio, 50);
-    // Range [10,100] must render from its OWN start (10%), NOT clipped at the
-    // UI playhead (50%). A clip at 50 would put the segment's round head flush
-    // against the fill's round cap — two semicircles touching at a single
-    // point, opening a lens-shaped gap (rail showing through) above/below the
-    // seam. The fill drawn on top covers [0,50], hiding the [10,50] part.
     expect(container.childElementCount).toBe(1);
     const seg = container.children[0] as HTMLElement;
-    expect(seg.style.left).toBe("10%");
-    expect(seg.style.width).toBe("90%");
+    expect(seg.style.left).toBe("50%");
+    expect(seg.style.width).toBe("50%");
   });
 
-  it("BUG regression (round 2): range starting exactly at the playhead renders one segment", () => {
+  it("range starting exactly at the playhead renders one segment starting at that playhead", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: 900,
@@ -302,15 +447,13 @@ describe("updateBufferBar", () => {
       ranges: [[420, 450]],
     });
     updateBufferBar(container, audio);
-    // The segment head is pulled back to playhead - 2% (402s = 44.67%) so the
-    // flat left edge hides under the fill's round cap at the playhead.
     expect(container.childElementCount).toBe(1);
     const seg = container.children[0] as HTMLElement;
-    expect(seg.style.left).toBe(`${String((402 / 900) * 100)}%`);
-    expect(seg.style.width).toBe(`${String(((450 - 402) / 900) * 100)}%`);
+    expect(seg.style.left).toBe(`${String((420 / 900) * 100)}%`);
+    expect(seg.style.width).toBe(`${String((30 / 900) * 100)}%`);
   });
 
-  it("BUG regression (round 2): contiguous range spanning the playhead renders the full range (fill covers the played part)", () => {
+  it("contiguous range spanning the playhead paints only its ahead-of-playhead part", () => {
     const container = document.createElement("div");
     const audio = makeAudio({
       duration: 900,
@@ -320,8 +463,60 @@ describe("updateBufferBar", () => {
     updateBufferBar(container, audio);
     expect(container.childElementCount).toBe(1);
     const seg = container.children[0] as HTMLElement;
-    // Full [0,900] spans the playhead — no left clip; the fill covers [0,420].
-    expect(seg.style.left).toBe("0%");
-    expect(seg.style.width).toBe("100%");
+    expect(seg.style.left).toBe(`${String((420 / 900) * 100)}%`);
+    expect(seg.style.width).toBe(`${String((480 / 900) * 100)}%`);
+  });
+
+  it("BUFFER LENGTH: a short ahead range renders exactly its proportional width with no min-width/pad/stretch", () => {
+    const container = document.createElement("div");
+    const audio = makeAudio({
+      duration: 100,
+      currentTime: 20,
+      ranges: [[20, 23]],
+    });
+    updateBufferBar(container, audio, 20);
+    expect(container.childElementCount).toBe(1);
+    const seg = container.children[0] as HTMLElement;
+    expect(seg.style.left).toBe("20%");
+    expect(seg.style.width).toBe("3%");
+    expect(seg.style.minWidth).toBe("");
+    expect(seg.className).not.toContain("rounded-l-sm");
+    expect(seg.className).toContain("rounded-r-sm");
+  });
+
+  it("BUFFER ABSENT: empty ranges or a non-finite playhead renders no buffer UI", () => {
+    const container = document.createElement("div");
+    const audio = makeAudio({
+      duration: 100,
+      currentTime: 20,
+      ranges: [[20, 40]],
+    });
+    updateBufferBar(container, audio, 20);
+    expect(container.childElementCount).toBe(1);
+
+    const empty = makeAudio({ duration: 100, currentTime: 20, ranges: [] });
+    updateBufferBar(container, empty, 20);
+    expect(container.childElementCount).toBe(0);
+
+    updateBufferBar(container, audio, 20);
+    expect(container.childElementCount).toBe(1);
+    const nan = makeAudio({
+      duration: 100,
+      currentTime: Number.NaN,
+      ranges: [[0, 90]],
+    });
+    updateBufferBar(container, nan, Number.NaN);
+    expect(container.childElementCount).toBe(0);
+  });
+
+  it("BUFFER DISCONNECTED: a short range not containing the playhead renders nothing", () => {
+    const container = document.createElement("div");
+    const audio = makeAudio({
+      duration: 1000,
+      currentTime: 500,
+      ranges: [[100, 103]],
+    });
+    updateBufferBar(container, audio, 500);
+    expect(container.childElementCount).toBe(0);
   });
 });

@@ -12,62 +12,97 @@ export interface BufferedSource {
 // bar in PlayerBar/NowPlaying), so referencing them here keeps dynamic
 // segments styled without extra CSS. Positioning is done via inline styles to
 // stay robust regardless of Tailwind purging.
-// Tone: the existing buffer gray — gray-400 in light / gray-500 in dark. The
-// buffer layer paints above the skip-segment bands (see SeekRail) so the
-// buffered run stays visible where it crosses a band.
-// rounded-r-sm: the segment head (left edge) is deliberately FLAT ("negative"
-// head) — a convex left cap at the playhead would butt against the blue
-// fill's round right cap, two semicircles touching at a single point and
-// leaving a lens-shaped gap of bare rail above/below the seam. Only the fill
-// carries a convex cap at the seam. When the range starts at 0 the container's
-// own overflow-hidden rounded-full clip rounds the flat left edge to match
-// the rail, so the segment needs no left rounding of its own. The right end
-// keeps only a small 2px corner (rounded-r-sm) — a full round cap on a
-// mid-track buffer end would look like a "dot" floating on the rail instead
-// of a continuous buffer run.
-const BUFFER_SEGMENT_BG = "bg-gray-400 dark:bg-gray-500 rounded-r-sm";
+/** Small tolerance for treating end == next start as contiguous ranges. */
+const CONTIGUOUS_BUFFER_EPSILON = 1e-6;
 
-// Negative-head pad: the segment starts this fraction of the duration BEFORE
-// the playhead (clamped to 0) so its flat left edge tucks UNDER the fill's
-// round right cap — the fill (drawn above the buffer layer) covers the
-// overlap, guaranteeing the rail never shows around the fill cap at the
-// seam, even when a buffered range starts exactly at the playhead (right
-// after a seek). 2% of the track duration is several bar-pixels on any
-// realistic bar width, comfortably deeper than the ~3px cap radius.
-// Exported so the hover buffer-preview (useSeekHover) shares the exact same
-// seam geometry instead of drifting apart.
-export const BUFFER_HEAD_PAD_PCT = 2;
+export interface BufferedRun {
+  start: number;
+  end: number;
+}
+
+/**
+ * Find the ONE contiguous buffered run that contains (or touches the start
+ * at) the playhead. Overlapping and touching ranges (`end >= next.start`) are
+ * merged first, so a chain like [0,30] + [30,60] becomes [0,60]; any range in
+ * a different, disconnected part of the track (including stale ranges left in
+ * memory after a seek) is NOT part of the run and must not be shown.
+ *
+ * Returns null when the playhead sits in an uncovered gap or after the loaded
+ * end (nothing contiguous to display).
+ */
+export function findContiguousBufferedRun(
+  buffered: TimeRanges,
+  playhead: number,
+): BufferedRun | null {
+  if (!Number.isFinite(playhead) || buffered.length === 0) return null;
+  const sorted: BufferedRun[] = [];
+  for (let i = 0; i < buffered.length; i++) {
+    const start = buffered.start(i);
+    const end = buffered.end(i);
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      sorted.push({ start, end });
+    }
+  }
+  const first = sorted[0];
+  if (first === undefined) return null;
+  sorted.sort((a, b) => a.start - b.start);
+
+  let runStart = first.start;
+  let runEnd = first.end;
+  const matches = (start: number, end: number): boolean =>
+    playhead >= start && playhead < end;
+  for (let i = 1; i < sorted.length; i++) {
+    const next = sorted[i];
+    if (next === undefined) continue;
+    if (next.start <= runEnd + CONTIGUOUS_BUFFER_EPSILON) {
+      runEnd = Math.max(runEnd, next.end);
+      continue;
+    }
+    if (matches(runStart, runEnd)) return { start: runStart, end: runEnd };
+    runStart = next.start;
+    runEnd = next.end;
+  }
+  return matches(runStart, runEnd) ? { start: runStart, end: runEnd } : null;
+}
+
+// Tone: the existing buffer gray — gray-400 in light / gray-500 in dark.
+// Tail keeps the original HEAD `rounded-r-sm`; the left edge stays flat at the
+// playhead so it meets the flat played seam flush (rounded left corners there
+// would expose the dark track base in the two corner pockets).
+const BUFFER_SEGMENT_BG = "bg-gray-400 dark:bg-gray-500 rounded-r-sm";
 
 /**
  * Render the buffered ranges as individual absolutely-positioned segments
  * inside `container`.
  *
- * Each range is drawn IN FULL — from its own start to its end, NOT left-clipped
- * at the playhead — with a NEGATIVE head: the segment start is pulled back to
- * at most `playhead - 2%` so its flat left edge hides under the blue fill
- * (drawn on top). This is the Spotify/YouTube pattern: the buffer layer sits
- * BELOW the fill, so the fill covers the pre-playhead part of the segment and
- * the seam shows exactly ONE convex cap — the fill's. Two round caps touching
- * at a single point (the old behavior when a range started exactly at the
- * playhead) would leave the rail showing through above/below the seam.
+ * Every visible segment is painted ONLY AHEAD OF THE PLAYHEAD: its left edge
+ * is `max(range.start, playhead)` and its right edge is `range.end`. Nothing
+ * is ever drawn behind the playhead — not the already-played part of a
+ * crossing range, and no negative-head pad. Earlier designs relied on the blue
+ * fill (drawn above the buffer) to hide the pre-playhead portion, but the
+ * seekbar's 2-layer design puts translucent chapter colours / the hover
+ * preview ABOVE the played fill, so any buffer behind the playhead leaked
+ * through (reported bug: buffer visible behind the played position, especially
+ * through the category tokens' /85 /75 alpha). Clipping at the playhead fixes
+ * the root cause once for every rail (audio, video, PiP, legacy and segmented).
  *
- * After a seek the media element keeps the pre-seek ranges in memory —
- * seeking back to 7:00 still leaves e.g. [12:00,12:30] in `buffered` — so:
- * - ranges fully in the past (end <= currentTime) are dropped (already played);
- * - ranges fully ahead of the playhead (start > currentTime) are ALSO dropped:
- *   they are stale pre-seek cache. Playback re-buffers from the new position,
- *   so drawing them would show a phantom segment at the old spot instead of
- *   the buffer at the new one (YouTube/Spotify behaviour).
+ * Visible-range policy (shared with every segmented/PiP rail):
+ * - ONLY the single contiguous buffered run containing the playhead is shown
+ *   (see findContiguousBufferedRun — overlapping/touching ranges are merged
+ *   first, so contiguous chains render continuously without fake gaps).
+ * - Every disconnected range elsewhere on the track is hidden: past ranges
+ *   (already played), stale ranges left in memory by a seek, and separated
+ *   future ranges that do not start at/contain the current playhead. Seeking
+ *   away from a range immediately removes it and recalculates from the new
+ *   playhead; a seek into an uncovered gap hides all buffer children.
  *
  * `playheadSeconds` overrides `source.currentTime` for ALL playhead math
- * (the drop checks above and the negative-head pad). Callers pass the UI
- * playhead — the position the blue fill is CURRENTLY showing — because the
- * fill is drawn from throttled `timeupdate` events (~200ms apart) while
- * `getBuffered().currentTime` is the raw, unthrottled media clock. During
- * playback the raw clock runs ~200ms ahead of the fill; using it for the
- * drop checks could judge a range that starts between the fill and the raw
- * clock as "ahead of the playhead" and drop it. When omitted the raw clock
- * is used (e.g. a native `progress` redraw with no UI playhead context).
+ * (the run lookup and the left clip). Callers pass the UI playhead —
+ * the position the blue fill is CURRENTLY showing — because the fill is drawn
+ * from throttled `timeupdate` events (~200ms apart) while
+ * `getBuffered().currentTime` is the raw, unthrottled media clock. When
+ * omitted the raw clock is used (e.g. a native `progress` redraw with no UI
+ * playhead context).
  *
  * Only touches the DOM when needed — child <div>s are created/removed to match
  * the number of VISIBLE segments and repositioned on each call. No React
@@ -83,44 +118,51 @@ export function updateBufferBar(
   const dur = source.duration;
   const buffered = source.buffered;
   if (!Number.isFinite(dur) || dur <= 0 || buffered.length === 0) {
-    if (container.childElementCount > 0) container.innerHTML = "";
+    clearRenderedBuffer(container);
     return;
   }
 
-  // A non-finite playhead (metadata race) would poison the clipping math with
-  // NaN percentages — fall back to 0 so ranges render like before. Without a
-  // real playhead there is no "stale pre-seek cache" to drop either, so the
-  // separated-ahead filter below only applies when currentTime is known.
+  // A non-finite playhead cannot locate the contiguous run or clip the head:
+  // render no buffer rather than falling back to painting whole ranges.
   const playhead = playheadSeconds ?? source.currentTime;
-  const hasPlayhead = Number.isFinite(playhead);
-  const currentTime = hasPlayhead ? playhead : 0;
+  if (!Number.isFinite(playhead)) {
+    clearRenderedBuffer(container);
+    return;
+  }
+  const currentTime = playhead;
 
-  // Keep only ranges overlapping the playhead: ranges fully in the past
-  // (end <= currentTime) are already-played buffer; ranges fully ahead
-  // (start > currentTime) are stale cache left in memory by a previous seek —
-  // both are dropped so the bar never shows a phantom segment at an old
-  // position after seeking backwards. Surviving ranges render IN FULL (from
-  // their own start, pulled back to playhead - 2% — see below): the blue
-  // fill, drawn above the buffer layer, covers the pre-playhead part, so the
-  // segment's flat head reaches the playhead from BELOW the fill — the fill's
-  // small convex right cap meets it flush, no second cap at the seam.
+  // One continuous visible segment: the merged buffered run containing the
+  // playhead, clipped to start exactly at the playhead. Disconnected ranges
+  // (past, stale, or separated ahead) are never rendered.
   const visible: Array<[number, number]> = [];
-  for (let i = 0; i < buffered.length; i++) {
-    const start = buffered.start(i);
-    const end = buffered.end(i);
-    if (end <= currentTime) continue;
-    if (hasPlayhead && start > currentTime) continue;
-    visible.push([start, end]);
+  const run = findContiguousBufferedRun(buffered, playhead);
+  if (run !== null) {
+    visible.push([Math.max(run.start, playhead), run.end]);
   }
 
-  // Negative-head pad, evaluated once: how far (in seconds) before the
-  // playhead the segment head may be pulled back. Without a finite playhead
-  // there is no seam to protect — segments keep their own start untouched.
-  const padSeconds = hasPlayhead ? (BUFFER_HEAD_PAD_PCT / 100) * dur : 0;
+  // Reconcile in place: compute the target geometry first and skip ALL DOM
+  // writes when the visible contiguous run geometry is unchanged (same run
+  // bounds/intersection) — repeated ticks/progress/hover writes cannot clear,
+  // recreate or churn buffer nodes. When only left/width change, update the
+  // existing child node's style instead of replacing it.
+  const specs: Array<{ left: string; width: string }> = [];
+  for (const range of visible) {
+    const [start, end] = range;
+    // The visible run already starts at max(run.start, playhead) — never
+    // paint any buffered part behind the playhead.
+    const segStart = Math.max(start, currentTime);
+    specs.push({
+      left: `${String((segStart / dur) * 100)}%`,
+      width: `${String(((end - segStart) / dur) * 100)}%`,
+    });
+  }
+  const signature = specs.map((s) => `${s.left}/${s.width}`).join("|");
+  if (container.dataset["bufferRenderSignature"] === signature) return;
+  container.dataset["bufferRenderSignature"] = signature;
 
-  // Sync the number of segment <div>s to the number of VISIBLE ranges — the
-  // raw buffered.length may exceed it when past ranges were dropped.
-  while (container.childElementCount < visible.length) {
+  // Sync the number of segment <div>s to the number of VISIBLE runs (0 or 1
+  // with a playhead) so stale children disappear immediately after seeks.
+  while (container.childElementCount < specs.length) {
     const seg = document.createElement("div");
     seg.className = BUFFER_SEGMENT_BG;
     seg.style.position = "absolute";
@@ -129,36 +171,30 @@ export function updateBufferBar(
     seg.style.pointerEvents = "none";
     container.appendChild(seg);
   }
-  while (container.childElementCount > visible.length) {
+  while (container.childElementCount > specs.length) {
     const last = container.lastElementChild;
     if (last) container.removeChild(last);
   }
 
-  for (let i = 0; i < visible.length; i++) {
-    const range = visible[i];
-    if (range === undefined) continue;
-    const [start, end] = range;
-    const seg = container.children[i] as HTMLElement;
-    // Negative head: pull the segment start back to at most playhead - 2%
-    // (clamped to the rail start) so the flat left edge hides under the
-    // fill's convex right cap — the seam shows a single convex cap (the
-    // fill's) instead of two opposing semicircles leaving a lens gap. Ranges
-    // already starting before playhead - 2% are untouched (min keeps their
-    // own start). The fill (drawn above) covers the overlap; the extra width
-    // is invisible but guarantees the rail cannot peek around the cap.
-    // Without a finite playhead there is no seam to protect (and no fill
-    // position to align with) — keep the range's own start.
-    const segStart = hasPlayhead
-      ? Math.min(start, Math.max(0, currentTime - padSeconds))
-      : start;
-    const left = (segStart / dur) * 100;
-    const width = ((end - segStart) / dur) * 100;
-    seg.style.left = `${String(left)}%`;
-    seg.style.width = `${String(width)}%`;
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    const seg = container.children[i] as HTMLElement | undefined;
+    if (spec === undefined || seg === undefined) continue;
+    if (seg.style.left !== spec.left) seg.style.left = spec.left;
+    if (seg.style.width !== spec.width) seg.style.width = spec.width;
+  }
+}
+
+function clearRenderedBuffer(container: HTMLElement): void {
+  if (container.childElementCount > 0) container.innerHTML = "";
+  if (container.dataset["bufferRenderSignature"] !== "empty") {
+    container.dataset["bufferRenderSignature"] = "empty";
   }
 }
 
 /** Clear all buffer segments inside `container` (e.g. on track switch). */
 export function clearBufferBar(container: HTMLElement | null): void {
-  if (container && container.childElementCount > 0) container.innerHTML = "";
+  if (!container) return;
+  if (container.childElementCount > 0) container.innerHTML = "";
+  container.removeAttribute("data-buffer-render-signature");
 }

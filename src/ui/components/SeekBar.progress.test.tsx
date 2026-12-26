@@ -192,12 +192,10 @@ describe("SeekBar progress sync driven by AudioController events", () => {
     });
 
     // Pre-seek [0,30] ends before currentTime=505 -> dropped entirely; [500,510]
-    // spans the playhead -> rendered with its head pulled back 2% (to 48.5%)
-    // under the fill's round cap; the fill covers [0,505] above it, so only
-    // [505,510] is visible.
+    // spans the playhead -> only [505,510] stays ahead of the playhead.
     expect(buffer.childElementCount).toBe(1);
-    expect((buffer.children[0] as HTMLElement).style.left).toBe("48.5%");
-    expect((buffer.children[0] as HTMLElement).style.width).toBe("2.5%");
+    expect((buffer.children[0] as HTMLElement).style.left).toBe("50.5%");
+    expect((buffer.children[0] as HTMLElement).style.width).toBe("0.5%");
   });
 
   it("BUG regression: buffer bar clears when buffered data becomes empty", () => {
@@ -336,11 +334,11 @@ describe("SeekBar fill contour at the buffer seam", () => {
     vi.restoreAllMocks();
   });
 
-  // The rail is the 6px rounded pill on every variant, so the fill is rounded
-  // too — but ONLY as one full-pill radius (`rounded-full`), never as a
-  // per-side radius that would draw a visible step at the fill head once the
-  // clipper has cut it.
-  it("BUG regression: the fill head carries no per-side radius at mid-track width", () => {
+  // The rail is the 6px rounded pill on every variant. The fill keeps its left
+  // pill cap and is clipped by the rail's overflow-hidden rounded-full clipper;
+  // its right edge is FLAT so it meets the buffer/base ahead flush — a rounded
+  // right cap mid-track exposed dark rail-base corners at the tip (black notch).
+  it("BUG regression: fill right seam is flat at mid-track width (clipper supplies the pill contour)", () => {
     renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 100 });
@@ -357,9 +355,12 @@ describe("SeekBar fill contour at the buffer seam", () => {
     expect(fill.className).toContain("rounded-full");
     expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
+    expect(fill.className).not.toContain("rounded-l-full");
+    expect(fill.parentElement?.className).toContain("overflow-hidden");
+    expect(fill.parentElement?.className).toContain("rounded-full");
   });
 
-  it("BUG regression: no per-side radius at the rail end (100%) either", () => {
+  it("BUG regression: clipped pill contour at the rail end (100%) with a flat seam class", () => {
     renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 100 });
@@ -376,9 +377,12 @@ describe("SeekBar fill contour at the buffer seam", () => {
     expect(fill.className).toContain("rounded-full");
     expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
+    expect(fill.className).not.toContain("rounded-l-full");
+    expect(fill.parentElement?.className).toContain("overflow-hidden");
+    expect(fill.parentElement?.className).toContain("rounded-full");
   });
 
-  it("BUG regression: dragging the fill keeps the same full-pill contour (drag path)", () => {
+  it("BUG regression: dragging the fill keeps the flat seam + clipped pill contour (drag path)", () => {
     renderSeekBar(fakeController);
     act(() => {
       fakeController._emit("durationchange", { duration: 240 });
@@ -388,12 +392,11 @@ describe("SeekBar fill contour at the buffer seam", () => {
     act(() => {
       fireEvent.pointerDown(bar, { clientX: 200, pointerId: 1 });
     });
-    expect(screen.getByTestId("progress-fill").className).toContain(
-      "rounded-full",
-    );
-    expect(screen.getByTestId("progress-fill").className).not.toContain(
-      "rounded-r-xs",
-    );
+    const fill = screen.getByTestId("progress-fill");
+    expect(fill.className).toContain("rounded-full");
+    expect(fill.className).not.toContain("rounded-r-full");
+    expect(fill.className).not.toContain("rounded-r-xs");
+    expect(fill.className).not.toContain("rounded-l-full");
 
     act(() => {
       fireEvent.pointerUp(window, { clientX: 200, pointerId: 1 });
