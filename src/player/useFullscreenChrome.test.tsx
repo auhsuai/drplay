@@ -46,9 +46,15 @@ const FAKE_TIMERS: { toFake: FakeMethod[] } = {
  */
 const hoverHandlerIdentities: ChromeHoverHandlers[] = [];
 
-function Harness({ isFullscreen }: { isFullscreen: boolean }) {
+function Harness({
+  isFullscreen,
+  paused = false,
+}: {
+  isFullscreen: boolean;
+  paused?: boolean;
+}) {
   const { chromeVisible, revealChrome, setMenuOpen, chromeHoverHandlers } =
-    useFullscreenChrome({ isFullscreen });
+    useFullscreenChrome({ isFullscreen, paused });
   hoverHandlerIdentities.push(chromeHoverHandlers);
   return (
     <div data-testid="chrome" data-visible={String(chromeVisible)}>
@@ -521,5 +527,39 @@ describe("useFullscreenChrome: leaving fullscreen", () => {
     unmount();
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("useFullscreenChrome: paused playback and held pointer", () => {
+  it("a paused video keeps the chrome up indefinitely; resuming starts a fresh window", () => {
+    const { rerender } = render(<Harness isFullscreen paused />);
+    advance(FULLSCREEN_CHROME_HIDE_MS * 10);
+    expect(visible()).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+
+    rerender(<Harness isFullscreen paused={false} />);
+    advance(FULLSCREEN_CHROME_HIDE_MS - 1);
+    expect(visible()).toBe(true);
+    advance(1);
+    expect(visible()).toBe(false);
+  });
+
+  it("holding pointer down (seek/volume drag) suspends hiding; release starts a fresh window", () => {
+    const { rerender } = renderHarness(false);
+    rerender(<Harness isFullscreen />);
+
+    act(() => {
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    advance(FULLSCREEN_CHROME_HIDE_MS * 10);
+    expect(visible()).toBe(true);
+
+    act(() => {
+      window.dispatchEvent(new Event("pointerup"));
+    });
+    advance(FULLSCREEN_CHROME_HIDE_MS - 1);
+    expect(visible()).toBe(true);
+    advance(1);
+    expect(visible()).toBe(false);
   });
 });

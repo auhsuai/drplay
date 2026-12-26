@@ -28,7 +28,7 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
     vi.restoreAllMocks();
   });
 
-  it("BUG regression: fill is the shared full-pill (rounded-full, no per-side radius) at mid-track widths", () => {
+  it("fill keeps the pill contour via the rounded clipper, with a flat right seam at mid-track widths (no dark cap corners)", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 50, duration: 100 });
@@ -36,15 +36,21 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
 
     const fill = screen.getByTestId("progress-fill");
     expect(fill.style.width).toBe("50%");
-    // The rail is the 6px pill everywhere, so the fill is rounded ONLY as one
-    // full-pill radius — never a 2px right corner, and never a conditional
-    // toggle when the fill reaches the rail end.
+    // A rounded right cap mid-track exposed the dark rail base in the corner
+    // pockets between the cap and the buffer/base ahead (black tip). The fill
+    // keeps the left pill cap and is clipped by the rail's overflow-hidden
+    // rounded-full clipper, so the right seam is flush and the 100% end still
+    // shows the full pill contour via clipping.
     expect(fill.className).toContain("rounded-full");
-    expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
+    expect(fill.className).not.toContain("rounded-r-xs");
+
+    const clipper = fill.parentElement as HTMLElement;
+    expect(clipper.className).toContain("overflow-hidden");
+    expect(clipper.className).toContain("rounded-full");
   });
 
-  it("BUG regression: fill stays a full pill at the rail end (100%)", () => {
+  it("fill clipped by the rounded clipper stays a full pill at the rail end (100%)", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 100, duration: 100 });
@@ -53,11 +59,14 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
     const fill = screen.getByTestId("progress-fill");
     expect(fill.style.width).toBe("100%");
     expect(fill.className).toContain("rounded-full");
-    expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
+    expect(fill.className).not.toContain("rounded-r-xs");
+    const clipper = fill.parentElement as HTMLElement;
+    expect(clipper.className).toContain("overflow-hidden");
+    expect(clipper.className).toContain("rounded-full");
   });
 
-  it("BUG regression: dragging the fill keeps the full-pill contour (drag path)", () => {
+  it("dragging the fill keeps the flat seam + clipped pill contour (drag path)", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 0, duration: 240 });
@@ -67,12 +76,10 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
     act(() => {
       fireEvent.pointerDown(bar, { clientX: BAR_WIDTH, pointerId: 1 });
     });
-    expect(screen.getByTestId("progress-fill").className).toContain(
-      "rounded-full",
-    );
-    expect(screen.getByTestId("progress-fill").className).not.toContain(
-      "rounded-r-xs",
-    );
+    const fill = screen.getByTestId("progress-fill");
+    expect(fill.className).toContain("rounded-full");
+    expect(fill.className).not.toContain("rounded-r-full");
+    expect(fill.className).not.toContain("rounded-r-xs");
 
     act(() => {
       fireEvent.pointerUp(window, { clientX: BAR_WIDTH, pointerId: 1 });
@@ -80,14 +87,14 @@ describe("PlayerBar fill rounding at the buffer seam", () => {
     expect(fakeController.seek).toHaveBeenCalledTimes(1);
   });
 
-  it("BUG regression: restored session near 100% keeps the full-pill contour (restore path)", () => {
+  it("restored session near 100% keeps the clipped pill contour (restore path)", () => {
     renderPlayer({
       currentTrack: makeTrack({ restoreTime: 99.95, restoreDuration: 100 }),
     });
 
     const fill = screen.getByTestId("progress-fill");
     expect(fill.className).toContain("rounded-full");
-    expect(fill.className).not.toContain("rounded-r-xs");
     expect(fill.className).not.toContain("rounded-r-full");
+    expect(fill.className).not.toContain("rounded-r-xs");
   });
 });

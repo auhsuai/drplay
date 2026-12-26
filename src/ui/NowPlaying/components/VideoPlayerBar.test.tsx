@@ -149,6 +149,21 @@ describe("VideoPlayerBar seekbar matches the collapsed PlayerBar", () => {
     expect(fullBar.className).toContain("absolute");
     expect(fullBar.className).not.toContain("relative");
   });
+
+  it("does not clip the top-edge rail/thumb in either mode (no overflow-hidden on the bar root)", () => {
+    const windowed = render(<VideoPlayerBar {...baseProps()} />);
+    const windowedBar = windowed.container.querySelector(
+      "[data-testid='video-player-bar']",
+    ) as HTMLElement;
+    expect(windowedBar.className).not.toContain("overflow-hidden");
+    windowed.unmount();
+
+    render(<VideoPlayerBar {...baseProps()} isFullscreen />);
+    const fullBar = document.querySelector(
+      "[data-testid='video-player-bar']",
+    ) as HTMLElement;
+    expect(fullBar.className).not.toContain("overflow-hidden");
+  });
 });
 
 describe("VideoPlayerBar structure", () => {
@@ -306,6 +321,17 @@ describe("VideoPlayerBar wiring", () => {
     ).toBeNull();
     expect(
       screen.queryByRole("button", { name: en.player.menu.subtitle_track }),
+    ).toBeNull();
+  });
+
+  it("with the video visible, the slot next to More stays fullscreen and never Show video", () => {
+    render(<VideoPlayerBar {...baseProps()} />);
+
+    expect(
+      screen.getByRole("button", { name: en.player.fullscreen }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole("button", { name: en.player.show_video }),
     ).toBeNull();
   });
 

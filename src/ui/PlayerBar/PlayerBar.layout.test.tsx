@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { makeTrack, renderPlayer, contentRow, __hoisted } from "./playerBarTestUtils";
+import {
+  makeTrack,
+  renderPlayer,
+  contentRow,
+  __hoisted,
+} from "./playerBarTestUtils";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../locales/en/translation.json";
@@ -101,7 +106,6 @@ describe("PlayerBar buffering display identity (R2.1 — stale-track misattribut
   });
 });
 
-
 describe("PlayerBar 3-column layout (playerbar-3-column-layout)", () => {
   it("T1: the content ROW is the 3-column grid and the bar root has no top border", () => {
     const { container } = renderPlayer();
@@ -134,12 +138,16 @@ describe("PlayerBar 3-column layout (playerbar-3-column-layout)", () => {
     const leftCell = transport.children[0] as HTMLElement;
     const rightCell = transport.children[2] as HTMLElement;
     // Cell 0 = [breakpoint placeholder][Like wrapper][prev];
-    // cell 2 = [next][mode]. The Like slot mirrors the mode button's 40px
-    // box so both 1fr cells stay the same width.
+    // cell 2 = [next][mode][audio duration slot]. Both side cells are equal
+    // 1fr tracks: the right one's duration width is mirrored by empty space
+    // on the left, so Play stays dead centre.
     expect(leftCell.lastElementChild).toBe(prev);
-    expect(rightCell.children).toHaveLength(2);
+    expect(rightCell.children).toHaveLength(3);
     expect(rightCell.children[0]).toBe(next);
     expect((rightCell.children[1] as HTMLElement).contains(mode)).toBe(true);
+    expect(rightCell.children[2]).toBe(
+      screen.getByTestId("playerbar-time-display"),
+    );
   });
 
   it("T3: the content row keeps exactly 3 children mapped to the columns in order (TrackInfo | Play | Utilities)", () => {
@@ -175,7 +183,6 @@ describe("PlayerBar 3-column layout (playerbar-3-column-layout)", () => {
     expect(volumeRoot.className).not.toContain("w-[30%]");
   });
 });
-
 
 describe("PlayerBar refinements v4 (playerbar-refinements-v4)", () => {
   it("T8: play-mode button sits AFTER next inside the transport, not in the utility cluster", () => {
@@ -231,7 +238,6 @@ describe("PlayerBar refinements v4 (playerbar-refinements-v4)", () => {
     expect(bar.className).not.toContain("w-32");
   });
 });
-
 
 describe("PlayerBar right cluster (playerbar-right-cluster)", () => {
   it("orders the utilities: volume → more (queue action lives inside the menu)", () => {
@@ -349,7 +355,6 @@ describe("PlayerBar right cluster (playerbar-right-cluster)", () => {
   });
 });
 
-
 describe("PlayerBar centre transport group (playerbar-transport-group)", () => {
   it("orders the centre group: Like → prev → play → next → play mode", async () => {
     renderPlayer();
@@ -395,7 +400,12 @@ describe("PlayerBar centre transport group (playerbar-transport-group)", () => {
     // cell as Prev, so their gap is the cell's gap (no TrackInfo column away).
     expect(leftCell.contains(heart)).toBe(true);
     expect(leftCell.lastElementChild).toBe(prev);
-    expect(rightCell.children).toHaveLength(2);
+    // Right cell: [Next][Mode][duration] — the duration uses the same gap as
+    // the buttons.
+    expect(rightCell.children).toHaveLength(3);
+    expect(rightCell.children[2]).toBe(
+      screen.getByTestId("playerbar-time-display"),
+    );
   });
 
   it("keeps Play the middle cell with symmetric 1fr sides (Like slot mirrors the mode button)", async () => {

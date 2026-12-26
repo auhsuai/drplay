@@ -42,13 +42,30 @@ vi.mock("../utils/errorLog", () => ({
 function Harness({
   enabled,
   suspended,
+  paused = false,
 }: {
   enabled: boolean;
   suspended: boolean;
+  paused?: boolean;
 }) {
-  const { revealCursor } = useAutoHideCursor({ enabled, suspended });
+  const { revealCursor } = useAutoHideCursor({ enabled, suspended, paused });
   return (
     <div>
+      <div data-testid="video-surface" />
+      <div data-testid="player-bar">
+        <button data-testid="play" type="button">
+          Play
+        </button>
+        <span data-testid="title">Title</span>
+        <div
+          role="slider"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={0}
+          data-testid="seek-rail"
+        />
+        <div data-testid="volume-rail" data-cursor-control="" />
+      </div>
       <button data-testid="reveal" onClick={revealCursor} />
     </div>
   );
@@ -64,6 +81,31 @@ function frame(): void {
   advance(16);
 }
 
+function byTestId(id: string): HTMLElement {
+  const el = document.querySelector<HTMLElement>(`[data-testid='${id}']`);
+  if (!el) throw new Error(`${id} not rendered`);
+  return el;
+}
+
+/** jsdom has no hit test; aim the hook's `elementFromPoint` at `element`. */
+function hitTestReturns(element: Element | null): void {
+  Object.defineProperty(document, "elementFromPoint", {
+    value: () => element,
+    configurable: true,
+    writable: true,
+  });
+}
+
+function pointerMoveTo(element: Element, x = 120, y = 40): void {
+  hitTestReturns(element);
+  act(() => {
+    window.dispatchEvent(
+      new MouseEvent("pointermove", { clientX: x, clientY: y }),
+    );
+  });
+  frame();
+}
+
 beforeEach(() => {
   win.setCursorVisible.mockReset().mockResolvedValue(undefined);
   vi.useFakeTimers(FAKE_TIMERS);
@@ -74,6 +116,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  Reflect.deleteProperty(document, "elementFromPoint");
   vi.useRealTimers();
 });
 
@@ -235,63 +278,63 @@ describe("useAutoHideCursor: CSS hidden state", () => {
   it("applies drplay-cursor-hidden when the idle deadline expires", () => {
     render(<Harness enabled suspended={false} />);
     advance(CURSOR_IDLE_HIDE_MS);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
   });
 
   it("removes the class on pointer activity and restarts the countdown", () => {
     render(<Harness enabled suspended={false} />);
     advance(CURSOR_IDLE_HIDE_MS);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
 
     act(() => {
       window.dispatchEvent(new Event("pointermove"));
     });
     frame();
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
 
     advance(CURSOR_IDLE_HIDE_MS - 500);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
     advance(1000);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
   });
 
   it("pointer activity works while the cursor is hidden", () => {
     render(<Harness enabled suspended={false} />);
     advance(CURSOR_IDLE_HIDE_MS);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
 
     act(() => {
       window.dispatchEvent(new Event("pointermove"));
     });
     frame();
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
   });
 
   it("disabling removes the class and clears timers", () => {
     const { rerender } = render(<Harness enabled suspended={false} />);
     advance(CURSOR_IDLE_HIDE_MS);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
 
     rerender(<Harness enabled={false} suspended={false} />);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
     advance(CURSOR_IDLE_HIDE_MS * 10);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -299,29 +342,29 @@ describe("useAutoHideCursor: CSS hidden state", () => {
   it("suspension removes the class", () => {
     const { rerender } = render(<Harness enabled suspended={false} />);
     advance(CURSOR_IDLE_HIDE_MS);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
 
     rerender(<Harness enabled suspended />);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
   });
 
   it("blur removes the class and clears timers", () => {
     render(<Harness enabled suspended={false} />);
     advance(CURSOR_IDLE_HIDE_MS);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
 
     act(() => {
       window.dispatchEvent(new Event("blur"));
     });
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
     advance(CURSOR_IDLE_HIDE_MS * 10);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -329,14 +372,14 @@ describe("useAutoHideCursor: CSS hidden state", () => {
   it("unmount removes the class and leaves no timer", () => {
     const { unmount } = render(<Harness enabled suspended={false} />);
     advance(CURSOR_IDLE_HIDE_MS);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
 
     unmount();
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
     expect(vi.getTimerCount()).toBe(0);
   });
 });
@@ -350,9 +393,9 @@ describe("useAutoHideCursor: native failure handling", () => {
       await Promise.resolve();
     });
     // The CSS class is applied optimistically, then reverted on failure.
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
 
     // Retry should issue another hide request.
     win.setCursorVisible.mockResolvedValueOnce(undefined);
@@ -362,9 +405,9 @@ describe("useAutoHideCursor: native failure handling", () => {
     frame();
     advance(CURSOR_IDLE_HIDE_MS);
     expect(win.setCursorVisible).toHaveBeenLastCalledWith(false);
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      true,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
   });
 
   it("rapid hide/show cannot apply stale state", async () => {
@@ -390,8 +433,117 @@ describe("useAutoHideCursor: native failure handling", () => {
       await Promise.resolve();
     });
 
-    expect(document.documentElement.classList.contains("drplay-cursor-hidden")).toBe(
-      false,
-    );
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
+  });
+});
+
+describe("useAutoHideCursor: interactive controls keep the cursor visible", () => {
+  it("keeps the cursor visible while resting on a button past 5s", () => {
+    render(<Harness enabled suspended={false} />);
+    pointerMoveTo(byTestId("play"));
+
+    advance(CURSOR_IDLE_HIDE_MS * 3);
+    expect(win.setCursorVisible).not.toHaveBeenCalledWith(false);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
+  });
+
+  it("keeps the cursor visible on a seekbar slider and a marked volume rail", () => {
+    render(<Harness enabled suspended={false} />);
+
+    pointerMoveTo(byTestId("seek-rail"));
+    advance(CURSOR_IDLE_HIDE_MS * 3);
+    expect(win.setCursorVisible).not.toHaveBeenCalledWith(false);
+
+    pointerMoveTo(byTestId("volume-rail"));
+    advance(CURSOR_IDLE_HIDE_MS * 3);
+    expect(win.setCursorVisible).not.toHaveBeenCalledWith(false);
+  });
+
+  it("hides after the idle window on the blank bar/title and reveals on move", () => {
+    render(<Harness enabled suspended={false} />);
+    pointerMoveTo(byTestId("title"));
+
+    advance(CURSOR_IDLE_HIDE_MS - 1);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
+    advance(1);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
+
+    pointerMoveTo(byTestId("title"));
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
+    expect(win.setCursorVisible).toHaveBeenLastCalledWith(true);
+  });
+
+  it("hides after the idle window over the video surface and reveals on move", () => {
+    render(<Harness enabled suspended={false} />);
+    pointerMoveTo(byTestId("video-surface"));
+
+    advance(CURSOR_IDLE_HIDE_MS - 1);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
+    advance(1);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
+
+    pointerMoveTo(byTestId("video-surface"));
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
+  });
+
+  it("a held pointer (seek/volume drag) suspends hiding; release starts a fresh window", () => {
+    render(<Harness enabled suspended={false} />);
+    hitTestReturns(null);
+
+    act(() => {
+      window.dispatchEvent(
+        new MouseEvent("pointerdown", { clientX: 10, clientY: 10 }),
+      );
+    });
+    advance(CURSOR_IDLE_HIDE_MS * 3);
+    expect(win.setCursorVisible).not.toHaveBeenCalledWith(false);
+
+    act(() => {
+      window.dispatchEvent(
+        new MouseEvent("pointerup", { clientX: 10, clientY: 10 }),
+      );
+    });
+    advance(CURSOR_IDLE_HIDE_MS - 1);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
+    advance(1);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
+  });
+});
+
+describe("useAutoHideCursor: paused video", () => {
+  it("keeps the cursor visible while paused; resuming starts a fresh window", () => {
+    const { rerender } = render(<Harness enabled suspended={false} paused />);
+    advance(CURSOR_IDLE_HIDE_MS * 3);
+    expect(win.setCursorVisible).not.toHaveBeenCalledWith(false);
+
+    rerender(<Harness enabled suspended={false} paused={false} />);
+    advance(CURSOR_IDLE_HIDE_MS - 1);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(false);
+    advance(1);
+    expect(
+      document.documentElement.classList.contains("drplay-cursor-hidden"),
+    ).toBe(true);
   });
 });

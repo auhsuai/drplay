@@ -1,6 +1,10 @@
 import { skipPromptNow } from "../../../hooks/player/usePlayerSkipSegments";
 import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
 import { PLAYER_COMMAND_IDS, type PlayerCommand } from "../ids";
+import {
+  isKeyboardCardNavigationEnabled,
+  isTextEditableTarget,
+} from "../../../utils/keyboardCardNavigationSetting";
 import { noModifiers } from "./helpers";
 
 /**
@@ -43,6 +47,9 @@ export function interactiveFocusOwnsEnter(): boolean {
   const el = document.activeElement as HTMLElement | null;
   if (el === null) return false;
   if (el === document.body || el === document.documentElement) return false;
+  // With keyboard navigation OFF, controls no longer own Enter activation;
+  // only text-entry fields still own the key for typing/form submission.
+  if (!isKeyboardCardNavigationEnabled()) return isTextEditableTarget(el);
   return el.closest(INTERACTIVE_SELECTOR) !== null;
 }
 

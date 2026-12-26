@@ -353,3 +353,173 @@ describe("VideoTimeDisplay subscription lifecycle", () => {
     expect(clockText()).toBe("1:15 / 15:00");
   });
 });
+
+describe("VideoTimeDisplay stableSlots (PlayerBar audio read-out)", () => {
+  function renderStable(
+    audio: FakeAudio,
+    currentTrack: Track,
+  ): ReturnType<typeof render> {
+    return render(
+      <VideoTimeDisplay
+        currentTrack={currentTrack}
+        audio={audioOf(audio)}
+        stableSlots
+        className="dark:text-gray-400"
+      />,
+    );
+  }
+
+  it("keeps the default single-text layout and muted look when stableSlots/tone are omitted", () => {
+    const audio = createAudio();
+    renderDisplay(audio, track({ restoreDuration: 600 }));
+
+    const root = screen.getByTestId("video-time-display");
+    expect(root.textContent).toBe("0:00 / 10:00");
+    expect(root.children).toHaveLength(0);
+    expect(screen.queryByTestId("video-time-current")).toBeNull();
+    expect(screen.queryByTestId("video-time-total")).toBeNull();
+    expect(root.style.minWidth).toBe("");
+    const classes = root.className.split(" ");
+    expect(classes).toContain("text-gray-500");
+    expect(classes).not.toContain("text-gray-900");
+    expect(classes).not.toContain("dark:text-white");
+  });
+
+  it("switches to the primary text colour only when tone='primary' (PlayerBar audio)", () => {
+    const audio = createAudio();
+    render(
+      <VideoTimeDisplay
+        currentTrack={track({ restoreDuration: 600 })}
+        audio={audioOf(audio)}
+        tone="primary"
+      />,
+    );
+    const classes = screen
+      .getByTestId("video-time-display")
+      .className.split(" ");
+    expect(classes).toContain("text-gray-900");
+    expect(classes).toContain("dark:text-white");
+    expect(classes).not.toContain("text-gray-500");
+  });
+
+  it("renders fixed right/left slots with an exact ' / ' separator and appends the caller class", () => {
+    const audio = createAudio();
+    renderStable(audio, track({ restoreTime: 75, restoreDuration: 750 }));
+
+    const root = screen.getByTestId("video-time-display");
+    const current = screen.getByTestId("video-time-current");
+    const total = screen.getByTestId("video-time-total");
+    const separator = screen.getByTestId("video-time-separator");
+
+    expect(root.textContent).toBe("1:15 / 12:30");
+    expect(current.textContent).toBe("1:15");
+    expect(total.textContent).toBe("12:30");
+    expect(separator.textContent).toBe(" / ");
+    expect(separator.className).toContain("whitespace-pre");
+    expect(current.className).toContain("inline-block");
+    expect(current.className).toContain("text-right");
+    expect(total.className).toContain("inline-block");
+    expect(total.className).toContain("text-left");
+    expect(separator.previousElementSibling).toBe(current);
+    expect(separator.nextElementSibling).toBe(total);
+
+    const rootClasses = root.className.split(" ");
+    expect(rootClasses).toContain("tabular-nums");
+    expect(rootClasses).toContain("whitespace-nowrap");
+    expect(rootClasses).toContain("shrink-0");
+    expect(rootClasses).toContain("text-gray-500");
+    expect(rootClasses).toContain("dark:text-gray-400");
+  });
+
+  it.each([
+    ["under 10 minutes", 240, "4:00", "max(52px, 5ch)"],
+    ["9:59 total", 599, "9:59", "max(52px, 5ch)"],
+    ["10:00 total", 600, "10:00", "max(52px, 5ch)"],
+    ["over 10 minutes", 754, "12:34", "max(52px, 5ch)"],
+    ["over 1 hour", 3723, "1:02:03", "max(52px, 7ch)"],
+    ["9:59:59 total", 35999, "9:59:59", "max(52px, 7ch)"],
+    ["10:00:00 total", 36000, "10:00:00", "max(52px, 8ch)"],
+    ["over 10 hours", 36001, "10:00:01", "max(52px, 8ch)"],
+  ])(
+    "reserves both slots from the track duration — %s (%s)",
+    (_label, duration, totalText, expectedWidth) => {
+      const audio = createAudio();
+      renderStable(audio, track({ restoreDuration: duration }));
+
+      expect(screen.getByTestId("video-time-total").textContent).toBe(
+        totalText,
+      );
+      expect(screen.getByTestId("video-time-current").style.minWidth).toBe(
+        expectedWidth,
+      );
+      expect(screen.getByTestId("video-time-total").style.minWidth).toBe(
+        expectedWidth,
+      );
+    },
+  );
+
+  it.each([
+    {
+      label: "9:59 → 10:00",
+      duration: 600,
+      from: 599,
+      to: 600,
+      before: "9:59",
+      after: "10:00",
+      total: "10:00",
+      width: "max(52px, 5ch)",
+    },
+    {
+      label: "59:59 → 1:00:00",
+      duration: 3600,
+      from: 3599,
+      to: 3600,
+      before: "59:59",
+      after: "1:00:00",
+      total: "1:00:00",
+      width: "max(52px, 7ch)",
+    },
+    {
+      label: "9:59:59 → 10:00:00",
+      duration: 36000,
+      from: 35999,
+      to: 36000,
+      before: "9:59:59",
+      after: "10:00:00",
+      total: "10:00:00",
+      width: "max(52px, 8ch)",
+    },
+  ])(
+    "does not resize the slots or move the slash across $label",
+    ({ duration, from, to, before, after, total, width }) => {
+      const audio = createAudio();
+      renderStable(
+        audio,
+        track({ restoreTime: from, restoreDuration: duration }),
+      );
+
+      const currentBefore = screen.getByTestId("video-time-current");
+      const totalBefore = screen.getByTestId("video-time-total");
+      const separator = screen.getByTestId("video-time-separator");
+      expect(currentBefore.textContent).toBe(before);
+      expect(totalBefore.textContent).toBe(total);
+      expect(currentBefore.style.minWidth).toBe(width);
+      expect(totalBefore.style.minWidth).toBe(width);
+
+      act(() => {
+        audio.emit("timeupdate", { currentTime: to, duration });
+      });
+
+      expect(screen.getByTestId("video-time-current").textContent).toBe(after);
+      expect(screen.getByTestId("video-time-total").textContent).toBe(total);
+      expect(screen.getByTestId("video-time-current").style.minWidth).toBe(
+        width,
+      );
+      expect(screen.getByTestId("video-time-total").style.minWidth).toBe(width);
+      expect(screen.getByTestId("video-time-separator")).toBe(separator);
+      expect(separator.previousElementSibling).toBe(currentBefore);
+      expect(separator.nextElementSibling).toBe(totalBefore);
+      expect(separator.textContent).toBe(" / ");
+    },
+  );
+});

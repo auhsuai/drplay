@@ -301,10 +301,12 @@ async function runSettingsPart(ctx: PartContext): Promise<PartResult> {
         }
       }
       const merged = mergeSettings(localDoc, remoteDoc, ctx.nowIso);
-      const entries: Record<string, { value: unknown }> = {};
+      const entries: Record<string, { value: unknown; updatedAt: string }> = {};
       for (const key of merged.keysToApplyLocally) {
         const entry = merged.doc.settings[key];
-        if (entry !== undefined) entries[key] = { value: entry.value };
+        if (entry !== undefined) {
+          entries[key] = { value: entry.value, updatedAt: entry.updatedAt };
+        }
       }
       applySyncedSettings(entries);
       // The snapshot/stamps describe what this device holds NOW, so the next

@@ -10,6 +10,7 @@ import { useTrackMetadata } from "../../hooks/useTrackMetadata";
 import { isDuplicateTagTitleForCurrentTrack } from "../../utils/metadata/duplicateTagTitleStore";
 import { isTelegramTrack } from "../../utils/telegram";
 import type { Track } from "../../types";
+import { isKeyboardCardNavigationEnabled } from "../../utils/keyboardCardNavigationSetting";
 
 const PLAYER_BAR_MODULE = "PlayerBar";
 
@@ -197,6 +198,7 @@ export function TrackInfo({
           if (currentTrack) onExpandNowPlaying();
         }}
         onKeyDown={(e) => {
+          if (!isKeyboardCardNavigationEnabled()) return;
           if ((e.key === "Enter" || e.key === " ") && currentTrack) {
             e.preventDefault();
             onExpandNowPlaying();

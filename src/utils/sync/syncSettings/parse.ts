@@ -1,7 +1,13 @@
-import { LANGUAGE_KEY } from "../../storageKeys";
+import { LANGUAGE_KEY, ROOT_FOLDERS_KEY } from "../../storageKeys";
 import { RESUME_PLAYBACK_KEY } from "../../displaySettings";
 import { METADATA_FETCH_STORAGE_KEY } from "../../metadata/settings";
 import { THEME_STORAGE_KEY } from "../../themeKeys";
+import { KEYBOARD_CARD_NAVIGATION_KEY } from "../../keyboardCardNavigationSetting";
+import { parseRootFolders } from "../../rootFolders";
+import {
+  LIST_COLUMNS_CONFIG_KEY,
+  parseListColumnsConfigForSync,
+} from "../../listColumnsConfig";
 import { SETTINGS_DOC_VERSION } from "../syncDocs";
 import type { SettingEntry, SettingsDoc } from "../syncDocs";
 import { EPOCH_ISO } from "../syncState";
@@ -108,6 +114,22 @@ export function classifySettingValue(
 
   if (key === RESUME_PLAYBACK_KEY) {
     return parseStoredBoolean(value) === null ? "invalid" : "live";
+  }
+
+  if (key === KEYBOARD_CARD_NAVIGATION_KEY) {
+    return parseStoredBoolean(value) === null ? "invalid" : "live";
+  }
+
+  if (key === ROOT_FOLDERS_KEY) {
+    try {
+      return parseRootFolders(JSON.parse(value)) === null ? "invalid" : "live";
+    } catch {
+      return "invalid";
+    }
+  }
+
+  if (key === LIST_COLUMNS_CONFIG_KEY) {
+    return parseListColumnsConfigForSync(value) === null ? "invalid" : "live";
   }
 
   for (const entry of WATCH_BAR_MEDIA_ENTRIES) {

@@ -5,6 +5,7 @@ import { DisplayFilterProvider } from "../hooks/useDisplayFilteredItems";
 import { useAppBootstrap } from "./useAppBootstrap";
 import { useAppLifecycle } from "./useAppLifecycle";
 import { useAppPlayerSurface } from "./useAppPlayerSurface";
+import { useKeyboardNavigationGlobalMode } from "../hooks/useKeyboardNavigationGlobalMode";
 import "../App.css";
 import type { TabKey } from "../types";
 
@@ -22,6 +23,7 @@ function App() {
     setFolderHistory,
   } = app;
   const player = useAppPlayerSurface(app);
+  useKeyboardNavigationGlobalMode();
   useAppLifecycle(app);
 
   const handleTabChange = useCallback(

@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { LikedSongs } from "./LikedSongs";
@@ -211,6 +218,48 @@ describe("LikedSongs hover-reveal controls (P2-13a-7)", () => {
     expect(unlike.parentElement?.className).toContain(
       "group-focus-within:opacity-100",
     );
+  });
+});
+
+describe("LikedSongs keyboard card navigation setting", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  function rowEl(title: string): HTMLElement {
+    const row = screen.getByText(title).closest("div[role='button']");
+    if (row === null) throw new Error(`expected row button for ${title}`);
+    return row as HTMLElement;
+  }
+
+  it("ON: row is tabbable and Enter/click play", async () => {
+    const onPlay = vi.fn();
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    render(<LikedSongs onPlay={onPlay} />);
+    await screen.findByText("Liked Track 1");
+    const row = rowEl("Liked Track 1");
+    expect(row.getAttribute("tabindex")).toBe("0");
+    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.click(row);
+    expect(onPlay).toHaveBeenCalledTimes(2);
+  });
+
+  it("OFF: row leaves the tab order, ignores Enter/Space, still plays on click", async () => {
+    localStorage.setItem("drplay_keyboard_card_navigation", "false");
+    const onPlay = vi.fn();
+    mocks.getFavorites.mockResolvedValue([TRACK]);
+    render(<LikedSongs onPlay={onPlay} />);
+    await screen.findByText("Liked Track 1");
+    const row = rowEl("Liked Track 1");
+    expect(row.getAttribute("tabindex")).toBe("-1");
+    expect(row.getAttribute("data-keyboard-card-nav")).toBe("off");
+    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.keyDown(row, { key: " " });
+    expect(onPlay).not.toHaveBeenCalled();
+    fireEvent.click(row);
+    expect(onPlay).toHaveBeenCalledTimes(1);
   });
 });
 

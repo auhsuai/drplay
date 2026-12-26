@@ -1,4 +1,5 @@
 import { HardDrive } from "lucide-react";
+import { isKeyboardCardNavigationEnabled } from "../../utils/keyboardCardNavigationSetting";
 
 interface SidebarHeaderProps {
   isSidebarOpen: boolean;
@@ -16,6 +17,7 @@ export function SidebarHeader({
       className="px-7 py-6 flex items-center cursor-pointer transition-all duration-300"
       onClick={onToggleSidebar}
       onKeyDown={(e) => {
+        if (!isKeyboardCardNavigationEnabled()) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onToggleSidebar();

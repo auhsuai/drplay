@@ -76,6 +76,8 @@ export interface UseFullscreenChromeParams {
    * inert and attaches no listeners at all.
    */
   isFullscreen: boolean;
+  /** Keeps the controls visible while playback is paused. */
+  paused?: boolean;
 }
 
 /**
@@ -93,14 +95,15 @@ export interface UseFullscreenChromeParams {
  *  - The hide runs only in fullscreen, so the windowed layout is untouched.
  *  - A menu suspends it; closing the menu restarts a fresh full countdown
  *    (never resumes the remainder of a stale one).
- *  - Playback state is deliberately NOT a term: a paused video must not pin
- *    the controls open — the inactivity policy is the same for both.
+ *  - A paused video and a held pointer (seek/volume drag) suspend it too;
+ *    releasing starts a fresh full countdown.
  *  - Pointer activity is coalesced through ONE rAF, so a 50-event mouse sweep
  *    produces at most one state update, and the listener exists only while
  *    fullscreen (enter/exit/unmount all leave zero listeners and zero timers).
  */
 export function useFullscreenChrome({
   isFullscreen,
+  paused = false,
 }: UseFullscreenChromeParams): FullscreenChrome {
   // The state is the NEGATIVE ("hidden") on purpose. The windowed layout must
   // show the bar unconditionally, so `chromeVisible` is DERIVED:
@@ -122,6 +125,10 @@ export function useFullscreenChrome({
   // Deliberately NOT reset on fullscreen exit: the pointer can still be on the
   // bar when the user leaves and re-enters, which is the same true hover.
   const chromeHoveredRef = useRef(false);
+  // TRUE while a pointer is held down (seek/volume drag): the countdown must
+  // not run out from under a drag, and release starts a fresh full window.
+  const pressedRef = useRef(false);
+  const pausedRef = useRef(paused);
   // The last pointer position, recorded by the fullscreen-only activity effect.
   // Read ONLY by the hide-time hit test; null when the pointer never moved or
   // has left the document (a stale point must never pin the chrome open).
@@ -176,7 +183,9 @@ export function useFullscreenChrome({
     if (
       !isFullscreenRef.current ||
       menuOpenRef.current ||
-      chromeHoveredRef.current
+      chromeHoveredRef.current ||
+      pausedRef.current ||
+      pressedRef.current
     ) {
       return;
     }
@@ -229,6 +238,10 @@ export function useFullscreenChrome({
     isFullscreenRef.current = isFullscreen;
   }, [isFullscreen]);
 
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
+
   // Same mirror for the timer-arming callback: the hide tick re-arms through it
   // instead of referencing itself. `armHideTimer` is stable (empty deps), so in
   // practice this writes once.
@@ -236,29 +249,34 @@ export function useFullscreenChrome({
     armHideTimerRef.current = armHideTimer;
   }, [armHideTimer]);
 
-  // Reset the hidden flag on the fullscreen ENTRY, using React's documented
-  // "adjust state while rendering" pattern (state, not refs, so the compiler
-  // lint rules accept it): entering fullscreen must always start from a visible
-  // bar. Doing it in an effect would instead cascade an extra render and would
-  // show one frame of a stale hidden bar.
+  // Reset the hidden flag on the fullscreen ENTRY and when playback pauses,
+  // using React's documented "adjust state while rendering" pattern (state,
+  // not refs, so the compiler lint rules accept it): entering fullscreen or
+  // pausing must always start from a visible bar. Doing it in an effect would
+  // instead cascade an extra render and would show one frame of a stale hidden
+  // bar.
   const [prevIsFullscreen, setPrevIsFullscreen] = useState(isFullscreen);
-  if (prevIsFullscreen !== isFullscreen) {
+  const [prevPaused, setPrevPaused] = useState(paused);
+  if (prevIsFullscreen !== isFullscreen || prevPaused !== paused) {
     setPrevIsFullscreen(isFullscreen);
-    if (isFullscreen) setHidden(false);
+    setPrevPaused(paused);
+    if (isFullscreen && (prevIsFullscreen !== isFullscreen || paused)) {
+      setHidden(false);
+    }
   }
 
-  // Fullscreen transitions. Entering arms the countdown; leaving cancels it
-  // (and `chromeVisible` is already derived back to true). Idempotent: the
-  // cleanup runs on every change AND on unmount, so repeated toggles cannot
-  // accumulate timers.
+  // Fullscreen / pause transitions. Entering (while playing) arms the
+  // countdown; leaving or pausing cancels it (and `chromeVisible` is already
+  // derived back to true outside fullscreen). Idempotent: the cleanup runs on
+  // every change AND on unmount, so repeated toggles cannot accumulate timers.
   useEffect(() => {
-    if (!isFullscreen) {
+    if (!isFullscreen || paused) {
       clearHideTimer();
       return;
     }
     startHideTimer();
     return clearHideTimer;
-  }, [isFullscreen, clearHideTimer, startHideTimer]);
+  }, [isFullscreen, paused, clearHideTimer, startHideTimer]);
 
   // Pointer activity. Attached ONLY while fullscreen — outside it the hook has
   // no listeners at all, and the rAF guard means a full-window sweep costs one
@@ -283,6 +301,26 @@ export function useFullscreenChrome({
       onActivity();
     };
 
+    const onPointerDown = (event: PointerEvent): void => {
+      pointerPointRef.current = { x: event.clientX, y: event.clientY };
+      pressedRef.current = true;
+      clearHideTimer();
+      setHidden(false);
+    };
+
+    const onPointerUp = (event: PointerEvent): void => {
+      pointerPointRef.current = { x: event.clientX, y: event.clientY };
+      if (!pressedRef.current) return;
+      pressedRef.current = false;
+      startHideTimer();
+    };
+
+    const onBlur = (): void => {
+      if (!pressedRef.current) return;
+      pressedRef.current = false;
+      startHideTimer();
+    };
+
     // The pointer left the document: no position is known any more, so the hit
     // test must not answer from a stale point (that would pin the chrome open).
     const onLeaveDocument = (): void => {
@@ -290,19 +328,26 @@ export function useFullscreenChrome({
     };
 
     window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerdown", onActivity);
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("blur", onBlur);
     // Keyboard users Tab into hidden controls otherwise: focusing any
     // element inside the fullscreen surface must reveal the chrome too.
     window.addEventListener("focusin", onActivity);
     document.documentElement.addEventListener("pointerleave", onLeaveDocument);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerdown", onActivity);
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("focusin", onActivity);
       document.documentElement.removeEventListener(
         "pointerleave",
         onLeaveDocument,
       );
+      pressedRef.current = false;
       pointerPointRef.current = null;
       if (frameRef.current !== null) {
         window.cancelAnimationFrame(frameRef.current);
@@ -310,7 +355,7 @@ export function useFullscreenChrome({
       }
       clearHideTimer();
     };
-  }, [isFullscreen, revealChrome, clearHideTimer]);
+  }, [isFullscreen, revealChrome, clearHideTimer, startHideTimer]);
 
   return { chromeVisible, revealChrome, setMenuOpen, chromeHoverHandlers };
 }

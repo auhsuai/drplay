@@ -1,6 +1,7 @@
 import { CircleAlert, Folder, FolderPlus, Music } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { OMNIBOX_ERROR_I18N_KEYS } from "../../../omnibox/omniboxErrorKeys";
+import { useKeyboardCardActivationEnabled } from "../../../hooks/useKeyboardCardActivation";
 import type {
   OmniboxErrorCode,
   OmniboxTarget,
@@ -37,6 +38,7 @@ export function OmniboxResultRow({
   onAddToRoot,
 }: OmniboxResultRowProps) {
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
 
   if (errorCode !== null) {
     return (
@@ -70,15 +72,20 @@ export function OmniboxResultRow({
     >
       <div
         role="button"
-        tabIndex={0}
+        tabIndex={keyboardCardNavEnabled ? 0 : -1}
+        data-keyboard-card-nav={keyboardCardNavEnabled ? undefined : "off"}
         aria-label={displayName}
         onClick={onActivate}
-        onKeyDown={(e) => {
-          if (e.target !== e.currentTarget) return;
-          if (e.key !== "Enter" && e.key !== " ") return;
-          e.preventDefault();
-          onActivate();
-        }}
+        onKeyDown={
+          keyboardCardNavEnabled
+            ? (e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key !== "Enter" && e.key !== " ") return;
+                e.preventDefault();
+                onActivate();
+              }
+            : undefined
+        }
         className="group w-full cursor-pointer rounded-xl"
       >
         <div className="relative w-full rounded-xl p-3 transition-all duration-300 flex items-center gap-4 bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:shadow-md active:scale-[0.98]">

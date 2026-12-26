@@ -33,7 +33,12 @@ export function isShellLocked(
 // from the shared rAF controller (editorTabTransition) so the editor layer and
 // playerbar advance on the exact same progress p and reverse mid-flight
 // without CSS transition locks.
-const PLAYERBAR_EDITOR_SLOT_CLASS = "relative overflow-hidden";
+// No overflow clip while the bar is visible: its top-edge seek rail sits flush
+// with the bar's top edge, so the 12px thumb (and the rail's symmetric hover
+// growth) intentionally paints a few px above that edge. The slot clips only
+// while the bar is hidden/sliding (editor tab / behind NowPlaying), where the
+// slide must not leak out.
+const PLAYERBAR_EDITOR_SLOT_CLASS = "relative";
 const PLAYERBAR_EDITOR_SLIDE_CLASS = "absolute bottom-0 left-0 right-0";
 
 interface AppShellProps {
@@ -203,7 +208,9 @@ export function AppShell({
             ref={slotRef}
             data-testid="playerbar-editor-slot"
             data-hidden={String(isEditorTab)}
-            className={PLAYERBAR_EDITOR_SLOT_CLASS}
+            className={`${PLAYERBAR_EDITOR_SLOT_CLASS}${
+              isPlayerBarHidden ? " overflow-hidden" : ""
+            }`}
           >
             <div
               ref={slideRef}

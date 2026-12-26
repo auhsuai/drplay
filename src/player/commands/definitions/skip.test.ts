@@ -13,6 +13,7 @@ import {
   hasSkipPromptTarget,
   interactiveFocusOwnsEnter,
 } from "./skip";
+import { setKeyboardCardNavigationEnabled } from "../../../utils/keyboardCardNavigationSetting";
 
 // The command reaches the engine through the module-level `skipPromptNow`, so a
 // recording fake for `seek` is enough to prove whether anything moved.
@@ -197,6 +198,30 @@ describe("skip command — the Enter collision", () => {
 
     expect(interactiveFocusOwnsEnter()).toBe(false);
     expect(SKIP_COMMAND.match(enterEvent())).toBe(true);
+  });
+
+  it("allows global Enter skip while keyboard navigation is OFF even with a button focused, but keeps text inputs owning Enter", () => {
+    const button = document.createElement("button");
+    focusElement(button);
+    expect(interactiveFocusOwnsEnter()).toBe(true);
+
+    setKeyboardCardNavigationEnabled(false);
+    try {
+      expect(interactiveFocusOwnsEnter()).toBe(false);
+      expect(SKIP_COMMAND.match(enterEvent())).toBe(true);
+      expect(findCommandForEvent(enterEvent())?.id).toBe(
+        PLAYER_COMMAND_IDS.PLAYER_SKIP_SEGMENT,
+      );
+
+      const textInput = document.createElement("input");
+      textInput.type = "text";
+      focusElement(textInput);
+      expect(interactiveFocusOwnsEnter()).toBe(true);
+      expect(SKIP_COMMAND.match(enterEvent())).toBe(false);
+    } finally {
+      setKeyboardCardNavigationEnabled(true);
+      localStorage.clear();
+    }
   });
 
   it("treats documentElement focus as 'nothing focused'", () => {

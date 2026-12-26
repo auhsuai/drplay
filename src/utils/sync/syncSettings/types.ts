@@ -2,6 +2,7 @@ import { LS_MINIMIZE_TO_TRAY } from "../../../appUiState";
 import { SHORTCUT_OVERRIDES_KEY } from "../../../player/commands/shortcuts/storage";
 import { SKIP_ACTIONS_STORAGE_KEY } from "../../../store/skipSegmentsStore";
 import { DOWNLOAD_FAB_STORAGE_KEY } from "../../downloadFabPosition";
+import { LIST_COLUMNS_CONFIG_KEY } from "../../listColumnsConfig";
 import { METADATA_LRU_KEY } from "../../metadata/constants";
 import { LS_SIDEBAR_OPEN } from "../../sidebarState";
 import {
@@ -32,6 +33,7 @@ import {
 } from "../../displaySettings";
 import { METADATA_FETCH_STORAGE_KEY } from "../../metadata/settings";
 import { THEME_STORAGE_KEY } from "../../themeKeys";
+import { KEYBOARD_CARD_NAVIGATION_KEY } from "../../keyboardCardNavigationSetting";
 import { SYNC_STATE_KEYS } from "../syncState";
 
 /** Error-log source; keeps every line of this feature greppable. */
@@ -120,10 +122,10 @@ export const TOKEN_KEYS: readonly string[] = [
  * deny-list, never widen the allowlist.
  */
 export const MACHINE_KEYS: readonly string[] = [
-  // §4.2 — 24 measured keys.
+  // §4.2 — 23 measured keys (ROOT_FOLDERS_KEY is synced via the settings doc;
+  // the primary scalar and local commit marker stay machine-only).
   USER_EMAIL_KEY,
   ROOT_FOLDER_KEY,
-  ROOT_FOLDERS_KEY,
   ROOT_FOLDERS_UPDATED_KEY,
   CURRENT_FOLDER_ID_KEY,
   CURRENT_FOLDER_NAME_KEY,
@@ -169,7 +171,7 @@ export const SKIP_KEYS: readonly string[] = [
 ];
 
 /**
- * §4.1 SYNCABLE — the ONLY settings that cross the wire (14).
+ * §4.1 SYNCABLE — the ONLY settings that cross the wire (17).
  *
  * All of them are portable user PREFERENCES: the same meaning on every machine
  * and no dependency on local hardware. Everything that looks like a preference
@@ -191,6 +193,9 @@ export const SYNCABLE_SETTING_KEYS: readonly string[] = [
   SORT_OPTION_KEY,
   SKIP_ACTIONS_STORAGE_KEY,
   SHORTCUT_OVERRIDES_KEY,
+  KEYBOARD_CARD_NAVIGATION_KEY,
+  ROOT_FOLDERS_KEY,
+  LIST_COLUMNS_CONFIG_KEY,
 ];
 
 /** The allowlist as a lookup. Derived, never re-typed: one source of truth. */
@@ -211,6 +216,11 @@ export const SYNCABLE_KEY_SET: ReadonlySet<string> = new Set(
  */
 export const ACCOUNT_SCOPED_KEYS: ReadonlySet<string> = new Set([
   SHORTCUT_OVERRIDES_KEY,
+  // Root-folder keys are written under `<base>::<accountId>` by
+  // accountScopedStorage (writeScopedValue / rootCache / rootSelector).
+  ROOT_FOLDERS_KEY,
+  ROOT_FOLDER_KEY,
+  ROOT_FOLDERS_UPDATED_KEY,
 ]);
 
 /**

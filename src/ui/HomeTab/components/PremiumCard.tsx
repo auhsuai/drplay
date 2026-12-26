@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { captureError } from "../../../utils/errorLog";
 import { isTelegramTrack } from "../../../utils/telegram";
 import { PinBadge } from "../../components/PinBadge";
+import { useKeyboardCardActivationEnabled } from "../../../hooks/useKeyboardCardActivation";
 import {
   useTrackMetadata,
   TRACK_METADATA_DEBOUNCE_MS,
@@ -46,6 +47,7 @@ export function PremiumCard({
     track.artist === UNKNOWN_ARTIST ? "" : track.artist,
   );
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
 
   const onMetadata = useCallback((metadata: CachedMetadata) => {
     // Truthy-guard: never overwrite the placeholder title/artist with empty
@@ -88,14 +90,19 @@ export function PremiumCard({
   return (
     <div
       role="button"
-      tabIndex={0}
+      tabIndex={keyboardCardNavEnabled ? 0 : -1}
+      data-keyboard-card-nav={keyboardCardNavEnabled ? undefined : "off"}
       onClick={onPlay}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onPlay();
-        }
-      }}
+      onKeyDown={
+        keyboardCardNavEnabled
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onPlay();
+              }
+            }
+          : undefined
+      }
       className="group cursor-pointer active:scale-[0.98] transition-transform duration-200"
     >
       <div

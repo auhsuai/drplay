@@ -13,6 +13,7 @@ import { MoreMenu } from "../components/MoreMenu";
 import { PinBadge } from "../components/PinBadge";
 import { usePinnedIds } from "../../hooks/usePinnedIds";
 import { useDisplayFilteredTracks } from "../../hooks/useDisplayFilteredItems";
+import { useKeyboardCardActivationEnabled } from "../../hooks/useKeyboardCardActivation";
 import { prefetchVisibleTracks } from "../../utils/streamPrefetcher";
 import { captureError } from "../../utils/errorLog";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
@@ -27,6 +28,7 @@ interface LikedSongsProps {
 
 export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
   const [favorites, setFavorites] = useState<Track[]>([]);
   const scrollRef = useRef<HTMLElement>(null);
   const visibleFavorites = useDisplayFilteredTracks(favorites, "");
@@ -202,19 +204,31 @@ export function LikedSongs({ onPlay, currentTrack }: LikedSongsProps) {
                   >
                     <div
                       role="button"
-                      tabIndex={0}
+                      tabIndex={keyboardCardNavEnabled ? 0 : -1}
+                      data-keyboard-card-nav={
+                        keyboardCardNavEnabled ? undefined : "off"
+                      }
                       onClick={() => {
                         onPlay(track, visibleFavorites, virtualRow.index);
                       }}
-                      onKeyDown={(e) => {
-                        // Nested controls own their keys: Enter/Space on the
-                        // Unlike or More button must not also play the row.
-                        if (e.target !== e.currentTarget) return;
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          onPlay(track, visibleFavorites, virtualRow.index);
-                        }
-                      }}
+                      onKeyDown={
+                        keyboardCardNavEnabled
+                          ? (e) => {
+                              // Nested controls own their keys: Enter/Space on
+                              // the Unlike or More button must not also play
+                              // the row.
+                              if (e.target !== e.currentTarget) return;
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                onPlay(
+                                  track,
+                                  visibleFavorites,
+                                  virtualRow.index,
+                                );
+                              }
+                            }
+                          : undefined
+                      }
                       onContextMenu={(e) => {
                         e.preventDefault();
                         window.dispatchEvent(

@@ -3,7 +3,13 @@ import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PLAYLIST_ROW_HEIGHT } from "./arrangeReorder";
 import en from "../../locales/en/translation.json";
-import { FULL_PLAYLIST, FIVE_TRACK_PLAYLIST, renderView, rowEl, lastEstimateSize } from "./testUtils";
+import {
+  FULL_PLAYLIST,
+  FIVE_TRACK_PLAYLIST,
+  renderView,
+  rowEl,
+  lastEstimateSize,
+} from "./testUtils";
 // Resolve keys against the real en resources so assertions read the shipped
 // copy instead of hard-coded fallbacks (HomeTab.test convention). The second
 // arg (i18next options, e.g. {count}) is deliberately ignored — it must never
@@ -135,6 +141,42 @@ vi.mock("@tanstack/react-virtual", () => ({
     scrollToIndex: vi.fn(),
   })),
 }));
+describe("PlaylistView keyboard card navigation setting", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it("ON: row is tabbable and Enter plays", async () => {
+    const onPlay = vi.fn();
+    mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
+    renderView("pl-1", onPlay);
+    await screen.findByText("Track 1");
+    const row = rowEl("Track 1");
+    expect(row.getAttribute("tabindex")).toBe("0");
+    expect(row.getAttribute("data-keyboard-card-nav")).toBeNull();
+    fireEvent.keyDown(row, { key: "Enter" });
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it("OFF: row leaves the tab order, ignores Enter/Space, still plays on click", async () => {
+    localStorage.setItem("drplay_keyboard_card_navigation", "false");
+    const onPlay = vi.fn();
+    mocks.getPlaylistById.mockResolvedValue(FULL_PLAYLIST);
+    renderView("pl-1", onPlay);
+    await screen.findByText("Track 1");
+    const row = rowEl("Track 1");
+    expect(row.getAttribute("tabindex")).toBe("-1");
+    expect(row.getAttribute("data-keyboard-card-nav")).toBe("off");
+    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.keyDown(row, { key: " " });
+    expect(onPlay).not.toHaveBeenCalled();
+    fireEvent.click(row);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+});
+
 // MyDrive parity: SongCard lifts on hover (hover:-translate-y-1 +
 // hover:shadow-md). The playlist row is BOTH the `group` owner and the card,
 // so group-hover:-translate-y-1 would compile to a descendant selector and

@@ -137,6 +137,7 @@ export function VolumeSlider({
         <div
           ref={volumeBarRef}
           data-testid="volume-bar"
+          data-cursor-control=""
           className={`${alwaysShowRail ? "flex" : "hidden xl:flex"} w-[125px] h-1.5 bg-gray-200 dark:bg-[#2A2A2A] rounded-full cursor-pointer relative group items-center`}
           onPointerDown={handleVolumePointerDown}
         >

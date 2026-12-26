@@ -8,6 +8,7 @@ import type { SelectionClickModifiers } from "../../utils/selectionRange";
 import { QueueFolderRow } from "./QueueFolderRow";
 import { QueueRow, QUEUE_ROW_HEIGHT } from "./QueueRow";
 import type { QueueViewItem } from "./queueView";
+import { useKeyboardCardActivationEnabled } from "../../hooks/useKeyboardCardActivation";
 
 const QUEUE_OVERSCAN = 10;
 // PageUp/PageDown step. No viewport height is available here; 10 rows is a
@@ -53,6 +54,7 @@ export function QueueList({
   onOpenFolder,
 }: QueueListProps) {
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
   const scrollRef = useRef<HTMLDivElement>(null);
   // ARIA composite widget (APG layout grid): the container is the single
   // keyboard owner and keeps `aria-activedescendant` on the active row —
@@ -103,7 +105,7 @@ export function QueueList({
 
   // Visible active-row marker while the grid owns the keyboard focus.
   const optionClassName = (index: number): string | undefined =>
-    containerFocused && effectiveActiveIndex === index
+    keyboardCardNavEnabled && containerFocused && effectiveActiveIndex === index
       ? "rounded-xl ring-2 ring-inset ring-brand-primary/50"
       : undefined;
 
@@ -187,13 +189,17 @@ export function QueueList({
       aria-rowcount={items.length}
       aria-colcount={1}
       aria-multiselectable={selectionMode || undefined}
-      tabIndex={0}
+      tabIndex={keyboardCardNavEnabled ? 0 : -1}
+      data-keyboard-card-nav={keyboardCardNavEnabled ? undefined : "off"}
       aria-activedescendant={
-        effectiveActiveIndex >= 0 ? optionId(effectiveActiveIndex) : undefined
+        keyboardCardNavEnabled && effectiveActiveIndex >= 0
+          ? optionId(effectiveActiveIndex)
+          : undefined
       }
-      onKeyDown={onListKeyDown}
+      onKeyDown={keyboardCardNavEnabled ? onListKeyDown : undefined}
       onPointerDownCapture={markPointerFocus}
       onFocus={(e) => {
+        if (!keyboardCardNavEnabled) return;
         if (e.target !== e.currentTarget) return;
         if (!pointerFocusRef.current) setContainerFocused(true);
         // First focus lands on the playing row (or the top); focus returning
@@ -209,6 +215,7 @@ export function QueueList({
         );
       }}
       onBlur={(e) => {
+        if (!keyboardCardNavEnabled) return;
         if (e.target === e.currentTarget) setContainerFocused(false);
       }}
       className="flex-1 min-h-0 overflow-y-auto"

@@ -14,6 +14,7 @@ import { usePinnedIds } from "../../../hooks/usePinnedIds";
 import type { SearchResultTreeInfo } from "../../../search/groupSearchResults";
 import type { ListColumnsConfig } from "../../../utils/listColumnsConfig";
 import { SongCard } from "./SongCard";
+import { useKeyboardCardActivationEnabled } from "../../../hooks/useKeyboardCardActivation";
 
 // Estimated height of one virtualized row: SongCard (48px icon + p-3 24px = 72px)
 // + pb-3 wrapper (12px) = 84px, matching SkeletonRowList's 72px + gap-3 pitch so
@@ -166,6 +167,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
   ref?: React.Ref<VirtualizedSongListHandle>;
 }) {
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
   // One live pins read for the whole list (My Drive listing + search results);
   // rows never subscribe to the pin table themselves.
   const pinnedIds = usePinnedIds();
@@ -287,7 +289,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
 
   // Visible active-row marker while the grid owns the keyboard focus.
   const rowClassName = (index: number): string =>
-    containerFocused && effectiveActiveIndex === index
+    keyboardCardNavEnabled && containerFocused && effectiveActiveIndex === index
       ? "pb-3 rounded-xl ring-2 ring-inset ring-brand-primary/50"
       : "pb-3";
 
@@ -388,13 +390,17 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
       aria-rowcount={items.length}
       aria-colcount={1}
       aria-multiselectable={isSelectionMode || undefined}
-      tabIndex={0}
+      tabIndex={keyboardCardNavEnabled ? 0 : -1}
+      data-keyboard-card-nav={keyboardCardNavEnabled ? undefined : "off"}
       aria-activedescendant={
-        effectiveActiveIndex >= 0 ? rowId(effectiveActiveIndex) : undefined
+        keyboardCardNavEnabled && effectiveActiveIndex >= 0
+          ? rowId(effectiveActiveIndex)
+          : undefined
       }
-      onKeyDown={onListKeyDown}
+      onKeyDown={keyboardCardNavEnabled ? onListKeyDown : undefined}
       onPointerDownCapture={markPointerFocus}
       onFocus={(e) => {
+        if (!keyboardCardNavEnabled) return;
         if (e.target !== e.currentTarget) return;
         if (!pointerFocusRef.current) setContainerFocused(true);
         // First focus lands on the playing row (or the top); focus returning
@@ -410,6 +416,7 @@ export const VirtualizedSongList = React.memo(function VirtualizedSongList({
         );
       }}
       onBlur={(e) => {
+        if (!keyboardCardNavEnabled) return;
         if (e.target === e.currentTarget) setContainerFocused(false);
       }}
       style={{

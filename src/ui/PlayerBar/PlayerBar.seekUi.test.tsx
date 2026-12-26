@@ -1,5 +1,10 @@
 // @vitest-environment jsdom
-import { makeTrack, renderPlayer, contentRow, __hoisted } from "./playerBarTestUtils";
+import {
+  makeTrack,
+  renderPlayer,
+  contentRow,
+  __hoisted,
+} from "./playerBarTestUtils";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import en from "../../locales/en/translation.json";
@@ -196,10 +201,9 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // left includes the 2% negative-head pad (10-2 = 8 → clamp n/a here);
-    // the padded strip hides under the fill drawn on top.
-    expect(preview.style.left).toBe("8%");
-    expect(preview.style.width).toBe("67%");
+    // Starts exactly at the UI playhead (10%) — never behind it.
+    expect(preview.style.left).toBe("10%");
+    expect(preview.style.width).toBe("65%");
   });
 
   it("does not show the buffer preview when hovering before the playhead", () => {
@@ -226,9 +230,9 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // 30% playhead with the 2% negative-head pad → head at 28%.
-    expect(preview.style.left).toBe("28%");
-    expect(preview.style.width).toBe("47%");
+    // Preview starts at the 30% playhead.
+    expect(preview.style.left).toBe("30%");
+    expect(preview.style.width).toBe("45%");
   });
 
   it("starts the preview at the drag position after a seek drag", () => {
@@ -249,9 +253,9 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // 50% drag position with the 2% negative-head pad → head at 48%.
-    expect(preview.style.left).toBe("48%");
-    expect(preview.style.width).toBe("27%");
+    // Preview starts at the 50% drag position.
+    expect(preview.style.left).toBe("50%");
+    expect(preview.style.width).toBe("25%");
   });
 
   it("starts the preview at the restored playhead when no timeupdate has fired", () => {
@@ -263,12 +267,12 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // 40% restored playhead with the 2% negative-head pad → head at 38%.
-    expect(preview.style.left).toBe("38%");
-    expect(preview.style.width).toBe("37%");
+    // Preview starts at the 40% restored playhead.
+    expect(preview.style.left).toBe("40%");
+    expect(preview.style.width).toBe("35%");
   });
 
-  it("BUG regression: buffer preview keeps only a small right corner (rounded-r-sm) so it reads as a continuous buffer run, not a round dot", () => {
+  it("buffer preview keeps the original HEAD rounded-r-sm tail with a flat left head at the playhead", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 10, duration: 100 });
@@ -278,10 +282,10 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // The preview tail matches the buffered segment's small right corner
-    // (rounded-r-sm); the flat left edge joins the fill's convex cap at the
-    // playhead — no round cap on the preview side of the seam.
+    // Original HEAD buffer preview token: flat left at the playhead,
+    // rounded-r-sm tail.
     expect(preview.className).toContain("rounded-r-sm");
+    expect(preview.className).not.toContain("rounded-r-full");
     expect(preview.className).not.toContain("rounded-l-full");
     expect(preview.className).not.toContain("rounded-full");
   });
@@ -305,7 +309,7 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     expect(clip.contains(screen.getByTestId("seek-thumb"))).toBe(false);
   });
 
-  it("BUG regression: preview head is padded 2% before the playhead (negative head, synced with bufferedRange)", () => {
+  it("SPEC: preview starts exactly at the playhead — no negative-head pad behind it", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 40, duration: 100 });
@@ -315,14 +319,11 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // Flat head pulled back 2% (clamped >= 0) so it tucks UNDER the fill's
-    // round cap — same negative-head design as the buffered segments; the
-    // fill drawn on top covers the padded strip.
-    expect(preview.style.left).toBe("38%");
-    expect(preview.style.width).toBe("37%");
+    expect(preview.style.left).toBe("40%");
+    expect(preview.style.width).toBe("35%");
   });
 
-  it("BUG regression: preview head pad clamps to 0 when the playhead is within 2% of the rail start", () => {
+  it("SPEC: preview near the rail start still starts exactly at the playhead (no pad clamp)", () => {
     renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 1, duration: 100 });
@@ -332,13 +333,10 @@ describe("PlayerBar seekbar hover preview (tooltip + buffer preview + thumb idle
     hoverAt(bar, 150); // 75% of the bar
 
     const preview = screen.getByTestId("buffer-preview");
-    // Clamped to the rail start: the clipper's rounded-full contour rounds
-    // the flat head instead (segments behave identically from 0).
-    expect(preview.style.left).toBe("0%");
-    expect(preview.style.width).toBe("75%");
+    expect(preview.style.left).toBe("1%");
+    expect(preview.style.width).toBe("74%");
   });
 });
-
 
 describe("TransportControls accessible names (P2-01-7 + P2-12-1 parity)", () => {
   it("labels the four icon-only transport buttons when idle", () => {
@@ -360,129 +358,98 @@ describe("TransportControls accessible names (P2-01-7 + P2-12-1 parity)", () => 
   });
 });
 
-
-describe("PlayerBar seek row (in-flow read-out line above the content row)", () => {
-  /** The bar's row 1: the wrapper that owns the seek row's top pad. */
-  function seekRow(root: HTMLElement): HTMLElement {
-    const row = root.querySelector<HTMLElement>(
-      '[data-testid="playerbar-seek-row"]',
-    );
-    if (row === null) {
-      throw new Error("PlayerBar seek row not found");
-    }
-    return row;
+describe("PlayerBar audio seek rail (top-edge variant)", () => {
+  /** The SeekBar root: elapsed → rail → total wrapper. */
+  function seekWrapper(root: HTMLElement): HTMLElement {
+    const elapsed = screen.getByTestId("seek-elapsed");
+    const wrapper = elapsed.parentElement as HTMLElement;
+    expect(root.contains(wrapper)).toBe(true);
+    return wrapper;
   }
 
-  it("T7: the seek row is IN FLOW with a top pad, and the rail stays the shared pill", () => {
+  it("T7: the audio rail is the shared top-edge variant pinned to the bar top, with its own labels hidden", () => {
     const { container } = renderPlayer();
     act(() => {
       fakeController._emit("timeupdate", { currentTime: 0, duration: 240 });
     });
 
     const root = container.firstElementChild as HTMLElement;
-    const row = seekRow(root);
-    const rowClasses = row.className.split(" ");
-    const rootClasses = root.className.split(" ");
+    const wrapper = seekWrapper(root);
+    const wrapperClasses = wrapper.className.split(" ");
     const rail = screen.getByTestId("buffer-fill").parentElement as HTMLElement;
     const railClasses = rail.className.split(" ");
 
-    // Row 1 is the bar's own read-out line, but it is a FLOW child now: the
-    // bar reserves the height and the line gets its own top pad. The old
-    // `absolute inset-x-0 top-0` pin (which overlapped the content above the
-    // bar) is exactly what this design replaced.
-    expect(row.contains(rail)).toBe(true);
-    expect(rootClasses).toContain("flex-col");
-    expect(rowClasses).toContain("pt-1.5");
-    expect(rowClasses).toContain("shrink-0");
-    for (const pinned of [
-      "absolute",
-      "inset-x-0",
-      "top-0",
-      "left-0",
-      "right-0",
-    ]) {
-      expect(rowClasses).not.toContain(pinned);
-    }
+    // No legacy in-flow seek row: the rail is out of flow and pinned to the
+    // top edge of the positioned bar root (same pattern as VideoPlayerBar).
+    expect(screen.queryByTestId("playerbar-seek-row")).toBeNull();
+    expect(wrapper.parentElement).toBe(root);
+    expect(root.className.split(" ")).toContain("relative");
+    // Neither the bar root nor the rail wrapper clips the 12px thumb whose
+    // centered geometry spans 3px above the bar's top edge (A1).
+    expect(root.className.split(" ")).not.toContain("overflow-hidden");
+    expect(wrapperClasses).not.toContain("overflow-hidden");
+    expect(wrapperClasses).toContain("absolute");
+    expect(wrapperClasses).toContain("inset-x-0");
+    expect(wrapperClasses).toContain("top-0");
+    expect(wrapperClasses).toContain("items-start");
+    expect(wrapperClasses).not.toContain("items-center");
 
-    // The rail itself is untouched: the shared 6px pill, no hover growth.
+    // Shared rail look; the "top" variant changes only the hit-area direction
+    // (downward only, so it cannot steal clicks from the content above).
     expect(railClasses).toContain("h-1.5");
     expect(railClasses).toContain("rounded-full");
-    expect(railClasses).not.toContain("hover:h-1.5");
-    expect(railClasses).not.toContain("transition-[height]");
+    expect(railClasses).toContain("before:top-0");
+    expect(railClasses).toContain("before:h-3");
+    expect(railClasses).not.toContain("before:-inset-y-[9px]");
 
-    // The rail is in flow, so it keeps the roomy two-sided hit area; the
-    // downward-only pad belongs to VideoPlayerBar's `variant="top"` rail,
-    // which sits on an edge.
-    expect(railClasses).toContain("before:-inset-y-[9px]");
-    expect(railClasses).not.toContain("before:top-0");
-
-    // Elapsed — rail — total on ONE vertical axis: the labels are centred
-    // against the rail (the previous design top-aligned them against an edge).
-    const innerRow = rail.parentElement as HTMLElement;
-    const innerClasses = innerRow.className.split(" ");
-    expect(innerClasses).toContain("items-center");
-    expect(innerClasses).not.toContain("items-start");
-    expect(innerClasses).not.toContain("absolute");
-    expect(innerClasses).toContain("gap-3");
-    expect(innerRow.firstElementChild).toBe(screen.getByTestId("seek-elapsed"));
-    expect(innerRow.lastElementChild).toBe(screen.getByTestId("seek-total"));
-
-    // Both labels are visible and carry the bar's own read-out paint: white in
-    // the dark theme, gray in the light one (the bar's surface is WHITE there,
-    // so a white label would vanish).
+    // showClocks={false}: both nodes stay mounted (SeekBar writes elapsed
+    // DOM-direct during drag), but neither label paints at the rail ends.
     for (const id of ["seek-elapsed", "seek-total"] as const) {
-      const classes = screen.getByTestId(id).className.split(" ");
-      expect(classes).not.toContain("hidden");
-      expect(classes).toContain("text-gray-500");
-      expect(classes).toContain("dark:text-white");
-      expect(classes).toContain("leading-none");
+      const label = screen.getByTestId(id);
+      expect(label.className.split(" ")).toContain("hidden");
+      expect(wrapper.contains(label)).toBe(true);
     }
+    expect(screen.getByTestId("seek-elapsed").textContent).toBe("0:00");
+    expect(screen.getByTestId("seek-total").textContent).toBe("4:00");
   });
 
-  it("T7c: the taller bar pays for the seek row, so the content row keeps its 79px", () => {
+  it("T7c: the bar keeps its 98px height and the content row fills it without the old seek row", () => {
     const { container } = renderPlayer();
     const root = container.firstElementChild as HTMLElement;
     const row = contentRow(root);
     const rootClasses = root.className.split(" ");
 
-    // Height arithmetic (no top border on the root):
-    //   h-[98px] = 18px seek row + 80px content row
-    //   18px seek row = pt-1.5 (6px) + the labels' `leading-none` line (12px)
-    // With the 1px top border removed, the content row grows from 79px to
-    // 80px while the bar's total height stays 98px.
     expect(rootClasses).toContain("h-[98px]");
     expect(rootClasses).not.toContain("h-20");
     expect(rootClasses).toContain("flex-col");
-    // The old `relative` stays: it is not load-bearing for the seek row any
-    // more, but descendants (and the inline error surface) may rely on the
-    // bar being a positioned ancestor.
     expect(rootClasses).toContain("relative");
     expect(rootClasses).not.toContain("justify-center");
     expect(row.className.split(" ")).toContain("flex-1");
-    // The seek row is the row that carries the extra height, never the
-    // content row.
-    expect(seekRow(root).className.split(" ")).toContain("pt-1.5");
+    expect(row.className.split(" ")).not.toContain("pt-1.5");
+    expect(root.querySelector('[data-testid="playerbar-seek-row"]')).toBeNull();
+    expect(
+      Array.from(root.querySelectorAll<HTMLElement>("*")).some((el) =>
+        el.className.split(" ").includes("pt-1.5"),
+      ),
+    ).toBe(false);
   });
 
-  it("T7b: the seek row precedes the transport row in the DOM, and neither label lives in TransportControls", () => {
+  it("T7b: the rail is not inside the content row or the transport; the content row precedes it in the DOM", () => {
     const { container } = renderPlayer();
     const root = container.firstElementChild as HTMLElement;
     const row = contentRow(root);
+    const wrapper = seekWrapper(root);
     const play = screen.getByRole("button", { name: en.player.play });
     const transport = play.parentElement as HTMLElement;
 
-    // Order matters: the seekbar row is the bar's FIRST line, the transport
-    // row comes after it (the rejected d1f499cc pushed the labels below).
-    expect(root.children[0]).toBe(seekRow(root));
-    expect(root.children[1]).toBe(row);
-    expect(seekRow(root).contains(screen.getByTestId("seek-elapsed"))).toBe(
-      true,
-    );
-    expect(row.contains(transport)).toBe(true);
-
-    // The read-out is the bar's own line, NOT a child of the transport group.
+    expect(row.contains(wrapper)).toBe(false);
+    expect(transport.contains(wrapper)).toBe(false);
     expect(transport.contains(screen.getByTestId("seek-elapsed"))).toBe(false);
     expect(transport.contains(screen.getByTestId("seek-total"))).toBe(false);
     expect(transport.contains(screen.getByRole("slider"))).toBe(false);
+    expect(
+      row.compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(root.children[0]).toBe(row);
   });
 });

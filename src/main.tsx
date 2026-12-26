@@ -6,6 +6,7 @@ import { PipWindowView } from "./ui/PipWindowView";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import { captureError, initLogger } from "./utils/errorLog";
 import { applyStoredTheme } from "./hooks/useTheme";
+import { applyStoredKeyboardNavigationMode } from "./utils/keyboardCardNavigationSetting";
 
 initLogger();
 
@@ -89,15 +90,15 @@ if (typeof document !== "undefined") {
   // the DOM types mark documentElement non-nullable.
   if ((document as { documentElement?: unknown }).documentElement) {
     applyStoredTheme();
+    applyStoredKeyboardNavigationMode();
   }
   const rootEl = document.getElementById("root");
   if (rootEl) {
-    const isPip = new URLSearchParams(window.location.search).get("pip") === "1";
+    const isPip =
+      new URLSearchParams(window.location.search).get("pip") === "1";
     ReactDOM.createRoot(rootEl).render(
       <React.StrictMode>
-        <ErrorBoundary>
-          {isPip ? <PipWindowView /> : <App />}
-        </ErrorBoundary>
+        <ErrorBoundary>{isPip ? <PipWindowView /> : <App />}</ErrorBoundary>
       </React.StrictMode>,
     );
   }

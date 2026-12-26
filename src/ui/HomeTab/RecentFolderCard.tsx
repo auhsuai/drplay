@@ -2,6 +2,7 @@ import { Folder } from "lucide-react";
 import type { FolderVisitEntry } from "../../utils/history";
 import { useTranslation } from "react-i18next";
 import { PinBadge } from "../components/PinBadge";
+import { useKeyboardCardActivationEnabled } from "../../hooks/useKeyboardCardActivation";
 
 // One "Jump Back In" folder card, extracted verbatim from HomeTab.tsx.
 // Desktop has no mobile snap wrapper — the DOM is byte-identical to the
@@ -16,19 +17,25 @@ export function RecentFolderCard({
   isPinned?: boolean | undefined;
 }) {
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
   return (
     <div
       role="button"
-      tabIndex={0}
+      tabIndex={keyboardCardNavEnabled ? 0 : -1}
+      data-keyboard-card-nav={keyboardCardNavEnabled ? undefined : "off"}
       onClick={() => {
         onOpenFolder(folder.id, folder.name);
       }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpenFolder(folder.id, folder.name);
-        }
-      }}
+      onKeyDown={
+        keyboardCardNavEnabled
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onOpenFolder(folder.id, folder.name);
+              }
+            }
+          : undefined
+      }
       className="p-3.5 rounded-2xl transition-all duration-300 cursor-pointer flex items-center gap-4 active:scale-[0.98] group w-full bg-[#F8F9FA] dark:bg-[#202124] hover:bg-white dark:hover:bg-[#2a2b2f] hover:shadow-lg hover:shadow-black/5 hover:-translate-y-1"
     >
       <div className="relative w-12 h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors bg-amber-100 dark:bg-amber-900/30 text-amber-500">

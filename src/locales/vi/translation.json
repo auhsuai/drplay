@@ -300,6 +300,7 @@
     "unmute": "Bật tiếng",
     "fullscreen": "Toàn màn hình",
     "exit_fullscreen": "Thoát toàn màn hình",
+    "show_video": "Hiện video",
     "picture_in_picture": "Hình trong hình (PiP)",
     "more": "Tùy chọn khác",
     "pip": {
@@ -591,6 +592,8 @@
     "minimize_to_tray": "Thu nhỏ xuống khay hệ thống",
     "metadata_fetch": "Lấy thông tin media",
     "resume_on_play": "Phát tiếp từ chỗ đã xem dở",
+    "keyboard_card_navigation": "Điều hướng bàn phím (Tab/Enter)",
+    "keyboard_card_navigation_desc": "Khi tắt, toàn bộ viền focus và thao tác Tab/Enter sẽ bị tắt trong ứng dụng. Click chuột, gõ văn bản và các phím tắt khác vẫn hoạt động.",
     "skip_segments": "Đoạn bỏ qua",
     "data_management": "Dữ liệu & lưu trữ",
     "data_storage_desc": "Quản lý Thùng rác và bộ nhớ đệm cục bộ.",

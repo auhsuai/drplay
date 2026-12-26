@@ -317,10 +317,10 @@ describe("PlayerBar TrackInfo ignores metadata that lands after the track change
     // own read never settles either (so the bar can only use B's prop values).
     mockedGetTrackMetadata.mockImplementation(() => new Promise(() => {}));
     const trackA = makeTrack({
-      id: "video-1",
+      id: "flac-000",
       title: "One Piece - 0055 - ...",
       artist: "Artist A",
-      originalName: "One Piece - 0055 - ....mkv",
+      originalName: "One Piece - 0055 - ....flac",
     });
     const trackB = makeTrack({
       id: "flac-241",
@@ -331,7 +331,7 @@ describe("PlayerBar TrackInfo ignores metadata that lands after the track change
 
     const { rerender } = renderPlayer({ currentTrack: trackA });
     // A's read is open (and never settles) when the app switches tracks.
-    emitFirstAudio("video-1");
+    emitFirstAudio("flac-000");
     await waitFor(() => {
       expect(mockedGetTrackMetadata).toHaveBeenCalledTimes(1);
     });

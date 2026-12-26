@@ -129,6 +129,7 @@ export function useAppPlayerSurface(input: AppPlayerSurfaceInput) {
   const { chromeVisible, revealChrome, setMenuOpen, chromeHoverHandlers } =
     useFullscreenChrome({
       isFullscreen: isPlayerFullscreen,
+      paused: !isPlaying,
     });
 
   // Cursor auto-hide lives in its own hook (see useAutoHideCursor) so the
@@ -259,11 +260,13 @@ export function useAppPlayerSurface(input: AppPlayerSurfaceInput) {
   const { open: openVideoMenu } = videoMenu;
 
   // Cursor auto-hide: only while the NowPlaying overlay shows a video. Suspended
-  // while the video menu or Media Info dialog is open. The hook owns the timer,
-  // listeners and native cursor visibility; App just feeds it the gates.
+  // while the video menu or Media Info dialog is open, and while playback is
+  // paused. The hook owns the timer, listeners and native cursor visibility;
+  // App just feeds it the gates.
   const autoHideCursor = useAutoHideCursor({
     enabled: isNowPlayingOpen && isVideoActive,
     suspended: videoMenu.isOpen || isMediaInfoOpen,
+    paused: !isPlaying,
   });
   useEffect(() => {
     revealCursorRef.current = autoHideCursor.revealCursor;

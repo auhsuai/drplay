@@ -9,12 +9,28 @@ import {
 } from "../../../lib/displayDuration";
 import type { Track } from "../../../types";
 import { formatTime } from "../../../utils/formatTime";
+import { seekTimeLabelMinWidth } from "../../components/seekTimeLabel";
 
 export interface VideoTimeDisplayProps {
   currentTrack: Track;
   audio: AudioController;
   /** Gate the 4/s timeupdate subscription (same contract as SeekBar). */
   active?: boolean;
+  /**
+   * Reserve fixed-width slots for current and total (right/left aligned around
+   * a fixed " / "), sized from the track's duration so ticking digits never
+   * shift the slash or the read-out width. Off by default: the video bar
+   * keeps its original single-text-node layout.
+   */
+  stableSlots?: boolean;
+  /** Extra classes appended to the root read-out (caller-owned paint). */
+  className?: string;
+  /**
+   * Text colour tier. `"muted"` (default) keeps the video bar's gray read-out;
+   * `"primary"` uses the bar's primary text colour (gray-900 light / white
+   * dark) for the PlayerBar audio read-out.
+   */
+  tone?: "muted" | "primary";
 }
 
 interface ClockState {
@@ -51,6 +67,9 @@ export function VideoTimeDisplay({
   currentTrack,
   audio,
   active = true,
+  stableSlots = false,
+  className,
+  tone = "muted",
 }: VideoTimeDisplayProps) {
   const [clock, setClock] = useState<ClockState>(() =>
     initialClock(currentTrack),
@@ -158,13 +177,45 @@ export function VideoTimeDisplay({
     };
   }, [audio, active, currentTrack.id, currentTrack.restoreDuration]);
 
+  const currentText = formatTime(clock.currentTime);
+  const totalText = clock.duration > 0 ? formatTime(clock.duration) : "--:--";
+  const toneClass =
+    tone === "primary" ? "text-gray-900 dark:text-white" : "text-gray-500";
+  const rootClassName = `text-[14px] ${toneClass} tabular-nums whitespace-nowrap shrink-0${
+    className === undefined ? "" : ` ${className}`
+  }`;
+
+  if (!stableSlots) {
+    return (
+      <span data-testid="video-time-display" className={rootClassName}>
+        {currentText} / {totalText}
+      </span>
+    );
+  }
+
+  // Both slots reserve the width of the formatted total: the longest string
+  // the track can produce, with the shared 5ch floor covering 9:59 -> 10:00.
+  // The slash therefore never moves, whatever the current time is.
+  const slotMinWidth = seekTimeLabelMinWidth(totalText);
   return (
-    <span
-      data-testid="video-time-display"
-      className="text-[14px] text-gray-500 tabular-nums whitespace-nowrap shrink-0"
-    >
-      {formatTime(clock.currentTime)} /{" "}
-      {clock.duration > 0 ? formatTime(clock.duration) : "--:--"}
+    <span data-testid="video-time-display" className={rootClassName}>
+      <span
+        data-testid="video-time-current"
+        className="inline-block text-right"
+        style={{ minWidth: slotMinWidth }}
+      >
+        {currentText}
+      </span>
+      <span data-testid="video-time-separator" className="whitespace-pre">
+        {" / "}
+      </span>
+      <span
+        data-testid="video-time-total"
+        className="inline-block text-left"
+        style={{ minWidth: slotMinWidth }}
+      >
+        {totalText}
+      </span>
     </span>
   );
 }

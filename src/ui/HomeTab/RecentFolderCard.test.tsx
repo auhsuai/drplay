@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { RecentFolderCard } from "./RecentFolderCard";
 import type { FolderVisitEntry } from "../../utils/history";
 
@@ -49,6 +49,21 @@ describe("RecentFolderCard pin badge", () => {
     );
 
     expect(screen.queryByTestId("pin-badge")).toBeNull();
+  });
+
+  it("OFF setting: card leaves the tab order, ignores Enter/Space, still opens on click", () => {
+    localStorage.setItem("drplay_keyboard_card_navigation", "false");
+    const onOpenFolder = vi.fn();
+    render(<RecentFolderCard folder={FOLDER} onOpenFolder={onOpenFolder} />);
+    const card = screen.getByRole("button");
+    expect(card.getAttribute("tabindex")).toBe("-1");
+    expect(card.getAttribute("data-keyboard-card-nav")).toBe("off");
+    fireEvent.keyDown(card, { key: "Enter" });
+    fireEvent.keyDown(card, { key: " " });
+    expect(onOpenFolder).not.toHaveBeenCalled();
+    fireEvent.click(card);
+    expect(onOpenFolder).toHaveBeenCalledWith("folder-1", "Folder One");
+    localStorage.clear();
   });
 
   it("still opens the folder when the card is pinned", () => {

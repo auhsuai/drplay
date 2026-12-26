@@ -1,5 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
+import { isKeyboardCardNavigationEnabled } from "../../../utils/keyboardCardNavigationSetting";
 
 interface PaginationControlsProps {
   currentPage: number;
@@ -77,6 +78,8 @@ export function PaginationControls({
                 if (isEditingPage) setPageInputValue(e.target.value);
               }}
               onKeyDown={(e) => {
+                if (!isEditingPage && !isKeyboardCardNavigationEnabled())
+                  return;
                 // Not editing: the input is the only control (the wrapper is a
                 // presentational hit area), so Enter/Space starts editing —
                 // the keys the div used to own.

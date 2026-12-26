@@ -20,6 +20,7 @@ import {
   isSelectAllShortcut,
   isTextEntryTarget,
 } from "../../utils/selectionShortcuts";
+import { isKeyboardCardNavigationEnabled } from "../../utils/keyboardCardNavigationSetting";
 
 // Portalled overlays (row menus, modal dialogs) own the keyboard while open.
 // DOM-only mirror of the overlay half of keyboardOverlayGuard (QueuePanel
@@ -271,6 +272,7 @@ export function PlaylistView({
                 tabIndex={0}
                 onClick={() => fileInputRef.current?.click()}
                 onKeyDown={(e) => {
+                  if (!isKeyboardCardNavigationEnabled()) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     fileInputRef.current?.click();

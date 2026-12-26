@@ -1,6 +1,7 @@
 import { Folder } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { FolderItem } from "./folderSelectionHelpers";
+import { useKeyboardCardActivationEnabled } from "../../hooks/useKeyboardCardActivation";
 
 export function FolderCard({
   folder,
@@ -10,17 +11,23 @@ export function FolderCard({
   onClick: () => void;
 }) {
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
   return (
     <div
       role="button"
-      tabIndex={0}
+      tabIndex={keyboardCardNavEnabled ? 0 : -1}
+      data-keyboard-card-nav={keyboardCardNavEnabled ? undefined : "off"}
       onClick={onClick}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick();
-        }
-      }}
+      onKeyDown={
+        keyboardCardNavEnabled
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onClick();
+              }
+            }
+          : undefined
+      }
       className="p-4 rounded-xl bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:shadow-md hover:-translate-y-1 transition-all duration-300 cursor-pointer group flex items-center gap-4"
     >
       <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 overflow-hidden transition-colors bg-amber-100 dark:bg-amber-900/30 text-amber-500">

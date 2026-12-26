@@ -2,6 +2,7 @@ import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { RootSource } from "../../utils/rootFolders";
 import { SourceIcon } from "../components/SourceIcon";
+import { useKeyboardCardActivationEnabled } from "../../hooks/useKeyboardCardActivation";
 import {
   LIST_GAP,
   LIST_ICON_TRACK,
@@ -24,6 +25,7 @@ export function RootSourceTypePicker({
   onSelect,
 }: RootSourceTypePickerProps) {
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
 
   const handleKeyDown = (
     event: KeyboardEvent<HTMLDivElement>,
@@ -46,17 +48,24 @@ export function RootSourceTypePicker({
           <div key={source} className="relative w-full group">
             <div
               role="button"
-              tabIndex={available ? 0 : -1}
+              tabIndex={available && keyboardCardNavEnabled ? 0 : -1}
               aria-label={label}
               aria-disabled={available ? undefined : "true"}
               data-testid={`source-type-card-${source}`}
               data-source={source}
+              data-keyboard-card-nav={
+                keyboardCardNavEnabled ? undefined : "off"
+              }
               onClick={() => {
                 if (available) onSelect(source);
               }}
-              onKeyDown={(event) => {
-                handleKeyDown(event, source, available);
-              }}
+              onKeyDown={
+                keyboardCardNavEnabled
+                  ? (event) => {
+                      handleKeyDown(event, source, available);
+                    }
+                  : undefined
+              }
               className={`relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${
                 available
                   ? "cursor-pointer bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f]"

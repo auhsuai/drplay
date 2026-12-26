@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { isKeyboardCardNavigationEnabled } from "../../utils/keyboardCardNavigationSetting";
 
 export function NavItem({
   icon,
@@ -31,6 +32,7 @@ export function NavItem({
       onClick={onClick}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
+        if (!isKeyboardCardNavigationEnabled()) return;
         if (e.key !== "Enter" && e.key !== " ") return;
         // Nested controls (the row action's ⋯ trigger) own their keys.
         if (e.target !== e.currentTarget) return;

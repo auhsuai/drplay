@@ -428,6 +428,20 @@ describe("AppShell ẩn PlayerBar ở Audio Editor + animation đồng bộ rAF"
     expect(mocks.playerMounts.value).toBe(1);
   });
 
+  it("clips the editor slot only while PlayerBar is hidden/sliding — never while visible (top-edge seek thumb/rail)", () => {
+    const props = baseProps();
+    const { rerender } = render(<AppShell {...props} />);
+    // Visible: the rail is flush with the bar's top edge, so the 12px thumb
+    // (and the rail's symmetric hover growth) paints above that edge. An
+    // overflow-hidden wrapper here would cut it (A1 root cause).
+    expect(editorSlot().className.split(" ")).not.toContain("overflow-hidden");
+
+    rerender(<AppShell {...props} activeTab={TABS.audioEditor} />);
+    // Hidden in the editor tab: clip the sliding PlayerBar so its content
+    // (including anything protruding above its top edge) never leaks out.
+    expect(editorSlot().className.split(" ")).toContain("overflow-hidden");
+  });
+
   it("NowPlaying keeps PlayerBar visible/static: no h-0 collapse, no opacity/transition hide", () => {
     render(<AppShell {...baseProps()} isNowPlayingOpen />);
     const slot = screen.getByTestId("playerbar-slot");

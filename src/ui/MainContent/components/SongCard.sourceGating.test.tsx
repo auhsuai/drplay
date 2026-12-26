@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { mockedFetch, makeItem, baseProps } from "./songCardTestUtils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, act, fireEvent, within } from "@testing-library/react";
+import {
+  render,
+  screen,
+  cleanup,
+  act,
+  fireEvent,
+  within,
+} from "@testing-library/react";
 import { SongCard } from "./SongCard";
 
 describe("SongCard root source icon and shared-context play gating", () => {
@@ -119,7 +126,6 @@ describe("SongCard root source icon and shared-context play gating", () => {
   });
 });
 
-
 describe("SongCard signed-out root rows", () => {
   beforeEach(() => {
     mockedFetch.mockReset();
@@ -154,12 +160,14 @@ describe("SongCard signed-out root rows", () => {
     expect(card.className).toContain("cursor-not-allowed");
     expect(card.className).toContain("opacity-50");
     expect(card.className).toContain("group");
-    // Dimming/cursor differ, but the hover lift is the same as any song card.
+    // Dimming/cursor differ, but the hover lift is the same as any song card:
+    // it lives on the focusable card root so the focus ring moves with it.
+    expect(card.className).toContain("hover:-translate-y-1");
     const inner = card.firstElementChild as HTMLElement;
     expect(inner.className).toContain("transition-all");
     expect(inner.className).toContain("duration-300");
     expect(inner.className).toContain("hover:shadow-md");
-    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).not.toContain("group-hover:-translate-y-1");
     expect(inner.className).toContain("active:scale-[0.98]");
     expect(view.getByText("Cộng đồng Hi-Res")).not.toBeNull();
     expect(view.getByText("drive.needs_login")).not.toBeNull();
@@ -192,18 +200,18 @@ describe("SongCard signed-out root rows", () => {
     const card = view.getByRole("button", { name: /Root A/ });
     expect(card.getAttribute("aria-disabled")).toBeNull();
     expect(card.className).toContain("group");
+    expect(card.className).toContain("hover:-translate-y-1");
     const inner = card.firstElementChild as HTMLElement;
     expect(inner.className).toContain("transition-all");
     expect(inner.className).toContain("duration-300");
     expect(inner.className).toContain("hover:shadow-md");
-    expect(inner.className).toContain("group-hover:-translate-y-1");
+    expect(inner.className).not.toContain("group-hover:-translate-y-1");
     expect(inner.className).toContain("active:scale-[0.98]");
     expect(view.getByText("drive.folders")).not.toBeNull();
     fireEvent.click(card);
     expect(onOpenFolder).toHaveBeenCalledWith("root-google", "Root A");
   });
 });
-
 
 describe("SongCard Telegram playable tracks", () => {
   beforeEach(() => {

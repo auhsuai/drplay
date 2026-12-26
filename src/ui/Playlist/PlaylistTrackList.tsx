@@ -9,6 +9,7 @@ import { trackIdentityKey } from "../../utils/trackIdentity";
 import { MoreMenu } from "../components/MoreMenu";
 import { QueueRowCheckbox } from "../PlayerBar/QueueRow";
 import type { ArrangeDragPreview } from "./usePlaylistArrange";
+import { useKeyboardCardActivationEnabled } from "../../hooks/useKeyboardCardActivation";
 
 interface PlaylistTrackListProps {
   tracks: Track[];
@@ -55,6 +56,7 @@ export function PlaylistTrackList({
   enterSelection,
 }: PlaylistTrackListProps) {
   const { t } = useTranslation();
+  const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
   const [contextMenu, setContextMenu] = useState<{
     index: number;
     x: number;
@@ -112,7 +114,10 @@ export function PlaylistTrackList({
           >
             <div
               role="button"
-              tabIndex={0}
+              tabIndex={keyboardCardNavEnabled ? 0 : -1}
+              data-keyboard-card-nav={
+                keyboardCardNavEnabled ? undefined : "off"
+              }
               onClick={(e) => {
                 // A completed drag must not fall through to the click.
                 if (suppressRowClickRef.current) {
@@ -140,14 +145,18 @@ export function PlaylistTrackList({
               onPointerDown={(e) => {
                 handleRowPointerDown(e, identity);
               }}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter" && e.key !== " ") return;
-                // Nested controls (checkbox, ⋯ trigger) own their keys.
-                if (e.target !== e.currentTarget) return;
-                e.preventDefault();
-                if (selectionMode) toggleSelected(identity);
-                else onPlay(track, tracks);
-              }}
+              onKeyDown={
+                keyboardCardNavEnabled
+                  ? (e) => {
+                      if (e.key !== "Enter" && e.key !== " ") return;
+                      // Nested controls (checkbox, ⋯ trigger) own their keys.
+                      if (e.target !== e.currentTarget) return;
+                      e.preventDefault();
+                      if (selectionMode) toggleSelected(identity);
+                      else onPlay(track, tracks);
+                    }
+                  : undefined
+              }
               onContextMenu={(e) => {
                 e.preventDefault();
                 // Selection mode replaces per-row actions entirely.

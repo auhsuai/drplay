@@ -106,6 +106,35 @@ html.drplay-host-visible .drplay-curtain-shell {
   outline-offset: 2px;
 }
 
+/* Keyboard card/list navigation off: those roots are out of the tab order
+   (tabIndex=-1) and must not paint the focus-visible ring even if focused
+   programmatically. Other controls keep the global ring above. */
+[data-keyboard-card-nav="off"]:focus-visible {
+  outline: none;
+}
+
+/* Keyboard navigation OFF (global): no focus ring anywhere in the app.
+   Targets only focus-related outline / Tailwind ring / focus-border utilities
+   so normal shadows and non-focus decorative rings stay intact. */
+html[data-keyboard-nav="off"] :focus,
+html[data-keyboard-nav="off"] :focus-visible,
+html[data-keyboard-nav="off"] :focus-within {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-width: 0px !important;
+}
+html[data-keyboard-nav="off"] .peer:focus-visible ~ * {
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-width: 0px !important;
+}
+html[data-keyboard-nav="off"] [class*="focus:border-"]:focus,
+html[data-keyboard-nav="off"] [class*="focus-visible:border-"]:focus-visible,
+html[data-keyboard-nav="off"] [class*="focus-within:border-"]:focus-within {
+  border-color: transparent !important;
+}
+
 /* Hide scrollbar for Chrome, Safari and Opera */
 *::-webkit-scrollbar {
   display: none;

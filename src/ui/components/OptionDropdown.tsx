@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useClickOutside } from "../../hooks/useClickOutside";
+import { isKeyboardCardNavigationEnabled } from "../../utils/keyboardCardNavigationSetting";
 
 const DEFAULT_TRIGGER_CLASS =
   "flex items-center gap-3 bg-gray-100 dark:bg-[#1f2024] text-gray-900 dark:text-white text-sm font-medium rounded-xl px-4 py-2.5 hover:bg-gray-200 dark:hover:bg-[#2a2b2f] transition-all duration-200 w-44 justify-between focus:outline-none focus:ring-2 focus:ring-brand-primary/40 group";
@@ -208,7 +209,10 @@ export function OptionDropdown({
                 handleSelect(option.value);
               }}
               onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
+                if (
+                  (event.key === "Enter" || event.key === " ") &&
+                  isKeyboardCardNavigationEnabled()
+                ) {
                   event.preventDefault();
                   if (option.disabled !== true) handleSelect(option.value);
                   return;

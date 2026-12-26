@@ -25,11 +25,20 @@ import { readScopedValue } from "../../accountScopedStorage";
 import {
   DEFAULT_USER_EMAIL,
   LANGUAGE_KEY,
+  ROOT_FOLDER_KEY,
+  ROOT_FOLDERS_KEY,
+  ROOT_FOLDERS_UPDATED_KEY,
   SORT_OPTION_KEY,
   accountSortOptionKey,
   safeLocalStorageGet,
   safeLocalStorageSet,
 } from "../../storageKeys";
+import { ROOT_FOLDERS_SYNCED_EVENT, parseRootFolders } from "../../rootFolders";
+import {
+  LIST_COLUMNS_CONFIG_KEY,
+  parseListColumnsConfigForSync,
+  writeListColumnsConfig,
+} from "../../listColumnsConfig";
 import {
   RESUME_PLAYBACK_KEY,
   setResumePlaybackEnabled,
@@ -41,6 +50,10 @@ import {
   setMetadataFetchEnabled,
 } from "../../metadata/settings";
 import { THEME_CHANGED_EVENT, THEME_STORAGE_KEY } from "../../themeKeys";
+import {
+  KEYBOARD_CARD_NAVIGATION_KEY,
+  setKeyboardCardNavigationEnabled,
+} from "../../keyboardCardNavigationSetting";
 import type { SettingsDoc } from "../syncDocs";
 import { readSettingsMeta, readSettingsSnapshot } from "../syncState";
 import {
@@ -89,8 +102,6 @@ export {
   classifySettingValue,
   deriveSettingStamps,
 } from "./parse";
-
-
 
 /**
  * SSOT for "is this feature on?".
@@ -256,8 +267,6 @@ export function setSyncCategoryEnabled(
   );
 }
 
-
-
 /**
  * The storage key a value must be written to: the account-scoped variant when
  * the owning module uses one (see `ACCOUNT_SCOPED_KEYS`), else the key itself.
@@ -351,7 +360,15 @@ function dispatchThemeChanged(): void {
   window.dispatchEvent(new Event(THEME_CHANGED_EVENT));
 }
 
-
+function dispatchRootFoldersSynced(): void {
+  if (
+    typeof window === "undefined" ||
+    typeof window.dispatchEvent !== "function"
+  ) {
+    return;
+  }
+  window.dispatchEvent(new Event(ROOT_FOLDERS_SYNCED_EVENT));
+}
 
 /**
  * Apply ONE allowlisted setting.
@@ -362,7 +379,11 @@ function dispatchThemeChanged(): void {
  * so the usual side effects (the display-settings event, the same-window theme
  * announcement) happen exactly as if the user had flipped the toggle.
  */
-function applyOne(key: string, value: string): SettingValueClass {
+function applyOne(
+  key: string,
+  value: string,
+  updatedAt?: string,
+): SettingValueClass {
   const outcome = classifySettingValue(key, value);
   if (outcome === "invalid") return "invalid";
 
@@ -401,6 +422,53 @@ function applyOne(key: string, value: string): SettingValueClass {
     return "live";
   }
 
+  if (key === KEYBOARD_CARD_NAVIGATION_KEY) {
+    setKeyboardCardNavigationEnabled(value === "true");
+    return "live";
+  }
+
+  if (key === ROOT_FOLDERS_KEY) {
+    let roots: ReturnType<typeof parseRootFolders> = null;
+    try {
+      roots = parseRootFolders(JSON.parse(value));
+    } catch {
+      roots = null;
+    }
+    const primary = roots?.[0];
+    if (roots === null || primary === undefined) return "invalid";
+    safeLocalStorageSet(
+      storageKeyFor(ROOT_FOLDERS_KEY),
+      value,
+      WRITE_LABEL,
+      LOG_SOURCE,
+    );
+    safeLocalStorageSet(
+      storageKeyFor(ROOT_FOLDER_KEY),
+      primary.id,
+      WRITE_LABEL,
+      LOG_SOURCE,
+    );
+    // The Drive config reconciler compares its own updatedAt with this local
+    // marker; adopting the synced stamp keeps a newer R2 list from being
+    // overwritten by an older Drive config (and vice versa).
+    const stampMs = typeof updatedAt === "string" ? Date.parse(updatedAt) : NaN;
+    safeLocalStorageSet(
+      storageKeyFor(ROOT_FOLDERS_UPDATED_KEY),
+      String(Number.isFinite(stampMs) && stampMs > 0 ? stampMs : 0),
+      WRITE_LABEL,
+      LOG_SOURCE,
+    );
+    dispatchRootFoldersSynced();
+    return "live";
+  }
+
+  if (key === LIST_COLUMNS_CONFIG_KEY) {
+    const config = parseListColumnsConfigForSync(value);
+    if (config === null) return "invalid";
+    writeListColumnsConfig(config);
+    return "live";
+  }
+
   for (const entry of WATCH_BAR_MEDIA_ENTRIES) {
     if (entry.key !== key) continue;
     setWatchBarMediaVisible(entry.media, value === "true");
@@ -418,8 +486,6 @@ function applyOne(key: string, value: string): SettingValueClass {
   return "invalid";
 }
 
-
-
 /**
  * Apply the settings a merge decided this device must adopt.
  *
@@ -434,8 +500,12 @@ function applyOne(key: string, value: string): SettingValueClass {
  */
 export function applySyncedSettings(
   // Widened to accept a `null`/missing entry: the documented shape is
-  // `{ value }`, but this function must stay TOTAL for a hand-edited document.
-  entries: Record<string, { value?: unknown } | null | undefined>,
+  // `{ value, updatedAt? }`, but this function must stay TOTAL for a
+  // hand-edited document.
+  entries: Record<
+    string,
+    { value?: unknown; updatedAt?: unknown } | null | undefined
+  >,
 ): ApplySyncedSettingsResult {
   const applied: string[] = [];
   const deferred: string[] = [];
@@ -457,7 +527,9 @@ export function applySyncedSettings(
       invalid += 1;
       continue;
     }
-    const outcome = applyOne(key, value);
+    const updatedAt =
+      typeof entry?.updatedAt === "string" ? entry.updatedAt : undefined;
+    const outcome = applyOne(key, value, updatedAt);
     if (outcome === "live") applied.push(key);
     else if (outcome === "deferred") deferred.push(key);
     else invalid += 1;

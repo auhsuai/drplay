@@ -38,12 +38,14 @@ describe("SongCard now-playing visual distinction (hover-like gray, no lift)", (
     expect(card?.className).toContain("shadow-sm");
   });
 
-  it("playing card is NOT lifted in its static state (no standalone -translate-y-1; only the shared group-hover lift survives)", () => {
+  it("playing card is NOT lifted in its static state (no standalone -translate-y-1; only the shared hover lift on the focusable card root survives)", () => {
     const { container } = render(
       <SongCard {...baseProps} item={makeItem()} isCurrent />,
     );
     const card = cardDiv(container);
     expect(card?.className).not.toMatch(/(^|\s)-translate-y-1(\s|$)/);
+    const root = container.querySelector<HTMLDivElement>('div[role="button"]');
+    expect(root?.className).toContain("hover:-translate-y-1");
   });
 
   it("playing card keeps the blue title and blue icon accents (hover-like)", () => {
@@ -79,7 +81,6 @@ describe("SongCard now-playing visual distinction (hover-like gray, no lift)", (
     expect(card?.className).not.toContain("hover:bg-white");
   });
 });
-
 
 describe("SongCard size display uses shared formatBytes semantics (subtitle → dedicated column)", () => {
   beforeEach(() => {
@@ -189,7 +190,6 @@ describe("SongCard size display uses shared formatBytes semantics (subtitle → 
   });
 });
 
-
 // Trash-parity icon set for the Drive list: video files render the inline
 // film SVG (same artwork TrashItemRow ships), music files keep Music, folders
 // keep Folder, and cover art still wins over every icon.
@@ -293,7 +293,6 @@ describe("SongCard video icon (film, Trash parity)", () => {
     expect(screen.queryByText("Fetched Title")).toBeNull();
   });
 });
-
 
 // Virtual root ("Root Folders") rows are folder navigation targets with no
 // date/size — the header is already hidden there, so the two "—" placeholders

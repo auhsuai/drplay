@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactNode } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import type { Track } from "../../types";
@@ -63,6 +64,7 @@ vi.mock("lucide-react", () => {
     "Maximize2",
     "RefreshCw",
     "Heart",
+    "ChevronUp",
     // Queue panel icons (button + panel chrome).
     "List",
     "ListX",
@@ -72,10 +74,11 @@ vi.mock("lucide-react", () => {
     "X",
     "Check",
   ];
-  const Stub = () => null;
+  const Stub = (): ReactNode => null;
   const map = Object.fromEntries(icons.map((n) => [n, Stub]));
   map["LoaderCircle"] = loaderIcon;
   map["Pause"] = pauseIcon;
+  map["ChevronUp"] = () => <span data-testid="chevron-up-icon" />;
   return map;
 });
 

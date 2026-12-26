@@ -80,10 +80,14 @@ export function dispatchPlaylistEmpty() {
   });
 }
 
-export function renderView(playlistId = "pl-1") {
-  return render(
-    createElement(PlaylistView, { playlistId, onPlay: vi.fn() }),
-  );
+export function renderView(
+  playlistId = "pl-1",
+  onPlay: (
+    track: import("../../types").Track,
+    contextQueue?: import("../../types").Track[],
+  ) => void = vi.fn(),
+) {
+  return render(createElement(PlaylistView, { playlistId, onPlay }));
 }
 
 /** The row's own element (role="button" wrapper around the title). */

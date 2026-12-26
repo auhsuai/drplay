@@ -19,6 +19,7 @@ import {
 } from "../../../../utils/listColumnsConfig";
 import { cardStateClass } from "./songCardModel";
 import { createSongCardActivation } from "./songCardActivation";
+import { useKeyboardCardActivationEnabled } from "../../../../hooks/useKeyboardCardActivation";
 import { SongCardColumns } from "./SongCardColumns";
 import { SongCardMedia } from "./SongCardMedia";
 import { SongCardSubtitle } from "./SongCardSubtitle";
@@ -139,6 +140,7 @@ export const SongCard = React.memo(
       highlightTrigger,
       cardRef,
     });
+    const keyboardCardNavEnabled = useKeyboardCardActivationEnabled();
     const [isContextMenuOpen, setIsContextMenuOpen] = useState(false);
     const [isThreeDotsMenuOpen, setIsThreeDotsMenuOpen] = useState(false);
     const [contextMenuPos, setContextMenuPos] = useState<{
@@ -188,25 +190,29 @@ export const SongCard = React.memo(
         <div
           ref={cardRef}
           role="button"
-          tabIndex={needsLogin ? -1 : 0}
+          tabIndex={needsLogin || !keyboardCardNavEnabled ? -1 : 0}
           aria-disabled={needsLogin ? "true" : undefined}
           data-folder-id={item.isFolder ? item.id : undefined}
+          data-keyboard-card-nav={keyboardCardNavEnabled ? undefined : "off"}
           onClick={handleCardClick}
           onMouseDown={handleCardMouseDown}
-          onKeyDown={handleCardKeyDown}
+          onKeyDown={keyboardCardNavEnabled ? handleCardKeyDown : undefined}
           onContextMenu={(e) => {
             if (hideMenu || needsLogin) return;
             e.preventDefault();
             setContextMenuPos({ x: e.clientX, y: e.clientY });
             setIsContextMenuOpen(true);
           }}
-          className={`group w-full rounded-xl ${needsLogin ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
+          // Hover lift lives on this focusable root (not the inner card) so the
+          // App.css :focus-visible outline painted on this box travels with the
+          // lifted card; lifting the inner card covered the ring's top edge.
+          className={`group w-full rounded-xl transition-all duration-300 hover:-translate-y-1 ${needsLogin ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
         >
           <div
             className={
               needsLogin
-                ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 bg-[#F8F9FA] dark:bg-[#202124]`
-                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md group-hover:-translate-y-1 ${cardStateClass(isFlashOn, isSelected, isCurrent)}`
+                ? `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md bg-[#F8F9FA] dark:bg-[#202124]`
+                : `relative ${LIST_ROW_PADDING} rounded-xl transition-all duration-300 flex items-center ${LIST_GAP} active:scale-[0.98] w-full hover:shadow-md ${cardStateClass(isFlashOn, isSelected, isCurrent)}`
             }
           >
             {/* Watch bar: "where the user last was in this file".

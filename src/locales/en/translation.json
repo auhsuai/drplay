@@ -300,6 +300,7 @@
     "unmute": "Unmute",
     "fullscreen": "Fullscreen",
     "exit_fullscreen": "Exit fullscreen",
+    "show_video": "Show video",
     "picture_in_picture": "Picture-in-Picture",
     "more": "More options",
     "pip": {
@@ -591,6 +592,8 @@
     "minimize_to_tray": "Minimize to system tray",
     "metadata_fetch": "Fetch media information",
     "resume_on_play": "Continue from where you left off",
+    "keyboard_card_navigation": "Keyboard navigation (Tab/Enter)",
+    "keyboard_card_navigation_desc": "When off, all focus rings and Tab/Enter activation are disabled across the app. Mouse clicks, text typing and other keyboard shortcuts still work.",
     "skip_segments": "Skip segments",
     "data_management": "Data & storage",
     "data_storage_desc": "Trash and local cache management.",

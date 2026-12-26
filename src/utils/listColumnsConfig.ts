@@ -99,17 +99,19 @@ function logParseFailure(reason: string): void {
   });
 }
 
-function parseStoredConfig(raw: string): ListColumnsConfig | null {
+type ConfigDecode =
+  | { config: ListColumnsConfig; reason: null }
+  | { config: null; reason: string };
+
+function decodeStoredConfig(raw: string): ConfigDecode {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (err: unknown) {
-    logParseFailure(errorName(err));
-    return null;
+    return { config: null, reason: errorName(err) };
   }
   if (!isRecord(parsed) || parsed.version !== LIST_COLUMNS_CONFIG_VERSION) {
-    logParseFailure("invalid-shape");
-    return null;
+    return { config: null, reason: "invalid-shape" };
   }
   const optional = parsed.optionalColumns;
   if (
@@ -122,8 +124,7 @@ function parseStoredConfig(raw: string): ListColumnsConfig | null {
     !Array.isArray(parsed.metadataFields) ||
     !parsed.metadataFields.every(isListFieldId)
   ) {
-    logParseFailure("invalid-shape");
-    return null;
+    return { config: null, reason: "invalid-shape" };
   }
   const base: ListColumnsConfig = {
     version: LIST_COLUMNS_CONFIG_VERSION,
@@ -132,7 +133,23 @@ function parseStoredConfig(raw: string): ListColumnsConfig | null {
     sizeVisible: parsed.sizeVisible,
     metadataFields: parsed.metadataFields,
   };
-  return withExclusivity(base);
+  return { config: withExclusivity(base), reason: null };
+}
+
+function parseStoredConfig(raw: string): ListColumnsConfig | null {
+  const decoded = decodeStoredConfig(raw);
+  if (decoded.config === null) {
+    logParseFailure(decoded.reason);
+    return null;
+  }
+  return decoded.config;
+}
+
+/** Pure validation for cloud sync: same shape rules, no error logging. */
+export function parseListColumnsConfigForSync(
+  raw: string,
+): ListColumnsConfig | null {
+  return decodeStoredConfig(raw).config;
 }
 
 export function readListColumnsConfig(): ListColumnsConfig {

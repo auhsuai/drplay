@@ -558,6 +558,51 @@ describe("VirtualizedSongList Telegram playable rows", () => {
   });
 });
 
+describe("VirtualizedSongList keyboard card navigation setting", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("OFF: grid leaves the tab order, ignores arrow/Enter/Space keys, and hides its active-row ring hook; click still plays", () => {
+    localStorage.setItem("drplay_keyboard_card_navigation", "false");
+    const { props } = renderList();
+    const grid = screen.getByRole("grid");
+    expect(grid.getAttribute("tabindex")).toBe("-1");
+    expect(grid.getAttribute("data-keyboard-card-nav")).toBe("off");
+
+    fireEvent.focus(grid);
+    expect(grid.getAttribute("aria-activedescendant")).toBeNull();
+    expect(rowAt(0).className).not.toContain("ring-2");
+
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    fireEvent.keyDown(grid, { key: " " });
+    expect(scrollToIndexSpy).not.toHaveBeenCalled();
+    expect(props.onPlay).not.toHaveBeenCalled();
+    expect(props.onOpenFolder).not.toHaveBeenCalled();
+
+    const card = within(rowAt(1)).getAllByRole("button")[0] as HTMLElement;
+    expect(card.getAttribute("tabindex")).toBe("-1");
+    fireEvent.click(card);
+    expect(props.onPlay).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "id1" }),
+    );
+  });
+
+  it("ON: grid stays tabbable and keyboard navigation activates rows", () => {
+    const { props } = renderList();
+    const grid = screen.getByRole("grid");
+    expect(grid.getAttribute("tabindex")).toBe("0");
+    expect(grid.getAttribute("data-keyboard-card-nav")).toBeNull();
+
+    fireEvent.focus(grid);
+    fireEvent.keyDown(grid, { key: "Enter" });
+    expect(props.onPlay).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "id0" }),
+    );
+  });
+});
+
 describe("VirtualizedSongList column/metadata config pass-through", () => {
   it("passes columnsConfig to rows and re-renders them on config change", () => {
     let config = assignOptionalColumn(DEFAULT_LIST_COLUMNS_CONFIG, 0, "type");

@@ -1,4 +1,6 @@
 import { memo, useCallback, useState, useEffect } from "react";
+import { ChevronUp } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { AudioController } from "../../lib/AudioController";
 import { isForeignTrackEvent } from "../../lib/audioNativeEvents";
 import { usePlayerStore } from "../../store/playerStore";
@@ -11,6 +13,8 @@ import { SeekBar } from "../components/SeekBar";
 import { VolumeSlider } from "./VolumeSlider";
 import { MoreMenu } from "../components/MoreMenu";
 import { ErrorToast } from "./ErrorToast";
+import { VideoTimeDisplay } from "../NowPlaying/components/VideoTimeDisplay";
+import { classifyMediaKind, MEDIA_KIND_VIDEO } from "../../utils/mediaKind";
 import { DEBUG_EVENTS, onDebugEvent } from "../debug/debugEvents";
 import { resetAdvanceGuard, retryCurrentTrack } from "../../utils/playerError";
 
@@ -28,6 +32,14 @@ function PlayerBarImpl({
   onToggleQueue,
 }: PlayerBarProps) {
   const audio = AudioController.getInstance();
+  const { t } = useTranslation();
+
+  // A video file uses the same bar layout as the Now Playing video surface
+  // even while the video is hidden (overlay closed), instead of the audio bar.
+  const isVideoTrack =
+    currentTrack !== null &&
+    classifyMediaKind(currentTrack.originalName ?? currentTrack.title) ===
+      MEDIA_KIND_VIDEO;
 
   // Local UI state (không gây ảnh hưởng global). Seek/volume/favorite state
   // is owned by SeekBar/VolumeSlider/TrackInfo — this composition layer only
@@ -108,43 +120,12 @@ function PlayerBarImpl({
 
   return (
     <div className="h-[98px] bg-white dark:bg-[#202124] flex flex-col px-4 sm:px-6 shrink-0 z-10 transition-colors duration-300 relative">
-      {/* Row 1: the bar's own read-out line — elapsed at the left, the shared
-          rail, total at the right. It is a FLOW child now (default variant:
-          `items-center`), so the bar's `px-4 sm:px-6` insets the line and the
-          bar pays for the reserved height:
-            98px = 18px seek row + 80px content row
-            18px = pt-1.5 (6px top pad) + `leading-none` labels (12px line box)
-          The bar has no top border; the content row takes the remaining 80px
-          of the fixed 98px height, so the cover, title, transport, volume and
-          More menu do not move.
-          `pt-1.5` (not 0) is what keeps the line off the top edge — and it is
-          also the smallest pad that keeps the rail's two-sided hit area
-          (`before:-inset-y-[9px]`, in-flow rail) inside the bar: rail top =
-          6 + (12 - 6)/2 = 9px, so the pad lands exactly on the bar's top edge
-          instead of stealing a 2px strip of the content above it.
-          `shrink-0`: the line never gets squashed by the content row's
-          `flex-1` when the shell shrinks the bar.
-          The labels are painted by the bar (`leading-none dark:text-white`):
-          the bar is white in the light theme, so light-theme digits must stay
-          gray — only the dark theme turns them white. */}
-      <div data-testid="playerbar-seek-row" className="pt-1.5 shrink-0">
-        <SeekBar
-          currentTrack={currentTrack}
-          audio={audio}
-          clockClassName="leading-none dark:text-white"
-        />
-      </div>
-
-      {/* Row 2: the existing three-column content row, unchanged inside. */}
-      <div className="grid grid-cols-[1fr_auto_1fr] items-center flex-1 min-h-0">
-        {/* Left: Track Info */}
-        <TrackInfo
-          currentTrack={currentTrack}
-          onExpandNowPlaying={onExpandNowPlaying}
-        />
-
-        {/* Center: Controls (auto column — centered between the two equal 1fr sides) */}
-        <div className="flex flex-col items-center justify-center">
+      {isVideoTrack ? (
+        // Video file with the video hidden (Now Playing closed): the video
+        // bar's layout — transport leading left, title centered, volume +
+        // one slot + More right. The slot next to More is the fullscreen
+        // toggle while the video is visible, and becomes "Show video" here.
+        <div className="flex flex-nowrap items-center gap-2 flex-1 min-h-0">
           <TransportControls
             currentTrack={currentTrack}
             isPlaying={isPlaying}
@@ -156,33 +137,35 @@ function PlayerBarImpl({
             onPrevTrack={handleManualPrev}
             onNextTrack={handleManualNext}
             leading={
-              <>
-                {/* Below lg the heart is hidden; this 40px box keeps the left
-                    cell the same width as the right one (mode button) so Play
-                    stays centred. */}
-                <div
-                  aria-hidden="true"
-                  className="lg:hidden w-10 h-10 shrink-0"
-                />
-                <div className="hidden lg:flex w-10 h-10 items-center justify-center">
-                  <LikeButton currentTrack={currentTrack} />
-                </div>
-              </>
-            }
-            trailing={
-              <PlayModeButton
+              <VideoTimeDisplay
                 currentTrack={currentTrack}
-                playMode={playMode}
-                onTogglePlayMode={onTogglePlayMode}
+                audio={audio}
+                active
               />
             }
           />
-        </div>
 
-        {/* Right: utilities — volume → more (queue toggle lives in the menu) */}
-        <div className="flex items-center justify-end gap-2 min-w-0">
-          <VolumeSlider audio={audio} />
-          {currentTrack && (
+          <div className="flex-1 min-w-0 flex items-center justify-center">
+            <span
+              data-testid="playerbar-video-title"
+              title={currentTrack.title}
+              className="hidden md:block w-full min-w-0 max-w-[45vw] xl:max-w-[560px] truncate text-center text-sm font-medium text-gray-900 dark:text-white"
+            >
+              {currentTrack.title}
+            </span>
+          </div>
+
+          <div className="shrink-0 flex items-center gap-1">
+            <VolumeSlider audio={audio} />
+            <button
+              type="button"
+              aria-label={t("player.show_video")}
+              title={t("player.show_video")}
+              onClick={onExpandNowPlaying}
+              className="p-2 text-gray-500 hover:text-gray-900 dark:hover:text-white transition-colors active:scale-95"
+            >
+              <ChevronUp className="w-5 h-5" />
+            </button>
             <div className="hidden lg:block shrink-0">
               <MoreMenu
                 track={currentTrack}
@@ -191,9 +174,100 @@ function PlayerBarImpl({
                 onToggleQueue={onToggleQueue}
               />
             </div>
-          )}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center flex-1 min-h-0">
+          {/* Left: Track Info */}
+          <TrackInfo
+            currentTrack={currentTrack}
+            onExpandNowPlaying={onExpandNowPlaying}
+          />
+
+          {/* Center: Controls (auto column — centered between the two equal 1fr sides) */}
+          <div className="flex flex-col items-center justify-center">
+            <TransportControls
+              currentTrack={currentTrack}
+              isPlaying={isPlaying}
+              isBuffering={isBuffering}
+              isDownloading={isDownloading ?? false}
+              hasError={errorInfo !== null}
+              onRetry={retryCurrentTrack}
+              onTogglePlay={handleManualTogglePlay}
+              onPrevTrack={handleManualPrev}
+              onNextTrack={handleManualNext}
+              leading={
+                <>
+                  {/* Below lg the heart is hidden; this 40px box keeps the left
+                  cell the same width as the right one (mode button) so Play
+                  stays centred. */}
+                  <div
+                    aria-hidden="true"
+                    className="lg:hidden w-10 h-10 shrink-0"
+                  />
+                  <div className="hidden lg:flex w-10 h-10 items-center justify-center">
+                    <LikeButton currentTrack={currentTrack} />
+                  </div>
+                </>
+              }
+              trailing={
+                <>
+                  <PlayModeButton
+                    currentTrack={currentTrack}
+                    playMode={playMode}
+                    onTogglePlayMode={onTogglePlayMode}
+                  />
+                  {/* Same-right-cell sibling after the queue/mode button:
+                      the cell's gap-3 sm:gap-6 gives the duration the exact
+                      button-gap rhythm. Being in the right 1fr cell makes the
+                      grid resolve BOTH 1fr side cells equally, so Play stays
+                      dead centre; the left cell's extra space mirrors the
+                      duration width. Hidden below md before crowding. */}
+                  {currentTrack && (
+                    <div
+                      data-testid="playerbar-time-display"
+                      className="hidden md:flex items-center shrink-0"
+                    >
+                      <VideoTimeDisplay
+                        currentTrack={currentTrack}
+                        audio={audio}
+                        stableSlots
+                        tone="primary"
+                      />
+                    </div>
+                  )}
+                </>
+              }
+            />
+          </div>
+
+          {/* Right: utilities — volume → more (queue toggle lives in the menu) */}
+          <div className="flex items-center justify-end gap-2 min-w-0">
+            <VolumeSlider audio={audio} />
+            {currentTrack && (
+              <div className="hidden lg:block shrink-0">
+                <MoreMenu
+                  track={currentTrack}
+                  isPlayerBarMode={true}
+                  isQueueOpen={isQueueOpen}
+                  onToggleQueue={onToggleQueue}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Both layouts seek with the same top-edge rail pinned edge-to-edge at
+          the bar's top; the read-out lives next to the transport
+          (VideoTimeDisplay), so the rail's own labels stay hidden (the nodes
+          remain mounted for SeekBar's DOM-direct writes). */}
+      <SeekBar
+        currentTrack={currentTrack}
+        audio={audio}
+        variant="top"
+        showClocks={false}
+      />
 
       {/* Error Toast */}
       <ErrorToast errorInfo={errorInfo} />

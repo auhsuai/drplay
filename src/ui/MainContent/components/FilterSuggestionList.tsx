@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { FilterLanguage, FilterSuggestion } from "../../../search/filters";
+import { isKeyboardCardNavigationEnabled } from "../../../utils/keyboardCardNavigationSetting";
 
 interface FilterSuggestionTextProps {
   readonly suggestion: FilterSuggestion;
@@ -96,6 +97,7 @@ export function FilterSuggestionList({
               onAccept(suggestion);
             }}
             onKeyDown={(event) => {
+              if (!isKeyboardCardNavigationEnabled()) return;
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
                 onAccept(suggestion);

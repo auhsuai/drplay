@@ -1,9 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { db } from "../db/db";
 import { MY_DRIVE_TAB, ROOT_FOLDER_ID } from "../utils/driveConstants";
-import { type RootFolder } from "../utils/rootFolders";
+import {
+  ROOT_FOLDERS_SYNCED_EVENT,
+  type RootFolder,
+} from "../utils/rootFolders";
 import { useDriveStore } from "../store/driveStore";
 import { captureError } from "../utils/errorLog";
 import { getActiveAccountId, useActiveAccountId } from "../utils/activeAccount";
@@ -105,6 +108,28 @@ export const useDriveInit = ({
   // Tracks which account the previous effect run initialized. A change means
   // a fresh init for the new account (reset store, restore its own nav/sort).
   const accountIdRef = useRef(activeAccountId);
+  // Bumped when R2 sync restores the root-folder list; the main effect re-runs
+  // and treats it as a first init (not a token-rotation re-init) so the roots
+  // and the landing folder are applied without a relaunch.
+  const [rootsSyncedNonce, setRootsSyncedNonce] = useState(0);
+  const rootsSyncedRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.addEventListener !== "function"
+    ) {
+      return;
+    }
+    const onRootsSynced = () => {
+      rootsSyncedRef.current = true;
+      setRootsSyncedNonce((nonce) => nonce + 1);
+    };
+    window.addEventListener(ROOT_FOLDERS_SYNCED_EVENT, onRootsSynced);
+    return () => {
+      window.removeEventListener(ROOT_FOLDERS_SYNCED_EVENT, onRootsSynced);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -125,8 +150,11 @@ export const useDriveInit = ({
     // re-apply the persisted nav snapshot: the user may have navigated while
     // the re-verify is in flight, and overwriting that would revert their
     // position (the gated window would also silently drop their saves).
-    // An account switch is NOT a re-init.
-    const isReInit = !accountChanged && hydratedRef.current;
+    // An account switch is NOT a re-init. A cloud-sync restore is also NOT a
+    // re-init: it must apply the roots and land on them like a fresh init.
+    const rootsSynced = rootsSyncedRef.current;
+    rootsSyncedRef.current = false;
+    const isReInit = !accountChanged && hydratedRef.current && !rootsSynced;
     if (!isReInit) {
       hydratedRef.current = false;
     }
@@ -477,6 +505,7 @@ export const useDriveInit = ({
     // Retry nonce: App bumps it from the gate's "couldn't load" surface so the
     // retry re-runs THIS exact init path (no bespoke reload).
     reloadNonce,
+    rootsSyncedNonce,
     setSortOption,
     setAppRootFolder,
     setRootFolders,

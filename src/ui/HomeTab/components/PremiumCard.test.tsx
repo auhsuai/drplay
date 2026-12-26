@@ -473,6 +473,40 @@ describe("PremiumCard pin badge", () => {
   });
 });
 
+describe("PremiumCard keyboard card navigation setting", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    localStorage.clear();
+  });
+
+  it("ON: card is tabbable and Enter/click play", () => {
+    const onPlay = vi.fn();
+    render(<PremiumCard {...baseProps({ onPlay })} />);
+    const card = screen.getByRole("button");
+    expect(card.getAttribute("tabindex")).toBe("0");
+    fireEvent.keyDown(card, { key: "Enter" });
+    fireEvent.click(card);
+    expect(onPlay).toHaveBeenCalledTimes(2);
+  });
+
+  it("OFF: card leaves the tab order, ignores Enter/Space, still plays on click", () => {
+    localStorage.setItem("drplay_keyboard_card_navigation", "false");
+    const onPlay = vi.fn();
+    render(<PremiumCard {...baseProps({ onPlay })} />);
+    const card = screen.getByRole("button");
+    expect(card.getAttribute("tabindex")).toBe("-1");
+    expect(card.getAttribute("data-keyboard-card-nav")).toBe("off");
+    fireEvent.keyDown(card, { key: "Enter" });
+    fireEvent.keyDown(card, { key: " " });
+    expect(onPlay).not.toHaveBeenCalled();
+    fireEvent.click(card);
+    expect(onPlay).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("PremiumCard Telegram metadata guard", () => {
   beforeEach(() => {
     mockedFetch.mockReset();

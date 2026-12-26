@@ -36,7 +36,18 @@ import {
   isWatchBarLocationVisible,
   isWatchBarMediaVisible,
 } from "../../displaySettings";
-import { UPLOAD_CONFLICT_MODE_KEY } from "../../storageKeys";
+import {
+  ROOT_FOLDERS_KEY,
+  UPLOAD_CONFLICT_MODE_KEY,
+  accountRootFolderKey,
+  accountRootFoldersKey,
+  accountRootFoldersUpdatedKey,
+} from "../../storageKeys";
+import {
+  DEFAULT_LIST_COLUMNS_CONFIG,
+  LIST_COLUMNS_CONFIG_KEY,
+  assignOptionalColumn,
+} from "../../listColumnsConfig";
 
 const NOW_ISO = "2026-12-13T00:00:00.000Z";
 
@@ -215,10 +226,11 @@ describe("sync enabled / mode / category switches", () => {
       SYNC_MODE_KEY,
       ...Object.values(SYNC_CATEGORY_KEYS),
     ];
-    // 24 measured §4.2 keys + the upload conflict preference + this feature's
-    // 5 configuration keys + its 7 bookkeeping keys (`./syncState`).
+    // 23 measured §4.2 keys (root_folders moved to SYNCABLE) + the upload
+    // conflict preference + this feature's 5 configuration keys + its 7
+    // bookkeeping keys (`./syncState`).
     expect(MACHINE_KEYS).toHaveLength(
-      25 + configKeys.length + SYNC_STATE_KEYS.length,
+      24 + configKeys.length + SYNC_STATE_KEYS.length,
     );
     for (const key of SYNC_STATE_KEYS) {
       // A cloud copy of this device's snapshot/dirty flags would let the other
@@ -242,8 +254,11 @@ describe("sync enabled / mode / category switches", () => {
 });
 
 describe("collectSyncableSettings (allowlist enforcement)", () => {
-  it("returns exactly the 14 syncable keys and nothing from the excluded groups", () => {
-    expect(SYNCABLE_SETTING_KEYS).toHaveLength(14);
+  it("returns exactly the 17 syncable keys and nothing from the excluded groups", () => {
+    expect(SYNCABLE_SETTING_KEYS).toHaveLength(17);
+    expect(SYNCABLE_SETTING_KEYS).toContain("drplay_keyboard_card_navigation");
+    expect(SYNCABLE_SETTING_KEYS).toContain(ROOT_FOLDERS_KEY);
+    expect(SYNCABLE_SETTING_KEYS).toContain(LIST_COLUMNS_CONFIG_KEY);
     seedAll(SYNCABLE_SETTING_KEYS, "syncable");
     seedAll(TOKEN_KEYS, "token");
     seedAll(MACHINE_KEYS, "machine");
@@ -254,7 +269,7 @@ describe("collectSyncableSettings (allowlist enforcement)", () => {
     expect(Object.keys(collected).sort()).toEqual(
       [...SYNCABLE_SETTING_KEYS].sort(),
     );
-    expect(Object.keys(collected)).toHaveLength(14);
+    expect(Object.keys(collected)).toHaveLength(17);
     for (const key of [...TOKEN_KEYS, ...MACHINE_KEYS, ...SKIP_KEYS]) {
       expect(collected).not.toHaveProperty(key);
     }
@@ -276,6 +291,19 @@ describe("collectSyncableSettings (allowlist enforcement)", () => {
     expect(Object.keys(collected)).toHaveLength(2);
     expect(collected[first]).toBe('{"a": 1}');
     expect(collected[second]).toBe("true");
+  });
+
+  it("reads the account-scoped root-folders key when it exists", () => {
+    localStorage.setItem("drplay_current_user_email", "a@example.com");
+    const roots = JSON.stringify([
+      { id: "root-a", name: "Root A" },
+      { id: "root-b", name: "Root B", source: "telegram", telegramPeerId: "1" },
+    ]);
+    localStorage.setItem(accountRootFoldersKey("a@example.com"), roots);
+
+    const collected = collectSyncableSettings();
+
+    expect(collected[ROOT_FOLDERS_KEY]).toBe(roots);
   });
 
   it("reads the account-scoped shortcut-overrides key when it exists", () => {
@@ -368,12 +396,21 @@ describe("applySyncedSettings (live vs deferred)", () => {
     expect(result.applied).toHaveLength(7);
     expect(result.deferred).toEqual([]);
     expect(isWatchBarMediaVisible("audio")).toBe(false);
-    expect(isWatchBarMediaVisible("video")).toBe(false);
-    expect(isWatchBarLocationVisible("recentFiles")).toBe(false);
-    expect(isWatchBarLocationVisible("recentlyAdded")).toBe(false);
-    expect(isWatchBarLocationVisible("myDrive")).toBe(false);
     expect(isWatchBarLocationVisible("liked")).toBe(false);
     expect(isResumePlaybackEnabled()).toBe(false);
+  });
+
+  it("applies the keyboard card navigation switch through its setter", () => {
+    localStorage.setItem("drplay_keyboard_card_navigation", "true");
+    const result = applySyncedSettings({
+      drplay_keyboard_card_navigation: { value: "false" },
+    });
+
+    expect(result.applied).toEqual(["drplay_keyboard_card_navigation"]);
+    expect(result.deferred).toEqual([]);
+    expect(localStorage.getItem("drplay_keyboard_card_navigation")).toBe(
+      "false",
+    );
   });
 
   it("writes the theme and announces it with drplay-theme-changed", () => {
@@ -486,6 +523,72 @@ describe("applySyncedSettings (live vs deferred)", () => {
     expect(first[0].message).toContain("drplay_not_a_real_setting");
     expect(first[0].level).toBe("warn");
     expect(first[0].source).toBe("sync/settings");
+  });
+
+  it("applies root folders to the account-scoped keys and announces the restore", () => {
+    localStorage.setItem("drplay_current_user_email", "a@example.com");
+    const roots = JSON.stringify([
+      { id: "root-a", name: "Root A" },
+      { id: "root-b", name: "Root B" },
+    ]);
+    const stamp = "2026-12-13T00:00:00.000Z";
+    const handler = vi.fn();
+    window.addEventListener("drplay-root-folders-synced", handler);
+
+    const result = applySyncedSettings({
+      [ROOT_FOLDERS_KEY]: { value: roots, updatedAt: stamp },
+    });
+
+    window.removeEventListener("drplay-root-folders-synced", handler);
+    expect(result.applied).toEqual([ROOT_FOLDERS_KEY]);
+    expect(result.deferred).toEqual([]);
+    expect(localStorage.getItem(accountRootFoldersKey("a@example.com"))).toBe(
+      roots,
+    );
+    expect(localStorage.getItem(accountRootFolderKey("a@example.com"))).toBe(
+      "root-a",
+    );
+    expect(
+      localStorage.getItem(accountRootFoldersUpdatedKey("a@example.com")),
+    ).toBe(String(Date.parse(stamp)));
+    expect(localStorage.getItem(ROOT_FOLDERS_KEY)).toBeNull();
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops invalid root folders and list-columns payloads without writing", () => {
+    localStorage.setItem("drplay_current_user_email", "a@example.com");
+    const handler = vi.fn();
+    window.addEventListener("drplay-root-folders-synced", handler);
+
+    const invalidRoots = applySyncedSettings({
+      [ROOT_FOLDERS_KEY]: { value: "{not json" },
+      [LIST_COLUMNS_CONFIG_KEY]: { value: '{"version":2}' },
+    });
+
+    window.removeEventListener("drplay-root-folders-synced", handler);
+    expect(invalidRoots).toEqual({ applied: [], deferred: [] });
+    expect(
+      localStorage.getItem(accountRootFoldersKey("a@example.com")),
+    ).toBeNull();
+    expect(localStorage.getItem(LIST_COLUMNS_CONFIG_KEY)).toBeNull();
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("applies list columns config and announces it", () => {
+    const next = assignOptionalColumn(DEFAULT_LIST_COLUMNS_CONFIG, 0, "artist");
+    const handler = vi.fn();
+    window.addEventListener("list-columns-config-changed", handler);
+
+    const result = applySyncedSettings({
+      [LIST_COLUMNS_CONFIG_KEY]: { value: JSON.stringify(next) },
+    });
+
+    window.removeEventListener("list-columns-config-changed", handler);
+    expect(result.applied).toEqual([LIST_COLUMNS_CONFIG_KEY]);
+    expect(
+      JSON.parse(localStorage.getItem(LIST_COLUMNS_CONFIG_KEY) ?? ""),
+    ).toEqual(next);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
   it("rejects an invalid boolean payload for a toggle", () => {

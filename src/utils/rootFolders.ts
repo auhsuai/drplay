@@ -32,6 +32,13 @@ export type RootFolder = {
 // rootFolderQuota.ts).
 export const MAX_ROOT_FOLDERS = 20;
 
+/**
+ * Fired when cloud sync restored the root-folder list from the settings
+ * document. useDriveInit listens so the running app re-reads the restored
+ * roots without a relaunch.
+ */
+export const ROOT_FOLDERS_SYNCED_EVENT = "drplay-root-folders-synced";
+
 const ROOT_SOURCES: readonly RootSource[] = ["google", "telegram", "shared"];
 
 function isRootSource(value: unknown): value is RootSource {

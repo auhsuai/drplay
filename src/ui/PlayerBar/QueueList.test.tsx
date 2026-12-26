@@ -142,3 +142,37 @@ describe("QueueList focus ring theo modality (Slice B)", () => {
     expect(rowAt(0).className).toContain("ring-2");
   });
 });
+
+describe("QueueList keyboard card navigation setting", () => {
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("OFF: grid leaves the tab order, ignores arrow/Enter keys, and skips its focus ring; clicks still activate rows", () => {
+    localStorage.setItem("drplay_keyboard_card_navigation", "false");
+    const { props } = renderQueue();
+    const grid = screen.getByRole("grid");
+    expect(grid.getAttribute("tabindex")).toBe("-1");
+    expect(grid.getAttribute("data-keyboard-card-nav")).toBe("off");
+
+    fireEvent.focus(grid);
+    expect(grid.getAttribute("aria-activedescendant")).toBeNull();
+    expect(rowAt(0).className).not.toContain("ring-2");
+
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    fireEvent.keyDown(grid, { key: " " });
+    expect(props.onSelectTrack).not.toHaveBeenCalled();
+    expect(props.onOpenFolder).not.toHaveBeenCalled();
+  });
+
+  it("ON: grid stays tabbable and Enter activates the active row", () => {
+    const { props } = renderQueue();
+    const grid = screen.getByRole("grid");
+    expect(grid.getAttribute("tabindex")).toBe("0");
+    fireEvent.focus(grid);
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "Enter" });
+    expect(props.onSelectTrack).toHaveBeenCalledTimes(1);
+  });
+});

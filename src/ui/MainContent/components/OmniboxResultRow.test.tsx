@@ -81,6 +81,28 @@ describe("OmniboxResultRow", () => {
     expect(onActivate).not.toHaveBeenCalled();
   });
 
+  it("OFF setting: row leaves the tab order, ignores Enter/Space, still activates on click", () => {
+    localStorage.setItem("drplay_keyboard_card_navigation", "false");
+    const onActivate = vi.fn();
+    render(
+      <OmniboxResultRow
+        target={fileTarget}
+        errorCode={null}
+        onActivate={onActivate}
+        onAddToRoot={vi.fn()}
+      />,
+    );
+    const row = screen.getByRole("button", { name: "Direct Song.mp3" });
+    expect(row.getAttribute("tabindex")).toBe("-1");
+    expect(row.getAttribute("data-keyboard-card-nav")).toBe("off");
+    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.keyDown(row, { key: " " });
+    expect(onActivate).not.toHaveBeenCalled();
+    fireEvent.click(row);
+    expect(onActivate).toHaveBeenCalledTimes(1);
+    localStorage.clear();
+  });
+
   it("renders error rows as non-actionable alerts with no play button", () => {
     const onActivate = vi.fn();
     const onAddToRoot = vi.fn();

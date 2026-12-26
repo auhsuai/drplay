@@ -1,6 +1,7 @@
 import {
   FolderOpen,
   Globe,
+  Keyboard,
   Moon,
   MonitorDown,
   Eraser,
@@ -34,6 +35,8 @@ import type { ThemeType } from "../../hooks/useTheme";
 import { useState } from "react";
 import { useResumePlaybackEnabled } from "../../hooks/useDisplaySettings";
 import { setResumePlaybackEnabled } from "../../utils/displaySettings";
+import { useKeyboardCardActivationEnabled } from "../../hooks/useKeyboardCardActivation";
+import { setKeyboardCardNavigationEnabled } from "../../utils/keyboardCardNavigationSetting";
 import {
   isMetadataFetchEnabled,
   setMetadataFetchEnabled,
@@ -116,6 +119,7 @@ export function SettingsTab({
   // Same contract for the resume preference: storage is the source of truth,
   // the hook follows writes from this or any other window.
   const resumePlaybackEnabled = useResumePlaybackEnabled();
+  const keyboardCardNavigationEnabled = useKeyboardCardActivationEnabled();
 
   return (
     <main className="flex-1 bg-white dark:bg-[#121212] overflow-y-auto px-8 py-10 relative transition-colors duration-300">
@@ -333,6 +337,41 @@ export function SettingsTab({
                   checked={minimizeToTray}
                   onChange={(e) => {
                     setMinimizeToTray(e.target.checked);
+                  }}
+                  className="sr-only peer"
+                />
+                <div className={SWITCH_TRACK_CLASS}></div>
+              </label>
+            </div>
+
+            {/* Keyboard navigation on cards/lists */}
+            <div className={SETTINGS_ROW_CLASS}>
+              <div className="flex items-center gap-4">
+                <div className="w-12 h-12 rounded-xl bg-brand-primary/10 flex items-center justify-center shrink-0">
+                  <Keyboard className="w-6 h-6 text-brand-text" />
+                </div>
+                <div>
+                  <p className="text-base font-semibold text-gray-900 dark:text-gray-100">
+                    {t("settings.keyboard_card_navigation")}
+                  </p>
+                  <p
+                    id="keyboard-card-navigation-desc"
+                    className="text-xs text-gray-500 dark:text-gray-400 mt-0.5"
+                  >
+                    {t("settings.keyboard_card_navigation_desc")}
+                  </p>
+                </div>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <span className="sr-only">
+                  {t("settings.keyboard_card_navigation")}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={keyboardCardNavigationEnabled}
+                  aria-describedby="keyboard-card-navigation-desc"
+                  onChange={(e) => {
+                    setKeyboardCardNavigationEnabled(e.target.checked);
                   }}
                   className="sr-only peer"
                 />
