@@ -21,7 +21,15 @@ import {
   telegramTopicFolderId,
   telegramTopicTitle,
 } from "../utils/telegramTrackMapping";
-import { isHhpandaSyntheticId } from "../utils/hhpandaRoot";
+import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
+import {
+  HHPANDA_ROOT_ID,
+  HHPANDA_ROOT_NAME,
+  hhpandaShowFolderId,
+  isHhpandaSyntheticId,
+  parseHhpandaEpisodeId,
+  parseHhpandaShowFolderId,
+} from "../utils/hhpandaRoot";
 
 function positiveTopicId(value: unknown): number | null {
   return typeof value === "number" &&
@@ -65,6 +73,25 @@ async function readTelegramTopicTitle(
   if (table === undefined) return telegramTopicTitle(topicId, null);
   const row = await table.get([accountId, peerId, topicId]);
   return telegramTopicTitle(topicId, row?.title);
+}
+
+interface HhpandaLocateTables {
+  hhpandaShows?: {
+    get: (
+      key: [string, string],
+    ) => Promise<{ title?: string | null | undefined } | undefined>;
+  };
+}
+
+async function readHhpandaShowTitle(
+  accountId: string,
+  slug: string,
+): Promise<string | null> {
+  const table = (db as unknown as HhpandaLocateTables).hhpandaShows;
+  if (table === undefined) return null;
+  const row = await table.get([accountId, slug]);
+  const title = typeof row?.title === "string" ? row.title.trim() : "";
+  return title === "" ? null : title;
 }
 
 const HISTORY_LIMIT = 20;
@@ -133,9 +160,6 @@ export function useLocateFile(
       if (fileId.startsWith(DRIVE_ID_PREFIX)) {
         fileId = fileId.replace(DRIVE_ID_PREFIX, "");
       }
-      // HHPanda ids are synthetic: never send them to Drive from locate.
-      if (isHhpandaSyntheticId(fileId)) return;
-
       const clearHighlightTimer = () => {
         if (highlightTimerRef.current !== null) {
           clearTimeout(highlightTimerRef.current);
@@ -150,6 +174,90 @@ export function useLocateFile(
           setHighlightedFileId(null);
         }, HIGHLIGHT_DURATION_MS);
       };
+
+      // HHPanda ids are synthetic: never send them to Drive from locate.
+      // They resolve inside the virtual HHPanda tree instead.
+      if (isHhpandaSyntheticId(fileId)) {
+        if (!isHhpandaGateEnabled()) return;
+        const episode = parseHhpandaEpisodeId(fileId);
+        if (episode !== null) {
+          const showFolderId = hhpandaShowFolderId(episode.slug);
+          let showTitle =
+            typeof detail.parentName === "string" &&
+            detail.parentName.trim() !== ""
+              ? detail.parentName.trim()
+              : null;
+          if (showTitle === null) {
+            try {
+              showTitle = await readHhpandaShowTitle(
+                getActiveAccountId(),
+                episode.slug,
+              );
+            } catch (e: unknown) {
+              void captureError({
+                level: "warn",
+                source: "useLocateFile",
+                message: `HHPanda show title lookup failed: ${
+                  e instanceof Error ? e.name : typeof e
+                }`,
+              });
+            }
+          }
+          if (!stillMounted()) return;
+          if (currentFolderId !== showFolderId) {
+            const { rootFolders } = useDriveStore.getState();
+            const rootName =
+              rootFolders.find(
+                (entry) =>
+                  entry.id === HHPANDA_ROOT_ID || entry.source === "hhpanda",
+              )?.name ?? HHPANDA_ROOT_NAME;
+            setFolderHistory(
+              rootFolders.length > 1
+                ? [
+                    { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+                    { id: HHPANDA_ROOT_ID, name: rootName },
+                  ]
+                : [{ id: HHPANDA_ROOT_ID, name: rootName }],
+            );
+            setCurrentFolderId(showFolderId);
+            setCurrentFolderName(showTitle ?? episode.slug);
+          }
+          setActiveTab(MY_DRIVE_TAB);
+          setHighlightedFileId({
+            id: fileId,
+            ts: Date.now(),
+            folderId: showFolderId,
+          });
+          scheduleHighlightClear();
+          return;
+        }
+        if (parseHhpandaShowFolderId(fileId) !== null) {
+          if (currentFolderId !== HHPANDA_ROOT_ID) {
+            const { rootFolders } = useDriveStore.getState();
+            const rootName =
+              rootFolders.find(
+                (entry) =>
+                  entry.id === HHPANDA_ROOT_ID || entry.source === "hhpanda",
+              )?.name ?? HHPANDA_ROOT_NAME;
+            setFolderHistory(
+              rootFolders.length > 1
+                ? [{ id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME }]
+                : [],
+            );
+            setCurrentFolderId(HHPANDA_ROOT_ID);
+            setCurrentFolderName(rootName);
+          }
+          setActiveTab(MY_DRIVE_TAB);
+          setHighlightedFileId({
+            id: fileId,
+            ts: Date.now(),
+            folderId: HHPANDA_ROOT_ID,
+          });
+          scheduleHighlightClear();
+          return;
+        }
+        return;
+      }
 
       const telegramTarget = parseTelegramTrackId(fileId);
       if (telegramTarget !== null) {
