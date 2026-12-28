@@ -204,6 +204,32 @@ describe("hhpandaMenuQualityForPlayback", () => {
 });
 
 describe("buildHhpandaMenuSnapshot", () => {
+  it("returns null for SieuTamPhim tracks even with leftover hhpanda metadata", () => {
+    const stpTrack: Track = {
+      id: "stp:show-a:1",
+      title: "Tập 1",
+      artist: "",
+      streamUrl: "",
+      source: "sieutamphim",
+      stp: {
+        slug: "show-a",
+        ep: "1",
+        servers: ["hx"],
+        hasHx: true,
+        hasKp: false,
+      },
+      hhpanda: makeHhpandaTrack().hhpanda,
+    };
+    expect(
+      buildHhpandaMenuSnapshot({
+        track: stpTrack,
+        gateEnabled: true,
+        playback: null,
+        busy: false,
+      }),
+    ).toBeNull();
+  });
+
   it("returns null for non-HHPanda tracks or when the gate is off", () => {
     const driveTrack: Track = {
       id: "drive-1",

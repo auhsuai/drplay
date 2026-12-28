@@ -11,6 +11,7 @@ import {
 } from "../../../utils/hhpandaPlaybackSwitch";
 import { getHhpandaPreference } from "../../../utils/hhpandaPreferences";
 import { isHhpandaTrack } from "../../../utils/hhpandaRoot";
+import { isStpTrack } from "../../../utils/sieutamphimRoot";
 import { MENU_IDS, MENU_PREFIXES } from "../constants";
 import { menuItem } from "../entries";
 import type { VideoMenuSnapshot } from "../snapshot";
@@ -36,7 +37,14 @@ export function buildHhpandaMenuSnapshot(
   input: HhpandaMenuSnapshotInput,
 ): HhpandaMenuSnapshot | null {
   const { track, gateEnabled, playback, busy } = input;
-  if (!gateEnabled || track === null || !isHhpandaTrack(track)) return null;
+  if (
+    !gateEnabled ||
+    track === null ||
+    isStpTrack(track) ||
+    !isHhpandaTrack(track)
+  ) {
+    return null;
+  }
   const rawSources = track.hhpanda?.sources ?? [];
   const available = new Set<HhpandaAudioSource>();
   for (const source of rawSources) {

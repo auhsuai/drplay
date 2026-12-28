@@ -18,6 +18,14 @@ import {
   VIRTUAL_ROOT_NAME,
 } from "../utils/driveConstants";
 import { useHhpandaRootSync } from "./useHhpandaRootSync";
+import {
+  __resetStpPlaybackForTests,
+  getCurrentStpPlayback,
+  resolveStpPlaybackSource,
+} from "../utils/sieutamphimPlayback";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 
 const DRIVE_ROOT = { id: "root-A", name: "Root A" };
 
@@ -33,6 +41,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  invokeMock.mockReset();
+  __resetStpPlaybackForTests();
   localStorage.clear();
   useDriveStore.setState({
     rootFolders: [],
@@ -212,6 +222,82 @@ describe("useHhpandaRootSync shared gate for sieutamphim", () => {
       const state = usePlayerStore.getState();
       expect(state.originalQueue.map((t) => t.id)).toEqual(["drive-1"]);
       expect(state.playbackQueue.map((t) => t.id)).toEqual(["drive-1"]);
+    });
+    window.removeEventListener(PLAYER_STOP_EVENT, stopSpy);
+    view.unmount();
+  });
+
+  it("releases the live stp relay session and filters queues when the gate turns off mid-episode", async () => {
+    const streamUrl =
+      "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4";
+    invokeMock.mockResolvedValue({
+      url: streamUrl,
+      engine: "hx",
+      server: "hx",
+      quality: "1080",
+    });
+    const stpTrack: Track = {
+      id: "stp:show-a:1",
+      title: "Tập 1",
+      artist: "",
+      streamUrl: "",
+      source: "sieutamphim",
+      stp: {
+        slug: "show-a",
+        ep: "1",
+        servers: ["hx"],
+        hasHx: true,
+        hasKp: false,
+      },
+    };
+    const hhpandaTrack: Track = {
+      id: "hhpanda:show-a:tap-1",
+      title: "Tập 1",
+      artist: "",
+      streamUrl: "",
+      source: "hhpanda",
+    };
+    const driveTrack: Track = {
+      id: "drive-1",
+      title: "Song",
+      artist: "",
+      streamUrl: "",
+    };
+    setHhpandaGateEnabled(true);
+    await resolveStpPlaybackSource(stpTrack);
+    expect(getCurrentStpPlayback()?.url).toBe(streamUrl);
+
+    const stopSpy = vi.fn();
+    window.addEventListener(PLAYER_STOP_EVENT, stopSpy);
+    useDriveStore.setState({
+      rootFolders: [DRIVE_ROOT],
+      appRootFolder: "root-A",
+      currentFolderId: "root-A",
+      currentFolderName: "Root A",
+    });
+    const view = renderHook(() => {
+      useHhpandaRootSync(true);
+    });
+    usePlayerStore.setState({
+      currentTrack: stpTrack,
+      originalQueue: [driveTrack, stpTrack, hhpandaTrack],
+      playbackQueue: [stpTrack, driveTrack, hhpandaTrack],
+    });
+    act(() => {
+      setHhpandaGateEnabled(false);
+    });
+    await waitFor(() => {
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+      expect(getCurrentStpPlayback()).toBeNull();
+      expect(usePlayerStore.getState().originalQueue.map((t) => t.id)).toEqual([
+        "drive-1",
+      ]);
+      expect(usePlayerStore.getState().playbackQueue.map((t) => t.id)).toEqual([
+        "drive-1",
+      ]);
+    });
+    expect(invokeMock).toHaveBeenCalledWith("sieutamphim_close_stream", {
+      url: streamUrl,
     });
     window.removeEventListener(PLAYER_STOP_EVENT, stopSpy);
     view.unmount();

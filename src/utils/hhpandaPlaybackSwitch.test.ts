@@ -138,6 +138,39 @@ afterEach(() => {
 });
 
 describe("switchHhpandaPlayback", () => {
+  it("ignores SieuTamPhim tracks even though the shared predicate includes them", async () => {
+    const stpTrack: Track = {
+      id: "stp:show-a:1",
+      title: "Tập 1",
+      artist: "",
+      streamUrl: STREAM_B,
+      source: "sieutamphim",
+      stp: {
+        slug: "show-a",
+        ep: "1",
+        servers: ["hx"],
+        hasHx: true,
+        hasKp: false,
+      },
+    };
+    usePlayerStore.setState({
+      currentTrack: stpTrack,
+      isPlaying: true,
+      playbackQueue: [stpTrack],
+      originalQueue: [stpTrack],
+    });
+    mocks.getCurrentHhpandaPlayback.mockReturnValue(null);
+    mocks.switchHhpandaSource.mockResolvedValue(
+      makePlayback({ trackId: stpTrack.id, url: STREAM_A }),
+    );
+
+    const result = await switchHhpandaPlayback(stpTrack, { quality: "4k" });
+
+    expect(result).toBeNull();
+    expect(mocks.switchHhpandaSource).not.toHaveBeenCalled();
+    expect(mocks.reloadTrack).not.toHaveBeenCalled();
+  });
+
   it("switches while playing: updates streamUrl + queues, reloads at time-pos, keeps playing", async () => {
     const next = makePlayback({
       postId: "202",

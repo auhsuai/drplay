@@ -16,6 +16,7 @@ import {
 import { setHhpandaPreference } from "./hhpandaPreferences";
 import { isHhpandaTrack } from "./hhpandaRoot";
 import { showErrorToast } from "./simpleToast";
+import { isStpTrack } from "./sieutamphimRoot";
 
 export type HhpandaMenuQuality = "1080" | "4k";
 
@@ -114,7 +115,9 @@ export async function switchHhpandaPlayback(
   track: Track,
   target: { sv?: HhpandaAudioSource; quality?: HhpandaMenuQuality },
 ): Promise<HhpandaPlaybackSource | null> {
-  if (!isHhpandaGateEnabled() || !isHhpandaTrack(track)) return null;
+  if (!isHhpandaGateEnabled() || isStpTrack(track) || !isHhpandaTrack(track)) {
+    return null;
+  }
   if (switchInFlight) return null;
   if (usePlayerStore.getState().currentTrack?.id !== track.id) return null;
 
