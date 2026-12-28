@@ -6,10 +6,12 @@ export const HHPANDA_LIST_SHOWS_COMMAND = "hhpanda_list_shows";
 export const HHPANDA_FETCH_UPDATES_COMMAND = "hhpanda_fetch_updates";
 export const HHPANDA_FETCH_SHOW_COMMAND = "hhpanda_fetch_show";
 export const HHPANDA_SEARCH_SHOWS_COMMAND = "hhpanda_search_shows";
+export const HHPANDA_CACHE_COVER_COMMAND = "hhpanda_cache_cover";
 export const HHPANDA_LIST_SHOWS_TIMEOUT_MS = 45_000;
 export const HHPANDA_FETCH_UPDATES_TIMEOUT_MS = 45_000;
 export const HHPANDA_FETCH_SHOW_TIMEOUT_MS = 25_000;
 export const HHPANDA_SEARCH_SHOWS_TIMEOUT_MS = 15_000;
+export const HHPANDA_CACHE_COVER_TIMEOUT_MS = 30_000;
 
 const LOG_SOURCE = "hhpanda";
 const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
@@ -23,6 +25,8 @@ export type HhpandaShowSummary = {
   thumbnail?: string | undefined;
   enName?: string | undefined;
   modified?: string | undefined;
+  /** Local permanent cover path from hhpanda_cache_cover (client-side only). */
+  coverPath?: string | undefined;
 };
 
 export type HhpandaEpisode = {
@@ -38,6 +42,7 @@ export type HhpandaShowDetail = {
   title: string;
   url: string;
   postId?: string | undefined;
+  thumbnail?: string | undefined;
   episodes: HhpandaEpisode[];
 };
 
@@ -176,11 +181,13 @@ function normalizeDetail(raw: unknown): HhpandaShowDetail | null {
     episodes.push(episode);
   }
   const postId = nonEmptyString(raw.postId);
+  const thumbnail = nonEmptyString(raw.thumbnail);
   return {
     slug,
     title,
     url,
     ...(postId !== undefined ? { postId } : {}),
+    ...(thumbnail !== undefined ? { thumbnail } : {}),
     episodes,
   };
 }
@@ -215,7 +222,12 @@ async function invokeWithTimeout<T>(
 }
 
 async function runCommand<T>(
-  label: "list-shows" | "fetch-updates" | "fetch-show" | "search-shows",
+  label:
+    | "list-shows"
+    | "fetch-updates"
+    | "fetch-show"
+    | "search-shows"
+    | "cache-cover",
   command: string,
   args: Record<string, unknown> | undefined,
   timeoutMs: number,
@@ -275,6 +287,20 @@ export function hhpandaFetchShow(
     { slugOrUrl },
     HHPANDA_FETCH_SHOW_TIMEOUT_MS,
     normalizeDetail,
+  );
+}
+
+function normalizeCoverPath(raw: unknown): string | null {
+  return nonEmptyString(raw) ?? null;
+}
+
+export function hhpandaCacheCover(slug: string, url: string): Promise<string> {
+  return runCommand(
+    "cache-cover",
+    HHPANDA_CACHE_COVER_COMMAND,
+    { slug, url },
+    HHPANDA_CACHE_COVER_TIMEOUT_MS,
+    normalizeCoverPath,
   );
 }
 

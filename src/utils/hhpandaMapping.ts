@@ -1,5 +1,6 @@
 import type { HhpandaEpisodeRow, HhpandaShowRow } from "../db/db";
 import type { DriveItem } from "../types";
+import { buildHhpandaCoverUrl } from "./hhpandaCovers";
 import {
   HHPANDA_CAPABILITIES,
   HHPANDA_ROOT_ID,
@@ -134,6 +135,8 @@ export function hhpandaShowToDriveItem(
   row: HhpandaShowRow,
   newEpisodeCount = 0,
 ): DriveItem {
+  const coverUrl =
+    row.coverPath !== undefined ? buildHhpandaCoverUrl(row.coverPath) : null;
   return {
     id: hhpandaShowFolderId(row.slug),
     title: row.title,
@@ -141,6 +144,7 @@ export function hhpandaShowToDriveItem(
     sourceKind: "hhpanda",
     parentId: HHPANDA_ROOT_ID,
     ...(row.modified !== undefined ? { modifiedTime: row.modified } : {}),
+    ...(coverUrl !== null ? { coverUrl } : {}),
     capabilities: { ...HHPANDA_CAPABILITIES },
     ...(newEpisodeCount > 0 ? { hhpandaNewCount: newEpisodeCount } : {}),
   };

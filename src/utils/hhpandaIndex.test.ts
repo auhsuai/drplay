@@ -7,6 +7,7 @@ import { DB_NAME } from "../db/dbTestUtils";
 import type { HhpandaShowDetail, HhpandaShowSummary } from "./hhpandaApi";
 import {
   HHPANDA_SHOWS_SCOPE,
+  applyHhpandaShowUpdate,
   getHhpandaShow,
   getHhpandaSyncState,
   hhpandaShowScope,
@@ -14,6 +15,7 @@ import {
   listHhpandaShows,
   saveHhpandaShow,
   saveHhpandaShows,
+  updateHhpandaShowCoverPath,
   upsertHhpandaShowSummary,
 } from "./hhpandaIndex";
 
@@ -208,5 +210,89 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
     expect(
       await getHhpandaSyncState(ACCOUNT_A, hhpandaShowScope("x")),
     ).not.toBeNull();
+  });
+
+  it("keeps the permanent coverPath across refreshes, upserts and detail saves", async () => {
+    const coverPath = "C:\\data\\hhpanda-covers\\x.jpg";
+    await db.hhpandaShows.put({
+      accountId: ACCOUNT_A,
+      slug: "x",
+      title: "Old",
+      url: "https://hhpanda.st/x",
+      thumbnail: "https://hhpanda.st/old.jpg",
+      coverPath,
+      updatedAt: 1,
+    });
+
+    await saveHhpandaShows(ACCOUNT_A, [
+      summary("x", {
+        title: "Fresh",
+        thumbnail: "https://hhpanda.st/new.jpg",
+      }),
+    ]);
+    expect(await getHhpandaShow(ACCOUNT_A, "x")).toMatchObject({
+      title: "Fresh",
+      coverPath,
+    });
+
+    await saveHhpandaShow(ACCOUNT_A, detail("x"));
+    expect((await getHhpandaShow(ACCOUNT_A, "x"))?.coverPath).toBe(coverPath);
+
+    await upsertHhpandaShowSummary(
+      ACCOUNT_A,
+      summary("x", { title: "Search title" }),
+    );
+    expect((await getHhpandaShow(ACCOUNT_A, "x"))?.coverPath).toBe(coverPath);
+
+    const updated = await applyHhpandaShowUpdate(
+      ACCOUNT_A,
+      summary("x", { title: "Updated" }),
+      { ...detail("x"), thumbnail: "https://hhpanda.st/detail.jpg" },
+    );
+    expect(updated.newEpisodes).toBeGreaterThanOrEqual(0);
+    expect(await getHhpandaShow(ACCOUNT_A, "x")).toMatchObject({
+      title: "Updated",
+      coverPath,
+    });
+  });
+
+  it("updates coverPath only for existing rows and backfills thumbnails from show detail", async () => {
+    await updateHhpandaShowCoverPath(
+      ACCOUNT_A,
+      "khong-ton-tai",
+      "C:\\data\\missing.jpg",
+    );
+    expect(await getHhpandaShow(ACCOUNT_A, "khong-ton-tai")).toBeNull();
+
+    await saveHhpandaShows(ACCOUNT_A, [summary("x", { title: "Old list" })]);
+    await updateHhpandaShowCoverPath(
+      ACCOUNT_A,
+      "x",
+      "C:\\data\\hhpanda-covers\\x.jpg",
+    );
+    expect((await getHhpandaShow(ACCOUNT_A, "x"))?.coverPath).toBe(
+      "C:\\data\\hhpanda-covers\\x.jpg",
+    );
+
+    // A show cached by an old list (no thumbnail) gets it from fetch_show.
+    await saveHhpandaShows(ACCOUNT_A, [summary("y", { title: "Y" })]);
+    expect((await getHhpandaShow(ACCOUNT_A, "y"))?.thumbnail).toBeUndefined();
+    await saveHhpandaShow(ACCOUNT_A, {
+      ...detail("y"),
+      thumbnail: "https://hhpanda.st/wp-content/uploads/y.jpg",
+    });
+    expect((await getHhpandaShow(ACCOUNT_A, "y"))?.thumbnail).toBe(
+      "https://hhpanda.st/wp-content/uploads/y.jpg",
+    );
+
+    // applyHhpandaShowUpdate also backfills from the fetched detail page.
+    await saveHhpandaShows(ACCOUNT_A, [summary("z", { title: "Z" })]);
+    await applyHhpandaShowUpdate(ACCOUNT_A, summary("z", { title: "Z" }), {
+      ...detail("z"),
+      thumbnail: "https://hhpanda.st/wp-content/uploads/z.jpg",
+    });
+    expect((await getHhpandaShow(ACCOUNT_A, "z"))?.thumbnail).toBe(
+      "https://hhpanda.st/wp-content/uploads/z.jpg",
+    );
   });
 });

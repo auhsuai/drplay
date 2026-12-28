@@ -49,6 +49,7 @@ function toSummary(row: HhpandaShowRow): HhpandaShowSummary {
     ...(row.thumbnail !== undefined ? { thumbnail: row.thumbnail } : {}),
     ...(row.enName !== undefined ? { enName: row.enName } : {}),
     ...(row.modified !== undefined ? { modified: row.modified } : {}),
+    ...(row.coverPath !== undefined ? { coverPath: row.coverPath } : {}),
   };
 }
 

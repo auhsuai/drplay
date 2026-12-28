@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { captureError } from "./errorLog";
 import { setHhpandaGateEnabled } from "./hhpandaGate";
 import {
+  HHPANDA_CACHE_COVER_COMMAND,
   HHPANDA_FETCH_SHOW_COMMAND,
   HHPANDA_FETCH_SHOW_TIMEOUT_MS,
   HHPANDA_FETCH_UPDATES_COMMAND,
@@ -12,6 +13,7 @@ import {
   HHPANDA_SEARCH_SHOWS_COMMAND,
   HHPANDA_SEARCH_SHOWS_TIMEOUT_MS,
   HhpandaApiError,
+  hhpandaCacheCover,
   hhpandaFetchShow,
   hhpandaFetchUpdates,
   hhpandaListShows,
@@ -267,5 +269,49 @@ describe("hhpandaApi", () => {
     await vi.advanceTimersByTimeAsync(1);
     const error = await promise;
     expect((error as HhpandaApiError).kind).toBe("timeout");
+  });
+
+  it("caches covers through hhpanda_cache_cover behind the gate", async () => {
+    const url = "https://hhpanda.st/wp-content/uploads/x.jpg";
+    await expect(hhpandaCacheCover("tien-nghich", url)).rejects.toMatchObject({
+      kind: "gate_disabled",
+    });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue("C:\\covers\\tien-nghich.jpg");
+    await expect(hhpandaCacheCover("tien-nghich", url)).resolves.toBe(
+      "C:\\covers\\tien-nghich.jpg",
+    );
+    expect(mockedInvoke).toHaveBeenCalledWith(HHPANDA_CACHE_COVER_COMMAND, {
+      slug: "tien-nghich",
+      url,
+    });
+
+    mockedInvoke.mockResolvedValue("   ");
+    await expect(hhpandaCacheCover("tien-nghich", url)).rejects.toMatchObject({
+      kind: "parse",
+    });
+    expect(mockedCaptureError).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        source: "hhpanda",
+        message: "hhpanda-cache-cover-failed:parse",
+      }),
+    );
+  });
+
+  it("normalizes the thumbnail returned by hhpanda_fetch_show", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue({
+      slug: "tien-nghich",
+      title: "Tiên Nghịch",
+      url: "https://hhpanda.st/tien-nghich",
+      thumbnail: "https://hhpanda.st/wp-content/uploads/x.jpg",
+      episodes: [],
+    });
+    const detail = await hhpandaFetchShow("tien-nghich");
+    expect(detail.thumbnail).toBe(
+      "https://hhpanda.st/wp-content/uploads/x.jpg",
+    );
   });
 });

@@ -5,6 +5,7 @@
 //! Streaming relay, Dexie persistence and UI live in later slices.
 
 mod client;
+pub(crate) mod cover;
 mod crypto;
 mod error;
 mod parse;
@@ -14,6 +15,8 @@ mod types;
 #[cfg(test)]
 mod tests;
 
+pub use cover::init_hhpanda_covers_root;
+pub(crate) use cover::read_hhpanda_cover;
 pub use types::{
     HhpandaEpisode, HhpandaPart, HhpandaResolveResult, HhpandaShowDetail, HhpandaShowSummary,
     HhpandaUpdatesPage,
@@ -81,6 +84,23 @@ pub async fn hhpanda_fetch_show(slug_or_url: String) -> Result<HhpandaShowDetail
             &error,
         )
     })
+}
+
+#[tauri::command]
+pub async fn hhpanda_cache_cover(
+    app: tauri::AppHandle,
+    slug: String,
+    url: String,
+) -> Result<String, String> {
+    cover::cache_cover_command(&app, &slug, &url)
+        .await
+        .map_err(|error| {
+            command_error(
+                "cache_cover",
+                &format!("slug={:?}", short_context(&slug)),
+                &error,
+            )
+        })
 }
 
 #[tauri::command]

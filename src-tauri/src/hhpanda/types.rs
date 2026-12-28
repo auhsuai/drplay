@@ -49,6 +49,8 @@ pub struct HhpandaShowDetail {
     pub url: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub post_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
     pub episodes: Vec<HhpandaEpisode>,
 }
 

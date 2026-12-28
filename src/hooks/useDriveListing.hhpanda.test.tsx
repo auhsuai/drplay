@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import "fake-indexeddb/auto";
 import Dexie from "dexie";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
 import { db, type HhpandaEpisodeRow, type HhpandaShowRow } from "../db/db";
 import { useDriveListing } from "./useDriveListing";
 import { useDriveStore } from "../store/driveStore";
@@ -15,8 +16,13 @@ import {
   hhpandaShowFolderId,
   HHPANDA_ROOT_ID,
 } from "../utils/hhpandaRoot";
+import { buildHhpandaCoverUrl } from "../utils/hhpandaCovers";
 import { classifyMediaKind } from "../utils/mediaKind";
 
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
+
+const mockedInvoke = vi.mocked(invoke);
 const DB_NAME = "DrPlayDriveDB";
 const ACCOUNT = "me@example.com";
 
@@ -76,6 +82,7 @@ function renderListing(id: string, sort = "name") {
 }
 
 beforeEach(async () => {
+  vi.clearAllMocks();
   await Dexie.delete(DB_NAME);
   localStorage.clear();
   act(() => {
@@ -368,6 +375,63 @@ describe("useDriveListing hhpanda virtual root", () => {
       expect(view.result.current.isListingPending).toBe(false);
     });
     expect(view.result.current.items).toEqual([]);
+    view.unmount();
+  });
+
+  it("shows local covers from coverPath and downloads missing covers on the root listing", async () => {
+    act(() => {
+      setHhpandaGateEnabled(true);
+    });
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          { id: "root-A", name: "Root A" },
+          buildHhpandaRootFolder(),
+        ],
+      });
+    });
+    const cachedPath = "C:\\data\\hhpanda-covers\\dau-pha.jpg";
+    const freshPath = "C:\\data\\hhpanda-covers\\tien-nghich.jpg";
+    await db.hhpandaShows.bulkPut([
+      showRow("dau-pha", {
+        title: "Dau Pha",
+        thumbnail: "https://hhpanda.st/wp-content/uploads/dau-pha.jpg",
+        coverPath: cachedPath,
+      }),
+      showRow("tien-nghich", {
+        title: "Tien Nghich",
+        thumbnail: "https://hhpanda.st/wp-content/uploads/tien-nghich.jpg",
+      }),
+    ]);
+    await seedSync(ACCOUNT, "shows");
+    mockedInvoke.mockResolvedValue(freshPath);
+
+    const view = renderListing(HHPANDA_ROOT_ID);
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    await waitFor(() => {
+      const items = view.result.current.items;
+      expect(
+        items.find((item) => item.id === hhpandaShowFolderId("dau-pha"))
+          ?.coverUrl,
+      ).toBe(buildHhpandaCoverUrl(cachedPath));
+      expect(
+        items.find((item) => item.id === hhpandaShowFolderId("tien-nghich"))
+          ?.coverUrl,
+      ).toBe(buildHhpandaCoverUrl(freshPath));
+    });
+    expect(mockedInvoke).toHaveBeenCalledWith("hhpanda_cache_cover", {
+      slug: "tien-nghich",
+      url: "https://hhpanda.st/wp-content/uploads/tien-nghich.jpg",
+    });
+    // Already-cached shows never re-invoke the command.
+    expect(
+      mockedInvoke.mock.calls.filter(
+        (call) =>
+          (call[1] as { slug?: string } | undefined)?.slug === "dau-pha",
+      ),
+    ).toHaveLength(0);
     view.unmount();
   });
 });

@@ -35,9 +35,9 @@ pub(crate) const PLAYBACK_API_URL: &str = "https://streamfree.vip/embed/api/play
 const LIVE_SEARCH_ACTION: &str = "dox_ajax_live_search";
 const PLAYER_ACTION: &str = "dox_ajax_player";
 const WP_REST_PER_PAGE: &str = "30";
-const WP_REST_FIELDS: &str = "id,link,title,modified";
+const WP_REST_FIELDS: &str = "id,link,title,modified,yoast_head_json.og_image";
 const WP_REST_LIST_PER_PAGE: &str = "100";
-const WP_REST_LIST_FIELDS: &str = "id,modified,date,link,title";
+const WP_REST_LIST_FIELDS: &str = "id,modified,date,link,title,yoast_head_json.og_image";
 /// Safe upper bound for the full show list (100 posts/page). If the site ever
 /// reports a larger total, pagination stops here instead of looping forever.
 pub(crate) const WP_REST_LIST_MAX_PAGES: usize = 100;
@@ -549,6 +549,7 @@ pub(crate) async fn fetch_show_with<T: HhpandaTransport>(
         title,
         url,
         post_id,
+        thumbnail: parsed.thumbnail,
         episodes: parsed.episodes,
     })
 }

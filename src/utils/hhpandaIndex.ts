@@ -98,8 +98,10 @@ export async function saveHhpandaShows(
         .where("accountId")
         .equals(accountId)
         .toArray();
+      const existingBySlug = new Map(existing.map((row) => [row.slug, row]));
       const incoming = new Map<string, HhpandaShowRow>();
       for (const show of shows) {
+        const coverPath = existingBySlug.get(show.slug)?.coverPath;
         incoming.set(show.slug, {
           accountId,
           slug: show.slug,
@@ -111,6 +113,7 @@ export async function saveHhpandaShows(
             : {}),
           ...(show.enName !== undefined ? { enName: show.enName } : {}),
           ...(show.modified !== undefined ? { modified: show.modified } : {}),
+          ...(coverPath !== undefined ? { coverPath } : {}),
           updatedAt: now,
         });
       }
@@ -152,6 +155,7 @@ export async function upsertHhpandaShowSummary(
       const thumbnail = existing?.thumbnail ?? summary.thumbnail;
       const enName = existing?.enName ?? summary.enName;
       const modified = existing?.modified ?? summary.modified;
+      const coverPath = existing?.coverPath ?? summary.coverPath;
       const showRow: HhpandaShowRow = {
         accountId,
         slug: summary.slug,
@@ -161,6 +165,7 @@ export async function upsertHhpandaShowSummary(
         ...(thumbnail !== undefined ? { thumbnail } : {}),
         ...(enName !== undefined ? { enName } : {}),
         ...(modified !== undefined ? { modified } : {}),
+        ...(coverPath !== undefined ? { coverPath } : {}),
         updatedAt: now,
       };
       await db.hhpandaShows.put(showRow);
@@ -214,9 +219,11 @@ export async function applyHhpandaShowUpdate(
             ? Number(detail.postId)
             : undefined;
         const postId = summary.postId ?? existingShow?.postId ?? detailPostId;
-        const thumbnail = summary.thumbnail ?? existingShow?.thumbnail;
+        const thumbnail =
+          summary.thumbnail ?? detail.thumbnail ?? existingShow?.thumbnail;
         const enName = summary.enName ?? existingShow?.enName;
         const modified = summary.modified ?? existingShow?.modified;
+        const coverPath = existingShow?.coverPath;
         const showRow: HhpandaShowRow = {
           accountId,
           slug: detail.slug,
@@ -226,6 +233,7 @@ export async function applyHhpandaShowUpdate(
           ...(thumbnail !== undefined ? { thumbnail } : {}),
           ...(enName !== undefined ? { enName } : {}),
           ...(modified !== undefined ? { modified } : {}),
+          ...(coverPath !== undefined ? { coverPath } : {}),
           updatedAt: now,
         };
         await db.hhpandaShows.put(showRow);
@@ -373,6 +381,35 @@ export async function saveHhpandaUpdatesSync(
   }
 }
 
+/**
+ * Persists the permanent local cover path on an existing show row. Never
+ * deletes files or rows; a missing row is a no-op (the file on disk is still
+ * reused by the Rust command the next time the show appears in search/list).
+ */
+export async function updateHhpandaShowCoverPath(
+  accountId: string,
+  slug: string,
+  coverPath: string,
+): Promise<void> {
+  const trimmed = coverPath.trim();
+  if (trimmed === "") return;
+  try {
+    await db.transaction("rw", db.hhpandaShows, async () => {
+      const existing = await db.hhpandaShows.get([accountId, slug]);
+      if (existing === undefined) return;
+      if (existing.coverPath === trimmed) return;
+      await db.hhpandaShows.put({
+        ...existing,
+        coverPath: trimmed,
+        updatedAt: Date.now(),
+      });
+    });
+  } catch (err: unknown) {
+    logFailure("update-cover-path-failed", err);
+    throw toError(err);
+  }
+}
+
 export async function saveHhpandaShow(
   accountId: string,
   detail: HhpandaShowDetail,
@@ -390,6 +427,7 @@ export async function saveHhpandaShow(
           detail.postId !== undefined && /^\d+$/.test(detail.postId)
             ? Number(detail.postId)
             : undefined;
+        const thumbnail = existing?.thumbnail ?? detail.thumbnail;
         const showRow: HhpandaShowRow = {
           accountId,
           slug: detail.slug,
@@ -400,14 +438,15 @@ export async function saveHhpandaShow(
             : postId !== undefined
               ? { postId }
               : {}),
-          ...(existing?.thumbnail !== undefined
-            ? { thumbnail: existing.thumbnail }
-            : {}),
+          ...(thumbnail !== undefined ? { thumbnail } : {}),
           ...(existing?.enName !== undefined
             ? { enName: existing.enName }
             : {}),
           ...(existing?.modified !== undefined
             ? { modified: existing.modified }
+            : {}),
+          ...(existing?.coverPath !== undefined
+            ? { coverPath: existing.coverPath }
             : {}),
           updatedAt: now,
         };

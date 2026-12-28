@@ -91,6 +91,7 @@ describe("searchHhpandaShowsLocal", () => {
         thumbnail: "https://img/tien-nghich.jpg",
         enName: "Jade Dynasty",
         modified: "2026-10-04T17:09:34",
+        coverPath: "C:\\covers\\tien-nghich.jpg",
       }),
     ];
 
@@ -103,6 +104,7 @@ describe("searchHhpandaShowsLocal", () => {
       thumbnail: "https://img/tien-nghich.jpg",
       enName: "Jade Dynasty",
       modified: "2026-10-04T17:09:34",
+      coverPath: "C:\\covers\\tien-nghich.jpg",
     });
     expect(summary).not.toHaveProperty("accountId");
     expect(summary).not.toHaveProperty("updatedAt");

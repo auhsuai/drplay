@@ -1,7 +1,81 @@
+import { useEffect, useState } from "react";
 import { CircleAlert, Folder, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { HhpandaSearchState } from "../../../hooks/useHhpandaSearch";
 import type { HhpandaShowSummary } from "../../../utils/hhpandaApi";
+import {
+  buildHhpandaCoverUrl,
+  ensureHhpandaCoverCached,
+} from "../../../utils/hhpandaCovers";
+
+function HhpandaSearchRow({
+  show,
+  onSelect,
+}: {
+  show: HhpandaShowSummary;
+  onSelect: (show: HhpandaShowSummary) => void;
+}) {
+  const initialCoverPath = show.coverPath?.trim() ?? "";
+  const [coverPath, setCoverPath] = useState(initialCoverPath);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const thumbnail = show.thumbnail?.trim() ?? "";
+
+  useEffect(() => {
+    if (initialCoverPath !== "") return;
+    if (thumbnail === "") return;
+    let alive = true;
+    void ensureHhpandaCoverCached(show.slug, thumbnail).then((path) => {
+      if (alive && path !== null && path.trim() !== "") setCoverPath(path);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [initialCoverPath, show.slug, thumbnail]);
+
+  const localUrl = coverPath !== "" ? buildHhpandaCoverUrl(coverPath) : null;
+  const src = localUrl ?? (thumbnail !== "" ? thumbnail : null);
+  const showCover = src !== null && src !== failedUrl;
+
+  return (
+    <button
+      type="button"
+      data-testid="hhpanda-search-row"
+      data-hhpanda-slug={show.slug}
+      aria-label={show.title}
+      title={show.title}
+      onClick={() => {
+        onSelect(coverPath !== "" ? { ...show, coverPath } : show);
+      }}
+      className="group w-full cursor-pointer rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50"
+    >
+      <div className="relative w-full rounded-xl p-3 transition-all duration-300 flex items-center gap-4 bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:shadow-md active:scale-[0.98] motion-reduce:transition-none">
+        {showCover ? (
+          <img
+            data-testid="hhpanda-search-cover"
+            src={src}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            onError={() => {
+              setFailedUrl(src);
+            }}
+            className="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-200 dark:bg-[#121212]"
+          />
+        ) : (
+          <div
+            className="relative w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-amber-100 dark:bg-amber-900/30 text-amber-500"
+            aria-hidden="true"
+          >
+            <Folder className="w-6 h-6" fill="currentColor" />
+          </div>
+        )}
+        <span className="overflow-hidden flex-1 min-w-0 font-semibold text-[15px] transition-colors truncate leading-tight text-gray-800 dark:text-gray-200 group-hover:text-brand-text">
+          {show.title}
+        </span>
+      </div>
+    </button>
+  );
+}
 
 /**
  * Online HHPanda show results above the existing local search list. Rows
@@ -56,39 +130,7 @@ export function HhpandaSearchSection({
       ) : (
         <div className="flex flex-col gap-2">
           {state.items.map((show) => (
-            <button
-              key={show.slug}
-              type="button"
-              data-testid="hhpanda-search-row"
-              data-hhpanda-slug={show.slug}
-              aria-label={show.title}
-              title={show.title}
-              onClick={() => {
-                onSelect(show);
-              }}
-              className="group w-full cursor-pointer rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary/50"
-            >
-              <div className="relative w-full rounded-xl p-3 transition-all duration-300 flex items-center gap-4 bg-[#F8F9FA] dark:bg-[#202124] hover:bg-gray-100 dark:hover:bg-[#2a2b2f] hover:shadow-md active:scale-[0.98] motion-reduce:transition-none">
-                {show.thumbnail !== undefined ? (
-                  <img
-                    src={show.thumbnail}
-                    alt=""
-                    loading="lazy"
-                    className="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-200 dark:bg-[#121212]"
-                  />
-                ) : (
-                  <div
-                    className="relative w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-amber-100 dark:bg-amber-900/30 text-amber-500"
-                    aria-hidden="true"
-                  >
-                    <Folder className="w-6 h-6" fill="currentColor" />
-                  </div>
-                )}
-                <span className="overflow-hidden flex-1 min-w-0 font-semibold text-[15px] transition-colors truncate leading-tight text-gray-800 dark:text-gray-200 group-hover:text-brand-text">
-                  {show.title}
-                </span>
-              </div>
-            </button>
+            <HhpandaSearchRow key={show.slug} show={show} onSelect={onSelect} />
           ))}
         </div>
       )}

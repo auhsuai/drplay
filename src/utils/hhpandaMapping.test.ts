@@ -202,5 +202,25 @@ describe("hhpanda episode grouping and mapping", () => {
       hhpandaNewCount: 2,
     });
     expect(hhpandaShowToDriveItem(row, 0).hhpandaNewCount).toBeUndefined();
+    expect(hhpandaShowToDriveItem(row).coverUrl).toBeUndefined();
+  });
+
+  it("attaches the local cover URL only to show rows with coverPath", () => {
+    const row: HhpandaShowRow = {
+      accountId: "me@example.com",
+      slug: "tien-nghich",
+      title: "Tiên Nghịch",
+      url: "https://hhpanda.st/tien-nghich",
+      thumbnail: "https://hhpanda.st/wp-content/uploads/x.jpg",
+      coverPath: "C:\\data\\hhpanda-covers\\tien-nghich.jpg",
+      updatedAt: 1,
+    };
+    const item = hhpandaShowToDriveItem(row);
+    expect(item.coverUrl).toBe(
+      `drplay://hhpanda-cover?path=${encodeURIComponent("C:\\data\\hhpanda-covers\\tien-nghich.jpg")}`,
+    );
+    expect(
+      hhpandaShowToDriveItem({ ...row, coverPath: "   " }).coverUrl,
+    ).toBeUndefined();
   });
 });

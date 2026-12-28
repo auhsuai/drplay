@@ -84,6 +84,54 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                 return;
             }
 
+            // GET /hhpanda-cover?path=<absolute coverPath from hhpanda_cache_cover>
+            // Serves only files under <app_data_dir>/hhpanda-covers; the Rust
+            // reader validates the file name and joins it under the trusted root.
+            if method == "GET" && path == "/hhpanda-cover" {
+                let path_param = parsed_url
+                    .query_pairs()
+                    .find(|(key, _)| key == "path")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default();
+                match crate::hhpanda::read_hhpanda_cover(&path_param) {
+                    Ok((bytes, content_type)) => responder.respond(
+                        cors_response_builder(StatusCode::OK)
+                            .header("Content-Type", content_type)
+                            .header("Cache-Control", "public, max-age=31536000, immutable")
+                            .body(bytes)
+                            .unwrap_or_else(|e| {
+                                eprintln!("[protocol] failed to build 200 (hhpanda cover) response: {e}");
+                                Response::new(Vec::new())
+                            }),
+                    ),
+                    Err(crate::hhpanda::cover::CoverReadError::BadPath) => responder.respond(
+                        cors_response_builder(StatusCode::BAD_REQUEST)
+                            .body(Vec::new())
+                            .unwrap_or_else(|e| {
+                                eprintln!("[protocol] failed to build 400 (hhpanda cover) response: {e}");
+                                Response::new(Vec::new())
+                            }),
+                    ),
+                    Err(crate::hhpanda::cover::CoverReadError::NotFound) => responder.respond(
+                        cors_response_builder(StatusCode::NOT_FOUND)
+                            .body(Vec::new())
+                            .unwrap_or_else(|e| {
+                                eprintln!("[protocol] failed to build 404 (hhpanda cover) response: {e}");
+                                Response::new(Vec::new())
+                            }),
+                    ),
+                    Err(crate::hhpanda::cover::CoverReadError::Io) => responder.respond(
+                        cors_response_builder(StatusCode::INTERNAL_SERVER_ERROR)
+                            .body(Vec::new())
+                            .unwrap_or_else(|e| {
+                                eprintln!("[protocol] failed to build 500 (hhpanda cover) response: {e}");
+                                Response::new(Vec::new())
+                            }),
+                    ),
+                }
+                return;
+            }
+
             // GET /cover?id={id}&thumb=true|false
             if path == "/cover" {
                 let file_id = match parsed_url.query_pairs().find(|(k, _)| k == "id") {

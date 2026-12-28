@@ -20,6 +20,8 @@ const EMBED_PATH_PREFIX: &str = "/embed/";
 const EMBED_KIND_HLS: &str = "v";
 const EMBED_KIND_PARTS: &str = "vt";
 const MAX_SLUG_LEN: usize = 200;
+const MAX_THUMBNAIL_URL_LEN: usize = 2048;
+const THUMBNAIL_ALLOWED_HOSTS: &[&str] = &[SITE_HOST, WWW_SITE_HOST];
 const MAX_EP_LEN: usize = 64;
 const MAX_EMBED_ID_LEN: usize = 64;
 const LOG_INPUT_LIMIT: usize = 60;
@@ -27,6 +29,7 @@ const LOG_INPUT_LIMIT: usize = 60;
 #[derive(Debug)]
 pub(crate) struct ParsedShowPage {
     pub title: Option<String>,
+    pub thumbnail: Option<String>,
     pub episodes: Vec<HhpandaEpisode>,
 }
 
@@ -50,7 +53,7 @@ fn truncate(value: &str, limit: usize) -> String {
 // Slug / URL normalization
 // ---------------------------------------------------------------------------
 
-fn validate_slug(slug: &str) -> Result<String, HhpandaError> {
+pub(crate) fn validate_slug(slug: &str) -> Result<String, HhpandaError> {
     let valid = !slug.is_empty()
         && slug.len() <= MAX_SLUG_LEN
         && slug
@@ -65,6 +68,29 @@ fn validate_slug(slug: &str) -> Result<String, HhpandaError> {
             format!("invalid show slug {:?}", truncate(slug, LOG_INPUT_LIMIT)),
         ))
     }
+}
+
+/// Keeps cover URLs on the site's own HTTPS hosts only. `thumbnail` is fed to
+/// the cover downloader (SSRF surface) and to `<img src>`, so foreign hosts,
+/// plain HTTP, credentials and non-default ports are rejected at parse time.
+pub(crate) fn normalize_thumbnail_url(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_THUMBNAIL_URL_LEN {
+        return None;
+    }
+    let parsed = url::Url::parse(trimmed).ok()?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if !THUMBNAIL_ALLOWED_HOSTS.contains(&host.as_str()) {
+        return None;
+    }
+    Some(parsed.to_string())
 }
 
 fn slug_from_hhpanda_url(href: &str) -> Option<String> {
@@ -440,8 +466,7 @@ pub(crate) fn parse_live_search(html: &str) -> Vec<HhpandaShowSummary> {
                 let img_attrs = parse_attrs(&item[start..end]);
                 attr(&img_attrs, "src")
                     .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_string)
+                    .and_then(normalize_thumbnail_url)
             });
         let en_name = find_span_text(item, "enName").filter(|value| !value.is_empty());
         out.push(HhpandaShowSummary {
@@ -463,12 +488,35 @@ struct WpRendered {
 }
 
 #[derive(Deserialize)]
+struct WpOgImage {
+    #[serde(default)]
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WpYoast {
+    #[serde(default)]
+    og_image: Option<Vec<WpOgImage>>,
+}
+
+#[derive(Deserialize)]
 struct WpPost {
     id: u64,
     link: String,
     title: WpRendered,
     #[serde(default)]
     modified: Option<String>,
+    #[serde(default)]
+    yoast_head_json: Option<WpYoast>,
+}
+
+fn wp_thumbnail(post: &WpPost) -> Option<String> {
+    post.yoast_head_json
+        .as_ref()?
+        .og_image
+        .as_ref()?
+        .iter()
+        .find_map(|image| image.url.as_deref().and_then(normalize_thumbnail_url))
 }
 
 /// Parses the WP REST posts fallback response (`_fields=id,link,title,modified`).
@@ -495,12 +543,13 @@ pub(crate) fn parse_wp_rest_posts(json: &str) -> Result<Vec<HhpandaShowSummary>,
         } else {
             title
         };
+        let thumbnail = wp_thumbnail(&post);
         out.push(HhpandaShowSummary {
             url: format!("{BASE_URL}/{slug}"),
             slug,
             title,
             post_id: Some(post.id),
-            thumbnail: None,
+            thumbnail,
             en_name: None,
             modified: post.modified,
         });
@@ -520,11 +569,47 @@ fn is_valid_ep(ep: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+fn extract_show_thumbnail(html: &str) -> Option<String> {
+    for (start, end) in find_tag_ranges(html, "meta") {
+        let attrs = parse_attrs(&html[start..end]);
+        let is_og_image = attr(&attrs, "property")
+            .map(|value| value.eq_ignore_ascii_case("og:image"))
+            .unwrap_or(false)
+            || attr(&attrs, "name")
+                .map(|value| value.eq_ignore_ascii_case("og:image"))
+                .unwrap_or(false);
+        if is_og_image {
+            if let Some(url) = attr(&attrs, "content")
+                .map(str::trim)
+                .and_then(normalize_thumbnail_url)
+            {
+                return Some(url);
+            }
+        }
+    }
+    for (start, end) in find_tag_ranges(html, "img") {
+        let attrs = parse_attrs(&html[start..end]);
+        let Some(class) = attr(&attrs, "class") else {
+            continue;
+        };
+        if class_contains(class, "film-poster-img") || class_contains(class, "wp-post-image") {
+            if let Some(url) = attr(&attrs, "src")
+                .map(str::trim)
+                .and_then(normalize_thumbnail_url)
+            {
+                return Some(url);
+            }
+        }
+    }
+    None
+}
+
 /// Parses episode anchors (`data-post-id`, `data-ep`, `data-sv`, `href`) in
 /// document order, deduping by `(ep, sv)` and keeping the first occurrence.
 /// Anchors whose `sv` is not 1 or 2 are ignored.
 pub(crate) fn parse_show_page(html: &str) -> ParsedShowPage {
     let title = extract_heading(html);
+    let thumbnail = extract_show_thumbnail(html);
     let mut episodes = Vec::new();
     let mut seen = HashSet::new();
     for (start, end) in find_tag_ranges(html, "a") {
@@ -575,7 +660,11 @@ pub(crate) fn parse_show_page(html: &str) -> ParsedShowPage {
             label,
         });
     }
-    ParsedShowPage { title, episodes }
+    ParsedShowPage {
+        title,
+        thumbnail,
+        episodes,
+    }
 }
 
 // ---------------------------------------------------------------------------

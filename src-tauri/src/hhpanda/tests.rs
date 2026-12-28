@@ -36,6 +36,8 @@ use super::{hhpanda_list_shows, hhpanda_resolve_stream, hhpanda_search_shows};
 const SEARCH_HTML: &str = include_str!("tests/fixtures/search_tien_nghich.html");
 const SHOW_HTML: &str = include_str!("tests/fixtures/show_tien_nghich_excerpt.html");
 const WP_REST_JSON: &str = include_str!("tests/fixtures/wp_rest_tien_nghich.json");
+const WP_REST_LIST_THUMBNAILS_JSON: &str =
+    include_str!("tests/fixtures/wp_rest_list_thumbnails.json");
 const WP_REST_UPDATES_JSON: &str = include_str!("tests/fixtures/wp_rest_updates.json");
 const PLAYER_PRO_HTML: &str = include_str!("tests/fixtures/player_pro.html");
 const PLAYER_EMPTY_HTML: &str = include_str!("tests/fixtures/player_empty_qtype.html");
@@ -265,6 +267,65 @@ fn show_parse_dedupes_ep_sv_and_skips_invalid_sv() {
     assert_eq!(parsed.episodes[1].label.as_deref(), Some("Tập 1"));
     assert_eq!(parsed.episodes[2].sv, 2);
     assert_eq!(parsed.episodes[2].label, None);
+}
+
+#[test]
+fn wp_rest_thumbnail_comes_from_yoast_og_image_and_host_is_allowlisted() {
+    let items =
+        parse_wp_rest_posts(WP_REST_LIST_THUMBNAILS_JSON).expect("live captured list payload");
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[0].thumbnail.as_deref(),
+        Some("https://hhpanda.st/wp-content/uploads/2026/12/Van-Tuong-Chi-Vuong.jpg")
+    );
+    assert_eq!(
+        items[1].thumbnail.as_deref(),
+        Some("https://hhpanda.st/wp-content/uploads/2026/12/Tam-The-Binh-Hanh-Chi-Canh-scaled.jpg")
+    );
+
+    let json = r#"[
+      {"id":1,"link":"https://hhpanda.st/ok","title":{"rendered":"OK"},
+       "yoast_head_json":{"og_image":[{"url":"https://hhpanda.st/wp-content/uploads/a.jpg?x=1"}]}},
+      {"id":2,"link":"https://hhpanda.st/http","title":{"rendered":"HTTP"},
+       "yoast_head_json":{"og_image":[{"url":"http://hhpanda.st/a.jpg"}]}},
+      {"id":3,"link":"https://hhpanda.st/evil","title":{"rendered":"Evil"},
+       "yoast_head_json":{"og_image":[{"url":"https://evil.example/a.jpg"}]}},
+      {"id":4,"link":"https://hhpanda.st/port","title":{"rendered":"Port"},
+       "yoast_head_json":{"og_image":[{"url":"https://hhpanda.st:8443/a.jpg"}]}},
+      {"id":5,"link":"https://hhpanda.st/missing","title":{"rendered":"Missing"}}
+    ]"#;
+    let items = parse_wp_rest_posts(json).expect("inline payload");
+    assert_eq!(
+        items[0].thumbnail.as_deref(),
+        Some("https://hhpanda.st/wp-content/uploads/a.jpg?x=1")
+    );
+    for item in &items[1..] {
+        assert_eq!(item.thumbnail, None, "slug={}", item.slug);
+    }
+}
+
+#[test]
+fn show_page_parses_og_image_and_falls_back_to_poster_img() {
+    let html = r#"<html><head>
+        <meta property="og:image" content="https://hhpanda.st/wp-content/uploads/2024/10/tien-nghich-5.png" />
+        </head><body><h1>Tiên Nghịch</h1></body></html>"#;
+    assert_eq!(
+        parse_show_page(html).thumbnail.as_deref(),
+        Some("https://hhpanda.st/wp-content/uploads/2024/10/tien-nghich-5.png")
+    );
+
+    let poster_html = r#"<html><body><h1>Phim</h1>
+        <img width="300" height="450" src="https://hhpanda.st/wp-content/uploads/poster.webp"
+             class="film-poster-img wp-post-image img-responsive" /></body></html>"#;
+    assert_eq!(
+        parse_show_page(poster_html).thumbnail.as_deref(),
+        Some("https://hhpanda.st/wp-content/uploads/poster.webp")
+    );
+
+    let bad_html = r#"<html><head>
+        <meta property="og:image" content="https://evil.example/x.jpg" />
+        </head><body><img src="http://hhpanda.st/poster.jpg" class="film-poster-img wp-post-image" /></body></html>"#;
+    assert_eq!(parse_show_page(bad_html).thumbnail, None);
 }
 
 #[test]
@@ -1396,7 +1457,7 @@ async fn search_live_failure_falls_back_to_wp_rest() {
     assert_eq!(pairs.get("per_page").map(String::as_str), Some("30"));
     assert_eq!(
         pairs.get("_fields").map(String::as_str),
-        Some("id,link,title,modified")
+        Some("id,link,title,modified,yoast_head_json.og_image")
     );
 }
 
@@ -1493,6 +1554,21 @@ async fn fetch_show_page_without_episodes_returns_ok_empty() {
     assert_eq!(detail.title, "Pháp Tướng");
     assert!(detail.episodes.is_empty());
     assert_eq!(detail.post_id, None);
+}
+
+#[tokio::test]
+async fn fetch_show_returns_thumbnail_from_show_page() {
+    let html = r#"<html><head>
+        <meta property="og:image" content="https://hhpanda.st/wp-content/uploads/2026/08/Tien-Nghich-Movie.jpg" />
+        </head><body><h1>Tiên Nghịch</h1></body></html>"#;
+    let transport = ScriptedTransport::new(vec![http_ok(html.as_bytes().to_vec())]);
+    let detail = fetch_show_with(&transport, TEST_NO_DELAY, "tien-nghich")
+        .await
+        .expect("show fetched");
+    assert_eq!(
+        detail.thumbnail.as_deref(),
+        Some("https://hhpanda.st/wp-content/uploads/2026/08/Tien-Nghich-Movie.jpg")
+    );
 }
 
 #[tokio::test]
@@ -1799,7 +1875,7 @@ async fn list_shows_paginates_by_total_pages_and_dedupes_slugs() {
         );
         assert_eq!(
             pairs.get("_fields").map(String::as_str),
-            Some("id,modified,date,link,title")
+            Some("id,modified,date,link,title,yoast_head_json.og_image")
         );
         assert_eq!(req.header_value("Accept"), Some("application/json"));
     }
@@ -1938,7 +2014,7 @@ async fn updates_parses_fixture_dedupes_and_reports_latest_modified() {
     assert_eq!(pairs.get("per_page").map(String::as_str), Some("100"));
     assert_eq!(
         pairs.get("_fields").map(String::as_str),
-        Some("id,modified,date,link,title")
+        Some("id,modified,date,link,title,yoast_head_json.og_image")
     );
     assert_eq!(
         pairs.get("modified_after").map(String::as_str),
@@ -2107,6 +2183,313 @@ async fn updates_404_is_not_retried_and_invalid_json_reports_parse_failed() {
 }
 
 // ---------------------------------------------------------------------------
+// Permanent cover cache tests
+// ---------------------------------------------------------------------------
+
+use super::cover::{
+    cache_cover_in, read_cover_from_root, CoverFetchResponse, CoverFetcher, CoverReadError,
+    ReqwestCoverFetcher, MAX_COVER_BYTES,
+};
+
+struct ScriptedCoverFetcher {
+    plan: Mutex<VecDeque<Result<CoverFetchResponse, TransportError>>>,
+    urls: Mutex<Vec<String>>,
+}
+
+impl ScriptedCoverFetcher {
+    fn new(plan: Vec<Result<CoverFetchResponse, TransportError>>) -> Self {
+        Self {
+            plan: Mutex::new(plan.into()),
+            urls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn urls(&self) -> Vec<String> {
+        self.urls.lock().expect("urls lock").clone()
+    }
+}
+
+impl CoverFetcher for ScriptedCoverFetcher {
+    fn fetch(
+        &self,
+        url: &str,
+    ) -> Pin<Box<dyn Future<Output = Result<CoverFetchResponse, TransportError>> + Send + '_>> {
+        self.urls.lock().expect("urls lock").push(url.to_string());
+        let next = self
+            .plan
+            .lock()
+            .expect("plan lock")
+            .pop_front()
+            .expect("unexpected cover request: scripted plan is empty");
+        Box::pin(async move { next })
+    }
+}
+
+fn cover_response(status: u16, content_type: Option<&str>, body: Vec<u8>) -> CoverFetchResponse {
+    CoverFetchResponse {
+        status,
+        content_type: content_type.map(str::to_string),
+        content_length: None,
+        body,
+    }
+}
+
+fn fake_jpeg() -> Vec<u8> {
+    vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F']
+}
+
+fn fake_png() -> Vec<u8> {
+    vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]
+}
+
+fn fake_webp() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&[0x24, 0x00, 0x00, 0x00]);
+    bytes.extend_from_slice(b"WEBPVP8 ");
+    bytes
+}
+
+fn temp_cover_root(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "drplay-hhpanda-cover-test-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    root
+}
+
+#[tokio::test]
+async fn cover_cache_downloads_once_writes_file_and_reuses_without_network() {
+    let root = temp_cover_root("download-reuse");
+    let jpeg = fake_jpeg();
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(cover_response(
+        200,
+        Some("image/jpeg; charset=binary"),
+        jpeg.clone(),
+    ))]);
+    let url = "https://hhpanda.st/wp-content/uploads/2026/12/cover.jpg";
+
+    let first = cache_cover_in(&root, &fetcher, "tien-nghich", url)
+        .await
+        .expect("first cache downloads");
+    assert_eq!(first, root.join("tien-nghich.jpg"));
+    assert_eq!(std::fs::read(&first).expect("written cover"), jpeg);
+    assert_eq!(fetcher.urls(), vec![url.to_string()]);
+    assert_eq!(
+        std::fs::read_dir(&root)
+            .expect("root exists")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count(),
+        0,
+        "atomic write must not leave a .tmp file"
+    );
+
+    let second = cache_cover_in(&root, &fetcher, "tien-nghich", url)
+        .await
+        .expect("second call reuses");
+    assert_eq!(second, first);
+    assert_eq!(fetcher.urls().len(), 1, "reuse must not hit the network");
+    assert_eq!(std::fs::read(&second).expect("cover kept"), jpeg);
+
+    // A file with another allowed extension is also reused untouched.
+    std::fs::create_dir_all(&root).unwrap();
+    let existing = root.join("da-co.png");
+    std::fs::write(&existing, &fake_png()).unwrap();
+    let no_network = ScriptedCoverFetcher::new(Vec::new());
+    let reused = cache_cover_in(&root, &no_network, "da-co", url)
+        .await
+        .expect("existing ext reused");
+    assert_eq!(reused, existing);
+    assert!(no_network.urls().is_empty());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn cover_cache_rejects_bad_slug_and_url_without_network() {
+    let root = temp_cover_root("bad-input");
+    for slug in [
+        "",
+        "../x",
+        "a/b",
+        "a b",
+        "a.b",
+        &"a".repeat(201),
+        "tien-nghich\u{0000}",
+    ] {
+        let fetcher = ScriptedCoverFetcher::new(Vec::new());
+        let error = cache_cover_in(&root, &fetcher, slug, "https://hhpanda.st/a.jpg")
+            .await
+            .expect_err("bad slug rejected");
+        assert_eq!(error.code, ErrorCode::InvalidInput, "slug={slug:?}");
+        assert!(fetcher.urls().is_empty(), "slug={slug:?}");
+    }
+    for url in [
+        "",
+        "http://hhpanda.st/a.jpg",
+        "https://evil.example/a.jpg",
+        "file:///c:/a.jpg",
+        "https://hhpanda.st:8443/a.jpg",
+        "https://user@hhpanda.st/a.jpg",
+        "javascript:alert(1)",
+    ] {
+        let fetcher = ScriptedCoverFetcher::new(Vec::new());
+        let error = cache_cover_in(&root, &fetcher, "tien-nghich", url)
+            .await
+            .expect_err("bad url rejected");
+        assert_eq!(error.code, ErrorCode::InvalidInput, "url={url:?}");
+        assert!(fetcher.urls().is_empty(), "url={url:?}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn cover_cache_sniffs_png_and_webp_bytes() {
+    let root = temp_cover_root("sniff");
+    let fetcher = ScriptedCoverFetcher::new(vec![
+        Ok(cover_response(200, Some("image/png"), fake_png())),
+        Ok(cover_response(200, Some("image/webp"), fake_webp())),
+    ]);
+    let png = cache_cover_in(&root, &fetcher, "phim-png", "https://hhpanda.st/a.jpg")
+        .await
+        .expect("png cached");
+    assert_eq!(png, root.join("phim-png.png"));
+    let webp = cache_cover_in(&root, &fetcher, "phim-webp", "https://hhpanda.st/a.png")
+        .await
+        .expect("webp cached");
+    assert_eq!(webp, root.join("phim-webp.webp"));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn cover_cache_rejects_non_image_oversize_empty_and_network_failures() {
+    let root = temp_cover_root("reject");
+    let url = "https://hhpanda.st/a.jpg";
+
+    let cases = [
+        (
+            "html content-type",
+            cover_response(200, Some("text/html"), fake_jpeg()),
+        ),
+        (
+            "image content-type but html bytes",
+            cover_response(
+                200,
+                Some("image/jpeg"),
+                b"<html>not an image</html>".to_vec(),
+            ),
+        ),
+        (
+            "empty body",
+            cover_response(200, Some("image/jpeg"), Vec::new()),
+        ),
+        (
+            "svg image rejected",
+            cover_response(
+                200,
+                Some("image/svg+xml"),
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_vec(),
+            ),
+        ),
+    ];
+    for (label, response) in cases {
+        let fetcher = ScriptedCoverFetcher::new(vec![Ok(response)]);
+        let error = cache_cover_in(&root, &fetcher, "bad", url)
+            .await
+            .expect_err(label);
+        assert!(
+            matches!(error.code, ErrorCode::CoverFailed | ErrorCode::InvalidInput),
+            "{label}: {error}"
+        );
+    }
+
+    let mut oversize = fake_jpeg();
+    oversize.resize(MAX_COVER_BYTES + 1, 0);
+    let fetcher =
+        ScriptedCoverFetcher::new(vec![Ok(cover_response(200, Some("image/jpeg"), oversize))]);
+    let error = cache_cover_in(&root, &fetcher, "too-big", url)
+        .await
+        .expect_err("oversize rejected");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert!(error.to_string().contains("size"), "error={error}");
+
+    // Timeout retries twice (bounded) then fails with context.
+    let fetcher = ScriptedCoverFetcher::new(vec![
+        Err(TransportError::new(TransportErrorKind::Timeout, "slow")),
+        Err(TransportError::new(TransportErrorKind::Timeout, "slow")),
+        Err(TransportError::new(TransportErrorKind::Timeout, "slow")),
+    ]);
+    let error = cache_cover_in(&root, &fetcher, "timeout", url)
+        .await
+        .expect_err("timeout fails");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert!(error.to_string().contains("timeout"), "error={error}");
+    assert_eq!(fetcher.urls().len(), 3, "initial + 2 retries");
+
+    // 5xx retries twice; 404 is permanent (no retry).
+    let fetcher = ScriptedCoverFetcher::new(vec![
+        Ok(cover_response(503, None, Vec::new())),
+        Ok(cover_response(503, None, Vec::new())),
+        Ok(cover_response(503, None, Vec::new())),
+    ]);
+    let error = cache_cover_in(&root, &fetcher, "busy", url)
+        .await
+        .expect_err("503 fails");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert_eq!(fetcher.urls().len(), 3);
+
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(cover_response(404, None, Vec::new()))]);
+    let error = cache_cover_in(&root, &fetcher, "missing", url)
+        .await
+        .expect_err("404 fails");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert_eq!(fetcher.urls().len(), 1);
+
+    for slug in ["bad", "too-big", "timeout", "busy", "missing"] {
+        assert!(
+            !root.join(format!("{slug}.jpg")).exists(),
+            "{slug} must not be written"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn cover_read_serves_only_valid_files_under_root() {
+    let root = temp_cover_root("read");
+    std::fs::create_dir_all(&root).unwrap();
+    let jpeg = fake_jpeg();
+    std::fs::write(root.join("tien-nghich.jpg"), &jpeg).unwrap();
+
+    let (bytes, mime) =
+        read_cover_from_root(&root, &root.join("tien-nghich.jpg").to_string_lossy())
+            .expect("serves cached cover");
+    assert_eq!(bytes, jpeg);
+    assert_eq!(mime, "image/jpeg");
+
+    // Absolute path pointing elsewhere still resolves to the validated file
+    // name under the trusted root (no escape) or fails as bad path.
+    for bad in [
+        "",
+        "../secret.jpg",
+        "tien-nghich.exe",
+        "tien nghich.jpg",
+        "tien-nghich.jpg/..",
+    ] {
+        let error = read_cover_from_root(&root, bad).expect_err("bad path rejected");
+        assert!(
+            matches!(error, CoverReadError::BadPath | CoverReadError::NotFound),
+            "bad={bad}"
+        );
+    }
+    let missing = read_cover_from_root(&root, "khong-co.png").expect_err("missing");
+    assert!(matches!(missing, CoverReadError::NotFound));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ---------------------------------------------------------------------------
 // Live tests (network; run with `-- --ignored --nocapture`)
 // ---------------------------------------------------------------------------
 
@@ -2123,6 +2506,52 @@ async fn live_list_shows() {
     }
     assert!(!items.is_empty());
     assert!(items.iter().any(|item| item.slug == "tien-nghich"));
+}
+
+#[tokio::test]
+#[ignore = "hits live hhpanda.st"]
+async fn live_cache_cover_downloads_real_image() {
+    let items = super::resolve::list_shows().await.expect("live list shows");
+    let show = items
+        .iter()
+        .find(|item| item.thumbnail.is_some())
+        .expect("live list has a show with thumbnail");
+    let url = show.thumbnail.clone().expect("thumbnail");
+    println!(
+        "LIVE cover source: slug={} url={} (list has {}/{} thumbnails)",
+        show.slug,
+        url,
+        items.iter().filter(|item| item.thumbnail.is_some()).count(),
+        items.len()
+    );
+    let root = temp_cover_root("live");
+    let fetcher = ReqwestCoverFetcher::new().expect("cover client");
+    let path = cache_cover_in(&root, &fetcher, &show.slug, &url)
+        .await
+        .expect("live cover cached");
+    let bytes = std::fs::read(&path).expect("cached cover bytes");
+    let magic: String = bytes.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    println!(
+        "LIVE cover cached: file={} bytes={} magic={}",
+        path.display(),
+        bytes.len(),
+        magic
+    );
+    assert!(bytes.len() > 0, "cached cover must be non-empty");
+    assert!(
+        bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+            || bytes.starts_with(&[0x89, b'P', b'N', b'G'])
+            || (bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP")
+            || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp"),
+        "magic must be a supported image, got {magic}"
+    );
+    // Second call reuses the file without network and keeps identical bytes.
+    let again = cache_cover_in(&root, &fetcher, &show.slug, &url)
+        .await
+        .expect("reuse");
+    assert_eq!(again, path);
+    assert_eq!(std::fs::read(&again).expect("kept bytes"), bytes);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[tokio::test]
