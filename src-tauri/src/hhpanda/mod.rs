@@ -1,0 +1,77 @@
+//! HHPanda (hhpanda.st) pure-HTTP resolver.
+//!
+//! Slice 1 only: search shows, parse show pages, resolve a stream through the
+//! Secure Player handshake, and return the decrypted playback description.
+//! Streaming relay, Dexie persistence and UI live in later slices.
+
+mod client;
+mod crypto;
+mod error;
+mod parse;
+mod resolve;
+mod types;
+
+#[cfg(test)]
+mod tests;
+
+pub use types::{
+    HhpandaEpisode, HhpandaPart, HhpandaResolveResult, HhpandaShowDetail, HhpandaShowSummary,
+};
+
+use crate::hhpanda::error::HhpandaError;
+use crate::hhpanda::resolve::{fetch_show, resolve_stream, search_shows};
+
+fn command_error(action: &str, context: &str, error: &HhpandaError) -> String {
+    log::warn!("[hhpanda] {action} failed for {context}: {error}");
+    error.to_string()
+}
+
+fn short_context(value: &str) -> String {
+    let trimmed = value.trim();
+    let mut out: String = trimmed.chars().take(80).collect();
+    if trimmed.chars().count() > 80 {
+        out.push('…');
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn hhpanda_search_shows(query: String) -> Result<Vec<HhpandaShowSummary>, String> {
+    search_shows(&query).await.map_err(|error| {
+        command_error(
+            "search",
+            &format!("query={:?}", short_context(&query)),
+            &error,
+        )
+    })
+}
+
+#[tauri::command]
+pub async fn hhpanda_fetch_show(slug_or_url: String) -> Result<HhpandaShowDetail, String> {
+    fetch_show(&slug_or_url).await.map_err(|error| {
+        command_error(
+            "fetch_show",
+            &format!("input={:?}", short_context(&slug_or_url)),
+            &error,
+        )
+    })
+}
+
+#[tauri::command]
+pub async fn hhpanda_resolve_stream(
+    post_id: String,
+    ep: String,
+    sv: u8,
+    quality: String,
+) -> Result<HhpandaResolveResult, String> {
+    let context = format!(
+        "post_id={} ep={} sv={} quality={}",
+        short_context(&post_id),
+        short_context(&ep),
+        sv,
+        short_context(&quality)
+    );
+    resolve_stream(&post_id, &ep, sv, &quality)
+        .await
+        .map_err(|error| command_error("resolve_stream", &context, &error))
+}

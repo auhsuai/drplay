@@ -45,6 +45,8 @@ pub mod file_upload;
 // purpose — it parses bytes, so it has nothing to say about the OS.
 mod chapters;
 mod hhpanda_gate;
+// HHPanda (hhpanda.st) pure-HTTP resolver (Slice 1: search/show/resolve).
+pub mod hhpanda;
 // Audio editor backend (chunked Drive transfer, Symphonia decode/peaks,
 // three-thread cpal engine). Commands are reached through the module path.
 pub mod audio_editor;
@@ -446,6 +448,9 @@ pub fn run() {
             token_store::get_refresh_token,
             token_store::delete_refresh_token,
             hhpanda_gate::verify_hhpanda_gate_key,
+            hhpanda::hhpanda_search_shows,
+            hhpanda::hhpanda_fetch_show,
+            hhpanda::hhpanda_resolve_stream,
             stream_proxy::stream_proxy_start,
             stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track

@@ -68,6 +68,9 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 hmac = "0.12.1"
 sha2 = "0.10.8"
+# HHPanda Secure Player handshake (src/hhpanda/crypto.rs): ECDH P-256, HKDF-SHA256
+# and AES-256-GCM. ring 0.17.14 is already pinned in Cargo.lock (no new graph nodes).
+ring = "0.17"
 # Telegram CDN files are AES-256-CTR encrypted (core.telegram.org/cdn).
 # Versions match the existing Cargo.lock nodes (aes 0.9.4 / ctr 0.10.1 / cipher 0.5.2).
 aes = "0.9.4"

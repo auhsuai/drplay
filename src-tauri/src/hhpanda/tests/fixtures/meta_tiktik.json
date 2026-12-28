@@ -1,0 +1,12 @@
+{
+  "qtype": "tiktik",
+  "embed_url": "https://streamfree.vip/embed/vt/sPAHIrPz",
+  "server_public_key_b64": "BBIcu7BxNbdNX8p_l_oHbatEVa5r3uOvhBnBoNvs-Xugo9RN09oXZS4PvR7tgWMtSD-NMjKai_FM6749nJLpv2M",
+  "client_public_key_raw_hex": "04441993e0fdaf36a70048ac5c2e9f92053fd0de7980c0e85d4f90bcd7498a3183e93ece020de47f0acdf8386d9ca735cea7e43c2fe0310093618dd5fa5006a882",
+  "shared_secret_hex": "3c66af4e6a089b3afbb5054dbadbe868436e46380e7f957cea07d98c5df68612",
+  "video_id": "sPAHIrPz",
+  "pass": "1798698264.3991We14836RhC4TMofYDTHnhG78WBP1VRV0H7-0uG4",
+  "source": "tiktok",
+  "iv_hex": "000102030405060708090a0b",
+  "gzip": true
+}
