@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
+import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { db, type HhpandaShowRow } from "../db/db";
+import { useAuthStore } from "../store/authStore";
 import type { HhpandaShowSummary } from "../utils/hhpandaApi";
 import { hhpandaSearchShows } from "../utils/hhpandaApi";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
+import * as hhpandaIndex from "../utils/hhpandaIndex";
 import {
   HHPANDA_SEARCH_DEBOUNCE_MS,
   useHhpandaSearch,
@@ -13,9 +17,32 @@ vi.mock("../utils/hhpandaApi", () => ({ hhpandaSearchShows: vi.fn() }));
 vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
 
 const mockedSearch = vi.mocked(hhpandaSearchShows);
+const ACCOUNT = "me@example.com";
 
 function show(slug: string, title = slug): HhpandaShowSummary {
   return { slug, title, url: `https://hhpanda.st/${slug}` };
+}
+
+function cachedShow(
+  overrides: Partial<HhpandaShowRow> & Pick<HhpandaShowRow, "slug" | "title">,
+): HhpandaShowRow {
+  const { slug, title, url, ...rest } = overrides;
+  return {
+    accountId: ACCOUNT,
+    slug,
+    title,
+    url: url ?? `https://hhpanda.st/${slug}`,
+    updatedAt: 1,
+    ...rest,
+  };
+}
+
+async function seedShow(row: HhpandaShowRow): Promise<void> {
+  await db.hhpandaShows.put(row);
+}
+
+function waitReal(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function deferred<T>() {
@@ -40,17 +67,21 @@ function renderSearch(initialQuery: string) {
   });
 }
 
-beforeEach(() => {
-  vi.useFakeTimers();
+beforeEach(async () => {
   vi.clearAllMocks();
   mockedSearch.mockResolvedValue([]);
   localStorage.clear();
+  useAuthStore.setState({ activeAccountId: ACCOUNT });
+  await db.hhpandaShows.clear();
+  vi.useFakeTimers();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.useRealTimers();
   localStorage.clear();
+  await db.hhpandaShows.clear();
+  useAuthStore.setState({ activeAccountId: null });
 });
 
 describe("useHhpandaSearch", () => {
@@ -193,5 +224,167 @@ describe("useHhpandaSearch", () => {
     });
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
+  });
+});
+
+describe("useHhpandaSearch local-first cache search", () => {
+  it.each(["tien", "tiên", "TIEN"])(
+    "returns cached matches for %s without invoking online search",
+    async (query) => {
+      vi.useRealTimers();
+      setHhpandaGateEnabled(true);
+      await seedShow(
+        cachedShow({
+          slug: "tien-nghich",
+          title: "Tiên Nghịch",
+          postId: 17625,
+          thumbnail: "https://img/tien-nghich.jpg",
+          modified: "2026-10-04T17:09:34",
+        }),
+      );
+      const view = renderSearch(query);
+      await waitFor(() => {
+        expect(view.result.current).toEqual({
+          status: "success",
+          items: [
+            {
+              slug: "tien-nghich",
+              title: "Tiên Nghịch",
+              url: "https://hhpanda.st/tien-nghich",
+              postId: 17625,
+              thumbnail: "https://img/tien-nghich.jpg",
+              modified: "2026-10-04T17:09:34",
+            },
+          ],
+        });
+      });
+      await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 100);
+      expect(mockedSearch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("falls back to online search after debounce when cached shows do not match", async () => {
+    vi.useRealTimers();
+    setHhpandaGateEnabled(true);
+    await seedShow(cachedShow({ slug: "other", title: "Khác" }));
+    mockedSearch.mockResolvedValue([show("online-hit", "Online Hit")]);
+    const view = renderSearch("tien");
+
+    await waitFor(() => {
+      expect(mockedSearch).toHaveBeenCalledWith("tien");
+    });
+    await waitFor(() => {
+      expect(view.result.current).toEqual({
+        status: "success",
+        items: [show("online-hit", "Online Hit")],
+      });
+    });
+  });
+
+  it("stays idle for an empty query even when cached shows would match", async () => {
+    vi.useRealTimers();
+    setHhpandaGateEnabled(true);
+    await seedShow(cachedShow({ slug: "tien-nghich", title: "Tiên Nghịch" }));
+    const view = renderSearch("   ");
+    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 100);
+    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(mockedSearch).not.toHaveBeenCalled();
+  });
+
+  it("hides cached matches while the gate is off and serves them when it turns on", async () => {
+    vi.useRealTimers();
+    await seedShow(cachedShow({ slug: "tien-nghich", title: "Tiên Nghịch" }));
+    const view = renderSearch("tien");
+    await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 50);
+    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(mockedSearch).not.toHaveBeenCalled();
+
+    act(() => {
+      setHhpandaGateEnabled(true);
+    });
+    await waitFor(() => {
+      expect(view.result.current.items.map((s) => s.slug)).toEqual([
+        "tien-nghich",
+      ]);
+    });
+    expect(mockedSearch).not.toHaveBeenCalled();
+
+    act(() => {
+      setHhpandaGateEnabled(false);
+    });
+    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 50);
+    expect(mockedSearch).not.toHaveBeenCalled();
+  });
+
+  it("does not read the cached shows table while the gate is off", async () => {
+    vi.useRealTimers();
+    await seedShow(cachedShow({ slug: "tien-nghich", title: "Tiên Nghịch" }));
+    const readSpy = vi.spyOn(hhpandaIndex, "listHhpandaShows");
+    const view = renderSearch("tien");
+    await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 50);
+    expect(readSpy).not.toHaveBeenCalled();
+    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    readSpy.mockRestore();
+  });
+
+  it("updates local results when cached shows sync in during an active query", async () => {
+    vi.useRealTimers();
+    setHhpandaGateEnabled(true);
+    const view = renderSearch("zzz");
+    await seedShow(cachedShow({ slug: "zzz-show", title: "ZZZ Show" }));
+    await waitFor(() => {
+      expect(view.result.current).toEqual({
+        status: "success",
+        items: [show("zzz-show", "ZZZ Show")],
+      });
+    });
+    await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 100);
+    expect(mockedSearch).not.toHaveBeenCalled();
+  });
+
+  it("shows only the current query across local hits and online misses", async () => {
+    vi.useRealTimers();
+    setHhpandaGateEnabled(true);
+    await seedShow(cachedShow({ slug: "tien-nghich", title: "Tiên Nghịch" }));
+    const oldOnline = deferred<HhpandaShowSummary[]>();
+    mockedSearch
+      .mockImplementationOnce(() => oldOnline.promise)
+      .mockResolvedValueOnce([show("zzz-online", "ZZZ Online")]);
+
+    const view = renderSearch("alpha");
+    await waitFor(() => {
+      expect(mockedSearch).toHaveBeenNthCalledWith(1, "alpha");
+    });
+
+    // Switch to a local hit while alpha's request is still in flight.
+    view.rerender({ query: "tien" });
+    await waitFor(() => {
+      expect(view.result.current.items.map((s) => s.slug)).toEqual([
+        "tien-nghich",
+      ]);
+    });
+    await act(async () => {
+      oldOnline.resolve([show("alpha-online")]);
+      await Promise.resolve();
+    });
+    expect(view.result.current.items.map((s) => s.slug)).toEqual([
+      "tien-nghich",
+    ]);
+    await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 100);
+    expect(mockedSearch).toHaveBeenCalledTimes(1);
+
+    // Switch from the local hit to a local miss: online runs for zzz only.
+    view.rerender({ query: "zzz" });
+    await waitFor(() => {
+      expect(mockedSearch).toHaveBeenNthCalledWith(2, "zzz");
+    });
+    await waitFor(() => {
+      expect(view.result.current).toEqual({
+        status: "success",
+        items: [show("zzz-online", "ZZZ Online")],
+      });
+    });
   });
 });

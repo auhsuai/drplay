@@ -1,8 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import type { HhpandaShowRow } from "../db/db";
+import { useActiveAccountId } from "../utils/activeAccount";
 import {
   hhpandaSearchShows,
   type HhpandaShowSummary,
 } from "../utils/hhpandaApi";
+import { listHhpandaShows } from "../utils/hhpandaIndex";
+import { searchHhpandaShowsLocal } from "../utils/hhpandaLocalSearch";
 import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
 
 export const HHPANDA_SEARCH_DEBOUNCE_MS = 275;
@@ -20,20 +25,58 @@ interface StoredSearchResult {
   items: HhpandaShowSummary[];
 }
 
-const IDLE: HhpandaSearchState = { status: "idle", items: [] };
+interface CachedShows {
+  accountId: string;
+  rows: HhpandaShowRow[];
+}
 
-// Online show search for the active query. The stored result is keyed by the
-// trimmed query so a late answer from an older query is never displayed, and
-// the effect cleanup marks in-flight work stale on query change, gate off or
-// unmount (no state writes after unmount).
+const IDLE: HhpandaSearchState = { status: "idle", items: [] };
+const NO_ROWS: HhpandaShowRow[] = [];
+
+// Local-first show search: cached HHPanda rows for the active account answer
+// the query when they match; only a local miss falls back to the online
+// command after a debounce. The stored online result is keyed by the trimmed
+// query so a late answer from an older query is never displayed, and the
+// effect cleanup marks in-flight work stale on query change, local hit,
+// gate off or unmount (no state writes after unmount).
 export function useHhpandaSearch(query: string): HhpandaSearchState {
   const gateEnabled = useHhpandaGateEnabled();
+  const accountId = useActiveAccountId();
   const key = query.trim();
+  const hasQuery = key !== "";
+  const active = gateEnabled && hasQuery;
   const [stored, setStored] = useState<StoredSearchResult | null>(null);
+
+  const cached = useLiveQuery<CachedShows>(async () => {
+    if (!gateEnabled || !hasQuery) return { accountId, rows: NO_ROWS };
+    try {
+      const rows = await listHhpandaShows(accountId);
+      return { accountId, rows };
+    } catch {
+      // listHhpandaShows already reported the failure via captureError;
+      // treat an unreadable cache as empty so online search can still answer.
+      return { accountId, rows: NO_ROWS };
+    }
+  }, [accountId, gateEnabled, hasQuery]);
+
+  const localItems = useMemo(() => {
+    if (!active || cached === undefined || cached.accountId !== accountId) {
+      return [];
+    }
+    return searchHhpandaShowsLocal(cached.rows, key);
+  }, [active, accountId, cached, key]);
+  const hasLocal = localItems.length > 0;
 
   useEffect(() => {
     if (!gateEnabled || key === "") {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- clearing the stored result on gate-off/empty query drops stale rows before the next search
+      setStored(null);
+      return;
+    }
+    if (hasLocal) {
+      // Local cache answers this query; cleanup cancels any pending online
+      // timer and marks an in-flight response stale. Drop any earlier online
+      // result so it cannot resurface if the cache later changes.
       setStored(null);
       return;
     }
@@ -53,9 +96,10 @@ export function useHhpandaSearch(query: string): HhpandaSearchState {
       alive = false;
       clearTimeout(timer);
     };
-  }, [gateEnabled, key]);
+  }, [gateEnabled, key, hasLocal]);
 
-  if (!gateEnabled || key === "") return IDLE;
+  if (!active) return IDLE;
+  if (localItems.length > 0) return { status: "success", items: localItems };
   if (stored === null || stored.key !== key) {
     return { status: "loading", items: [] };
   }

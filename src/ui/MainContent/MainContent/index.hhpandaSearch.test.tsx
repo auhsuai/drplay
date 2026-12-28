@@ -15,7 +15,7 @@ import { invoke } from "@tauri-apps/api/core";
 import en from "../../../locales/en/translation.json";
 import { MainContent } from "./index";
 import type { DriveItem } from "../../../types";
-import { db } from "../../../db/db";
+import { db, type HhpandaShowRow } from "../../../db/db";
 import { DB_NAME } from "../../../db/dbTestUtils";
 import { useDriveStore } from "../../../store/driveStore";
 import { useAuthStore } from "../../../store/authStore";
@@ -64,17 +64,16 @@ vi.mock("react-i18next", () => {
   };
 });
 
+const { useLiveQueryMock } = vi.hoisted(() => ({
+  useLiveQueryMock: vi.fn(),
+}));
 vi.mock("dexie-react-hooks", () => ({
-  useLiveQuery: () => undefined,
+  useLiveQuery: useLiveQueryMock,
 }));
 
 vi.mock("../../../utils/streamPrefetcher", () => ({
   prefetchVisibleTracks: vi.fn(),
   clearPrefetchedStreams: vi.fn(),
-}));
-
-vi.mock("../../../utils/normalizeText", () => ({
-  normalizeText: (s: string) => s.toLowerCase(),
 }));
 
 const { useDriveExplorerMock } = vi.hoisted(() => ({
@@ -124,6 +123,30 @@ function deferred<T>() {
     reject = rej;
   });
   return { promise, resolve, reject };
+}
+
+async function useRealLiveQuery(): Promise<void> {
+  const actual =
+    await vi.importActual<typeof import("dexie-react-hooks")>(
+      "dexie-react-hooks",
+    );
+  useLiveQueryMock.mockImplementation((...args: unknown[]) =>
+    (actual.useLiveQuery as (...a: unknown[]) => unknown)(...args),
+  );
+}
+
+async function seedCachedShow(
+  overrides: Partial<HhpandaShowRow> & Pick<HhpandaShowRow, "slug" | "title">,
+): Promise<void> {
+  const { slug, title, url, ...rest } = overrides;
+  await db.hhpandaShows.put({
+    accountId: ACCOUNT,
+    slug,
+    title,
+    url: url ?? `https://hhpanda.st/${slug}`,
+    updatedAt: 1,
+    ...rest,
+  });
 }
 
 function makeNormalItems(): DriveItem[] {
@@ -198,6 +221,8 @@ function makeProps(overrides: Record<string, unknown> = {}) {
 
 beforeEach(async () => {
   vi.clearAllMocks();
+  useLiveQueryMock.mockReset();
+  useLiveQueryMock.mockReturnValue(undefined);
   localStorage.clear();
   useDriveExplorerMock.mockReset();
   await Dexie.delete(DB_NAME).catch(() => undefined);
@@ -406,5 +431,56 @@ describe("MainContent HHPanda online search", () => {
     });
     expect(screen.queryByText("A Show")).toBeNull();
     expect(searchInvokeCalls()).toHaveLength(1);
+  });
+
+  it("serves cached local matches without online search and click still upserts + opens the show", async () => {
+    setHhpandaGateEnabled(true);
+    await useRealLiveQuery();
+    await seedCachedShow({
+      slug: "tien-nghich",
+      title: "Tiên Nghịch",
+      postId: 17625,
+      thumbnail: "https://img/tien-nghich.jpg",
+      modified: "2026-10-04T17:09:34",
+    });
+    const setSearchQuery = vi.fn();
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({
+        searchQuery: "tien",
+        hasSearchQuery: true,
+        setSearchQuery,
+      }),
+    );
+    const props = makeProps();
+    render(<MainContent {...props} />);
+
+    const row = await screen.findByTestId("hhpanda-search-row");
+    expect(row.getAttribute("data-hhpanda-slug")).toBe("tien-nghich");
+    expect(row.textContent).toContain("Tiên Nghịch");
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(searchInvokeCalls()).toEqual([]);
+
+    fireEvent.click(row);
+    expect(setSearchQuery).toHaveBeenCalledWith("");
+    expect(props.onOpenFolder).toHaveBeenCalledWith(
+      hhpandaShowFolderId("tien-nghich"),
+      "Tiên Nghịch",
+      HHPANDA_ROOT_ID,
+    );
+    await waitFor(async () => {
+      const stored = await db.hhpandaShows.get([ACCOUNT, "tien-nghich"]);
+      expect(stored).toMatchObject({
+        slug: "tien-nghich",
+        title: "Tiên Nghịch",
+        url: "https://hhpanda.st/tien-nghich",
+        postId: 17625,
+        thumbnail: "https://img/tien-nghich.jpg",
+        modified: "2026-10-04T17:09:34",
+      });
+      expect(stored?.updatedAt).toBeGreaterThan(1);
+    });
+    expect(
+      await db.hhpandaSync.get([ACCOUNT, "show:tien-nghich"]),
+    ).toBeUndefined();
   });
 });
