@@ -9,6 +9,7 @@ use std::{collections::HashMap, future::Future, io, pin::Pin, sync::Arc, time::D
 use bytes::Bytes;
 use http_body_util::combinators::UnsyncBoxBody;
 
+use super::hhpanda::HhpandaStreamHub;
 use super::TokenSource;
 use crate::telegram::scheduler::FarSeekOutcome;
 use crate::telegram::transfer::{TelegramTransferMetadata, TransferError};
@@ -92,6 +93,8 @@ pub(crate) struct ProxyContext {
     pub(super) body_idle_timeout: Duration,
     pub(super) sink: ErrorSink,
     pub(super) telegram: Option<Arc<dyn TelegramStreamSource>>,
+    /// HHPanda relay sessions + upstream client (shared with the Tauri commands).
+    pub(super) hhpanda: Arc<HhpandaStreamHub>,
     /// Last Range start requested per `(peer_id, message_id)`; a new request
     /// at least `FAR_SEEK_THRESHOLD_BYTES` away triggers `far_seek`.
     pub(super) telegram_offsets: std::sync::Mutex<HashMap<(i64, i32), u64>>,

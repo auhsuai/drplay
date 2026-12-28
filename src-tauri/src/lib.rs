@@ -451,6 +451,8 @@ pub fn run() {
             hhpanda::hhpanda_search_shows,
             hhpanda::hhpanda_fetch_show,
             hhpanda::hhpanda_resolve_stream,
+            stream_proxy::hhpanda_open_stream,
+            stream_proxy::hhpanda_close_stream,
             stream_proxy::stream_proxy_start,
             stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track

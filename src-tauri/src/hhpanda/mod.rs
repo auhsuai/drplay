@@ -19,7 +19,8 @@ pub use types::{
 };
 
 use crate::hhpanda::error::HhpandaError;
-use crate::hhpanda::resolve::{fetch_show, resolve_stream, search_shows};
+use crate::hhpanda::resolve::{fetch_show, search_shows};
+pub(crate) use crate::hhpanda::resolve::resolve_stream;
 
 fn command_error(action: &str, context: &str, error: &HhpandaError) -> String {
     log::warn!("[hhpanda] {action} failed for {context}: {error}");

@@ -23,6 +23,10 @@ mod upstream;
 mod response;
 mod telegram;
 mod timing;
+mod hhpanda;
+
+pub use hhpanda::HhpandaStreamHandle;
+pub(crate) use hhpanda::HhpandaStreamHub;
 
 // The credential policy for one upstream hop is shared with the download
 // transport (src/file_download.rs): both follow redirects manually, and both
@@ -286,6 +290,8 @@ struct StartedProxy {
     /// The exact token source the running server holds (as `Arc<dyn TokenSource>`),
     /// kept concrete so logout can drop its cached access token.
     tokens: Arc<DriveTokenSource>,
+    /// HHPanda relay session hub shared with the running server.
+    hhpanda: Arc<HhpandaStreamHub>,
 }
 
 /// Serialized shape of `stream_proxy_start`: the frontend needs the capability
@@ -342,7 +348,8 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
     let telegram = app
         .try_state::<crate::telegram::TelegramState>()
         .and_then(|state| state.stream_proxy_source());
-    let port = server::spawn_proxy_with_telegram(
+    let hhpanda = HhpandaStreamHub::new()?;
+    let port = server::spawn_proxy_with_telegram_and_hhpanda(
         sink,
         DRIVE_BASE_URL.to_string(),
         // Hand the server one clone as the trait object while keeping the
@@ -353,11 +360,13 @@ pub async fn stream_proxy_start(app: tauri::AppHandle) -> Result<StreamProxyInfo
         UPSTREAM_BODY_IDLE_TIMEOUT,
         capability.clone(),
         telegram,
+        Arc::clone(&hhpanda),
     )?;
     *guard = Some(StartedProxy {
         port,
         capability: capability.clone(),
         tokens,
+        hhpanda,
     });
     log::info!("[stream-proxy] started on 127.0.0.1:{port}");
     Ok(StreamProxyInfo { port, capability })
@@ -377,8 +386,75 @@ pub fn stream_proxy_clear_token(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolves an HHPanda stream server-side (validated input only: post id,
+/// episode, server variant, quality — never a raw URL from JS), registers a
+/// relay session in the running proxy and returns the localhost handle for mpv.
+#[tauri::command]
+pub async fn hhpanda_open_stream(
+    app: tauri::AppHandle,
+    post_id: String,
+    ep: String,
+    sv: u8,
+    quality: String,
+) -> Result<HhpandaStreamHandle, String> {
+    let resolved = crate::hhpanda::resolve_stream(&post_id, &ep, sv, &quality)
+        .await
+        .map_err(|error| {
+            log::warn!(
+                "[hhpanda] open_stream failed for post_id={} ep={} sv={} quality={}: {error}",
+                post_id.chars().take(32).collect::<String>(),
+                ep.chars().take(64).collect::<String>(),
+                sv,
+                quality.chars().take(16).collect::<String>()
+            );
+            error.to_string()
+        })?;
+    let state = proxy_state(&app);
+    let (port, capability, hub) = {
+        let guard = lock_state(&state)?;
+        let started = guard
+            .as_ref()
+            .ok_or_else(|| "stream proxy is not started".to_string())?;
+        (
+            started.port,
+            started.capability.clone(),
+            Arc::clone(&started.hhpanda),
+        )
+    };
+    hub.open_stream(&resolved, port, &capability)
+}
+
+/// Releases the relay session identified by a handle URL returned from
+/// `hhpanda_open_stream`. Returns `true` when a session was removed.
+#[tauri::command]
+pub fn hhpanda_close_stream(app: tauri::AppHandle, url: String) -> Result<bool, String> {
+    let Some(sid) = hhpanda_session_id_from_url(&url) else {
+        return Ok(false);
+    };
+    let state = proxy_state(&app);
+    let guard = lock_state(&state)?;
+    let Some(started) = guard.as_ref() else {
+        return Ok(false);
+    };
+    Ok(started.hhpanda.close_session(sid))
+}
+
+/// Extracts `{sid}` from `http://127.0.0.1:{port}/stream/{capability}/hh/{sid}/...`.
+fn hhpanda_session_id_from_url(url: &str) -> Option<&str> {
+    let (_, tail) = url.split_once("/hh/")?;
+    let sid = tail.split('/').next()?;
+    if sid.is_empty() {
+        None
+    } else {
+        Some(sid)
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod telegram_tests;
+
+#[cfg(test)]
+mod hhpanda_tests;
