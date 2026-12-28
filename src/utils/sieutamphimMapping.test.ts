@@ -104,6 +104,38 @@ describe("sieutamphimMapping", () => {
     ).toBe("video");
   });
 
+  it("carries isNew from episode rows into display and track metadata", () => {
+    const [plain, fresh] = groupStpEpisodeRows([
+      episodeRow("2", { isNew: true }),
+      episodeRow("1"),
+    ]);
+    if (fresh === undefined || plain === undefined) {
+      throw new Error("missing display");
+    }
+    expect(fresh.isNew).toBe(true);
+    expect(plain.isNew).toBe(false);
+    expect(
+      stpEpisodeToDriveItem(fresh, "stp-show:show-a", "Show A").trackInfo?.stp
+        ?.isNew,
+    ).toBe(true);
+    expect(
+      stpEpisodeToDriveItem(plain, "stp-show:show-a", "Show A").trackInfo?.stp
+        ?.isNew,
+    ).toBeUndefined();
+  });
+
+  it("attaches stpNewCount to the show folder only when positive", () => {
+    const row: StpShowRow = {
+      accountId: ACCOUNT,
+      slug: "show-a",
+      title: "Show A",
+      updatedAt: 1,
+    };
+    expect(stpShowToDriveItem(row, 2).stpNewCount).toBe(2);
+    expect(stpShowToDriveItem(row, 0).stpNewCount).toBeUndefined();
+    expect(stpShowToDriveItem(row).stpNewCount).toBeUndefined();
+  });
+
   it("defaults the title/label to Tập N when the row has no label", () => {
     const [display] = groupStpEpisodeRows([episodeRow("3")]);
     if (display === undefined) throw new Error("missing display");

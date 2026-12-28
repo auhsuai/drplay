@@ -5,10 +5,12 @@ import { captureError } from "./errorLog";
 import { setHhpandaGateEnabled } from "./hhpandaGate";
 import {
   sieutamphimFetchShow,
+  sieutamphimFetchUpdates,
   sieutamphimGetBaseUrl,
   sieutamphimListShows,
   StpApiError,
   STP_FETCH_SHOW_COMMAND,
+  STP_FETCH_UPDATES_COMMAND,
   STP_GET_BASE_URL_COMMAND,
   STP_LIST_SHOWS_COMMAND,
   STP_LIST_SHOWS_TIMEOUT_MS,
@@ -77,6 +79,50 @@ describe("sieutamphimApi normalization", () => {
         lastmod: "2026-12-01",
       },
     ]);
+  });
+
+  it("normalizes fetch updates pages and passes the cursor", async () => {
+    mockedInvoke.mockResolvedValueOnce({
+      shows: [
+        {
+          slug: "show-a",
+          title: "Show A",
+          url: "/xem-phim/show-a/",
+          lastmod: "2026-12-28T11:18:42+00:00",
+        },
+        { slug: "show-a", title: "Duplicate", url: "/xem-phim/show-a/" },
+        { slug: "bad/slug", title: "Bad", url: "/x" },
+      ],
+      latestModified: "2026-12-28T11:18:42+00:00",
+    });
+    const page = await sieutamphimFetchUpdates("2026-12-27T00:00:00+00:00");
+    expect(mockedInvoke).toHaveBeenCalledWith(STP_FETCH_UPDATES_COMMAND, {
+      modifiedAfter: "2026-12-27T00:00:00+00:00",
+      baseOverride: null,
+    });
+    expect(page).toEqual({
+      shows: [
+        {
+          slug: "show-a",
+          title: "Show A",
+          url: "/xem-phim/show-a/",
+          lastmod: "2026-12-28T11:18:42+00:00",
+        },
+      ],
+      latestModified: "2026-12-28T11:18:42+00:00",
+    });
+
+    mockedInvoke.mockResolvedValueOnce({ shows: [] });
+    await expect(sieutamphimFetchUpdates(null)).resolves.toEqual({ shows: [] });
+    expect(mockedInvoke).toHaveBeenLastCalledWith(STP_FETCH_UPDATES_COMMAND, {
+      modifiedAfter: null,
+      baseOverride: null,
+    });
+
+    mockedInvoke.mockResolvedValueOnce({ nope: true });
+    await expect(sieutamphimFetchUpdates(null)).rejects.toMatchObject({
+      kind: "parse",
+    });
   });
 
   it("normalizes show details and episode servers/flags", async () => {

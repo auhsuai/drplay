@@ -195,7 +195,7 @@ pub(crate) async fn list_shows_with_limits<T: HhpandaTransport>(
 /// Parses `YYYY-MM-DDTHH:MM:SS[.frac][Z|±HH:MM]` to UTC epoch seconds. A
 /// missing timezone is treated as UTC: WP REST returns the site-local time
 /// without an offset consistently for every row, so ordering is unaffected.
-fn parse_iso8601_utc_seconds(value: &str) -> Option<i64> {
+pub(crate) fn parse_iso8601_utc_seconds(value: &str) -> Option<i64> {
     let trimmed = value.trim();
     let bytes = trimmed.as_bytes();
     if bytes.len() < 19 {

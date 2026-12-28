@@ -21,6 +21,16 @@ pub struct StpShowSummary {
     pub lastmod: Option<String>,
 }
 
+/// One snapshot of sitemap entries newer than a cursor. `latestModified` is
+/// the newest `lastmod` in the whole sitemap (even when `shows` is empty).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StpUpdatesPage {
+    pub shows: Vec<StpShowSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_modified: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StpEpisode {

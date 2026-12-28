@@ -21,6 +21,7 @@ export type StpEpisodeDisplay = {
   servers: string[];
   hasHx: boolean;
   hasKp: boolean;
+  isNew: boolean;
 };
 
 /** Natural ascending order by leading episode number (reuses the HHPanda sorter). */
@@ -62,11 +63,15 @@ export function groupStpEpisodeRows(
       servers: [...row.servers],
       hasHx: row.hasHx,
       hasKp: row.hasKp,
+      isNew: row.isNew === true,
     };
   });
 }
 
-export function stpShowToDriveItem(row: StpShowRow): DriveItem {
+export function stpShowToDriveItem(
+  row: StpShowRow,
+  newEpisodeCount = 0,
+): DriveItem {
   const coverUrl =
     row.coverPath !== undefined ? stpCoverUrl(row.coverPath) : null;
   return {
@@ -78,6 +83,7 @@ export function stpShowToDriveItem(row: StpShowRow): DriveItem {
     ...(row.lastmod !== undefined ? { modifiedTime: row.lastmod } : {}),
     ...(coverUrl !== null ? { coverUrl } : {}),
     capabilities: { ...STP_CAPABILITIES },
+    ...(newEpisodeCount > 0 ? { stpNewCount: newEpisodeCount } : {}),
   };
 }
 
@@ -114,6 +120,7 @@ export function stpEpisodeToDriveItem(
         servers: [...display.servers],
         hasHx: display.hasHx,
         hasKp: display.hasKp,
+        ...(display.isNew ? { isNew: true } : {}),
       },
     },
   };

@@ -6,11 +6,13 @@ export const STP_GET_BASE_URL_COMMAND = "sieutamphim_get_base_url";
 export const STP_LIST_SHOWS_COMMAND = "sieutamphim_list_shows";
 export const STP_SEARCH_SHOWS_COMMAND = "sieutamphim_search_shows";
 export const STP_FETCH_SHOW_COMMAND = "sieutamphim_fetch_show";
+export const STP_FETCH_UPDATES_COMMAND = "sieutamphim_fetch_updates";
 export const STP_CACHE_COVER_COMMAND = "sieutamphim_cache_cover";
 export const STP_GET_BASE_URL_TIMEOUT_MS = 65_000;
 export const STP_LIST_SHOWS_TIMEOUT_MS = 65_000;
 export const STP_SEARCH_SHOWS_TIMEOUT_MS = 65_000;
 export const STP_FETCH_SHOW_TIMEOUT_MS = 45_000;
+export const STP_FETCH_UPDATES_TIMEOUT_MS = 65_000;
 export const STP_CACHE_COVER_TIMEOUT_MS = 30_000;
 
 const LOG_SOURCE = "sieutamphim";
@@ -43,6 +45,11 @@ export type StpShowDetail = {
   currentEp?: string | undefined;
   servers?: string[] | undefined;
   episodes: StpEpisode[];
+};
+
+export type StpUpdatesPage = {
+  shows: StpShowSummary[];
+  latestModified?: string | undefined;
 };
 
 export type StpApiErrorKind =
@@ -116,6 +123,17 @@ function normalizeList(raw: unknown): StpShowSummary[] | null {
     out.push(summary);
   }
   return out;
+}
+
+function normalizeUpdates(raw: unknown): StpUpdatesPage | null {
+  if (!isRecord(raw) || !Array.isArray(raw.shows)) return null;
+  const shows = normalizeList(raw.shows);
+  if (shows === null) return null;
+  const latestModified = nonEmptyString(raw.latestModified);
+  return {
+    shows,
+    ...(latestModified !== undefined ? { latestModified } : {}),
+  };
 }
 
 function normalizeEpisode(raw: unknown): StpEpisode | null {
@@ -203,6 +221,7 @@ async function runCommand<T>(
   label:
     | "get-base-url"
     | "list-shows"
+    | "fetch-updates"
     | "search-shows"
     | "fetch-show"
     | "cache-cover",
@@ -252,6 +271,19 @@ export function sieutamphimListShows(
     { baseOverride: baseOverride ?? null },
     STP_LIST_SHOWS_TIMEOUT_MS,
     normalizeList,
+  );
+}
+
+export function sieutamphimFetchUpdates(
+  modifiedAfter?: string | null,
+  baseOverride?: string,
+): Promise<StpUpdatesPage> {
+  return runCommand(
+    "fetch-updates",
+    STP_FETCH_UPDATES_COMMAND,
+    { modifiedAfter: modifiedAfter ?? null, baseOverride: baseOverride ?? null },
+    STP_FETCH_UPDATES_TIMEOUT_MS,
+    normalizeUpdates,
   );
 }
 

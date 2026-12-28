@@ -9,6 +9,7 @@ import {
   ensureStpShowFresh,
   ensureStpShowsFresh,
 } from "../utils/sieutamphimRefresh";
+import { runSieutamphimIncrementalUpdate } from "../utils/sieutamphimUpdates";
 
 type RefreshTarget = { kind: "shows" } | { kind: "show"; slug: string };
 
@@ -29,7 +30,7 @@ export interface StpListingRefreshState {
   error: boolean;
   refreshing: boolean;
   retry: () => void;
-  /** Manual refresh: bypasses the TTL. */
+  /** Manual refresh: bypasses the TTL (root also runs the incremental update). */
   refreshNow: () => void;
 }
 
@@ -95,7 +96,17 @@ export function useSieutamphimListingRefresh(
     setManual({ key, refreshing: true, error: false });
     const work =
       target.kind === "shows"
-        ? ensureStpShowsFresh(accountId, { force: true })
+        ? (async () => {
+            const list = await ensureStpShowsFresh(accountId, {
+              force: true,
+            });
+            if (!list.ok) return list;
+            const update = await runSieutamphimIncrementalUpdate(accountId);
+            return {
+              ok: update.ok,
+              fetched: list.fetched || update.shows > 0,
+            };
+          })()
         : ensureStpShowFresh(accountId, target.slug, { force: true });
     void work
       .then((result) => {

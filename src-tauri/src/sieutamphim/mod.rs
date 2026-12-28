@@ -19,7 +19,9 @@ mod tests;
 pub(crate) use client::USER_AGENT;
 pub use cover::init_stp_covers_root;
 pub(crate) use cover::read_stp_cover;
-pub use types::{StpEpisode, StpResolveResult, StpSearchResult, StpShowDetail, StpShowSummary};
+pub use types::{
+    StpEpisode, StpResolveResult, StpSearchResult, StpShowDetail, StpShowSummary, StpUpdatesPage,
+};
 
 use crate::sieutamphim::error::StpError;
 
@@ -77,6 +79,28 @@ pub async fn sieutamphim_list_shows(
     resolve::list_shows(base_override.as_deref())
         .await
         .map_err(|error| command_error("list_shows", context, &error))
+}
+
+#[tauri::command]
+pub async fn sieutamphim_fetch_updates(
+    modified_after: Option<String>,
+    base_override: Option<String>,
+) -> Result<StpUpdatesPage, String> {
+    let after_context = match modified_after
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => format!("modified_after={:?}", short_context(value)),
+        None => "modified_after=None".to_string(),
+    };
+    let context = format!(
+        "{after_context} {}",
+        override_context(base_override.as_deref())
+    );
+    resolve::fetch_updates(modified_after.as_deref(), base_override.as_deref())
+        .await
+        .map_err(|error| command_error("fetch_updates", &context, &error))
 }
 
 #[tauri::command]

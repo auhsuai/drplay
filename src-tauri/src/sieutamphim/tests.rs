@@ -32,6 +32,7 @@ const SHOW_HTML: &str = include_str!("tests/fixtures/show_7vien_excerpt.html");
 const EP_HX_HTML: &str = include_str!("tests/fixtures/ep_hx_excerpt.html");
 const EP_KP_HTML: &str = include_str!("tests/fixtures/ep_kp_excerpt.html");
 const SITEMAP_XML: &str = include_str!("tests/fixtures/sitemap_excerpt.xml");
+const SITEMAP_UPDATES_XML: &str = include_str!("tests/fixtures/sitemap_updates.xml");
 const SEARCH_JSON: &str = include_str!("tests/fixtures/search_conan.json");
 const PORTAL_HTML: &str = include_str!("tests/fixtures/portal_sample.html");
 
@@ -2268,6 +2269,237 @@ fn stp_cover_module_has_no_delete_directory_logic() {
 }
 
 // ---------------------------------------------------------------------------
+// S5b: incremental sitemap updates tests (sieutamphim_fetch_updates)
+// ---------------------------------------------------------------------------
+
+fn sitemap_updates_transport() -> ScriptedTransport {
+    ScriptedTransport::new(vec![resp(200, SITEMAP_UPDATES_XML.as_bytes().to_vec())])
+}
+
+#[tokio::test]
+async fn updates_fixture_filters_by_utc_instant_and_reports_latest() {
+    let cache = fresh_cache_with(TEST_BASE);
+    let page = resolve::fetch_updates_with(
+        &sitemap_updates_transport(),
+        TEST_NO_DELAY,
+        &cache,
+        None,
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("baseline page");
+    assert_eq!(
+        page.shows
+            .iter()
+            .map(|show| show.slug.as_str())
+            .collect::<Vec<_>>(),
+        vec!["show-c", "show-b", "show-a", "show-e", "show-old", "show-d"],
+        "chronological desc by parsed UTC instant; shows without lastmod last"
+    );
+    assert_eq!(
+        page.latest_modified.as_deref(),
+        Some("2026-12-28T06:00:00-05:00"),
+        "latest is the max instant across the whole sitemap"
+    );
+    let show_c = &page.shows[0];
+    assert_eq!(show_c.title, "Show C");
+    assert_eq!(
+        show_c.poster.as_deref(),
+        Some("/wp-content/themes/sieutamphim/assets/posters/show-c.webp?v=2")
+    );
+
+    // Strictly newer than 10:00Z: the +02:00 tie (12:00+02:00 == 10:00Z) is
+    // excluded, only 11:00Z (06:00-05:00) remains.
+    let after_ten = resolve::fetch_updates_with(
+        &sitemap_updates_transport(),
+        TEST_NO_DELAY,
+        &cache,
+        Some("2026-12-28T10:00:00+00:00"),
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("after 10:00Z");
+    assert_eq!(
+        after_ten
+            .shows
+            .iter()
+            .map(|show| show.slug.as_str())
+            .collect::<Vec<_>>(),
+        vec!["show-c"]
+    );
+    assert_eq!(
+        after_ten.latest_modified.as_deref(),
+        Some("2026-12-28T06:00:00-05:00")
+    );
+
+    let after_ten_thirty = resolve::fetch_updates_with(
+        &sitemap_updates_transport(),
+        TEST_NO_DELAY,
+        &cache,
+        Some("2026-12-28T12:30:00+02:00"),
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("after 10:30Z");
+    assert_eq!(
+        after_ten_thirty
+            .shows
+            .iter()
+            .map(|show| show.slug.as_str())
+            .collect::<Vec<_>>(),
+        vec!["show-c"]
+    );
+
+    // Cursor at the latest instant: no shows, latest still reported.
+    let at_latest = resolve::fetch_updates_with(
+        &sitemap_updates_transport(),
+        TEST_NO_DELAY,
+        &cache,
+        Some("2026-12-28T11:00:00Z"),
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("at latest");
+    assert!(at_latest.shows.is_empty());
+    assert_eq!(
+        at_latest.latest_modified.as_deref(),
+        Some("2026-12-28T06:00:00-05:00")
+    );
+
+    let after_eve = resolve::fetch_updates_with(
+        &sitemap_updates_transport(),
+        TEST_NO_DELAY,
+        &cache,
+        Some("2026-12-27T23:30:00Z"),
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("after dec 27 23:30Z");
+    assert_eq!(
+        after_eve
+            .shows
+            .iter()
+            .map(|show| show.slug.as_str())
+            .collect::<Vec<_>>(),
+        vec!["show-c", "show-b", "show-a"]
+    );
+}
+
+#[tokio::test]
+async fn updates_request_uses_single_movies_sitemap_and_blank_cursor_returns_all() {
+    let transport = sitemap_updates_transport();
+    let cache = fresh_cache_with(TEST_BASE);
+    let page = resolve::fetch_updates_with(
+        &transport,
+        TEST_NO_DELAY,
+        &cache,
+        Some("   "),
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("blank cursor treated as baseline");
+    assert_eq!(page.shows.len(), 6);
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].url, format!("{TEST_BASE}/sitemap-movies.xml"));
+    assert_eq!(requests[0].header_value("Accept-Encoding"), Some("gzip"));
+}
+
+#[tokio::test]
+async fn updates_reject_invalid_cursor_before_network() {
+    let cache = fresh_cache_with(TEST_BASE);
+    for invalid in ["yesterday; drop", "2026-13-01T00:00:00Z", "2026-12-28"] {
+        let transport = ScriptedTransport::new(Vec::new());
+        let error = resolve::fetch_updates_with(
+            &transport,
+            TEST_NO_DELAY,
+            &cache,
+            Some(invalid),
+            Some(TEST_BASE),
+        )
+        .await
+        .expect_err("invalid cursor rejected");
+        assert_eq!(error.code, ErrorCode::InvalidInput, "input={invalid}");
+        assert!(error.to_string().contains("invalid_input"), "error={error}");
+        assert!(
+            transport.requests().is_empty(),
+            "no network for invalid cursor {invalid}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn updates_empty_sitemap_has_no_shows_and_no_latest() {
+    let empty = r#"<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>"#;
+    let transport = ScriptedTransport::new(vec![resp(200, empty.as_bytes().to_vec())]);
+    let cache = fresh_cache_with(TEST_BASE);
+    let page =
+        resolve::fetch_updates_with(&transport, TEST_NO_DELAY, &cache, None, Some(TEST_BASE))
+            .await
+            .expect("empty sitemap");
+    assert!(page.shows.is_empty());
+    assert_eq!(page.latest_modified, None);
+
+    // A sitemap whose entries have no lastmod: baseline returns everything,
+    // latest is None, incremental with a cursor returns nothing.
+    let no_lastmod = r#"<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://www.sieutamphim.tech/xem-phim/no-date/</loc></url></urlset>"#;
+    let transport = ScriptedTransport::new(vec![
+        resp(200, no_lastmod.as_bytes().to_vec()),
+        resp(200, no_lastmod.as_bytes().to_vec()),
+    ]);
+    let baseline =
+        resolve::fetch_updates_with(&transport, TEST_NO_DELAY, &cache, None, Some(TEST_BASE))
+            .await
+            .expect("baseline without lastmod");
+    assert_eq!(baseline.shows.len(), 1);
+    assert_eq!(baseline.latest_modified, None);
+    let filtered = resolve::fetch_updates_with(
+        &transport,
+        TEST_NO_DELAY,
+        &cache,
+        Some("2026-12-01T00:00:00Z"),
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("cursor filters out undated shows");
+    assert!(filtered.shows.is_empty());
+    assert_eq!(filtered.latest_modified, None);
+}
+
+#[tokio::test]
+async fn updates_http_errors_retry_bounded_and_malformed_body_reports_list_failed() {
+    let cache = fresh_cache_with(TEST_BASE);
+    let transport = ScriptedTransport::new(vec![
+        resp(500, "server error"),
+        resp(500, "server error"),
+        resp(500, "server error"),
+    ]);
+    let error =
+        resolve::fetch_updates_with(&transport, TEST_NO_DELAY, &cache, None, Some(TEST_BASE))
+            .await
+            .expect_err("500 fails");
+    assert_eq!(error.code, ErrorCode::ListFailed);
+    assert!(error.to_string().contains("500"), "error={error}");
+    assert_eq!(transport.requests().len(), 3, "GET retried twice");
+
+    let transport = ScriptedTransport::new(vec![resp(404, "not found")]);
+    let error =
+        resolve::fetch_updates_with(&transport, TEST_NO_DELAY, &cache, None, Some(TEST_BASE))
+            .await
+            .expect_err("404 fails");
+    assert_eq!(error.code, ErrorCode::ListFailed);
+    assert_eq!(transport.requests().len(), 1, "404 not retried");
+
+    let transport = ScriptedTransport::new(vec![resp_html("<html>nope</html>")]);
+    let error =
+        resolve::fetch_updates_with(&transport, TEST_NO_DELAY, &cache, None, Some(TEST_BASE))
+            .await
+            .expect_err("html body is not a sitemap");
+    assert_eq!(error.code, ErrorCode::ListFailed);
+    assert_eq!(transport.requests().len(), 1);
+}
+
+// ---------------------------------------------------------------------------
 // Live tests (ignored: hit the real site + media CDN)
 // ---------------------------------------------------------------------------
 
@@ -2355,6 +2587,48 @@ async fn live_list_shows() {
         .as_deref()
         .map(|p| p.starts_with("/wp-content/"))
         .unwrap_or(true)));
+}
+
+#[tokio::test]
+#[ignore = "hits live sieutamphim sitemap"]
+async fn live_fetch_updates() {
+    let baseline = resolve::fetch_updates(None, None)
+        .await
+        .expect("live fetch_updates baseline");
+    let latest = baseline.latest_modified.clone();
+    println!(
+        "[live_fetch_updates] baseline shows={} latest={:?} first={:?} last={:?}",
+        baseline.shows.len(),
+        latest,
+        baseline
+            .shows
+            .first()
+            .map(|show| (show.slug.as_str(), show.lastmod.as_deref())),
+        baseline
+            .shows
+            .last()
+            .map(|show| (show.slug.as_str(), show.lastmod.as_deref())),
+    );
+    assert!(
+        baseline.shows.len() > 3000,
+        "expected ~3392 shows, got {}",
+        baseline.shows.len()
+    );
+    let latest = latest.expect("sitemap has a lastmod");
+    let after = resolve::fetch_updates(Some(&latest), None)
+        .await
+        .expect("live fetch_updates after latest");
+    println!(
+        "[live_fetch_updates] after={} shows={} latest={:?}",
+        latest,
+        after.shows.len(),
+        after.latest_modified
+    );
+    assert!(
+        after.shows.is_empty(),
+        "cursor at latest should return no shows, got {}",
+        after.shows.len()
+    );
 }
 
 #[tokio::test]

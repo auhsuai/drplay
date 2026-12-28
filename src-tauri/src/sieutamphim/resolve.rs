@@ -13,7 +13,8 @@ use super::client::{
 use super::crypto::CHUNK_SIZE;
 use super::error::{ErrorCode, StpError};
 use super::parse::{self, AbyssSource, MediaInfo};
-use super::types::{StpEpisode, StpResolveResult, StpShowDetail, StpShowSummary};
+use super::types::{StpEpisode, StpResolveResult, StpShowDetail, StpShowSummary, StpUpdatesPage};
+use crate::hhpanda::resolve::parse_iso8601_utc_seconds;
 
 const SITEMAP_PATH: &str = "/sitemap-movies.xml";
 const LIVE_SEARCH_PATH: &str = "/wp-admin/admin-ajax.php";
@@ -59,6 +60,21 @@ pub async fn list_shows(base_override: Option<&str>) -> Result<Vec<StpShowSummar
         &transport,
         RetryPolicy::PRODUCTION,
         base_url::default_cache(),
+        base_override,
+    )
+    .await
+}
+
+pub async fn fetch_updates(
+    modified_after: Option<&str>,
+    base_override: Option<&str>,
+) -> Result<StpUpdatesPage, StpError> {
+    let transport = ReqwestTransport::new()?;
+    fetch_updates_with(
+        &transport,
+        RetryPolicy::PRODUCTION,
+        base_url::default_cache(),
+        modified_after,
         base_override,
     )
     .await
@@ -814,6 +830,93 @@ pub(crate) async fn list_shows_with<T: StpTransport>(
             Err(first_error)
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Incremental updates (sitemap lastmod > cursor)
+// ---------------------------------------------------------------------------
+
+/// Blank input means "no cursor" (baseline); a malformed cursor is rejected
+/// before any network call.
+fn normalize_modified_after(input: Option<&str>) -> Result<Option<String>, StpError> {
+    let Some(value) = input.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if parse_iso8601_utc_seconds(value).is_none() {
+        return Err(StpError::new(
+            ErrorCode::InvalidInput,
+            "fetch_updates",
+            format!(
+                "invalid modified_after: {:?}",
+                truncate(value, LOG_INPUT_LIMIT)
+            ),
+        ));
+    }
+    Ok(Some(value.to_string()))
+}
+
+fn lastmod_instant(value: Option<&str>) -> Option<i64> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .and_then(parse_iso8601_utc_seconds)
+}
+
+/// Max parseable `lastmod` instant across the whole sitemap (first on ties).
+/// Falls back to the first non-empty raw value when nothing parses.
+fn latest_modified_in_catalog(shows: &[StpShowSummary]) -> Option<String> {
+    let mut best: Option<(i64, String)> = None;
+    let mut fallback: Option<String> = None;
+    for show in shows {
+        let Some(value) = show
+            .lastmod
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        if fallback.is_none() {
+            fallback = Some(value.to_string());
+        }
+        let Some(parsed) = parse_iso8601_utc_seconds(value) else {
+            continue;
+        };
+        match &best {
+            Some((current, _)) if *current >= parsed => {}
+            _ => best = Some((parsed, value.to_string())),
+        }
+    }
+    best.map(|(_, value)| value).or(fallback)
+}
+
+pub(crate) async fn fetch_updates_with<T: StpTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+    cache: &BaseUrlCache,
+    modified_after: Option<&str>,
+    base_override: Option<&str>,
+) -> Result<StpUpdatesPage, StpError> {
+    let after = normalize_modified_after(modified_after)?;
+    let after_instant = after.as_deref().and_then(parse_iso8601_utc_seconds);
+    let mut shows = list_shows_with(transport, retry, cache, base_override).await?;
+    let latest_modified = latest_modified_in_catalog(&shows);
+    if let Some(after_instant) = after_instant {
+        shows.retain(|show| {
+            lastmod_instant(show.lastmod.as_deref()).is_some_and(|instant| instant > after_instant)
+        });
+    }
+    // Chronological desc (stable): entries without lastmod last. The cursor
+    // truncation in the frontend relies on this order.
+    shows.sort_by(|left, right| {
+        let left_instant = lastmod_instant(left.lastmod.as_deref()).unwrap_or(i64::MIN);
+        let right_instant = lastmod_instant(right.lastmod.as_deref()).unwrap_or(i64::MIN);
+        right_instant.cmp(&left_instant)
+    });
+    Ok(StpUpdatesPage {
+        shows,
+        latest_modified,
+    })
 }
 
 // ---------------------------------------------------------------------------

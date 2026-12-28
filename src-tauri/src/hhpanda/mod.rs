@@ -9,7 +9,7 @@ pub(crate) mod cover;
 mod crypto;
 mod error;
 mod parse;
-mod resolve;
+pub(crate) mod resolve;
 mod types;
 
 #[cfg(test)]

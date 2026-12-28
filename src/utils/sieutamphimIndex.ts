@@ -9,6 +9,7 @@ import type { StpShowDetail, StpShowSummary } from "./sieutamphimApi";
 
 const SOURCE = "sieutamphimIndex";
 export const STP_SHOWS_SCOPE = "shows";
+export const STP_UPDATES_SCOPE = "updates";
 
 export function stpShowScope(slug: string): string {
   return `show:${slug}`;
@@ -202,6 +203,195 @@ export async function updateStpShowCoverPath(
     });
   } catch (err: unknown) {
     logFailure("update-cover-path-failed", err);
+    throw toError(err);
+  }
+}
+
+export interface StpShowUpdateResult {
+  /** Number of episode rows newly flagged as new in this update. */
+  newEpisodes: number;
+}
+
+/**
+ * Upserts a show page fetched by the incremental updates orchestrator. Never
+ * deletes existing episodes (a row missing from the fresh page is kept),
+ * preserves existing `isNew` flags, and only flags newly appeared episodes
+ * when the show already had cached episodes (a first-seen show is stored
+ * silently so a fresh install never gets a wall of badges).
+ */
+export async function applyStpShowUpdate(
+  accountId: string,
+  summary: StpShowSummary,
+  detail: StpShowDetail,
+): Promise<StpShowUpdateResult> {
+  const now = Date.now();
+  try {
+    return await db.transaction(
+      "rw",
+      db.stpShows,
+      db.stpEpisodes,
+      db.stpSync,
+      async () => {
+        const existingShow = await db.stpShows.get([accountId, detail.slug]);
+        const existingRows = await db.stpEpisodes
+          .where("[accountId+showSlug]")
+          .equals([accountId, detail.slug])
+          .toArray();
+        const existingByEp = new Map(
+          existingRows.map((row) => [row.ep, row]),
+        );
+        const knownShow = existingRows.length > 0;
+
+        const url = summary.url ?? detail.url ?? existingShow?.url;
+        const poster = summary.poster ?? detail.poster ?? existingShow?.poster;
+        const lastmod = summary.lastmod ?? existingShow?.lastmod;
+        const coverPath = existingShow?.coverPath;
+        const showRow: StpShowRow = {
+          accountId,
+          slug: detail.slug,
+          title: summary.title || detail.title,
+          ...(url !== undefined ? { url } : {}),
+          ...(poster !== undefined ? { poster } : {}),
+          ...(lastmod !== undefined ? { lastmod } : {}),
+          ...(coverPath !== undefined ? { coverPath } : {}),
+          updatedAt: now,
+        };
+        await db.stpShows.put(showRow);
+
+        const upserts: StpEpisodeRow[] = [];
+        const incomingEps = new Set<string>();
+        let newEpisodes = 0;
+        for (const episode of detail.episodes) {
+          if (incomingEps.has(episode.ep)) continue;
+          incomingEps.add(episode.ep);
+          const existing = existingByEp.get(episode.ep);
+          const isNew =
+            existing !== undefined
+              ? existing.isNew === true
+              : knownShow
+                ? true
+                : undefined;
+          if (isNew === true && existing?.isNew !== true) newEpisodes += 1;
+          const label = episode.label ?? existing?.label;
+          upserts.push({
+            accountId,
+            showSlug: detail.slug,
+            ep: episode.ep,
+            ...(label !== undefined ? { label } : {}),
+            servers: [...episode.servers],
+            hasHx: episode.hasHx,
+            hasKp: episode.hasKp,
+            ...(isNew === true ? { isNew: true } : {}),
+            updatedAt: now,
+          });
+        }
+        // Keep cached rows that vanished from the fresh page rather than
+        // deleting data the user may still rely on.
+        for (const row of existingRows) {
+          if (incomingEps.has(row.ep)) continue;
+          upserts.push(row);
+        }
+        if (upserts.length > 0) {
+          await db.stpEpisodes.bulkPut(upserts);
+        }
+        await db.stpSync.put({
+          accountId,
+          scope: stpShowScope(detail.slug),
+          lastSyncedAt: now,
+          cursor: null,
+          updatedAt: now,
+        });
+        return { newEpisodes };
+      },
+    );
+  } catch (err: unknown) {
+    logFailure("apply-show-update-failed", err);
+    throw toError(err);
+  }
+}
+
+/**
+ * Clears `isNew` only for the episodes that were displayed when the user
+ * opened the show folder, so a newer episode arriving concurrently keeps its
+ * badge.
+ */
+export async function clearStpEpisodesNew(
+  accountId: string,
+  showSlug: string,
+  snapshot: readonly { ep: string }[],
+): Promise<number> {
+  if (snapshot.length === 0) return 0;
+  const snapshotEps = new Set(snapshot.map((entry) => entry.ep));
+  try {
+    return await db.transaction("rw", db.stpEpisodes, async () => {
+      const rows = await db.stpEpisodes
+        .where("[accountId+showSlug]")
+        .equals([accountId, showSlug])
+        .toArray();
+      const cleared: StpEpisodeRow[] = [];
+      for (const row of rows) {
+        if (row.isNew !== true) continue;
+        if (!snapshotEps.has(row.ep)) continue;
+        const next: StpEpisodeRow = { ...row };
+        delete next.isNew;
+        cleared.push(next);
+      }
+      if (cleared.length > 0) {
+        await db.stpEpisodes.bulkPut(cleared);
+      }
+      return cleared.length;
+    });
+  } catch (err: unknown) {
+    logFailure("clear-new-failed", err);
+    throw toError(err);
+  }
+}
+
+/** Count of distinct flagged-new episodes per show slug for the root badge. */
+export async function countStpNewEpisodesByShow(
+  accountId: string,
+): Promise<Record<string, number>> {
+  try {
+    const rows = await db.stpEpisodes
+      .where("accountId")
+      .equals(accountId)
+      .toArray();
+    const episodesByShow = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (row.isNew !== true) continue;
+      let episodes = episodesByShow.get(row.showSlug);
+      if (episodes === undefined) {
+        episodes = new Set<string>();
+        episodesByShow.set(row.showSlug, episodes);
+      }
+      episodes.add(row.ep);
+    }
+    const counts: Record<string, number> = {};
+    for (const [showSlug, episodes] of episodesByShow) {
+      counts[showSlug] = episodes.size;
+    }
+    return counts;
+  } catch (err: unknown) {
+    logFailure("count-new-failed", err);
+    throw toError(err);
+  }
+}
+
+export async function saveStpUpdatesSync(
+  accountId: string,
+  cursor: string | null,
+  now: number = Date.now(),
+): Promise<void> {
+  try {
+    await db.stpSync.put({
+      accountId,
+      scope: STP_UPDATES_SCOPE,
+      lastSyncedAt: now,
+      cursor,
+      updatedAt: now,
+    });
+  } catch (err: unknown) {
+    logFailure("save-updates-sync-failed", err);
     throw toError(err);
   }
 }

@@ -125,7 +125,10 @@ export function latestModifiedIso(
   return best ?? fallback;
 }
 
-function shiftIsoSeconds(value: string, deltaSeconds: number): string | null {
+export function shiftIsoSeconds(
+  value: string,
+  deltaSeconds: number,
+): string | null {
   const match = ISO_PATTERN.exec(value.trim());
   if (match === null) return null;
   const parsed = parseHhpandaIsoMs(value);
