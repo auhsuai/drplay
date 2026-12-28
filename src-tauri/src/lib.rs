@@ -47,6 +47,8 @@ mod chapters;
 mod hhpanda_gate;
 // HHPanda (hhpanda.st) pure-HTTP resolver (Slice 1: search/show/resolve).
 pub mod hhpanda;
+// sieutamphim pure-HTTP resolver (Slice S1: base_url/show/list/resolve hx+kp).
+pub mod sieutamphim;
 // Audio editor backend (chunked Drive transfer, Symphonia decode/peaks,
 // three-thread cpal engine). Commands are reached through the module path.
 pub mod audio_editor;
@@ -451,6 +453,10 @@ pub fn run() {
             hhpanda::hhpanda_search_shows,
             hhpanda::hhpanda_fetch_show,
             hhpanda::hhpanda_resolve_stream,
+            sieutamphim::sieutamphim_get_base_url,
+            sieutamphim::sieutamphim_list_shows,
+            sieutamphim::sieutamphim_fetch_show,
+            sieutamphim::sieutamphim_resolve_stream,
             stream_proxy::hhpanda_open_stream,
             stream_proxy::hhpanda_close_stream,
             stream_proxy::stream_proxy_start,

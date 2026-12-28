@@ -1,0 +1,71 @@
+//! Error classification for the sieutamphim resolver.
+//!
+//! Every failure carries a stable machine-readable `code`, the pipeline stage
+//! that produced it, and a short human-readable detail. Details never include
+//! player tokens, derived keys or full remote URLs with query strings.
+
+use std::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ErrorCode {
+    InvalidInput,
+    Network,
+    BaseUrlUnavailable,
+    ShowFetchFailed,
+    ListFailed,
+    ResolveFailed,
+    ServerUnavailable,
+    QualityUnavailable,
+    DecryptFailed,
+    ParseFailed,
+    Internal,
+}
+
+impl ErrorCode {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidInput => "invalid_input",
+            Self::Network => "network_error",
+            Self::BaseUrlUnavailable => "base_url_unavailable",
+            Self::ShowFetchFailed => "show_fetch_failed",
+            Self::ListFailed => "list_failed",
+            Self::ResolveFailed => "resolve_failed",
+            Self::ServerUnavailable => "server_unavailable",
+            Self::QualityUnavailable => "quality_unavailable",
+            Self::DecryptFailed => "decrypt_failed",
+            Self::ParseFailed => "parse_failed",
+            Self::Internal => "internal_error",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StpError {
+    pub code: ErrorCode,
+    pub stage: &'static str,
+    pub detail: String,
+}
+
+impl StpError {
+    pub(crate) fn new(code: ErrorCode, stage: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            stage,
+            detail: detail.into(),
+        }
+    }
+}
+
+impl fmt::Display for StpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} [{}]: {}",
+            self.code.as_str(),
+            self.stage,
+            self.detail
+        )
+    }
+}
+
+impl std::error::Error for StpError {}

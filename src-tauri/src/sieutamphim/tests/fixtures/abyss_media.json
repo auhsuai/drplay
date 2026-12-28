@@ -1,0 +1,129 @@
+{
+ "mp4": {
+  "sources": [
+   {
+    "label": "360p",
+    "res_id": 2,
+    "size": 177894321,
+    "codec": "h264",
+    "status": true,
+    "sub": "wbtqi2taq32"
+   },
+   {
+    "label": "720p",
+    "res_id": 4,
+    "size": 618135552,
+    "codec": "h264",
+    "status": true,
+    "sub": "o32l05c213"
+   },
+   {
+    "label": "720p",
+    "res_id": 4,
+    "size": 618153635,
+    "codec": "h264",
+    "status": true,
+    "sub": "nlv1esuza22"
+   },
+   {
+    "label": "1080p",
+    "res_id": 5,
+    "size": 1198831499,
+    "codec": "h264",
+    "status": true,
+    "sub": "tk8b7ce9830"
+   }
+  ],
+  "domains": [
+   "wbtqi2taq32.sssrr.org",
+   "o32l05c213.sssrr.org",
+   "nlv1esuza22.sssrr.org",
+   "tk8b7ce9830.sssrr.org"
+  ],
+  "fristDatas": [
+   {
+    "res_id": 2,
+    "size": 177894321,
+    "codec": "h264",
+    "url": "https://aytgzfk1k8.sssrr.org/c/b/7/1e77354a5e0ce8eec4be184843f8a.177894321.2.fd",
+    "partSize": 10485760
+   },
+   {
+    "res_id": 4,
+    "size": 618135552,
+    "codec": "h264",
+    "url": "https://azh4dkvlgz0.sssrr.org/0/b/2/fc14c0febac3562fd9f135a4bf48d.618135552.4.fd",
+    "partSize": 8388608
+   },
+   {
+    "res_id": 5,
+    "size": 1198831499,
+    "codec": "h264",
+    "url": "https://uy8tgkg18.sssrr.org/4/b/c/802643ae540d1e86f4106577f7cd8.1198831499.5.fd",
+    "partSize": 14680064
+   }
+  ]
+ },
+ "services": [
+  "dxqmwq9y0",
+  "keph9dhn0",
+  "9yn1pxsqy0",
+  "e12lyojgn0",
+  "ivjn18ppq1",
+  "rzc8up3i3",
+  "froh0hgsj5",
+  "vqnj1k1oc7",
+  "ygfi0yfyc10",
+  "0bud01ado11",
+  "o32l05c213",
+  "pfzfhlsyl15",
+  "hbsn6baxt17",
+  "0zl2o0agq18",
+  "d4vi7e6z20",
+  "nlv1esuza22",
+  "l5lvcqb3k24",
+  "zwspqem8o26",
+  "df4xm4cc728",
+  "dmuf4kduy30",
+  "tk8b7ce9830",
+  "wbtqi2taq32",
+  "41qnc1ush34",
+  "cqndlnxcq36",
+  "bt967puyx10",
+  "ezdu2rmzw16",
+  "i34mbcqo17",
+  "n0gmzoikq22",
+  "weifxopsn26",
+  "o25chikcb28",
+  "1bkanh6i30",
+  "gi7owxbf32",
+  "j4vbathl34",
+  "xrfcm3jr936",
+  "mnsvvzzot38",
+  "txtsheu3z40",
+  "8wjnrtzqd42",
+  "qgc1tmer44",
+  "xpzadzpm46",
+  "njuaynwkh47",
+  "twv10byhy49",
+  "p5bxlr4lz51",
+  "pzt9ldgwf52",
+  "m0iidt1rp0",
+  "lhcfadq3",
+  "jjvlopd0e9",
+  "1zhnq2lf212",
+  "ft50i9esq14",
+  "hgexcwir16",
+  "htm4jbxon18",
+  "sj1ahp5h20",
+  "cqwdu9ew21",
+  "vsnaiq1323",
+  "wx2otmghi24",
+  "yurawzq6o26",
+  "zo92nqf4y28",
+  "e50zu2xv29",
+  "kbk7xceiq0",
+  "o2k4gzaqd0",
+  "wal5as0it0"
+ ]
+}

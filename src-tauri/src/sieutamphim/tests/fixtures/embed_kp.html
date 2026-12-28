@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="never">
+<meta name="referrer" content="no-referrer-when-downgrade">
+<title>Siêu Tầm Phim - Embed Player</title>
+<meta name="player-payload" content="dWdnY2Y6Ly9mNi54eGN1dnpjeW5scmU2LnBiei8yMDI2MDEyOS9uTEd2YjBXTi92YXFyay56M2g4P25oZ2JjeW5sPTE=">
+<style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:100%;height:100%;background-color:#0d0d0d;font-family:Arial,sans-serif;overflow:hidden}iframe{width:100%;height:100%;border:0;display:block}#playertv{position:fixed;top:0;left:0;width:100%;height:100%;z-index:1000}#error-message{display:none;position:fixed;top:50%;left:50%;font-weight:bold;transform:translate(-50%,-50%);color:#fff;background:rgba(0,0,0,0.85);font-size:clamp(15px,3.5vw,20px);text-align:center;z-index:1001;width:85%;max-width:580px;padding:24px;border-radius:12px;border:1px solid #333;box-shadow:0 10px 30px rgba(0,0,0,0.5);line-height:1.6}#devtools-warning{display:none;position:fixed;top:0;left:0;width:100%;height:100%;background-color:#121212;color:#fff;z-index:9999;flex-direction:column;align-items:center;justify-content:center;padding:20px;text-align:center}.warning-icon{font-size:48px;color:#ff4d4f;margin-bottom:10px}.warning-title{font-size:clamp(20px,4vw,28px);color:#ff9800;font-weight:bold;margin-bottom:15px}.warning-subtitle{font-size:clamp(13px,2.5vw,15px);color:#aaa;margin-bottom:25px;max-width:500px;line-height:1.5}.instruction-card{background-color:#1e1e1e;border-radius:12px;padding:20px;max-width:500px;width:100%;text-align:left;margin-bottom:25px;box-shadow:0 4px 15px rgba(0,0,0,0.5)}.instruction-item{display:flex;align-items:center;margin-bottom:15px;font-size:14px}.instruction-item:last-child{margin-bottom:0}.step-number{background-color:#ff9800;color:#000;font-weight:bold;border-radius:50%;width:26px;height:26px;display:flex;align-items:center;justify-content:center;margin-right:15px;flex-shrink:0}kbd{background-color:#333;border:1px solid #555;border-radius:4px;padding:2px 6px;font-size:12px;color:#ff9800}.btn-group{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}.btn{padding:12px 24px;font-size:14px;font-weight:bold;border:0;border-radius:8px;cursor:pointer;transition:all .2s ease;display:inline-flex;align-items:center;gap:8px}.btn-primary{background-color:#ff9800;color:#000}.btn-primary:hover{background-color:#e68a00}.btn-secondary{background-color:#333;color:#fff}.btn-secondary:hover{background-color:#444}</style>
+</head>
+<body>
+<div id="playertv" data-payload="dWdnY2Y6Ly9mNi54eGN1dnpjeW5scmU2LnBiei8yMDI2MDEyOS9uTEd2YjBXTi92YXFyay56M2g4P25oZ2JjeW5sPTE=">
+<div id="error-message"></div>
+</div>
+<div id="devtools-warning">
+<div class="warning-icon">⚠️</div>
+<div class="warning-title">Developer Tools đang mở</div>
+<div class="warning-subtitle">Hệ thống phát hiện bạn đang sử dụng công cụ dành cho nhà phát triển. Vui lòng tắt để tiếp tục xem phim.</div>
+<div class="instruction-card">
+<div class="instruction-item">
+<div class="step-number">1</div>
+<div>Nhấn <kbd>F12</kbd> hoặc <kbd>Ctrl+Shift+I</kbd> để tắt DevTools</div>
+</div>
+<div class="instruction-item">
+<div class="step-number">2</div>
+<div>Hoặc đóng cửa sổ DevTools nếu mở riêng biệt</div>
+</div>
+<div class="instruction-item">
+<div class="step-number">3</div>
+<div>Nhấn nút bên dưới để quay lại xem phim</div>
+</div>
+</div>
+<div class="btn-group">
+<button class="btn btn-secondary" onclick="goToHome()">🏠 Trang chủ</button>
+<button class="btn btn-primary" onclick="tryResume()">← Quay lại xem phim</button>
+</div>
+</div>
+<script src="https://ssl.p.jwpcdn.com/player/v/8.8.2/jwplayer.js"></script>
+<script>
+const PAYLOAD=(function(){const el=document.getElementById('playertv');if(el&&el.getAttribute('data-payload'))return el.getAttribute('data-payload');const meta=document.querySelector('meta[name="player-payload"]');if(meta&&meta.getAttribute('content'))return meta.getAttribute('content');return"";})();
+jwplayer.key="W7zSm81+mmIsg7F+fyHRKhF3ggLkTqtGMhvI92kbqf/ysE99";
+const ALLOWED_DOMAINS=["sieutamphim.top","www.sieutamphim.top","sieutamphim.pro","www.sieutamphim.pro","localhost","127.0.0.1"];
+if(window.location.hostname&&!ALLOWED_DOMAINS.includes(window.location.hostname)){ALLOWED_DOMAINS.push(window.location.hostname);}
+const SANDBOXED_DOMAINS=["vk.com","vk.ru","vkvideo.ru","ok.ru","blogger.com","draft.blogger.com","youtube.com","video.sibnet.ru","drive.google.com","dailymotion.com"];
+const URL_REPLACE_RULES=[{"from":"short.ink","to":"https://abysscdn.com/"},{"from":"short.icu","to":"https://abysscdn.com/"},{"from":"abyssplayer.com","to":"https://abysscdn.com/"},{"from":"player.abyssplayer.com","to":"https://abysscdn.com/"},{"from":"play.abyssplayer.com","to":"https://abysscdn.com/"},{"from":"abyss.rophim12.com","to":"https://abysscdn.com/"}];
+let isDevToolsOpened=false;let resolvedVideoUrl="";
+function showError(message){const errorEl=document.getElementById('error-message');if(errorEl){errorEl.textContent=message;errorEl.style.display='block';}}
+function rot13(str){return str.replace(/[a-zA-Z]/g,function(c){return String.fromCharCode((c<="Z"?90:122)>=(c=c.charCodeAt(0)+13)?c:c-26);});}
+function getResolvedUrl(){if(!PAYLOAD)return"";try{return rot13(atob(PAYLOAD));}catch(e){return"";}}
+function escapeRegex(s){return String(s).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
+function replaceShortInkUrl(url){
+    let out=url;
+    if(!Array.isArray(URL_REPLACE_RULES))return out;
+    for(let i=0;i<URL_REPLACE_RULES.length;i++){
+        const rule=URL_REPLACE_RULES[i];
+        if(!rule||!rule.from||!rule.to)continue;
+        const from=String(rule.from).trim();
+        const to=String(rule.to).trim();
+        if(!from||!to)continue;
+        try{
+            if(/^https?:\/\//i.test(from)||from.indexOf('/')!==-1){
+                out=out.replace(new RegExp(escapeRegex(from),'gi'),to);
+            }else{
+                let target=to;
+                if(!/^https?:\/\//i.test(target))target='https://'+target.replace(/^\/+/,'');
+                if(/^https?:\/\/[^/]+$/i.test(target))target+='/';
+                out=out.replace(new RegExp('https?:\\/\\/'+escapeRegex(from)+'(?:\\/|$)','gi'),target);
+            }
+        }catch(e){}
+    }
+    return out;
+}
+function isAllowedReferrer(){try{if(!document.referrer){return window.location.hostname==='localhost'||window.location.hostname==='127.0.0.1';}
+const referrer=new URL(document.referrer).hostname.toLowerCase();return ALLOWED_DOMAINS.some(domain=>{const d=String(domain).toLowerCase();return referrer===d||referrer.endsWith('.'+d);});}catch(e){return false;}}
+function isEmbedded(){return window!==window.top;}
+function shouldSandbox(url){try{const domain=new URL(url).hostname.toLowerCase();return SANDBOXED_DOMAINS.some(allowed=>{const d=String(allowed).toLowerCase();return domain===d||domain.endsWith('.'+d);});}catch(e){return false;}}
+function loadPlayerContent(videoUrl){const errorEl=document.getElementById('error-message');const playerContainer=document.getElementById('playertv');if(!videoUrl){showError('Lỗi: Không tìm thấy đường dẫn video hoặc khóa bảo mật không khớp.');return;}
+try{videoUrl=replaceShortInkUrl(videoUrl);if(videoUrl.includes(".m3u8")){jwplayer('playertv').setup({file:videoUrl,controls:true,width:'100%',height:'100%',stretching:'uniform',autostart:true,mute:false,primary:"html5",playbackRateControls:[0.5,0.75,1,1.25,1.5,2]});if(errorEl)errorEl.style.display='none';}else{const sandboxAttr=shouldSandbox(videoUrl)?'sandbox="allow-scripts allow-same-origin"':'';playerContainer.innerHTML='<iframe allowfullscreen '+sandboxAttr+' src="'+videoUrl+'"></iframe>';if(errorEl)errorEl.style.display='none';}}catch(e){console.error('Lỗi khi tải video:',e);showError('Lỗi: Không thể khởi chạy trình phát video.');}}
+function initPlayer(){if(!isEmbedded()){const isLocal=window.location.hostname==='localhost'||window.location.hostname==='127.0.0.1';if(!isLocal){showError('⚠️ Trình phát chỉ hoạt động khi được nhúng trên website chính thức!');return;}}
+if(!isAllowedReferrer()){const isLocal=window.location.hostname==='localhost'||window.location.hostname==='127.0.0.1';if(!isLocal){showError('⚠️ Nguồn phát không được phép truy cập (Unauthorized Referrer).');return;}}
+resolvedVideoUrl=getResolvedUrl();loadPlayerContent(resolvedVideoUrl);}
+function isMobileDevice(){const userAgent=navigator.userAgent||navigator.vendor||window.opera;return /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(userAgent)||(navigator.maxTouchPoints&&navigator.maxTouchPoints>2);}
+function checkDevToolsStatus(){if(isMobileDevice())return false;let targetWindow=window;try{if(window.top&&window.top.outerWidth){targetWindow=window.top;}}catch(e){}
+const zoomRatio=targetWindow.devicePixelRatio||1;const adjustedInnerWidth=targetWindow.innerWidth*zoomRatio;const adjustedInnerHeight=targetWindow.innerHeight*zoomRatio;const threshold=200;const widthDiff=targetWindow.outerWidth-adjustedInnerWidth;const heightDiff=targetWindow.outerHeight-adjustedInnerHeight;return(widthDiff>threshold)||(heightDiff>threshold);}
+function checkDevTools(){const isOpened=checkDevToolsStatus();if(isOpened&&!isDevToolsOpened){onDevToolsOpen();}}
+function onDevToolsOpen(){isDevToolsOpened=true;if(window.history&&window.history.replaceState){window.history.replaceState(null,"",window.location.pathname);}
+document.getElementById('playertv').innerHTML='<div id="error-message"></div>';document.getElementById('devtools-warning').style.display='flex';}
+window.tryResume=function(){const isStillOpen=checkDevToolsStatus();if(isStillOpen){alert("DevTools vẫn đang mở! Vui lòng tắt DevTools trước khi bấm quay lại.");}else{isDevToolsOpened=false;document.getElementById('devtools-warning').style.display='none';loadPlayerContent(resolvedVideoUrl);}};window.goToHome=function(){try{window.top.location.href=window.location.origin||'/';}catch(e){window.location.href='/';}};setInterval(checkDevTools,500);initPlayer();
+</script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"3eddc624bc9f41b183c0064abd778f16","r":1,"spa":2}' crossorigin="anonymous"></script>
+</body>
+</html>
