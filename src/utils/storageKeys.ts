@@ -37,6 +37,8 @@ export const UPLOAD_CHUNK_MIB_KEY = "drplay_upload_chunk_mib";
 // "ask" (default, one dialog per batch) | "skip" | "replace" | "keepBoth".
 // Device-local like the queue knobs above — never synced.
 export const UPLOAD_CONFLICT_MODE_KEY = "drplay_upload_conflict_mode";
+// Hidden HHPanda feature gate: device-local, whole-machine ("true" only).
+export const HHPANDA_GATE_ENABLED_KEY = "drplay_hhpanda_gate_enabled";
 
 // Account-scoped localStorage keys: `<base>::<accountId>` (Google email or
 // `telegram:<id>`). The "default" sentinel (no real account yet) keeps the

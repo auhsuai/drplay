@@ -1267,5 +1267,17 @@
       "correction": "Did you mean",
       "list_label": "Filter suggestions"
     }
+  },
+  "hhpanda_gate": {
+    "key_dialog_title": "Enter access key",
+    "key_dialog_body": "Enter the access key to enable HHPanda.",
+    "key_label": "Access key",
+    "confirm": "Confirm",
+    "cancel": "Cancel",
+    "invalid_key": "Invalid key. Please try again.",
+    "disable_confirm_title": "Turn off HHPanda?",
+    "disable_confirm_body": "HHPanda will be hidden until the access key is entered again.",
+    "disable_confirm_ok": "Turn off",
+    "disable_confirm_cancel": "Cancel"
   }
 }

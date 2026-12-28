@@ -1267,5 +1267,17 @@
       "correction": "Có phải ý bạn là",
       "list_label": "Gợi ý bộ lọc"
     }
+  },
+  "hhpanda_gate": {
+    "key_dialog_title": "Nhập mã truy cập",
+    "key_dialog_body": "Nhập mã truy cập để bật HHPanda.",
+    "key_label": "Mã truy cập",
+    "confirm": "Xác nhận",
+    "cancel": "Hủy",
+    "invalid_key": "Mã không đúng. Vui lòng thử lại.",
+    "disable_confirm_title": "Tắt HHPanda?",
+    "disable_confirm_body": "HHPanda sẽ bị ẩn cho đến khi nhập lại mã truy cập.",
+    "disable_confirm_ok": "Tắt",
+    "disable_confirm_cancel": "Hủy"
   }
 }

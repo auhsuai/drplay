@@ -44,6 +44,7 @@ pub mod file_upload;
 // few KB of the streaming file through the localhost proxy. Cross-platform on
 // purpose — it parses bytes, so it has nothing to say about the OS.
 mod chapters;
+mod hhpanda_gate;
 // Audio editor backend (chunked Drive transfer, Symphonia decode/peaks,
 // three-thread cpal engine). Commands are reached through the module path.
 pub mod audio_editor;
@@ -224,6 +225,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_keepawake::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(
             tauri_plugin_log::Builder::new()
@@ -343,6 +345,11 @@ pub fn run() {
 
             setup_tray(app)?;
 
+            // Hidden HHPanda gate: Super+Shift+K shows the main window and asks
+            // the frontend for the access key. Refused hotkeys are logged and
+            // never block startup.
+            hhpanda_gate::install(app.handle());
+
             // Windows media flyout (SMTC): the app-owned session must be
             // registered after the main window exists. A failure only costs
             // the flyout — playback and the tray keep working.
@@ -438,6 +445,7 @@ pub fn run() {
             token_store::set_refresh_token,
             token_store::get_refresh_token,
             token_store::delete_refresh_token,
+            hhpanda_gate::verify_hhpanda_gate_key,
             stream_proxy::stream_proxy_start,
             stream_proxy::stream_proxy_clear_token,
             // Embedded chapter metadata: reads the chapter list of the track

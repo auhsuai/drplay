@@ -11,6 +11,7 @@ import { saveSidebarOpenState } from "../utils/sidebarState";
 import { VideoMenu } from "../ui/components/MoreMenu/VideoMenu";
 import { MediaInfoDialog } from "../ui/NowPlaying/components/MediaInfoDialog";
 import { SkipSegmentsDialog } from "../ui/components/SkipSegmentsDialog";
+import { HhpandaGateDialog } from "../ui/HhpandaGate/HhpandaGateDialog";
 import { UploadDropZone } from "../ui/components/UploadDropZone";
 import { SyncRestorePrompt } from "../ui/SyncRestorePrompt";
 import type { TabKey } from "../types";
@@ -301,6 +302,9 @@ export function AppShell({ app, player, onTabChange }: AppShellProps) {
           null while closed), which keeps its bus subscription alive for the
           whole session instead of being re-created per open. */}
       <SkipSegmentsDialog />
+
+      {/* Hidden HHPanda gate (Super+Shift+K): key entry + confirm disable. */}
+      <HhpandaGateDialog />
 
       {/* OS drag-and-drop upload. Mounted at app level, not inside MainContent:
           a drop must keep working on every tab (Liked Songs, a playlist), and
