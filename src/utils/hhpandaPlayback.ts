@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Track } from "../types";
+import type { Track, TrackHhpandaSource } from "../types";
 import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
+import { getHhpandaPreference } from "./hhpandaPreferences";
 
 export const HHPANDA_OPEN_STREAM_COMMAND = "hhpanda_open_stream";
 export const HHPANDA_CLOSE_STREAM_COMMAND = "hhpanda_close_stream";
@@ -13,12 +14,13 @@ export const HHPANDA_PROXY_START_TIMEOUT_MS = 10_000;
 export type HhpandaQuality = "1080" | "4k" | "auto";
 export type HhpandaAudioSource = 1 | 2;
 
-export const HHPANDA_DEFAULT_QUALITY: HhpandaQuality = "1080";
-// Default auto-fallback chain: prefer 1080, then the resolver's widest qtype
-// order. Attempted per audio source (sv1 before sv2).
+export const HHPANDA_DEFAULT_QUALITY: HhpandaQuality = "4k";
+// Default auto-fallback chain: highest quality first (4K), then 1080. Attempted
+// per audio source (sv1 Vietsub before sv2 Thuyết Minh). "auto" is not used by
+// default because its resolver order tries 1080 before 4K.
 export const HHPANDA_QUALITY_FALLBACK_CHAIN: readonly HhpandaQuality[] = [
+  "4k",
   "1080",
-  "auto",
 ];
 
 const LOG_SOURCE = "hhpanda";
@@ -336,11 +338,82 @@ export async function closeHhpandaStream(url: string): Promise<void> {
   }
 }
 
+type HhpandaCandidate = {
+  source: TrackHhpandaSource;
+  quality: HhpandaQuality;
+};
+
+/** The chosen quality first, then the default chain order for the other one. */
+function qualityOrderFrom(
+  preferred: HhpandaQuality,
+): readonly HhpandaQuality[] {
+  return [
+    preferred,
+    ...HHPANDA_QUALITY_FALLBACK_CHAIN.filter((q) => q !== preferred),
+  ];
+}
+
+function buildHhpandaCandidates(
+  orderedSources: readonly TrackHhpandaSource[],
+  options: HhpandaPlaybackOptions,
+  preference: { sv: 1 | 2; quality: "1080" | "4k" } | null,
+): HhpandaCandidate[] {
+  const candidates: HhpandaCandidate[] = [];
+  if (options.sv !== undefined || options.quality !== undefined) {
+    const sources =
+      options.sv !== undefined
+        ? orderedSources.filter((source) => source.sv === options.sv)
+        : orderedSources;
+    if (sources.length === 0) {
+      throw new HhpandaPlaybackError("no_metadata");
+    }
+    const qualities =
+      options.quality !== undefined
+        ? [options.quality]
+        : HHPANDA_QUALITY_FALLBACK_CHAIN;
+    for (const source of sources) {
+      for (const quality of qualities) candidates.push({ source, quality });
+    }
+    return candidates;
+  }
+
+  if (preference === null) {
+    for (const source of orderedSources) {
+      for (const quality of HHPANDA_QUALITY_FALLBACK_CHAIN) {
+        candidates.push({ source, quality });
+      }
+    }
+    return candidates;
+  }
+
+  // Stored preference: the chosen source and quality first (4K may downgrade to
+  // 1080 on the same source), then the other sources keeping the chosen quality
+  // first so the user's intent is honored as far as the episode allows.
+  const qualities = qualityOrderFrom(preference.quality);
+  const preferredSource = orderedSources.find(
+    (source) => source.sv === preference.sv,
+  );
+  if (preferredSource !== undefined) {
+    for (const quality of qualities) {
+      candidates.push({ source: preferredSource, quality });
+    }
+  }
+  for (const source of orderedSources) {
+    if (source.sv === preference.sv) continue;
+    for (const quality of qualities) {
+      candidates.push({ source, quality });
+    }
+  }
+  return candidates;
+}
+
 /**
  * Resolve and open an HHPanda stream relay session for `track`.
- * Default chain: sv1 → sv2, each trying 1080 then auto. Passing `sv` and/or
- * `quality` pins that axis (no fallback on a pinned axis); the previous
- * session is closed only after the new one opens.
+ * With no pinned axis the stored per-show preference is used when present;
+ * otherwise the default chain is sv1 → sv2, each trying 4K then 1080. Passing
+ * `sv` and/or `quality` pins that axis (no fallback on a pinned axis) and skips
+ * the stored preference. The previous session is closed only after the new one
+ * opens.
  */
 export async function resolveHhpandaPlaybackSource(
   track: Track,
@@ -363,27 +436,14 @@ export async function resolveHhpandaPlaybackSource(
   throwIfAborted(options.signal);
 
   const orderedSources = [...meta.sources].sort((a, b) => a.sv - b.sv);
-  const sources =
-    options.sv !== undefined
-      ? orderedSources.filter((source) => source.sv === options.sv)
-      : orderedSources;
-  if (sources.length === 0) {
-    throw new HhpandaPlaybackError("no_metadata");
-  }
-  const qualities: readonly HhpandaQuality[] =
-    options.quality !== undefined
-      ? [options.quality]
-      : HHPANDA_QUALITY_FALLBACK_CHAIN;
-
-  const candidates: Array<{
-    source: (typeof sources)[number];
-    quality: HhpandaQuality;
-  }> = [];
-  for (const source of sources) {
-    for (const quality of qualities) {
-      candidates.push({ source, quality });
-    }
-  }
+  const slug = typeof meta.slug === "string" ? meta.slug.trim() : "";
+  const explicit = options.sv !== undefined || options.quality !== undefined;
+  const preference = explicit ? null : getHhpandaPreference(slug);
+  const candidates = buildHhpandaCandidates(
+    orderedSources,
+    options,
+    preference,
+  );
 
   let lastError: HhpandaPlaybackError | null = null;
   for (const { source, quality } of candidates) {
@@ -435,6 +495,16 @@ export async function resolveHhpandaPlaybackSource(
       }
     }
     throwIfAborted(options.signal);
+
+    if (
+      preference !== null &&
+      (source.sv !== preference.sv || quality !== preference.quality)
+    ) {
+      // Slug and URL are deliberately left out of the log line.
+      logWarn(
+        `hhpanda-preference-fallback:preferred=sv${String(preference.sv)}/${preference.quality}:actual=sv${String(source.sv)}/${quality}`,
+      );
+    }
 
     const next: HhpandaPlaybackSource = {
       trackId: track.id,

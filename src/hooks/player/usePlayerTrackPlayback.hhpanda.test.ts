@@ -195,7 +195,7 @@ afterEach(() => {
 });
 
 describe("usePlayerTrackPlayback — HHPanda tracks", () => {
-  it("opens sv1 at 1080, plays the local relay URL without a Google token", async () => {
+  it("opens sv1 at 4K, plays the local relay URL without a Google token", async () => {
     setHhpandaGateEnabled(true);
     const { result } = renderPlayback(null);
     const track = makeHhpandaTrack("tap-1");
@@ -206,7 +206,7 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
 
     expect(mockedGetValidToken).not.toHaveBeenCalled();
     expect(invokeCalls("hhpanda_open_stream")).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
     ]);
     const state = usePlayerStore.getState();
     expect(state.currentTrack).toMatchObject({
@@ -255,26 +255,26 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
     });
 
     expect(invokeCalls("hhpanda_open_stream")).toEqual([
-      { postId: "202", ep: "tap-2", sv: 2, quality: "1080" },
+      { postId: "202", ep: "tap-2", sv: 2, quality: "4k" },
     ]);
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_B);
     expect(audioMock.playTrack).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to auto quality when 1080 is unavailable", async () => {
+  it("falls back to 1080 when 4K is unavailable", async () => {
     setHhpandaGateEnabled(true);
     invokeMock.mockImplementation((command: string, args) => {
       if (command === "hhpanda_open_stream") {
         const payload = args as { quality: string };
-        if (payload.quality === "1080") {
+        if (payload.quality === "4k") {
           return Promise.reject(
             new Error("quality_unavailable [resolve]: no playable source"),
           );
         }
         return Promise.resolve({
           url: STREAM_A,
-          engine: "tiktik",
-          qtype: "tiktik",
+          engine: "pro",
+          qtype: "pro",
           sv: 1,
         });
       }
@@ -288,11 +288,11 @@ describe("usePlayerTrackPlayback — HHPanda tracks", () => {
     });
 
     expect(invokeCalls("hhpanda_open_stream")).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
       { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "auto" },
     ]);
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_A);
-    expect(getCurrentHhpandaPlayback()?.quality).toBe("auto");
+    expect(getCurrentHhpandaPlayback()?.quality).toBe("1080");
   });
 
   it("shows an i18n error and clears loading when every candidate fails", async () => {

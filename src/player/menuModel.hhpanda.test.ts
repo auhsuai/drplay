@@ -6,6 +6,7 @@ import viLocale from "../locales/vi/translation.json";
 import type { Track } from "../types";
 import { usePlayerStore } from "../store/playerStore";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
+import { setHhpandaPreference } from "../utils/hhpandaPreferences";
 import type { HhpandaPlaybackSource } from "../utils/hhpandaPlayback";
 
 const tauriMocks = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -168,7 +169,7 @@ function mockBackend(
 
 describe("hhpandaMenuQualityForPlayback", () => {
   it("maps explicit quality and qtype fallbacks to 1080 / 4k", () => {
-    expect(hhpandaMenuQualityForPlayback(null)).toBe("1080");
+    expect(hhpandaMenuQualityForPlayback(null)).toBe("4k");
     expect(
       hhpandaMenuQualityForPlayback(
         makePlayback({ quality: "4k", qtype: "pro" }),
@@ -236,7 +237,7 @@ describe("buildHhpandaMenuSnapshot", () => {
     ).toBeNull();
   });
 
-  it("lists only sources present and defaults to the first source + 1080", () => {
+  it("lists only sources present and defaults to the first source + 4K", () => {
     expect(
       buildHhpandaMenuSnapshot({
         track: makeHhpandaTrack([
@@ -255,7 +256,7 @@ describe("buildHhpandaMenuSnapshot", () => {
         playback: null,
         busy: false,
       }),
-    ).toEqual({ sources: [1, 2], sv: 1, quality: "1080", busy: false });
+    ).toEqual({ sources: [1, 2], sv: 1, quality: "4k", busy: false });
 
     expect(
       buildHhpandaMenuSnapshot({
@@ -266,6 +267,35 @@ describe("buildHhpandaMenuSnapshot", () => {
             href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
           },
         ]),
+        gateEnabled: true,
+        playback: null,
+        busy: false,
+      }),
+    ).toEqual({ sources: [1], sv: 1, quality: "4k", busy: false });
+  });
+
+  it("reflects the stored show preference when there is no live playback", () => {
+    setHhpandaPreference("show-a", { sv: 2, quality: "1080" });
+
+    expect(
+      buildHhpandaMenuSnapshot({
+        track: makeHhpandaTrack(),
+        gateEnabled: true,
+        playback: null,
+        busy: false,
+      }),
+    ).toEqual({ sources: [1, 2], sv: 2, quality: "1080", busy: false });
+
+    const onlySv1 = makeHhpandaTrack([
+      {
+        sv: 1,
+        postId: "101",
+        href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+      },
+    ]);
+    expect(
+      buildHhpandaMenuSnapshot({
+        track: onlySv1,
         gateEnabled: true,
         playback: null,
         busy: false,
@@ -296,7 +326,7 @@ describe("buildHhpandaMenuSnapshot", () => {
         }),
         busy: false,
       }),
-    ).toEqual({ sources: [1, 2], sv: 1, quality: "1080", busy: false });
+    ).toEqual({ sources: [1, 2], sv: 1, quality: "4k", busy: false });
   });
 });
 

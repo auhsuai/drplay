@@ -13,6 +13,7 @@ import {
   type HhpandaAudioSource,
   type HhpandaPlaybackSource,
 } from "./hhpandaPlayback";
+import { setHhpandaPreference } from "./hhpandaPreferences";
 import { isHhpandaTrack } from "./hhpandaRoot";
 import { showErrorToast } from "./simpleToast";
 
@@ -37,7 +38,7 @@ export function __resetHhpandaSwitchForTests(): void {
 export function hhpandaMenuQualityForPlayback(
   playback: Pick<HhpandaPlaybackSource, "quality" | "qtype"> | null | undefined,
 ): HhpandaMenuQuality {
-  if (playback === null || playback === undefined) return "1080";
+  if (playback === null || playback === undefined) return "4k";
   if (playback.quality === "4k") return "4k";
   if (playback.quality === "1080") return "1080";
   const qtype = playback.qtype.toLowerCase();
@@ -155,6 +156,15 @@ export async function switchHhpandaPlayback(
     const updated = applyStreamUrl(track.id, source.url);
     if (updated === null) return null;
     await audio.reloadTrack(updated, timePos, keepPaused);
+    // Persist the choice that actually took effect for this show, so other
+    // episodes of the same show start from it (and settings sync publishes it).
+    const slug = track.hhpanda?.slug;
+    if (typeof slug === "string" && slug.trim() !== "") {
+      setHhpandaPreference(slug, {
+        sv: source.sv,
+        quality: hhpandaMenuQualityForPlayback(source),
+      });
+    }
     return source;
   } catch (error: unknown) {
     if (

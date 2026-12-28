@@ -74,7 +74,7 @@ describe("resolveSessionStreamUrl — HHPanda", () => {
       postId: "101",
       ep: "tap-1",
       sv: 1,
-      quality: "1080",
+      quality: "4k",
     });
   });
 

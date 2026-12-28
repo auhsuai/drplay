@@ -5,6 +5,10 @@ import type { Track } from "../types";
 import { captureError } from "./errorLog";
 import { setHhpandaGateEnabled } from "./hhpandaGate";
 import {
+  applyHhpandaPreferencesValue,
+  setHhpandaPreference,
+} from "./hhpandaPreferences";
+import {
   HHPANDA_CLOSE_STREAM_COMMAND,
   HHPANDA_OPEN_STREAM_COMMAND,
   HHPANDA_OPEN_STREAM_TIMEOUT_MS,
@@ -96,24 +100,24 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     ).toBe("hhpanda.playback.gate_disabled");
   });
 
-  it("prefers sv1 and requests quality 1080 with camelCase args", async () => {
-    mockedInvoke.mockResolvedValue(makeHandle());
+  it("prefers sv1 at 4K with camelCase args by default", async () => {
+    mockedInvoke.mockResolvedValue(makeHandle({ qtype: "vip4kv2" }));
     const listener = vi.fn();
     const unsubscribe = subscribeHhpandaPlayback(listener);
 
     const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
     ]);
     expect(source).toMatchObject({
       trackId: "hhpanda:show-a:tap-1",
       postId: "101",
       ep: "tap-1",
       sv: 1,
-      quality: "1080",
+      quality: "4k",
       engine: "pro",
-      qtype: "pro",
+      qtype: "vip4kv2",
       url: STREAM_URL,
     });
     expect(getCurrentHhpandaPlayback()).toEqual(source);
@@ -121,7 +125,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     unsubscribe();
   });
 
-  it("uses sv2 when sv1 is absent", async () => {
+  it("uses sv2 at 4K when sv1 is absent", async () => {
     mockedInvoke.mockResolvedValue(makeHandle({ sv: 2 }));
     const track = makeHhpandaTrack([
       {
@@ -134,33 +138,33 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     const source = await resolveHhpandaPlaybackSource(track);
 
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
+      { postId: "202", ep: "tap-1", sv: 2, quality: "4k" },
     ]);
     expect(source.sv).toBe(2);
   });
 
-  it("falls back 1080 → auto on quality_unavailable", async () => {
+  it("falls back 4k → 1080 on quality_unavailable within the same source", async () => {
     mockedInvoke.mockImplementation((command: string) => {
       if (command === HHPANDA_OPEN_STREAM_COMMAND) {
         const calls = invokeCalls(HHPANDA_OPEN_STREAM_COMMAND);
         const args = calls[calls.length - 1];
-        if (args?.quality === "1080") {
+        if (args?.quality === "4k") {
           return Promise.reject(
             new Error("quality_unavailable [resolve]: no playable source"),
           );
         }
-        return Promise.resolve(makeHandle({ qtype: "tiktik" }));
+        return Promise.resolve(makeHandle({ qtype: "pro" }));
       }
       return Promise.resolve(undefined);
     });
 
     const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
 
-    expect(source.quality).toBe("auto");
-    expect(source.qtype).toBe("tiktik");
+    expect(source.quality).toBe("1080");
+    expect(source.qtype).toBe("pro");
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
       { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "auto" },
     ]);
   });
 
@@ -173,7 +177,7 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
             new Error("quality_unavailable [resolve]: no playable source"),
           );
         }
-        return Promise.resolve(makeHandle({ sv: 2, engine: "tiktik" }));
+        return Promise.resolve(makeHandle({ sv: 2, engine: "vip4kv2" }));
       }
       return Promise.resolve(undefined);
     });
@@ -181,10 +185,28 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
 
     expect(source.sv).toBe(2);
-    expect(source.engine).toBe("tiktik");
+    expect(source.engine).toBe("vip4kv2");
+    expect(source.quality).toBe("4k");
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
       { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "auto" },
+      { postId: "202", ep: "tap-1", sv: 2, quality: "4k" },
+    ]);
+  });
+
+  it("tries the full default chain sv1 4k → 1080, sv2 4k → 1080 before failing", async () => {
+    mockedInvoke.mockRejectedValue(
+      new Error("quality_unavailable [resolve]: no playable source"),
+    );
+
+    await expect(
+      resolveHhpandaPlaybackSource(makeHhpandaTrack()),
+    ).rejects.toMatchObject({ rustCode: "quality_unavailable" });
+
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { postId: "202", ep: "tap-1", sv: 2, quality: "4k" },
       { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
     ]);
   });
@@ -283,8 +305,8 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     expect(source.url).toBe(STREAM_URL);
     expect(invokeCalls(HHPANDA_PROXY_START_COMMAND)).toEqual([{}]);
     expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
-      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
     ]);
   });
 
@@ -346,6 +368,154 @@ describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
     });
     await vi.advanceTimersByTimeAsync(HHPANDA_OPEN_STREAM_TIMEOUT_MS * 5);
     await assertion;
+  });
+
+  it("applies the stored preference for the show before the default chain", async () => {
+    setHhpandaPreference("show-a", { sv: 2, quality: "1080" });
+    mockedInvoke.mockResolvedValue(makeHandle({ sv: 2, qtype: "pro" }));
+
+    const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
+    ]);
+    expect(source).toMatchObject({ sv: 2, quality: "1080" });
+  });
+
+  it("keeps the default 4K + Vietsub chain for a different show without a preference", async () => {
+    setHhpandaPreference("show-a", { sv: 2, quality: "1080" });
+    mockedInvoke.mockResolvedValue(makeHandle());
+    const otherShow = makeHhpandaTrack(
+      [
+        {
+          sv: 1,
+          postId: "101",
+          href: "https://hhpanda.st/watch/b/tap-1-sv1.html",
+        },
+        {
+          sv: 2,
+          postId: "202",
+          href: "https://hhpanda.st/watch/b/tap-1-sv2.html",
+        },
+      ],
+      {
+        id: "hhpanda:show-b:tap-1",
+        hhpanda: {
+          slug: "show-b",
+          ep: "tap-1",
+          sources: [
+            {
+              sv: 1,
+              postId: "101",
+              href: "https://hhpanda.st/watch/b/tap-1-sv1.html",
+            },
+            {
+              sv: 2,
+              postId: "202",
+              href: "https://hhpanda.st/watch/b/tap-1-sv2.html",
+            },
+          ],
+        },
+      },
+    );
+
+    await resolveHhpandaPlaybackSource(otherShow);
+
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+    ]);
+  });
+
+  it("falls back from a stored 4K preference to 1080 on the same source", async () => {
+    setHhpandaPreference("show-a", { sv: 1, quality: "4k" });
+    mockedInvoke.mockImplementation((command: string, args) => {
+      if (command === HHPANDA_OPEN_STREAM_COMMAND) {
+        const payload = args as { quality: string };
+        if (payload.quality === "4k") {
+          return Promise.reject(
+            new Error("quality_unavailable [resolve]: no playable source"),
+          );
+        }
+        return Promise.resolve(makeHandle({ qtype: "pro" }));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+
+    expect(source).toMatchObject({ sv: 1, quality: "1080" });
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+    ]);
+    const logged = JSON.stringify(mockedCaptureError.mock.calls);
+    expect(logged).toContain("hhpanda-preference-fallback");
+  });
+
+  it("falls back to another source when the preferred source fails, keeping the chosen quality first", async () => {
+    setHhpandaPreference("show-a", { sv: 2, quality: "1080" });
+    mockedInvoke.mockImplementation((command: string, args) => {
+      if (command === HHPANDA_OPEN_STREAM_COMMAND) {
+        const payload = args as { sv: number; quality: string };
+        if (payload.sv === 2) {
+          return Promise.reject(
+            new Error("quality_unavailable [resolve]: no playable source"),
+          );
+        }
+        return Promise.resolve(makeHandle({ sv: 1, qtype: "pro" }));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+
+    expect(source).toMatchObject({ sv: 1, quality: "1080" });
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
+      { postId: "202", ep: "tap-1", sv: 2, quality: "4k" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+    ]);
+  });
+
+  it("ignores the stored preference when sv/quality are pinned explicitly", async () => {
+    setHhpandaPreference("show-a", { sv: 2, quality: "1080" });
+    mockedInvoke.mockResolvedValue(makeHandle());
+
+    await resolveHhpandaPlaybackSource(makeHhpandaTrack(), {
+      sv: 1,
+      quality: "4k",
+    });
+
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+    ]);
+  });
+
+  it("uses a preference delivered through the sync apply path on the next resolve", async () => {
+    const applied = applyHhpandaPreferencesValue(
+      JSON.stringify({
+        v: 1,
+        prefs: {
+          "show-a": {
+            sv: 2,
+            quality: "1080",
+            updatedAt: "2026-12-28T09:00:00.000Z",
+          },
+        },
+      }),
+    );
+    expect(applied).toBe(true);
+    mockedInvoke.mockResolvedValue(makeHandle({ sv: 2, qtype: "pro" }));
+
+    const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+
+    expect(source).toMatchObject({ sv: 2, quality: "1080" });
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)[0]).toEqual({
+      postId: "202",
+      ep: "tap-1",
+      sv: 2,
+      quality: "1080",
+    });
   });
 });
 

@@ -7,6 +7,7 @@ import {
   HhpandaPlaybackError,
   type HhpandaPlaybackSource,
 } from "./hhpandaPlayback";
+import { getHhpandaPreference } from "./hhpandaPreferences";
 
 const mocks = vi.hoisted(() => ({
   switchHhpandaSource: vi.fn(),
@@ -172,6 +173,13 @@ describe("switchHhpandaPlayback", () => {
     );
     expect(mocks.showErrorToast).not.toHaveBeenCalled();
     expect(isHhpandaSwitchBusy()).toBe(false);
+    expect(getHhpandaPreference("show-a")).toMatchObject({
+      sv: 2,
+      quality: "4k",
+    });
+    expect(getHhpandaPreference("show-a")?.updatedAt).toEqual(
+      expect.any(String),
+    );
   });
 
   it("keeps paused playback paused at the saved time-pos", async () => {
@@ -188,7 +196,7 @@ describe("switchHhpandaPlayback", () => {
     );
   });
 
-  it("resolves the other axis from current state and defaults to 1080 / first sv", async () => {
+  it("resolves the other axis from current state and defaults to 4K / first sv", async () => {
     const next = makePlayback({ sv: 2 });
     mocks.switchHhpandaSource.mockResolvedValue(next);
     await switchHhpandaPlayback(makeTrack(), { sv: 2 });
@@ -206,6 +214,59 @@ describe("switchHhpandaPlayback", () => {
       expect.anything(),
       expect.objectContaining({ sv: 1, quality: "4k" }),
     );
+
+    vi.clearAllMocks();
+    localStorage.clear();
+    setHhpandaGateEnabled(true);
+    usePlayerStore.setState({ currentTrack: makeTrack(), isPlaying: true });
+    mocks.getCurrentHhpandaPlayback.mockReturnValue(null);
+    mocks.switchHhpandaSource.mockResolvedValue(
+      makePlayback({ sv: 2, quality: "4k", url: STREAM_B }),
+    );
+    await switchHhpandaPlayback(makeTrack(), { sv: 2 });
+    expect(mocks.switchHhpandaSource).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ sv: 2, quality: "4k" }),
+    );
+    expect(getHhpandaPreference("show-a")).toMatchObject({
+      sv: 2,
+      quality: "4k",
+    });
+  });
+
+  it("stores the effective sv + quality after a successful switch (Thuyết Minh 1080)", async () => {
+    const next = makePlayback({
+      sv: 2,
+      quality: "1080",
+      postId: "202",
+      url: STREAM_B,
+    });
+    mocks.switchHhpandaSource.mockResolvedValue(next);
+
+    await switchHhpandaPlayback(makeTrack(), { sv: 2, quality: "1080" });
+
+    expect(getHhpandaPreference("show-a")).toMatchObject({
+      sv: 2,
+      quality: "1080",
+    });
+  });
+
+  it("does not store a preference when the switch fails", async () => {
+    mocks.switchHhpandaSource.mockRejectedValue(
+      new HhpandaPlaybackError(
+        "command",
+        "quality_unavailable",
+        "quality_unavailable",
+      ),
+    );
+
+    const result = await switchHhpandaPlayback(makeTrack(), {
+      sv: 2,
+      quality: "1080",
+    });
+
+    expect(result).toBeNull();
+    expect(getHhpandaPreference("show-a")).toBeNull();
   });
 
   it("derives the desired quality from qtype when the session used auto", async () => {

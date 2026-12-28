@@ -1,4 +1,9 @@
-import { LANGUAGE_KEY, ROOT_FOLDERS_KEY } from "../../storageKeys";
+import {
+  HHPANDA_PREFERENCES_KEY,
+  LANGUAGE_KEY,
+  ROOT_FOLDERS_KEY,
+} from "../../storageKeys";
+import { parseHhpandaPreferencesValue } from "../../hhpandaPreferences";
 import { RESUME_PLAYBACK_KEY } from "../../displaySettings";
 import { METADATA_FETCH_STORAGE_KEY } from "../../metadata/settings";
 import { THEME_STORAGE_KEY } from "../../themeKeys";
@@ -130,6 +135,10 @@ export function classifySettingValue(
 
   if (key === LIST_COLUMNS_CONFIG_KEY) {
     return parseListColumnsConfigForSync(value) === null ? "invalid" : "live";
+  }
+
+  if (key === HHPANDA_PREFERENCES_KEY) {
+    return parseHhpandaPreferencesValue(value) === null ? "invalid" : "live";
   }
 
   for (const entry of WATCH_BAR_MEDIA_ENTRIES) {

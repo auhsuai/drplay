@@ -9,6 +9,7 @@ import {
   hhpandaMenuQualityForPlayback,
   type HhpandaMenuQuality,
 } from "../../../utils/hhpandaPlaybackSwitch";
+import { getHhpandaPreference } from "../../../utils/hhpandaPreferences";
 import { isHhpandaTrack } from "../../../utils/hhpandaRoot";
 import { MENU_IDS, MENU_PREFIXES } from "../constants";
 import { menuItem } from "../entries";
@@ -47,11 +48,28 @@ export function buildHhpandaMenuSnapshot(
   const live =
     playback !== null && playback.trackId === track.id ? playback : null;
   const first = sources[0] ?? 1;
-  const sv = live !== null && sources.includes(live.sv) ? live.sv : first;
+  if (live !== null) {
+    return {
+      sources,
+      sv: sources.includes(live.sv) ? live.sv : first,
+      quality: hhpandaMenuQualityForPlayback(live),
+      busy,
+    };
+  }
+  // No live session yet: show the stored show preference (default 4K + sv1).
+  const slug = track.hhpanda?.slug;
+  const preference =
+    typeof slug === "string" && slug.trim() !== ""
+      ? getHhpandaPreference(slug.trim())
+      : null;
+  const sv =
+    preference !== null && sources.includes(preference.sv)
+      ? preference.sv
+      : first;
   return {
     sources,
     sv,
-    quality: hhpandaMenuQualityForPlayback(live),
+    quality: preference?.quality ?? hhpandaMenuQualityForPlayback(null),
     busy,
   };
 }

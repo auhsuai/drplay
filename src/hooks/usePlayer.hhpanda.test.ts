@@ -166,7 +166,7 @@ describe("usePlayer — HHPanda resume without a Google token", () => {
       postId: "101",
       ep: "tap-1",
       sv: 1,
-      quality: "1080",
+      quality: "4k",
     });
     expect(usePlayerStore.getState().currentTrack?.streamUrl).toBe(STREAM_URL);
     expect(audioMock.playTrack).toHaveBeenCalledWith(
