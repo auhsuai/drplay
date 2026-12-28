@@ -5,6 +5,8 @@ import { useTranslation } from "react-i18next";
 import { useClickOutside } from "../../../hooks/useClickOutside";
 import { useListColumnsConfig } from "../../../hooks/useListColumnsConfig";
 import { ListColumnsSettingsPanel } from "./ListColumnsSettingsPanel";
+import { HhpandaHeaderRefresh } from "./HhpandaListingStatus";
+import type { HhpandaListingRefreshState } from "../../../hooks/useHhpandaListingRefresh";
 import {
   getListFieldDef,
   listFieldHeaderAlignClass,
@@ -29,6 +31,11 @@ export interface FileListHeaderProps {
    * ("Last played") because that column shows play recency, not file mtime.
    */
   dateLabel?: string | undefined;
+  /**
+   * Shared HHPanda refresh state; when active, renders the refresh button in
+   * the leading icon track (before the Name column). Omit to keep it a spacer.
+   */
+  hhpandaRefresh?: HhpandaListingRefreshState | undefined;
 }
 
 const SETTINGS_PANEL_WIDTH_PX = 288;
@@ -117,6 +124,7 @@ export function FileListHeader({
   sortOption,
   onSortChange,
   dateLabel,
+  hhpandaRefresh,
 }: FileListHeaderProps) {
   const { t } = useTranslation();
   const [config, setConfig] = useListColumnsConfig();
@@ -169,6 +177,7 @@ export function FileListHeader({
 
   const modifiedDef = getListFieldDef("modified");
   const sizeDef = getListFieldDef("size");
+  const showHhpandaRefresh = hhpandaRefresh?.active === true;
   const modifiedTrack = listFieldTrackClass(modifiedDef, "fixed");
   const sizeTrack = listFieldTrackClass(sizeDef, "fixed");
 
@@ -180,7 +189,14 @@ export function FileListHeader({
       {/* One shared column grid (listColumnLayout.ts) drives this header and
           the SongCard rows, so every label sits pixel-exactly above its
           values — change a track there and both sides move together. */}
-      <span className={`${LIST_ICON_TRACK} shrink-0`} aria-hidden="true" />
+      <span
+        className={`${LIST_ICON_TRACK} shrink-0 flex items-center justify-center`}
+        aria-hidden={showHhpandaRefresh ? undefined : true}
+      >
+        {showHhpandaRefresh ? (
+          <HhpandaHeaderRefresh refresh={hhpandaRefresh} />
+        ) : null}
+      </span>
       <span
         role="columnheader"
         aria-sort={ariaSortFor("name", sortOption)}
