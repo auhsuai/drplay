@@ -1,0 +1,410 @@
+// @vitest-environment jsdom
+import "fake-indexeddb/auto";
+import Dexie from "dexie";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import en from "../../../locales/en/translation.json";
+import { MainContent } from "./index";
+import type { DriveItem } from "../../../types";
+import { db } from "../../../db/db";
+import { DB_NAME } from "../../../db/dbTestUtils";
+import { useDriveStore } from "../../../store/driveStore";
+import { useAuthStore } from "../../../store/authStore";
+import { captureError } from "../../../utils/errorLog";
+import { setHhpandaGateEnabled } from "../../../utils/hhpandaGate";
+import {
+  HHPANDA_ROOT_ID,
+  hhpandaShowFolderId,
+} from "../../../utils/hhpandaRoot";
+import type { HhpandaShowSummary } from "../../../utils/hhpandaApi";
+import { HHPANDA_SEARCH_SHOWS_COMMAND } from "../../../utils/hhpandaApi";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("../../../utils/errorLog", () => ({ captureError: vi.fn() }));
+
+vi.mock("@tanstack/react-virtual", () => ({
+  useVirtualizer: vi.fn(({ count }: { count: number }) => ({
+    getVirtualItems: () =>
+      Array.from({ length: count }, (_, i) => ({
+        index: i,
+        key: i,
+        size: 92,
+        start: i * 92,
+      })),
+    getTotalSize: () => count * 92,
+    measureElement: vi.fn(),
+    scrollToIndex: vi.fn(),
+    containerRef: { current: document.createElement("div") },
+  })),
+}));
+
+vi.mock("react-i18next", () => {
+  const resolveKey = (key: string): string | undefined => {
+    let acc: unknown = en;
+    for (const part of key.split(".")) {
+      if (typeof acc === "object" && acc !== null) {
+        acc = (acc as Record<string, unknown>)[part];
+      } else {
+        return undefined;
+      }
+    }
+    return typeof acc === "string" ? acc : undefined;
+  };
+  return {
+    useTranslation: () => ({ t: (key: string) => resolveKey(key) ?? key }),
+  };
+});
+
+vi.mock("dexie-react-hooks", () => ({
+  useLiveQuery: () => undefined,
+}));
+
+vi.mock("../../../utils/streamPrefetcher", () => ({
+  prefetchVisibleTracks: vi.fn(),
+  clearPrefetchedStreams: vi.fn(),
+}));
+
+vi.mock("../../../utils/normalizeText", () => ({
+  normalizeText: (s: string) => s.toLowerCase(),
+}));
+
+const { useDriveExplorerMock } = vi.hoisted(() => ({
+  useDriveExplorerMock: vi.fn(),
+}));
+vi.mock("../../../hooks/useDriveExplorer", () => ({
+  useDriveExplorer: useDriveExplorerMock,
+}));
+
+vi.mock("../components/SongCard", () => ({
+  SongCard: ({ item }: { item: DriveItem }) => (
+    <div data-testid="song-card" data-item-id={item.id} />
+  ),
+}));
+
+vi.mock("../../FolderSelection/FolderSelectionScreen", () => ({
+  FolderSelectionScreen: () => null,
+  MOVE_PICKER_OPEN_ATTR: "data-move-picker-open",
+}));
+
+const mockedInvoke = vi.mocked(invoke);
+const mockedCaptureError = vi.mocked(captureError);
+const ACCOUNT = "me@example.com";
+const ROOT_ID = "root-folder-id";
+
+function searchInvokeCalls(): unknown[][] {
+  return mockedInvoke.mock.calls.filter(
+    ([command]) => command === HHPANDA_SEARCH_SHOWS_COMMAND,
+  );
+}
+
+function show(slug: string, title = slug): HhpandaShowSummary {
+  return {
+    slug,
+    title,
+    url: `https://hhpanda.st/${slug}`,
+    thumbnail: `https://img/${slug}.jpg`,
+    modified: "2026-10-04T17:09:34",
+  };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeNormalItems(): DriveItem[] {
+  return [
+    {
+      id: "normal-1",
+      title: "Normal Song",
+      isFolder: false,
+      parentId: ROOT_ID,
+      trackInfo: {
+        id: "normal-1",
+        title: "Normal Song",
+        artist: "",
+        streamUrl: "",
+        size: 100,
+        originalName: "normal.mp3",
+      },
+    },
+  ];
+}
+
+function makeExplorerState(overrides: Record<string, unknown> = {}) {
+  return {
+    searchQuery: "",
+    setSearchQuery: vi.fn(),
+    searchMode: "global" as "global" | "recursive" | "folder",
+    setSearchMode: vi.fn(),
+    searchSort: { field: "relevance", dir: "desc" },
+    setSearchSort: vi.fn(),
+    searchStatus: "success",
+    searchLoading: false,
+    currentPage: 1,
+    setCurrentPage: vi.fn(),
+    totalPages: 1,
+    currentItems: makeNormalItems(),
+    filteredItems: makeNormalItems(),
+    isSelectionMode: false,
+    setIsSelectionMode: vi.fn(),
+    selectedIds: new Set<string>(),
+    setSelectedIds: vi.fn(),
+    isCreatingFolder: false,
+    isBulkOperating: false,
+    handleCreateFolder: vi.fn(),
+    handleBulkDelete: vi.fn(),
+    handleBulkMove: vi.fn(),
+    isVirtualRoot: false,
+    ...overrides,
+  };
+}
+
+function makeProps(overrides: Record<string, unknown> = {}) {
+  return {
+    activeTab: "My Drive" as const,
+    onPlay: vi.fn(),
+    isLoading: false,
+    onOpenFolder: vi.fn(),
+    onBack: vi.fn(),
+    hasHistory: false,
+    folderHistory: [] as { id: string; name: string }[],
+    currentFolderName: "Root",
+    onBreadcrumbClick: vi.fn(),
+    token: "tok",
+    currentFolderId: ROOT_ID,
+    onRefresh: vi.fn(),
+    currentTrack: null,
+    sortOption: "name",
+    onSortChange: vi.fn(),
+    onCommitRoots: vi.fn(() => Promise.resolve(true)),
+    ...overrides,
+  };
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  useDriveExplorerMock.mockReset();
+  await Dexie.delete(DB_NAME).catch(() => undefined);
+  act(() => {
+    useAuthStore.setState({ activeAccountId: ACCOUNT });
+    useDriveStore.setState({ rootFolders: [] });
+  });
+});
+
+afterEach(async () => {
+  cleanup();
+  localStorage.clear();
+  await Dexie.delete(DB_NAME).catch(() => undefined);
+  act(() => {
+    useAuthStore.setState({ activeAccountId: null });
+    useDriveStore.setState({ rootFolders: [] });
+  });
+});
+
+describe("MainContent HHPanda online search", () => {
+  it("shows loading then renders shows in server order while keeping local results", async () => {
+    setHhpandaGateEnabled(true);
+    const pending = deferred<HhpandaShowSummary[]>();
+    mockedInvoke.mockReturnValue(pending.promise);
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({
+        searchQuery: "  tien nghich  ",
+        hasSearchQuery: true,
+      }),
+    );
+    render(<MainContent {...makeProps()} />);
+
+    expect(await screen.findByTestId("hhpanda-search-section")).toBeTruthy();
+    expect(screen.getByTestId("hhpanda-search-loading")).toBeTruthy();
+    const section = screen.getByTestId("hhpanda-search-section");
+    expect(within(section).getByText(en.hhpanda.search.heading)).toBeTruthy();
+
+    await waitFor(() => {
+      expect(mockedInvoke).toHaveBeenCalledWith(HHPANDA_SEARCH_SHOWS_COMMAND, {
+        query: "tien nghich",
+      });
+    });
+    await act(async () => {
+      pending.resolve([show("b-show", "B Show"), show("a-show", "A Show")]);
+      await Promise.resolve();
+    });
+
+    const rows = await screen.findAllByTestId("hhpanda-search-row");
+    expect(rows.map((row) => row.getAttribute("data-hhpanda-slug"))).toEqual([
+      "b-show",
+      "a-show",
+    ]);
+    expect(rows[0]?.textContent).toContain("B Show");
+    expect(rows[1]?.textContent).toContain("A Show");
+    expect(screen.getByTestId("song-card").getAttribute("data-item-id")).toBe(
+      "normal-1",
+    );
+  });
+
+  it("clicking a show opens its virtual folder, closes search and upserts the summary", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue([
+      {
+        ...show("tien-nghich", "Tiên Nghịch"),
+        postId: 17625,
+      },
+    ]);
+    const setSearchQuery = vi.fn();
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({
+        searchQuery: "tien",
+        hasSearchQuery: true,
+        setSearchQuery,
+      }),
+    );
+    const props = makeProps();
+    render(<MainContent {...props} />);
+
+    const row = await screen.findByTestId("hhpanda-search-row");
+    fireEvent.click(row);
+
+    expect(setSearchQuery).toHaveBeenCalledWith("");
+    expect(props.onOpenFolder).toHaveBeenCalledWith(
+      hhpandaShowFolderId("tien-nghich"),
+      "Tiên Nghịch",
+      HHPANDA_ROOT_ID,
+    );
+
+    await waitFor(async () => {
+      const stored = await db.hhpandaShows.get([ACCOUNT, "tien-nghich"]);
+      expect(stored).toMatchObject({
+        slug: "tien-nghich",
+        title: "Tiên Nghịch",
+        url: "https://hhpanda.st/tien-nghich",
+        postId: 17625,
+        thumbnail: "https://img/tien-nghich.jpg",
+        modified: "2026-10-04T17:09:34",
+      });
+      expect(stored?.updatedAt).toBeGreaterThan(0);
+    });
+    // Show scope stays unsynced so opening the folder triggers hhpanda_fetch_show.
+    expect(
+      await db.hhpandaSync.get([ACCOUNT, "show:tien-nghich"]),
+    ).toBeUndefined();
+  });
+
+  it("renders HHPanda results even when local search has no hits", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue([show("only-online", "Only Online")]);
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({
+        searchQuery: "only",
+        hasSearchQuery: true,
+        currentItems: [],
+        filteredItems: [],
+      }),
+    );
+    render(<MainContent {...makeProps()} />);
+
+    expect(await screen.findByText("Only Online")).toBeTruthy();
+    expect(screen.queryByText(en.drive.no_search_results)).toBeNull();
+  });
+
+  it("still shows online HHPanda results while inside a show folder", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue([show("other-show", "Other Show")]);
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({
+        searchQuery: "other",
+        hasSearchQuery: true,
+        currentFolderId: hhpandaShowFolderId("tien-nghich"),
+      }),
+    );
+    render(
+      <MainContent
+        {...makeProps({
+          currentFolderId: hhpandaShowFolderId("tien-nghich"),
+          currentFolderName: "Tiên Nghịch",
+        })}
+      />,
+    );
+
+    expect(await screen.findByText("Other Show")).toBeTruthy();
+    expect(mockedInvoke).toHaveBeenCalledWith(HHPANDA_SEARCH_SHOWS_COMMAND, {
+      query: "other",
+    });
+  });
+
+  it("shows the localized empty state when HHPanda returns no shows", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue([]);
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({ searchQuery: "zzzz", hasSearchQuery: true }),
+    );
+    render(<MainContent {...makeProps()} />);
+
+    expect(await screen.findByText(en.hhpanda.search.empty)).toBeTruthy();
+  });
+
+  it("shows a light error on command failure without breaking local results", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockRejectedValue("search_failed: HTTP 500");
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({ searchQuery: "tien", hasSearchQuery: true }),
+    );
+    render(<MainContent {...makeProps()} />);
+
+    expect(await screen.findByText(en.hhpanda.search.error)).toBeTruthy();
+    expect(screen.getByTestId("song-card")).toBeTruthy();
+    expect(mockedCaptureError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        source: "hhpanda",
+        message: "hhpanda-search-shows-failed:command",
+      }),
+    );
+  });
+
+  it("does not invoke or render anything while the gate is off", async () => {
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({ searchQuery: "tien", hasSearchQuery: true }),
+    );
+    render(<MainContent {...makeProps()} />);
+
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(searchInvokeCalls()).toEqual([]);
+    expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+    expect(screen.getByTestId("song-card")).toBeTruthy();
+  });
+
+  it("clears the section when the gate is turned off at runtime", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue([show("a-show", "A Show")]);
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({ searchQuery: "tien", hasSearchQuery: true }),
+    );
+    render(<MainContent {...makeProps()} />);
+    expect(await screen.findByText("A Show")).toBeTruthy();
+    expect(searchInvokeCalls()).toHaveLength(1);
+
+    act(() => {
+      setHhpandaGateEnabled(false);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+    });
+    expect(screen.queryByText("A Show")).toBeNull();
+    expect(searchInvokeCalls()).toHaveLength(1);
+  });
+});

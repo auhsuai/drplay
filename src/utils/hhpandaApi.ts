@@ -4,8 +4,10 @@ import { isHhpandaGateEnabled } from "./hhpandaGate";
 
 export const HHPANDA_LIST_SHOWS_COMMAND = "hhpanda_list_shows";
 export const HHPANDA_FETCH_SHOW_COMMAND = "hhpanda_fetch_show";
+export const HHPANDA_SEARCH_SHOWS_COMMAND = "hhpanda_search_shows";
 export const HHPANDA_LIST_SHOWS_TIMEOUT_MS = 45_000;
 export const HHPANDA_FETCH_SHOW_TIMEOUT_MS = 25_000;
+export const HHPANDA_SEARCH_SHOWS_TIMEOUT_MS = 15_000;
 
 const LOG_SOURCE = "hhpanda";
 const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
@@ -195,7 +197,7 @@ async function invokeWithTimeout<T>(
 }
 
 async function runCommand<T>(
-  label: "list-shows" | "fetch-show",
+  label: "list-shows" | "fetch-show" | "search-shows",
   command: string,
   args: Record<string, unknown> | undefined,
   timeoutMs: number,
@@ -242,5 +244,19 @@ export function hhpandaFetchShow(
     { slugOrUrl },
     HHPANDA_FETCH_SHOW_TIMEOUT_MS,
     normalizeDetail,
+  );
+}
+
+export function hhpandaSearchShows(
+  query: string,
+): Promise<HhpandaShowSummary[]> {
+  const trimmed = query.trim();
+  if (trimmed === "") return Promise.resolve([]);
+  return runCommand(
+    "search-shows",
+    HHPANDA_SEARCH_SHOWS_COMMAND,
+    { query: trimmed },
+    HHPANDA_SEARCH_SHOWS_TIMEOUT_MS,
+    normalizeList,
   );
 }

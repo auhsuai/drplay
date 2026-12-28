@@ -130,6 +130,42 @@ export async function saveHhpandaShows(
   }
 }
 
+/**
+ * Best-effort cache upsert for a show picked from online search. Writes only
+ * the show row (no sync marker, no episodes) so opening the show folder still
+ * triggers hhpanda_fetch_show to fill its episodes.
+ */
+export async function upsertHhpandaShowSummary(
+  accountId: string,
+  summary: HhpandaShowSummary,
+): Promise<void> {
+  const now = Date.now();
+  try {
+    await db.transaction("rw", db.hhpandaShows, async () => {
+      const existing = await db.hhpandaShows.get([accountId, summary.slug]);
+      const postId = existing?.postId ?? summary.postId;
+      const thumbnail = existing?.thumbnail ?? summary.thumbnail;
+      const enName = existing?.enName ?? summary.enName;
+      const modified = existing?.modified ?? summary.modified;
+      const showRow: HhpandaShowRow = {
+        accountId,
+        slug: summary.slug,
+        title: summary.title,
+        url: summary.url,
+        ...(postId !== undefined ? { postId } : {}),
+        ...(thumbnail !== undefined ? { thumbnail } : {}),
+        ...(enName !== undefined ? { enName } : {}),
+        ...(modified !== undefined ? { modified } : {}),
+        updatedAt: now,
+      };
+      await db.hhpandaShows.put(showRow);
+    });
+  } catch (err: unknown) {
+    logFailure("upsert-show-failed", err);
+    throw toError(err);
+  }
+}
+
 export async function saveHhpandaShow(
   accountId: string,
   detail: HhpandaShowDetail,

@@ -8,9 +8,12 @@ import {
   HHPANDA_FETCH_SHOW_TIMEOUT_MS,
   HHPANDA_LIST_SHOWS_COMMAND,
   HHPANDA_LIST_SHOWS_TIMEOUT_MS,
+  HHPANDA_SEARCH_SHOWS_COMMAND,
+  HHPANDA_SEARCH_SHOWS_TIMEOUT_MS,
   HhpandaApiError,
   hhpandaFetchShow,
   hhpandaListShows,
+  hhpandaSearchShows,
 } from "./hhpandaApi";
 
 vi.mock("./errorLog", () => ({ captureError: vi.fn() }));
@@ -133,5 +136,83 @@ describe("hhpandaApi", () => {
     await vi.advanceTimersByTimeAsync(HHPANDA_FETCH_SHOW_TIMEOUT_MS);
     const showError = await showPromise;
     expect((showError as HhpandaApiError).kind).toBe("timeout");
+  });
+
+  it("search rejects gate_disabled without invoking when the gate is off", async () => {
+    await expect(hhpandaSearchShows("tien nghich")).rejects.toMatchObject({
+      kind: "gate_disabled",
+    });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("search trims the query, invokes hhpanda_search_shows and keeps server order", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue([
+      { slug: "b-show", title: "B Show", url: "https://hhpanda.st/b-show" },
+      {
+        slug: "a-show",
+        title: "A Show",
+        url: "https://hhpanda.st/a-show",
+        postId: 12,
+        thumbnail: "https://img/a.jpg",
+        enName: "A",
+        modified: "2026-01-01T00:00:00",
+      },
+      { slug: "b-show", title: "Duplicate", url: "https://hhpanda.st/dup" },
+      { slug: "bad/slug", title: "Bad", url: "x" },
+    ]);
+    const items = await hhpandaSearchShows("  tien nghich  ");
+    expect(mockedInvoke).toHaveBeenCalledWith(HHPANDA_SEARCH_SHOWS_COMMAND, {
+      query: "tien nghich",
+    });
+    expect(items.map((item) => item.slug)).toEqual(["b-show", "a-show"]);
+    expect(items[1]).toMatchObject({
+      title: "A Show",
+      postId: 12,
+      thumbnail: "https://img/a.jpg",
+      enName: "A",
+    });
+  });
+
+  it("search returns [] for a blank query without invoking", async () => {
+    setHhpandaGateEnabled(true);
+    const items = await hhpandaSearchShows("   ");
+    expect(items).toEqual([]);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("search classifies malformed results as parse errors and command failures with log", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValueOnce({ not: "an array" });
+    await expect(hhpandaSearchShows("tien")).rejects.toMatchObject({
+      kind: "parse",
+    });
+    mockedInvoke.mockRejectedValueOnce("search_failed: HTTP 500");
+    const error = await hhpandaSearchShows("tien").catch((err: unknown) => err);
+    expect((error as HhpandaApiError).kind).toBe("command");
+    expect(mockedCaptureError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        level: "warn",
+        source: "hhpanda",
+        message: "hhpanda-search-shows-failed:command",
+      }),
+    );
+  });
+
+  it("search times out after HHPANDA_SEARCH_SHOWS_TIMEOUT_MS", async () => {
+    setHhpandaGateEnabled(true);
+    vi.useFakeTimers();
+    mockedInvoke.mockImplementation(() => new Promise(() => {}));
+    const promise = hhpandaSearchShows("tien").catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(HHPANDA_SEARCH_SHOWS_TIMEOUT_MS - 1);
+    let settled = false;
+    void promise.then(() => {
+      settled = true;
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await promise;
+    expect((error as HhpandaApiError).kind).toBe("timeout");
   });
 });

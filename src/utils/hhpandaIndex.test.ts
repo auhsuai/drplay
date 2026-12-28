@@ -14,6 +14,7 @@ import {
   listHhpandaShows,
   saveHhpandaShow,
   saveHhpandaShows,
+  upsertHhpandaShowSummary,
 } from "./hhpandaIndex";
 
 const ACCOUNT_A = "me@example.com";
@@ -132,5 +133,80 @@ describe("hhpandaIndex (Dexie v20 cache)", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ ep: "tap-2", sv: 1, postId: "70" });
     expect(await listHhpandaShowEpisodes(ACCOUNT_B, "x")).toEqual([]);
+  });
+
+  it("upserts a search-result show without marking the show scope synced", async () => {
+    await upsertHhpandaShowSummary(
+      ACCOUNT_A,
+      summary("tien-nghich", {
+        title: "Tiên Nghịch",
+        postId: 17625,
+        thumbnail: "https://img/thumb.jpg",
+        modified: "2026-10-04T17:09:34",
+      }),
+    );
+
+    const show = await getHhpandaShow(ACCOUNT_A, "tien-nghich");
+    expect(show).toMatchObject({
+      title: "Tiên Nghịch",
+      url: "https://hhpanda.st/tien-nghich",
+      postId: 17625,
+      thumbnail: "https://img/thumb.jpg",
+      modified: "2026-10-04T17:09:34",
+    });
+    expect(show?.updatedAt).toBeGreaterThan(0);
+    // No sync marker: opening the show folder must still fetch its episodes.
+    expect(
+      await getHhpandaSyncState(ACCOUNT_A, hhpandaShowScope("tien-nghich")),
+    ).toBeNull();
+    expect(await getHhpandaShow(ACCOUNT_B, "tien-nghich")).toBeNull();
+  });
+
+  it("upsert keeps cached optional metadata and episodes when the summary omits them", async () => {
+    await db.hhpandaShows.put({
+      accountId: ACCOUNT_A,
+      slug: "x",
+      title: "Old",
+      url: "https://hhpanda.st/x",
+      postId: 9,
+      thumbnail: "https://img/old.jpg",
+      enName: "Old EN",
+      modified: "2026-01-01T00:00:00",
+      updatedAt: 1,
+    });
+    await db.hhpandaEpisodes.put({
+      accountId: ACCOUNT_A,
+      showSlug: "x",
+      ep: "tap-1",
+      sv: 1,
+      postId: "59",
+      href: "https://hhpanda.st/watch-x/tap-1-sv1.html",
+      updatedAt: 1,
+    });
+    await db.hhpandaSync.put({
+      accountId: ACCOUNT_A,
+      scope: hhpandaShowScope("x"),
+      lastSyncedAt: 1,
+      cursor: null,
+      updatedAt: 1,
+    });
+
+    await upsertHhpandaShowSummary(
+      ACCOUNT_A,
+      summary("x", { title: "Fresh Title" }),
+    );
+
+    const show = await getHhpandaShow(ACCOUNT_A, "x");
+    expect(show).toMatchObject({
+      title: "Fresh Title",
+      postId: 9,
+      thumbnail: "https://img/old.jpg",
+      enName: "Old EN",
+      modified: "2026-01-01T00:00:00",
+    });
+    expect(await listHhpandaShowEpisodes(ACCOUNT_A, "x")).toHaveLength(1);
+    expect(
+      await getHhpandaSyncState(ACCOUNT_A, hhpandaShowScope("x")),
+    ).not.toBeNull();
   });
 });
