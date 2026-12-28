@@ -16,11 +16,12 @@ mod tests;
 
 pub use types::{
     HhpandaEpisode, HhpandaPart, HhpandaResolveResult, HhpandaShowDetail, HhpandaShowSummary,
+    HhpandaUpdatesPage,
 };
 
 use crate::hhpanda::error::HhpandaError;
 pub(crate) use crate::hhpanda::resolve::resolve_stream;
-use crate::hhpanda::resolve::{fetch_show, list_shows, search_shows};
+use crate::hhpanda::resolve::{fetch_show, fetch_updates, list_shows, search_shows};
 
 fn command_error(action: &str, context: &str, error: &HhpandaError) -> String {
     log::warn!("[hhpanda] {action} failed for {context}: {error}");
@@ -52,6 +53,23 @@ pub async fn hhpanda_list_shows() -> Result<Vec<HhpandaShowSummary>, String> {
     list_shows()
         .await
         .map_err(|error| command_error("list_shows", "wp-json posts", &error))
+}
+
+#[tauri::command]
+pub async fn hhpanda_fetch_updates(
+    modified_after: Option<String>,
+) -> Result<HhpandaUpdatesPage, String> {
+    let context = match modified_after
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => format!("modified_after={:?}", short_context(value)),
+        None => "modified_after=None".to_string(),
+    };
+    fetch_updates(modified_after.as_deref())
+        .await
+        .map_err(|error| command_error("fetch_updates", &context, &error))
 }
 
 #[tauri::command]

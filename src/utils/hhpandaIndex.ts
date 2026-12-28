@@ -9,9 +9,14 @@ import type { HhpandaShowDetail, HhpandaShowSummary } from "./hhpandaApi";
 
 const SOURCE = "hhpandaIndex";
 export const HHPANDA_SHOWS_SCOPE = "shows";
+export const HHPANDA_UPDATES_SCOPE = "updates";
 
 export function hhpandaShowScope(slug: string): string {
   return `show:${slug}`;
+}
+
+function episodeKey(ep: string, sv: number): string {
+  return `${ep}\u0000${String(sv)}`;
 }
 
 function classifyError(err: unknown): string {
@@ -162,6 +167,208 @@ export async function upsertHhpandaShowSummary(
     });
   } catch (err: unknown) {
     logFailure("upsert-show-failed", err);
+    throw toError(err);
+  }
+}
+
+export interface HhpandaShowUpdateResult {
+  /** Number of (ep, sv) rows newly flagged as new in this update. */
+  newEpisodes: number;
+}
+
+/**
+ * Upserts a show page fetched by the incremental updates orchestrator.
+ * Never deletes existing episodes (a row missing from the fresh page is kept),
+ * preserves existing `isNew` flags, and only flags newly appeared (ep, sv)
+ * rows when the show already had cached episodes (a first-seen show is stored
+ * silently so a fresh install never gets a wall of badges).
+ */
+export async function applyHhpandaShowUpdate(
+  accountId: string,
+  summary: HhpandaShowSummary,
+  detail: HhpandaShowDetail,
+): Promise<HhpandaShowUpdateResult> {
+  const now = Date.now();
+  try {
+    return await db.transaction(
+      "rw",
+      db.hhpandaShows,
+      db.hhpandaEpisodes,
+      db.hhpandaSync,
+      async () => {
+        const existingShow = await db.hhpandaShows.get([
+          accountId,
+          detail.slug,
+        ]);
+        const existingRows = await db.hhpandaEpisodes
+          .where("[accountId+showSlug]")
+          .equals([accountId, detail.slug])
+          .toArray();
+        const existingByKey = new Map(
+          existingRows.map((row) => [episodeKey(row.ep, row.sv), row]),
+        );
+        const knownShow = existingRows.length > 0;
+
+        const detailPostId =
+          detail.postId !== undefined && /^\d+$/.test(detail.postId)
+            ? Number(detail.postId)
+            : undefined;
+        const postId = summary.postId ?? existingShow?.postId ?? detailPostId;
+        const thumbnail = summary.thumbnail ?? existingShow?.thumbnail;
+        const enName = summary.enName ?? existingShow?.enName;
+        const modified = summary.modified ?? existingShow?.modified;
+        const showRow: HhpandaShowRow = {
+          accountId,
+          slug: detail.slug,
+          title: summary.title || detail.title,
+          url: summary.url || detail.url,
+          ...(postId !== undefined ? { postId } : {}),
+          ...(thumbnail !== undefined ? { thumbnail } : {}),
+          ...(enName !== undefined ? { enName } : {}),
+          ...(modified !== undefined ? { modified } : {}),
+          updatedAt: now,
+        };
+        await db.hhpandaShows.put(showRow);
+
+        const upserts: HhpandaEpisodeRow[] = [];
+        const incomingKeys = new Set<string>();
+        let newEpisodes = 0;
+        for (const episode of detail.episodes) {
+          const key = episodeKey(episode.ep, episode.sv);
+          if (incomingKeys.has(key)) continue;
+          incomingKeys.add(key);
+          const existing = existingByKey.get(key);
+          const isNew =
+            existing !== undefined
+              ? existing.isNew === true
+              : knownShow
+                ? true
+                : undefined;
+          if (isNew === true && existing?.isNew !== true) newEpisodes += 1;
+          upserts.push({
+            accountId,
+            showSlug: detail.slug,
+            ep: episode.ep,
+            sv: episode.sv,
+            postId: episode.postId,
+            href: episode.href,
+            ...(episode.label !== undefined ? { label: episode.label } : {}),
+            ...(isNew === true ? { isNew: true } : {}),
+            updatedAt: now,
+          });
+        }
+        // Keep rows that vanished from the show page rather than deleting
+        // cache the user may still rely on.
+        for (const row of existingRows) {
+          if (incomingKeys.has(episodeKey(row.ep, row.sv))) continue;
+          upserts.push(row);
+        }
+        if (upserts.length > 0) {
+          await db.hhpandaEpisodes.bulkPut(upserts);
+        }
+        await db.hhpandaSync.put({
+          accountId,
+          scope: hhpandaShowScope(detail.slug),
+          lastSyncedAt: now,
+          cursor: null,
+          updatedAt: now,
+        });
+        return { newEpisodes };
+      },
+    );
+  } catch (err: unknown) {
+    logFailure("apply-show-update-failed", err);
+    throw toError(err);
+  }
+}
+
+/**
+ * Clears `isNew` only for the (ep, sv) snapshot that was displayed when the
+ * user opened the show folder, so a newer episode arriving concurrently keeps
+ * its badge.
+ */
+export async function clearHhpandaEpisodesNew(
+  accountId: string,
+  showSlug: string,
+  snapshot: readonly { ep: string; sv: number }[],
+): Promise<number> {
+  if (snapshot.length === 0) return 0;
+  const snapshotKeys = new Set(
+    snapshot.map((entry) => episodeKey(entry.ep, entry.sv)),
+  );
+  try {
+    return await db.transaction("rw", db.hhpandaEpisodes, async () => {
+      const rows = await db.hhpandaEpisodes
+        .where("[accountId+showSlug]")
+        .equals([accountId, showSlug])
+        .toArray();
+      const cleared: HhpandaEpisodeRow[] = [];
+      for (const row of rows) {
+        if (row.isNew !== true) continue;
+        if (!snapshotKeys.has(episodeKey(row.ep, row.sv))) continue;
+        const next: HhpandaEpisodeRow = { ...row };
+        delete next.isNew;
+        cleared.push(next);
+      }
+      if (cleared.length > 0) {
+        await db.hhpandaEpisodes.bulkPut(cleared);
+      }
+      return cleared.length;
+    });
+  } catch (err: unknown) {
+    logFailure("clear-new-failed", err);
+    throw toError(err);
+  }
+}
+
+/**
+ * Count of distinct flagged-new episodes (`ep` groups, like the show folder
+ * list) per show slug for the root badge.
+ */
+export async function countHhpandaNewEpisodesByShow(
+  accountId: string,
+): Promise<Record<string, number>> {
+  try {
+    const rows = await db.hhpandaEpisodes
+      .where("accountId")
+      .equals(accountId)
+      .toArray();
+    const episodesByShow = new Map<string, Set<string>>();
+    for (const row of rows) {
+      if (row.isNew !== true) continue;
+      let episodes = episodesByShow.get(row.showSlug);
+      if (episodes === undefined) {
+        episodes = new Set<string>();
+        episodesByShow.set(row.showSlug, episodes);
+      }
+      episodes.add(row.ep);
+    }
+    const counts: Record<string, number> = {};
+    for (const [showSlug, episodes] of episodesByShow) {
+      counts[showSlug] = episodes.size;
+    }
+    return counts;
+  } catch (err: unknown) {
+    logFailure("count-new-failed", err);
+    throw toError(err);
+  }
+}
+
+export async function saveHhpandaUpdatesSync(
+  accountId: string,
+  cursor: string | null,
+  now: number = Date.now(),
+): Promise<void> {
+  try {
+    await db.hhpandaSync.put({
+      accountId,
+      scope: HHPANDA_UPDATES_SCOPE,
+      lastSyncedAt: now,
+      cursor,
+      updatedAt: now,
+    });
+  } catch (err: unknown) {
+    logFailure("save-updates-sync-failed", err);
     throw toError(err);
   }
 }

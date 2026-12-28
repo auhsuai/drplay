@@ -6,12 +6,14 @@ import { setHhpandaGateEnabled } from "./hhpandaGate";
 import {
   HHPANDA_FETCH_SHOW_COMMAND,
   HHPANDA_FETCH_SHOW_TIMEOUT_MS,
+  HHPANDA_FETCH_UPDATES_COMMAND,
   HHPANDA_LIST_SHOWS_COMMAND,
   HHPANDA_LIST_SHOWS_TIMEOUT_MS,
   HHPANDA_SEARCH_SHOWS_COMMAND,
   HHPANDA_SEARCH_SHOWS_TIMEOUT_MS,
   HhpandaApiError,
   hhpandaFetchShow,
+  hhpandaFetchUpdates,
   hhpandaListShows,
   hhpandaSearchShows,
 } from "./hhpandaApi";
@@ -195,6 +197,57 @@ describe("hhpandaApi", () => {
         level: "warn",
         source: "hhpanda",
         message: "hhpanda-search-shows-failed:command",
+      }),
+    );
+  });
+
+  it("fetches incremental updates with the trimmed cursor and normalizes the page", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue({
+      shows: [
+        {
+          slug: "tien-nghich",
+          title: "Tiên Nghịch",
+          url: "https://hhpanda.st/tien-nghich",
+          postId: 59,
+          modified: "2026-12-28T11:18:42",
+        },
+        { slug: "bad/slug", title: "Bad", url: "x" },
+      ],
+      latestModified: "2026-12-28T11:18:42",
+    });
+    const page = await hhpandaFetchUpdates(" 2026-12-27T00:00:00 ");
+    expect(mockedInvoke).toHaveBeenCalledWith(HHPANDA_FETCH_UPDATES_COMMAND, {
+      modifiedAfter: "2026-12-27T00:00:00",
+    });
+    expect(page.shows.map((item) => item.slug)).toEqual(["tien-nghich"]);
+    expect(page.shows[0]?.modified).toBe("2026-12-28T11:18:42");
+    expect(page.latestModified).toBe("2026-12-28T11:18:42");
+
+    mockedInvoke.mockResolvedValueOnce({ shows: [] });
+    const blank = await hhpandaFetchUpdates("   ");
+    expect(mockedInvoke).toHaveBeenLastCalledWith(
+      HHPANDA_FETCH_UPDATES_COMMAND,
+      { modifiedAfter: null },
+    );
+    expect(blank).toEqual({ shows: [] });
+  });
+
+  it("rejects gate-disabled and malformed update pages", async () => {
+    await expect(hhpandaFetchUpdates(null)).rejects.toMatchObject({
+      kind: "gate_disabled",
+    });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockResolvedValue({ shows: "nope" });
+    await expect(hhpandaFetchUpdates(null)).rejects.toMatchObject({
+      kind: "parse",
+    });
+    expect(mockedCaptureError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "hhpanda",
+        message: "hhpanda-fetch-updates-failed:parse",
       }),
     );
   });

@@ -9,6 +9,7 @@ import {
   ensureHhpandaShowFresh,
   ensureHhpandaShowsFresh,
 } from "../utils/hhpandaRefresh";
+import { runHhpandaIncrementalUpdate } from "../utils/hhpandaUpdates";
 
 type RefreshTarget = { kind: "shows" } | { kind: "show"; slug: string };
 
@@ -27,7 +28,10 @@ export interface HhpandaListingRefreshState {
   active: boolean;
   loading: boolean;
   error: boolean;
+  refreshing: boolean;
   retry: () => void;
+  /** Manual refresh: bypasses the TTL (root also runs the incremental update). */
+  refreshNow: () => void;
 }
 
 /**
@@ -75,15 +79,52 @@ export function useHhpandaListingRefresh(
     };
   }, [accountId, target, targetKey, attempt]);
 
+  const [manual, setManual] = useState<{
+    key: string | null;
+    refreshing: boolean;
+    error: boolean;
+  }>({ key: null, refreshing: false, error: false });
+
   const retry = useCallback(() => {
+    setManual({ key: null, refreshing: false, error: false });
     setAttempt((value) => value + 1);
   }, []);
 
+  const refreshNow = useCallback(() => {
+    if (target === null || targetKey === null) return;
+    const key = targetKey;
+    setManual({ key, refreshing: true, error: false });
+    const work =
+      target.kind === "shows"
+        ? (async () => {
+            const list = await ensureHhpandaShowsFresh(accountId, {
+              force: true,
+            });
+            if (!list.ok) return list;
+            const update = await runHhpandaIncrementalUpdate(accountId);
+            return {
+              ok: update.ok,
+              fetched: list.fetched || update.shows > 0,
+            };
+          })()
+        : ensureHhpandaShowFresh(accountId, target.slug, { force: true });
+    void work
+      .then((result) => {
+        setManual({ key, refreshing: false, error: !result.ok });
+      })
+      .catch(() => {
+        setManual({ key, refreshing: false, error: true });
+      });
+  }, [accountId, target, targetKey]);
+
   const sameKey = state.key === targetKey;
+  const manualSame = manual.key === targetKey;
   return {
     active: target !== null,
     loading: target !== null && (!sameKey || state.loading),
-    error: sameKey && state.error,
+    error: manualSame ? manual.error : sameKey && state.error,
+    refreshing: target !== null && manualSame && manual.refreshing,
     retry,
+    refreshNow,
   };
 }

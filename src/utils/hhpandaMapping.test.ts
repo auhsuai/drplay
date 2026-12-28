@@ -145,6 +145,34 @@ describe("hhpanda episode grouping and mapping", () => {
     expect(item.trackInfo?.hhpanda?.sources).toHaveLength(2);
   });
 
+  it("flags a grouped episode as new when any of its (ep, sv) rows is new", () => {
+    const groups = groupHhpandaEpisodeRows([
+      episodeRow("tap-174", 1, { isNew: true }),
+      episodeRow("tap-174", 2),
+      episodeRow("tap-175", 1),
+    ]);
+    expect(groups[0]?.isNew).toBe(true);
+    expect(groups[1]?.isNew).toBe(false);
+    const item = hhpandaEpisodeToDriveItem(
+      groups[0] ??
+        (() => {
+          throw new Error("expected group");
+        })(),
+      "hhpanda-show:tien-nghich",
+      "Tiên Nghịch",
+    );
+    expect(item.trackInfo?.hhpanda?.isNew).toBe(true);
+    const plain = hhpandaEpisodeToDriveItem(
+      groups[1] ??
+        (() => {
+          throw new Error("expected group");
+        })(),
+      "hhpanda-show:tien-nghich",
+      "Tiên Nghịch",
+    );
+    expect(plain.trackInfo?.hhpanda?.isNew).toBeUndefined();
+  });
+
   it("maps a show row to a root folder item", () => {
     const row: HhpandaShowRow = {
       accountId: "me@example.com",
@@ -169,5 +197,10 @@ describe("hhpanda episode grouping and mapping", () => {
         canDelete: false,
       },
     });
+    expect(hhpandaShowToDriveItem(row, 2)).toMatchObject({
+      id: "hhpanda-show:tien-nghich",
+      hhpandaNewCount: 2,
+    });
+    expect(hhpandaShowToDriveItem(row, 0).hhpandaNewCount).toBeUndefined();
   });
 });

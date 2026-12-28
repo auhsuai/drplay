@@ -27,6 +27,7 @@ export type HhpandaEpisodeDisplay = {
   audioLabels: string[];
   hasVietsub: boolean;
   hasThuyetMinh: boolean;
+  isNew: boolean;
   sources: HhpandaEpisodeSource[];
 };
 
@@ -112,6 +113,7 @@ export function groupHhpandaEpisodeRows(
       ...(hasThuyetMinh ? [HHPANDA_THUYET_MINH_LABEL] : []),
     ];
     const slug = sorted[0]?.showSlug ?? "";
+    const isNew = sorted.some((row) => row.isNew === true);
     return {
       id: hhpandaEpisodeId(slug, ep),
       slug,
@@ -122,12 +124,16 @@ export function groupHhpandaEpisodeRows(
       audioLabels,
       hasVietsub,
       hasThuyetMinh,
+      isNew,
       sources,
     };
   });
 }
 
-export function hhpandaShowToDriveItem(row: HhpandaShowRow): DriveItem {
+export function hhpandaShowToDriveItem(
+  row: HhpandaShowRow,
+  newEpisodeCount = 0,
+): DriveItem {
   return {
     id: hhpandaShowFolderId(row.slug),
     title: row.title,
@@ -136,6 +142,7 @@ export function hhpandaShowToDriveItem(row: HhpandaShowRow): DriveItem {
     parentId: HHPANDA_ROOT_ID,
     ...(row.modified !== undefined ? { modifiedTime: row.modified } : {}),
     capabilities: { ...HHPANDA_CAPABILITIES },
+    ...(newEpisodeCount > 0 ? { hhpandaNewCount: newEpisodeCount } : {}),
   };
 }
 
@@ -167,6 +174,7 @@ export function hhpandaEpisodeToDriveItem(
         slug: display.slug,
         ep: display.ep,
         ...(display.label !== undefined ? { label: display.label } : {}),
+        ...(display.isNew ? { isNew: true } : {}),
         sources: display.sources,
       },
     },

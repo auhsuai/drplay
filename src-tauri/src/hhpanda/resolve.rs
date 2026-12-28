@@ -21,7 +21,9 @@ use super::parse::{
     normalize_show_slug_or_url, parse_embed_page, parse_live_search, parse_player_embed_url,
     parse_show_page, parse_wp_rest_posts, BASE_URL,
 };
-use super::types::{HhpandaPart, HhpandaResolveResult, HhpandaShowDetail, HhpandaShowSummary};
+use super::types::{
+    HhpandaPart, HhpandaResolveResult, HhpandaShowDetail, HhpandaShowSummary, HhpandaUpdatesPage,
+};
 
 pub(crate) const REFERER_BASE: &str = "https://hhpanda.st/";
 pub(crate) const ADMIN_AJAX_URL: &str = "https://hhpanda.st/wp-admin/admin-ajax.php";
@@ -39,6 +41,10 @@ const WP_REST_LIST_FIELDS: &str = "id,modified,date,link,title";
 /// Safe upper bound for the full show list (100 posts/page). If the site ever
 /// reports a larger total, pagination stops here instead of looping forever.
 pub(crate) const WP_REST_LIST_MAX_PAGES: usize = 100;
+/// Incremental updates should normally fit in one page; a long-offline client
+/// may need a few pages. Walking forward via the cursor (the caller keeps the
+/// oldest processed timestamp when capped) eventually drains anything older.
+pub(crate) const WP_REST_UPDATES_MAX_PAGES: usize = 5;
 
 const QUALITY_1080: &str = "1080";
 const QUALITY_4K: &str = "4k";
@@ -104,6 +110,13 @@ pub async fn resolve_stream(
 pub async fn list_shows() -> Result<Vec<HhpandaShowSummary>, HhpandaError> {
     let transport = ReqwestTransport::new()?;
     list_shows_with(&transport, RetryPolicy::PRODUCTION).await
+}
+
+pub async fn fetch_updates(
+    modified_after: Option<&str>,
+) -> Result<HhpandaUpdatesPage, HhpandaError> {
+    let transport = ReqwestTransport::new()?;
+    fetch_updates_with(&transport, RetryPolicy::PRODUCTION, modified_after).await
 }
 
 // ---------------------------------------------------------------------------
@@ -173,6 +186,220 @@ pub(crate) async fn list_shows_with_limits<T: HhpandaTransport>(
         }
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Incremental updates (WP REST modified_after, newest first)
+// ---------------------------------------------------------------------------
+
+/// Parses `YYYY-MM-DDTHH:MM:SS[.frac][Z|±HH:MM]` to UTC epoch seconds. A
+/// missing timezone is treated as UTC: WP REST returns the site-local time
+/// without an offset consistently for every row, so ordering is unaffected.
+fn parse_iso8601_utc_seconds(value: &str) -> Option<i64> {
+    let trimmed = value.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 19 {
+        return None;
+    }
+    if bytes[4] != b'-' || bytes[7] != b'-' || (bytes[10] != b'T' && bytes[10] != b' ') {
+        return None;
+    }
+    if bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let year = trimmed.get(0..4)?.parse::<i64>().ok()?;
+    let month = trimmed.get(5..7)?.parse::<u32>().ok()?;
+    let day = trimmed.get(8..10)?.parse::<u32>().ok()?;
+    let hour = trimmed.get(11..13)?.parse::<i64>().ok()?;
+    let minute = trimmed.get(14..16)?.parse::<i64>().ok()?;
+    let second = trimmed.get(17..19)?.parse::<i64>().ok()?;
+    if !(1..=9999).contains(&year)
+        || !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=59).contains(&second)
+    {
+        return None;
+    }
+    let mut rest = &trimmed[19..];
+    if let Some(stripped) = rest.strip_prefix('.') {
+        let digits = stripped
+            .bytes()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if digits == 0 {
+            return None;
+        }
+        rest = &stripped[digits..];
+    }
+    let offset_seconds: i64 = if rest.is_empty() || rest == "Z" || rest == "z" {
+        0
+    } else {
+        let sign = match rest.as_bytes()[0] {
+            b'+' => 1i64,
+            b'-' => -1i64,
+            _ => return None,
+        };
+        let zone = &rest[1..];
+        let (zone_hour, zone_minute) = if zone.len() == 5 && zone.as_bytes()[2] == b':' {
+            (
+                zone.get(0..2)?.parse::<i64>().ok()?,
+                zone.get(3..5)?.parse::<i64>().ok()?,
+            )
+        } else if zone.len() == 4 {
+            (
+                zone.get(0..2)?.parse::<i64>().ok()?,
+                zone.get(2..4)?.parse::<i64>().ok()?,
+            )
+        } else {
+            return None;
+        };
+        if !(0..=23).contains(&zone_hour) || !(0..=59).contains(&zone_minute) {
+            return None;
+        }
+        sign * (zone_hour * 3600 + zone_minute * 60)
+    };
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset_seconds)
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant).
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let mp = (i64::from(month) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Returns `None` for blank input, the trimmed cursor for a valid ISO-8601
+/// timestamp, and `InvalidInput` for anything else.
+fn normalize_modified_after(input: Option<&str>) -> Result<Option<String>, HhpandaError> {
+    let Some(value) = input.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    if parse_iso8601_utc_seconds(value).is_none() {
+        return Err(HhpandaError::new(
+            ErrorCode::InvalidInput,
+            "fetch_updates",
+            format!(
+                "invalid modified_after: {:?}",
+                truncate(value, LOG_INPUT_LIMIT)
+            ),
+        ));
+    }
+    Ok(Some(value.to_string()))
+}
+
+/// Max parseable ISO timestamp (keeps the first on a tie). When no timestamp
+/// parses, falls back to the first value present in order-desc order.
+fn latest_modified_in_order(shows: &[HhpandaShowSummary]) -> Option<String> {
+    let mut best: Option<(i64, String)> = None;
+    let mut fallback: Option<String> = None;
+    for show in shows {
+        let Some(value) = show
+            .modified
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        if fallback.is_none() {
+            fallback = Some(value.to_string());
+        }
+        let Some(parsed) = parse_iso8601_utc_seconds(value) else {
+            continue;
+        };
+        match &best {
+            Some((current, _)) if *current >= parsed => {}
+            _ => best = Some((parsed, value.to_string())),
+        }
+    }
+    best.map(|(_, value)| value).or(fallback)
+}
+
+pub(crate) async fn fetch_updates_with<T: HhpandaTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+    modified_after: Option<&str>,
+) -> Result<HhpandaUpdatesPage, HhpandaError> {
+    fetch_updates_with_limits(transport, retry, modified_after, WP_REST_UPDATES_MAX_PAGES).await
+}
+
+pub(crate) async fn fetch_updates_with_limits<T: HhpandaTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+    modified_after: Option<&str>,
+    max_pages: usize,
+) -> Result<HhpandaUpdatesPage, HhpandaError> {
+    let modified_after = normalize_modified_after(modified_after)?;
+    let max_pages = max_pages.max(1);
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for page in 1..=max_pages {
+        let mut url = url::Url::parse(WP_REST_POSTS_URL).map_err(|error| {
+            HhpandaError::new(ErrorCode::Internal, "fetch_updates", error.to_string())
+        })?;
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs
+                .append_pair("orderby", "modified")
+                .append_pair("order", "desc")
+                .append_pair("per_page", WP_REST_LIST_PER_PAGE)
+                .append_pair("page", &page.to_string())
+                .append_pair("_fields", WP_REST_LIST_FIELDS);
+            if let Some(after) = modified_after.as_deref() {
+                pairs.append_pair("modified_after", after);
+            }
+        }
+        let req = HttpRequest::get(url.to_string()).header("Accept", "application/json");
+        let response = send_with_retry(transport, &req, retry)
+            .await
+            .map_err(|error| {
+                HhpandaError::new(
+                    ErrorCode::ListFailed,
+                    "fetch_updates",
+                    format!("page={page} GET wp-json failed: {error}"),
+                )
+            })?;
+        if !response.is_success() {
+            return Err(HhpandaError::new(
+                ErrorCode::ListFailed,
+                "fetch_updates",
+                format!("page={page} HTTP {}", response.status),
+            ));
+        }
+        let page_items = parse_wp_rest_posts(&response.body_text()).map_err(|error| {
+            HhpandaError::new(
+                ErrorCode::ParseFailed,
+                "fetch_updates",
+                format!("page={page}: {error}"),
+            )
+        })?;
+        let page_empty = page_items.is_empty();
+        for item in page_items {
+            if seen.insert(item.slug.clone()) {
+                out.push(item);
+            }
+        }
+        let total_pages = response
+            .header("x-wp-totalpages")
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(1);
+        if page >= total_pages || page_empty {
+            break;
+        }
+    }
+    let latest_modified = latest_modified_in_order(&out);
+    Ok(HhpandaUpdatesPage {
+        shows: out,
+        latest_modified,
+    })
 }
 
 // ---------------------------------------------------------------------------

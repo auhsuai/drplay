@@ -21,6 +21,15 @@ pub struct HhpandaShowSummary {
     pub modified: Option<String>,
 }
 
+/// One page-set of shows changed since a cursor (WP REST `modified_after`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HhpandaUpdatesPage {
+    pub shows: Vec<HhpandaShowSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest_modified: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HhpandaEpisode {

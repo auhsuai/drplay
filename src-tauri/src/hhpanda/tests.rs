@@ -26,9 +26,9 @@ use super::parse::{
     parse_show_page, parse_wp_rest_posts,
 };
 use super::resolve::{
-    build_result, fetch_show_with, list_shows_with, list_shows_with_limits, resolve_stream_with,
-    search_shows_with, ADMIN_AJAX_URL, PLAYBACK_API_URL, PLAYER_PHP_URL, REFERER_BASE,
-    WP_REST_POSTS_URL,
+    build_result, fetch_show_with, fetch_updates_with, fetch_updates_with_limits, list_shows_with,
+    list_shows_with_limits, resolve_stream_with, search_shows_with, ADMIN_AJAX_URL,
+    PLAYBACK_API_URL, PLAYER_PHP_URL, REFERER_BASE, WP_REST_POSTS_URL,
 };
 use super::types::{HhpandaEpisode, HhpandaShowSummary};
 use super::{hhpanda_list_shows, hhpanda_resolve_stream, hhpanda_search_shows};
@@ -36,6 +36,7 @@ use super::{hhpanda_list_shows, hhpanda_resolve_stream, hhpanda_search_shows};
 const SEARCH_HTML: &str = include_str!("tests/fixtures/search_tien_nghich.html");
 const SHOW_HTML: &str = include_str!("tests/fixtures/show_tien_nghich_excerpt.html");
 const WP_REST_JSON: &str = include_str!("tests/fixtures/wp_rest_tien_nghich.json");
+const WP_REST_UPDATES_JSON: &str = include_str!("tests/fixtures/wp_rest_updates.json");
 const PLAYER_PRO_HTML: &str = include_str!("tests/fixtures/player_pro.html");
 const PLAYER_EMPTY_HTML: &str = include_str!("tests/fixtures/player_empty_qtype.html");
 const PLAYER_NOT_FOUND_HTML: &str = include_str!("tests/fixtures/player_notfound.html");
@@ -1889,6 +1890,223 @@ async fn list_shows_invalid_json_reports_parse_failed_with_page() {
 }
 
 // ---------------------------------------------------------------------------
+// WP REST incremental updates tests (hhpanda_fetch_updates)
+// ---------------------------------------------------------------------------
+
+fn query_pairs_of(url: &str) -> HashMap<String, String> {
+    let parsed = url::Url::parse(url).unwrap();
+    parsed.query_pairs().into_owned().collect()
+}
+
+#[tokio::test]
+async fn updates_parses_fixture_dedupes_and_reports_latest_modified() {
+    let transport = ScriptedTransport::new(vec![http_ok(WP_REST_UPDATES_JSON.as_bytes().to_vec())]);
+    let page = fetch_updates_with(&transport, TEST_NO_DELAY, Some("2026-12-27T00:00:00"))
+        .await
+        .expect("updates page");
+    assert_eq!(
+        page.shows.len(),
+        3,
+        "duplicate slug is dropped, unparseable keeps entry"
+    );
+    assert_eq!(page.shows[0].slug, "nghich-thien-chi-ton");
+    assert_eq!(page.shows[1].slug, "tien-nghich");
+    assert_eq!(page.shows[1].title, "Tiên Nghịch");
+    assert_eq!(page.shows[2].slug, "khong-ro-ngay");
+    assert_eq!(
+        page.shows[1].modified.as_deref(),
+        Some("2026-12-28T11:18:42")
+    );
+    assert_eq!(
+        page.latest_modified.as_deref(),
+        Some("2026-12-28T11:18:42"),
+        "latest modified is the max parseable ISO timestamp"
+    );
+    let requests = transport.requests();
+    assert_eq!(
+        requests.len(),
+        1,
+        "single page is enough for incremental updates"
+    );
+    let req = &requests[0];
+    assert_eq!(req.method, "GET");
+    assert!(req.url.starts_with(WP_REST_POSTS_URL));
+    assert_eq!(req.header_value("Accept"), Some("application/json"));
+    let pairs = query_pairs_of(&req.url);
+    assert_eq!(pairs.get("orderby").map(String::as_str), Some("modified"));
+    assert_eq!(pairs.get("order").map(String::as_str), Some("desc"));
+    assert_eq!(pairs.get("per_page").map(String::as_str), Some("100"));
+    assert_eq!(
+        pairs.get("_fields").map(String::as_str),
+        Some("id,modified,date,link,title")
+    );
+    assert_eq!(
+        pairs.get("modified_after").map(String::as_str),
+        Some("2026-12-27T00:00:00")
+    );
+}
+
+#[tokio::test]
+async fn updates_without_modified_after_omits_param_and_handles_empty_page() {
+    let transport = ScriptedTransport::new(vec![
+        http_ok("[]"),
+        http_ok(WP_REST_UPDATES_JSON.as_bytes().to_vec()),
+    ]);
+    let empty = fetch_updates_with(&transport, TEST_NO_DELAY, None)
+        .await
+        .expect("empty page");
+    assert!(empty.shows.is_empty());
+    assert_eq!(empty.latest_modified, None);
+
+    let full = fetch_updates_with(&transport, TEST_NO_DELAY, Some("   "))
+        .await
+        .expect("blank cursor is treated as none");
+    assert_eq!(full.shows.len(), 3);
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    for req in &requests {
+        let pairs = query_pairs_of(&req.url);
+        assert!(!pairs.contains_key("modified_after"), "url={}", req.url);
+    }
+}
+
+#[tokio::test]
+async fn updates_rejects_invalid_modified_after_before_network() {
+    let transport = ScriptedTransport::new(vec![]);
+    let error = fetch_updates_with(&transport, TEST_NO_DELAY, Some("yesterday; drop"))
+        .await
+        .expect_err("invalid cursor rejected");
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert!(error.to_string().contains("invalid_input"), "error={error}");
+    assert!(
+        transport.requests().is_empty(),
+        "never touches the network for an invalid cursor"
+    );
+}
+
+#[tokio::test]
+async fn updates_latest_modified_compares_timezones_and_falls_back_to_first() {
+    let mixed = r#"[
+      {"id": 1, "modified": "2026-12-28T11:00:00+07:00", "link": "https://hhpanda.st/a", "title": {"rendered": "A"}},
+      {"id": 2, "modified": "2026-12-28T05:00:00Z", "link": "https://hhpanda.st/b", "title": {"rendered": "B"}}
+    ]"#;
+    let transport = ScriptedTransport::new(vec![http_ok(mixed)]);
+    let page = fetch_updates_with(&transport, TEST_NO_DELAY, None)
+        .await
+        .expect("mixed timezone page");
+    // 11:00+07:00 == 04:00Z, so 05:00Z is later even though it sorts earlier as text.
+    assert_eq!(
+        page.latest_modified.as_deref(),
+        Some("2026-12-28T05:00:00Z")
+    );
+
+    let garbage = r#"[
+      {"id": 1, "modified": "zzz-first", "link": "https://hhpanda.st/a", "title": {"rendered": "A"}},
+      {"id": 2, "modified": "zzz-second", "link": "https://hhpanda.st/b", "title": {"rendered": "B"}}
+    ]"#;
+    let transport = ScriptedTransport::new(vec![http_ok(garbage)]);
+    let page = fetch_updates_with(&transport, TEST_NO_DELAY, None)
+        .await
+        .expect("unparseable timestamps");
+    assert_eq!(
+        page.latest_modified.as_deref(),
+        Some("zzz-first"),
+        "without any parseable timestamp the first item in order-desc wins"
+    );
+}
+
+#[tokio::test]
+async fn updates_paginates_while_total_pages_reports_more() {
+    let transport = ScriptedTransport::new(vec![
+        http_ok_with_headers(
+            WP_REST_UPDATES_JSON.as_bytes().to_vec(),
+            vec![header("X-WP-TotalPages", "2")],
+        ),
+        http_ok_with_headers(
+            WP_LIST_PAGE_2_JSON.as_bytes().to_vec(),
+            vec![header("x-wp-totalpages", "2")],
+        ),
+    ]);
+    let page = fetch_updates_with(&transport, TEST_NO_DELAY, Some("2026-01-01T00:00:00"))
+        .await
+        .expect("paginated updates");
+    assert_eq!(page.shows.len(), 5, "3 fixture + 2 new page-2 shows");
+    assert_eq!(
+        page.shows.last().map(|item| item.slug.as_str()),
+        Some("tien-nghich-movie-thi-tien-chi-chien")
+    );
+    assert_eq!(page.latest_modified.as_deref(), Some("2026-12-28T11:18:42"));
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    for (index, req) in requests.iter().enumerate() {
+        let pairs = query_pairs_of(&req.url);
+        assert_eq!(
+            pairs.get("page").map(String::as_str),
+            Some((index + 1).to_string().as_str())
+        );
+        assert_eq!(
+            pairs.get("modified_after").map(String::as_str),
+            Some("2026-01-01T00:00:00")
+        );
+    }
+}
+
+#[tokio::test]
+async fn updates_stops_at_safe_page_cap() {
+    let transport = ScriptedTransport::new(vec![
+        http_ok_with_headers(
+            WP_REST_UPDATES_JSON.as_bytes().to_vec(),
+            vec![header("X-WP-TotalPages", "50")],
+        ),
+        http_ok_with_headers(
+            WP_LIST_PAGE_2_JSON.as_bytes().to_vec(),
+            vec![header("X-WP-TotalPages", "50")],
+        ),
+    ]);
+    let page = fetch_updates_with_limits(&transport, TEST_NO_DELAY, None, 2)
+        .await
+        .expect("capped updates");
+    assert_eq!(transport.requests().len(), 2, "never asks past the cap");
+    assert_eq!(page.shows.len(), 5);
+}
+
+#[tokio::test]
+async fn updates_http_error_retries_then_reports_list_failed() {
+    let transport = ScriptedTransport::new(vec![
+        http_status(500, "server error"),
+        http_status(500, "server error"),
+        http_status(500, "server error"),
+    ]);
+    let error = fetch_updates_with(&transport, TEST_NO_DELAY, None)
+        .await
+        .expect_err("500 fails with context");
+    assert_eq!(error.code, ErrorCode::ListFailed);
+    let text = error.to_string();
+    assert!(text.contains("list_failed"), "text={text}");
+    assert!(text.contains("fetch_updates"), "text={text}");
+    assert!(text.contains("500"), "text={text}");
+    assert_eq!(transport.requests().len(), 3, "GET retried twice");
+}
+
+#[tokio::test]
+async fn updates_404_is_not_retried_and_invalid_json_reports_parse_failed() {
+    let transport = ScriptedTransport::new(vec![http_status(404, "not found")]);
+    let error = fetch_updates_with(&transport, TEST_NO_DELAY, None)
+        .await
+        .expect_err("404 fails");
+    assert_eq!(error.code, ErrorCode::ListFailed);
+    assert!(error.to_string().contains("404"), "error={error}");
+    assert_eq!(transport.requests().len(), 1);
+
+    let transport = ScriptedTransport::new(vec![http_ok("not json")]);
+    let error = fetch_updates_with(&transport, TEST_NO_DELAY, None)
+        .await
+        .expect_err("invalid json fails");
+    assert_eq!(error.code, ErrorCode::ParseFailed);
+    assert!(error.to_string().contains("page=1"), "error={error}");
+}
+
+// ---------------------------------------------------------------------------
 // Live tests (network; run with `-- --ignored --nocapture`)
 // ---------------------------------------------------------------------------
 
@@ -1905,6 +2123,27 @@ async fn live_list_shows() {
     }
     assert!(!items.is_empty());
     assert!(items.iter().any(|item| item.slug == "tien-nghich"));
+}
+
+#[tokio::test]
+#[ignore = "hits live hhpanda.st"]
+async fn live_fetch_updates() {
+    let page = super::resolve::fetch_updates(None)
+        .await
+        .expect("live fetch updates");
+    println!(
+        "LIVE fetch updates: {} shows latestModified={:?}",
+        page.shows.len(),
+        page.latest_modified
+    );
+    for show in page.shows.iter().take(5) {
+        println!(
+            "  slug={} title={} modified={:?}",
+            show.slug, show.title, show.modified
+        );
+    }
+    assert!(!page.shows.is_empty());
+    assert!(page.latest_modified.is_some());
 }
 
 #[tokio::test]

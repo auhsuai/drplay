@@ -6,6 +6,7 @@ import { useNavStatePersistence } from "./useNavStatePersistence";
 import { useDriveNavigation } from "./useDriveNavigation";
 import { useDriveRootSelector } from "./useDriveRootSelector";
 import { useHhpandaRootSync } from "./useHhpandaRootSync";
+import { useHhpandaUpdates } from "./useHhpandaUpdates";
 
 export const useDrive = (
   isLoggedIn: boolean,
@@ -57,6 +58,7 @@ export const useDrive = (
 
   useDriveInit({ accessToken, isLoggedIn, hydratedRef, reloadNonce });
   useHhpandaRootSync(isLoggedIn);
+  useHhpandaUpdates();
   useNavStatePersistence({ hydratedRef, isLoggedIn });
   const { handleOpenFolder, handleBack, handleBreadcrumbClick } =
     useDriveNavigation();

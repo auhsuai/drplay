@@ -247,6 +247,110 @@ describe("useDriveListing hhpanda virtual root", () => {
     view.unmount();
   });
 
+  it("shows the new-episode count badge on root show rows", async () => {
+    act(() => {
+      setHhpandaGateEnabled(true);
+    });
+    act(() => {
+      useDriveStore.setState({
+        rootFolders: [
+          { id: "root-A", name: "Root A" },
+          buildHhpandaRootFolder(),
+        ],
+      });
+    });
+    await db.hhpandaShows.bulkPut([
+      showRow("tien-nghich", { title: "Tiên Nghịch" }),
+      showRow("dau-pha", { title: "Đấu Phá" }),
+    ]);
+    await db.hhpandaEpisodes.bulkPut([
+      episodeRow("tap-173", 1, { isNew: true }),
+      // Two new audio sources of the same ep count as one new episode.
+      episodeRow("tap-174", 1, { isNew: true }),
+      episodeRow("tap-174", 2, { postId: "60", isNew: true }),
+      episodeRow("tap-175", 1),
+    ]);
+    await seedSync(ACCOUNT, "shows");
+
+    const view = renderListing(HHPANDA_ROOT_ID);
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    const items = view.result.current.items;
+    const tien = items.find(
+      (item) => item.id === hhpandaShowFolderId("tien-nghich"),
+    );
+    const dau = items.find(
+      (item) => item.id === hhpandaShowFolderId("dau-pha"),
+    );
+    expect(tien?.hhpandaNewCount).toBe(2);
+    expect(dau?.hhpandaNewCount).toBeUndefined();
+    // Badge never changes the sorted order.
+    expect(items.map((item) => item.id)).toEqual([
+      hhpandaShowFolderId("dau-pha"),
+      hhpandaShowFolderId("tien-nghich"),
+    ]);
+    view.unmount();
+  });
+
+  it("clears new flags for the snapshot of episodes shown when opening a show folder", async () => {
+    act(() => {
+      setHhpandaGateEnabled(true);
+    });
+    await db.hhpandaShows.put(showRow("tien-nghich", { title: "Tiên Nghịch" }));
+    await db.hhpandaEpisodes.bulkPut([
+      episodeRow("tap-1", 1),
+      episodeRow("tap-2", 1, { isNew: true }),
+      episodeRow("tap-3", 1, { isNew: true }),
+    ]);
+    await seedSync(ACCOUNT, "show:tien-nghich");
+
+    const view = renderListing(hhpandaShowFolderId("tien-nghich"));
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    await waitFor(async () => {
+      const rows = await db.hhpandaEpisodes
+        .where("[accountId+showSlug]")
+        .equals([ACCOUNT, "tien-nghich"])
+        .toArray();
+      expect(rows.every((row) => row.isNew !== true)).toBe(true);
+    });
+    expect(view.result.current.items).toHaveLength(3);
+    view.unmount();
+  });
+
+  it("keeps a new episode that arrives after the show folder was opened flagged", async () => {
+    act(() => {
+      setHhpandaGateEnabled(true);
+    });
+    await db.hhpandaShows.put(showRow("tien-nghich", { title: "Tiên Nghịch" }));
+    await db.hhpandaEpisodes.put(episodeRow("tap-1", 1));
+    await seedSync(ACCOUNT, "show:tien-nghich");
+
+    const view = renderListing(hhpandaShowFolderId("tien-nghich"));
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+
+    // An incremental update lands while the folder stays open.
+    await db.hhpandaEpisodes.put(episodeRow("tap-2", 1, { isNew: true }));
+    await waitFor(() => {
+      const item = view.result.current.items.find(
+        (entry) => entry.id === hhpandaEpisodeId("tien-nghich", "tap-2"),
+      );
+      expect(item?.trackInfo?.hhpanda?.isNew).toBe(true);
+    });
+    const row = await db.hhpandaEpisodes.get([
+      ACCOUNT,
+      "tien-nghich",
+      "tap-2",
+      1,
+    ]);
+    expect(row?.isNew).toBe(true);
+    view.unmount();
+  });
+
   it("hides cached episodes and skips them while the gate is off", async () => {
     await db.hhpandaShows.put(showRow("tien-nghich"));
     await db.hhpandaEpisodes.put(episodeRow("tap-1", 1));

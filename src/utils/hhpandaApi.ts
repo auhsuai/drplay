@@ -3,9 +3,11 @@ import { captureError } from "./errorLog";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
 
 export const HHPANDA_LIST_SHOWS_COMMAND = "hhpanda_list_shows";
+export const HHPANDA_FETCH_UPDATES_COMMAND = "hhpanda_fetch_updates";
 export const HHPANDA_FETCH_SHOW_COMMAND = "hhpanda_fetch_show";
 export const HHPANDA_SEARCH_SHOWS_COMMAND = "hhpanda_search_shows";
 export const HHPANDA_LIST_SHOWS_TIMEOUT_MS = 45_000;
+export const HHPANDA_FETCH_UPDATES_TIMEOUT_MS = 45_000;
 export const HHPANDA_FETCH_SHOW_TIMEOUT_MS = 25_000;
 export const HHPANDA_SEARCH_SHOWS_TIMEOUT_MS = 15_000;
 
@@ -37,6 +39,11 @@ export type HhpandaShowDetail = {
   url: string;
   postId?: string | undefined;
   episodes: HhpandaEpisode[];
+};
+
+export type HhpandaUpdatesPage = {
+  shows: HhpandaShowSummary[];
+  latestModified?: string | undefined;
 };
 
 export type HhpandaApiErrorKind =
@@ -106,6 +113,17 @@ function normalizeList(raw: unknown): HhpandaShowSummary[] | null {
     out.push(summary);
   }
   return out;
+}
+
+function normalizeUpdatesPage(raw: unknown): HhpandaUpdatesPage | null {
+  if (!isRecord(raw)) return null;
+  const shows = normalizeList(raw.shows);
+  if (shows === null) return null;
+  const latestModified = nonEmptyString(raw.latestModified);
+  return {
+    shows,
+    ...(latestModified !== undefined ? { latestModified } : {}),
+  };
 }
 
 function normalizeEpisode(raw: unknown): HhpandaEpisode | null {
@@ -197,7 +215,7 @@ async function invokeWithTimeout<T>(
 }
 
 async function runCommand<T>(
-  label: "list-shows" | "fetch-show" | "search-shows",
+  label: "list-shows" | "fetch-updates" | "fetch-show" | "search-shows",
   command: string,
   args: Record<string, unknown> | undefined,
   timeoutMs: number,
@@ -232,6 +250,19 @@ export function hhpandaListShows(): Promise<HhpandaShowSummary[]> {
     undefined,
     HHPANDA_LIST_SHOWS_TIMEOUT_MS,
     normalizeList,
+  );
+}
+
+export function hhpandaFetchUpdates(
+  modifiedAfter?: string | null,
+): Promise<HhpandaUpdatesPage> {
+  const cursor = typeof modifiedAfter === "string" ? modifiedAfter.trim() : "";
+  return runCommand(
+    "fetch-updates",
+    HHPANDA_FETCH_UPDATES_COMMAND,
+    { modifiedAfter: cursor === "" ? null : cursor },
+    HHPANDA_FETCH_UPDATES_TIMEOUT_MS,
+    normalizeUpdatesPage,
   );
 }
 
