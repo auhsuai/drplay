@@ -209,7 +209,9 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     currentFolderName: "Root",
     onBreadcrumbClick: vi.fn(),
     token: "tok",
-    currentFolderId: ROOT_ID,
+    // HHPanda search only runs while browsing the HHPanda tree; tests that
+    // exercise it start at the HHPanda root and override for other folders.
+    currentFolderId: HHPANDA_ROOT_ID,
     onRefresh: vi.fn(),
     currentTrack: null,
     sortOption: "name",
@@ -371,15 +373,105 @@ describe("MainContent HHPanda online search", () => {
     });
   });
 
-  it("shows the localized empty state when HHPanda returns no shows", async () => {
+  it("renders nothing for HHPanda and shows the app empty state when HHPanda returns no shows", async () => {
     setHhpandaGateEnabled(true);
     mockedInvoke.mockResolvedValue([]);
     useDriveExplorerMock.mockReturnValue(
-      makeExplorerState({ searchQuery: "zzzz", hasSearchQuery: true }),
+      makeExplorerState({
+        searchQuery: "zzzz",
+        hasSearchQuery: true,
+        currentItems: [],
+        filteredItems: [],
+      }),
     );
     render(<MainContent {...makeProps()} />);
 
-    expect(await screen.findByText(en.hhpanda.search.empty)).toBeTruthy();
+    expect(await screen.findByText(en.drive.no_search_results)).toBeTruthy();
+    expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+    expect(screen.queryByText(en.hhpanda.search.heading)).toBeNull();
+    expect(screen.queryByText(en.hhpanda.search.empty)).toBeNull();
+  });
+
+  it("does not search or render HHPanda results while browsing a non-HHPanda folder", async () => {
+    setHhpandaGateEnabled(true);
+    await useRealLiveQuery();
+    await seedCachedShow({ slug: "tien-nghich", title: "Tiên Nghịch" });
+    mockedInvoke.mockResolvedValue([show("online-hit", "Online Hit")]);
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({ searchQuery: "tien", hasSearchQuery: true }),
+    );
+    render(<MainContent {...makeProps({ currentFolderId: ROOT_ID })} />);
+
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(searchInvokeCalls()).toEqual([]);
+    expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+    expect(screen.queryByText("Online Hit")).toBeNull();
+    expect(screen.queryByText("Tiên Nghịch")).toBeNull();
+    expect(screen.getByTestId("song-card")).toBeTruthy();
+  });
+
+  it("clears the section on leaving HHPanda, ignores a late response, and searches again on return", async () => {
+    setHhpandaGateEnabled(true);
+    const first = deferred<HhpandaShowSummary[]>();
+    const second = deferred<HhpandaShowSummary[]>();
+    let searchCalls = 0;
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === HHPANDA_SEARCH_SHOWS_COMMAND) {
+        searchCalls += 1;
+        return searchCalls === 1 ? first.promise : second.promise;
+      }
+      return Promise.resolve(undefined);
+    });
+    useDriveExplorerMock.mockReturnValue(
+      makeExplorerState({ searchQuery: "tien", hasSearchQuery: true }),
+    );
+    // jsdom ships no Element.scrollTo; useHighlightScroll calls it on a folder
+    // change.
+    const scrollToStub = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollTo", {
+      configurable: true,
+      writable: true,
+      value: scrollToStub,
+    });
+    try {
+      const view = render(
+        <MainContent {...makeProps({ currentFolderId: HHPANDA_ROOT_ID })} />,
+      );
+      await waitFor(() => {
+        expect(searchInvokeCalls()).toHaveLength(1);
+      });
+      expect(screen.getByTestId("hhpanda-search-loading")).toBeTruthy();
+
+      view.rerender(
+        <MainContent {...makeProps({ currentFolderId: ROOT_ID })} />,
+      );
+      await waitFor(() => {
+        expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+      });
+
+      await act(async () => {
+        first.resolve([show("late-show", "Late Show")]);
+        await Promise.resolve();
+      });
+      expect(screen.queryByTestId("hhpanda-search-section")).toBeNull();
+      expect(screen.queryByText("Late Show")).toBeNull();
+      expect(searchInvokeCalls()).toHaveLength(1);
+
+      view.rerender(
+        <MainContent {...makeProps({ currentFolderId: HHPANDA_ROOT_ID })} />,
+      );
+      await waitFor(() => {
+        expect(searchInvokeCalls()).toHaveLength(2);
+      });
+      await act(async () => {
+        second.resolve([show("back-show", "Back Show")]);
+        await Promise.resolve();
+      });
+      expect(await screen.findByText("Back Show")).toBeTruthy();
+    } finally {
+      const proto = HTMLElement.prototype as unknown as { scrollTo?: unknown };
+      delete proto.scrollTo;
+    }
   });
 
   it("shows a light error on command failure without breaking local results", async () => {

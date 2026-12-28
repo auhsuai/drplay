@@ -8,6 +8,7 @@ import type { HhpandaShowSummary } from "../utils/hhpandaApi";
 import { hhpandaSearchShows } from "../utils/hhpandaApi";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
 import * as hhpandaIndex from "../utils/hhpandaIndex";
+import { HHPANDA_ROOT_ID, hhpandaShowFolderId } from "../utils/hhpandaRoot";
 import {
   HHPANDA_SEARCH_DEBOUNCE_MS,
   useHhpandaSearch,
@@ -61,10 +62,19 @@ async function advance(ms: number): Promise<void> {
   });
 }
 
-function renderSearch(initialQuery: string) {
-  return renderHook(({ query }: { query: string }) => useHhpandaSearch(query), {
-    initialProps: { query: initialQuery },
-  });
+function renderSearch(
+  initialQuery: string,
+  initialFolder: string = HHPANDA_ROOT_ID,
+) {
+  const initialProps: { query: string; folder?: string } = {
+    query: initialQuery,
+    folder: initialFolder,
+  };
+  return renderHook(
+    ({ query, folder = HHPANDA_ROOT_ID }: { query: string; folder?: string }) =>
+      useHhpandaSearch(query, folder),
+    { initialProps },
+  );
 }
 
 beforeEach(async () => {
@@ -225,6 +235,56 @@ describe("useHhpandaSearch", () => {
     expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
   });
+
+  it("clears shown results when leaving the HHPanda folder", async () => {
+    setHhpandaGateEnabled(true);
+    mockedSearch.mockResolvedValue([show("a")]);
+    const view = renderSearch("tien");
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS);
+    expect(view.result.current).toEqual({
+      status: "success",
+      items: [show("a")],
+    });
+
+    view.rerender({ query: "tien", folder: "root-folder-id" });
+    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS * 2);
+    expect(mockedSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches when returning to the HHPanda folder after clearing", async () => {
+    setHhpandaGateEnabled(true);
+    mockedSearch.mockResolvedValue([show("a")]);
+    const view = renderSearch("tien");
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledTimes(1);
+
+    view.rerender({ query: "tien", folder: "root-folder-id" });
+    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS * 2);
+    expect(mockedSearch).toHaveBeenCalledTimes(1);
+
+    view.rerender({ query: "tien", folder: HHPANDA_ROOT_ID });
+    expect(view.result.current).toEqual({ status: "loading", items: [] });
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledTimes(2);
+    expect(view.result.current).toEqual({
+      status: "success",
+      items: [show("a")],
+    });
+  });
+
+  it("searches inside a HHPanda show folder", async () => {
+    setHhpandaGateEnabled(true);
+    mockedSearch.mockResolvedValue([show("other")]);
+    const view = renderSearch("other", hhpandaShowFolderId("tien-nghich"));
+    await advance(HHPANDA_SEARCH_DEBOUNCE_MS);
+    expect(mockedSearch).toHaveBeenCalledWith("other");
+    expect(view.result.current).toEqual({
+      status: "success",
+      items: [show("other")],
+    });
+  });
 });
 
 describe("useHhpandaSearch local-first cache search", () => {
@@ -342,6 +402,47 @@ describe("useHhpandaSearch local-first cache search", () => {
     });
     await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 100);
     expect(mockedSearch).not.toHaveBeenCalled();
+  });
+
+  it("stays idle without reading cache or online search outside HHPanda folders", async () => {
+    vi.useRealTimers();
+    setHhpandaGateEnabled(true);
+    await seedShow(cachedShow({ slug: "tien-nghich", title: "Tiên Nghịch" }));
+    mockedSearch.mockResolvedValue([show("online-hit", "Online Hit")]);
+    const readSpy = vi.spyOn(hhpandaIndex, "listHhpandaShows");
+    const view = renderSearch("tien", "root-folder-id");
+    await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 100);
+    expect(view.result.current).toEqual({ status: "idle", items: [] });
+    expect(readSpy).not.toHaveBeenCalled();
+    expect(mockedSearch).not.toHaveBeenCalled();
+    readSpy.mockRestore();
+  });
+
+  it("serves cached shows inside a show folder and falls back online on a miss", async () => {
+    vi.useRealTimers();
+    setHhpandaGateEnabled(true);
+    await seedShow(cachedShow({ slug: "tien-nghich", title: "Tiên Nghịch" }));
+    mockedSearch.mockResolvedValue([show("online-hit", "Online Hit")]);
+    const view = renderSearch("tien", hhpandaShowFolderId("tien-nghich"));
+    await waitFor(() => {
+      expect(view.result.current.items.map((s) => s.slug)).toEqual([
+        "tien-nghich",
+      ]);
+    });
+    await waitReal(HHPANDA_SEARCH_DEBOUNCE_MS + 100);
+    expect(mockedSearch).not.toHaveBeenCalled();
+
+    view.rerender({
+      query: "other",
+      folder: hhpandaShowFolderId("tien-nghich"),
+    });
+    await waitFor(() => {
+      expect(view.result.current).toEqual({
+        status: "success",
+        items: [show("online-hit", "Online Hit")],
+      });
+    });
+    expect(mockedSearch).toHaveBeenCalledWith("other");
   });
 
   it("shows only the current query across local hits and online misses", async () => {

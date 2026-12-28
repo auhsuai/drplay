@@ -17,7 +17,14 @@ export function HhpandaSearchSection({
   onSelect: (show: HhpandaShowSummary) => void;
 }) {
   const { t } = useTranslation();
-  if (state.status === "idle") return null;
+  // Idle or a settled zero-hit search renders nothing; the app's normal
+  // empty-search state owns that frame instead of a HHPanda box.
+  if (
+    state.status === "idle" ||
+    (state.status === "success" && state.items.length === 0)
+  ) {
+    return null;
+  }
 
   return (
     <section
@@ -45,14 +52,6 @@ export function HhpandaSearchSection({
         >
           <CircleAlert className="w-4 h-4 shrink-0" aria-hidden />
           {t("hhpanda.search.error")}
-        </div>
-      ) : state.items.length === 0 ? (
-        <div
-          data-testid="hhpanda-search-empty"
-          role="status"
-          className="rounded-xl bg-[#F8F9FA] px-3 py-2.5 text-sm text-gray-500 dark:bg-[#202124] dark:text-gray-400"
-        >
-          {t("hhpanda.search.empty")}
         </div>
       ) : (
         <div className="flex flex-col gap-2">
