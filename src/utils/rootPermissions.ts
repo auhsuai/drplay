@@ -2,6 +2,7 @@ import type { DriveItem } from "../types";
 import type { RootCapabilities, RootFolder } from "./rootFolders";
 import { rootSource } from "./rootFolders";
 import { VIRTUAL_ROOT_ID } from "./driveConstants";
+import { isHhpandaSyntheticId } from "./hhpandaRoot";
 
 export type SharedCapability = keyof RootCapabilities;
 
@@ -112,6 +113,7 @@ export function resolveFolderPermissions(input: {
   /** Nested current folder's Drive capabilities, when its row is available. */
   currentFolderCapabilities?: RootCapabilities | null | undefined;
 }): FolderPermissions {
+  if (isHhpandaSyntheticId(input.currentFolderId)) return HHPANDA_READ_ONLY;
   const branchRoot = findBranchRoot(
     input.currentFolderId,
     input.folderHistory,

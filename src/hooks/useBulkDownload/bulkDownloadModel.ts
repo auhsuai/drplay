@@ -1,14 +1,13 @@
 import type { TFunction } from "i18next";
 import type { DownloadErrorKind } from "../../utils/fileDownload";
-import {
-  downloadErrorMessage,
-} from "../../utils/fileDownload";
+import { downloadErrorMessage } from "../../utils/fileDownload";
 import type {
   BulkDownloadPlan,
   PlannedBulkFile,
 } from "../../utils/folderDownload";
 import type { DriveItem } from "../../types";
 import { isTelegramDriveItem } from "../../utils/telegram";
+import { isHhpandaItem } from "../../utils/hhpandaRoot";
 import type {
   BulkDownloadSummary,
   BulkFailedItem,
@@ -92,16 +91,23 @@ export function resolveOutcomeToast(args: {
   dir: string;
   t: TFunction;
 }): { kind: BulkMessageKind; message: string } {
-  const { cancelled, fatalKind, failedCount, skipped, completed, total, dir, t } =
-    args;
+  const {
+    cancelled,
+    fatalKind,
+    failedCount,
+    skipped,
+    completed,
+    total,
+    dir,
+    t,
+  } = args;
   if (cancelled) {
     return { kind: "info", message: t("menu.bulk_download_cancelled") };
   }
   if (fatalKind) {
     return {
       kind: "error",
-      message:
-        downloadErrorMessage(fatalKind, t) ?? t("menu.download_failed"),
+      message: downloadErrorMessage(fatalKind, t) ?? t("menu.download_failed"),
     };
   }
   if (failedCount > 0) {
@@ -142,7 +148,9 @@ export function resolveOutcomeToast(args: {
 }
 
 export function hasDriveItems(items: readonly DriveItem[]): boolean {
-  return items.some((item) => !isTelegramDriveItem(item));
+  return items.some(
+    (item) => !isTelegramDriveItem(item) && !isHhpandaItem(item),
+  );
 }
 
 export function isTelegramOnlyWithoutTrack(

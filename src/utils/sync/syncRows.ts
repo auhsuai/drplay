@@ -11,6 +11,7 @@ import { db } from "../../db/db";
 import type { PlaylistRow } from "../../db/db";
 import type { Track } from "../../types";
 import { captureError } from "../errorLog";
+import { isHhpandaSyntheticId, isHhpandaTrack } from "../hhpandaRoot";
 import {
   TOMBSTONE_MAX_AGE_MS,
   emptyCollectionsDoc,
@@ -87,10 +88,11 @@ export async function collectWatchDoc(
   nowIso: string,
 ): Promise<HistoryWatchDoc> {
   try {
-    const recentRows = await db.recentTracks
-      .where("userEmail")
-      .equals(email)
-      .toArray();
+    const recentRows = (
+      await db.recentTracks.where("userEmail").equals(email).toArray()
+    ).filter(
+      (row) => !isHhpandaTrack(row.track) && !isHhpandaSyntheticId(row.id),
+    );
     recentRows.sort((a, b) => b.createdAt - a.createdAt);
 
     const recentTracks: RecentTrackDocRow[] = recentRows.map((row) => ({
@@ -106,20 +108,20 @@ export async function collectWatchDoc(
       track: toSyncedTrack(row.track),
     }));
 
-    const playCountRows = await db.playCounts
-      .where("userEmail")
-      .equals(email)
-      .toArray();
+    const playCountRows = (
+      await db.playCounts.where("userEmail").equals(email).toArray()
+    ).filter(
+      (row) => !isHhpandaTrack(row.track) && !isHhpandaSyntheticId(row.id),
+    );
     const playCounts: PlayCountDocRow[] = playCountRows.map((row) => ({
       id: row.id,
       count: row.count,
       track: toSyncedTrack(row.track),
     }));
 
-    const visitRows = await db.folderVisits
-      .where("userEmail")
-      .equals(email)
-      .toArray();
+    const visitRows = (
+      await db.folderVisits.where("userEmail").equals(email).toArray()
+    ).filter((row) => !isHhpandaSyntheticId(row.id));
     const folderVisits: FolderVisitDocRow[] = visitRows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -226,10 +228,9 @@ export async function collectCollectionsDoc(
   nowIso: string,
 ): Promise<HistoryCollectionsDoc> {
   try {
-    const favoriteRows = await db.favorites
-      .where("userEmail")
-      .equals(email)
-      .toArray();
+    const favoriteRows = (
+      await db.favorites.where("userEmail").equals(email).toArray()
+    ).filter((row) => !isHhpandaTrack(row) && !isHhpandaSyntheticId(row.id));
     const favorites: FavoriteDocRow[] = favoriteRows.map((row) => ({
       id: row.id,
       updatedAt: row.updatedAt ?? row.createdAt ?? 0,
@@ -247,13 +248,17 @@ export async function collectCollectionsDoc(
       updatedAt: row.updatedAt ?? row.createdAt,
       createdAt: row.createdAt,
       name: row.name,
-      tracks: (readPlaylistTracks(row) ?? []).map(toSyncedTrack),
+      tracks: (readPlaylistTracks(row) ?? [])
+        .filter((track) => !isHhpandaTrack(track))
+        .map(toSyncedTrack),
       ...(row.pinned === undefined ? {} : { pinned: row.pinned }),
       ...(row.deleted === true ? { deleted: true } : {}),
       // NO coverImage — see the header.
     }));
 
-    const pinRows = await db.pins.where("userEmail").equals(email).toArray();
+    const pinRows = (
+      await db.pins.where("userEmail").equals(email).toArray()
+    ).filter((row) => !isHhpandaSyntheticId(row.id));
     const pins: PinDocRow[] = pinRows.map((row) => ({
       id: row.id,
       updatedAt: row.updatedAt ?? row.createdAt ?? 0,

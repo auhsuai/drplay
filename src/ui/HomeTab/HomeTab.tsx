@@ -135,11 +135,11 @@ export function HomeTab({
     recentlyAdded !== null;
   const allSectionsEmpty =
     allSectionsLoaded &&
-    recent.length === 0 &&
-    heavy.length === 0 &&
-    discover.length === 0 &&
-    mostVisitedFolders.length === 0 &&
-    recentlyAdded.length === 0;
+    visibleRecent.length === 0 &&
+    visibleHeavy.length === 0 &&
+    visibleDiscover.length === 0 &&
+    visibleMostVisitedFolders.length === 0 &&
+    visibleRecentlyAdded.length === 0;
 
   // Playback boundary for the home grids: quickAccess/recentlyAddedItems are
   // RecentItems (viewDate = last-played / modifiedTime), but PremiumGrid hands

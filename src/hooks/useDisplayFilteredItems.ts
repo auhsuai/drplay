@@ -23,6 +23,8 @@ import type { CachedMetadata } from "../utils/metadata";
 import type { RootFolder, RootSource } from "../utils/rootFolders";
 import { useDriveStore } from "../store/driveStore";
 import { useDisplayFilterQuery } from "./useDisplayFilter";
+import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
+import { isHhpandaItem, isHhpandaTrack } from "../utils/hhpandaRoot";
 
 const SOURCE = "useDisplayFilteredItems";
 
@@ -42,6 +44,7 @@ interface DisplayFilterSharedState {
   readonly compiled: CompiledFilter;
   readonly active: boolean;
   readonly rawData: DisplayFilterRawData | null | undefined;
+  readonly hhpandaGateEnabled: boolean;
 }
 
 const DisplayFilterContext = createContext<DisplayFilterSharedState | null>(
@@ -123,6 +126,7 @@ function useDisplayFilterState(enabled: boolean): DisplayFilterSharedState {
   const [query] = useDisplayFilterQuery();
   const accountId = useActiveAccountId();
   const roots = useDriveStore((state) => state.rootFolders);
+  const hhpandaGateEnabled = useHhpandaGateEnabled();
 
   const compiled = useMemo<CompiledFilter>(() => {
     const { conditions, errors } = analyzeConditionsOnlyInput(query, language);
@@ -143,8 +147,9 @@ function useDisplayFilterState(enabled: boolean): DisplayFilterSharedState {
       compiled,
       active,
       rawData,
+      hhpandaGateEnabled,
     }),
-    [accountId, roots, query, compiled, active, rawData],
+    [accountId, roots, query, compiled, active, rawData, hhpandaGateEnabled],
   );
 }
 
@@ -224,9 +229,12 @@ export function useDisplayFilteredItems(
   const state = useDisplayFilterContextState();
   const evaluation = useEvaluationFromState(state, currentFolderId);
   const filteredItems = useMemo(() => {
-    if (evaluation === null) return [...items];
-    return filterDriveItemsByDisplayFilter(items, evaluation);
-  }, [items, evaluation]);
+    const gateVisible = state.hhpandaGateEnabled
+      ? items
+      : items.filter((item) => !isHhpandaItem(item));
+    if (evaluation === null) return [...gateVisible];
+    return filterDriveItemsByDisplayFilter(gateVisible, evaluation);
+  }, [items, evaluation, state.hhpandaGateEnabled]);
   return {
     items: filteredItems,
     filterQuery: state.query,
@@ -263,8 +271,11 @@ export function useDisplayFilteredTracks<T extends Track>(
   const state = useDisplayFilterContextState();
   const evaluation = useEvaluationFromState(state, currentFolderId);
   return useMemo(() => {
-    if (evaluation === null) return [...tracks];
-    const wrapped = tracks.map((track) => ({
+    const gateVisible = state.hhpandaGateEnabled
+      ? tracks
+      : tracks.filter((track) => !isHhpandaTrack(track));
+    if (evaluation === null) return [...gateVisible];
+    const wrapped = gateVisible.map((track) => ({
       track,
       item: trackToDriveItem(track),
     }));
@@ -277,7 +288,7 @@ export function useDisplayFilteredTracks<T extends Track>(
     return wrapped
       .filter((entry) => kept.has(entry.item))
       .map((entry) => entry.track);
-  }, [tracks, evaluation]);
+  }, [tracks, evaluation, state.hhpandaGateEnabled]);
 }
 
 export interface DisplayFilterFolderLike {
@@ -295,8 +306,17 @@ export function useDisplayFilteredFolders<T extends DisplayFilterFolderLike>(
   const state = useDisplayFilterContextState();
   const evaluation = useEvaluationFromState(state, currentFolderId);
   return useMemo(() => {
-    if (evaluation === null) return [...folders];
-    const wrapped = folders.map((folder) => ({
+    const gateVisible = state.hhpandaGateEnabled
+      ? folders
+      : folders.filter(
+          (folder) =>
+            !isHhpandaItem({
+              id: folder.id,
+              sourceKind: folder.sourceKind,
+            }),
+        );
+    if (evaluation === null) return [...gateVisible];
+    const wrapped = gateVisible.map((folder) => ({
       folder,
       item: {
         id: folder.id,
@@ -317,5 +337,5 @@ export function useDisplayFilteredFolders<T extends DisplayFilterFolderLike>(
     return wrapped
       .filter((entry) => kept.has(entry.item))
       .map((entry) => entry.folder);
-  }, [folders, evaluation]);
+  }, [folders, evaluation, state.hhpandaGateEnabled]);
 }

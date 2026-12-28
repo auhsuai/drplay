@@ -1,10 +1,14 @@
 import { useEffect } from "react";
 import { useDriveStore } from "../store/driveStore";
+import { usePlayerStore } from "../store/playerStore";
 import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
+import { PLAYER_STOP_EVENT } from "./player/usePlayerLifecycle";
+import { releaseHhpandaPlayback } from "../utils/hhpandaPlayback";
 import {
   hhpandaGateFallbackTarget,
   HHPANDA_ROOT_ID,
   isHhpandaSyntheticId,
+  isHhpandaTrack,
   sanitizeHhpandaHistory,
   stripHhpandaRoots,
   withHhpandaRoot,
@@ -45,6 +49,29 @@ export function useHhpandaRootSync(isLoggedIn: boolean): void {
     }
 
     if (gateEnabled) return;
+
+    // Gate turned off: stop any live HHPanda playback and free its relay
+    // session, otherwise drop HHPanda entries from the queues.
+    const player = usePlayerStore.getState();
+    if (player.currentTrack !== null && isHhpandaTrack(player.currentTrack)) {
+      releaseHhpandaPlayback();
+      window.dispatchEvent(new Event(PLAYER_STOP_EVENT));
+    } else {
+      const originalQueue = player.originalQueue;
+      const playbackQueue = player.playbackQueue;
+      const nextOriginal = originalQueue.filter(
+        (track) => !isHhpandaTrack(track),
+      );
+      const nextPlayback = playbackQueue.filter(
+        (track) => !isHhpandaTrack(track),
+      );
+      if (nextOriginal.length !== originalQueue.length) {
+        player.setOriginalQueue(nextOriginal);
+      }
+      if (nextPlayback.length !== playbackQueue.length) {
+        player.setPlaybackQueue(nextPlayback);
+      }
+    }
 
     const cleanHistory = sanitizeHhpandaHistory(state.folderHistory);
     if (cleanHistory.length !== state.folderHistory.length) {

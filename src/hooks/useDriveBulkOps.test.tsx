@@ -412,4 +412,23 @@ describe("useDriveBulkOps stale-selection rejection (Phase A)", () => {
     expect(moveFileMock).toHaveBeenCalledTimes(2);
     expect(showErrorToastMock).not.toHaveBeenCalled();
   });
+
+  it("rejects bulk delete/move when the selection contains synthetic HHPanda ids", async () => {
+    const del = renderBulkOps(["hhpanda:tien-nghich:tap-1"]);
+    await act(async () => {
+      await del.result.current.handleBulkDelete(vi.fn());
+    });
+    expect(deleteFileMock).not.toHaveBeenCalled();
+    expect(del.setSelectedIds).toHaveBeenCalledWith(new Set());
+    expect(del.setIsSelectionMode).toHaveBeenCalledWith(false);
+
+    vi.clearAllMocks();
+    const mov = renderBulkOps(["hhpanda-show:tien-nghich"]);
+    await act(async () => {
+      await mov.result.current.handleBulkMove("dest-1", vi.fn());
+    });
+    expect(moveFileMock).not.toHaveBeenCalled();
+    expect(mov.setSelectedIds).toHaveBeenCalledWith(new Set());
+    expect(mov.setIsSelectionMode).toHaveBeenCalledWith(false);
+  });
 });

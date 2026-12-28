@@ -15,6 +15,7 @@ import { useDriveStore } from "../store/driveStore";
 import { resetSearchWorkerState } from "../search/search.worker";
 import { writeDisplayFilterQuery } from "../utils/displayFilter";
 import { telegramTopicFolderId } from "../utils/telegramTrackMapping";
+import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
 import type { Track } from "../types";
 
 const ROOT_ID = "root";
@@ -561,5 +562,74 @@ describe("display filter applied to flat lists and folder pickers", () => {
       expect(kept).toContain("unloaded");
       expect(kept).not.toContain("noMatch");
     });
+  });
+});
+
+describe("HHPanda gate filtering with no active display filter", () => {
+  const hhpandaTrack: Track = {
+    id: "hhpanda:tien-nghich:tap-1",
+    title: "Tập 1",
+    artist: "",
+    streamUrl: "",
+    source: "hhpanda",
+    originalName: "Tập 1.mp4",
+    hhpanda: {
+      slug: "tien-nghich",
+      ep: "tap-1",
+      sources: [{ sv: 1, postId: "1", href: "https://hhpanda.st/x" }],
+    },
+  };
+  const driveTrack: Track = {
+    id: "drive-1",
+    title: "Song",
+    artist: "",
+    streamUrl: "",
+  };
+  const folders = [
+    { id: "root-A", name: "Root A" },
+    { id: "hhpanda-show:tien-nghich", name: "Tiên Nghịch" },
+    { id: "hhpanda", name: "HHPanda" },
+  ];
+
+  afterEach(() => {
+    writeDisplayFilterQuery("");
+    localStorage.clear();
+  });
+
+  it("hides HHPanda tracks and folders when the gate is off", () => {
+    setHhpandaGateEnabled(false);
+    writeDisplayFilterQuery("");
+    const tracksView = renderHook(() =>
+      useDisplayFilteredTracks([driveTrack, hhpandaTrack], ""),
+    );
+    const foldersView = renderHook(() =>
+      useDisplayFilteredFolders(folders, ""),
+    );
+    expect(tracksView.result.current.map((track) => track.id)).toEqual([
+      "drive-1",
+    ]);
+    expect(foldersView.result.current.map((folder) => folder.id)).toEqual([
+      "root-A",
+    ]);
+  });
+
+  it("keeps HHPanda tracks and folders when the gate is on", () => {
+    setHhpandaGateEnabled(true);
+    writeDisplayFilterQuery("");
+    const tracksView = renderHook(() =>
+      useDisplayFilteredTracks([driveTrack, hhpandaTrack], ""),
+    );
+    const foldersView = renderHook(() =>
+      useDisplayFilteredFolders(folders, ""),
+    );
+    expect(tracksView.result.current.map((track) => track.id)).toEqual([
+      "drive-1",
+      "hhpanda:tien-nghich:tap-1",
+    ]);
+    expect(foldersView.result.current.map((folder) => folder.id)).toEqual([
+      "root-A",
+      "hhpanda-show:tien-nghich",
+      "hhpanda",
+    ]);
   });
 });

@@ -98,6 +98,32 @@ describe("useMenuAddToQueue", () => {
     expect(collectFolderTracksMock).not.toHaveBeenCalled();
   });
 
+  it("refuses to walk a synthetic HHPanda folder on Drive", () => {
+    const { result } = renderHook(() => useMenuAddToQueue(t));
+    const setIsOpen = vi.fn();
+    const onClose = vi.fn();
+    const hhpandaFolder: DriveItem = {
+      id: "hhpanda-show:tien-nghich",
+      title: "Tiên Nghịch",
+      isFolder: true,
+      sourceKind: "hhpanda",
+    };
+
+    act(() => {
+      result.current.handleAddToQueueClick(
+        clickEvent().event,
+        hhpandaFolder,
+        undefined,
+        "tok",
+        setIsOpen,
+        onClose,
+      );
+    });
+
+    expect(collectFolderTracksMock).not.toHaveBeenCalled();
+    expect(appendTracksToQueueMock).not.toHaveBeenCalled();
+  });
+
   it("collects a folder recursively, appends the tracks and toggles the busy flag", async () => {
     let resolveCollect:
       ((value: { tracks: Track[]; truncated: boolean }) => void) | undefined;

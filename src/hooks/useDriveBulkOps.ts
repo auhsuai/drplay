@@ -16,6 +16,7 @@ import { t } from "i18next";
 import { captureError } from "../utils/errorLog";
 import { getActiveAccountId } from "../utils/activeAccount";
 import { VIRTUAL_ROOT_ID } from "../utils/driveConstants";
+import { isHhpandaSyntheticId } from "../utils/hhpandaRoot";
 
 // Bulk Drive ops are I/O-bound (~200-400ms per item) and driveFetch already
 // retries 429/5xx with backoff — 5 in-flight requests per batch keeps large
@@ -184,6 +185,17 @@ export function useDriveBulkOps({
 
     const itemsToDelete = prepareBulkSelection(selectedIds);
     if (itemsToDelete === null) return;
+    if (itemsToDelete.some(isHhpandaSyntheticId)) {
+      void captureError({
+        level: "warn",
+        source: "useDriveBulkOps",
+        message: `bulk-synthetic-selection:bulk-delete count=${String(itemsToDelete.length)}`,
+      });
+      setSelectedIds(new Set());
+      setIsSelectionMode(false);
+      setSelectionAnchorId?.(null);
+      return;
+    }
     if (rejectStaleSelection(itemsToDelete, "bulk-delete")) return;
 
     setSelectedIds(new Set());
@@ -281,6 +293,17 @@ export function useDriveBulkOps({
 
     const itemsToMove = prepareBulkSelection(selectedIds);
     if (itemsToMove === null) return;
+    if (itemsToMove.some(isHhpandaSyntheticId)) {
+      void captureError({
+        level: "warn",
+        source: "useDriveBulkOps",
+        message: `bulk-synthetic-selection:bulk-move count=${String(itemsToMove.length)}`,
+      });
+      setSelectedIds(new Set());
+      setIsSelectionMode(false);
+      setSelectionAnchorId?.(null);
+      return;
+    }
     if (rejectStaleSelection(itemsToMove, "bulk-move")) return;
 
     setSelectedIds(new Set());

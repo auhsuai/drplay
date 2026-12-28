@@ -115,6 +115,23 @@ describe("CopyLinkMenuItem", () => {
     expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
   });
 
+  it("renders nothing for synthetic HHPanda ids or tracks (no fake Drive link)", () => {
+    renderItem({ fileId: "hhpanda-show:tien-nghich", isFolder: true });
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+    cleanup();
+    renderItem({
+      fileId: "hhpanda:tien-nghich:tap-1",
+      track: {
+        id: "hhpanda:tien-nghich:tap-1",
+        title: "Tập 1",
+        artist: "",
+        streamUrl: "",
+        source: "hhpanda",
+      },
+    });
+    expect(screen.queryAllByRole("menuitem")).toHaveLength(0);
+  });
+
   it("does not copy anything when the id is empty", () => {
     renderItem({ fileId: "" });
 

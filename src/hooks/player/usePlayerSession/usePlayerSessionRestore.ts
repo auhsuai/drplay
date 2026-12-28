@@ -31,8 +31,14 @@ import { DEFAULT_USER_EMAIL } from "../../../utils/storageKeys";
 import { commitIsPlaying } from "../../../store/playbackCommit";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { isTelegramTrack } from "../../../utils/telegram";
+import { isHhpandaGateEnabled } from "../../../utils/hhpandaGate";
+import { isHhpandaTrack } from "../../../utils/hhpandaRoot";
 import { PLAYER_SESSION_MODULE } from "./constants";
 import { resolveSessionStreamUrl } from "./resolveSessionStreamUrl";
+
+function isTrackRestorable(track: Track): boolean {
+  return !isHhpandaTrack(track) || isHhpandaGateEnabled();
+}
 
 export function usePlayerSessionRestore({
   activeAccountId,
@@ -213,8 +219,16 @@ export function usePlayerSessionRestore({
         // Scoped-key read with a one-time legacy fallback; corrupt payloads
         // are logged and skipped inside the persistence module. The account is
         // pinned for the whole restore so a mid-await switch cannot mix scopes.
-        const lastSession = await readSession(accountId);
+        const rawLastSession = await readSession(accountId);
         if (isAborted()) return;
+        // Gate off: never restore an HHPanda session or leave HHPanda tracks in
+        // the restored queue (hidden feature must not resurface on restart).
+        const lastSession =
+          rawLastSession !== undefined &&
+          rawLastSession.track !== undefined &&
+          !isTrackRestorable(rawLastSession.track)
+            ? undefined
+            : rawLastSession;
 
         const engineTrackId =
           bootSnapshot !== null && isEngineSnapshotActive(bootSnapshot)
@@ -224,7 +238,8 @@ export function usePlayerSessionRestore({
         let savedQueue: Track[] | undefined;
         let savedPlayMode: PlayMode | undefined;
         if ((lastSession && lastSession.track) || mayHaveLive) {
-          savedQueue = await readQueue(accountId);
+          const rawQueue = await readQueue(accountId);
+          savedQueue = rawQueue?.filter(isTrackRestorable);
           savedPlayMode = await readPlayMode(accountId);
           if (isAborted()) return;
         }

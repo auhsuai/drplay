@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { useDriveStore } from "../store/driveStore";
+import { usePlayerStore } from "../store/playerStore";
+import { PLAYER_STOP_EVENT } from "./player/usePlayerLifecycle";
 import { setHhpandaGateEnabled } from "../utils/hhpandaGate";
 import { HHPANDA_ROOT_ID, hhpandaShowFolderId } from "../utils/hhpandaRoot";
+import type { Track } from "../types";
 import {
   MY_DRIVE_TAB,
   ROOT_FOLDER_ID,
@@ -141,6 +144,75 @@ describe("useHhpandaRootSync", () => {
         "root-B",
       ]);
       expect(state.appRootFolder).toBe("root-A");
+    });
+    view.unmount();
+  });
+
+  it("stops playback and clears HHPanda queues when the gate turns off", async () => {
+    const hhpandaTrack: Track = {
+      id: "hhpanda:show-a:tap-1",
+      title: "Tập 1",
+      artist: "",
+      streamUrl: "",
+      source: "hhpanda",
+    };
+    const driveTrack: Track = {
+      id: "drive-1",
+      title: "Song",
+      artist: "",
+      streamUrl: "",
+    };
+    setHhpandaGateEnabled(true);
+    useDriveStore.setState({
+      rootFolders: [
+        { id: "root-A", name: "Root A" },
+        { id: "hhpanda", name: "HHPanda", source: "hhpanda" },
+      ],
+      appRootFolder: "root-A",
+      currentFolderId: "root-A",
+      currentFolderName: "Root A",
+    });
+    const stopSpy = vi.fn();
+    window.addEventListener(PLAYER_STOP_EVENT, stopSpy);
+    const view = renderHook(() => {
+      useHhpandaRootSync(true);
+    });
+
+    // Case 1: HHPanda is current → player-stop teardown runs.
+    usePlayerStore.setState({
+      currentTrack: hhpandaTrack,
+      originalQueue: [driveTrack, hhpandaTrack],
+      playbackQueue: [driveTrack, hhpandaTrack],
+    });
+    act(() => {
+      setHhpandaGateEnabled(false);
+    });
+    await waitFor(() => {
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+    });
+    window.removeEventListener(PLAYER_STOP_EVENT, stopSpy);
+
+    // Case 2: non-HHPanda current → HHPanda entries are pruned from queues.
+    act(() => {
+      setHhpandaGateEnabled(true);
+    });
+    usePlayerStore.setState({
+      currentTrack: driveTrack,
+      originalQueue: [driveTrack, hhpandaTrack],
+      playbackQueue: [hhpandaTrack, driveTrack],
+    });
+    act(() => {
+      setHhpandaGateEnabled(false);
+    });
+    await waitFor(() => {
+      const state = usePlayerStore.getState();
+      expect(state.originalQueue.map((t) => t.id)).toEqual(["drive-1"]);
+      expect(state.playbackQueue.map((t) => t.id)).toEqual(["drive-1"]);
+    });
+    usePlayerStore.setState({
+      currentTrack: null,
+      originalQueue: [],
+      playbackQueue: [],
     });
     view.unmount();
   });

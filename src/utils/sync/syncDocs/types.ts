@@ -1,4 +1,5 @@
 import type { Track } from "../../../types";
+import { isHhpandaSyntheticId } from "../../hhpandaRoot";
 import {
   isNonEmptyString,
   isRecord,
@@ -88,6 +89,7 @@ export function parseSyncedTrack(raw: unknown): SyncedTrack | null {
   if (!isRecord(raw)) return null;
   const { id, title, artist, streamUrl } = raw;
   if (!isNonEmptyString(id)) return null;
+  if (isHhpandaSyntheticId(id)) return null;
   if (typeof title !== "string" || typeof artist !== "string") return null;
   if (typeof streamUrl !== "string") return null;
   const sourceRaw = optionalString(raw["source"]);

@@ -6,6 +6,10 @@ import { copyToClipboard } from "../../../utils/copyToClipboard";
 import { showErrorToast, showSuccessToast } from "../../../utils/simpleToast";
 import { isTelegramTrack } from "../../../utils/telegram";
 import { buildTelegramTrackUrl } from "../../../utils/telegramLinks";
+import {
+  isHhpandaSyntheticId,
+  isHhpandaTrack,
+} from "../../../utils/hhpandaRoot";
 import { MENU_ITEM_BASE_CLASS } from "./constants";
 import { MoreMenuItem } from "./MoreMenuItem";
 
@@ -37,6 +41,13 @@ export function CopyLinkMenuItem({
   onClose,
   t,
 }: CopyLinkMenuItemProps) {
+  // Synthetic HHPanda ids have no Drive web link to share.
+  if (
+    isHhpandaSyntheticId(fileId) ||
+    (track !== undefined && isHhpandaTrack(track))
+  ) {
+    return null;
+  }
   const url =
     track !== undefined && isTelegramTrack(track)
       ? buildTelegramTrackUrl(track)

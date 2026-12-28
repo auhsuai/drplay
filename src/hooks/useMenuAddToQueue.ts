@@ -12,6 +12,7 @@ import {
   showSuccessToast,
 } from "../utils/simpleToast";
 import { captureError } from "../utils/errorLog";
+import { isHhpandaItem } from "../utils/hhpandaRoot";
 import { isAbortError } from "./player/utils";
 
 /**
@@ -55,6 +56,15 @@ export function useMenuAddToQueue(t: TFunction): {
     onClose?: () => void,
   ) => {
     e.stopPropagation();
+
+    // Synthetic HHPanda show folders are not Drive folders: never walk them.
+    if (
+      driveItem !== undefined &&
+      driveItem.isFolder &&
+      isHhpandaItem(driveItem)
+    ) {
+      return;
+    }
 
     if (driveItem?.isFolder !== true) {
       if (!track) return;

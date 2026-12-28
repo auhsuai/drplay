@@ -80,6 +80,43 @@ describe("resolveSharedCapabilities", () => {
   });
 });
 
+describe("HHPanda read-only permissions", () => {
+  const hhpandaRoot: RootFolder = {
+    id: "hhpanda",
+    name: "HHPanda",
+    source: "hhpanda",
+  };
+
+  it("treats an HHPanda show folder as read-only even with a google-only history", () => {
+    const permissions = resolveFolderPermissions({
+      currentFolderId: "hhpanda-show:tien-nghich",
+      folderHistory: [{ id: "google-root", name: "Drive" }],
+      rootFolders: [googleRoot, hhpandaRoot],
+    });
+    expect(permissions.isHhpandaContext).toBe(true);
+    expect(permissions.canDownload).toBe(false);
+    expect(permissions.canEdit).toBe(false);
+    expect(permissions.canDelete).toBe(false);
+    expect(
+      canApplySelectionAction(
+        permissions,
+        "canDelete",
+        new Set(["hhpanda:tien-nghich:tap-1"]),
+        [{ id: "hhpanda:tien-nghich:tap-1", title: "Tập 1", isFolder: false }],
+      ),
+    ).toBe(false);
+  });
+
+  it("treats the HHPanda root id itself as read-only", () => {
+    const permissions = resolveFolderPermissions({
+      currentFolderId: "hhpanda",
+      folderHistory: [],
+      rootFolders: [googleRoot, hhpandaRoot],
+    });
+    expect(permissions.isHhpandaContext).toBe(true);
+  });
+});
+
 describe("findSharedRoot", () => {
   it("returns null for the virtual root", () => {
     expect(findSharedRoot(VIRTUAL_ROOT_ID, [], [sharedRoot])).toBeNull();
