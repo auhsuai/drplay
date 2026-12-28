@@ -457,6 +457,8 @@ pub fn run() {
             sieutamphim::sieutamphim_list_shows,
             sieutamphim::sieutamphim_fetch_show,
             sieutamphim::sieutamphim_resolve_stream,
+            sieutamphim::sieutamphim_open_stream,
+            sieutamphim::sieutamphim_close_stream,
             stream_proxy::hhpanda_open_stream,
             stream_proxy::hhpanda_close_stream,
             stream_proxy::stream_proxy_start,

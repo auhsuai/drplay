@@ -16,8 +16,23 @@ mod types;
 mod tests;
 
 pub use types::{StpEpisode, StpResolveResult, StpSearchResult, StpShowDetail, StpShowSummary};
+pub(crate) use client::USER_AGENT;
 
 use crate::sieutamphim::error::StpError;
+
+/// Crate-internal resolver entry point for the stream relay: resolves
+/// server-side and flattens the error for command/log contexts.
+pub(crate) async fn resolve_stream(
+    slug: &str,
+    ep: &str,
+    server: Option<&str>,
+    quality: Option<&str>,
+    base_override: Option<&str>,
+) -> Result<StpResolveResult, String> {
+    resolve::resolve_stream(slug, ep, server, quality, base_override)
+        .await
+        .map_err(|error| error.to_string())
+}
 
 fn command_error(action: &str, context: &str, error: &StpError) -> String {
     log::warn!("[sieutamphim] {action} failed for {context}: {error}");
