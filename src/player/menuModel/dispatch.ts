@@ -25,6 +25,7 @@ import { usePlayerStore } from "../../store/playerStore";
 import { captureError } from "../../utils/errorLog";
 import { showSuccessToast } from "../../utils/simpleToast";
 import { switchHhpandaPlayback } from "../../utils/hhpandaPlaybackSwitch";
+import { switchStpPlayback } from "../../utils/sieutamphimPlaybackSwitch";
 import {
   PLAYER_COMMAND_IDS,
   VIDEO_ZOOM_STEP,
@@ -392,6 +393,16 @@ export async function runMenuEntry(
     const track = usePlayerStore.getState().currentTrack;
     if (track === null) throw new Error("No current track for HHPanda switch");
     await switchHhpandaPlayback(track, { quality: segment });
+    return;
+  }
+  if (id.startsWith(MENU_PREFIXES.stpQuality)) {
+    const segment = id.slice(MENU_PREFIXES.stpQuality.length);
+    if (segment !== "1080" && segment !== "720" && segment !== "360") {
+      throw new Error(`Invalid STP quality: ${segment}`);
+    }
+    const track = usePlayerStore.getState().currentTrack;
+    if (track === null) throw new Error("No current track for STP switch");
+    await switchStpPlayback(track, { quality: segment });
     return;
   }
 

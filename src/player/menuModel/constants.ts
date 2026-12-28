@@ -34,6 +34,8 @@ export const MENU_IDS = {
   hhpandaSource: "menu:hhpanda-source",
   hhpandaAudio: "menu:hhpanda-audio",
   hhpandaQuality: "menu:hhpanda-quality",
+  stpSource: "menu:stp-source",
+  stpQuality: "menu:stp-quality",
 } as const;
 
 export const MENU_PREFIXES = {
@@ -54,6 +56,7 @@ export const MENU_PREFIXES = {
   queue: "menu:queue:",
   hhpandaSv: "menu:hhpanda-sv:",
   hhpandaQuality: "menu:hhpanda-quality:",
+  stpQuality: "menu:stp-quality:",
 } as const;
 
 /** mpv track-selection sentinel ("no" disables the track). */

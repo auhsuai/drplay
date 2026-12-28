@@ -9,9 +9,15 @@ import {
 } from "./testUtils";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { usePlayerStore } from "../../../store/playerStore";
 import type { Track } from "../../../types";
 import { setHhpandaGateEnabled } from "../../../utils/hhpandaGate";
+import { __resetStpPlaybackForTests } from "../../../utils/sieutamphimPlayback";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/stp/sid-1/video.mp4";
 
 function makeStpTrack(ep: string): Track {
   return {
@@ -35,6 +41,18 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   setHhpandaGateEnabled(false);
+  __resetStpPlaybackForTests();
+  vi.mocked(invoke).mockImplementation((command: string) => {
+    if (command === "sieutamphim_open_stream") {
+      return Promise.resolve({
+        url: STREAM_URL,
+        engine: "hx",
+        server: "hx",
+        quality: "1080p",
+      });
+    }
+    return Promise.resolve(undefined);
+  });
   mockedGet.mockResolvedValue(undefined);
   vi.mocked(usePlayerStore.getState).mockReturnValue({
     currentTrack: null,
@@ -93,7 +111,7 @@ describe("usePlayerSession restore — SieuTamPhim shared gate guard", () => {
     ).toEqual(["t1"]);
   });
 
-  it("keeps stp tracks when the shared gate is on", async () => {
+  it("re-opens the stp stream on restore when the shared gate is on", async () => {
     setHhpandaGateEnabled(true);
     const stpTrack = makeStpTrack("1");
     localStorage.setItem(
@@ -104,9 +122,38 @@ describe("usePlayerSession restore — SieuTamPhim shared gate guard", () => {
       if (key === QUEUE_STORAGE_KEY) return Promise.resolve([stpTrack]);
       return Promise.resolve(undefined);
     });
-    makeHook();
-    await flushMicrotasks();
-    // Restore proceeds (no gate-filtered skip); stream resolution is a later slice.
+    const { setCurrentTrack } = makeHook();
+    for (let i = 0; i < 12; i += 1) {
+      await flushMicrotasks();
+    }
     expect(mockedGet).toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith("sieutamphim_open_stream", {
+      slug: "show-a",
+      ep: "1",
+      server: null,
+      quality: null,
+      baseOverride: null,
+    });
+    expect(setCurrentTrack).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "stp:show-a:1",
+        streamUrl: STREAM_URL,
+        restoreTime: 12,
+      }),
+    );
+  });
+
+  it("does not invoke open_stream on restore when the shared gate is off", async () => {
+    const stpTrack = makeStpTrack("1");
+    localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ track: stpTrack, time: 12, duration: 240 }),
+    );
+    const { setCurrentTrack } = makeHook();
+    for (let i = 0; i < 12; i += 1) {
+      await flushMicrotasks();
+    }
+    expect(invoke).not.toHaveBeenCalled();
+    expect(setCurrentTrack).not.toHaveBeenCalled();
   });
 });

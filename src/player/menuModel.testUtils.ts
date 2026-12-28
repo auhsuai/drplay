@@ -52,6 +52,7 @@ export function snapshot(
     videoWidth: null,
     videoHeight: null,
     hhpanda: null,
+    stp: null,
     ...overrides,
   };
 }

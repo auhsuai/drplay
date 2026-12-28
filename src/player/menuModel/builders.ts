@@ -6,6 +6,7 @@ import { audioSubmenuChildren } from "./builders/audioSubmenu";
 import { SEPARATOR_ENTRY } from "./builders/constants";
 import { hhpandaSubmenuEntry } from "./builders/hhpandaSubmenu";
 import { playbackSubmenuChildren } from "./builders/playbackSubmenu";
+import { stpSubmenuEntry } from "./builders/stpSubmenu";
 import { playlistSubmenuChildren } from "./builders/playlistSubmenu";
 import { subtitleSubmenuChildren } from "./builders/subtitleSubmenu";
 import { videoSubmenuChildren } from "./builders/videoSubmenu";
@@ -37,6 +38,7 @@ export function buildContextMenuModel(
   switch (section) {
     case "full": {
       const hhpanda = hhpandaSubmenuEntry(s);
+      const stp = stpSubmenuEntry(s);
       return [
         playPauseEntry(s),
         commandEntry(PLAYER_COMMAND_IDS.PLAYER_STOP),
@@ -65,6 +67,7 @@ export function buildContextMenuModel(
           children: subtitleSubmenuChildren(s),
         }),
         ...(hhpanda !== null ? [hhpanda] : []),
+        ...(stp !== null ? [stp] : []),
         menuItem({
           id: MENU_IDS.fullPlayback,
           label: i18next.t("player.menu.playback"),

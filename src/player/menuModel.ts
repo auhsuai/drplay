@@ -29,5 +29,10 @@ export {
   buildHhpandaMenuSnapshot,
   type HhpandaMenuSnapshot,
 } from "./menuModel/builders/hhpandaSubmenu";
+export {
+  buildStpMenuSnapshot,
+  type StpMenuSnapshot,
+} from "./menuModel/builders/stpSubmenu";
 export { hhpandaMenuQualityForPlayback } from "../utils/hhpandaPlaybackSwitch";
+export { stpMenuQualityForPlayback } from "../utils/sieutamphimPlaybackSwitch";
 export { runMenuEntry } from "./menuModel/dispatch";

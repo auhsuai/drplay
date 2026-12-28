@@ -28,10 +28,16 @@ import { usePlayerStore } from "../../store/playerStore";
 import { isHhpandaGateEnabled } from "../../utils/hhpandaGate";
 import { getCurrentHhpandaPlayback } from "../../utils/hhpandaPlayback";
 import { isHhpandaSwitchBusy } from "../../utils/hhpandaPlaybackSwitch";
+import { getCurrentStpPlayback } from "../../utils/sieutamphimPlayback";
+import { isStpSwitchBusy } from "../../utils/sieutamphimPlaybackSwitch";
 import {
   buildHhpandaMenuSnapshot,
   type HhpandaMenuSnapshot,
 } from "./builders/hhpandaSubmenu";
+import {
+  buildStpMenuSnapshot,
+  type StpMenuSnapshot,
+} from "./builders/stpSubmenu";
 import type { PlayMode, Track } from "../../types";
 
 const LOGGER_SOURCE = "menuModel";
@@ -75,6 +81,8 @@ export interface VideoMenuSnapshot {
   videoHeight: number | null;
   /** HHPanda source/quality state; null for Drive/Telegram or gate OFF. */
   hhpanda: HhpandaMenuSnapshot | null;
+  /** SieuTamPhim quality state; null for non-STP tracks or gate OFF. */
+  stp: StpMenuSnapshot | null;
 }
 
 /**
@@ -190,6 +198,12 @@ export async function takeVideoMenuSnapshot(
       gateEnabled: isHhpandaGateEnabled(),
       playback: getCurrentHhpandaPlayback(),
       busy: isHhpandaSwitchBusy(),
+    }),
+    stp: buildStpMenuSnapshot({
+      track: state.currentTrack,
+      gateEnabled: isHhpandaGateEnabled(),
+      playback: getCurrentStpPlayback(),
+      busy: isStpSwitchBusy(),
     }),
   };
 }
