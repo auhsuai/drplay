@@ -24,6 +24,7 @@ import { emitPlayerUi } from "../playerUiBus";
 import { usePlayerStore } from "../../store/playerStore";
 import { captureError } from "../../utils/errorLog";
 import { showSuccessToast } from "../../utils/simpleToast";
+import { switchHhpandaPlayback } from "../../utils/hhpandaPlaybackSwitch";
 import {
   PLAYER_COMMAND_IDS,
   VIDEO_ZOOM_STEP,
@@ -370,6 +371,27 @@ export async function runMenuEntry(
   }
   if (id === MENU_IDS.pip) {
     ctx.enterPip?.();
+    return;
+  }
+  if (id.startsWith(MENU_PREFIXES.hhpandaSv)) {
+    const segment = id.slice(MENU_PREFIXES.hhpandaSv.length);
+    const sv = Number(segment);
+    if (sv !== 1 && sv !== 2) {
+      throw new Error(`Invalid HHPanda source: ${segment}`);
+    }
+    const track = usePlayerStore.getState().currentTrack;
+    if (track === null) throw new Error("No current track for HHPanda switch");
+    await switchHhpandaPlayback(track, { sv });
+    return;
+  }
+  if (id.startsWith(MENU_PREFIXES.hhpandaQuality)) {
+    const segment = id.slice(MENU_PREFIXES.hhpandaQuality.length);
+    if (segment !== "1080" && segment !== "4k") {
+      throw new Error(`Invalid HHPanda quality: ${segment}`);
+    }
+    const track = usePlayerStore.getState().currentTrack;
+    if (track === null) throw new Error("No current track for HHPanda switch");
+    await switchHhpandaPlayback(track, { quality: segment });
     return;
   }
 

@@ -31,6 +31,9 @@ export const MENU_IDS = {
   repeat: "menu:repeat",
   pip: "menu:pip",
   skipSegments: "menu:skip-segments",
+  hhpandaSource: "menu:hhpanda-source",
+  hhpandaAudio: "menu:hhpanda-audio",
+  hhpandaQuality: "menu:hhpanda-quality",
 } as const;
 
 export const MENU_PREFIXES = {
@@ -49,6 +52,8 @@ export const MENU_PREFIXES = {
   audioDelay: "menu:audio-delay:",
   repeat: "menu:repeat:",
   queue: "menu:queue:",
+  hhpandaSv: "menu:hhpanda-sv:",
+  hhpandaQuality: "menu:hhpanda-quality:",
 } as const;
 
 /** mpv track-selection sentinel ("no" disables the track). */

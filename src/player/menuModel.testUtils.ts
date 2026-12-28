@@ -4,7 +4,10 @@ import type { MpvTrack } from "../lib/mpvControl";
 import type { VideoMenuSnapshot } from "./menuModel";
 import type { NativeMenuEntry, NativeMenuItem } from "../lib/nativeMenu";
 
-export function audioTrack(id: number, overrides: Partial<MpvTrack> = {}): MpvTrack {
+export function audioTrack(
+  id: number,
+  overrides: Partial<MpvTrack> = {},
+): MpvTrack {
   return {
     id,
     type: "audio",
@@ -48,6 +51,7 @@ export function snapshot(
     playMode: "normal",
     videoWidth: null,
     videoHeight: null,
+    hhpanda: null,
     ...overrides,
   };
 }

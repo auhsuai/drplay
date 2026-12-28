@@ -4,6 +4,7 @@ import { captureError } from "../utils/errorLog";
 import { showErrorToast } from "../utils/simpleToast";
 import type { NativeMenuEntry } from "../lib/nativeMenu";
 import { usePlayerStore } from "../store/playerStore";
+import { useHhpandaGateEnabled } from "../hooks/useHhpandaGateEnabled";
 import type { PlayerCommandContext } from "./commands";
 import {
   buildContextMenuModel,
@@ -85,6 +86,8 @@ export function useVideoMenu({
   /** Section the open menu was built for; refreshes rebuild the same section. */
   const sectionRef = useRef<MenuSection>("full");
   const isOpenRef = useRef(false);
+  const hhpandaGateEnabled = useHhpandaGateEnabled();
+  const hhpandaGateRef = useRef(hhpandaGateEnabled);
 
   useEffect(() => {
     contextRef.current = ctx;
@@ -195,6 +198,17 @@ export function useVideoMenu({
       void applySnapshot(sectionRef.current, token, seq, false);
     });
   }, [isOpen, applySnapshot]);
+
+  // Gate toggled while the menu is open: rebuild so the HHPanda section
+  // appears/disappears immediately (snapshot reads the gate synchronously).
+  useEffect(() => {
+    if (hhpandaGateRef.current === hhpandaGateEnabled) return;
+    hhpandaGateRef.current = hhpandaGateEnabled;
+    if (!isOpenRef.current) return;
+    const token = openTokenRef.current;
+    const seq = ++snapshotSeqRef.current;
+    void applySnapshot(sectionRef.current, token, seq, false);
+  }, [hhpandaGateEnabled, applySnapshot]);
 
   const select = useCallback(
     (id: string) => {

@@ -200,6 +200,33 @@ export abstract class MpvAudioControllerPlayback extends MpvAudioControllerEvent
     );
   }
 
+  /**
+   * Force a fresh `loadfile replace` even when `track.id` is already loaded
+   * (HHPanda source/quality switch keeps the same synthetic track id and only
+   * changes `streamUrl`). `keepPaused` pins mpv paused across the reload and
+   * `startTime` queues the resume seek on `file-loaded`.
+   */
+  public async reloadTrack(
+    track: Track,
+    startTime?: number,
+    keepPaused = false,
+  ): Promise<void> {
+    if (this.reloadInProgress) return;
+    const epoch = this.session.epoch;
+    this.pauseIntent = keepPaused;
+    this.failureSurfacedForAttempt = false;
+    const seq = ++this.loadRequestSeq;
+    try {
+      if (!(await this.session.ensureStarted(epoch))) return;
+      if (this.loadRequestStale(epoch, seq)) return;
+      this.loadRestarts = 0;
+      await this.loadTrack(track, startTime, epoch, seq);
+    } catch (e: unknown) {
+      if (this.loadRequestStale(epoch, seq)) return;
+      this.playbackFailure("reload-track-failed", e, track.id);
+    }
+  }
+
   public async playTrack(track: Track, startTime?: number): Promise<void> {
     // The reload flow owns the engine until the page goes away: a late click
     // must not load a track into an engine that is being shut down.

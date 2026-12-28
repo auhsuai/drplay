@@ -78,6 +78,15 @@ export class AudioController {
     await this.engine.playTrack(track, startTime);
   }
 
+  /** Forced same-track reload (new `streamUrl`), optionally pinned paused. */
+  public async reloadTrack(
+    track: Track,
+    startTime?: number,
+    keepPaused = false,
+  ): Promise<void> {
+    await this.engine.reloadTrack(track, startTime, keepPaused);
+  }
+
   public pause(): void {
     this.engine.pause();
   }

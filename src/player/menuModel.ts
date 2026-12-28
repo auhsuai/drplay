@@ -25,4 +25,9 @@ export {
   queueMenuSlice,
   type MenuSection,
 } from "./menuModel/builders";
+export {
+  buildHhpandaMenuSnapshot,
+  type HhpandaMenuSnapshot,
+} from "./menuModel/builders/hhpandaSubmenu";
+export { hhpandaMenuQualityForPlayback } from "../utils/hhpandaPlaybackSwitch";
 export { runMenuEntry } from "./menuModel/dispatch";

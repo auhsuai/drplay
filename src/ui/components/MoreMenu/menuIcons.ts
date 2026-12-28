@@ -73,6 +73,9 @@ const ICONS_BY_ID: Readonly<Record<string, LucideIcon>> = {
   // it to `ctx.enterPip`. Without this entry the row falls through to the
   // default glyph, which is why it used to render as an empty circle.
   [MENU_IDS.pip]: PictureInPicture2,
+  [MENU_IDS.hhpandaSource]: MonitorPlay,
+  [MENU_IDS.hhpandaAudio]: AudioLines,
+  [MENU_IDS.hhpandaQuality]: Gauge,
   PLAYER_PLAY_PAUSE: Play,
   PLAYER_STOP: Square,
   PLAYER_NEXT: SkipForward,

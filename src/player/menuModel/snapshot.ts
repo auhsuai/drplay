@@ -25,6 +25,13 @@ import {
 import { describeError } from "../../lib/mpvProtocol";
 import { captureError } from "../../utils/errorLog";
 import { usePlayerStore } from "../../store/playerStore";
+import { isHhpandaGateEnabled } from "../../utils/hhpandaGate";
+import { getCurrentHhpandaPlayback } from "../../utils/hhpandaPlayback";
+import { isHhpandaSwitchBusy } from "../../utils/hhpandaPlaybackSwitch";
+import {
+  buildHhpandaMenuSnapshot,
+  type HhpandaMenuSnapshot,
+} from "./builders/hhpandaSubmenu";
 import type { PlayMode, Track } from "../../types";
 
 const LOGGER_SOURCE = "menuModel";
@@ -66,6 +73,8 @@ export interface VideoMenuSnapshot {
   playMode: PlayMode;
   videoWidth: number | null;
   videoHeight: number | null;
+  /** HHPanda source/quality state; null for Drive/Telegram or gate OFF. */
+  hhpanda: HhpandaMenuSnapshot | null;
 }
 
 /**
@@ -176,5 +185,11 @@ export async function takeVideoMenuSnapshot(
     playMode: state.playMode,
     videoWidth: knownDimension(dimensions.width),
     videoHeight: knownDimension(dimensions.height),
+    hhpanda: buildHhpandaMenuSnapshot({
+      track: state.currentTrack,
+      gateEnabled: isHhpandaGateEnabled(),
+      playback: getCurrentHhpandaPlayback(),
+      busy: isHhpandaSwitchBusy(),
+    }),
   };
 }

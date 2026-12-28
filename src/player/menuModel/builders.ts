@@ -4,6 +4,7 @@ import type { Track } from "../../types";
 import { PLAYER_COMMAND_IDS } from "../commands";
 import { audioSubmenuChildren } from "./builders/audioSubmenu";
 import { SEPARATOR_ENTRY } from "./builders/constants";
+import { hhpandaSubmenuEntry } from "./builders/hhpandaSubmenu";
 import { playbackSubmenuChildren } from "./builders/playbackSubmenu";
 import { playlistSubmenuChildren } from "./builders/playlistSubmenu";
 import { subtitleSubmenuChildren } from "./builders/subtitleSubmenu";
@@ -34,7 +35,8 @@ export function buildContextMenuModel(
   s: VideoMenuSnapshot,
 ): NativeMenuEntry[] {
   switch (section) {
-    case "full":
+    case "full": {
+      const hhpanda = hhpandaSubmenuEntry(s);
       return [
         playPauseEntry(s),
         commandEntry(PLAYER_COMMAND_IDS.PLAYER_STOP),
@@ -62,6 +64,7 @@ export function buildContextMenuModel(
           label: i18next.t("player.menu.subtitle"),
           children: subtitleSubmenuChildren(s),
         }),
+        ...(hhpanda !== null ? [hhpanda] : []),
         menuItem({
           id: MENU_IDS.fullPlayback,
           label: i18next.t("player.menu.playback"),
@@ -75,6 +78,7 @@ export function buildContextMenuModel(
         SEPARATOR_ENTRY,
         commandEntry(PLAYER_COMMAND_IDS.PLAYER_MEDIA_INFO),
       ];
+    }
     case "audio":
       return audioSubmenuChildren(s);
     case "video":
