@@ -1,6 +1,7 @@
 import type { StpEpisodeRow, StpShowRow } from "../db/db";
 import type { DriveItem } from "../types";
 import { sortHhpandaEpisodeRows } from "./hhpandaMapping";
+import { stpCoverUrl } from "./sieutamphimCovers";
 import {
   STP_CAPABILITIES,
   STP_ROOT_ID,
@@ -66,6 +67,8 @@ export function groupStpEpisodeRows(
 }
 
 export function stpShowToDriveItem(row: StpShowRow): DriveItem {
+  const coverUrl =
+    row.coverPath !== undefined ? stpCoverUrl(row.coverPath) : null;
   return {
     id: stpShowFolderId(row.slug),
     title: row.title,
@@ -73,6 +76,7 @@ export function stpShowToDriveItem(row: StpShowRow): DriveItem {
     sourceKind: "sieutamphim",
     parentId: STP_ROOT_ID,
     ...(row.lastmod !== undefined ? { modifiedTime: row.lastmod } : {}),
+    ...(coverUrl !== null ? { coverUrl } : {}),
     capabilities: { ...STP_CAPABILITIES },
   };
 }

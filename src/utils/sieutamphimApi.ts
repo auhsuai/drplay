@@ -4,10 +4,14 @@ import { isHhpandaGateEnabled } from "./hhpandaGate";
 
 export const STP_GET_BASE_URL_COMMAND = "sieutamphim_get_base_url";
 export const STP_LIST_SHOWS_COMMAND = "sieutamphim_list_shows";
+export const STP_SEARCH_SHOWS_COMMAND = "sieutamphim_search_shows";
 export const STP_FETCH_SHOW_COMMAND = "sieutamphim_fetch_show";
+export const STP_CACHE_COVER_COMMAND = "sieutamphim_cache_cover";
 export const STP_GET_BASE_URL_TIMEOUT_MS = 65_000;
 export const STP_LIST_SHOWS_TIMEOUT_MS = 65_000;
+export const STP_SEARCH_SHOWS_TIMEOUT_MS = 65_000;
 export const STP_FETCH_SHOW_TIMEOUT_MS = 45_000;
+export const STP_CACHE_COVER_TIMEOUT_MS = 30_000;
 
 const LOG_SOURCE = "sieutamphim";
 const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
@@ -19,6 +23,8 @@ export type StpShowSummary = {
   url?: string | undefined;
   poster?: string | undefined;
   lastmod?: string | undefined;
+  /** Local permanent cover path from sieutamphim_cache_cover (client-side only). */
+  coverPath?: string | undefined;
 };
 
 export type StpEpisode = {
@@ -194,7 +200,12 @@ async function invokeWithTimeout<T>(
 }
 
 async function runCommand<T>(
-  label: "get-base-url" | "list-shows" | "fetch-show",
+  label:
+    | "get-base-url"
+    | "list-shows"
+    | "search-shows"
+    | "fetch-show"
+    | "cache-cover",
   command: string,
   args: Record<string, unknown>,
   timeoutMs: number,
@@ -254,5 +265,32 @@ export function sieutamphimFetchShow(
     { slugOrUrl, baseOverride: baseOverride ?? null },
     STP_FETCH_SHOW_TIMEOUT_MS,
     normalizeDetail,
+  );
+}
+
+export function sieutamphimSearchShows(
+  query: string,
+): Promise<StpShowSummary[]> {
+  const trimmed = query.trim();
+  if (trimmed === "") return Promise.resolve([]);
+  return runCommand(
+    "search-shows",
+    STP_SEARCH_SHOWS_COMMAND,
+    { query: trimmed, baseOverride: null },
+    STP_SEARCH_SHOWS_TIMEOUT_MS,
+    normalizeList,
+  );
+}
+
+export function sieutamphimCacheCover(
+  slug: string,
+  poster: string,
+): Promise<string> {
+  return runCommand(
+    "cache-cover",
+    STP_CACHE_COVER_COMMAND,
+    { slug, poster, baseOverride: null },
+    STP_CACHE_COVER_TIMEOUT_MS,
+    (raw) => nonEmptyString(raw) ?? null,
   );
 }

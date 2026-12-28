@@ -1336,7 +1336,6 @@ pub(crate) fn resolve_embed_url(base: &str, decoded: &str) -> Result<String, Stp
 // Live search JSON
 // ---------------------------------------------------------------------------
 
-#[allow(dead_code)] // consumed by the S5 search slice
 pub(crate) fn parse_live_search(json: &str) -> Result<Vec<StpSearchResult>, StpError> {
     let value: Value = serde_json::from_str(json)
         .map_err(|error| StpError::new(ErrorCode::ParseFailed, "search", error.to_string()))?;
@@ -1388,6 +1387,51 @@ pub(crate) fn parse_live_search(json: &str) -> Result<Vec<StpSearchResult>, StpE
             slug,
             title: title.to_string(),
             thumb,
+        });
+    }
+    Ok(out)
+}
+
+/// Parses the WP REST fallback `/wp-json/wp/v2/search` array. Only show paths
+/// (`/xem-phim/<slug>/`) survive; titles are HTML-unescaped and hosts dropped.
+pub(crate) fn parse_wp_rest_search(json: &str) -> Result<Vec<StpShowSummary>, StpError> {
+    let value: Value = serde_json::from_str(json)
+        .map_err(|error| StpError::new(ErrorCode::ParseFailed, "search", error.to_string()))?;
+    let items = value.as_array().ok_or_else(|| {
+        StpError::new(
+            ErrorCode::ParseFailed,
+            "search",
+            "wp search response is not an array",
+        )
+    })?;
+    let mut out = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for item in items {
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .map(html_unescape)
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty());
+        let Some(title) = title else {
+            continue;
+        };
+        let raw_url = item.get("url").and_then(Value::as_str).unwrap_or("").trim();
+        let Some(path) = strip_host_to_path(raw_url) else {
+            continue;
+        };
+        let Ok(slug) = slug_from_show_path(&path) else {
+            continue;
+        };
+        if !seen.insert(slug.clone()) {
+            continue;
+        }
+        out.push(StpShowSummary {
+            url: format!("/xem-phim/{slug}/"),
+            slug,
+            title,
+            poster: None,
+            lastmod: None,
         });
     }
     Ok(out)

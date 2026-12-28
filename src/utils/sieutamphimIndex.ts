@@ -142,6 +142,70 @@ export async function clearStpEpisodes(
   }
 }
 
+/**
+ * Best-effort cache upsert for a show picked from search. Writes only the show
+ * row (no sync marker, no episodes) so opening the show folder still triggers
+ * sieutamphim_fetch_show to fill its episodes. Preserves an existing coverPath.
+ */
+export async function upsertStpShowSummary(
+  accountId: string,
+  summary: StpShowSummary,
+): Promise<void> {
+  const now = Date.now();
+  try {
+    await db.transaction("rw", db.stpShows, async () => {
+      const existing = await db.stpShows.get([accountId, summary.slug]);
+      const url = existing?.url ?? summary.url;
+      const poster = existing?.poster ?? summary.poster;
+      const lastmod = existing?.lastmod ?? summary.lastmod;
+      const coverPath = existing?.coverPath ?? summary.coverPath;
+      const showRow: StpShowRow = {
+        accountId,
+        slug: summary.slug,
+        title: summary.title,
+        ...(url !== undefined ? { url } : {}),
+        ...(poster !== undefined ? { poster } : {}),
+        ...(lastmod !== undefined ? { lastmod } : {}),
+        ...(coverPath !== undefined ? { coverPath } : {}),
+        updatedAt: now,
+      };
+      await db.stpShows.put(showRow);
+    });
+  } catch (err: unknown) {
+    logFailure("upsert-show-failed", err);
+    throw toError(err);
+  }
+}
+
+/**
+ * Persists the permanent local cover path on an existing show row. Never
+ * deletes files or rows; a missing row is a no-op (the file on disk is still
+ * reused by the Rust command the next time the show appears in search/list).
+ */
+export async function updateStpShowCoverPath(
+  accountId: string,
+  slug: string,
+  coverPath: string,
+): Promise<void> {
+  const trimmed = coverPath.trim();
+  if (trimmed === "") return;
+  try {
+    await db.transaction("rw", db.stpShows, async () => {
+      const existing = await db.stpShows.get([accountId, slug]);
+      if (existing === undefined) return;
+      if (existing.coverPath === trimmed) return;
+      await db.stpShows.put({
+        ...existing,
+        coverPath: trimmed,
+        updatedAt: Date.now(),
+      });
+    });
+  } catch (err: unknown) {
+    logFailure("update-cover-path-failed", err);
+    throw toError(err);
+  }
+}
+
 export async function saveStpShow(
   accountId: string,
   detail: StpShowDetail,

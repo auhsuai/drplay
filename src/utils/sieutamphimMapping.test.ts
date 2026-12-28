@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StpEpisodeRow, StpShowRow } from "../db/db";
 import { classifyMediaKind } from "./mediaKind";
+import { stpCoverUrl } from "./sieutamphimCovers";
 import {
   groupStpEpisodeRows,
   stpEpisodeToDriveItem,
@@ -109,5 +110,24 @@ describe("sieutamphimMapping", () => {
     expect(display.title).toBe("Tập 3");
     expect(display.originalName).toBe("Tập 3.mp4");
     expect(display.label).toBeUndefined();
+  });
+
+  it("attaches the local cover URL when the show row has a coverPath", () => {
+    const row: StpShowRow = {
+      accountId: ACCOUNT,
+      slug: "show-a",
+      title: "Show A",
+      url: "/xem-phim/show-a/",
+      poster: "/posters/a.webp",
+      coverPath: "C:\\data\\stp-covers\\show-a.webp",
+      updatedAt: 1,
+    };
+    expect(stpShowToDriveItem(row).coverUrl).toBe(
+      stpCoverUrl("C:\\data\\stp-covers\\show-a.webp"),
+    );
+    expect(stpShowToDriveItem(row).isFolder).toBe(true);
+    expect(
+      stpShowToDriveItem({ ...row, coverPath: "   " }).coverUrl,
+    ).toBeUndefined();
   });
 });

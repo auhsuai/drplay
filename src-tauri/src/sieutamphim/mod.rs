@@ -6,6 +6,7 @@
 
 mod base_url;
 mod client;
+mod cover;
 pub(crate) mod crypto;
 mod error;
 mod parse;
@@ -15,8 +16,10 @@ mod types;
 #[cfg(test)]
 mod tests;
 
-pub use types::{StpEpisode, StpResolveResult, StpSearchResult, StpShowDetail, StpShowSummary};
 pub(crate) use client::USER_AGENT;
+pub use cover::init_stp_covers_root;
+pub(crate) use cover::read_stp_cover;
+pub use types::{StpEpisode, StpResolveResult, StpSearchResult, StpShowDetail, StpShowSummary};
 
 use crate::sieutamphim::error::StpError;
 
@@ -74,6 +77,38 @@ pub async fn sieutamphim_list_shows(
     resolve::list_shows(base_override.as_deref())
         .await
         .map_err(|error| command_error("list_shows", context, &error))
+}
+
+#[tauri::command]
+pub async fn sieutamphim_search_shows(
+    query: String,
+    base_override: Option<String>,
+) -> Result<Vec<StpShowSummary>, String> {
+    let context = format!(
+        "query={:?} {}",
+        short_context(&query),
+        override_context(base_override.as_deref())
+    );
+    resolve::search_shows(&query, base_override.as_deref())
+        .await
+        .map_err(|error| command_error("search_shows", &context, &error))
+}
+
+#[tauri::command]
+pub async fn sieutamphim_cache_cover(
+    app: tauri::AppHandle,
+    slug: String,
+    poster: String,
+    base_override: Option<String>,
+) -> Result<String, String> {
+    let context = format!(
+        "slug={:?} {}",
+        short_context(&slug),
+        override_context(base_override.as_deref())
+    );
+    cover::cache_cover_command(&app, &slug, &poster, base_override.as_deref())
+        .await
+        .map_err(|error| command_error("cache_cover", &context, &error))
 }
 
 #[tauri::command]

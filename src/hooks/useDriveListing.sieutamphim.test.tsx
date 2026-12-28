@@ -17,6 +17,8 @@ import {
   stpShowFolderId,
 } from "../utils/sieutamphimRoot";
 import { classifyMediaKind } from "../utils/mediaKind";
+import { stpCoverUrl } from "../utils/sieutamphimCovers";
+import { getStpShow } from "../utils/sieutamphimIndex";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../utils/errorLog", () => ({ captureError: vi.fn() }));
@@ -260,5 +262,113 @@ describe("useDriveListing sieutamphim virtual root", () => {
     expect(showView.result.current.items).toEqual([]);
     expect(mockedInvoke).not.toHaveBeenCalled();
     showView.unmount();
+  });
+
+  it("shows local covers from coverPath and downloads missing covers on the root listing", async () => {
+    act(() => {
+      setHhpandaGateEnabled(true);
+      useDriveStore.setState({
+        rootFolders: [
+          { id: "root-A", name: "Root A" },
+          buildStpRootFolder(),
+        ],
+      });
+    });
+    const cachedPath = "C:\\data\\stp-covers\\da-co.webp";
+    const freshPath = "C:\\data\\stp-covers\\can-tai.webp";
+    await db.stpShows.bulkPut([
+      showRow("da-co", {
+        title: "Da Co",
+        poster: "/wp-content/themes/sieutamphim/assets/posters/da-co.webp",
+        coverPath: cachedPath,
+      }),
+      showRow("can-tai", {
+        title: "Can Tai",
+        poster: "/wp-content/themes/sieutamphim/assets/posters/can-tai.webp",
+      }),
+      showRow("khong-anh", { title: "Khong Anh" }),
+    ]);
+    await db.stpSync.put({
+      accountId: ACCOUNT,
+      scope: "shows",
+      lastSyncedAt: 1,
+      cursor: null,
+      updatedAt: 1,
+    });
+    mockedInvoke.mockResolvedValue(freshPath);
+
+    const view = renderListing(STP_ROOT_ID);
+    await waitFor(() => {
+      expect(view.result.current.isListingPending).toBe(false);
+    });
+    await waitFor(() => {
+      const items = view.result.current.items;
+      expect(
+        items.find((item) => item.id === stpShowFolderId("da-co"))
+          ?.coverUrl,
+      ).toBe(stpCoverUrl(cachedPath));
+      expect(
+        items.find((item) => item.id === stpShowFolderId("can-tai"))
+          ?.coverUrl,
+      ).toBe(stpCoverUrl(freshPath));
+    });
+    expect(
+      view.result.current.items.find(
+        (item) => item.id === stpShowFolderId("khong-anh"),
+      )?.coverUrl,
+    ).toBeUndefined();
+    expect(mockedInvoke).toHaveBeenCalledWith("sieutamphim_cache_cover", {
+      slug: "can-tai",
+      poster: "/wp-content/themes/sieutamphim/assets/posters/can-tai.webp",
+      baseOverride: null,
+    });
+    expect(
+      mockedInvoke.mock.calls.filter(
+        (call) =>
+          (call[1] as { slug?: string } | undefined)?.slug === "da-co",
+      ),
+    ).toHaveLength(0);
+    expect((await getStpShow(ACCOUNT, "can-tai"))?.coverPath).toBe(freshPath);
+    view.unmount();
+  });
+
+  it("downloads a missing show cover while inside an STP show folder and never touches it when gate is off", async () => {
+    const freshPath = "C:\\data\\stp-covers\\show-a.webp";
+    await db.stpShows.put(
+      showRow("show-a", {
+        title: "Show A",
+        poster: "/wp-content/themes/sieutamphim/assets/posters/show-a.webp",
+      }),
+    );
+    await db.stpEpisodes.put(episodeRow("1"));
+    await db.stpSync.put({
+      accountId: ACCOUNT,
+      scope: "show:show-a",
+      lastSyncedAt: 1,
+      cursor: null,
+      updatedAt: 1,
+    });
+    mockedInvoke.mockResolvedValue(freshPath);
+
+    const gatedOff = renderListing(stpShowFolderId("show-a"));
+    await waitFor(() => {
+      expect(gatedOff.result.current.isListingPending).toBe(false);
+    });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    gatedOff.unmount();
+
+    act(() => {
+      setHhpandaGateEnabled(true);
+    });
+    const view = renderListing(stpShowFolderId("show-a"));
+    await waitFor(async () => {
+      expect((await getStpShow(ACCOUNT, "show-a"))?.coverPath).toBe(freshPath);
+    });
+    expect(mockedInvoke).toHaveBeenCalledWith("sieutamphim_cache_cover", {
+      slug: "show-a",
+      poster: "/wp-content/themes/sieutamphim/assets/posters/show-a.webp",
+      baseOverride: null,
+    });
+    view.unmount();
   });
 });

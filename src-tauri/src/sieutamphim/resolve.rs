@@ -16,6 +16,9 @@ use super::parse::{self, AbyssSource, MediaInfo};
 use super::types::{StpEpisode, StpResolveResult, StpShowDetail, StpShowSummary};
 
 const SITEMAP_PATH: &str = "/sitemap-movies.xml";
+const LIVE_SEARCH_PATH: &str = "/wp-admin/admin-ajax.php";
+const WP_REST_SEARCH_PATH: &str = "/wp-json/wp/v2/search";
+const SEARCH_ACCEPT: &str = "application/json, text/plain, */*";
 const HTML_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 const SITEMAP_ACCEPT: &str = "application/xml,text/xml,*/*;q=0.9";
 const ABYSS_CDN_BASE: &str = "https://abysscdn.com/";
@@ -56,6 +59,21 @@ pub async fn list_shows(base_override: Option<&str>) -> Result<Vec<StpShowSummar
         &transport,
         RetryPolicy::PRODUCTION,
         base_url::default_cache(),
+        base_override,
+    )
+    .await
+}
+
+pub async fn search_shows(
+    query: &str,
+    base_override: Option<&str>,
+) -> Result<Vec<StpShowSummary>, StpError> {
+    let transport = ReqwestTransport::new()?;
+    search_shows_with(
+        &transport,
+        RetryPolicy::PRODUCTION,
+        base_url::default_cache(),
+        query,
         base_override,
     )
     .await
@@ -794,6 +812,139 @@ pub(crate) async fn list_shows_with<T: StpTransport>(
                 }
             }
             Err(first_error)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Search (AJAX live search + WP REST fallback)
+// ---------------------------------------------------------------------------
+
+fn search_error(detail: impl Into<String>) -> StpError {
+    StpError::new(ErrorCode::SearchFailed, "search", detail)
+}
+
+fn search_request(url: String, base: &str) -> HttpRequest {
+    HttpRequest::get(url)
+        .header("Accept", SEARCH_ACCEPT)
+        .header("Accept-Language", "vi-VN,vi;q=0.9,en;q=0.8")
+        .header("Referer", format!("{base}/"))
+}
+
+async fn fetch_live_search<T: StpTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+    base: &str,
+    query: &str,
+) -> Result<Vec<StpShowSummary>, StpError> {
+    let encoded = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("action", "stp_live_search")
+        .append_pair("keyword", query)
+        .finish();
+    let url = format!("{base}{LIVE_SEARCH_PATH}?{encoded}");
+    let request = search_request(url, base).header("X-Requested-With", "XMLHttpRequest");
+    let response = send_with_retry(transport, &request, retry)
+        .await
+        .map_err(|error| {
+            search_error(format!(
+                "live search GET {} failed: {error}",
+                client::short_url(&request.url)
+            ))
+        })?;
+    if !response.is_success() {
+        return Err(search_error(format!(
+            "live search GET {} returned HTTP {}",
+            client::short_url(&request.url),
+            response.status
+        )));
+    }
+    let results = parse::parse_live_search(&response.body_text())
+        .map_err(|error| search_error(format!("live search parse failed: {}", error.detail)))?;
+    Ok(results
+        .into_iter()
+        .map(|item| StpShowSummary {
+            slug: item.slug,
+            title: item.title,
+            url: item.url,
+            poster: item.thumb,
+            lastmod: None,
+        })
+        .collect())
+}
+
+async fn fetch_wp_rest_search<T: StpTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+    base: &str,
+    query: &str,
+) -> Result<Vec<StpShowSummary>, StpError> {
+    let encoded = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("search", query)
+        .finish();
+    let url = format!("{base}{WP_REST_SEARCH_PATH}?{encoded}");
+    let request = search_request(url, base);
+    let response = send_with_retry(transport, &request, retry)
+        .await
+        .map_err(|error| {
+            search_error(format!(
+                "wp search GET {} failed: {error}",
+                client::short_url(&request.url)
+            ))
+        })?;
+    if !response.is_success() {
+        return Err(search_error(format!(
+            "wp search GET {} returned HTTP {}",
+            client::short_url(&request.url),
+            response.status
+        )));
+    }
+    parse::parse_wp_rest_search(&response.body_text())
+        .map_err(|error| search_error(format!("wp search parse failed: {}", error.detail)))
+}
+
+/// Offline entry point for tests: blank queries never touch the network.
+pub(crate) async fn search_shows_with<T: StpTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+    cache: &BaseUrlCache,
+    query: &str,
+    base_override: Option<&str>,
+) -> Result<Vec<StpShowSummary>, StpError> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let base = base_url::resolve_base_url_with(transport, retry, base_override, cache).await?;
+    let primary = fetch_live_search(transport, retry, &base, trimmed).await;
+    match primary {
+        Ok(items) if !items.is_empty() => return Ok(items),
+        Ok(_) => {
+            log::info!("[sieutamphim] live search returned no results; trying wp-json fallback");
+            match fetch_wp_rest_search(transport, retry, &base, trimmed).await {
+                Ok(items) => Ok(items),
+                // The primary endpoint answered cleanly with zero hits; a
+                // fallback failure must not turn "no results" into an error.
+                Err(error) => {
+                    log::warn!(
+                        "[sieutamphim] wp search fallback failed after empty live search: {error}"
+                    );
+                    Ok(Vec::new())
+                }
+            }
+        }
+        Err(primary_error) => {
+            log::warn!(
+                "[sieutamphim] live search failed ({}); trying wp-json fallback",
+                primary_error
+            );
+            fetch_wp_rest_search(transport, retry, &base, trimmed)
+                .await
+                .map_err(|fallback_error| {
+                    search_error(format!(
+                        "live search failed: {}; wp search failed: {}",
+                        primary_error.detail, fallback_error.detail
+                    ))
+                })
         }
     }
 }

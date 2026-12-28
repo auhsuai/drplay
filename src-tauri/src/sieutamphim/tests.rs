@@ -1580,8 +1580,755 @@ async fn get_base_url_with_uses_override_and_normalizes() {
 }
 
 // ---------------------------------------------------------------------------
+// S5a: search (AJAX live search + WP REST fallback) tests
+// ---------------------------------------------------------------------------
+
+use super::cover::{
+    cache_cover_in, read_cover_from_root, CoverFetchResponse, CoverFetcher, CoverReadError,
+    ReqwestCoverFetcher, MAX_COVER_BYTES,
+};
+
+fn resp_json(body: impl Into<Vec<u8>>) -> Result<HttpResponse, TransportError> {
+    resp_with_headers(
+        200,
+        body,
+        vec![("content-type", "application/json; charset=UTF-8")],
+    )
+}
+
+fn query_value(url: &str, key: &str) -> Option<String> {
+    url::Url::parse(url).ok().and_then(|parsed| {
+        parsed
+            .query_pairs()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.into_owned())
+    })
+}
+
+#[test]
+fn parse_wp_rest_search_unescapes_filters_and_dedupes() {
+    let json = r#"[
+        {"id":1,"title":"Th&#225;m T&#7917; L&#7915;ng Danh Conan","url":"https://www.sieutamphim.tech/xem-phim/conan/","type":"post","subtype":"xem-phim"},
+        {"id":2,"title":"Duplicate Conan","url":"https://www.sieutamphim.tech/xem-phim/conan/","type":"post","subtype":"xem-phim"},
+        {"id":3,"title":"Series","url":"https://www.sieutamphim.tech/series-phim/other/","type":"post","subtype":"xem-phim"},
+        {"id":4,"title":"","url":"https://www.sieutamphim.tech/xem-phim/empty/","type":"post","subtype":"xem-phim"},
+        {"id":5,"title":"No URL"},
+        {"id":6,"title":"Relative","url":"/xem-phim/relative-show/","type":"post","subtype":"xem-phim"}
+    ]"#;
+    let items = parse::parse_wp_rest_search(json).expect("wp search parsed");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].slug, "conan");
+    assert_eq!(items[0].title, "Thám Tử Lừng Danh Conan");
+    assert_eq!(items[0].url, "/xem-phim/conan/");
+    assert_eq!(items[0].poster, None);
+    assert_eq!(items[0].lastmod, None);
+    assert_eq!(items[1].slug, "relative-show");
+    assert_eq!(items[1].title, "Relative");
+    assert_eq!(items[1].url, "/xem-phim/relative-show/");
+
+    let error = parse::parse_wp_rest_search(r#"{"code":"rest_no_route"}"#)
+        .expect_err("object is not a search result list");
+    assert_eq!(error.code, ErrorCode::ParseFailed);
+    let error = parse::parse_wp_rest_search("not json").expect_err("invalid json");
+    assert_eq!(error.code, ErrorCode::ParseFailed);
+}
+
+#[tokio::test]
+async fn search_shows_with_live_ajax_maps_fixture_and_sends_expected_headers() {
+    let transport = RoutingTransport::new(move |req| {
+        if req
+            .url
+            .starts_with(&format!("{TEST_BASE}/wp-admin/admin-ajax.php?"))
+        {
+            return resp_json(SEARCH_JSON.as_bytes().to_vec());
+        }
+        resp(599, "unexpected")
+    });
+    let cache = BaseUrlCache::new();
+    let shows = resolve::search_shows_with(
+        &transport,
+        TEST_NO_DELAY,
+        &cache,
+        "  conan  ",
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("live search parsed");
+    assert_eq!(shows.len(), 12);
+    assert_eq!(shows[0].slug, "tham-tu-lung-danh-conan-vietsub-phu-de");
+    assert_eq!(shows[0].title, "Thám Tử Lừng Danh Conan [VietSub] Phụ Đề");
+    assert_eq!(
+        shows[0].url,
+        "/xem-phim/tham-tu-lung-danh-conan-vietsub-phu-de/"
+    );
+    assert_eq!(
+        shows[0].poster.as_deref(),
+        Some(
+            "/wp-content/themes/sieutamphim/assets/posters/tham-tu-lung-danh-conan-vietsub-phu-de.webp?v=1794417039"
+        )
+    );
+    assert_eq!(shows[0].lastmod, None);
+    assert!(shows.iter().all(|show| show.url.starts_with("/xem-phim/")
+        && show
+            .poster
+            .as_deref()
+            .map(|poster| poster.starts_with("/wp-content/"))
+            .unwrap_or(true)));
+
+    let requests = transport.requests.lock().expect("requests lock").clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        query_value(&requests[0].url, "action").as_deref(),
+        Some("stp_live_search")
+    );
+    assert_eq!(
+        query_value(&requests[0].url, "keyword").as_deref(),
+        Some("conan")
+    );
+    assert_eq!(
+        requests[0]
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("referer"))
+            .map(|(_, value)| value.as_str()),
+        Some("https://www.sieutamphim.tech/")
+    );
+    assert_eq!(
+        requests[0]
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("x-requested-with"))
+            .map(|(_, value)| value.as_str()),
+        Some("XMLHttpRequest")
+    );
+}
+
+#[tokio::test]
+async fn search_shows_encodes_keyword_and_returns_empty_for_blank_query_without_network() {
+    let transport = ScriptedTransport::new(Vec::new());
+    let cache = BaseUrlCache::new();
+    for blank in ["", "   ", "\t\n"] {
+        let items = resolve::search_shows_with(&transport, TEST_NO_DELAY, &cache, blank, None)
+            .await
+            .expect("blank query is empty");
+        assert!(items.is_empty());
+    }
+    assert!(transport.requests().is_empty());
+
+    let transport = RoutingTransport::new(move |req| {
+        if req.url.contains("admin-ajax.php") {
+            return resp_json(br#"{"success":true,"data":{"results":[]}}"#.to_vec());
+        }
+        if req.url.contains("/wp-json/wp/v2/search") {
+            return resp_json(b"[]".to_vec());
+        }
+        resp(404, "unexpected")
+    });
+    let cache = BaseUrlCache::new();
+    let items = resolve::search_shows_with(
+        &transport,
+        TEST_NO_DELAY,
+        &cache,
+        "  tiên hiệp  ",
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("empty results are ok");
+    assert!(items.is_empty());
+    let urls = transport.urls();
+    assert_eq!(urls.len(), 2);
+    assert_eq!(
+        query_value(&urls[0], "keyword").as_deref(),
+        Some("tiên hiệp"),
+        "url={}",
+        urls[0]
+    );
+    assert_eq!(
+        query_value(&urls[1], "search").as_deref(),
+        Some("tiên hiệp"),
+        "url={}",
+        urls[1]
+    );
+}
+
+#[tokio::test]
+async fn search_shows_falls_back_to_wp_rest_when_ajax_fails_or_is_empty() {
+    let wp_json = br#"[
+        {"id":1,"title":"Th&#225;m T&#7915; Conan","url":"https://www.sieutamphim.tech/xem-phim/conan/","type":"post","subtype":"xem-phim"}
+    ]"#;
+    let cases: Vec<(&str, Vec<Result<HttpResponse, TransportError>>)> = vec![
+        (
+            "ajax 404",
+            vec![resp(404, "missing"), resp_json(wp_json.to_vec())],
+        ),
+        (
+            "ajax malformed json",
+            vec![resp_json(b"not json".to_vec()), resp_json(wp_json.to_vec())],
+        ),
+        (
+            "ajax empty results",
+            vec![
+                resp_json(br#"{"success":true,"data":{"results":[]}}"#.to_vec()),
+                resp_json(wp_json.to_vec()),
+            ],
+        ),
+    ];
+    for (label, plan) in cases {
+        let transport = ScriptedTransport::new(plan);
+        let cache = BaseUrlCache::new();
+        let shows =
+            resolve::search_shows_with(&transport, TEST_NO_DELAY, &cache, "conan", Some(TEST_BASE))
+                .await
+                .expect(label);
+        assert_eq!(shows.len(), 1, "{label}");
+        assert_eq!(shows[0].slug, "conan", "{label}");
+        assert_eq!(shows[0].title, "Thám Từ Conan", "{label}");
+        assert_eq!(shows[0].url, "/xem-phim/conan/", "{label}");
+        assert_eq!(shows[0].poster, None, "{label}");
+        let urls = transport.urls();
+        assert_eq!(urls.len(), 2, "{label}");
+        assert!(
+            urls[1].starts_with(&format!("{TEST_BASE}/wp-json/wp/v2/search?")),
+            "{label}: {}",
+            urls[1]
+        );
+        assert_eq!(query_value(&urls[1], "search").as_deref(), Some("conan"));
+    }
+
+    // AJAX succeeds empty and the fallback also answers empty: no error.
+    let transport = RoutingTransport::new(move |req| {
+        if req.url.contains("admin-ajax.php") {
+            return resp_json(br#"{"success":true,"data":{"results":[]}}"#.to_vec());
+        }
+        resp_json(b"[]".to_vec())
+    });
+    let shows = resolve::search_shows_with(
+        &transport,
+        TEST_NO_DELAY,
+        &BaseUrlCache::new(),
+        "zzzz",
+        Some(TEST_BASE),
+    )
+    .await
+    .expect("both empty is ok");
+    assert!(shows.is_empty());
+}
+
+#[tokio::test]
+async fn search_shows_errors_with_context_when_both_endpoints_fail() {
+    let transport = ScriptedTransport::new(vec![resp(404, "no ajax"), resp(400, "bad wp search")]);
+    let error = resolve::search_shows_with(
+        &transport,
+        TEST_NO_DELAY,
+        &BaseUrlCache::new(),
+        "conan",
+        Some(TEST_BASE),
+    )
+    .await
+    .expect_err("both failed");
+    assert_eq!(error.code, ErrorCode::SearchFailed);
+    let message = error.to_string();
+    assert!(message.contains("search_failed"), "message={message}");
+    assert!(message.contains("live search"), "message={message}");
+    assert!(message.contains("wp search"), "message={message}");
+    // 404 and 400 are permanent: each endpoint is tried once.
+    assert_eq!(transport.urls().len(), 2);
+
+    // 5xx retries are bounded (initial + 2 retries) and still end as an error.
+    let mut plan = vec![resp(503, "busy"), resp(503, "busy"), resp(503, "busy")];
+    plan.push(resp(404, "no wp"));
+    let transport = ScriptedTransport::new(plan);
+    let error = resolve::search_shows_with(
+        &transport,
+        TEST_NO_DELAY,
+        &BaseUrlCache::new(),
+        "conan",
+        Some(TEST_BASE),
+    )
+    .await
+    .expect_err("both failed after retry");
+    assert_eq!(error.code, ErrorCode::SearchFailed);
+    assert_eq!(transport.urls().len(), 4);
+}
+
+// ---------------------------------------------------------------------------
+// S5a: permanent poster cache tests
+// ---------------------------------------------------------------------------
+
+struct ScriptedCoverFetcher {
+    plan: Mutex<VecDeque<Result<CoverFetchResponse, TransportError>>>,
+    urls: Mutex<Vec<String>>,
+}
+
+impl ScriptedCoverFetcher {
+    fn new(plan: Vec<Result<CoverFetchResponse, TransportError>>) -> Self {
+        Self {
+            plan: Mutex::new(plan.into()),
+            urls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn urls(&self) -> Vec<String> {
+        self.urls.lock().expect("urls lock").clone()
+    }
+}
+
+impl CoverFetcher for ScriptedCoverFetcher {
+    fn fetch(
+        &self,
+        url: &str,
+    ) -> Pin<Box<dyn Future<Output = Result<CoverFetchResponse, TransportError>> + Send + '_>> {
+        self.urls.lock().expect("urls lock").push(url.to_string());
+        let next = self
+            .plan
+            .lock()
+            .expect("plan lock")
+            .pop_front()
+            .expect("unexpected cover request: scripted plan is empty");
+        Box::pin(async move { next })
+    }
+}
+
+fn stp_cover_response(
+    status: u16,
+    content_type: Option<&str>,
+    body: Vec<u8>,
+) -> CoverFetchResponse {
+    CoverFetchResponse {
+        status,
+        content_type: content_type.map(str::to_string),
+        content_length: None,
+        content_encoding: None,
+        body,
+    }
+}
+
+fn stp_fake_jpeg() -> Vec<u8> {
+    vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F']
+}
+
+fn stp_fake_png() -> Vec<u8> {
+    vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00]
+}
+
+fn stp_fake_webp() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&[0x24, 0x00, 0x00, 0x00]);
+    bytes.extend_from_slice(b"WEBPVP8 ");
+    bytes
+}
+
+fn temp_stp_cover_root(name: &str) -> std::path::PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "drplay-stp-cover-test-{}-{name}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    root
+}
+
+const STP_POSTER: &str = "/wp-content/themes/sieutamphim/assets/posters/show-a.webp?v=1794417039";
+
+#[tokio::test]
+async fn stp_cover_cache_downloads_once_writes_file_reuses_and_never_deletes() {
+    let root = temp_stp_cover_root("download-reuse");
+    let webp = stp_fake_webp();
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(stp_cover_response(
+        200,
+        Some("image/webp"),
+        webp.clone(),
+    ))]);
+
+    let first = cache_cover_in(&root, &fetcher, "show-a", STP_POSTER, TEST_BASE)
+        .await
+        .expect("first cache downloads");
+    assert_eq!(first, root.join("show-a.webp"));
+    assert_eq!(std::fs::read(&first).expect("written cover"), webp);
+    assert_eq!(fetcher.urls(), vec![format!("{TEST_BASE}{STP_POSTER}")]);
+    let tmp_count = std::fs::read_dir(&root)
+        .expect("root exists")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .count();
+    assert_eq!(tmp_count, 0, "atomic write must not leave a .tmp file");
+
+    let second = cache_cover_in(&root, &fetcher, "show-a", STP_POSTER, TEST_BASE)
+        .await
+        .expect("second call reuses");
+    assert_eq!(second, first);
+    assert_eq!(fetcher.urls().len(), 1, "reuse must not hit the network");
+    assert_eq!(std::fs::read(&second).expect("cover kept"), webp);
+
+    // Any allowed existing extension is reused untouched, even with a URL
+    // whose remote bytes would be different.
+    std::fs::create_dir_all(&root).unwrap();
+    let existing = root.join("da-co.png");
+    std::fs::write(&existing, &stp_fake_png()).unwrap();
+    let no_network = ScriptedCoverFetcher::new(Vec::new());
+    let reused = cache_cover_in(
+        &root,
+        &no_network,
+        "da-co",
+        "https://www.sieutamphim.tech/wp-content/themes/sieutamphim/assets/posters/da-co.webp",
+        TEST_BASE,
+    )
+    .await
+    .expect("existing ext reused");
+    assert_eq!(reused, existing);
+    assert!(no_network.urls().is_empty());
+    assert_eq!(std::fs::read(&existing).unwrap(), stp_fake_png());
+
+    // Caching another show never removes earlier files.
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(stp_cover_response(
+        200,
+        Some("image/webp"),
+        stp_fake_webp(),
+    ))]);
+    let other = cache_cover_in(&root, &fetcher, "show-b", STP_POSTER, TEST_BASE)
+        .await
+        .expect("second show cached");
+    assert_eq!(other, root.join("show-b.webp"));
+    assert!(first.is_file(), "previous cover file must survive");
+    assert!(existing.is_file(), "existing png cover must survive");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn stp_cover_cache_accepts_same_origin_absolute_url_gzip_and_sniffs_images() {
+    let root = temp_stp_cover_root("sniff");
+    let base = "http://127.0.0.1:8080";
+    let jpeg = stp_fake_jpeg();
+    let png = stp_fake_png();
+    let webp = stp_fake_webp();
+    let gz_webp = gzip_bytes(&webp);
+    let mut gzip_response = stp_cover_response(200, Some("image/webp"), gz_webp);
+    gzip_response.content_encoding = Some("gzip".to_string());
+
+    let fetcher = ScriptedCoverFetcher::new(vec![
+        Ok(stp_cover_response(
+            200,
+            Some("image/jpeg; charset=binary"),
+            jpeg.clone(),
+        )),
+        Ok(stp_cover_response(200, Some("image/png"), png.clone())),
+        Ok(gzip_response),
+    ]);
+
+    let jpg = cache_cover_in(
+        &root,
+        &fetcher,
+        "phim-jpg",
+        "http://127.0.0.1:8080/wp-content/themes/sieutamphim/assets/posters/phim-jpg.webp?v=1",
+        base,
+    )
+    .await
+    .expect("absolute same-origin url cached");
+    assert_eq!(jpg, root.join("phim-jpg.jpg"));
+    assert_eq!(std::fs::read(&jpg).unwrap(), jpeg);
+
+    let png_path = cache_cover_in(&root, &fetcher, "phim-png", STP_POSTER, base)
+        .await
+        .expect("png sniffed from content");
+    assert_eq!(png_path, root.join("phim-png.png"));
+    assert_eq!(std::fs::read(&png_path).unwrap(), png);
+
+    let webp_path = cache_cover_in(&root, &fetcher, "phim-webp", STP_POSTER, base)
+        .await
+        .expect("gzipped webp decoded and cached");
+    assert_eq!(webp_path, root.join("phim-webp.webp"));
+    assert_eq!(std::fs::read(&webp_path).unwrap(), webp);
+
+    assert_eq!(
+        fetcher.urls(),
+        vec![
+            format!("{base}/wp-content/themes/sieutamphim/assets/posters/phim-jpg.webp?v=1"),
+            format!("{base}{STP_POSTER}"),
+            format!("{base}{STP_POSTER}"),
+        ]
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn stp_cover_cache_rejects_bad_slug_and_poster_without_network() {
+    let root = temp_stp_cover_root("bad-input");
+    for slug in [
+        "",
+        "../x",
+        "a/b",
+        "a b",
+        "a.b",
+        &"a".repeat(201),
+        "show-a\u{0000}",
+    ] {
+        let fetcher = ScriptedCoverFetcher::new(Vec::new());
+        let error = cache_cover_in(&root, &fetcher, slug, STP_POSTER, TEST_BASE)
+            .await
+            .expect_err("bad slug rejected");
+        assert_eq!(error.code, ErrorCode::InvalidInput, "slug={slug:?}");
+        assert!(fetcher.urls().is_empty(), "slug={slug:?}");
+    }
+    for poster in [
+        "",
+        "//evil.example/a.webp",
+        "https://evil.example/a.webp",
+        "http://www.sieutamphim.tech/a.webp",
+        "https://www.sieutamphim.tech:8443/a.webp",
+        "https://user@www.sieutamphim.tech/a.webp",
+        "https://user:pass@www.sieutamphim.tech/a.webp",
+        "file:///c:/a.webp",
+        "javascript:alert(1)",
+        "/wp-content/../secret.webp",
+        "/wp-content//evil.webp",
+        "wp-content/themes/sieutamphim/assets/posters/a.webp",
+        "/a b.webp",
+        "/a\\b.webp",
+    ] {
+        let fetcher = ScriptedCoverFetcher::new(Vec::new());
+        let error = cache_cover_in(&root, &fetcher, "show-a", poster, TEST_BASE)
+            .await
+            .expect_err("bad poster rejected");
+        assert_eq!(error.code, ErrorCode::InvalidInput, "poster={poster:?}");
+        assert!(fetcher.urls().is_empty(), "poster={poster:?}");
+    }
+    // Another local port is a different origin and is rejected too.
+    let fetcher = ScriptedCoverFetcher::new(Vec::new());
+    let error = cache_cover_in(
+        &root,
+        &fetcher,
+        "show-a",
+        "http://127.0.0.1:9999/a.webp",
+        "http://127.0.0.1:8080",
+    )
+    .await
+    .expect_err("other port rejected");
+    assert_eq!(error.code, ErrorCode::InvalidInput);
+    assert!(fetcher.urls().is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn stp_cover_cache_rejects_non_image_oversize_and_network_failures() {
+    let root = temp_stp_cover_root("reject");
+    let cases = [
+        (
+            "html content-type",
+            stp_cover_response(200, Some("text/html"), stp_fake_jpeg()),
+        ),
+        (
+            "missing content-type",
+            stp_cover_response(200, None, stp_fake_jpeg()),
+        ),
+        (
+            "image content-type but html bytes",
+            stp_cover_response(
+                200,
+                Some("image/jpeg"),
+                b"<html>not an image</html>".to_vec(),
+            ),
+        ),
+        (
+            "svg image rejected",
+            stp_cover_response(
+                200,
+                Some("image/svg+xml"),
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_vec(),
+            ),
+        ),
+        (
+            "empty body",
+            stp_cover_response(200, Some("image/jpeg"), Vec::new()),
+        ),
+    ];
+    for (label, response) in cases {
+        let fetcher = ScriptedCoverFetcher::new(vec![Ok(response)]);
+        let error = cache_cover_in(&root, &fetcher, "bad", STP_POSTER, TEST_BASE)
+            .await
+            .expect_err(label);
+        assert_eq!(error.code, ErrorCode::CoverFailed, "{label}: {error}");
+    }
+
+    let mut oversize = stp_fake_webp();
+    oversize.resize(MAX_COVER_BYTES + 1, 0);
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(stp_cover_response(
+        200,
+        Some("image/webp"),
+        oversize,
+    ))]);
+    let error = cache_cover_in(&root, &fetcher, "too-big", STP_POSTER, TEST_BASE)
+        .await
+        .expect_err("oversize rejected");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert!(error.to_string().contains("size"), "error={error}");
+
+    let mut declared = stp_cover_response(200, Some("image/webp"), stp_fake_webp());
+    declared.content_length = Some(MAX_COVER_BYTES as u64 + 1);
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(declared)]);
+    let error = cache_cover_in(&root, &fetcher, "declared-big", STP_POSTER, TEST_BASE)
+        .await
+        .expect_err("declared content-length oversize rejected");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+
+    // Timeout retries twice (bounded) then fails with context.
+    let fetcher = ScriptedCoverFetcher::new(vec![
+        Err(TransportError::new(TransportErrorKind::Timeout, "slow")),
+        Err(TransportError::new(TransportErrorKind::Timeout, "slow")),
+        Err(TransportError::new(TransportErrorKind::Timeout, "slow")),
+    ]);
+    let error = cache_cover_in(&root, &fetcher, "timeout", STP_POSTER, TEST_BASE)
+        .await
+        .expect_err("timeout fails");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert!(error.to_string().contains("timeout"), "error={error}");
+    assert_eq!(fetcher.urls().len(), 3, "initial + 2 retries");
+
+    // 5xx retries twice; 404 is permanent (no retry).
+    let fetcher = ScriptedCoverFetcher::new(vec![
+        Ok(stp_cover_response(503, None, Vec::new())),
+        Ok(stp_cover_response(503, None, Vec::new())),
+        Ok(stp_cover_response(503, None, Vec::new())),
+    ]);
+    let error = cache_cover_in(&root, &fetcher, "busy", STP_POSTER, TEST_BASE)
+        .await
+        .expect_err("503 fails");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert_eq!(fetcher.urls().len(), 3);
+
+    let fetcher = ScriptedCoverFetcher::new(vec![Ok(stp_cover_response(404, None, Vec::new()))]);
+    let error = cache_cover_in(&root, &fetcher, "missing", STP_POSTER, TEST_BASE)
+        .await
+        .expect_err("404 fails");
+    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert_eq!(fetcher.urls().len(), 1);
+
+    for slug in [
+        "bad",
+        "too-big",
+        "declared-big",
+        "timeout",
+        "busy",
+        "missing",
+    ] {
+        assert!(
+            !root.join(format!("{slug}.webp")).exists()
+                && !root.join(format!("{slug}.jpg")).exists()
+                && !root.join(format!("{slug}.png")).exists(),
+            "{slug} must not be written"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn stp_cover_read_serves_only_valid_files_under_root() {
+    let root = temp_stp_cover_root("read");
+    std::fs::create_dir_all(&root).unwrap();
+    let webp = stp_fake_webp();
+    std::fs::write(root.join("show-a.webp"), &webp).unwrap();
+
+    let (bytes, mime) = read_cover_from_root(&root, &root.join("show-a.webp").to_string_lossy())
+        .expect("serves cached cover");
+    assert_eq!(bytes, webp);
+    assert_eq!(mime, "image/webp");
+
+    for bad in [
+        "",
+        "../secret.webp",
+        "show-a.exe",
+        "show a.webp",
+        "show-a.webp/..",
+        "show-a.svg",
+        "..webp",
+    ] {
+        let error = read_cover_from_root(&root, bad).expect_err("bad path rejected");
+        assert!(
+            matches!(error, CoverReadError::BadPath | CoverReadError::NotFound),
+            "bad={bad}"
+        );
+    }
+    let missing = read_cover_from_root(&root, "khong-co.png").expect_err("missing");
+    assert!(matches!(missing, CoverReadError::NotFound));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn stp_cover_module_has_no_delete_directory_logic() {
+    let source = include_str!("cover.rs");
+    assert!(
+        !source.contains("remove_dir_all"),
+        "the permanent stp-covers directory must never be deleted"
+    );
+    assert!(
+        !source.contains("clear_stp_covers") && !source.contains("evict"),
+        "no eviction helper may exist for permanent stp-covers"
+    );
+}
+
+// ---------------------------------------------------------------------------
 // Live tests (ignored: hit the real site + media CDN)
 // ---------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "hits live sieutamphim live-search AJAX"]
+async fn live_search_conan() {
+    let shows = resolve::search_shows("conan", None)
+        .await
+        .expect("live search conan");
+    println!("[live_search_conan] count={}", shows.len());
+    for show in shows.iter().take(5) {
+        println!(
+            "  slug={} title={:?} url={} poster={:?}",
+            show.slug,
+            show.title,
+            show.url,
+            show.poster.as_deref().map(client::short_url)
+        );
+    }
+    assert!(!shows.is_empty(), "expected live search hits for conan");
+    assert!(
+        shows.iter().any(|show| show.slug.contains("conan")),
+        "expected at least one conan show"
+    );
+    assert!(shows
+        .iter()
+        .all(|show| show.url.starts_with("/xem-phim/") && !show.url.contains("sieutamphim")));
+    assert!(shows
+        .iter()
+        .filter_map(|show| show.poster.as_deref())
+        .all(|poster| poster.starts_with("/wp-content/") && !poster.contains("://")));
+}
+
+#[tokio::test]
+#[ignore = "hits live sieutamphim poster asset"]
+async fn live_cache_cover_dragon() {
+    let base = resolve::get_base_url(None).await.expect("live base url");
+    let detail = resolve::fetch_show(DRAGON_SLUG, None)
+        .await
+        .expect("live fetch show");
+    let poster = detail.poster.clone().expect("live show poster");
+    let root = temp_stp_cover_root("live");
+    let fetcher = ReqwestCoverFetcher::new(&base).expect("live cover client");
+    let path = cache_cover_in(&root, &fetcher, DRAGON_SLUG, &poster, &base)
+        .await
+        .expect("live cache cover");
+    let bytes = std::fs::read(&path).expect("cached cover bytes");
+    let is_webp = bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP";
+    println!(
+        "[live_cache_cover_dragon] file={} bytes={} webp={} poster={}",
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        bytes.len(),
+        is_webp,
+        client::short_url(&poster)
+    );
+    assert!(!bytes.is_empty(), "cached cover must not be empty");
+    assert!(is_webp, "expected a WebP poster from the live site");
+    let _ = std::fs::remove_dir_all(&root);
+}
 
 #[tokio::test]
 #[ignore = "hits live sieutamphim sitemap"]
