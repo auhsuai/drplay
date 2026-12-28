@@ -15,6 +15,7 @@ import {
 import { MoreMenu } from "../components/MoreMenu";
 import { formatDuration } from "../MainContent/utils/formatDuration";
 import { isTelegramTrack } from "../../utils/telegram";
+import { isHhpandaTrack } from "../../utils/hhpandaRoot";
 
 // Fixed row height: the virtualizer (QueueList) uses it as the exact estimate
 // (no measureElement round-trips) and the row style pins it, so offsets can
@@ -150,7 +151,7 @@ export function QueueRow({
     token: authToken,
     size: track.size,
     originalName: track.originalName,
-    enabled: !!authToken && !isTelegramTrack(track),
+    enabled: !!authToken && !isTelegramTrack(track) && !isHhpandaTrack(track),
     debounceMs: TRACK_METADATA_DEBOUNCE_MS,
     coverVariant: "thumb",
     imgRef,

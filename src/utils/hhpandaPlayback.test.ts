@@ -1,0 +1,401 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import type { Track } from "../types";
+import { captureError } from "./errorLog";
+import { setHhpandaGateEnabled } from "./hhpandaGate";
+import {
+  HHPANDA_CLOSE_STREAM_COMMAND,
+  HHPANDA_OPEN_STREAM_COMMAND,
+  HHPANDA_OPEN_STREAM_TIMEOUT_MS,
+  HHPANDA_PROXY_START_COMMAND,
+  HhpandaPlaybackError,
+  __resetHhpandaPlaybackForTests,
+  closeHhpandaStream,
+  getCurrentHhpandaPlayback,
+  hhpandaPlaybackMessageKey,
+  releaseHhpandaPlayback,
+  resolveHhpandaPlaybackSource,
+  subscribeHhpandaPlayback,
+  switchHhpandaSource,
+} from "./hhpandaPlayback";
+
+vi.mock("./errorLog", () => ({ captureError: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+const mockedInvoke = vi.mocked(invoke);
+const mockedCaptureError = vi.mocked(captureError);
+
+const STREAM_URL = "http://127.0.0.1:45678/stream/cap-1/hh/sid-1/entry.m3u8";
+
+function makeHandle(overrides: Record<string, unknown> = {}) {
+  return {
+    url: STREAM_URL,
+    engine: "pro",
+    qtype: "pro",
+    sv: 1,
+    title: "Tập 1",
+    ...overrides,
+  };
+}
+
+function makeHhpandaTrack(
+  sources: Array<{ sv: 1 | 2; postId: string; href: string }> = [
+    { sv: 1, postId: "101", href: "https://hhpanda.st/watch/a/tap-1-sv1.html" },
+    { sv: 2, postId: "202", href: "https://hhpanda.st/watch/a/tap-1-sv2.html" },
+  ],
+  overrides: Partial<Track> = {},
+): Track {
+  return {
+    id: "hhpanda:show-a:tap-1",
+    title: "Tập 1",
+    artist: "Vietsub",
+    streamUrl: "",
+    source: "hhpanda",
+    mimeType: "video/mp4",
+    originalName: "Tập 1.mp4",
+    hhpanda: {
+      slug: "show-a",
+      ep: "tap-1",
+      sources,
+    },
+    ...overrides,
+  };
+}
+
+function invokeCalls(command: string): Array<Record<string, unknown>> {
+  return (
+    mockedInvoke.mock.calls as unknown as Array<
+      [string, Record<string, unknown> | undefined]
+    >
+  )
+    .filter((call) => call[0] === command)
+    .map((call) => call[1] ?? {});
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  __resetHhpandaPlaybackForTests();
+  setHhpandaGateEnabled(true);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("hhpandaPlayback — resolveHhpandaPlaybackSource", () => {
+  it("throws gate_disabled and invokes nothing while the gate is off", async () => {
+    setHhpandaGateEnabled(false);
+    await expect(
+      resolveHhpandaPlaybackSource(makeHhpandaTrack()),
+    ).rejects.toMatchObject({ kind: "gate_disabled" });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    expect(
+      hhpandaPlaybackMessageKey(new HhpandaPlaybackError("gate_disabled")),
+    ).toBe("hhpanda.playback.gate_disabled");
+  });
+
+  it("prefers sv1 and requests quality 1080 with camelCase args", async () => {
+    mockedInvoke.mockResolvedValue(makeHandle());
+    const listener = vi.fn();
+    const unsubscribe = subscribeHhpandaPlayback(listener);
+
+    const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+    ]);
+    expect(source).toMatchObject({
+      trackId: "hhpanda:show-a:tap-1",
+      postId: "101",
+      ep: "tap-1",
+      sv: 1,
+      quality: "1080",
+      engine: "pro",
+      qtype: "pro",
+      url: STREAM_URL,
+    });
+    expect(getCurrentHhpandaPlayback()).toEqual(source);
+    expect(listener).toHaveBeenCalledTimes(1);
+    unsubscribe();
+  });
+
+  it("uses sv2 when sv1 is absent", async () => {
+    mockedInvoke.mockResolvedValue(makeHandle({ sv: 2 }));
+    const track = makeHhpandaTrack([
+      {
+        sv: 2,
+        postId: "202",
+        href: "https://hhpanda.st/watch/a/tap-1-sv2.html",
+      },
+    ]);
+
+    const source = await resolveHhpandaPlaybackSource(track);
+
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
+    ]);
+    expect(source.sv).toBe(2);
+  });
+
+  it("falls back 1080 → auto on quality_unavailable", async () => {
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === HHPANDA_OPEN_STREAM_COMMAND) {
+        const calls = invokeCalls(HHPANDA_OPEN_STREAM_COMMAND);
+        const args = calls[calls.length - 1];
+        if (args?.quality === "1080") {
+          return Promise.reject(
+            new Error("quality_unavailable [resolve]: no playable source"),
+          );
+        }
+        return Promise.resolve(makeHandle({ qtype: "tiktik" }));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+
+    expect(source.quality).toBe("auto");
+    expect(source.qtype).toBe("tiktik");
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "auto" },
+    ]);
+  });
+
+  it("falls back to sv2 after both qualities fail for sv1", async () => {
+    mockedInvoke.mockImplementation((command: string, args) => {
+      if (command === HHPANDA_OPEN_STREAM_COMMAND) {
+        const payload = args as { sv: number };
+        if (payload.sv === 1) {
+          return Promise.reject(
+            new Error("quality_unavailable [resolve]: no playable source"),
+          );
+        }
+        return Promise.resolve(makeHandle({ sv: 2, engine: "tiktik" }));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+
+    expect(source.sv).toBe(2);
+    expect(source.engine).toBe("tiktik");
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "auto" },
+      { postId: "202", ep: "tap-1", sv: 2, quality: "1080" },
+    ]);
+  });
+
+  it("fails explicitly without fallback when sv/quality are explicit", async () => {
+    mockedInvoke.mockRejectedValue(
+      new Error("quality_unavailable [resolve]: no playable source"),
+    );
+
+    await expect(
+      resolveHhpandaPlaybackSource(makeHhpandaTrack(), {
+        sv: 1,
+        quality: "4k",
+      }),
+    ).rejects.toMatchObject({
+      kind: "command",
+      rustCode: "quality_unavailable",
+    });
+
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "4k" },
+    ]);
+    expect(getCurrentHhpandaPlayback()).toBeNull();
+  });
+
+  it("switchHhpandaSource re-opens with explicit source and closes the previous session", async () => {
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === HHPANDA_OPEN_STREAM_COMMAND) {
+        return Promise.resolve(
+          getCurrentHhpandaPlayback() === null
+            ? makeHandle()
+            : makeHandle({
+                url: "http://127.0.0.1:45678/stream/cap-1/hh/sid-2/entry.m3u8",
+                sv: 2,
+                engine: "tiktik",
+              }),
+        );
+      }
+      return Promise.resolve(undefined);
+    });
+    const track = makeHhpandaTrack();
+    await resolveHhpandaPlaybackSource(track);
+
+    const next = await switchHhpandaSource(track, { sv: 2, quality: "auto" });
+
+    expect(next.sv).toBe(2);
+    expect(next.quality).toBe("auto");
+    const openCalls = invokeCalls(HHPANDA_OPEN_STREAM_COMMAND);
+    expect(openCalls[openCalls.length - 1]).toEqual({
+      postId: "202",
+      ep: "tap-1",
+      sv: 2,
+      quality: "auto",
+    });
+    expect(invokeCalls(HHPANDA_CLOSE_STREAM_COMMAND)).toEqual([
+      { url: STREAM_URL },
+    ]);
+    expect(getCurrentHhpandaPlayback()?.url).toContain("sid-2");
+  });
+
+  it("reports the last error and logs only the code when every candidate fails", async () => {
+    mockedInvoke.mockRejectedValue(
+      new Error(
+        "quality_unavailable [resolve]: upstream https://secret.example",
+      ),
+    );
+
+    await expect(
+      resolveHhpandaPlaybackSource(makeHhpandaTrack()),
+    ).rejects.toMatchObject({ rustCode: "quality_unavailable" });
+
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toHaveLength(4);
+    const logged = JSON.stringify(mockedCaptureError.mock.calls);
+    expect(logged).not.toContain("secret.example");
+    expect(logged).toContain("quality_unavailable");
+  });
+
+  it("starts the stream proxy once and retries when the proxy is not started", async () => {
+    let proxyStarted = false;
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === HHPANDA_PROXY_START_COMMAND) {
+        proxyStarted = true;
+        return Promise.resolve({ port: 45678, capability: "cap-1" });
+      }
+      if (command === HHPANDA_OPEN_STREAM_COMMAND) {
+        if (!proxyStarted) {
+          return Promise.reject(new Error("stream proxy is not started"));
+        }
+        return Promise.resolve(makeHandle());
+      }
+      return Promise.resolve(undefined);
+    });
+
+    const source = await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+
+    expect(source.url).toBe(STREAM_URL);
+    expect(invokeCalls(HHPANDA_PROXY_START_COMMAND)).toEqual([{}]);
+    expect(invokeCalls(HHPANDA_OPEN_STREAM_COMMAND)).toEqual([
+      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+      { postId: "101", ep: "tap-1", sv: 1, quality: "1080" },
+    ]);
+  });
+
+  it("fails with proxy_start when the proxy still refuses to start", async () => {
+    mockedInvoke.mockImplementation((command: string) => {
+      if (command === HHPANDA_PROXY_START_COMMAND) {
+        return Promise.reject(new Error("bind failed"));
+      }
+      return Promise.reject(new Error("stream proxy is not started"));
+    });
+
+    await expect(
+      resolveHhpandaPlaybackSource(makeHhpandaTrack()),
+    ).rejects.toMatchObject({ kind: "proxy_start" });
+    expect(
+      hhpandaPlaybackMessageKey(new HhpandaPlaybackError("proxy_start")),
+    ).toBe("hhpanda.playback.proxy_failed");
+  });
+
+  it("rejects malformed handles and missing metadata without crashing", async () => {
+    mockedInvoke.mockResolvedValue({ url: "http://evil.example/x" });
+    await expect(
+      resolveHhpandaPlaybackSource(makeHhpandaTrack()),
+    ).rejects.toMatchObject({ kind: "parse" });
+
+    mockedInvoke.mockClear();
+    const missing = makeHhpandaTrack();
+    delete missing.hhpanda;
+    await expect(resolveHhpandaPlaybackSource(missing)).rejects.toMatchObject({
+      kind: "no_metadata",
+    });
+    await expect(
+      resolveHhpandaPlaybackSource(makeHhpandaTrack([])),
+    ).rejects.toMatchObject({ kind: "no_metadata" });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("rejects when an explicit sv is not present on the track", async () => {
+    const onlySv1 = makeHhpandaTrack([
+      {
+        sv: 1,
+        postId: "101",
+        href: "https://hhpanda.st/watch/a/tap-1-sv1.html",
+      },
+    ]);
+    await expect(
+      resolveHhpandaPlaybackSource(onlySv1, { sv: 2, quality: "1080" }),
+    ).rejects.toMatchObject({ kind: "no_metadata" });
+    expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("times out a hung open_stream command and maps it to a network error message", async () => {
+    vi.useFakeTimers();
+    mockedInvoke.mockImplementation(() => new Promise(() => {}));
+
+    const pending = resolveHhpandaPlaybackSource(makeHhpandaTrack());
+    const assertion = expect(pending).rejects.toMatchObject({
+      kind: "timeout",
+    });
+    await vi.advanceTimersByTimeAsync(HHPANDA_OPEN_STREAM_TIMEOUT_MS * 5);
+    await assertion;
+  });
+});
+
+describe("hhpandaPlayback — close/release", () => {
+  it("closes a stream best-effort and swallows/logs failures", async () => {
+    mockedInvoke.mockRejectedValue(new Error("close exploded"));
+    await expect(closeHhpandaStream(STREAM_URL)).resolves.toBeUndefined();
+    expect(invokeCalls(HHPANDA_CLOSE_STREAM_COMMAND)).toEqual([
+      { url: STREAM_URL },
+    ]);
+    expect(mockedCaptureError).toHaveBeenCalled();
+  });
+
+  it("releaseHhpandaPlayback closes only the matching track and clears state", async () => {
+    mockedInvoke.mockResolvedValue(makeHandle());
+    await resolveHhpandaPlaybackSource(makeHhpandaTrack());
+    mockedInvoke.mockClear();
+
+    releaseHhpandaPlayback("other-track");
+    expect(invokeCalls(HHPANDA_CLOSE_STREAM_COMMAND)).toEqual([]);
+    expect(getCurrentHhpandaPlayback()).not.toBeNull();
+
+    releaseHhpandaPlayback("hhpanda:show-a:tap-1");
+    expect(invokeCalls(HHPANDA_CLOSE_STREAM_COMMAND)).toEqual([
+      { url: STREAM_URL },
+    ]);
+    expect(getCurrentHhpandaPlayback()).toBeNull();
+  });
+
+  it("maps error kinds to i18n keys", () => {
+    expect(hhpandaPlaybackMessageKey({ kind: "no_metadata" })).toBe(
+      "hhpanda.playback.unavailable",
+    );
+    expect(
+      hhpandaPlaybackMessageKey(
+        new HhpandaPlaybackError("command", "quality_unavailable [resolve]: x"),
+      ),
+    ).toBe("hhpanda.playback.quality_unavailable");
+    expect(
+      hhpandaPlaybackMessageKey(
+        new HhpandaPlaybackError("command", "network_error [fetch]: x"),
+      ),
+    ).toBe("hhpanda.playback.network_error");
+    expect(hhpandaPlaybackMessageKey(new HhpandaPlaybackError("timeout"))).toBe(
+      "hhpanda.playback.network_error",
+    );
+    expect(
+      hhpandaPlaybackMessageKey(
+        new HhpandaPlaybackError("command", "player_failed [player]: x"),
+      ),
+    ).toBe("hhpanda.playback.playback_failed");
+  });
+});

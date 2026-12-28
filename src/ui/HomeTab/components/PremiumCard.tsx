@@ -6,6 +6,7 @@ import { Play, Music, Ellipsis } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { captureError } from "../../../utils/errorLog";
 import { isTelegramTrack } from "../../../utils/telegram";
+import { isHhpandaTrack } from "../../../utils/hhpandaRoot";
 import { PinBadge } from "../../components/PinBadge";
 import { useKeyboardCardActivationEnabled } from "../../../hooks/useKeyboardCardActivation";
 import {
@@ -73,7 +74,7 @@ export function PremiumCard({
     token,
     size: track.size,
     originalName: track.originalName,
-    enabled: !!token && !isTelegramTrack(track),
+    enabled: !!token && !isTelegramTrack(track) && !isHhpandaTrack(track),
     // Debounce: scrolling a large library mounts many premium cards at once;
     // fetching metadata for every one immediately queues hundreds of range
     // requests behind the app-wide CONCURRENCY-3 semaphore (the same storm

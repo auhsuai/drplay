@@ -42,6 +42,7 @@ import { AudioController } from "../../../lib/AudioController";
 import { isForeignTrackEvent } from "../../../lib/audioNativeEvents";
 import { usePlayerStore } from "../../../store/playerStore";
 import { isTelegramTrack } from "../../../utils/telegram";
+import { isHhpandaTrack } from "../../../utils/hhpandaRoot";
 import { useSkipSegmentsStore } from "../../../store/skipSegmentsStore";
 import { emitPlayerUi } from "../../../player/playerUiBus";
 import { captureError } from "../../../utils/errorLog";
@@ -90,6 +91,11 @@ export function usePlayerSkipSegments(): void {
   const isTelegram = usePlayerStore((state) =>
     state.currentTrack !== null ? isTelegramTrack(state.currentTrack) : false,
   );
+  const isHhpanda = usePlayerStore((state) =>
+    state.currentTrack !== null ? isHhpandaTrack(state.currentTrack) : false,
+  );
+  // Synthetic sources have no Drive chapters to read.
+  const skipDriveChapters = isTelegram || isHhpanda;
 
   /**
    * Latest configuration for the `timeupdate` handler, which is created once.
@@ -263,7 +269,7 @@ export function usePlayerSkipSegments(): void {
         onSegmentsChanged,
       );
     };
-  }, [audio, trackId, parentId, isTelegram]);
+  }, [audio, trackId, parentId, skipDriveChapters]);
 
   /**
    * The decision hook. One engine subscription per event for the lifetime of
@@ -469,7 +475,7 @@ export function usePlayerSkipSegments(): void {
    */
   useEffect(() => {
     retryChapterReadRef.current = null;
-    if (trackId === null || isTelegram) return;
+    if (trackId === null || skipDriveChapters) return;
 
     let cancelled = false;
 
@@ -547,7 +553,7 @@ export function usePlayerSkipSegments(): void {
     const start = (): void => {
       const current = usePlayerStore.getState().currentTrack;
       if (current === null || current.id !== trackId) return;
-      if (isTelegramTrack(current)) return;
+      if (isTelegramTrack(current) || isHhpandaTrack(current)) return;
       const track: ChapterReadTrack = toChapterReadTrack(current);
       void read(track).then((outcome) => {
         // `cancelled` already dropped everything this read would have published;
@@ -564,5 +570,5 @@ export function usePlayerSkipSegments(): void {
       cancelled = true;
       retryChapterReadRef.current = null;
     };
-  }, [audio, trackId, isTelegram]);
+  }, [audio, trackId, skipDriveChapters]);
 }

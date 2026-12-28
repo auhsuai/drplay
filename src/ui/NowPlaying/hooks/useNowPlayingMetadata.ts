@@ -7,6 +7,7 @@ import { captureError } from "../../../utils/errorLog";
 import { useTrackMetadata } from "../../../hooks/useTrackMetadata";
 import { isDuplicateTagTitleForCurrentTrack } from "../../../utils/metadata/duplicateTagTitleStore";
 import { isTelegramTrack } from "../../../utils/telegram";
+import { isHhpandaTrack } from "../../../utils/hhpandaRoot";
 
 const NOW_PLAYING_MODULE = "useNowPlayingMetadata";
 
@@ -37,6 +38,7 @@ export function useNowPlayingMetadata(
   const trackOriginalName = currentTrack?.originalName;
   const trackStreamUrl = currentTrack?.streamUrl;
   const isTelegram = currentTrack !== null && isTelegramTrack(currentTrack);
+  const isHhpanda = currentTrack !== null && isHhpandaTrack(currentTrack);
 
   // The palette is theme-dependent, so the mode is read from <html>'s class
   // (the single source of truth) at palette-request time.
@@ -164,7 +166,7 @@ export function useNowPlayingMetadata(
     token,
     size: trackSize,
     originalName: trackOriginalName,
-    enabled: !!trackId && !isTelegram,
+    enabled: !!trackId && !isTelegram && !isHhpanda,
     // TASK-3: same player-surface deferral as PlayerBar/TrackInfo — the fetch
     // waits for the engine's `first-audio` proof (or the shared fallback) so
     // its ~1.5MB head read never races mpv's first stream request. A mem-cache
