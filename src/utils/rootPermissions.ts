@@ -16,6 +16,8 @@ export type FolderPermissions = ResolvedCapabilities & {
   isSharedContext: boolean;
   /** Telegram roots are read-only for writes; download/playback are allowed. */
   isTelegramContext?: boolean;
+  /** HHPanda virtual roots are display/select only in Slice 3. */
+  isHhpandaContext?: boolean;
 };
 
 // Non-shared roots keep the exact pre-existing behavior: every action is
@@ -32,6 +34,15 @@ const TELEGRAM_READ_ONLY: FolderPermissions = {
   isSharedContext: false,
   isTelegramContext: true,
   canDownload: true,
+  canEdit: false,
+  canAddChildren: false,
+  canDelete: false,
+};
+
+const HHPANDA_READ_ONLY: FolderPermissions = {
+  isSharedContext: false,
+  isHhpandaContext: true,
+  canDownload: false,
   canEdit: false,
   canAddChildren: false,
   canDelete: false,
@@ -109,6 +120,7 @@ export function resolveFolderPermissions(input: {
   if (branchRoot === null) return UNRESTRICTED;
   const source = rootSource(branchRoot);
   if (source === "telegram") return TELEGRAM_READ_ONLY;
+  if (source === "hhpanda") return HHPANDA_READ_ONLY;
   if (source !== "shared") return UNRESTRICTED;
   const capabilities =
     input.currentFolderId === branchRoot.id
@@ -134,6 +146,7 @@ export function canApplySelectionAction(
   if (permissions.isTelegramContext === true) {
     return capability === "canDownload";
   }
+  if (permissions.isHhpandaContext === true) return false;
   if (!permissions.isSharedContext) return true;
   if (!permissions[capability]) return false;
   if (selectedIds.size === 0) return true;

@@ -21,6 +21,7 @@ import { RootSlotCard } from "./rootFolderSetup/RootSlotCard";
 import { RootSourceTypePicker } from "./RootSourceTypePicker";
 import { SharedFolderDialog } from "./SharedFolderDialog";
 import { TelegramChannelDialog } from "./TelegramChannelDialog";
+import { stripHhpandaRoots } from "../../utils/hhpandaRoot";
 
 type Step = "mode" | "type-picker" | "slot-picker" | "add-picker" | "confirm";
 
@@ -45,9 +46,9 @@ export function RootFolderSetupFlow({
   // First run has no row to click yet: start in edit mode so the placeholder
   // row (quick single-root path) and the add tile are usable immediately.
   const [isEditing, setIsEditing] = useState(currentRoots.length === 0);
-  const [draftRoots, setDraftRoots] = useState<RootFolder[]>(() => [
-    ...currentRoots,
-  ]);
+  const [draftRoots, setDraftRoots] = useState<RootFolder[]>(() =>
+    stripHhpandaRoots(currentRoots),
+  );
   const [activeSlotIndex, setActiveSlotIndex] = useState<number | null>(null);
   const [deleteIndex, setDeleteIndex] = useState<number | null>(null);
   const [isCommitting, setIsCommitting] = useState(false);

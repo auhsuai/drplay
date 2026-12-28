@@ -1,4 +1,4 @@
-import { Send, Users } from "lucide-react";
+import { Film, Send, Users } from "lucide-react";
 import type { RootSource } from "../../utils/rootFolders";
 
 interface SourceIconProps {
@@ -55,6 +55,8 @@ export function SourceIcon({
         </svg>
       ) : source === "telegram" ? (
         <Send className="w-full h-full" aria-hidden="true" />
+      ) : source === "hhpanda" ? (
+        <Film className="w-full h-full" aria-hidden="true" />
       ) : (
         <Users className="w-full h-full" aria-hidden="true" />
       )}

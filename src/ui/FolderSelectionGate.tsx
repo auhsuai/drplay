@@ -3,6 +3,7 @@ import { RootFolderSetupFlow } from "./FolderSelection/RootFolderSetupFlow";
 import { RootFolderSetupShell } from "./FolderSelection/rootFolderSetup/RootFolderSetupShell";
 import { PRIMARY_BUTTON_CLASS } from "./components/folderDialogButtonStyles";
 import type { RootFolder } from "../utils/rootFolders";
+import { stripHhpandaRoots } from "../utils/hhpandaRoot";
 
 interface FolderSelectionGateProps {
   isLoggedIn: boolean;
@@ -78,7 +79,7 @@ export function FolderSelectionGate({
   return (
     <RootFolderSetupFlow
       token={token ?? ""}
-      currentRoots={rootFolders}
+      currentRoots={stripHhpandaRoots(rootFolders)}
       onCommit={onCommitRoots}
       onDone={onDone}
       onCancel={appRootFolder ? onCancel : undefined}

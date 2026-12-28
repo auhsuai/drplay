@@ -14,6 +14,11 @@ import {
   parseTelegramTopicFolderId,
   telegramRootId,
 } from "./telegramTrackMapping";
+import {
+  HHPANDA_ROOT_ID,
+  isHhpandaSyntheticId,
+  parseHhpandaShowFolderId,
+} from "./hhpandaRoot";
 
 const ANCESTRY_MODULE = "folderAncestry";
 const HISTORY_WALK_LIMIT = 20;
@@ -176,6 +181,27 @@ export async function resolveFolderAncestry(
         : [],
       complete: true,
     };
+  }
+
+  const hhpandaShowSlug = parseHhpandaShowFolderId(folderId);
+  if (hhpandaShowSlug !== null) {
+    const root = rootFolders.find(
+      (candidate) =>
+        candidate.id === HHPANDA_ROOT_ID || candidate.source === "hhpanda",
+    );
+    if (root === undefined) return { history: boundary(), complete: false };
+    return {
+      history: isMultiRoot
+        ? [
+            { id: VIRTUAL_ROOT_ID, name: VIRTUAL_ROOT_NAME },
+            { id: root.id, name: root.name },
+          ]
+        : [{ id: root.id, name: root.name }],
+      complete: true,
+    };
+  }
+  if (isHhpandaSyntheticId(folderId)) {
+    return { history: boundary(), complete: false };
   }
 
   const ownerEmail = getActiveAccountId();
@@ -400,6 +426,21 @@ export function createFolderPathResolver(
         ]);
       }
       if (currentId.startsWith(TELEGRAM_ID_PREFIX)) return undefined;
+
+      const showSlug = parseHhpandaShowFolderId(currentId);
+      if (showSlug !== null) {
+        const hhpandaRoot =
+          rootById.get(HHPANDA_ROOT_ID) ??
+          options.rootFolders.find((root) => root.source === "hhpanda");
+        if (hhpandaRoot === undefined) return undefined;
+        const rootName = nonEmptyName(hhpandaRoot.name) ?? singleRootLabel;
+        return joinFolderPathSegments([
+          ...rootBoundaryHead(rootName),
+          showSlug,
+          ...segments.slice().reverse(),
+        ]);
+      }
+      if (isHhpandaSyntheticId(currentId)) return undefined;
 
       const info = await readFolderInfo(currentId);
       throwIfAborted(options.signal);

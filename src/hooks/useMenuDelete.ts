@@ -6,6 +6,7 @@ import { removeTracksByDriveIds } from "../store/queueOps";
 import { showErrorToast } from "../utils/simpleToast";
 import { captureError } from "../utils/errorLog";
 import { getActiveAccountId } from "../utils/activeAccount";
+import { isHhpandaSyntheticId } from "../utils/hhpandaRoot";
 import type { DriveItem } from "../types";
 import type { TFunction } from "i18next";
 
@@ -30,6 +31,7 @@ export function useMenuDelete(t: TFunction) {
     onRefresh?: () => void,
   ) => {
     if (!deleteDriveItem || !token) return;
+    if (isHhpandaSyntheticId(deleteDriveItem.id)) return;
     if (isDeletingRef.current || isDeleting) return;
     isDeletingRef.current = true;
     setIsDeleting(true);

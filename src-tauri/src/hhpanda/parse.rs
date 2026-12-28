@@ -451,6 +451,7 @@ pub(crate) fn parse_live_search(html: &str) -> Vec<HhpandaShowSummary> {
             post_id: None,
             thumbnail,
             en_name,
+            modified: None,
         });
     }
     out
@@ -466,6 +467,8 @@ struct WpPost {
     id: u64,
     link: String,
     title: WpRendered,
+    #[serde(default)]
+    modified: Option<String>,
 }
 
 /// Parses the WP REST posts fallback response (`_fields=id,link,title,modified`).
@@ -499,6 +502,7 @@ pub(crate) fn parse_wp_rest_posts(json: &str) -> Result<Vec<HhpandaShowSummary>,
             post_id: Some(post.id),
             thumbnail: None,
             en_name: None,
+            modified: post.modified,
         });
     }
     Ok(out)

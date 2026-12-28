@@ -332,7 +332,8 @@ export function queryIndexWithStats(
         if (
           stored?.sourceKind === "google" ||
           stored?.sourceKind === "telegram" ||
-          stored?.sourceKind === "shared"
+          stored?.sourceKind === "shared" ||
+          stored?.sourceKind === "hhpanda"
         ) {
           return stored.sourceKind;
         }
@@ -342,7 +343,8 @@ export function queryIndexWithStats(
       const source: RootSource | undefined =
         stored?.source === "google" ||
         stored?.source === "telegram" ||
-        stored?.source === "shared"
+        stored?.source === "shared" ||
+        stored?.source === "hhpanda"
           ? stored.source
           : undefined;
       const hit: SearchHit = {

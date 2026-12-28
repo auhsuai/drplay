@@ -4,7 +4,7 @@
 //! the full pipeline offline (including a mock Secure Player server) and the
 //! public functions only add the reqwest transport + production retry policy.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -34,6 +34,11 @@ const LIVE_SEARCH_ACTION: &str = "dox_ajax_live_search";
 const PLAYER_ACTION: &str = "dox_ajax_player";
 const WP_REST_PER_PAGE: &str = "30";
 const WP_REST_FIELDS: &str = "id,link,title,modified";
+const WP_REST_LIST_PER_PAGE: &str = "100";
+const WP_REST_LIST_FIELDS: &str = "id,modified,date,link,title";
+/// Safe upper bound for the full show list (100 posts/page). If the site ever
+/// reports a larger total, pagination stops here instead of looping forever.
+pub(crate) const WP_REST_LIST_MAX_PAGES: usize = 100;
 
 const QUALITY_1080: &str = "1080";
 const QUALITY_4K: &str = "4k";
@@ -94,6 +99,80 @@ pub async fn resolve_stream(
         quality,
     )
     .await
+}
+
+pub async fn list_shows() -> Result<Vec<HhpandaShowSummary>, HhpandaError> {
+    let transport = ReqwestTransport::new()?;
+    list_shows_with(&transport, RetryPolicy::PRODUCTION).await
+}
+
+// ---------------------------------------------------------------------------
+// Full show list (WP REST pagination)
+// ---------------------------------------------------------------------------
+
+pub(crate) async fn list_shows_with<T: HhpandaTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+) -> Result<Vec<HhpandaShowSummary>, HhpandaError> {
+    list_shows_with_limits(transport, retry, WP_REST_LIST_MAX_PAGES).await
+}
+
+pub(crate) async fn list_shows_with_limits<T: HhpandaTransport>(
+    transport: &T,
+    retry: RetryPolicy,
+    max_pages: usize,
+) -> Result<Vec<HhpandaShowSummary>, HhpandaError> {
+    let max_pages = max_pages.max(1);
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for page in 1..=max_pages {
+        let mut url = url::Url::parse(WP_REST_POSTS_URL).map_err(|error| {
+            HhpandaError::new(ErrorCode::Internal, "list_shows", error.to_string())
+        })?;
+        url.query_pairs_mut()
+            .append_pair("per_page", WP_REST_LIST_PER_PAGE)
+            .append_pair("page", &page.to_string())
+            .append_pair("_fields", WP_REST_LIST_FIELDS);
+        let req = HttpRequest::get(url.to_string()).header("Accept", "application/json");
+        let response = send_with_retry(transport, &req, retry)
+            .await
+            .map_err(|error| {
+                HhpandaError::new(
+                    ErrorCode::ListFailed,
+                    "list_shows",
+                    format!("page={page} GET wp-json failed: {error}"),
+                )
+            })?;
+        if !response.is_success() {
+            return Err(HhpandaError::new(
+                ErrorCode::ListFailed,
+                "list_shows",
+                format!("page={page} HTTP {}", response.status),
+            ));
+        }
+        let page_items = parse_wp_rest_posts(&response.body_text()).map_err(|error| {
+            HhpandaError::new(
+                ErrorCode::ParseFailed,
+                "list_shows",
+                format!("page={page}: {error}"),
+            )
+        })?;
+        let page_empty = page_items.is_empty();
+        for item in page_items {
+            if seen.insert(item.slug.clone()) {
+                out.push(item);
+            }
+        }
+        let total_pages = response
+            .header("x-wp-totalpages")
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .filter(|value| *value > 0)
+            .unwrap_or(1);
+        if page >= total_pages || page_empty {
+            break;
+        }
+    }
+    Ok(out)
 }
 
 // ---------------------------------------------------------------------------

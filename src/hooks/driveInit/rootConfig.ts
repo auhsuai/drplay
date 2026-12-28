@@ -13,6 +13,7 @@ import {
   ROOT_FOLDERS_UPDATED_KEY,
 } from "../../utils/storageKeys";
 import { classifyError } from "../useDriveShared";
+import { stripHhpandaRoots } from "../../utils/hhpandaRoot";
 
 // Validates the persisted folder-history shape the same way the Dexie branch
 // does: an entry survives only when it is an object with a string `id`. The
@@ -93,7 +94,9 @@ export function readLocalRootState(
     accountId,
     "root-folder-read",
   );
-  const roots = list ?? (primary ? [{ id: primary, name: MY_DRIVE_TAB }] : []);
+  const roots = stripHhpandaRoots(
+    list ?? (primary ? [{ id: primary, name: MY_DRIVE_TAB }] : []),
+  );
   return {
     roots,
     primary,

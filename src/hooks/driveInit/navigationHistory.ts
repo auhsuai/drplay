@@ -5,6 +5,7 @@ import {
   VIRTUAL_ROOT_NAME,
 } from "../../utils/driveConstants";
 import type { RootFolder } from "../../utils/rootFolders";
+import { HHPANDA_ROOT_ID, HHPANDA_ROOT_NAME } from "../../utils/hhpandaRoot";
 
 export type NavHistoryEntry = { id: string; name: string };
 
@@ -26,7 +27,11 @@ export function buildFallbackNavTarget(
 ): NavTarget {
   return {
     currentFolderId: isMulti ? VIRTUAL_ROOT_ID : primaryId,
-    currentFolderName: isMulti ? VIRTUAL_ROOT_NAME : MY_DRIVE_TAB,
+    currentFolderName: isMulti
+      ? VIRTUAL_ROOT_NAME
+      : primaryId === HHPANDA_ROOT_ID
+        ? HHPANDA_ROOT_NAME
+        : MY_DRIVE_TAB,
   };
 }
 
@@ -152,7 +157,9 @@ export function computeNavResume(input: NavResumeInput): NavTarget {
     currentFolderId: savedId,
     currentFolderName:
       savedId === primaryId || savedId === ROOT_FOLDER_ID
-        ? MY_DRIVE_TAB
+        ? primaryId === HHPANDA_ROOT_ID
+          ? HHPANDA_ROOT_NAME
+          : MY_DRIVE_TAB
         : savedName,
     history: savedHistory.filter((entry) => entry.id !== VIRTUAL_ROOT_ID),
   };

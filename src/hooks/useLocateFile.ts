@@ -21,6 +21,7 @@ import {
   telegramTopicFolderId,
   telegramTopicTitle,
 } from "../utils/telegramTrackMapping";
+import { isHhpandaSyntheticId } from "../utils/hhpandaRoot";
 
 function positiveTopicId(value: unknown): number | null {
   return typeof value === "number" &&
@@ -132,6 +133,8 @@ export function useLocateFile(
       if (fileId.startsWith(DRIVE_ID_PREFIX)) {
         fileId = fileId.replace(DRIVE_ID_PREFIX, "");
       }
+      // HHPanda ids are synthetic: never send them to Drive from locate.
+      if (isHhpandaSyntheticId(fileId)) return;
 
       const clearHighlightTimer = () => {
         if (highlightTimerRef.current !== null) {

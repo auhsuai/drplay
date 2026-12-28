@@ -39,6 +39,8 @@ import {
   persistRootListLocally,
 } from "./driveInit/rootCache";
 import { reconcileRemoteRoots } from "./driveInit/rootReconciliation";
+import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
+import { withHhpandaRoot } from "../utils/hhpandaRoot";
 
 interface UseDriveInitParams {
   accessToken: string | null;
@@ -313,8 +315,12 @@ export const useDriveInit = ({
           return;
         }
 
-        if (roots.length > 0) {
-          const primaryRoot = roots[0];
+        const visibleRoots = withHhpandaRoot(
+          roots,
+          isLoggedIn && isHhpandaGateEnabled(),
+        );
+        if (visibleRoots.length > 0) {
+          const primaryRoot = visibleRoots[0];
           if (primaryRoot === undefined) {
             setAppRootFolder(null);
             setRootFolders([]);
@@ -329,8 +335,8 @@ export const useDriveInit = ({
             if (isCancelled()) return;
           }
           const primaryId = primaryRoot.id;
-          const isMulti = roots.length > 1;
-          setRootFolders(roots);
+          const isMulti = visibleRoots.length > 1;
+          setRootFolders(visibleRoots);
           setAppRootFolder(primaryId);
 
           // Single place that writes the three nav fields, in the original
@@ -357,7 +363,10 @@ export const useDriveInit = ({
             // a user commit landing since then must win over these writes.
             if (rootChangedByUser()) return;
             if (isCancelled()) return;
-            persistRootListLocally(primaryId, roots, accountId);
+            const realPrimary = roots[0];
+            if (realPrimary !== undefined) {
+              persistRootListLocally(realPrimary.id, roots, accountId);
+            }
             expectedSignature = readLocalRootState(false, accountId).signature;
             // Invalidate the local listing only when the configured roots
             // actually changed (account-scoped — see driveInit/rootCache).
@@ -386,7 +395,7 @@ export const useDriveInit = ({
                 if (typeof obj.id === "string") {
                   applyNavTarget(
                     computeNavResume({
-                      roots,
+                      roots: visibleRoots,
                       savedId: obj.id,
                       savedName:
                         typeof obj.name === "string" ? obj.name : MY_DRIVE_TAB,
@@ -432,7 +441,7 @@ export const useDriveInit = ({
                 }
                 applyNavTarget(
                   computeNavResume({
-                    roots,
+                    roots: visibleRoots,
                     savedId: savedCurrentId,
                     savedName: savedCurrentName,
                     savedHistory: history,

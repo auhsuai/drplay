@@ -52,7 +52,12 @@ function isStringRecord(value: unknown): value is Record<string, string> {
 }
 
 function isRootSource(value: unknown): value is RootSource {
-  return value === "google" || value === "telegram" || value === "shared";
+  return (
+    value === "google" ||
+    value === "telegram" ||
+    value === "shared" ||
+    value === "hhpanda"
+  );
 }
 
 function isRootSourceRecord(

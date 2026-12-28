@@ -26,11 +26,12 @@ use super::parse::{
     parse_show_page, parse_wp_rest_posts,
 };
 use super::resolve::{
-    build_result, fetch_show_with, resolve_stream_with, search_shows_with, ADMIN_AJAX_URL,
-    PLAYBACK_API_URL, PLAYER_PHP_URL, REFERER_BASE, WP_REST_POSTS_URL,
+    build_result, fetch_show_with, list_shows_with, list_shows_with_limits, resolve_stream_with,
+    search_shows_with, ADMIN_AJAX_URL, PLAYBACK_API_URL, PLAYER_PHP_URL, REFERER_BASE,
+    WP_REST_POSTS_URL,
 };
 use super::types::{HhpandaEpisode, HhpandaShowSummary};
-use super::{hhpanda_resolve_stream, hhpanda_search_shows};
+use super::{hhpanda_list_shows, hhpanda_resolve_stream, hhpanda_search_shows};
 
 const SEARCH_HTML: &str = include_str!("tests/fixtures/search_tien_nghich.html");
 const SHOW_HTML: &str = include_str!("tests/fixtures/show_tien_nghich_excerpt.html");
@@ -95,6 +96,18 @@ fn http_ok(body: impl Into<Vec<u8>>) -> Result<HttpResponse, TransportError> {
     Ok(HttpResponse {
         status: 200,
         body: body.into(),
+        headers: Vec::new(),
+    })
+}
+
+fn http_ok_with_headers(
+    body: impl Into<Vec<u8>>,
+    headers: Vec<(String, String)>,
+) -> Result<HttpResponse, TransportError> {
+    Ok(HttpResponse {
+        status: 200,
+        body: body.into(),
+        headers,
     })
 }
 
@@ -102,6 +115,7 @@ fn http_status(status: u16, body: &str) -> Result<HttpResponse, TransportError> 
     Ok(HttpResponse {
         status,
         body: body.as_bytes().to_vec(),
+        headers: Vec::new(),
     })
 }
 
@@ -849,6 +863,7 @@ impl MockServer {
             return Ok(HttpResponse {
                 status: 200,
                 body: body.into_bytes(),
+                headers: Vec::new(),
             });
         }
 
@@ -866,6 +881,7 @@ impl MockServer {
                 return Ok(HttpResponse {
                     status,
                     body: b"not found".to_vec(),
+                    headers: Vec::new(),
                 });
             }
             let source = if kind == "vt" { "tiktok" } else { "b2" };
@@ -885,6 +901,7 @@ impl MockServer {
             return Ok(HttpResponse {
                 status: 200,
                 body: mock_embed_html(&pub_b64, video, &pass, source).into_bytes(),
+                headers: Vec::new(),
             });
         }
 
@@ -899,6 +916,7 @@ impl MockServer {
                 return Ok(HttpResponse {
                     status: cfg.playback_status,
                     body: cfg.playback_error_body.clone().into_bytes(),
+                    headers: Vec::new(),
                 });
             }
             let payload = cfg.playback_payload.clone();
@@ -962,6 +980,7 @@ impl MockServer {
             return Ok(HttpResponse {
                 status: 200,
                 body: sealed,
+                headers: Vec::new(),
             });
         }
 
@@ -1687,6 +1706,7 @@ fn dto_serializes_camel_case_fields() {
         post_id: Some(1),
         thumbnail: None,
         en_name: Some("Xian Ni".to_string()),
+        modified: Some("2026-10-04T17:09:34".to_string()),
     };
     let summary_value = serde_json::to_value(&summary).unwrap();
     assert_eq!(summary_value["postId"], 1);
@@ -1695,8 +1715,197 @@ fn dto_serializes_camel_case_fields() {
 }
 
 // ---------------------------------------------------------------------------
+// WP REST show list tests (hhpanda_list_shows)
+// ---------------------------------------------------------------------------
+
+const WP_LIST_PAGE_2_JSON: &str = r#"[
+  {
+    "id": 9999,
+    "modified": "2026-12-27T10:00:00",
+    "date": "2026-12-27T09:00:00",
+    "link": "https:\/\/hhpanda.st\/phim-moi",
+    "title": { "rendered": "Phim M\u1edbi" }
+  },
+  {
+    "id": 17625,
+    "modified": "2026-10-04T17:09:34",
+    "date": "2026-09-01T08:00:00",
+    "link": "https:\/\/hhpanda.st\/tien-nghich-movie-thi-tien-chi-chien",
+    "title": { "rendered": "Duplicate" }
+  },
+  {
+    "id": 8888,
+    "modified": "2026-12-26T11:00:00",
+    "date": "2026-12-25T09:00:00",
+    "link": "https:\/\/evil.example\/not-hhpanda",
+    "title": { "rendered": "Foreign" }
+  }
+]"#;
+
+fn header(name: &str, value: &str) -> (String, String) {
+    (name.to_string(), value.to_string())
+}
+
+#[test]
+fn wp_rest_parse_fills_modified_and_keeps_search_compatible() {
+    let items = parse_wp_rest_posts(WP_REST_JSON).expect("valid wp rest payload");
+    assert_eq!(items.len(), 16);
+    assert_eq!(items[0].slug, "tien-nghich-movie-thi-tien-chi-chien");
+    assert_eq!(items[0].modified.as_deref(), Some("2026-10-04T17:09:34"));
+    assert_eq!(items[1].modified.as_deref(), Some("2026-12-03T11:06:06"));
+}
+
+#[tokio::test]
+async fn list_shows_paginates_by_total_pages_and_dedupes_slugs() {
+    let transport = ScriptedTransport::new(vec![
+        http_ok_with_headers(
+            WP_REST_JSON.as_bytes().to_vec(),
+            vec![header("X-WP-TotalPages", "2")],
+        ),
+        http_ok_with_headers(
+            WP_LIST_PAGE_2_JSON.as_bytes().to_vec(),
+            vec![header("x-wp-totalpages", "2")],
+        ),
+    ]);
+    let items = list_shows_with(&transport, TEST_NO_DELAY)
+        .await
+        .expect("list shows paginates");
+    assert_eq!(
+        items.len(),
+        17,
+        "16 fixture + 1 new, duplicate/foreign skipped"
+    );
+    assert_eq!(items[0].slug, "tien-nghich-movie-thi-tien-chi-chien");
+    assert_eq!(
+        items.last().map(|item| item.slug.as_str()),
+        Some("phim-moi")
+    );
+    assert_eq!(
+        items.last().and_then(|item| item.modified.as_deref()),
+        Some("2026-12-27T10:00:00")
+    );
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    for (index, req) in requests.iter().enumerate() {
+        assert_eq!(req.method, "GET");
+        assert!(req.url.starts_with(WP_REST_POSTS_URL));
+        let parsed = url::Url::parse(&req.url).unwrap();
+        let pairs: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        assert_eq!(pairs.get("per_page").map(String::as_str), Some("100"));
+        assert_eq!(
+            pairs.get("page").map(String::as_str),
+            Some((index + 1).to_string().as_str())
+        );
+        assert_eq!(
+            pairs.get("_fields").map(String::as_str),
+            Some("id,modified,date,link,title")
+        );
+        assert_eq!(req.header_value("Accept"), Some("application/json"));
+    }
+}
+
+#[tokio::test]
+async fn list_shows_defaults_to_single_page_without_header() {
+    let transport = ScriptedTransport::new(vec![http_ok(WP_REST_JSON.as_bytes().to_vec())]);
+    let items = list_shows_with(&transport, TEST_NO_DELAY)
+        .await
+        .expect("single page list");
+    assert_eq!(items.len(), 16);
+    assert_eq!(transport.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn list_shows_respects_safe_page_cap() {
+    let transport = ScriptedTransport::new(vec![
+        http_ok_with_headers(
+            WP_REST_JSON.as_bytes().to_vec(),
+            vec![header("X-WP-TotalPages", "50")],
+        ),
+        http_ok_with_headers(
+            WP_LIST_PAGE_2_JSON.as_bytes().to_vec(),
+            vec![header("X-WP-TotalPages", "50")],
+        ),
+    ]);
+    let items = list_shows_with_limits(&transport, TEST_NO_DELAY, 2)
+        .await
+        .expect("capped list");
+    assert_eq!(transport.requests().len(), 2, "never asks past the cap");
+    assert_eq!(items.len(), 17);
+}
+
+#[tokio::test]
+async fn list_shows_gives_up_on_empty_page_before_total_pages() {
+    let transport = ScriptedTransport::new(vec![
+        http_ok_with_headers(
+            WP_REST_JSON.as_bytes().to_vec(),
+            vec![header("X-WP-TotalPages", "5")],
+        ),
+        http_ok_with_headers("[]", vec![header("X-WP-TotalPages", "5")]),
+    ]);
+    let items = list_shows_with(&transport, TEST_NO_DELAY)
+        .await
+        .expect("stops on empty page");
+    assert_eq!(transport.requests().len(), 2);
+    assert_eq!(items.len(), 16);
+}
+
+#[tokio::test]
+async fn list_shows_http_error_retries_then_reports_context() {
+    let transport = ScriptedTransport::new(vec![
+        http_status(500, "server error"),
+        http_status(500, "server error"),
+        http_status(500, "server error"),
+    ]);
+    let error = list_shows_with(&transport, TEST_NO_DELAY)
+        .await
+        .expect_err("500 fails with context");
+    assert_eq!(error.code, ErrorCode::ListFailed);
+    let text = error.to_string();
+    assert!(text.contains("list_failed"), "text={text}");
+    assert!(text.contains("page=1"), "text={text}");
+    assert!(text.contains("500"), "text={text}");
+    assert_eq!(transport.requests().len(), 3, "GET retried twice");
+}
+
+#[tokio::test]
+async fn list_shows_404_is_not_retried() {
+    let transport = ScriptedTransport::new(vec![http_status(404, "not found")]);
+    let error = list_shows_with(&transport, TEST_NO_DELAY)
+        .await
+        .expect_err("404 fails");
+    assert_eq!(error.code, ErrorCode::ListFailed);
+    assert!(error.to_string().contains("404"), "error={error}");
+    assert_eq!(transport.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn list_shows_invalid_json_reports_parse_failed_with_page() {
+    let transport = ScriptedTransport::new(vec![http_ok("not json")]);
+    let error = list_shows_with(&transport, TEST_NO_DELAY)
+        .await
+        .expect_err("invalid json fails");
+    assert_eq!(error.code, ErrorCode::ParseFailed);
+    assert!(error.to_string().contains("page=1"), "error={error}");
+}
+
+// ---------------------------------------------------------------------------
 // Live tests (network; run with `-- --ignored --nocapture`)
 // ---------------------------------------------------------------------------
+
+#[tokio::test]
+#[ignore = "hits live hhpanda.st"]
+async fn live_list_shows() {
+    let items = hhpanda_list_shows().await.expect("live list shows command");
+    println!("LIVE list shows: {} items", items.len());
+    for item in items.iter().take(5) {
+        println!(
+            "  slug={} title={} postId={:?} modified={:?}",
+            item.slug, item.title, item.post_id, item.modified
+        );
+    }
+    assert!(!items.is_empty());
+    assert!(items.iter().any(|item| item.slug == "tien-nghich"));
+}
 
 #[tokio::test]
 #[ignore = "hits live hhpanda.st"]

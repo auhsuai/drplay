@@ -40,7 +40,7 @@ export type SyncedTrack = {
   resourceKey?: string;
   parentId?: string;
   parentName?: string;
-  source?: "google" | "telegram" | "shared";
+  source?: "google" | "telegram" | "shared" | "hhpanda";
   durationSecs?: number;
 };
 

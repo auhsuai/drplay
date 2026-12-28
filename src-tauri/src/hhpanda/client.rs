@@ -73,11 +73,19 @@ impl HttpRequest {
 pub(crate) struct HttpResponse {
     pub status: u16,
     pub body: Vec<u8>,
+    pub headers: Vec<(String, String)>,
 }
 
 impl HttpResponse {
     pub(crate) fn is_success(&self) -> bool {
         (200..300).contains(&self.status)
+    }
+
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
     }
 
     fn is_retryable_status(&self) -> bool {
@@ -179,10 +187,21 @@ impl HhpandaTransport for ReqwestTransport {
             }
             let response = builder.send().await.map_err(classify_reqwest_error)?;
             let status = response.status().as_u16();
+            let headers = response
+                .headers()
+                .iter()
+                .filter_map(|(name, value)| {
+                    value
+                        .to_str()
+                        .ok()
+                        .map(|text| (name.as_str().to_string(), text.to_string()))
+                })
+                .collect();
             let body = response.bytes().await.map_err(classify_reqwest_error)?;
             Ok(HttpResponse {
                 status,
                 body: body.to_vec(),
+                headers,
             })
         })
     }

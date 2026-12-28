@@ -10,6 +10,7 @@ import {
 import { getMemCacheEntry } from "../../../utils/metadata/cache";
 import { readCachedEntry } from "../../../utils/metadata/parse";
 import { isTelegramDriveItem } from "../../../utils/telegram";
+import { isHhpandaItem } from "../../../utils/hhpandaRoot";
 
 const SONG_CARD_MODULE = "SongCard";
 // Mirrors V_PLACEHOLDER (constants.ts). Any v below it is a real parse — the
@@ -139,6 +140,7 @@ export function useSongCardMetadata({
   );
 
   const isTelegram = isTelegramDriveItem(item);
+  const isHhpanda = isHhpandaItem(item);
   const { coverUrl, setCoverUrl, retry } = useTrackMetadata({
     fileId: item.id,
     token,
@@ -149,7 +151,7 @@ export function useSongCardMetadata({
     // Telegram tracks have no Drive metadata fetch path; cached metadata is
     // read below (cache-only, no network) so columns/metadata line stay
     // symmetric with search/display filters when a row exists.
-    enabled: !item.isFolder && !!token && !isTelegram,
+    enabled: !item.isFolder && !!token && !isTelegram && !isHhpanda,
     debounceMs: TRACK_METADATA_DEBOUNCE_MS,
     coverVariant: "thumb",
     imgRef,

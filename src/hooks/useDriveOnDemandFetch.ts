@@ -26,6 +26,7 @@ import {
 import { useActiveAccountId } from "../utils/activeAccount";
 import { isTelegramAccountId } from "../utils/accountIds";
 import { parseTelegramTopicFolderId } from "../utils/telegramTrackMapping";
+import { isHhpandaSyntheticId } from "../utils/hhpandaRoot";
 import { rememberTotalSizesInServiceWorker } from "../utils/swPrefetch";
 
 const DRIVE_PAGE_SIZE = 1000;
@@ -79,6 +80,16 @@ export function useDriveOnDemandFetch({
       .rootFolders.find((root) => root.id === currentFolderId);
     if (currentRoot !== undefined && rootSource(currentRoot) === "telegram") {
       setIsLoadingTracks(false);
+      return;
+    }
+    // HHPanda root/show/episode ids are synthetic and never reach Drive — even
+    // after the gate was turned off while a stale folder id was still open.
+    if (
+      isHhpandaSyntheticId(currentFolderId) ||
+      (currentRoot !== undefined && rootSource(currentRoot) === "hhpanda")
+    ) {
+      setIsLoadingTracks(false);
+      setListingError(false);
       return;
     }
     // Forum topic folders are synthetic Telegram folders too: never send their

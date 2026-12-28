@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+import "fake-indexeddb/auto";
+import Dexie from "dexie";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { db } from "../db/db";
+import { DB_NAME } from "../db/dbTestUtils";
+import type { HhpandaShowDetail, HhpandaShowSummary } from "./hhpandaApi";
+import {
+  HHPANDA_SHOWS_SCOPE,
+  getHhpandaShow,
+  getHhpandaSyncState,
+  hhpandaShowScope,
+  listHhpandaShowEpisodes,
+  listHhpandaShows,
+  saveHhpandaShow,
+  saveHhpandaShows,
+} from "./hhpandaIndex";
+
+const ACCOUNT_A = "me@example.com";
+const ACCOUNT_B = "other@example.com";
+
+function summary(
+  slug: string,
+  overrides: Partial<HhpandaShowSummary> = {},
+): HhpandaShowSummary {
+  return {
+    slug,
+    title: slug,
+    url: `https://hhpanda.st/${slug}`,
+    ...overrides,
+  };
+}
+
+function detail(slug: string): HhpandaShowDetail {
+  return {
+    slug,
+    title: `Title ${slug}`,
+    url: `https://hhpanda.st/${slug}`,
+    postId: "59",
+    episodes: [
+      {
+        postId: "59",
+        ep: "tap-1",
+        sv: 1,
+        href: "https://hhpanda.st/watch-x/tap-1-sv1.html",
+        label: "Tập 1",
+      },
+      {
+        postId: "60",
+        ep: "tap-1",
+        sv: 2,
+        href: "https://hhpanda.st/watch-x/tap-1-sv2.html",
+        label: "Tập 1",
+      },
+    ],
+  };
+}
+
+beforeEach(async () => {
+  localStorage.clear();
+  await db.hhpandaShows.clear();
+  await db.hhpandaEpisodes.clear();
+  await db.hhpandaSync.clear();
+});
+
+afterEach(async () => {
+  await db.hhpandaShows.clear();
+  await db.hhpandaEpisodes.clear();
+  await db.hhpandaSync.clear();
+  await Dexie.delete(DB_NAME).catch(() => undefined);
+});
+
+describe("hhpandaIndex (Dexie v20 cache)", () => {
+  it("saves and lists shows scoped per account, prunes removed shows and records sync", async () => {
+    await saveHhpandaShows(ACCOUNT_A, [
+      summary("a", { title: "A", postId: 1, modified: "2026-01-01T00:00:00" }),
+      summary("b", { title: "B" }),
+    ]);
+    await saveHhpandaShows(ACCOUNT_B, [summary("b", { title: "B other" })]);
+
+    const listA = await listHhpandaShows(ACCOUNT_A);
+    expect(listA.map((row) => row.slug).sort()).toEqual(["a", "b"]);
+    expect(listA.find((row) => row.slug === "a")).toMatchObject({
+      title: "A",
+      postId: 1,
+      modified: "2026-01-01T00:00:00",
+    });
+    const listB = await listHhpandaShows(ACCOUNT_B);
+    expect(listB).toHaveLength(1);
+    expect(listB[0]?.title).toBe("B other");
+
+    const sync = await getHhpandaSyncState(ACCOUNT_A, HHPANDA_SHOWS_SCOPE);
+    expect(sync?.lastSyncedAt).toBeGreaterThan(0);
+
+    await saveHhpandaShows(ACCOUNT_A, [summary("c", { title: "C" })]);
+    const pruned = await listHhpandaShows(ACCOUNT_A);
+    expect(pruned.map((row) => row.slug)).toEqual(["c"]);
+    expect((await listHhpandaShows(ACCOUNT_B)).map((row) => row.slug)).toEqual([
+      "b",
+    ]);
+  });
+
+  it("saves show detail episodes and replaces them on refetch", async () => {
+    await saveHhpandaShows(ACCOUNT_A, [
+      summary("x", { title: "List Title", modified: "2026-02-02T00:00:00" }),
+    ]);
+    await saveHhpandaShow(ACCOUNT_A, detail("x"));
+
+    let rows = await listHhpandaShowEpisodes(ACCOUNT_A, "x");
+    expect(rows.map((row) => `${row.ep}:${String(row.sv)}`).sort()).toEqual([
+      "tap-1:1",
+      "tap-1:2",
+    ]);
+    const show = await getHhpandaShow(ACCOUNT_A, "x");
+    expect(show?.title).toBe("Title x");
+    expect(show?.modified).toBe("2026-02-02T00:00:00");
+    const sync = await getHhpandaSyncState(ACCOUNT_A, hhpandaShowScope("x"));
+    expect(sync?.lastSyncedAt).toBeGreaterThan(0);
+
+    await saveHhpandaShow(ACCOUNT_A, {
+      ...detail("x"),
+      episodes: [
+        {
+          postId: "70",
+          ep: "tap-2",
+          sv: 1,
+          href: "https://hhpanda.st/watch-x/tap-2-sv1.html",
+        },
+      ],
+    });
+    rows = await listHhpandaShowEpisodes(ACCOUNT_A, "x");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ ep: "tap-2", sv: 1, postId: "70" });
+    expect(await listHhpandaShowEpisodes(ACCOUNT_B, "x")).toEqual([]);
+  });
+});

@@ -19,8 +19,8 @@ pub use types::{
 };
 
 use crate::hhpanda::error::HhpandaError;
-use crate::hhpanda::resolve::{fetch_show, search_shows};
 pub(crate) use crate::hhpanda::resolve::resolve_stream;
+use crate::hhpanda::resolve::{fetch_show, list_shows, search_shows};
 
 fn command_error(action: &str, context: &str, error: &HhpandaError) -> String {
     log::warn!("[hhpanda] {action} failed for {context}: {error}");
@@ -45,6 +45,13 @@ pub async fn hhpanda_search_shows(query: String) -> Result<Vec<HhpandaShowSummar
             &error,
         )
     })
+}
+
+#[tauri::command]
+pub async fn hhpanda_list_shows() -> Result<Vec<HhpandaShowSummary>, String> {
+    list_shows()
+        .await
+        .map_err(|error| command_error("list_shows", "wp-json posts", &error))
 }
 
 #[tauri::command]

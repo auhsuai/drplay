@@ -43,6 +43,8 @@ import {
   accountDbNavStateKey,
 } from "../utils/storageKeys";
 import { classifyError } from "./useDriveShared";
+import { isHhpandaGateEnabled } from "../utils/hhpandaGate";
+import { stripHhpandaRoots, withHhpandaRoot } from "../utils/hhpandaRoot";
 
 // The exact root-folder part of the shared config document. Kept so a failed
 // cloud write can be retried later with the SAME payload/timestamp (never a
@@ -111,7 +113,8 @@ export const useDriveRootSelector = () => {
   // config document. An invalid list is rejected before touching anything.
   const commitRootFolders = useCallback(
     async (roots: RootFolder[]): Promise<boolean> => {
-      const parsed = parseRootFolders(roots);
+      // The hidden HHPanda root is live-only; never parse/persist/cloud-sync it.
+      const parsed = parseRootFolders(stripHhpandaRoots(roots));
       if (parsed === null) {
         void captureError({
           level: "error",
@@ -121,7 +124,7 @@ export const useDriveRootSelector = () => {
         return false;
       }
 
-      const [primary, ...rest] = parsed;
+      const primary = parsed[0];
       if (primary === undefined) {
         void captureError({
           level: "error",
@@ -130,7 +133,8 @@ export const useDriveRootSelector = () => {
         });
         return false;
       }
-      const isMulti = rest.length > 0;
+      const visibleRoots = withHhpandaRoot(parsed, isHhpandaGateEnabled());
+      const isMulti = visibleRoots.length > 1;
       const accountId = getActiveAccountId();
       const totalRootCount =
         parsed.length + countOtherAccountsRootFolders(accountId);
@@ -179,7 +183,7 @@ export const useDriveRootSelector = () => {
         "root-folders-updated-write",
       );
 
-      setRootFolders(committedRoots);
+      setRootFolders(visibleRoots);
       setAppRootFolder(primary.id);
       setCurrentFolderId(isMulti ? VIRTUAL_ROOT_ID : primary.id);
       setCurrentFolderName(

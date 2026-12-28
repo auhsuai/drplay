@@ -13,6 +13,8 @@ import { normalizeDriveResourceKey } from "../utils/driveTypes";
 import { rootSource } from "../utils/rootFolders";
 import type { RootSource } from "../utils/rootFolders";
 import { filterLanguageFromI18n } from "../search/filterQuery";
+import { useHhpandaGateEnabled } from "./useHhpandaGateEnabled";
+import { isHhpandaItem } from "../utils/hhpandaRoot";
 
 const GLOBAL_SEARCH_LIMIT = 500;
 
@@ -133,17 +135,25 @@ export function useDriveSearch(
   // useDriveRootSelector). Read at render so a root change re-renders and the
   // context below carries the fresh ids on the next query frame.
   const rootFolders = useDriveStore((state) => state.rootFolders);
-  const rootIds = useMemo(() => rootFolders.map((r) => r.id), [rootFolders]);
+  const hhpandaGateEnabled = useHhpandaGateEnabled();
+  const visibleRoots = useMemo(
+    () =>
+      rootFolders.filter(
+        (root) => hhpandaGateEnabled || root.source !== "hhpanda",
+      ),
+    [rootFolders, hhpandaGateEnabled],
+  );
+  const rootIds = useMemo(() => visibleRoots.map((r) => r.id), [visibleRoots]);
   const rootNames = useMemo<Record<string, string>>(() => {
     const out: Record<string, string> = {};
-    for (const root of rootFolders) out[root.id] = root.name;
+    for (const root of visibleRoots) out[root.id] = root.name;
     return out;
-  }, [rootFolders]);
+  }, [visibleRoots]);
   const rootSources = useMemo<Record<string, RootSource>>(() => {
     const out: Record<string, RootSource> = {};
-    for (const root of rootFolders) out[root.id] = rootSource(root);
+    for (const root of visibleRoots) out[root.id] = rootSource(root);
     return out;
-  }, [rootFolders]);
+  }, [visibleRoots]);
 
   // NO reset on query change (user feedback 2026-10-31, replaces the old I2
   // reset rule): clearing the query only clears the RESULTS — mode AND sort
@@ -242,8 +252,11 @@ export function useDriveSearch(
       { localTotalMatches: totalMatches, localTruncated: truncated },
       pinnedIds,
     );
+    const gateVisibleHits = hhpandaGateEnabled
+      ? result.hits
+      : result.hits.filter((hit) => !isHhpandaItem(hit));
     return {
-      items: result.hits.map((hit) =>
+      items: gateVisibleHits.map((hit) =>
         mapSearchHitToDriveItem(hit, t("drive.search_result")),
       ),
       totalMatches:
@@ -263,6 +276,7 @@ export function useDriveSearch(
     truncated,
     t,
     pinnedIds,
+    hhpandaGateEnabled,
   ]);
 
   return {

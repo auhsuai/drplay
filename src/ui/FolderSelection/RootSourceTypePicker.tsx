@@ -9,15 +9,18 @@ import {
   LIST_ROW_PADDING,
 } from "../MainContent/components/listColumnLayout";
 
+// HHPanda is a hidden source: it is never offered in the manual add picker.
+export type PickerRootSource = Exclude<RootSource, "hhpanda">;
+
 const SOURCE_OPTIONS = [
   { source: "google", labelKey: "drive.source_google" },
   { source: "telegram", labelKey: "drive.source_telegram" },
   { source: "shared", labelKey: "drive.source_shared" },
-] as const satisfies readonly { source: RootSource; labelKey: string }[];
+] as const satisfies readonly { source: PickerRootSource; labelKey: string }[];
 
 export interface RootSourceTypePickerProps {
-  availability: Record<RootSource, boolean>;
-  onSelect: (source: RootSource) => void;
+  availability: Record<PickerRootSource, boolean>;
+  onSelect: (source: PickerRootSource) => void;
 }
 
 export function RootSourceTypePicker({
@@ -29,7 +32,7 @@ export function RootSourceTypePicker({
 
   const handleKeyDown = (
     event: KeyboardEvent<HTMLDivElement>,
-    source: RootSource,
+    source: PickerRootSource,
     available: boolean,
   ) => {
     if (!available) return;

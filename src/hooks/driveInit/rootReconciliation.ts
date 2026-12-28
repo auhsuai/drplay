@@ -8,6 +8,7 @@ import {
   type RootFolder,
 } from "../../utils/rootFolders";
 import { captureError } from "../../utils/errorLog";
+import { stripHhpandaRoots } from "../../utils/hhpandaRoot";
 import { classifyError } from "../useDriveShared";
 import { getActiveAccountId } from "../../utils/activeAccount";
 import { readLegacyRootId, readLegacyRootName } from "./rootConfig";
@@ -45,7 +46,7 @@ export function selectAuthoritativeRoots(
   const { remoteConfig, localRoots, localUpdatedAt } = input;
   const warnings: AuthoritativeRootWarning[] = [];
   if (remoteConfig === null) {
-    return { proposed: localRoots, warnings };
+    return { proposed: stripHhpandaRoots(localRoots), warnings };
   }
   const remoteUpdatedAt =
     typeof remoteConfig.updatedAt === "number" &&
@@ -102,7 +103,7 @@ export function selectAuthoritativeRoots(
       ? [{ id: legacyId, name: readLegacyRootName(remoteConfig) }]
       : localRoots;
   }
-  return { proposed, warnings };
+  return { proposed: stripHhpandaRoots(proposed), warnings };
 }
 
 // ─── Step 3: verify every root (async, cancellation-gated) ─────────────────

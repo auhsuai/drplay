@@ -1,7 +1,7 @@
 // Ordered list of the user's root folders. Index 0 is the primary root — the
 // library scope and the default landing folder. A configured list always has
 // at least 1 entry and at most MAX_ROOT_FOLDERS.
-export type RootSource = "google" | "telegram" | "shared";
+export type RootSource = "google" | "telegram" | "shared" | "hhpanda";
 
 // The subset of Drive file capabilities the library cares about. Fields are
 // optional because a source (e.g. Telegram) may not know all of them.
@@ -39,7 +39,12 @@ export const MAX_ROOT_FOLDERS = 20;
  */
 export const ROOT_FOLDERS_SYNCED_EVENT = "drplay-root-folders-synced";
 
-const ROOT_SOURCES: readonly RootSource[] = ["google", "telegram", "shared"];
+const ROOT_SOURCES: readonly RootSource[] = [
+  "google",
+  "telegram",
+  "shared",
+  "hhpanda",
+];
 
 function isRootSource(value: unknown): value is RootSource {
   return (
