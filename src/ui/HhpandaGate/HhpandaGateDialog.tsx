@@ -9,6 +9,7 @@ import {
   HHPANDA_GATE_SHORTCUT_EVENT,
   isHhpandaGateEnabled,
   setHhpandaGateEnabled,
+  subscribeHhpandaGate,
   verifyHhpandaGateKey,
 } from "../../utils/hhpandaGate";
 
@@ -40,6 +41,16 @@ export function HhpandaGateDialog() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [focusNonce, setFocusNonce] = useState(0);
+  const [gateEnabled, setGateEnabled] = useState<boolean>(() =>
+    isHhpandaGateEnabled(),
+  );
+
+  // Keep the dialog wording in sync with the gate state (enable vs disable).
+  useEffect(() => {
+    return subscribeHhpandaGate(() => {
+      setGateEnabled(isHhpandaGateEnabled());
+    });
+  }, []);
 
   const moveToDialog = useCallback((next: GateDialog): void => {
     dialogRef.current = next;
@@ -57,6 +68,7 @@ export function HhpandaGateDialog() {
     setKeyInput("");
     setErrorMessage(null);
     setVerifying(false);
+    setGateEnabled(isHhpandaGateEnabled());
     moveToDialog("key");
   }, [moveToDialog]);
 
@@ -209,7 +221,11 @@ export function HhpandaGateDialog() {
               </div>
 
               <p className="text-gray-500 dark:text-gray-400 text-sm">
-                {t("hhpanda_gate.key_dialog_body")}
+                {t(
+                  gateEnabled
+                    ? "hhpanda_gate.key_dialog_body_disable"
+                    : "hhpanda_gate.key_dialog_body_enable",
+                )}
               </p>
 
               <form

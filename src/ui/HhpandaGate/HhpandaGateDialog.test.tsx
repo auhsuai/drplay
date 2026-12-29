@@ -11,7 +11,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { HhpandaGateDialog } from "./HhpandaGateDialog";
-import { HHPANDA_GATE_SHORTCUT_EVENT } from "../../utils/hhpandaGate";
+import {
+  HHPANDA_GATE_SHORTCUT_EVENT,
+  setHhpandaGateEnabled,
+} from "../../utils/hhpandaGate";
 import { HHPANDA_GATE_ENABLED_KEY } from "../../utils/storageKeys";
 import { captureError } from "../../utils/errorLog";
 
@@ -103,6 +106,44 @@ describe("HhpandaGateDialog", () => {
 
     await fireShortcut();
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  });
+
+  it("describes enabling the feature while the gate is off", async () => {
+    render(<HhpandaGateDialog />);
+    await fireShortcut();
+    expect(
+      screen.getByText("hhpanda_gate.key_dialog_body_enable"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("hhpanda_gate.key_dialog_body_disable"),
+    ).toBeNull();
+  });
+
+  it("describes disabling the feature while the gate is on", async () => {
+    localStorage.setItem(HHPANDA_GATE_ENABLED_KEY, "true");
+    render(<HhpandaGateDialog />);
+    await fireShortcut();
+    expect(
+      screen.getByText("hhpanda_gate.key_dialog_body_disable"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("hhpanda_gate.key_dialog_body_enable"),
+    ).toBeNull();
+  });
+
+  it("updates the description when the gate state changes while the dialog is open", async () => {
+    render(<HhpandaGateDialog />);
+    await fireShortcut();
+    expect(
+      screen.getByText("hhpanda_gate.key_dialog_body_enable"),
+    ).toBeTruthy();
+
+    act(() => {
+      setHhpandaGateEnabled(true);
+    });
+    expect(
+      screen.getByText("hhpanda_gate.key_dialog_body_disable"),
+    ).toBeTruthy();
   });
 
   it("shows an inline error for an empty key without calling the backend or closing", async () => {

@@ -27,7 +27,12 @@ pub(crate) use crate::hhpanda::resolve::resolve_stream;
 use crate::hhpanda::resolve::{fetch_show, fetch_updates, list_shows, search_shows};
 
 fn command_error(action: &str, context: &str, error: &HhpandaError) -> String {
-    log::warn!("[hhpanda] {action} failed for {context}: {error}");
+    if error.code == error::ErrorCode::CoverNotFound {
+        // Permanent cover miss (404/410): debug only, no warn noise.
+        log::debug!("[hhpanda] {action} skipped for {context}: {error}");
+    } else {
+        log::warn!("[hhpanda] {action} failed for {context}: {error}");
+    }
     error.to_string()
 }
 

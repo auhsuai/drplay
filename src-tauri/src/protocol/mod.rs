@@ -18,6 +18,44 @@ fn cors_response_builder(status: StatusCode) -> tauri::http::response::Builder {
         .header("Access-Control-Allow-Origin", "*")
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum CoverRoute {
+    Hhpanda(String),
+    Stp(String),
+}
+
+fn cover_path_param(parsed: &url::Url) -> String {
+    parsed
+        .query_pairs()
+        .find(|(key, _)| key == "path")
+        .map(|(_, value)| value.into_owned())
+        .unwrap_or_default()
+}
+
+/// Maps a GET cover request to its route + `path` query value. Accepts the
+/// canonical `drplay://localhost/<route>?path=...` form (what wry hands the
+/// handler after reverting `http://drplay.localhost/<route>...`) and the
+/// legacy `drplay://<route>?path=...` form where `<route>` parsed as host.
+fn parse_cover_route(method: &str, parsed: &url::Url) -> Option<CoverRoute> {
+    if method != "GET" {
+        return None;
+    }
+    let path = parsed.path();
+    let host = parsed.host_str().unwrap_or_default();
+    let route = match host {
+        _ if path == "/hhpanda-cover" => "hhpanda-cover",
+        _ if path == "/stp-cover" => "stp-cover",
+        "hhpanda-cover" if path.is_empty() || path == "/" => "hhpanda-cover",
+        "stp-cover" if path.is_empty() || path == "/" => "stp-cover",
+        _ => return None,
+    };
+    let path_param = cover_path_param(parsed);
+    Some(match route {
+        "hhpanda-cover" => CoverRoute::Hhpanda(path_param),
+        _ => CoverRoute::Stp(path_param),
+    })
+}
+
 pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder.register_asynchronous_uri_scheme_protocol("drplay", move |_app, request, responder| {
         tauri::async_runtime::spawn(async move {
@@ -85,38 +123,49 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             }
 
             // GET /hhpanda-cover?path=<absolute coverPath from hhpanda_cache_cover>
-            // Serves only files under <app_data_dir>/hhpanda-covers; the Rust
-            // reader validates the file name and joins it under the trusted root.
-            if method == "GET" && path == "/hhpanda-cover" {
-                let path_param = parsed_url
-                    .query_pairs()
-                    .find(|(key, _)| key == "path")
-                    .map(|(_, value)| value.into_owned())
-                    .unwrap_or_default();
-                match crate::hhpanda::read_hhpanda_cover(&path_param) {
+            // and GET /stp-cover?path=<absolute coverPath from sieutamphim_cache_cover>.
+            // Each serves only files under its permanent app-data covers root;
+            // the Rust reader validates the file name and joins it under the
+            // trusted root.
+            if let Some(route) = parse_cover_route(method.as_str(), &parsed_url) {
+                let (result, label) = match route {
+                    CoverRoute::Hhpanda(path_param) => (
+                        crate::hhpanda::read_hhpanda_cover(&path_param),
+                        "hhpanda cover",
+                    ),
+                    CoverRoute::Stp(path_param) => (
+                        crate::sieutamphim::read_stp_cover(&path_param),
+                        "stp cover",
+                    ),
+                };
+                match result {
                     Ok((bytes, content_type)) => responder.respond(
                         cors_response_builder(StatusCode::OK)
                             .header("Content-Type", content_type)
                             .header("Cache-Control", "public, max-age=31536000, immutable")
                             .body(bytes)
                             .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 200 (hhpanda cover) response: {e}");
+                                eprintln!("[protocol] failed to build 200 ({label}) response: {e}");
                                 Response::new(Vec::new())
                             }),
                     ),
-                    Err(crate::hhpanda::cover::CoverReadError::BadPath) => responder.respond(
-                        cors_response_builder(StatusCode::BAD_REQUEST)
-                            .body(Vec::new())
-                            .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 400 (hhpanda cover) response: {e}");
-                                Response::new(Vec::new())
-                            }),
-                    ),
+                    Err(crate::hhpanda::cover::CoverReadError::BadPath) => {
+                        responder.respond(
+                            cors_response_builder(StatusCode::BAD_REQUEST)
+                                .body(Vec::new())
+                                .unwrap_or_else(|e| {
+                                    eprintln!(
+                                        "[protocol] failed to build 400 ({label}) response: {e}"
+                                    );
+                                    Response::new(Vec::new())
+                                }),
+                        )
+                    }
                     Err(crate::hhpanda::cover::CoverReadError::NotFound) => responder.respond(
                         cors_response_builder(StatusCode::NOT_FOUND)
                             .body(Vec::new())
                             .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 404 (hhpanda cover) response: {e}");
+                                eprintln!("[protocol] failed to build 404 ({label}) response: {e}");
                                 Response::new(Vec::new())
                             }),
                     ),
@@ -124,55 +173,7 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
                         cors_response_builder(StatusCode::INTERNAL_SERVER_ERROR)
                             .body(Vec::new())
                             .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 500 (hhpanda cover) response: {e}");
-                                Response::new(Vec::new())
-                            }),
-                    ),
-                }
-                return;
-            }
-
-            // GET /stp-cover?path=<absolute coverPath from sieutamphim_cache_cover>
-            // Serves only files under <app_data_dir>/stp-covers; the Rust
-            // reader validates the file name and joins it under the trusted root.
-            if method == "GET" && path == "/stp-cover" {
-                let path_param = parsed_url
-                    .query_pairs()
-                    .find(|(key, _)| key == "path")
-                    .map(|(_, value)| value.into_owned())
-                    .unwrap_or_default();
-                match crate::sieutamphim::read_stp_cover(&path_param) {
-                    Ok((bytes, content_type)) => responder.respond(
-                        cors_response_builder(StatusCode::OK)
-                            .header("Content-Type", content_type)
-                            .header("Cache-Control", "public, max-age=31536000, immutable")
-                            .body(bytes)
-                            .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 200 (stp cover) response: {e}");
-                                Response::new(Vec::new())
-                            }),
-                    ),
-                    Err(crate::hhpanda::cover::CoverReadError::BadPath) => responder.respond(
-                        cors_response_builder(StatusCode::BAD_REQUEST)
-                            .body(Vec::new())
-                            .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 400 (stp cover) response: {e}");
-                                Response::new(Vec::new())
-                            }),
-                    ),
-                    Err(crate::hhpanda::cover::CoverReadError::NotFound) => responder.respond(
-                        cors_response_builder(StatusCode::NOT_FOUND)
-                            .body(Vec::new())
-                            .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 404 (stp cover) response: {e}");
-                                Response::new(Vec::new())
-                            }),
-                    ),
-                    Err(crate::hhpanda::cover::CoverReadError::Io) => responder.respond(
-                        cors_response_builder(StatusCode::INTERNAL_SERVER_ERROR)
-                            .body(Vec::new())
-                            .unwrap_or_else(|e| {
-                                eprintln!("[protocol] failed to build 500 (stp cover) response: {e}");
+                                eprintln!("[protocol] failed to build 500 ({label}) response: {e}");
                                 Response::new(Vec::new())
                             }),
                     ),
@@ -293,9 +294,96 @@ fn cover_response_body(bytes_val: Bytes) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cover_response_body, cors_response_builder};
+    use super::{cors_response_builder, cover_response_body, parse_cover_route, CoverRoute};
+    use crate::hhpanda::cover::{
+        read_cover_from_root as read_hhpanda_cover_from_root, CoverReadError,
+    };
+    use crate::sieutamphim::cover::read_cover_from_root as read_stp_cover_from_root;
     use bytes::Bytes;
     use tauri::http::StatusCode;
+
+    fn temp_cover_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "drplay-protocol-cover-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn fe_hhpanda_cover_url_routes_to_bytes_and_content_type() {
+        // FE emits http://drplay.localhost/hhpanda-cover?path=... on Windows
+        // (WebView2 workaround origin); wry reverts it to
+        // drplay://localhost/hhpanda-cover?path=... before the handler runs.
+        let encoded = "C%3A%5CUsers%5Cme%5CAppData%5CRoaming%5Ccom.drplay.app%5Chhpanda-covers%5Ctien-nghich.jpg";
+        for uri in [
+            format!("drplay://localhost/hhpanda-cover?path={encoded}"),
+            format!("http://drplay.localhost/hhpanda-cover?path={encoded}"),
+        ] {
+            let parsed = url::Url::parse(&uri).unwrap();
+            assert_eq!(parsed.path(), "/hhpanda-cover", "uri={uri}");
+            match parse_cover_route("GET", &parsed) {
+                Some(CoverRoute::Hhpanda(path_param)) => {
+                    let dir = temp_cover_dir("hhpanda");
+                    let bytes = vec![0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+                    std::fs::write(dir.join("tien-nghich.jpg"), &bytes).unwrap();
+                    let (served, content_type) =
+                        read_hhpanda_cover_from_root(&dir, &path_param).unwrap();
+                    assert_eq!(served, bytes);
+                    assert_eq!(content_type, "image/jpeg");
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
+                other => panic!("expected hhpanda cover route for {uri}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn fe_stp_cover_url_routes_to_bytes_and_content_type() {
+        let encoded =
+            "C%3A%5CUsers%5Cme%5CAppData%5CRoaming%5Ccom.drplay.app%5Cstp-covers%5Cconan.webp";
+        let uri = format!("drplay://localhost/stp-cover?path={encoded}");
+        let parsed = url::Url::parse(&uri).unwrap();
+        match parse_cover_route("GET", &parsed) {
+            Some(CoverRoute::Stp(path_param)) => {
+                let dir = temp_cover_dir("stp");
+                let bytes = b"RIFF\x10\x00\x00\x00WEBPVP8 ".to_vec();
+                std::fs::write(dir.join("conan.webp"), &bytes).unwrap();
+                let (served, content_type) = read_stp_cover_from_root(&dir, &path_param).unwrap();
+                assert_eq!(served, bytes);
+                assert_eq!(content_type, "image/webp");
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+            other => panic!("expected stp cover route, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn legacy_host_route_form_and_non_get_are_handled() {
+        let parsed = url::Url::parse("drplay://hhpanda-cover?path=a.jpg").unwrap();
+        assert_eq!(
+            parse_cover_route("GET", &parsed),
+            Some(CoverRoute::Hhpanda("a.jpg".to_string()))
+        );
+        let parsed = url::Url::parse("drplay://stp-cover?path=b.webp").unwrap();
+        assert_eq!(
+            parse_cover_route("GET", &parsed),
+            Some(CoverRoute::Stp("b.webp".to_string()))
+        );
+        assert_eq!(parse_cover_route("POST", &parsed), None);
+        let parsed = url::Url::parse("drplay://localhost/cover?id=x").unwrap();
+        assert_eq!(parse_cover_route("GET", &parsed), None);
+    }
+
+    #[test]
+    fn missing_cover_file_reports_not_found() {
+        let dir = temp_cover_dir("missing");
+        let err = read_hhpanda_cover_from_root(&dir, "khong-co.jpg").unwrap_err();
+        assert!(matches!(err, CoverReadError::NotFound));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn cors_response_builder_attaches_allow_origin_to_every_status() {

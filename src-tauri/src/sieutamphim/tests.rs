@@ -2202,8 +2202,19 @@ async fn stp_cover_cache_rejects_non_image_oversize_and_network_failures() {
     let error = cache_cover_in(&root, &fetcher, "missing", STP_POSTER, TEST_BASE)
         .await
         .expect_err("404 fails");
-    assert_eq!(error.code, ErrorCode::CoverFailed);
+    assert_eq!(error.code, ErrorCode::CoverNotFound);
+    assert_eq!(error.code.as_str(), "cover_not_found");
     assert_eq!(fetcher.urls().len(), 1);
+
+    for status in [404u16, 410] {
+        let fetcher =
+            ScriptedCoverFetcher::new(vec![Ok(stp_cover_response(status, None, Vec::new()))]);
+        let error = cache_cover_in(&root, &fetcher, "gone", STP_POSTER, TEST_BASE)
+            .await
+            .expect_err("404/410 is a permanent miss");
+        assert_eq!(error.code, ErrorCode::CoverNotFound);
+        assert_eq!(fetcher.urls().len(), 1, "status {status} must not retry");
+    }
 
     for slug in [
         "bad",

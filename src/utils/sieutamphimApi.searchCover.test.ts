@@ -143,4 +143,14 @@ describe("sieutamphimCacheCover", () => {
     await vi.advanceTimersByTimeAsync(STP_CACHE_COVER_TIMEOUT_MS);
     await assertion;
   });
+
+  it("classifies cover_not_found without logging a warning", async () => {
+    mockedInvoke.mockRejectedValue(
+      "cover_not_found [cover_fetch]: GET https://www.sieutamphim.tech/missing.webp HTTP 404",
+    );
+    await expect(
+      sieutamphimCacheCover("missing", "/posters/missing.webp"),
+    ).rejects.toMatchObject({ kind: "cover_not_found" });
+    expect(mockedCaptureError).not.toHaveBeenCalled();
+  });
 });

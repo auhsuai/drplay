@@ -116,8 +116,11 @@ describe("HhpandaSearchSection covers", () => {
     await waitFor(() => {
       expect(mockedEnsure).toHaveBeenCalled();
     });
-    const img = screen.getByTestId("hhpanda-search-cover");
-    fireEvent.error(img);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const img = screen.queryByTestId("hhpanda-search-cover");
+      if (img === null) break;
+      fireEvent.error(img);
+    }
     expect(screen.queryByTestId("hhpanda-search-cover")).toBeNull();
 
     const row = screen.getByTestId("hhpanda-search-row");

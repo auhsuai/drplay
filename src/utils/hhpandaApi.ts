@@ -52,7 +52,12 @@ export type HhpandaUpdatesPage = {
 };
 
 export type HhpandaApiErrorKind =
-  "gate_disabled" | "timeout" | "command" | "parse" | "unknown";
+  | "gate_disabled"
+  | "timeout"
+  | "command"
+  | "parse"
+  | "unknown"
+  | "cover_not_found";
 
 export class HhpandaApiError extends Error {
   readonly kind: HhpandaApiErrorKind;
@@ -199,6 +204,16 @@ function classifyError(error: unknown): HhpandaApiErrorKind {
   return "unknown";
 }
 
+function isCoverNotFoundError(error: unknown): boolean {
+  const text =
+    typeof error === "string"
+      ? error
+      : error instanceof Error
+        ? error.message
+        : "";
+  return text.includes("cover_not_found");
+}
+
 async function invokeWithTimeout<T>(
   command: string,
   args: Record<string, unknown> | undefined,
@@ -244,6 +259,11 @@ async function runCommand<T>(
     }
     return value;
   } catch (error: unknown) {
+    if (isCoverNotFoundError(error)) {
+      // Permanent 404/410 poster miss: already logged at debug Rust-side, so
+      // skip captureError and let the cover queue mark the slug as skipped.
+      throw new HhpandaApiError("cover_not_found", `${command} cover not found`);
+    }
     const kind = classifyError(error);
     void captureError({
       level: "warn",

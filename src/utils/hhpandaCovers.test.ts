@@ -42,8 +42,22 @@ afterEach(async () => {
 
 describe("hhpandaCovers helpers", () => {
   it("builds the local cover URL from a Rust coverPath", () => {
+    // WebView2 on Windows only reaches the drplay scheme through the
+    // http://drplay.localhost workaround origin.
+    Object.defineProperty(window.navigator, "userAgent", {
+      value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      configurable: true,
+    });
     expect(buildHhpandaCoverUrl(COVER_PATH)).toBe(
-      `drplay://hhpanda-cover?path=${encodeURIComponent(COVER_PATH)}`,
+      `http://drplay.localhost/hhpanda-cover?path=${encodeURIComponent(COVER_PATH)}`,
+    );
+    // Other platforms serve the same handler at drplay://localhost/<route>.
+    Object.defineProperty(window.navigator, "userAgent", {
+      value: "Mozilla/5.0 (X11; Linux x86_64)",
+      configurable: true,
+    });
+    expect(buildHhpandaCoverUrl(COVER_PATH)).toBe(
+      `drplay://localhost/hhpanda-cover?path=${encodeURIComponent(COVER_PATH)}`,
     );
     expect(buildHhpandaCoverUrl("  ")).toBeNull();
     expect(buildHhpandaCoverUrl("")).toBeNull();
@@ -124,6 +138,34 @@ describe("ensureHhpandaCoverCached", () => {
     expect(logged?.message).toContain("hhpanda-cache-cover-failed");
     expect(logged?.message).not.toContain("secret");
     expect(logged?.message).not.toContain(COVER_URL);
+  });
+
+  it("skips a 404 cover silently and never retries it in the same session", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockRejectedValue(
+      "cover_not_found [cover_fetch]: GET https://hhpanda.st/missing.jpg HTTP 404",
+    );
+    await expect(
+      ensureHhpandaCoverCached("missing-404", "https://hhpanda.st/missing.jpg"),
+    ).resolves.toBeNull();
+    await expect(
+      ensureHhpandaCoverCached("missing-404", "https://hhpanda.st/missing.jpg"),
+    ).resolves.toBeNull();
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    expect(mockedCaptureError).not.toHaveBeenCalled();
+  });
+
+  it("still warns on transient 5xx cover failures", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockRejectedValue(
+      "cover_failed [cover_fetch]: GET https://hhpanda.st/busy.jpg HTTP 503",
+    );
+    await expect(
+      ensureHhpandaCoverCached("busy-503", "https://hhpanda.st/busy.jpg"),
+    ).resolves.toBeNull();
+    expect(mockedCaptureError).toHaveBeenCalledWith(
+      expect.objectContaining({ level: "warn", source: "hhpanda" }),
+    );
   });
 
   it("limits concurrent cover downloads to four", async () => {
@@ -269,5 +311,59 @@ describe("cacheHhpandaCoversForShows", () => {
       { slug: "moi", thumbnail: COVER_URL },
     ]);
     expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("ignores 404 rows without logging while caching the other shows", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockImplementation((_command, args) => {
+      const slug = (args as { slug?: string } | undefined)?.slug;
+      if (slug === "mat-anh") {
+        return Promise.reject(
+          new Error(
+            "cover_not_found [cover_fetch]: GET https://hhpanda.st/mat-anh.jpg HTTP 404",
+          ),
+        );
+      }
+      return Promise.resolve("C:\\covers\\ok-404.jpg");
+    });
+    await db.hhpandaShows.bulkPut([
+      {
+        accountId: ACCOUNT,
+        slug: "mat-anh",
+        title: "Mất ảnh",
+        url: "https://hhpanda.st/mat-anh",
+        thumbnail: "https://hhpanda.st/mat-anh.jpg",
+        updatedAt: 1,
+      },
+      {
+        accountId: ACCOUNT,
+        slug: "ok-404",
+        title: "OK",
+        url: "https://hhpanda.st/ok-404",
+        thumbnail: "https://hhpanda.st/wp-content/uploads/ok-404.jpg",
+        updatedAt: 1,
+      },
+    ]);
+
+    await cacheHhpandaCoversForShows(ACCOUNT, [
+      { slug: "mat-anh", thumbnail: "https://hhpanda.st/mat-anh.jpg" },
+      {
+        slug: "ok-404",
+        thumbnail: "https://hhpanda.st/wp-content/uploads/ok-404.jpg",
+      },
+    ]);
+    expect(mockedCaptureError).not.toHaveBeenCalled();
+    expect((await getHhpandaShow(ACCOUNT, "mat-anh"))?.coverPath).toBeUndefined();
+    expect((await getHhpandaShow(ACCOUNT, "ok-404"))?.coverPath).toBe(
+      "C:\\covers\\ok-404.jpg",
+    );
+
+    // A later listing snapshot must not invoke the command for the 404 slug again.
+    mockedInvoke.mockClear();
+    await cacheHhpandaCoversForShows(ACCOUNT, [
+      { slug: "mat-anh", thumbnail: "https://hhpanda.st/mat-anh.jpg" },
+    ]);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    expect(mockedCaptureError).not.toHaveBeenCalled();
   });
 });

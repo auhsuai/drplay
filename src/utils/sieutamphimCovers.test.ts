@@ -45,8 +45,21 @@ afterEach(async () => {
 
 describe("sieutamphimCovers helpers", () => {
   it("builds the local cover URL from a Rust coverPath", () => {
+    // WebView2 on Windows only reaches the drplay scheme through the
+    // http://drplay.localhost workaround origin.
+    Object.defineProperty(window.navigator, "userAgent", {
+      value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      configurable: true,
+    });
     expect(stpCoverUrl(COVER_PATH)).toBe(
-      `drplay://stp-cover?path=${encodeURIComponent(COVER_PATH)}`,
+      `http://drplay.localhost/stp-cover?path=${encodeURIComponent(COVER_PATH)}`,
+    );
+    Object.defineProperty(window.navigator, "userAgent", {
+      value: "Mozilla/5.0 (X11; Linux x86_64)",
+      configurable: true,
+    });
+    expect(stpCoverUrl(COVER_PATH)).toBe(
+      `drplay://localhost/stp-cover?path=${encodeURIComponent(COVER_PATH)}`,
     );
     expect(stpCoverUrl("  ")).toBeNull();
     expect(stpCoverUrl("")).toBeNull();
@@ -137,6 +150,34 @@ describe("ensureStpCoverCached", () => {
     expect(logged?.message).toContain("stp-cache-cover-failed");
     expect(logged?.message).not.toContain("secret");
     expect(logged?.message).not.toContain("posters");
+  });
+
+  it("skips a 404 poster silently and never retries it in the same session", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockRejectedValue(
+      "cover_not_found [cover_fetch]: GET https://www.sieutamphim.tech/poster-404.webp HTTP 404",
+    );
+    await expect(
+      ensureStpCoverCached("missing-404", "/posters/missing-404.webp"),
+    ).resolves.toBeNull();
+    await expect(
+      ensureStpCoverCached("missing-404", "/posters/missing-404.webp"),
+    ).resolves.toBeNull();
+    expect(mockedInvoke).toHaveBeenCalledTimes(1);
+    expect(mockedCaptureError).not.toHaveBeenCalled();
+  });
+
+  it("still warns on transient 5xx poster failures", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockRejectedValue(
+      "cover_failed [cover_fetch]: GET https://www.sieutamphim.tech/poster-busy.webp HTTP 503",
+    );
+    await expect(
+      ensureStpCoverCached("busy-503", "/posters/busy-503.webp"),
+    ).resolves.toBeNull();
+    expect(mockedCaptureError).toHaveBeenCalledWith(
+      expect.objectContaining({ level: "warn", source: "sieutamphim" }),
+    );
   });
 
   it("limits concurrent cover downloads to four", async () => {
@@ -288,5 +329,56 @@ describe("cacheStpCoversForShows", () => {
       { slug: "moi", poster: POSTER },
     ]);
     expect(mockedInvoke).not.toHaveBeenCalled();
+  });
+
+  it("ignores 404 posters without logging while caching the other shows", async () => {
+    setHhpandaGateEnabled(true);
+    const okPoster = "/wp-content/themes/sieutamphim/assets/posters/ok-404.webp";
+    mockedInvoke.mockImplementation((_command, args) => {
+      const slug = (args as { slug?: string } | undefined)?.slug;
+      if (slug === "mat-anh") {
+        return Promise.reject(
+          new Error(
+            "cover_not_found [cover_fetch]: GET https://www.sieutamphim.tech/mat-anh.webp HTTP 404",
+          ),
+        );
+      }
+      return Promise.resolve("C:\\covers\\ok-404.webp");
+    });
+    await db.stpShows.bulkPut([
+      {
+        accountId: ACCOUNT,
+        slug: "mat-anh",
+        title: "Mất ảnh",
+        url: "/xem-phim/mat-anh/",
+        poster: "/posters/mat-anh.webp",
+        updatedAt: 1,
+      },
+      {
+        accountId: ACCOUNT,
+        slug: "ok-404",
+        title: "OK",
+        url: "/xem-phim/ok-404/",
+        poster: okPoster,
+        updatedAt: 1,
+      },
+    ]);
+
+    await cacheStpCoversForShows(ACCOUNT, [
+      { slug: "mat-anh", poster: "/posters/mat-anh.webp" },
+      { slug: "ok-404", poster: okPoster },
+    ]);
+    expect(mockedCaptureError).not.toHaveBeenCalled();
+    expect((await getStpShow(ACCOUNT, "mat-anh"))?.coverPath).toBeUndefined();
+    expect((await getStpShow(ACCOUNT, "ok-404"))?.coverPath).toBe(
+      "C:\\covers\\ok-404.webp",
+    );
+
+    mockedInvoke.mockClear();
+    await cacheStpCoversForShows(ACCOUNT, [
+      { slug: "mat-anh", poster: "/posters/mat-anh.webp" },
+    ]);
+    expect(mockedInvoke).not.toHaveBeenCalled();
+    expect(mockedCaptureError).not.toHaveBeenCalled();
   });
 });

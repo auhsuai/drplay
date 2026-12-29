@@ -55,7 +55,7 @@ export function SourceIcon({
         </svg>
       ) : source === "telegram" ? (
         <Send className="w-full h-full" aria-hidden="true" />
-      ) : source === "hhpanda" ? (
+      ) : source === "hhpanda" || source === "sieutamphim" ? (
         <Link className="w-full h-full" aria-hidden="true" />
       ) : (
         <Users className="w-full h-full" aria-hidden="true" />

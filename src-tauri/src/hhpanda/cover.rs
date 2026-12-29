@@ -282,6 +282,18 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
     }
     let response = fetch_cover_with_retry(fetcher, &url).await?;
     if !(200..300).contains(&response.status) {
+        if matches!(response.status, 404 | 410) {
+            log::debug!(
+                "[hhpanda] cover missing slug={} HTTP {}",
+                slug,
+                response.status
+            );
+            return Err(HhpandaError::new(
+                ErrorCode::CoverNotFound,
+                "cover_fetch",
+                format!("GET {} HTTP {}", short_url(&url), response.status),
+            ));
+        }
         return Err(cover_error(
             "cover_fetch",
             format!("GET {} HTTP {}", short_url(&url), response.status),

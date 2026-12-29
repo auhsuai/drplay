@@ -4,17 +4,20 @@
 // the <img> renders.
 import type { StpShowRow } from "../db/types";
 import { createSemaphore } from "./asyncLimit";
+import { drplayProtocolUrl } from "./drplayProtocol";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
-import { sieutamphimCacheCover } from "./sieutamphimApi";
+import { sieutamphimCacheCover, StpApiError } from "./sieutamphimApi";
 import { updateStpShowCoverPath } from "./sieutamphimIndex";
 
 export const STP_COVER_CONCURRENCY = 4;
-const COVER_URL_PREFIX = "drplay://stp-cover?path=";
 const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
 const MAX_POSTER_INPUT_LEN = 2048;
 
 const coverSemaphore = createSemaphore(STP_COVER_CONCURRENCY);
 const inFlight = new Map<string, Promise<string | null>>();
+// Permanent 404/410 misses for this app session, keyed by slug+poster so a
+// new poster path can still be retried. Kept in memory (no Dexie schema change).
+const coverNotFound = new Set<string>();
 
 export type StpCoverCandidate = Pick<
   StpShowRow,
@@ -25,7 +28,7 @@ export type StpCoverCandidate = Pick<
 export function stpCoverUrl(coverPath: string): string | null {
   const trimmed = coverPath.trim();
   if (trimmed === "") return null;
-  return `${COVER_URL_PREFIX}${encodeURIComponent(trimmed)}`;
+  return drplayProtocolUrl(`stp-cover?path=${encodeURIComponent(trimmed)}`);
 }
 
 function rawPathHasDotOrEmptySegment(raw: string): boolean {
@@ -99,6 +102,8 @@ export function ensureStpCoverCached(
   if (!SLUG_PATTERN.test(slug) || !isStpPosterPath(trimmedPoster)) {
     return Promise.resolve(null);
   }
+  const missKey = `${slug}\u0000${trimmedPoster}`;
+  if (coverNotFound.has(missKey)) return Promise.resolve(null);
   const existing = inFlight.get(slug);
   if (existing !== undefined) return existing;
   const flight = coverSemaphore
@@ -106,7 +111,13 @@ export function ensureStpCoverCached(
       try {
         const path = await sieutamphimCacheCover(slug, trimmedPoster);
         return path.trim() === "" ? null : path;
-      } catch {
+      } catch (error: unknown) {
+        // 404/410: permanent miss, already logged at debug Rust-side; mark it
+        // so later listing snapshots never invoke/log it again this session.
+        if (error instanceof StpApiError && error.kind === "cover_not_found") {
+          coverNotFound.add(missKey);
+          return null;
+        }
         // sieutamphimCacheCover already logged `stp-cache-cover-failed:<kind>`
         // via captureError without the poster URL; keep the queue moving.
         return null;

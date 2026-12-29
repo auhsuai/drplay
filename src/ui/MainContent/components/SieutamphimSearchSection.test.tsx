@@ -160,10 +160,22 @@ describe("SieutamphimSearchSection covers and selection", () => {
     await waitFor(() => {
       expect(mockedEnsure).toHaveBeenCalled();
     });
-    const img = screen.getByTestId("stp-search-cover");
-    fireEvent.error(img);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const img = screen.queryByTestId("stp-search-cover");
+      if (img === null) break;
+      fireEvent.error(img);
+      if (attempt === 0) {
+        // A single transient error retries instead of latching the fallback.
+        expect(
+          screen.getByTestId("stp-search-cover").getAttribute("src"),
+        ).toContain("retry=1");
+      }
+    }
     expect(screen.queryByTestId("stp-search-cover")).toBeNull();
-    expect(screen.getByTestId("stp-search-placeholder")).toBeTruthy();
+    const placeholder = screen.getByTestId("stp-search-placeholder");
+    expect(placeholder).toBeTruthy();
+    // STP placeholder uses the same Link icon as HHPanda.
+    expect(placeholder.querySelector(".lucide-link")).not.toBeNull();
 
     const row = screen.getByTestId("stp-search-row");
     expect(row.getAttribute("data-stp-slug")).toBe(SHOW_REMOTE.slug);

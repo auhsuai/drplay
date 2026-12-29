@@ -384,6 +384,14 @@ pub(crate) async fn cache_cover_in<F: CoverFetcher>(
         body,
     } = response;
     if !(200..300).contains(&status) {
+        if matches!(status, 404 | 410) {
+            log::debug!("[sieutamphim] cover missing slug={} HTTP {}", slug, status);
+            return Err(StpError::new(
+                ErrorCode::CoverNotFound,
+                "cover_fetch",
+                format!("GET {} HTTP {}", short_url(&url), status),
+            ));
+        }
         return Err(cover_error(
             "cover_fetch",
             format!("GET {} HTTP {}", short_url(&url), status),

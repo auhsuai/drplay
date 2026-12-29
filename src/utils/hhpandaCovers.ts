@@ -3,17 +3,20 @@
 // the Dexie row, and build the drplay:// asset URL the <img> renders.
 import type { HhpandaShowRow } from "../db/types";
 import { createSemaphore } from "./asyncLimit";
-import { hhpandaCacheCover } from "./hhpandaApi";
+import { drplayProtocolUrl } from "./drplayProtocol";
+import { HhpandaApiError, hhpandaCacheCover } from "./hhpandaApi";
 import { isHhpandaGateEnabled } from "./hhpandaGate";
 import { updateHhpandaShowCoverPath } from "./hhpandaIndex";
 
 export const HHPANDA_COVER_CONCURRENCY = 4;
-const COVER_URL_PREFIX = "drplay://hhpanda-cover?path=";
 const SLUG_PATTERN = /^[A-Za-z0-9_-]{1,200}$/;
 const ALLOWED_THUMBNAIL_HOSTS = new Set(["hhpanda.st", "www.hhpanda.st"]);
 
 const coverSemaphore = createSemaphore(HHPANDA_COVER_CONCURRENCY);
 const inFlight = new Map<string, Promise<string | null>>();
+// Permanent 404/410 misses for this app session, keyed by slug+URL so a new
+// poster URL can still be retried. Kept in memory (no Dexie schema change).
+const coverNotFound = new Set<string>();
 
 export type HhpandaCoverCandidate = Pick<
   HhpandaShowRow,
@@ -24,7 +27,9 @@ export type HhpandaCoverCandidate = Pick<
 export function buildHhpandaCoverUrl(coverPath: string): string | null {
   const trimmed = coverPath.trim();
   if (trimmed === "") return null;
-  return `${COVER_URL_PREFIX}${encodeURIComponent(trimmed)}`;
+  return drplayProtocolUrl(
+    `hhpanda-cover?path=${encodeURIComponent(trimmed)}`,
+  );
 }
 
 /** Mirrors the Rust allowlist so bad URLs never reach the invoke boundary. */
@@ -58,6 +63,8 @@ export function ensureHhpandaCoverCached(
   if (!SLUG_PATTERN.test(slug) || !isHhpandaThumbnailUrl(url)) {
     return Promise.resolve(null);
   }
+  const missKey = `${slug}\u0000${url}`;
+  if (coverNotFound.has(missKey)) return Promise.resolve(null);
   const existing = inFlight.get(slug);
   if (existing !== undefined) return existing;
   const flight = coverSemaphore
@@ -65,7 +72,13 @@ export function ensureHhpandaCoverCached(
       try {
         const path = await hhpandaCacheCover(slug, url);
         return path.trim() === "" ? null : path;
-      } catch {
+      } catch (error: unknown) {
+        // 404/410: permanent miss, already logged at debug Rust-side; mark it
+        // so later listing snapshots never invoke/log it again this session.
+        if (error instanceof HhpandaApiError && error.kind === "cover_not_found") {
+          coverNotFound.add(missKey);
+          return null;
+        }
         // hhpandaCacheCover already logged `hhpanda-cache-cover-failed:<kind>`
         // via captureError without the URL; keep the queue moving.
         return null;

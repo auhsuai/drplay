@@ -3,6 +3,7 @@ import { CircleAlert, Folder, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { HhpandaSearchState } from "../../../hooks/useHhpandaSearch";
 import type { HhpandaShowSummary } from "../../../utils/hhpandaApi";
+import { coverRetrySrc, FOLDER_COVER_MAX_RETRIES } from "../../../utils/coverRetry";
 import {
   buildHhpandaCoverUrl,
   ensureHhpandaCoverCached,
@@ -17,7 +18,10 @@ function HhpandaSearchRow({
 }) {
   const initialCoverPath = show.coverPath?.trim() ?? "";
   const [coverPath, setCoverPath] = useState(initialCoverPath);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [failedCover, setFailedCover] = useState<{
+    url: string;
+    attempts: number;
+  }>({ url: "", attempts: 0 });
   const thumbnail = show.thumbnail?.trim() ?? "";
 
   useEffect(() => {
@@ -33,8 +37,14 @@ function HhpandaSearchRow({
   }, [initialCoverPath, show.slug, thumbnail]);
 
   const localUrl = coverPath !== "" ? buildHhpandaCoverUrl(coverPath) : null;
-  const src = localUrl ?? (thumbnail !== "" ? thumbnail : null);
-  const showCover = src !== null && src !== failedUrl;
+  const baseSrc = localUrl ?? (thumbnail !== "" ? thumbnail : null);
+  const failedAttempts =
+    baseSrc !== null && failedCover.url === baseSrc ? failedCover.attempts : 0;
+  const src =
+    baseSrc !== null && failedAttempts <= FOLDER_COVER_MAX_RETRIES
+      ? coverRetrySrc(baseSrc, failedAttempts)
+      : null;
+  const showCover = src !== null;
 
   return (
     <button
@@ -57,7 +67,12 @@ function HhpandaSearchRow({
             loading="lazy"
             decoding="async"
             onError={() => {
-              setFailedUrl(src);
+              if (baseSrc !== null) {
+                setFailedCover({
+                  url: baseSrc,
+                  attempts: failedAttempts + 1,
+                });
+              }
             }}
             className="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-200 dark:bg-[#121212]"
           />

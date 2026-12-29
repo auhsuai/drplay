@@ -300,6 +300,17 @@ describe("hhpandaApi", () => {
     );
   });
 
+  it("classifies cover_not_found without logging a warning", async () => {
+    setHhpandaGateEnabled(true);
+    mockedInvoke.mockRejectedValue(
+      "cover_not_found [cover_fetch]: GET https://hhpanda.st/missing.jpg HTTP 404",
+    );
+    await expect(
+      hhpandaCacheCover("missing", "https://hhpanda.st/missing.jpg"),
+    ).rejects.toMatchObject({ kind: "cover_not_found" });
+    expect(mockedCaptureError).not.toHaveBeenCalled();
+  });
+
   it("normalizes the thumbnail returned by hhpanda_fetch_show", async () => {
     setHhpandaGateEnabled(true);
     mockedInvoke.mockResolvedValue({

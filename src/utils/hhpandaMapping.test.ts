@@ -217,7 +217,7 @@ describe("hhpanda episode grouping and mapping", () => {
     };
     const item = hhpandaShowToDriveItem(row);
     expect(item.coverUrl).toBe(
-      `drplay://hhpanda-cover?path=${encodeURIComponent("C:\\data\\hhpanda-covers\\tien-nghich.jpg")}`,
+      `drplay://localhost/hhpanda-cover?path=${encodeURIComponent("C:\\data\\hhpanda-covers\\tien-nghich.jpg")}`,
     );
     expect(
       hhpandaShowToDriveItem({ ...row, coverPath: "   " }).coverUrl,

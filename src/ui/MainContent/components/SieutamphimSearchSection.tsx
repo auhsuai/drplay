@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { CircleAlert, Clapperboard, LoaderCircle } from "lucide-react";
+import { CircleAlert, Link, LoaderCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { StpSearchState } from "../../../hooks/useSieutamphimSearch";
+import { coverRetrySrc, FOLDER_COVER_MAX_RETRIES } from "../../../utils/coverRetry";
 import type { StpShowSummary } from "../../../utils/sieutamphimApi";
 import {
   ensureStpCoverCached,
@@ -17,7 +18,10 @@ function SieutamphimSearchRow({
 }) {
   const initialCoverPath = show.coverPath?.trim() ?? "";
   const [coverPath, setCoverPath] = useState(initialCoverPath);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [failedCover, setFailedCover] = useState<{
+    url: string;
+    attempts: number;
+  }>({ url: "", attempts: 0 });
   const poster = show.poster?.trim() ?? "";
 
   useEffect(() => {
@@ -33,10 +37,17 @@ function SieutamphimSearchRow({
   }, [initialCoverPath, show.slug, poster]);
 
   // CSP img-src has no remote sieutamphim host, so the row never points <img>
-  // at the remote poster: it shows the Clapperboard placeholder until the
-  // permanent local cover exists, then switches to drplay://stp-cover.
+  // at the remote poster: it shows the Link placeholder until the permanent
+  // local cover exists, then switches to the drplay protocol cover URL.
   const localUrl = coverPath !== "" ? stpCoverUrl(coverPath) : null;
-  const src = localUrl !== null && localUrl !== failedUrl ? localUrl : null;
+  const failedAttempts =
+    localUrl !== null && failedCover.url === localUrl
+      ? failedCover.attempts
+      : 0;
+  const src =
+    localUrl !== null && failedAttempts <= FOLDER_COVER_MAX_RETRIES
+      ? coverRetrySrc(localUrl, failedAttempts)
+      : null;
 
   return (
     <button
@@ -59,7 +70,12 @@ function SieutamphimSearchRow({
             loading="lazy"
             decoding="async"
             onError={() => {
-              setFailedUrl(src);
+              if (localUrl !== null) {
+                setFailedCover({
+                  url: localUrl,
+                  attempts: failedAttempts + 1,
+                });
+              }
             }}
             className="w-12 h-12 rounded-lg object-cover shrink-0 bg-gray-200 dark:bg-[#121212]"
           />
@@ -69,7 +85,7 @@ function SieutamphimSearchRow({
             className="relative w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-amber-100 dark:bg-amber-900/30 text-amber-500"
             aria-hidden="true"
           >
-            <Clapperboard className="w-6 h-6" />
+            <Link className="w-6 h-6" />
           </div>
         )}
         <span className="overflow-hidden flex-1 min-w-0 font-semibold text-[15px] transition-colors truncate leading-tight text-gray-800 dark:text-gray-200 group-hover:text-brand-text">

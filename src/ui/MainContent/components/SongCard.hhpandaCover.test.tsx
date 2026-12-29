@@ -21,8 +21,10 @@ afterEach(() => {
   cleanup();
 });
 
+// Windows/WebView2 URL for the drplay protocol handler (the origin the
+// app actually emits in production).
 const COVER_URL =
-  "drplay://hhpanda-cover?path=C%3A%5Cdata%5Chhpanda-covers%5Ctien-nghich.jpg";
+  "http://drplay.localhost/hhpanda-cover?path=C%3A%5Cdata%5Chhpanda-covers%5Ctien-nghich.jpg";
 
 function hhpandaShowFolder(overrides: Record<string, unknown> = {}) {
   return makeItem({
@@ -54,18 +56,79 @@ describe("SongCard HHPanda show folder cover", () => {
     expect(document.querySelector('[data-source="hhpanda"]')).toBeNull();
   });
 
-  it("falls back to the HHPanda folder icon when the cover fails to load", () => {
+  it("retries the cover after a transient error before falling back", () => {
     render(
       <SongCard
         {...baseProps}
         item={hhpandaShowFolder({ coverUrl: COVER_URL })}
       />,
     );
-    const img = screen.getByRole("img", { name: "Tiên Nghịch" });
-    fireEvent.error(img);
+    fireEvent.error(screen.getByRole("img", { name: "Tiên Nghịch" }));
+    const retried = screen.getByRole("img", { name: "Tiên Nghịch" });
+    expect(retried.getAttribute("src")).toBe(`${COVER_URL}&retry=1`);
+  });
+
+  it("falls back to the HHPanda folder icon after persistent cover errors", () => {
+    render(
+      <SongCard
+        {...baseProps}
+        item={hhpandaShowFolder({ coverUrl: COVER_URL })}
+      />,
+    );
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const img = screen.queryByRole("img", { name: "Tiên Nghịch" });
+      if (img === null) break;
+      fireEvent.error(img);
+    }
     expect(screen.queryByRole("img", { name: "Tiên Nghịch" })).toBeNull();
     const icon = document.querySelector('[data-source="hhpanda"]');
     expect(icon).not.toBeNull();
+  });
+
+  it("resets the fallback when coverUrl changes to a new value", () => {
+    const { rerender } = render(
+      <SongCard
+        {...baseProps}
+        item={hhpandaShowFolder({ coverUrl: COVER_URL })}
+      />,
+    );
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const img = screen.queryByRole("img", { name: "Tiên Nghịch" });
+      if (img === null) break;
+      fireEvent.error(img);
+    }
+    expect(screen.queryByRole("img", { name: "Tiên Nghịch" })).toBeNull();
+    const nextUrl =
+      "http://drplay.localhost/hhpanda-cover?path=C%3A%5Cdata%5Chhpanda-covers%5Cphim-moi.jpg";
+    rerender(
+      <SongCard
+        {...baseProps}
+        item={hhpandaShowFolder({ coverUrl: nextUrl })}
+      />,
+    );
+    expect(
+      screen.getByRole("img", { name: "Tiên Nghịch" }).getAttribute("src"),
+    ).toBe(nextUrl);
+  });
+
+  it("shows the cover again after the row remounts (rapid pagination)", () => {
+    const { unmount } = render(
+      <SongCard
+        {...baseProps}
+        item={hhpandaShowFolder({ coverUrl: COVER_URL })}
+      />,
+    );
+    fireEvent.error(screen.getByRole("img", { name: "Tiên Nghịch" }));
+    unmount();
+    render(
+      <SongCard
+        {...baseProps}
+        item={hhpandaShowFolder({ coverUrl: COVER_URL })}
+      />,
+    );
+    expect(
+      screen.getByRole("img", { name: "Tiên Nghịch" }).getAttribute("src"),
+    ).toBe(COVER_URL);
   });
 
   it("keeps the icon when a show folder has no coverPath yet", () => {

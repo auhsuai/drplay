@@ -6,7 +6,7 @@
 
 mod base_url;
 mod client;
-mod cover;
+pub(crate) mod cover;
 pub(crate) mod crypto;
 mod error;
 mod parse;
@@ -40,7 +40,12 @@ pub(crate) async fn resolve_stream(
 }
 
 fn command_error(action: &str, context: &str, error: &StpError) -> String {
-    log::warn!("[sieutamphim] {action} failed for {context}: {error}");
+    if error.code == error::ErrorCode::CoverNotFound {
+        // Permanent poster miss (404/410): debug only, no warn noise.
+        log::debug!("[sieutamphim] {action} skipped for {context}: {error}");
+    } else {
+        log::warn!("[sieutamphim] {action} failed for {context}: {error}");
+    }
     error.to_string()
 }
 
