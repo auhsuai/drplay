@@ -1,0 +1,136 @@
+//! Wire types and errors for the HHPanda / SieuTamPhim media downloader.
+//!
+//! Serialized shapes mirror `file_download`'s wire contract (camelCase fields,
+//! `stage`-tagged progress events) so the existing DownloadDialog/Channel
+//! plumbing works unchanged; the only new event is `cooldown`, emitted while
+//! the downloader rests between two episodes to avoid upstream IP bans.
+
+use serde::{Deserialize, Serialize};
+
+/// One ordered resolve attempt for an HHPanda episode (the frontend sends the
+/// same preference/fallback chain playback uses: stored source+quality first,
+/// then 4K/1080 across sv1/sv2).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HhpandaDownloadCandidate {
+    pub post_id: String,
+    pub sv: u8,
+    pub quality: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HhpandaDownloadRequest {
+    pub download_id: String,
+    /// Destination base path (the command picks `.ts` / `.mp4` / `.partNN.mp4`).
+    pub dest_path: String,
+    pub ep: String,
+    pub candidates: Vec<HhpandaDownloadCandidate>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StpDownloadRequest {
+    pub download_id: String,
+    /// Destination base path (the command picks `.mp4` / `.ts`).
+    pub dest_path: String,
+    pub slug: String,
+    pub ep: String,
+    /// `None` lets the Rust resolver pick the best server (hx → kp fallback).
+    #[serde(default)]
+    pub server: Option<String>,
+    /// `None` lets the Rust resolver pick the best quality (1080 → 720 → 360).
+    #[serde(default)]
+    pub quality: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaDownloadResult {
+    pub path: String,
+    pub size: u64,
+    #[serde(default)]
+    pub resumed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "stage", rename_all = "camelCase")]
+pub enum MediaDownloadProgress {
+    #[serde(rename_all = "camelCase")]
+    Downloading {
+        download_id: String,
+        downloaded: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        total: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        percent: Option<u8>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        speed_bytes_per_sec: Option<u64>,
+        paused: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    Verifying {
+        download_id: String,
+        downloaded: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        total: Option<u64>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Cooldown {
+        download_id: String,
+        remaining_secs: u64,
+    },
+}
+
+/// Downloader failure with a stable snake_case `code` prefix the frontend
+/// classifies on (same `<code>: <detail>` contract as `file_download`).
+/// Details never carry the local relay URL (which embeds the proxy path
+/// capability) or any upstream token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MediaDownloadError {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+impl MediaDownloadError {
+    pub(crate) fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn cancelled() -> Self {
+        Self::new("cancelled", "the download was cancelled")
+    }
+
+    pub(crate) fn already_exists() -> Self {
+        Self::new(
+            "already_exists",
+            "a file with this name already exists in the destination folder",
+        )
+    }
+
+    pub(crate) fn unsupported(detail: impl Into<String>) -> Self {
+        Self::new("unsupported_format", detail)
+    }
+
+    pub(crate) fn media_unavailable(detail: impl Into<String>) -> Self {
+        Self::new("media_unavailable", detail)
+    }
+
+    pub(crate) fn io(detail: impl Into<String>) -> Self {
+        Self::new("io", detail)
+    }
+
+    /// Wire form sent to the WebView: `<code>: <detail>`.
+    pub(crate) fn to_wire(&self) -> String {
+        format!("{}: {}", self.code, self.detail)
+    }
+}
+
+impl std::fmt::Display for MediaDownloadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}

@@ -407,6 +407,43 @@ function buildHhpandaCandidates(
   return candidates;
 }
 
+export type HhpandaDownloadCandidate = {
+  postId: string;
+  sv: HhpandaAudioSource;
+  quality: HhpandaQuality;
+};
+
+/**
+ * Ordered resolve candidates for a download, using the exact same stored
+ * preference/fallback chain as playback (sv1/4K→1080 then sv2, with the stored
+ * source+quality first when present). Empty when the track has no HHPanda
+ * episode metadata; pure, no playback state touched.
+ */
+export function buildHhpandaDownloadCandidates(
+  track: Track,
+): HhpandaDownloadCandidate[] {
+  const meta = track.hhpanda;
+  if (
+    meta === undefined ||
+    typeof meta.ep !== "string" ||
+    meta.ep.trim() === "" ||
+    !Array.isArray(meta.sources) ||
+    meta.sources.length === 0
+  ) {
+    return [];
+  }
+  const orderedSources = [...meta.sources].sort((a, b) => a.sv - b.sv);
+  const slug = typeof meta.slug === "string" ? meta.slug.trim() : "";
+  const preference = getHhpandaPreference(slug);
+  return buildHhpandaCandidates(orderedSources, {}, preference).map(
+    ({ source, quality }) => ({
+      postId: source.postId,
+      sv: source.sv,
+      quality,
+    }),
+  );
+}
+
 /**
  * Resolve and open an HHPanda stream relay session for `track`.
  * With no pinned axis the stored per-show preference is used when present;

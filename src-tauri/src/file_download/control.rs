@@ -73,7 +73,7 @@ pub enum DownloadAction {
     Cancel,
 }
 
-pub(super) fn unregister(download_id: &str) {
+pub(crate) fn unregister(download_id: &str) {
     if let Ok(mut map) = registry().lock() {
         map.remove(download_id);
     }

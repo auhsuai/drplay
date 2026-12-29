@@ -100,6 +100,8 @@ pub use commands::{
 #[allow(unused_imports)]
 pub use control::{signal_download, try_register, DownloadAction, DownloadControl};
 #[allow(unused_imports)]
+pub(crate) use control::unregister;
+#[allow(unused_imports)]
 pub use resume::{
     backoff_delay_ms, decide_resume, free_space_available, parse_retry_after_secs, ResumeAction,
 };

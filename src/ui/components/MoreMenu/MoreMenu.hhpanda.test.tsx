@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, within } from "@testing-library/react";
 import { MoreMenu } from "../MoreMenu";
 import en from "../../../locales/en/translation.json";
+import { HHPANDA_GATE_ENABLED_KEY } from "../../../utils/storageKeys";
 import { makeTrack, makeDriveItem, openTrigger, menuEl } from "./testUtils";
 
 const mocks = vi.hoisted(() => ({
@@ -94,12 +95,14 @@ function hhpandaEpisodeTrack(over: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.clear();
   mocks.pinnedIds.clear();
   mocks.getPlaylists.mockResolvedValue([]);
   mocks.pinItem.mockResolvedValue(true);
 });
 
 afterEach(() => {
+  localStorage.clear();
   cleanup();
 });
 
@@ -233,5 +236,135 @@ describe("MoreMenu — HHPanda Show file location", () => {
     expect(
       within(menuEl()).queryByRole("menuitem", { name: en.menu.navigate }),
     ).toBeNull();
+  });
+});
+
+describe("MoreMenu — Download visibility for HHPanda / SieuTamPhim", () => {
+  it("episode row offers Download while the gate is on", () => {
+    localStorage.setItem(HHPANDA_GATE_ENABLED_KEY, "true");
+    const track = hhpandaEpisodeTrack();
+    render(
+      <MoreMenu
+        variant="default"
+        track={track}
+        driveItem={makeDriveItem({
+          id: EPISODE_ID,
+          title: "Tập 1",
+          isFolder: false,
+          sourceKind: "hhpanda",
+          parentId: SHOW_FOLDER_ID,
+          trackInfo: track,
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).getByRole("menuitem", { name: en.menu.download }),
+    ).toBeInTheDocument();
+  });
+
+  it("episode row hides Download while the gate is off", () => {
+    localStorage.setItem(HHPANDA_GATE_ENABLED_KEY, "false");
+    const track = hhpandaEpisodeTrack();
+    render(
+      <MoreMenu
+        variant="default"
+        track={track}
+        driveItem={makeDriveItem({
+          id: EPISODE_ID,
+          title: "Tập 1",
+          isFolder: false,
+          sourceKind: "hhpanda",
+          parentId: SHOW_FOLDER_ID,
+          trackInfo: track,
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: en.menu.download }),
+    ).toBeNull();
+  });
+
+  it("show folder rows never offer Download (whole-show download is not supported)", () => {
+    localStorage.setItem(HHPANDA_GATE_ENABLED_KEY, "true");
+    const { unmount } = render(
+      <MoreMenu
+        variant="default"
+        driveItem={makeDriveItem({
+          id: SHOW_FOLDER_ID,
+          title: "Tiên Nghịch",
+          isFolder: true,
+          sourceKind: "hhpanda",
+          parentId: "hhpanda",
+          trackInfo: undefined,
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: en.menu.download }),
+    ).toBeNull();
+    unmount();
+
+    const STP_SHOW_ID = "stp-show:conan";
+    render(
+      <MoreMenu
+        variant="default"
+        driveItem={makeDriveItem({
+          id: STP_SHOW_ID,
+          title: "Conan",
+          isFolder: true,
+          sourceKind: "sieutamphim",
+          parentId: "sieutamphim",
+          trackInfo: undefined,
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).queryByRole("menuitem", { name: en.menu.download }),
+    ).toBeNull();
+  });
+
+  it("SieuTamPhim episode row offers Download while the gate is on", () => {
+    localStorage.setItem(HHPANDA_GATE_ENABLED_KEY, "true");
+    const track = makeTrack({
+      id: "stp:conan:tap-5",
+      title: "Tập 5",
+      source: "sieutamphim",
+      parentId: "stp-show:conan",
+      parentName: "Conan",
+      stp: {
+        slug: "conan",
+        ep: "tap-5",
+        servers: ["hx", "kp"],
+        hasHx: true,
+        hasKp: true,
+      },
+    });
+    render(
+      <MoreMenu
+        variant="default"
+        track={track}
+        driveItem={makeDriveItem({
+          id: "stp:conan:tap-5",
+          title: "Tập 5",
+          isFolder: false,
+          sourceKind: "sieutamphim",
+          parentId: "stp-show:conan",
+          trackInfo: track,
+        })}
+        token="google-tok"
+      />,
+    );
+    openTrigger();
+    expect(
+      within(menuEl()).getByRole("menuitem", { name: en.menu.download }),
+    ).toBeInTheDocument();
   });
 });
