@@ -13,6 +13,7 @@ import {
   FOLDER_HISTORY_KEY,
   HHPANDA_PREFERENCES_KEY,
   LANGUAGE_KEY,
+  MEDIA_DOWNLOAD_COOLDOWN_KEY,
   REFRESH_TOKEN_KEY,
   REFRESH_TOKEN_NEWER_KEY,
   ROOT_FOLDER_KEY,
@@ -172,7 +173,7 @@ export const SKIP_KEYS: readonly string[] = [
 ];
 
 /**
- * §4.1 SYNCABLE — the ONLY settings that cross the wire (18).
+ * §4.1 SYNCABLE — the ONLY settings that cross the wire (19).
  *
  * All of them are portable user PREFERENCES: the same meaning on every machine
  * and no dependency on local hardware. Everything that looks like a preference
@@ -198,6 +199,7 @@ export const SYNCABLE_SETTING_KEYS: readonly string[] = [
   ROOT_FOLDERS_KEY,
   LIST_COLUMNS_CONFIG_KEY,
   HHPANDA_PREFERENCES_KEY,
+  MEDIA_DOWNLOAD_COOLDOWN_KEY,
 ];
 
 /** The allowlist as a lookup. Derived, never re-typed: one source of truth. */

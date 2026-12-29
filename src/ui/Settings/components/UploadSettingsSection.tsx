@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { UploadChunkDropdown } from "./UploadChunkDropdown";
 import { UploadConflictDropdown } from "./UploadConflictDropdown";
 import { UploadFabBehaviorDropdown } from "./UploadFabBehaviorDropdown";
+import { MediaDownloadCooldownSection } from "./MediaDownloadCooldownSection";
 import {
   SETTINGS_GROUP_CLASS,
   SETTINGS_ROW_CLASS,
@@ -257,6 +258,9 @@ export function UploadSettingsSection() {
           <UploadFabBehaviorDropdown />
         </div>
       </div>
+
+      {/* Hidden together with the HHPanda/STP gate; the stored preference stays. */}
+      <MediaDownloadCooldownSection />
     </div>
   );
 }

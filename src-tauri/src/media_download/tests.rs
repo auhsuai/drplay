@@ -14,8 +14,11 @@ use super::engine::{
     DownloadOutcome,
 };
 use super::playlist::encrypt_aes128_cbc_pkcs7;
-use super::throttle::{CooldownTracker, MediaThrottle, SleepFn, ThrottleConfig};
-use super::types::{HhpandaDownloadCandidate, MediaDownloadError, MediaDownloadProgress};
+use super::throttle::{cooldown_range_ms, CooldownTracker, MediaThrottle, SleepFn, ThrottleConfig};
+use super::types::{
+    HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadCooldown, MediaDownloadError,
+    MediaDownloadProgress, StpDownloadRequest,
+};
 use crate::file_download::{self, DownloadAction, DownloadControl};
 use crate::hhpanda::HhpandaResolveResult;
 
@@ -918,6 +921,231 @@ async fn cooldown_can_be_cancelled_while_waiting() {
         }
     )));
     file_download::unregister(&id);
+}
+
+// ---------------------------------------------------------------------------
+// Configurable cooldown (random default, custom fixed/range, off)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cooldown_range_validates_clamps_and_falls_back_to_default() {
+    let custom = |min_secs: f64, max_secs: f64| Some(MediaDownloadCooldown { min_secs, max_secs });
+    assert_eq!(cooldown_range_ms(None), (20_000, 40_000));
+    assert_eq!(cooldown_range_ms(custom(12.5, 12.5)), (12_500, 12_500));
+    assert_eq!(cooldown_range_ms(custom(12.5, 30.5)), (12_500, 30_500));
+    assert_eq!(cooldown_range_ms(custom(10.0, 25.0)), (10_000, 25_000));
+    assert_eq!(cooldown_range_ms(custom(0.0, 0.0)), (0, 0));
+    assert_eq!(cooldown_range_ms(custom(0.0, 3600.0)), (0, 3_600_000));
+
+    // Clamp the upper bound to one hour, including when min itself is larger.
+    assert_eq!(cooldown_range_ms(custom(0.0, 9_999.0)), (0, 3_600_000));
+    assert_eq!(
+        cooldown_range_ms(custom(4_000.0, 5_000.0)),
+        (3_600_000, 3_600_000)
+    );
+
+    // Negative, inverted and non-finite input fall back to the safe 20–40s default.
+    for invalid in [
+        custom(-1.0, 10.0),
+        custom(0.0, -1.0),
+        custom(30.0, 10.0),
+        custom(f64::NAN, 10.0),
+        custom(10.0, f64::NAN),
+        custom(f64::INFINITY, 10.0),
+        custom(10.0, f64::NEG_INFINITY),
+    ] {
+        assert_eq!(cooldown_range_ms(invalid), (20_000, 40_000));
+    }
+}
+
+#[tokio::test]
+async fn cooldown_custom_fixed_decimal_waits_exact_delay_and_reports_progress() {
+    let (min_ms, max_ms) = cooldown_range_ms(Some(MediaDownloadCooldown {
+        min_secs: 12.5,
+        max_secs: 12.5,
+    }));
+    let config = ThrottleConfig {
+        cooldown_min_ms: min_ms,
+        cooldown_max_ms: max_ms,
+        ..ThrottleConfig::unlimited()
+    };
+    let (sleep, recorded) = recording_sleep();
+    let throttle = MediaThrottle::new(config, sleep);
+    let tracker = CooldownTracker::new();
+    let (id, control) = fresh_control("cooldown-fixed-decimal");
+    let mut events = Vec::new();
+    tracker.mark_finished();
+
+    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
+        .await
+        .expect("fixed decimal cooldown completes");
+
+    let sleeps = sleep_durations(&recorded);
+    let total: Duration = sleeps.iter().copied().sum();
+    assert!(total >= Duration::from_millis(12_490), "total {total:?}");
+    assert!(total <= Duration::from_millis(12_500), "total {total:?}");
+    assert!(sleeps.iter().all(|d| *d <= Duration::from_millis(250)));
+    match events.first().expect("cooldown progress emitted") {
+        MediaDownloadProgress::Cooldown {
+            download_id,
+            remaining_secs,
+        } => {
+            assert_eq!(download_id, &id);
+            assert_eq!(*remaining_secs, 13);
+        }
+        other => panic!("expected Cooldown event, got {other:?}"),
+    }
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn cooldown_custom_range_picks_inside_decimal_bounds() {
+    let (min_ms, max_ms) = cooldown_range_ms(Some(MediaDownloadCooldown {
+        min_secs: 12.5,
+        max_secs: 30.5,
+    }));
+    let config = ThrottleConfig {
+        cooldown_min_ms: min_ms,
+        cooldown_max_ms: max_ms,
+        ..ThrottleConfig::unlimited()
+    };
+    for _ in 0..100 {
+        assert!((12_500..=30_500).contains(&config.cooldown_ms()));
+    }
+
+    let (sleep, recorded) = recording_sleep();
+    let throttle = MediaThrottle::new(config, sleep);
+    let tracker = CooldownTracker::new();
+    let (id, control) = fresh_control("cooldown-custom-range");
+    let mut events = Vec::new();
+    tracker.mark_finished();
+
+    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
+        .await
+        .expect("range cooldown completes");
+
+    let total: Duration = sleep_durations(&recorded).iter().copied().sum();
+    assert!(total >= Duration::from_millis(12_490), "total {total:?}");
+    assert!(total <= Duration::from_millis(30_500), "total {total:?}");
+    match events.first().expect("cooldown progress emitted") {
+        MediaDownloadProgress::Cooldown { remaining_secs, .. } => {
+            assert!((13..=31).contains(remaining_secs));
+        }
+        other => panic!("expected Cooldown event, got {other:?}"),
+    }
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn cooldown_off_waits_nothing_even_right_after_a_finished_download() {
+    let (min_ms, max_ms) = cooldown_range_ms(Some(MediaDownloadCooldown {
+        min_secs: 0.0,
+        max_secs: 0.0,
+    }));
+    let config = ThrottleConfig {
+        cooldown_min_ms: min_ms,
+        cooldown_max_ms: max_ms,
+        ..ThrottleConfig::unlimited()
+    };
+    let (sleep, recorded) = recording_sleep();
+    let throttle = MediaThrottle::new(config, sleep);
+    let tracker = CooldownTracker::new();
+    let (id, control) = fresh_control("cooldown-off");
+    let mut events = Vec::new();
+    tracker.mark_finished();
+
+    wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
+        .await
+        .expect("off cooldown returns immediately");
+
+    assert!(sleep_durations(&recorded).is_empty());
+    assert!(events.is_empty());
+    file_download::unregister(&id);
+}
+
+#[tokio::test]
+async fn cooldown_custom_fixed_decimal_can_be_cancelled_while_waiting() {
+    let (id, control) = fresh_control("cooldown-fixed-cancel");
+    let cancel_control = Arc::clone(&control);
+    let sleep: SleepFn = Arc::new(move |_duration| {
+        cancel_control.cancelled.store(true, Ordering::SeqCst);
+        Box::pin(async {})
+    });
+    let config = ThrottleConfig {
+        cooldown_min_ms: 12_500,
+        cooldown_max_ms: 12_500,
+        ..ThrottleConfig::unlimited()
+    };
+    let throttle = MediaThrottle::new(config, sleep);
+    let tracker = CooldownTracker::new();
+    tracker.mark_finished();
+    let mut events = Vec::new();
+
+    let error = wait_cooldown(&id, &control, &throttle, &tracker, &mut |e| events.push(e))
+        .await
+        .expect_err("cancel during custom cooldown");
+    assert_eq!(error.code, "cancelled");
+    assert!(events.iter().any(|e| matches!(
+        e,
+        MediaDownloadProgress::Cooldown {
+            remaining_secs: 13,
+            ..
+        }
+    )));
+    file_download::unregister(&id);
+}
+
+#[test]
+fn download_requests_deserialize_optional_cooldown() {
+    let hhpanda_without: HhpandaDownloadRequest = serde_json::from_value(serde_json::json!({
+        "downloadId": "d1",
+        "destPath": "C:/tmp/episode",
+        "ep": "tap-1",
+        "candidates": [{ "postId": "p1", "sv": 1, "quality": "4k" }]
+    }))
+    .expect("hhpanda request without cooldown parses");
+    assert_eq!(hhpanda_without.cooldown, None);
+
+    let hhpanda_with: HhpandaDownloadRequest = serde_json::from_value(serde_json::json!({
+        "downloadId": "d1",
+        "destPath": "C:/tmp/episode",
+        "ep": "tap-1",
+        "candidates": [],
+        "cooldown": { "minSecs": 12.5, "maxSecs": 30.5 }
+    }))
+    .expect("hhpanda request with cooldown parses");
+    assert_eq!(
+        hhpanda_with.cooldown,
+        Some(MediaDownloadCooldown {
+            min_secs: 12.5,
+            max_secs: 30.5
+        })
+    );
+
+    let stp_without: StpDownloadRequest = serde_json::from_value(serde_json::json!({
+        "downloadId": "d2",
+        "destPath": "C:/tmp/episode",
+        "slug": "conan",
+        "ep": "tap-5"
+    }))
+    .expect("stp request without cooldown parses");
+    assert_eq!(stp_without.cooldown, None);
+
+    let stp_with: StpDownloadRequest = serde_json::from_value(serde_json::json!({
+        "downloadId": "d2",
+        "destPath": "C:/tmp/episode",
+        "slug": "conan",
+        "ep": "tap-5",
+        "cooldown": { "minSecs": 0, "maxSecs": 0 }
+    }))
+    .expect("stp request with cooldown parses");
+    assert_eq!(
+        stp_with.cooldown,
+        Some(MediaDownloadCooldown {
+            min_secs: 0.0,
+            max_secs: 0.0
+        })
+    );
 }
 
 // ---------------------------------------------------------------------------

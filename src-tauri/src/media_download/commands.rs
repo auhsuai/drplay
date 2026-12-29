@@ -11,10 +11,12 @@ use super::engine::{
     download_hls, download_hx, download_parts, media_http_client, wait_cooldown, DownloadCtx,
     DownloadOutcome,
 };
-use super::throttle::{tokio_sleep_fn, CooldownTracker, MediaThrottle, ThrottleConfig};
+use super::throttle::{
+    cooldown_range_ms, tokio_sleep_fn, CooldownTracker, MediaThrottle, ThrottleConfig,
+};
 use super::types::{
-    HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadError, MediaDownloadProgress,
-    MediaDownloadResult, StpDownloadRequest,
+    HhpandaDownloadCandidate, HhpandaDownloadRequest, MediaDownloadCooldown, MediaDownloadError,
+    MediaDownloadProgress, MediaDownloadResult, StpDownloadRequest,
 };
 use crate::file_download;
 
@@ -285,6 +287,7 @@ async fn execute_media(
     dest_path: String,
     channel: &Channel<MediaDownloadProgress>,
     source: MediaSource,
+    cooldown_config: Option<MediaDownloadCooldown>,
 ) -> Result<MediaDownloadResult, MediaDownloadError> {
     let _active = try_acquire_active(&MEDIA_ACTIVE)?;
     let control = file_download::try_register(&download_id).ok_or_else(|| {
@@ -296,7 +299,17 @@ async fn execute_media(
 
     let outcome = async {
         let base_path = validate_dest_base(&dest_path)?;
-        let throttle = MediaThrottle::new(ThrottleConfig::production(), tokio_sleep_fn());
+        // Only the inter-episode cooldown is configurable: the linear
+        // single-request download, per-request delay and rate cap stay on.
+        let (cooldown_min_ms, cooldown_max_ms) = cooldown_range_ms(cooldown_config);
+        let throttle = MediaThrottle::new(
+            ThrottleConfig {
+                cooldown_min_ms,
+                cooldown_max_ms,
+                ..ThrottleConfig::production()
+            },
+            tokio_sleep_fn(),
+        );
         let client = media_http_client()?;
         let channel_for_progress = channel.clone();
         let mut on_progress: Box<dyn FnMut(MediaDownloadProgress) + Send> =
@@ -356,6 +369,7 @@ pub async fn hhpanda_download_media(
             ep: request.ep,
             candidates: request.candidates,
         },
+        request.cooldown,
     )
     .await;
     result.map_err(|error| {
@@ -381,6 +395,7 @@ pub async fn sieutamphim_download_media(
             server: request.server,
             quality: request.quality,
         },
+        request.cooldown,
     )
     .await;
     result.map_err(|error| {

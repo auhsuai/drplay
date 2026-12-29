@@ -18,6 +18,15 @@ pub struct HhpandaDownloadCandidate {
     pub quality: String,
 }
 
+/// User-configured inter-episode cooldown, in seconds (decimals allowed).
+/// One fixed delay is `min_secs == max_secs`; `0 / 0` turns the cooldown off.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaDownloadCooldown {
+    pub min_secs: f64,
+    pub max_secs: f64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HhpandaDownloadRequest {
@@ -26,6 +35,9 @@ pub struct HhpandaDownloadRequest {
     pub dest_path: String,
     pub ep: String,
     pub candidates: Vec<HhpandaDownloadCandidate>,
+    /// Missing/invalid falls back to the default random 20–40s cooldown.
+    #[serde(default)]
+    pub cooldown: Option<MediaDownloadCooldown>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -42,6 +54,9 @@ pub struct StpDownloadRequest {
     /// `None` lets the Rust resolver pick the best quality (1080 → 720 → 360).
     #[serde(default)]
     pub quality: Option<String>,
+    /// Missing/invalid falls back to the default random 20–40s cooldown.
+    #[serde(default)]
+    pub cooldown: Option<MediaDownloadCooldown>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

@@ -41,6 +41,8 @@ export const UPLOAD_CONFLICT_MODE_KEY = "drplay_upload_conflict_mode";
 export const HHPANDA_GATE_ENABLED_KEY = "drplay_hhpanda_gate_enabled";
 // Per-show HHPanda playback preference ({ sv, quality }); synced as a settings value.
 export const HHPANDA_PREFERENCES_KEY = "drplay_hhpanda_preferences_v1";
+// Cooldown between HHPanda/SieuTamPhim episode downloads; synced as a settings value.
+export const MEDIA_DOWNLOAD_COOLDOWN_KEY = "drplay_media_download_cooldown_v1";
 
 // Account-scoped localStorage keys: `<base>::<accountId>` (Google email or
 // `telegram:<id>`). The "default" sentinel (no real account yet) keeps the

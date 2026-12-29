@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 use rand::Rng;
 
+use super::types::MediaDownloadCooldown;
+
 pub(crate) type SleepFn =
     Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
@@ -34,6 +36,30 @@ pub(crate) const REQUEST_DELAY_MAX_MS: u64 = 400;
 /// of the previous one), global across HHPanda and SieuTamPhim.
 pub(crate) const COOLDOWN_MIN_MS: u64 = 20_000;
 pub(crate) const COOLDOWN_MAX_MS: u64 = 40_000;
+/// Upper bound on a user-configured cooldown (one hour).
+pub(crate) const COOLDOWN_MAX_SECS: f64 = 3_600.0;
+
+/// Validate a requested cooldown and convert it to the millisecond range the
+/// throttle samples from. Missing/negative/inverted/non-finite input falls back
+/// to the safe default (20–40s); a valid range has both ends clamped to one
+/// hour. `(0, 0)` means the inter-episode cooldown is off.
+pub(crate) fn cooldown_range_ms(cooldown: Option<MediaDownloadCooldown>) -> (u64, u64) {
+    let default = (COOLDOWN_MIN_MS, COOLDOWN_MAX_MS);
+    let Some(cooldown) = cooldown else {
+        return default;
+    };
+    let (min_secs, max_secs) = (cooldown.min_secs, cooldown.max_secs);
+    if !min_secs.is_finite()
+        || !max_secs.is_finite()
+        || min_secs < 0.0
+        || max_secs < 0.0
+        || max_secs < min_secs
+    {
+        return default;
+    }
+    let to_ms = |secs: f64| -> u64 { (secs.min(COOLDOWN_MAX_SECS) * 1000.0).round() as u64 };
+    (to_ms(min_secs), to_ms(max_secs))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ThrottleConfig {

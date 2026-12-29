@@ -6,7 +6,12 @@ import type { Track } from "../types";
 import { useMenuDownload, type FileDownloadResult } from "./useMenuDownload";
 import type { FileDownloadProgressEvent } from "../utils/fileDownload";
 import { buildHhpandaDownloadCandidates } from "../utils/hhpandaPlayback";
-import { HHPANDA_GATE_ENABLED_KEY, HHPANDA_PREFERENCES_KEY } from "../utils/storageKeys";
+import {
+  HHPANDA_GATE_ENABLED_KEY,
+  HHPANDA_PREFERENCES_KEY,
+  MEDIA_DOWNLOAD_COOLDOWN_KEY,
+} from "../utils/storageKeys";
+import { setMediaDownloadCooldown } from "../utils/mediaDownloadCooldown";
 import {
   mockedInvoke,
   mockedGetValidToken,
@@ -433,6 +438,92 @@ describe("useMenuDownload SieuTamPhim episode flow", () => {
     });
     expect(result.current.downloadMessage).toBeNull();
     expect(result.current.showDownloadDialog).toBe(false);
+  });
+});
+
+describe("useMenuDownload media download cooldown payload", () => {
+  it("sends the explicit random 20–40s range by default for both sources", async () => {
+    await runDownload(hhpandaTrack());
+    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+      minSecs: 20,
+      maxSecs: 40,
+    });
+
+    mockedInvoke.mockClear();
+    await runDownload(stpTrack());
+    expect(
+      mediaStartCall("sieutamphim_download_media").request.cooldown,
+    ).toEqual({ minSecs: 20, maxSecs: 40 });
+  });
+
+  it("sends a fixed custom delay and a decimal range from storage", async () => {
+    localStorage.setItem(
+      MEDIA_DOWNLOAD_COOLDOWN_KEY,
+      JSON.stringify({ mode: "custom", minSecs: 20.5, maxSecs: 20.5 }),
+    );
+    await runDownload(hhpandaTrack());
+    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+      minSecs: 20.5,
+      maxSecs: 20.5,
+    });
+
+    localStorage.setItem(
+      MEDIA_DOWNLOAD_COOLDOWN_KEY,
+      JSON.stringify({ mode: "custom", minSecs: 12.5, maxSecs: 30.5 }),
+    );
+    mockedInvoke.mockClear();
+    await runDownload(stpTrack());
+    expect(
+      mediaStartCall("sieutamphim_download_media").request.cooldown,
+    ).toEqual({ minSecs: 12.5, maxSecs: 30.5 });
+  });
+
+  it("sends 0/0 for the off mode while still starting the command", async () => {
+    localStorage.setItem(
+      MEDIA_DOWNLOAD_COOLDOWN_KEY,
+      JSON.stringify({ mode: "off" }),
+    );
+    await runDownload(hhpandaTrack());
+    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+      minSecs: 0,
+      maxSecs: 0,
+    });
+  });
+
+  it("follows a reactive setting change between two downloads without remounting", async () => {
+    const { result } = renderHook(() => useMenuDownload(t));
+    const start = async (): Promise<void> => {
+      act(() => {
+        result.current.handleDownloadClick(
+          { stopPropagation: () => {} } as unknown as MouseEvent,
+          hhpandaTrack(),
+          () => {},
+        );
+      });
+      await act(async () => {
+        await result.current.executeDownload();
+      });
+    };
+
+    await start();
+    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+      minSecs: 20,
+      maxSecs: 40,
+    });
+
+    mockedInvoke.mockClear();
+    act(() => {
+      setMediaDownloadCooldown({
+        mode: "custom",
+        minSecs: 12.5,
+        maxSecs: 30.5,
+      });
+    });
+    await start();
+    expect(mediaStartCall("hhpanda_download_media").request.cooldown).toEqual({
+      minSecs: 12.5,
+      maxSecs: 30.5,
+    });
   });
 });
 

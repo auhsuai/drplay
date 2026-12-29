@@ -26,6 +26,7 @@ import {
   DEFAULT_USER_EMAIL,
   HHPANDA_PREFERENCES_KEY,
   LANGUAGE_KEY,
+  MEDIA_DOWNLOAD_COOLDOWN_KEY,
   ROOT_FOLDER_KEY,
   ROOT_FOLDERS_KEY,
   ROOT_FOLDERS_UPDATED_KEY,
@@ -52,6 +53,7 @@ import {
 } from "../../metadata/settings";
 import { THEME_CHANGED_EVENT, THEME_STORAGE_KEY } from "../../themeKeys";
 import { applyHhpandaPreferencesValue } from "../../hhpandaPreferences";
+import { applyMediaDownloadCooldownValue } from "../../mediaDownloadCooldown";
 import {
   KEYBOARD_CARD_NAVIGATION_KEY,
   setKeyboardCardNavigationEnabled,
@@ -473,6 +475,10 @@ function applyOne(
 
   if (key === HHPANDA_PREFERENCES_KEY) {
     return applyHhpandaPreferencesValue(value) ? "live" : "invalid";
+  }
+
+  if (key === MEDIA_DOWNLOAD_COOLDOWN_KEY) {
+    return applyMediaDownloadCooldownValue(value) ? "live" : "invalid";
   }
 
   for (const entry of WATCH_BAR_MEDIA_ENTRIES) {

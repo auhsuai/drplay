@@ -254,8 +254,8 @@ describe("sync enabled / mode / category switches", () => {
 });
 
 describe("collectSyncableSettings (allowlist enforcement)", () => {
-  it("returns exactly the 18 syncable keys and nothing from the excluded groups", () => {
-    expect(SYNCABLE_SETTING_KEYS).toHaveLength(18);
+  it("returns exactly the 19 syncable keys and nothing from the excluded groups", () => {
+    expect(SYNCABLE_SETTING_KEYS).toHaveLength(19);
     expect(SYNCABLE_SETTING_KEYS).toContain("drplay_keyboard_card_navigation");
     expect(SYNCABLE_SETTING_KEYS).toContain(ROOT_FOLDERS_KEY);
     expect(SYNCABLE_SETTING_KEYS).toContain(LIST_COLUMNS_CONFIG_KEY);
@@ -269,7 +269,7 @@ describe("collectSyncableSettings (allowlist enforcement)", () => {
     expect(Object.keys(collected).sort()).toEqual(
       [...SYNCABLE_SETTING_KEYS].sort(),
     );
-    expect(Object.keys(collected)).toHaveLength(18);
+    expect(Object.keys(collected)).toHaveLength(19);
     for (const key of [...TOKEN_KEYS, ...MACHINE_KEYS, ...SKIP_KEYS]) {
       expect(collected).not.toHaveProperty(key);
     }
